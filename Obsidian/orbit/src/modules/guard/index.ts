@@ -3,7 +3,9 @@ import {
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
 import { goingRule, localRights, type Going } from "../../contracts/access.ts";
-import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
+import { approvedBuilds, foundTeamStops, installPreflightHost, protectedRules, teamFoundHost } from "../../contracts/guard-team.ts";
+import { invite } from "../../contracts/identity-team.ts";
+import { clipboard } from "../../contracts/services.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { archiveFolder, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
@@ -45,18 +47,19 @@ function policy(context: Context, founding = false) {
   const choice = base?.values[privateFolder.id];
   const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  const cleanArchive = (path: string) => path.trim().replaceAll("\\", "/").replace(/\/+$/, "");
   const limits = context.explain(deletionLimit), skips = context.explain(excludedFolders), archive = context.explain(archiveFolder);
   if (!skips.locked && context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
   let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
   let limit = limits.value;
   if (skips.locked) for (const folder of skips.value) excluded.add(normalize(folder));
-  if (archive.locked && archive.value) archives.add(normalize(archive.value));
+  if (archive.locked && archive.value) { const folder = cleanArchive(archive.value); if (folder) archives.add(normalize(folder)); }
   function add(key: string, value: unknown) {
     if (value == null || key === deletionLimit.id && limits.locked || key === excludedFolders.id && skips.locked || key === archiveFolder.id && archive.locked) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
       for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
-    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) archives.add(normalize(value));
+    } else if (key === archiveFolder.id && typeof value === "string") { const folder = cleanArchive(value); if (folder) archives.add(normalize(folder)); }
     else if (key === privateFolder.id) {
       const name = oldFolder(value);
       if (name === undefined) known = false;
@@ -333,7 +336,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
-      ...teamUi,
+      ...teamUi(context),
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
       "guard.places": team.place,
@@ -384,6 +387,23 @@ export default implement(guardModule, (context, caller) => {
       keepErases: maintainersPart.keepErases,
       ...signing.operations,
       sortPrivateNow: sorting,
+      foundTeamStatus: ({ folder = "" }, eye) => context.use(teamFoundHost).look(folder, eye.signal),
+      foundTeam: { run: async (wish, turn) => {
+        if (turn.via !== "window" || turn.by.agent || turn.by.person !== context.me) {
+          throw new Refusal("person-only", {
+            zh: "只有本人在窗口中亲自确认，才能建立团队空间。",
+            en: "Only the person pressing in the window can set up a team workspace.",
+          });
+        }
+        const why = await context.use(teamFoundHost, turn).found(wish, turn.signal);
+        if (why) throw new Refusal(why, foundTeamStops[why]);
+        return {};
+      } },
+      copyInvite: { run: async (_input, turn) => {
+        const { out } = await turn.call(invite, {}, { signal: turn.signal });
+        if (!turn.by.agent) await context.use(clipboard, turn).write({ text: out.address });
+        return { address: out.address };
+      } },
       ...team.operations,
       ...guardOldTakeHandlers,
       runInstallPreflight: ({ mode = "install", teamVaultOverride = false }) =>

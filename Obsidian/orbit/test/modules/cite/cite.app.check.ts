@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,8 @@ const session = await openOrbitApp({
   name: "cite", deadlineMs: 120_000,
   seedFiles: { "Ferry.md": draft, "Crossing.md": earlier, "Private/Diary.md": "Soundings for the crew." },
 });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.argv[2] && join(process.argv[2], "cite-"));
+const { shots } = appCheckArgs();
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "cite-"));
 const ready = () => hand.until("the library and citation commands are ready", () => {
   const commands = (window as any).app.commands.commands;
   return commands["orbit:cite.open"] && commands["orbit:cite.open-cite"] && commands["orbit:cite.tidy"];
@@ -21,13 +23,17 @@ const command = (id: string) => hand.run(id => (window as any).app.commands.exec
 const closed = () => hand.until("the dialog closed", () => !document.querySelector(".orbit-dialog"));
 const library = ".workspace-leaf-content[data-type='orbit-cite.references'] .orbit-page";
 const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
-const field = ".orbit-dialog .orbit-text-field input";
+const field = ".orbit-dialog .orbit-writing-field [contenteditable]";
 const replace = async (text: string) => {
-  await hand.run(() => (document.activeElement as HTMLInputElement).select());
+  await hand.run(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement) active.select();
+    else if (active) getSelection()!.selectAllChildren(active);
+  });
   await hand.type(text);
 };
 const saveTitle = async (before: string, title: string) => {
-  await hand.until("the reference title is editable", (field, before) => document.querySelector<HTMLInputElement>(field)?.value === before, field, before);
+  await hand.until("the reference title is editable", (field, before) => ((document.querySelector<HTMLElement>(field)?.innerText ?? "").replace(/\u200b/g, "").trim()) === before, field, before);
   await hand.reach("title", field => document.querySelector(field), field);
   await replace(title);
   const unset = await hand.run(() => document.querySelector(".orbit-dialog .orbit-property-list")?.textContent?.includes("Not set"));

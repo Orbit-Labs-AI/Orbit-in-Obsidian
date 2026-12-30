@@ -1,4 +1,5 @@
 import { openNote } from "../../../contracts/detail.ts";
+import { registeredFiles } from "../../../contracts/document.ts";
 import { mentionFailure } from "../../../contracts/inbox.ts";
 import { convertMention, openConvert } from "../../../contracts/mention.ts";
 import { projects, type Project, type ProjectKey } from "../../../contracts/project.ts";
@@ -8,7 +9,7 @@ import { isDay } from "../../../shared/day.ts";
 import { closed } from "../../../shared/tasks.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, DateField, h, mount, pair, Picker, Segmented, sentence,
-  state, TextField, type Words,
+  state, WritingField, type Words,
 } from "../../../ui/index.ts";
 
 type Source = Of<typeof openConvert.input>;
@@ -50,11 +51,12 @@ export const drawConversion = (context: Context): Draw => (screen, stay) => {
     return () => {
       const creating = kind.value === "create", seen = chosen.value;
       const label = creating ? create : attach;
+      const path = from.file ? stay.get(registeredFiles, from.file)?.path : undefined;
       return [
         h(Segmented, { label: pair(openConvert.name), value: kind, options: [{ id: "create", label: create }, { id: "link", label: attach }] }),
         sentence(["{words}", "{words}"], { words: asWritten(from.words) }, "side"),
         from.file && h(Button, { label: ["查看原文", "Open passage"], onPress: () => stay.call(openNote, { file: from.file!, words: from.words, beside: true }) }),
-        creating ? h(TextField, { label: ["任务标题", "Task title"], value: title, first: true })
+        creating ? h(WritingField, { label: ["任务标题", "Task title"], value: title, lines: "one", first: true, ...(path ? { path } : {}) })
           : h(Picker, { label: ["任务", "Task"], kind: "tasks", options: available.value.map(row => ({ id: row.key, label: asWritten(row.title) })), value: selected, searchable: true, onPick: option => { chosen.value = available.peek().find(row => row.key === option.id); } }),
         creating && extra.value && [
           h(DateField, { label: ["截止日期", "Due date"], value: due }),

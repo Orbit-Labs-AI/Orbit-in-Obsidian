@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { emptyPackedGuide, packBytes } from "../../../scripts/guide-pack.ts";
 import { drivers } from "../../../src/contracts/agent.ts";
-import { getHelp, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
-import { agentEntry, collection, contract, give, key, offer, operation, shape, text, writes } from "../../../src/kernel/index.ts";
+import { getHelp, isSideEffectFreeRead, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
+import { clipboard } from "../../../src/contracts/services.ts";
+import { agentEntry, collection, contract, flag, give, key, offer, one, operation, shape, text, writes } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { bundledSkillTexts } from "../../../src/platform/skills.ts";
 import type { GuideBody, GuideMeta } from "../../../src/shared/guide/index.ts";
@@ -94,13 +95,27 @@ const teamOnlySample = operation({
   input: shape({}),
 });
 
+const screenOpen = operation({
+  id: "harbour.open-screen", feature: "harbour.read", does: "read", agent: "may", opens: "page",
+  name: { zh: "打开港口面板", en: "Open the harbour panel" },
+  what: { zh: "打开港口面板。", en: "Opens the harbour panel." },
+  input: shape({}), output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+});
+
+const clipCopy = operation({
+  id: "harbour.copy-link", feature: "harbour.read", does: "read", agent: "may", uses: [clipboard],
+  name: { zh: "复制链接", en: "Copy a link" },
+  what: { zh: "把链接写入剪贴板。", en: "Writes a link to the clipboard." },
+  input: shape({}), output: shape({ copied: flag() }),
+});
+
 const harbourContract = contract({
   id: "harbour",
   name: { zh: "港口", en: "Harbour" },
   what: { zh: "管理码头记录。", en: "Manages harbour records." },
   skill: { zh: "操作码头前请先读取日志。", en: "Always read the harbour log before changing a dock." },
   collections: [syncState],
-  operations: { readSample, askSample, personOnlySample, silentSample, driverSendsSample, teamOnlySample },
+  operations: { readSample, askSample, personOnlySample, silentSample, driverSendsSample, teamOnlySample, screenOpen, clipCopy },
   gives: [give(drivers, { id: "harbour.driver", feature: "harbour.read", data: { agent: "harbour-bot", sends: driverSendsSample } })],
 });
 
@@ -140,6 +155,8 @@ test("tool.help and tool.skills serve active catalogue, permissions, filtering, 
         silentSample: () => {},
         driverSendsSample: () => {},
         teamOnlySample: () => {},
+        screenOpen: () => ({ shown: "here" as const }),
+        clipCopy: () => ({ copied: true }),
       },
       gives: { "harbour.driver": { terms: async () => ({ model: "m", thinking: null, account: "a", destination: "d", seal: "s" }), run: async () => null } },
     })),
@@ -169,6 +186,13 @@ test("tool.help and tool.skills serve active catalogue, permissions, filtering, 
     assert.doesNotMatch(modView.out.text, /harbour\.silent-sync/);
     assert.doesNotMatch(modView.out.text, /harbour\.send-model/);
     assert.doesNotMatch(modView.out.text, /harbour\.team-roster/);
+    assert.doesNotMatch(modView.out.text, /harbour\.open-screen/, "an opener the read tool refuses is not listed as callable");
+    const notReadable = await world.finish(device.orbit.me.call(getHelp, { about: "harbour.open-screen", language: "en" }));
+    assert.match(notReadable.out.text, /opens a page, note or setting/i);
+    assert.doesNotMatch(notReadable.out.text, /\[alone\]/);
+    const clipRead = await world.finish(device.orbit.me.call(getHelp, { about: "harbour.copy-link", language: "en" }));
+    assert.match(clipRead.out.text, /side effect|clipboard/i);
+    assert.doesNotMatch(clipRead.out.text, /opens a page, note or setting/i);
 
     const byCanonical = await world.finish(device.orbit.me.call(getHelp, { about: "harbour.read-log", language: "en" }));
     assert.match(byCanonical.out.text, /harbour\.read-log/);
@@ -476,5 +500,42 @@ test("tool.help guide/<page> hides maintainer pages from a team member in a real
   } finally {
     await device.close();
     setGuidePackForTest(undefined);
+  }
+});
+
+test("skills keep away from refused openers and every UI-opening read is marked or guarded", { tags: ["tool.help", "tool.skills"] }, () => {
+  for (const id of ["answer-call", "look-after-vault"] as const) {
+    const pair = bundledSkillTexts[id]!;
+    assert.doesNotMatch(pair.en, /mention\.show-place|config\.open/);
+    assert.doesNotMatch(pair.zh, /mention\.show-place|config\.open/);
+  }
+  const reads = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does === "read" && op.agent !== "never");
+  const opensOf = (op: (typeof reads)[number]) => (op as { readonly opens?: "page" | "note" | "setting" }).opens;
+  const marked = reads.filter(op => opensOf(op) !== undefined);
+  assert.deepEqual(marked.map(op => op.id).sort(), [
+    "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
+    "identity.open", "identity.open-members", "mention.open-convert", "mention.open-name", "mention.show-place",
+    "property.open", "split.open-folder-picker", "split.open-history", "transfer.open",
+  ]);
+  for (const op of marked) {
+    assert.ok(opensOf(op) === "page" || opensOf(op) === "note" || opensOf(op) === "setting", op.id);
+    assert.equal(isSideEffectFreeRead(op), false, op.id);
+  }
+  const openers = reads.filter(op => opensOf(op) === undefined && /\.(open|show|toggle)([-.]|$)/.test(op.id))
+    .filter(op => !/"offered"|"none"/.test(JSON.stringify(op.output.json)));
+  assert.deepEqual(openers.map(op => op.id).sort(), ["mention.open", "system.open-guide"], "only guarded offer/no-op openers may stay unmarked");
+  const guarded = ["src/modules/mention/note-box.ts", "src/modules/system/reader/index.ts"]
+    .map(file => readFileSync(join(import.meta.dirname, "../../../", file), "utf8"));
+  for (const source of guarded) assert.match(source, /by\.agent/, "an unmarked opener guards the agent and offers the person");
+});
+
+test("contract skills name no read that isSideEffectFreeRead refuses", { tags: ["tool.help"] }, () => {
+  const refusedReads = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does === "read" && !isSideEffectFreeRead(op));
+  assert.ok(refusedReads.some(op => op.id === "transfer.open"));
+  assert.ok(refusedReads.some(op => op.id === "forge.copy-link"));
+  for (const { of } of modules) {
+    if (!of.skill) continue;
+    const texts = typeof of.skill === "string" ? [of.skill] : [of.skill.en, of.skill.zh];
+    for (const text of texts) for (const op of refusedReads) assert.ok(!text.includes(op.id), of.id + " skill names refused read " + op.id);
   }
 });

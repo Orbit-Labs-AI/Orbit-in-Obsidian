@@ -39,7 +39,7 @@ interface Started {
 }
 
 /** A computer with llama-server beside the vault and the model in its cache. The program that starts is a real server on the port and with the key it was given. */
-async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false, listenGate = undefined as Promise<void> | undefined, neverListen = false } = {}) {
+async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false, listenGate = undefined as Promise<void> | undefined, neverListen = false, listeningLine = (port: number) => `0.00.035.064 I srv  server_on_li: listening on http://localhost:${port}\n` } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "orbit-llama-"))), old = process.env.HOME;
   process.env.HOME = home;
   const vault = join(home, "vault"), dir = join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault));
@@ -106,7 +106,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
         if (listenGate) await listenGate;
         if (signal.aborted) return over();
         if (!neverListen) {
-          line = `0.00.035.064 I srv  server_on_li: listening on http://localhost:${port}\n`;
+          line = listeningLine(port);
           note();
         }
       })().catch(error => { stopStream(); ended.reject(error); });
@@ -330,6 +330,14 @@ test("an unverified pre-existing build folder is never listed as fetched nor kep
   for (let step = await work.next(); !step.done; step = await work.next()) void step.value;
   equal(Buffer.compare(await readFile(join(builds, "llama-server")), Buffer.from([127, 69, 76, 70])), 0);
   equal((await readdir(builds)).includes("PREEXISTING"), false);
+});
+
+for (const [label, listeningLine] of [
+  ["the older main line with words around it", (port: number) => `main: server is listening on http://127.0.0.1:${port} - starting the main loop\n`],
+  ["words after the b13805 port", (port: number) => `srv  server_on_li: listening on http://localhost:${port} (ready)\n`],
+] as const) test(`a server line with ${label} gives its port`, desktop, async t => {
+  const { use } = await computer(t, { listeningLine }), here = use(), asking = { signal: new AbortController().signal, leaves: () => true };
+  equal((await here.embed(sha, ["one"], asking)).length, 1);
 });
 
 test("the loaded server is only llama-server with exactly the arguments of its own, bound to the loopback, its key only in the environment", desktop, async t => {

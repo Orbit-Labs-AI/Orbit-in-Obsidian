@@ -19,7 +19,7 @@ English | [简体中文](answer-call.zh-CN.md)
 <!-- with: mention -->
 <!-- note: mention -->
 
-Use `mention.list` to see where the person or the agent is named, and `mention.show-place` to read the exact passage before you reply.
+Use `mention.list` to see where the person or the agent is named, and read the exact passage before you reply.
 <!-- end -->
 
 <!-- with: docmodel -->

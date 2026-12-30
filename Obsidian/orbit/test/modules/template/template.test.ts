@@ -557,17 +557,24 @@ test("Take back uses the toast click after the template dialog closes and trashe
 });
 
 test("the template dialog names its empty state and save fields in both languages", { tags: ["template.choose", "template.save"] }, async t => {
-  const { ui, pages, settle } = await templateWindow(t);
+  const { ui, dev, pages, settle } = await templateWindow(t, undefined, { "Notes/Draft.md": "The **harbour** closes at noon." });
   const el = ui.win.document.createElement("div");
-  const closeSave = pages.open(el, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" } });
+  let saveTitle = "";
+  const saveSeat = { input: { as: "save", path: "Notes/Draft.md" }, title: (words: string) => { saveTitle = words; } };
+  const closeSave = pages.open(el, templateModule, templateDialog, saveSeat);
   await settle();
   assert.deepEqual(ui.errors, []);
+  assert.equal(saveTitle, "Save as template");
+  assert.ok(el.querySelector(".orbit-action-row > [data-tone=main]"), "the main act stands at the left of the action row");
+  assert.equal(el.querySelector(".orbit-action-row-end [data-tone=main]"), null, "the main act is not at the right end");
+  assert.ok([...el.querySelectorAll(".orbit-action-row > button")].some(one => one.textContent?.trim() === "Add blank"), "Add blank starts where the fields start");
   assert.match(el.textContent ?? "", /Template name/);
   assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
   assert.match(el.textContent ?? "", /Name of the blank/);
   assert.match(el.textContent ?? "", /Add blank/);
   (ui.host.language as { value: "zh" | "en" }).value = "zh";
   await settle();
+  assert.equal(saveTitle, "存为模板");
   assert.match(el.textContent ?? "", /模板名称/);
   assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
   assert.match(el.textContent ?? "", /填空的名称/);
@@ -578,6 +585,7 @@ test("the template dialog names its empty state and save fields in both language
   const closeEmpty = pages.open(empty, templateModule, templateDialog, { input: { as: "note" } });
   await settle();
   assert.deepEqual(ui.errors, []);
+  assert.equal(empty.querySelector("[data-blocked]"), null);
   assert.match(empty.textContent ?? "", /No templates in your template folder yet/);
   assert.match(empty.textContent ?? "", /meeting note, a design plan, a decision request, a weekly report or a log sheet with a form/);
   assert.match(empty.textContent ?? "", /Add 5 ready-made templates/);
@@ -586,6 +594,39 @@ test("the template dialog names its empty state and save fields in both language
   assert.match(empty.textContent ?? "", /模板文件夹里还没有模板/);
   assert.match(empty.textContent ?? "", /会议纪要、设计方案、决策请求、周报和带表单的记录表/);
   closeEmpty();
+  (ui.host.language as { value: "zh" | "en" }).value = "en";
+  await settle();
+  const el2 = ui.win.document.createElement("div");
+  let closedSave = false;
+  const closeSave2 = pages.open(el2, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" }, close() { closedSave = true; } });
+  await settle();
+  const field = (name: string) => {
+    const label = [...el2.querySelectorAll<HTMLLabelElement>("label")].find(one => (one.textContent ?? "").trim() === name);
+    return label ? (label.control as HTMLElement | null) ?? el2.querySelector<HTMLElement>("#" + label.htmlFor) : null;
+  };
+  const templateName = field("Template name") as HTMLInputElement | null;
+  const words = field("Words in the note to turn into a blank") as HTMLTextAreaElement | null;
+  const blankName = field("Name of the blank") as HTMLInputElement | null;
+  assert.equal(templateName?.tagName, "INPUT", "the template name stays a plain TextField");
+  assert.equal(words?.tagName, "TEXTAREA", "the words turned into a blank are a WritingField");
+  assert.equal(blankName?.tagName, "INPUT", "the blank name stays a plain TextField");
+  words!.value = "**harbour**";
+  words!.dispatchEvent(new ui.win.Event("input", { bubbles: true }));
+  blankName!.value = "place";
+  blankName!.dispatchEvent(new ui.win.Event("input", { bubbles: true }));
+  await settle();
+  const add = [...el2.querySelectorAll<HTMLButtonElement>("button")].find(one => one.textContent?.trim() === "Add blank");
+  assert.ok(add, "Add blank stands in the dialog");
+  add.click();
+  await settle();
+  assert.match(el2.textContent ?? "", /\*\*harbour\*\*.*\{\{place\}\}/, "the rich words become a blank");
+  const save = [...el2.querySelectorAll<HTMLButtonElement>('button[data-tone="main"]')].find(one => one.textContent?.trim() === "Save as template");
+  assert.ok(save, "Save as template stands in the dialog");
+  save.click();
+  await settle();
+  assert.equal(dev.pages.files.get("Templates/Draft.md"), "The {{place}} closes at noon.");
+  assert.equal(closedSave, true, "saving the template closes the dialog");
+  closeSave2();
 });
 
 test("the template dialog marks the chosen row and keeps its fields after the list", { tags: ["template.choose"] }, async t => {

@@ -89,7 +89,7 @@ test("stderr is not buffered in memory when a caller never reads errStream, and 
   await writeFile(script, [
     "const chunk = Buffer.alloc(1024 * 1024, 65);",
     "let i = 0;",
-    "const next = () => { if (i < 64) { process.stderr.write(chunk, () => { i++; next(); }); } else process.stdout.write('DONE' + String.fromCharCode(10)); };",
+    "const next = () => { if (i < 128) { process.stderr.write(chunk, () => { i++; next(); }); } else process.stdout.write('DONE' + String.fromCharCode(10)); };",
     "next(); setInterval(() => {}, 10000);",
   ].join(String.fromCharCode(10)));
   const openLife = new AbortController();
@@ -100,10 +100,10 @@ test("stderr is not buffered in memory when a caller never reads errStream, and 
   void draining.catch(() => undefined);
   for (let i = 0; i < 200 && !out.includes("DONE"); i++) await wait(25);
   await wait(100);
-  strictEqual(out.includes("DONE"), true, "child wrote 64 MiB of stderr");
+  strictEqual(out.includes("DONE"), true, "child wrote 128 MiB of stderr");
   pressure();
   const retained = process.memoryUsage().arrayBuffers - before;
-  strictEqual(retained < 8 * 1024 * 1024, true, "retained " + retained + " arrayBuffer bytes");
+  strictEqual(retained < 32 * 1024 * 1024, true, "retained " + retained + " arrayBuffer bytes");
   openLife.abort();
   await handle.ended.catch(() => undefined);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { Hand, openOrbitMenu, pastFirstPage } from "../../e2e/hand.ts";
 
 const path = "Launch.md", archived = "Archive/" + path;
 const app = await openOrbitApp({
@@ -30,8 +30,9 @@ try {
     return Boolean(links?.complete && links.usedBy("map.png").includes(note));
   }, path);
   await hand.press("note menu", "Launch", "right");
-  await hand.until("archive in the file menu", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => /^(Archive|归档)$/.test(el.innerText.trim())));
-  const label = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.innerText.trim() === "归档") ? "归档" : "Archive");
+  await openOrbitMenu(hand);
+  await hand.until("archive in the file menu", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.getClientRects().length && /^(Archive|归档)$/.test(el.innerText.trim())));
+  const label = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.getClientRects().length && el.innerText.trim() === "归档") ? "归档" : "Archive");
   await hand.press("preview", label);
   await hand.until("the main act has the focus once the preview is there", (label: string) => (document.activeElement as HTMLElement | null)?.closest(".orbit-dialog") && (document.activeElement as HTMLElement).innerText.trim() === label, label);
   await hand.press("what goes with it", label === "归档" ? "连同 1 个任务、1 个附件" : "With 1 task, 1 attachment");
@@ -79,6 +80,7 @@ try {
   assert.equal(app.host.consoleErrors.length, 0, app.host.consoleErrors.slice(0, 2).join("\n"));
 } catch (error) {
   if (app.host.cdp) await hand.picture("failed");
+  if (app.host.consoleErrors.length) console.error("console errors:\n" + app.host.consoleErrors.join("\n"));
   throw error;
 } finally {
   const cleanup = await app.close();

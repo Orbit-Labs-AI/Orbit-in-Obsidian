@@ -25,7 +25,7 @@ export function embeddings(raw: string, count: number) {
   });
 }
 
-const LISTENING = /^(?:\S+ I )?srv {2}server_on_li: listening on http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
+const LISTENING = /listening on http:\/\/(?:127\.0\.0\.1|localhost):(\d+)/;
 
 /** The port the child itself names on its standard error after binding, and nothing before that line. */
 function listening(child: ProcessHandle, signal: AbortSignal): Promise<number> {

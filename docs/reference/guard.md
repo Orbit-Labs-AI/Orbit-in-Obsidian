@@ -9,7 +9,7 @@ Keep files private and check unexpected deletions.
 | Module | `guard` |
 | Needs | `host`, [`ops`](ops.md) |
 | Availability | Always on |
-| Platforms | 9 all, 8 different ([details](platforms.md)) |
+| Platforms | 9 all, 9 different ([details](platforms.md)) |
 
 ## Settings
 
@@ -124,6 +124,26 @@ No output.
 | --- | --- |
 | `existing` | A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history. |
 
+### Copy invitation link (`guard.copy-invite`)
+
+Builds the team invitation link and copies it to the clipboard for a person.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; Team space; uses `clipboard` |
+| Feature | `guard.found-team` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `address` | `string (<= 4096)` | Yes | — |
+
 ### Confirm deletions or restore files (`guard.deletions`)
 
 Applies only to the versions you checked. If the files change, check them again.
@@ -183,6 +203,64 @@ Remove local holds after verification or replacement.
 #### Answer
 
 No output.
+
+### Set up a team workspace (`guard.found-team`)
+
+Turns this vault into a team workspace, with you under this name as its first super administrator.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; Personal space; Computer only; uses `host.team-found` |
+| Feature | `guard.found-team` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string (<= 80)` | Yes | Team name |
+| `called` | `string (<= 80)` | Yes | My name |
+| `folder` | `string (<= 201)` | Yes | Additional private folder, blank for none |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-team` | This Git repository already is a team workspace. Clone it and choose “Somebody new” when you open it. |
+| `no-git` | A team workspace needs a Git remote, and this vault has none yet. Create a Git repository and connect a remote first. |
+| `private-in-git` | Git already holds private files, and everybody who joins would get them. Remove them from Git and its history first, or start with a new, empty repository. |
+| `shallow` | This computer has only part of the Git history, so it cannot be checked. Fetch all of it first. |
+| `unchecked` | The Git history could not be checked, so no team workspace was set up. Try again later. |
+| `unreachable` | The Git remote could not be reached. Check your connection and sign-in, then try again. |
+
+### Check whether a team workspace can be set up (`guard.found-team-status`)
+
+Checks the Git remote, its history and the private folders, and writes nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; Personal space; Computer only; uses `host.team-found` |
+| Feature | `guard.found-team` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `folder` | `string (<= 201)` | No | Additional private folder, blank for none |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `why` | `enum: no-git \| unreachable \| shallow \| already-team \| private-in-git \| unchecked \| null` | Yes | — |
+| `remote` | `string (<= 1000) \| null` | Yes | — |
+| `syncOn` | `boolean` | Yes | — |
+| `privateFiles` | `integer (>= 0)` | Yes | — |
 
 ### Hand over or update maintainers (`guard.hand-over-maintainers`)
 
@@ -350,54 +428,6 @@ Keep the old source, author and date without editing the original.
 | Kind | Write |
 | Rights | Person only; Personal space |
 | Feature | `guard.protected-paths` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | Yes | — |
-| `private` | `boolean` | No | — |
-| `hold` | `boolean` | No | — |
-| `sum` | `string (<= 20)` | No | — |
-| `record` | `object` | Yes | — |
-
-#### Answer
-
-`enum (9) | object`
-
-### Import from an older store: Pinned maintainer keys on this device (`guard.import-signer-pin`)
-
-Keep the old source, author and date without editing the original.
-
-| Property | Value |
-| --- | --- |
-| Kind | Write |
-| Rights | Person only; Team space; Maintainer |
-| Feature | `guard.maintainer-signatures` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | Yes | — |
-| `private` | `boolean` | No | — |
-| `hold` | `boolean` | No | — |
-| `sum` | `string (<= 20)` | No | — |
-| `record` | `object` | Yes | — |
-
-#### Answer
-
-`enum (9) | object`
-
-### Import into this personal vault: Pinned maintainer keys on this device (`guard.import-signer-pin-solo`)
-
-Keep the old source, author and date without editing the original.
-
-| Property | Value |
-| --- | --- |
-| Kind | Write |
-| Rights | Person only; Personal space |
-| Feature | `guard.maintainer-signatures` |
 
 #### Input
 

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -9,6 +9,7 @@ import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e
 import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
+import { COMMENT_BOX, composerFocused, SURFACE } from "../../kit/comment-surface.ts";
 import { agentsPage } from "../../kit/model-account.ts";
 import { OrbitAdapter, resolvePendingIdentity } from "../../kit/two-host/app.ts";
 import { machineTag } from "../../kit/two-host/machine.ts";
@@ -196,7 +197,45 @@ async function launch(firstBoot: boolean): Promise<void> {
   await host.openVault();
   if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
   hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
-  await hand.run(() => { localStorage.setItem("language", "en"); });
+  await hand.run(() => {
+    localStorage.setItem("language", "en");
+    const logs: string[] = ((window as any).__orbitConsole = []);
+    const push = (kind: string, args: unknown[]) => {
+      try {
+        logs.push(kind + ": " + args.map(a => a instanceof Error ? (a.stack ?? a.message) : typeof a === "object" && a ? JSON.stringify(a) : String(a)).join(" ").slice(0, 1200));
+        if (logs.length > 100) logs.shift();
+      } catch {}
+    };
+    for (const level of ["error", "warn"] as const) {
+      const orig = console[level].bind(console);
+      console[level] = (...args: unknown[]) => { push(level, args); orig(...args); };
+    }
+    window.addEventListener("error", e => push("window.error", [e.message, e.error ?? e.filename]));
+    window.addEventListener("unhandledrejection", e => push("unhandledrejection", [e.reason]));
+    const notices: string[] = ((window as any).__orbitNotices = []);
+    const recordNotice = (el: Element | null) => {
+      if (!(el instanceof HTMLElement)) return;
+      const text = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+      if (text && notices.at(-1) !== text) {
+        notices.push(text.slice(0, 600));
+        if (notices.length > 200) notices.shift();
+      }
+    };
+    const scanNotices = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches(".orbit-toast-card, .orbit-alert-bar, .notice")) recordNotice(node);
+      for (const el of node.querySelectorAll(".orbit-toast-card, .orbit-alert-bar, .notice")) recordNotice(el);
+    };
+    if (document.body) {
+      scanNotices(document.body);
+      new MutationObserver(mutations => {
+        for (const m of mutations) {
+          if (m.type === "characterData") recordNotice(m.target.parentElement?.closest(".orbit-toast-card, .orbit-alert-bar, .notice") ?? null);
+          else for (const added of m.addedNodes) scanNotices(added);
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  });
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
   const { missing } = await host.enablePlugins(["orbit"]);
   if (missing.length) throw new Error(`plugins did not start: ${missing.join(", ")}`);
@@ -266,21 +305,41 @@ async function setupIdentityAndPair(): Promise<{ myKey: string; myPerson: string
   return { myKey: mine.key, myPerson: mine.person, myDevice: mine.device, otherKey, otherPerson };
 }
 
+const hasSurfaceText = (surface: string, ...needles: string[]): boolean => {
+  const txt = [...document.querySelectorAll<HTMLElement>(surface)]
+    .filter(el => el.getClientRects().length)
+    .map(el => el.innerText)
+    .join("\n");
+  return needles.every(needle => txt.includes(needle));
+};
+
+async function clickComposer(): Promise<void> {
+  await hand.until("composer ready", (sel: string) => Boolean(document.querySelector(sel)), COMMENT_BOX);
+  await hand.reach("composer", (sel: string) => document.querySelector<HTMLElement>(sel), COMMENT_BOX);
+}
+
 async function readDialogEntries(): Promise<{ id: string; text: string }[]> {
-  return hand.run(() =>
-    [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].map(el => ({
+  return hand.run((surface: string) =>
+    [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].map(el => ({
       id: el.dataset.entry ?? "",
       text: el.innerText.trim(),
     })),
+    SURFACE,
   );
 }
 
 async function readDialogText(): Promise<string> {
-  return hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "");
+  return hand.run((surface: string) =>
+    [...document.querySelectorAll<HTMLElement>(surface)]
+      .filter(el => el.getClientRects().length)
+      .map(el => el.innerText)
+      .join("\n"),
+    SURFACE,
+  );
 }
 
 async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: string, words: string): Promise<void> {
-  await hand.until("composer has focus", () => document.activeElement === document.querySelector('[role="dialog"] .orbit-composer .cm-content'));
+  await hand.until("composer has focus", composerFocused, SURFACE);
   await hand.type("@");
   await hand.until("picker open", () => !!document.querySelector(".suggestion-container .suggestion-item"));
   for (const ch of targetAgentName.slice(0, 2)) await hand.type(ch);
@@ -308,13 +367,13 @@ async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: str
 }
 
 async function pressDialogButton(label: string, text: string): Promise<void> {
-  await hand.until(`${label} button "${text}"`, target => {
-    const btn = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, .modal button')]
+  await hand.until(`${label} button "${text}"`, (surface: string, target: string) => {
+    const btn = [...document.querySelectorAll<HTMLElement>(`${surface} button, .modal button`)]
       .filter(el => el.getClientRects().length && el.innerText.trim() === target)
       .at(-1);
     btn?.scrollIntoView({ block: "center" });
     return Boolean(btn);
-  }, text);
+  }, SURFACE, text);
   await hand.press(label, text);
 }
 
@@ -343,42 +402,76 @@ async function listThreadsForNote(): Promise<{ thread: string; on: string; at: s
 
 async function openThreadDialog(thread: string): Promise<void> {
   await mustOp("comment.open", { thread });
-  await hand.until("thread dialog open", () => Boolean(document.querySelector('[role="dialog"] [data-entry]')));
+  await hand.until("thread surface open", (surface: string) => Boolean(document.querySelector(`${surface} [data-entry]`)), SURFACE);
 }
 
 async function closeDialogs(): Promise<void> {
+  const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, .orbit-margin-card[data-open]";
   await hand.run(() => {
-    for (const btn of document.querySelectorAll<HTMLElement>('[role="dialog"] .modal-close-button, .modal-container .modal-close-button')) {
+    for (const btn of document.querySelectorAll<HTMLElement>(".orbit-dialog .modal-close-button, .modal-container .modal-close-button")) {
       btn.click();
     }
   });
-  await hand.key("Escape", "Escape", 27);
-  await sleep(150);
+  for (let turn = 0; turn < 6 && await hand.run((open: string) => Boolean(document.querySelector(open)), OPEN); turn += 1) {
+    await hand.run((forceFocus: boolean) => {
+      if (!document.querySelector(".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal")) {
+        const card = document.querySelector<HTMLElement>(".orbit-margin-card[data-open]");
+        if (card && (forceFocus || !card.contains(document.activeElement))) card.focus({ preventScroll: true });
+      }
+    }, turn > 0);
+    await hand.key("Escape", "Escape", 27);
+    await sleep(250);
+  }
 }
 
 async function trace(label: string) {
   const records = await hand.run(() => {
     const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
-    const all = (part: string, id: string) => [...orbit.store.lookUp.all(orbit.part(part).of.collections.find((c: { id: string }) => c.id === id))];
-    const runs = all("agent", "agent.requests").map(({ request, state, why, answer }) => ({ request, state, why, answer }));
-    const events = all("delivery", "delivery.evidence").map(({ id, letter: { route, state, why } }) => ({ id, request: route.request, comment: route.comment, state, why }));
-    const problems = orbit.problems.map(({ where, error }: any) => ({ where, code: error?.code, message: error?.message }));
-    return { runs, events, problems };
+    const all = (part: string, id: string) => {
+      const col = orbit.part(part)?.of?.collections?.find((c: { id: string }) => c.id === id);
+      return col ? [...orbit.store.lookUp.all(col)] : [];
+    };
+    const runs = all("agent", "agent.requests").map(({ request, state, why, answer, from, run, on }: any) => ({ request, state, why, answer, from, run, on }));
+    const keptAnswers = all("agent", "agent.answers").map(({ request, state, why, says, whole, text, to, agent }: any) => ({ request, state, why, says, whole, text: typeof text === "string" ? text.slice(0, 300) : text, to, agent }));
+    const events = all("delivery", "delivery.evidence").map(({ id, letter: { route, state, why } }: any) => ({ id, request: route.request, comment: route.comment, state, why }));
+    const aside = all("delivery", "delivery.set-aside");
+    const problems = orbit.problems.map(({ where, error }: any) => ({ where, code: error?.code, says: error?.says, message: error?.message, stack: error?.stack }));
+    const consoleLogs = ((window as any).__orbitConsole ?? []) as string[];
+    return { runs, keptAnswers, events, aside, problems, consoleLogs };
   });
   const entries = await readDialogEntries();
-  const calls = providers.answers.map(a => ({ provider: a.provider, firstQuestion: a.body.includes("Please check both paragraphs."), passage: a.body.includes(NOTE_QUOTE) }));
-  log(`${label}: model calls=${calls.length} runs=${records.runs.map(r => r.state).join(",")} receipts=${records.events.map(e => e.state).join(",")}`);
-  traces.push({ label, entries, calls, ...records });
+  const calls = providers.answers.map(a => ({ provider: a.provider, firstQuestion: a.body.includes("Please check both paragraphs."), passage: a.body.includes(NOTE_QUOTE), left: a.left }));
+  const hostConsoleErrors = getHost()?.consoleErrors ?? [];
+  log(`${label}: model calls=${calls.length} runs=${records.runs.map(r => r.state + (r.why ? ":" + r.why : "")).join(",")} receipts=${records.events.map(e => e.state + (e.why ? ":" + e.why : "")).join(",")}`);
+  if (label === "failure" || records.runs.some(r => r.state === "failed")) {
+    log(`${label} keptAnswers: ${JSON.stringify(records.keptAnswers)}`);
+    log(`${label} problems: ${JSON.stringify(records.problems)}`);
+    log(`${label} hostConsoleErrors: ${JSON.stringify(hostConsoleErrors)}`);
+    log(`${label} consoleLogs: ${JSON.stringify(records.consoleLogs)}`);
+    if (records.aside.length) log(`${label} deliveryAside: ${JSON.stringify(records.aside)}`);
+    const obsLog = await readFile(logFile, "utf8").catch(() => "");
+    if (obsLog) log(`${label} obsidian.log tail:\n${obsLog.slice(-3000)}`);
+    const orbitLogDir = join(vault, "Orbit-Ob", "log");
+    const orbitLogFiles = await readdir(orbitLogDir).catch(() => [] as string[]);
+    for (const f of orbitLogFiles.slice(-3)) {
+      const content = await readFile(join(orbitLogDir, f), "utf8").catch(() => "");
+      if (content) log(`${label} Orbit-Ob/log/${f}:\n${content.slice(-2000)}`);
+    }
+    const noticesNow = await readNotices().catch(() => [] as string[]);
+    if (noticesNow.length) log(`${label} notices: ${JSON.stringify(noticesNow)}`);
+    report.diagnostics = { hostConsoleErrors, notices: noticesNow, ...records, obsidianLogTail: obsLog.slice(-3000) };
+  }
+  traces.push({ label, entries, calls, hostConsoleErrors, ...records });
 }
 const traces: unknown[] = [];
 const issues: string[] = [];
 
 async function sendReply(question: string): Promise<void> {
-  await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+  await clickComposer();
   await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
-  await hand.until("remote terms", name => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(name), otherDeviceName);
+  await hand.until("remote terms", hasSurfaceText, SURFACE, otherDeviceName);
   await pressDialogButton(question, "Reply");
-  await hand.until("reply posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(el => el.innerText.includes(words)), question);
+  await hand.until("reply posted", (surface: string, words: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(el => el.innerText.includes(words)), SURFACE, question);
   await syncSettled();
 }
 
@@ -413,11 +506,7 @@ async function questionOnAlice(question: string): Promise<Asking> {
 }
 
 async function checkAnswer(question: string, words: string, expectedCalls: number, credited = "Alice’s helper") {
-  await see("agent reply " + words, async () => {
-    await callOp("sync.now", {});
-    return (await readDialogEntries()).some(entry => entry.text.includes(words) && entry.text.includes(credited));
-  }, { tries: 30, waitMs: 350 });
-  const verified = await hand.run((question: string, words: string) => {
+  const checkStore = () => hand.run((question: string, words: string) => {
     const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
     const collection = orbit.part("comment").of.collections.find((c: { id: string }) => c.id === "comment.comments");
     const rows = [...orbit.store.lookUp.all(collection)];
@@ -425,7 +514,14 @@ async function checkAnswer(question: string, words: string, expectedCalls: numbe
     const replies = rows.filter(row => row.after === asks[0]?.comment && row.$.made.by.agent);
     return asks.length === 1 && replies.length === 1 && replies[0].said.text === words && replies[0].thread === asks[0].thread && replies[0].$.made.by.agent.id === "alphaino";
   }, question, words);
-  if (!verified || providers.answers.length !== expectedCalls) throw new Error("Expected exactly one agent run and one reply to " + question);
+  await see("agent reply " + words, async () => {
+    await callOp("sync.now", {});
+    const placed = (await readDialogEntries()).some(
+      entry => entry.text.includes(words) && entry.text.includes(credited) && !entry.text.includes(question) && !entry.text.includes("Being written"),
+    );
+    return placed && await checkStore();
+  }, { tries: 30, waitMs: 350 });
+  if (!(await checkStore()) || providers.answers.length !== expectedCalls) throw new Error("Expected exactly one agent run and one reply to " + question);
 }
 
 async function afterOutage() {
@@ -525,10 +621,10 @@ async function whileWorking() {
   const edit = "Shared note edited during this question.";
   const answer = "The discussion is still open.";
   const write = async (words: string) => {
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await hand.type(words);
     await pressDialogButton("plain reply", "Reply");
-    await hand.until("person posted", words => [...document.querySelectorAll<HTMLElement>('[role="dialog"] [data-entry]')].some(row => row.innerText.includes(words)), words);
+    await hand.until("person posted", (surface: string, text: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(row => row.innerText.includes(text)), SURFACE, words);
   };
   const together = async () => {
     await see("both replies and changed page", async () => {
@@ -602,11 +698,12 @@ async function onTask() {
   if (!noteThread) throw new Error("No original thread to return to");
   await closeDialogs();
   const before = providers.answers.length;
+  const beforeNotices = await readNotices();
   let item: string;
   const atTask = async (comment?: string) => {
     await mustOp("detail.open", { item, at: comment ? "comments/" + comment : "comments" });
-    await hand.until("task composer", () => !!document.querySelector(".orbit-dialog .orbit-composer .cm-content"));
-    await hand.run(() => document.querySelector(".orbit-dialog .orbit-composer .cm-content")!.scrollIntoView({ block: "center" }));
+    await hand.until("task composer", (sel: string) => !!document.querySelector(sel), COMMENT_BOX);
+    await hand.run((sel: string) => document.querySelector(sel)!.scrollIntoView({ block: "center" }), COMMENT_BOX);
   };
   const reply = async (question: string, answer: string) => {
     const asking = await waitAsking();
@@ -620,12 +717,12 @@ async function onTask() {
     const created = await mustOp<{ tasks: string[] }>("task.create", { title }, true);
     item = created.tasks[0]!;
     await atTask();
-    await hand.clickOn(".orbit-dialog .orbit-composer .cm-content");
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
-    await hand.until("task terms", name => document.body.innerText.includes(name), otherDeviceName);
+    await hand.until("task terms", hasSurfaceText, SURFACE, otherDeviceName);
     await capture("s2-1-bob-task");
     await pressDialogButton("send in task", "Comment");
-    await hand.until("task comment", text => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(el => el.innerText.includes(text)), question);
+    await hand.until("task comment", (surface: string, text: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(el => el.innerText.includes(text)), SURFACE, question);
     const message = (await readDialogEntries()).find(entry => entry.text.includes(question));
     if (!message) throw new Error("No posted question in the task");
     await syncSettled();
@@ -661,10 +758,38 @@ async function onTask() {
   }
   await capture("s2-3-" + order.role + "-reverse");
   await trace("task answers");
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await see("s2 kept private sources locally", async () => {
+    const files = await listPrivateFiles(vault);
+    const list = await listPrivateReadings();
+    return files.some(f => f.startsWith("Orbit-Ob/private/")) && list.some(r => r.private && r.sources > 0);
+  }, { tries: 20, waitMs: 300 });
+  const privateFiles = await listPrivateFiles(vault);
+  const readings = await listPrivateReadings();
+  const gitAudit = await gitPrivateAudit(vault);
+  const excludeCounts = countPrivateRules(await readGitInfoExclude());
+  const remoteAudit = !order.seed ? await gitPrivateAudit(remote, true) : null;
+  const newNotices = (await readNotices()).slice(beforeNotices.length);
+  const unexpectedNotice = findSourcesNotice(newNotices, "");
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s2 (${order.role}): .gitignore unexpectedly changed to include Orbit private rules`);
+  }
+  if (excludeCounts.current !== 1 || excludeCounts.legacy !== 1) {
+    throw new Error(`s2 (${order.role}): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeCounts)}`);
+  }
+  if (gitAudit.status.length || gitAudit.tracked.length || gitAudit.history.length) {
+    throw new Error(`s2 (${order.role}): private files entered git state: ${JSON.stringify(gitAudit)}`);
+  }
+  if (remoteAudit && (remoteAudit.history.length || remoteAudit.tree.length)) {
+    throw new Error(`s2: private files entered shared remote repo: ${JSON.stringify(remoteAudit)}`);
+  }
+  if (unexpectedNotice) {
+    issues.push(`s2 (${order.role}): unexpected unkept-sources notice after auto-exclude: ${unexpectedNotice}`);
+  }
   const entries = await readDialogEntries();
   await closeDialogs();
   await openThreadDialog(noteThread);
-  return { item, entries, modelCalls: providers.answers.length - before };
+  return { item, entries, modelCalls: providers.answers.length - before, privateFiles, readings, excludeCounts, gitAudit, remoteAudit };
 }
 
 async function observeAnswer(label: string, question: string) {
@@ -719,8 +844,481 @@ async function permissions() {
   return { modelCalls: providers.answers.length - calls, entries: await readDialogEntries() };
 }
 
+async function listPrivateFiles(rootDir: string): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (rel: string) => {
+    const abs = join(rootDir, rel);
+    if (!existsSync(abs)) return;
+    const entries = await readdir(abs, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) await walk(child);
+      else found.push(child);
+    }
+  };
+  await walk("Orbit-Ob/private");
+  await walk("Orbit/private");
+  return found.sort();
+}
+
+async function gitPrivateAudit(repoDir: string, bare = false): Promise<{ status: string[]; tracked: string[]; history: string[]; tree: string[] }> {
+  const lines = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (bare) {
+    const history = lines(await git(repoDir, ["rev-list", "--all", "--full-history", "--", ":(icase,literal)Orbit-Ob/private", ":(icase,literal)Orbit/private"], home));
+    const tree = lines(await git(repoDir, ["ls-tree", "-r", "--name-only", "collab"], home)).filter(p => /^(?:Orbit-Ob|Orbit)\/private(?:\/|$)/i.test(p));
+    return { status: [], tracked: [], history, tree };
+  }
+  const status = lines(await git(repoDir, ["status", "--porcelain", "--", "Orbit-Ob/private", "Orbit/private"], home));
+  const tracked = lines(await git(repoDir, ["ls-files", "--cached", "--", ":(icase,literal)Orbit-Ob/private", ":(icase,literal)Orbit/private"], home));
+  const history = lines(await git(repoDir, ["rev-list", "--all", "--reflog", "--full-history", "--", ":(icase,literal)Orbit-Ob/private", ":(icase,literal)Orbit/private"], home));
+  return { status, tracked, history, tree: [] };
+}
+
+async function readGitignore(): Promise<string> {
+  return readFile(join(vault, ".gitignore"), "utf8").catch(() => "");
+}
+
+function hasPrivateGitignoreRules(text: string): boolean {
+  const { current, legacy } = countPrivateRules(text);
+  return current > 0 || legacy > 0;
+}
+
+async function gitInfoExcludePath(repoDir: string): Promise<string> {
+  const rel = (await git(repoDir, ["rev-parse", "--git-path", "info/exclude"], home)).trim();
+  return resolve(repoDir, rel || ".git/info/exclude");
+}
+
+async function readGitInfoExclude(): Promise<string> {
+  return readFile(await gitInfoExcludePath(vault), "utf8").catch(() => "");
+}
+
+function countPrivateRules(text: string): { current: number; legacy: number } {
+  const lines = text.split(/\r?\n/).map(line => line.trim().replace(/^\/|\/$/g, ""));
+  const current = lines.filter(line => line === "Orbit-Ob/private").length;
+  const legacy = lines.filter(line => line === "Orbit/private").length;
+  return { current, legacy };
+}
+
+function hasPrivateExcludeRules(text: string): boolean {
+  const { current, legacy } = countPrivateRules(text);
+  return current > 0 && legacy > 0;
+}
+
+async function gitCheckIgnorePrivate(repoDir: string): Promise<{ current: string; legacy: string }> {
+  const check = async (folder: string) => {
+    try {
+      return (await git(repoDir, ["check-ignore", "--verbose", "--no-index", "--", folder], home)).trim();
+    } catch {
+      return "";
+    }
+  };
+  return {
+    current: await check("Orbit-Ob/private/"),
+    legacy: await check("Orbit/private/"),
+  };
+}
+
+async function gitDryRunAddPrivate(repoDir: string): Promise<string[]> {
+  const out = await git(repoDir, ["add", "-n", "-A"], home);
+  return out
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(line => /(?:Orbit-Ob|Orbit)\/private(?:\/|$)/i.test(line));
+}
+
+async function searchVaultForNeedles(rootDir: string, needles: readonly string[]): Promise<{ file: string; needle: string }[]> {
+  const hits: { file: string; needle: string }[] = [];
+  const walk = async (rel: string) => {
+    const abs = rel ? join(rootDir, rel) : rootDir;
+    const entries = await readdir(abs, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (child === ".git" || child === ".obsidian/plugins") continue;
+        await walk(child);
+      } else if (entry.isFile()) {
+        const raw = await readFile(join(rootDir, child), "utf8").catch(() => "");
+        for (const needle of needles) {
+          if (raw.includes(needle)) hits.push({ file: child, needle });
+        }
+      }
+    }
+  };
+  await walk("");
+  return hits;
+}
+
+async function listPrivateReadings(): Promise<{ id: string; sources: number; private: boolean }[]> {
+  return hand.run(() => {
+    const orbit = (window as any).app?.plugins?.plugins?.orbit?.running?.orbit;
+    const col = orbit?.part("alphaino")?.of?.collections?.find((c: { id: string }) => c.id === "alphaino.readings");
+    if (!col) return [];
+    return [...orbit.store.lookUp.all(col)].map((row: any) => ({
+      id: String(row.reading ?? ""),
+      sources: Array.isArray(row.sources) ? row.sources.length : 0,
+      private: Boolean(row.$?.private),
+    }));
+  });
+}
+
+async function readNotices(): Promise<string[]> {
+  return hand.run(() => {
+    const recorded: string[] = Array.isArray((window as any).__orbitNotices) ? [...(window as any).__orbitNotices] : [];
+    for (const el of document.querySelectorAll<HTMLElement>(".orbit-toast-card, .orbit-alert-bar, .notice")) {
+      const text = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+      if (text && !recorded.includes(text)) recorded.push(text.slice(0, 600));
+    }
+    return recorded;
+  });
+}
+
+function findSourcesNotice(notices: readonly string[], dialogText: string): string | null {
+  const pattern = /(?:Could not keep the sources|sources?.{0,50}(?:not|couldn['’]t|could not|unable|failed)|Orbit-Ob\/private|Update Orbit \.gitignore rules|未能记下回答的依据|无法(?:保存|记录).{0,16}(?:来源|依据)|未能(?:保留|记录).{0,16}(?:来源|依据))/i;
+  for (const text of notices) if (pattern.test(text)) return text;
+  for (const line of dialogText.split(/\r?\n/)) if (pattern.test(line)) return line.trim();
+  return null;
+}
+
+async function privateChatAsMember(ranEarlier: boolean) {
+  await closeDialogs();
+  await syncSettled(12);
+
+  const teamStatus = await mustOp<{ maintains: boolean | null; maintainers: string[] }>("guard.team-status", {});
+  const expectedMaintainer = order.role === "alice";
+  if (teamStatus.maintains !== expectedMaintainer) {
+    throw new Error(`s8 (${order.role}): expected maintains=${expectedMaintainer}, got ${JSON.stringify(teamStatus.maintains)}`);
+  }
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s8 before (${order.role}): .gitignore unexpectedly contained Orbit private rules`);
+  }
+  const excludeBefore = await readGitInfoExclude();
+  const excludeBeforeCounts = countPrivateRules(excludeBefore);
+  if (!ranEarlier && (excludeBeforeCounts.current > 0 || excludeBeforeCounts.legacy > 0)) {
+    throw new Error(`s8 before (${order.role}): .git/info/exclude already had Orbit private rules before any private write: ${JSON.stringify(excludeBeforeCounts)}`);
+  }
+
+  if (order.role === "alice") {
+    say("s8-ready");
+    await hear("s8-ready");
+    const synced = await hear("s8-bob-synced");
+    const chatId = String(synced.chatId ?? "");
+    const qCanary = String(synced.qCanary ?? "");
+    const aCanary = String(synced.aCanary ?? "");
+    const q2Canary = String(synced.q2Canary ?? "");
+    const a2Canary = String(synced.a2Canary ?? "");
+    const sharedMarker = String(synced.sharedMarker ?? "");
+    if (!chatId || !qCanary || !aCanary || !q2Canary || !a2Canary || !sharedMarker) {
+      throw new Error(`s8 (alice): incomplete sync payload from Bob: ${JSON.stringify(synced)}`);
+    }
+
+    await see("Alice pulled Bob's post-private shared edit", async () => {
+      await callOp("sync.now", {});
+      const noteText = await readFile(join(vault, NOTE), "utf8").catch(() => "");
+      return noteText.includes(sharedMarker);
+    }, { tries: 25, waitMs: 400 });
+    await syncSettled(12);
+
+    if (hasPrivateGitignoreRules(await readGitignore())) {
+      throw new Error("s8 (alice): .gitignore unexpectedly changed to include Orbit private rules");
+    }
+    const aliceChats = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+    if (aliceChats.chats.some(c => c.chat === chatId || c.title.includes(qCanary) || c.title.includes(q2Canary))) {
+      throw new Error(`s8 (alice): Bob's private chat leaked into Alice's alphaino.list-chats: ${JSON.stringify(aliceChats.chats)}`);
+    }
+    const directRead = await callOp("alphaino.get-chat", { chat: chatId });
+    if (directRead.ok) {
+      throw new Error(`s8 (alice): Alice could read Bob's private chat ${chatId}`);
+    }
+    const leakHits = await searchVaultForNeedles(vault, [qCanary, aCanary, q2Canary, a2Canary, chatId]);
+    if (leakHits.length) {
+      throw new Error(`s8 (alice): Bob's private chat leaked into Alice's vault: ${JSON.stringify(leakHits)}`);
+    }
+    const aliceAudit = await gitPrivateAudit(vault);
+    if (aliceAudit.status.length || aliceAudit.tracked.length || aliceAudit.history.length) {
+      throw new Error(`s8 (alice): private files entered Alice's git state: ${JSON.stringify(aliceAudit)}`);
+    }
+    const excludeAfterCounts = countPrivateRules(await readGitInfoExclude());
+    if (!ranEarlier && (excludeAfterCounts.current > 0 || excludeAfterCounts.legacy > 0)) {
+      throw new Error(`s8 (alice): Alice's .git/info/exclude was written without a local private write: ${JSON.stringify(excludeAfterCounts)}`);
+    }
+    await hand.run(async (notePath: string) => {
+      const { app } = window as any;
+      await app.workspace.openLinkText(notePath, "", false);
+      await new Promise(r => setTimeout(r, 250));
+      app.commands.executeCommandById("orbit:alphaino.open");
+    }, NOTE);
+    await hand.until("Alice AlphainO open", () => Boolean(document.querySelector(".orbit-chat-writing .cm-content")?.getClientRects().length));
+    await capture("s8-3-alice-no-leak");
+    say("s8-alice-checked");
+    await hear("s8-bob-checked");
+    await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-alphaino.chat"); });
+    await trace("after member private chat");
+    return {
+      maintains: teamStatus.maintains,
+      pulledSharedMarker: sharedMarker,
+      aliceChatsCount: aliceChats.chats.length,
+      directReadRefused: !directRead.ok,
+      leakHits,
+      gitAudit: aliceAudit,
+      excludeCounts: excludeAfterCounts,
+    };
+  }
+
+  await hear("s8-ready");
+  say("s8-ready");
+
+  const beforeCalls = providers.answers.length;
+  const beforeNotices = await readNotices();
+  const tag = order.run.replace(/[^a-z0-9]/gi, "").slice(0, 8);
+  const qCanary = `amber lantern harbor ${tag}`;
+  const aCanary = `velvet compass ${tag}`;
+  const q2Canary = `silver lighthouse ${tag}`;
+  const a2Canary = `copper sextant ${tag}`;
+  const question = `Bob private note ${qCanary}: check both paragraphs quietly.`;
+  const question2 = `Follow-up ${q2Canary}: confirm the private history stayed local.`;
+
+  await hand.run(async (notePath: string) => {
+    const { app } = window as any;
+    await app.workspace.openLinkText(notePath, "", false);
+    await new Promise(r => setTimeout(r, 250));
+    app.workspace.activeEditor?.editor?.focus();
+    await new Promise(r => setTimeout(r, 100));
+    app.commands.executeCommandById("orbit:alphaino.open-new");
+  }, NOTE);
+  await hand.until(
+    "Bob private chat composer open",
+    () => Boolean(document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content")?.getClientRects().length),
+  );
+  await hand.until(
+    "Bob private chat device-only notice",
+    () => Boolean(document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]')?.innerText.includes("This private chat stays on this device")),
+  );
+  await capture("s8-1-bob-private-open");
+
+  await hand.reach(
+    "Bob private chat box",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content"),
+  );
+  for (const ch of question) await hand.type(ch);
+
+  const askingP = waitAsking(20_000);
+  await hand.reach(
+    "Bob send private chat",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .orbit-composer-foot button.mod-cta"),
+  );
+  const asking = await askingP;
+  if (!asking.body.includes(qCanary) || !asking.body.includes(NOTE_QUOTE)) {
+    throw new Error(`s8 (bob): private chat model request missed question or note passage: ${asking.body.slice(0, 600)}`);
+  }
+  asking.say(`Private reply for Bob only (${aCanary}): `);
+  await sleep(150);
+  asking.say("both paragraphs stay on this device.");
+  asking.end();
+
+  await hand.until(
+    "Bob private chat answered (1st)",
+    (q: string, a: string) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const entries = [...thread.querySelectorAll<HTMLElement>("[data-entry]")];
+      const text = thread.innerText;
+      return entries.length >= 2 && text.includes(q) && text.includes(a) && !text.includes("Working");
+    },
+    qCanary,
+    aCanary,
+  );
+
+  // Send a second follow-up question in the same private chat (#25156).
+  await hand.reach(
+    "Bob private chat box (2nd)",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content"),
+  );
+  for (const ch of question2) await hand.type(ch);
+  const asking2P = waitAsking(20_000);
+  await hand.reach(
+    "Bob send 2nd private chat",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .orbit-composer-foot button.mod-cta"),
+  );
+  const asking2 = await asking2P;
+  if (!asking2.body.includes(q2Canary) || !asking2.body.includes(qCanary) || !asking2.body.includes(aCanary)) {
+    throw new Error(`s8 (bob): 2nd private chat request missed follow-up or prior exchange: ${asking2.body.slice(0, 600)}`);
+  }
+  asking2.say(`Second private reply for Bob only (${a2Canary}): `);
+  await sleep(150);
+  asking2.say("history stayed private on this device.");
+  asking2.end();
+
+  await hand.until(
+    "Bob private chat answered (2nd)",
+    (q2: string, a2: string) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const entries = [...thread.querySelectorAll<HTMLElement>("[data-entry]")];
+      const text = thread.innerText;
+      return entries.length >= 4 && text.includes(q2) && text.includes(a2) && !text.includes("Working");
+    },
+    q2Canary,
+    a2Canary,
+  );
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await capture("s8-2-bob-private-answered");
+
+  const allCanaries = [qCanary, aCanary, q2Canary, a2Canary] as const;
+  const listed = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+  const bobChat = listed.chats.find(c => !c.member && c.title.includes(qCanary));
+  if (!bobChat) {
+    throw new Error(`s8 (bob): private chat not found in alphaino.list-chats: ${JSON.stringify(listed.chats)}`);
+  }
+  const chatDetail = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
+  for (const needle of allCanaries) {
+    if (!chatDetail.turns.some(t => t.words.includes(needle))) {
+      throw new Error(`s8 (bob): alphaino.get-chat missing "${needle}": ${JSON.stringify(chatDetail)}`);
+    }
+  }
+
+  let privateChatHits: { file: string; needle: string }[] = [];
+  await see("Bob persisted both private exchanges under Orbit-Ob/private/", async () => {
+    const files = await listPrivateFiles(vault);
+    const hits: { file: string; needle: string }[] = [];
+    for (const rel of files) {
+      if (!rel.startsWith("Orbit-Ob/private/")) continue;
+      const raw = await readFile(join(vault, rel), "utf8").catch(() => "");
+      for (const needle of allCanaries) {
+        if (raw.includes(needle)) hits.push({ file: rel, needle });
+      }
+    }
+    privateChatHits = hits;
+    return allCanaries.every(needle => hits.some(h => h.needle === needle));
+  }, { tries: 25, waitMs: 300 });
+
+  const afterPrivate = await listPrivateFiles(vault);
+  const afterGitignore = await readGitignore();
+  if (hasPrivateGitignoreRules(afterGitignore)) {
+    throw new Error("s8 (bob): .gitignore unexpectedly changed to include Orbit private rules");
+  }
+  const excludeAfter = await readGitInfoExclude();
+  const excludeAfterCounts = countPrivateRules(excludeAfter);
+  if (excludeAfterCounts.current !== 1 || excludeAfterCounts.legacy !== 1) {
+    throw new Error(`s8 (bob): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeAfterCounts)}`);
+  }
+  const checkIgnore = await gitCheckIgnorePrivate(vault);
+  if (!checkIgnore.current.includes("info/exclude") || !checkIgnore.legacy.includes("info/exclude")) {
+    throw new Error(`s8 (bob): git check-ignore did not resolve through info/exclude: ${JSON.stringify(checkIgnore)}`);
+  }
+  const bobAudit = await gitPrivateAudit(vault);
+  const dryAdd = await gitDryRunAddPrivate(vault);
+  if (bobAudit.status.length || bobAudit.tracked.length || bobAudit.history.length || dryAdd.length) {
+    throw new Error(`s8 (bob): private files entered git or dry-run git add -A: ${JSON.stringify({ bobAudit, dryAdd })}`);
+  }
+  const newNotices = (await readNotices()).slice(beforeNotices.length);
+  const unexpectedNotice = findSourcesNotice(newNotices, "");
+  if (unexpectedNotice) {
+    issues.push(`s8 (bob): unexpected private/sources notice during member private chat: ${unexpectedNotice}`);
+  }
+
+  // Restart Bob's Obsidian and prove the private chat + answer survive restart (#25115).
+  const runningBob = getHost();
+  if (!runningBob) throw new Error("s8 (bob): missing Obsidian host before restart");
+  const quitRes = await runningBob.quit();
+  host = null;
+  if (!quitRes.gone || !quitRes.portClosed) {
+    throw new Error(`s8 (bob): Obsidian did not close cleanly before restart: ${JSON.stringify(quitRes)}`);
+  }
+  await launch(false);
+  await syncSettled(12);
+  const listedAfterRestart = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+  const bobChatAfterRestart = listedAfterRestart.chats.find(c => c.chat === bobChat.chat && !c.member);
+  if (!bobChatAfterRestart) {
+    throw new Error(`s8 (bob): private chat ${bobChat.chat} missing after restart: ${JSON.stringify(listedAfterRestart.chats)}`);
+  }
+  const chatAfterRestart = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
+  for (const needle of allCanaries) {
+    if (!chatAfterRestart.turns.some(t => t.words.includes(needle))) {
+      throw new Error(`s8 (bob): private chat turn missing "${needle}" after restart: ${JSON.stringify(chatAfterRestart)}`);
+    }
+  }
+  await mustOp("alphaino.open", { chat: bobChat.chat });
+  await hand.until(
+    "Bob private chat visible after restart",
+    (needles: readonly string[]) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const text = thread.innerText;
+      return needles.every(n => text.includes(n));
+    },
+    allCanaries,
+  );
+  await capture("s8-2b-bob-after-restart");
+
+  const sharedMarker = `Shared sync check after Bob private chat (${tag}).`;
+  const beforeRefs = await remoteRefsDigest();
+  await hand.run(async (path: string, line: string) => {
+    const v = (window as any).app.vault;
+    await v.process(v.getAbstractFileByPath(path), (old: string) => old + "\n" + line + "\n");
+  }, NOTE, sharedMarker);
+  const pushed = await waitAnyRemoteChange(beforeRefs, 12_000);
+  if (pushed.next === beforeRefs) {
+    await see("Bob pushed post-private shared edit to remote", async () => {
+      await callOp("sync.now", {});
+      const now = await remoteRefsDigest();
+      return Boolean(now && now !== beforeRefs);
+    }, { tries: 20, waitMs: 500 });
+  }
+  await syncSettled(12);
+  say("s8-bob-synced", { chatId: bobChat.chat, qCanary, aCanary, q2Canary, a2Canary, sharedMarker });
+  await hear("s8-alice-checked");
+
+  const linesOf = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const remoteAudit = await gitPrivateAudit(remote, true);
+  const remoteCanaryHits: Record<string, string[]> = {};
+  for (const needle of allCanaries) {
+    const hits = linesOf(await git(remote, ["log", "--all", "-S", needle, "--oneline"], home));
+    if (hits.length) remoteCanaryHits[needle] = hits;
+  }
+  const remoteQHits = remoteCanaryHits[qCanary] ?? [];
+  const remoteAHits = remoteCanaryHits[aCanary] ?? [];
+  const remoteGitignore = await git(remote, ["show", "collab:.gitignore"], home);
+  if (remoteAudit.history.length || remoteAudit.tree.length || Object.keys(remoteCanaryHits).length) {
+    throw new Error(`s8 (bob): private content leaked into shared remote repo: ${JSON.stringify({ remoteAudit, remoteCanaryHits })}`);
+  }
+  if (hasPrivateGitignoreRules(remoteGitignore)) {
+    throw new Error("s8 (bob): remote collab:.gitignore unexpectedly contains Orbit private rules");
+  }
+  const bobAuditFinal = await gitPrivateAudit(vault);
+  const dryAddFinal = await gitDryRunAddPrivate(vault);
+  if (bobAuditFinal.status.length || bobAuditFinal.tracked.length || bobAuditFinal.history.length || dryAddFinal.length) {
+    throw new Error(`s8 (bob): private files entered Bob git state after sync: ${JSON.stringify({ bobAuditFinal, dryAddFinal })}`);
+  }
+  say("s8-bob-checked");
+  await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-alphaino.chat"); });
+  await trace("after member private chat");
+  return {
+    maintains: teamStatus.maintains,
+    chatId: bobChat.chat,
+    turns: chatDetail.turns.length,
+    survivedRestart: true,
+    turnsAfterRestart: chatAfterRestart.turns.length,
+    modelCalls: providers.answers.length - beforeCalls,
+    privateFiles: afterPrivate,
+    privateChatHits,
+    excludeBeforeCounts,
+    excludeAfterCounts,
+    checkIgnore,
+    dryAdd: dryAddFinal,
+    gitAudit: bobAuditFinal,
+    remoteAudit,
+    remoteQHits,
+    remoteAHits,
+    newNotices,
+  };
+}
+
 async function runStory1() {
   const details: Record<string, unknown> = {};
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error("s1: kit .gitignore unexpectedly already includes Orbit private rules");
+  }
+  const beforeNotices = await readNotices();
   const timings: {
     trial: number;
     sendToAtWorkMs: number;
@@ -736,13 +1334,9 @@ async function runStory1() {
       await new Promise(r => setTimeout(r, 250));
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
-    await hand.until("composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please check both paragraphs.");
-    await hand.until("terms strip shows Alice Mac", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Alice Mac") && txt.includes("shared discussion");
-    });
+    await hand.until("terms strip shows Alice Mac", hasSurfaceText, SURFACE, "Alice Mac", "shared discussion");
     await capture("s1-1-bob-before-send");
 
     const beforeRefs = await remoteRefsDigest();
@@ -752,7 +1346,7 @@ async function runStory1() {
     log("s1a: pressing Send request");
     await hand.press("confirm send", "Send request");
     log("s1a: waiting for bob comment posted");
-    await hand.until("bob comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    await hand.until("bob comment posted", (surface: string) => document.querySelectorAll(`${surface} [data-entry]`).length >= 1, SURFACE);
     log("s1a: bob comment posted; waiting remote change");
     const push1 = await waitAnyRemoteChange(beforeRefs, 8_000);
     log(`s1a: remote changed in ${push1.ms}ms (auto=${push1.auto}); settling sync`);
@@ -785,9 +1379,9 @@ async function runStory1() {
     details.s1aEntries = await readDialogEntries();
     details.s1aDialog = await readDialogText();
 
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Second check please.");
-    await hand.until("terms strip second", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+    await hand.until("terms strip second", hasSurfaceText, SURFACE, "Alice Mac");
     const beforeRefs2 = await remoteRefsDigest();
     await pressDialogButton("bob reply", "Reply");
     await sleep(400);
@@ -816,10 +1410,7 @@ async function runStory1() {
       return list.some(t => t.thread === reverseThread) ? true : null;
     }, { tries: 20, waitMs: 400 });
     await openThreadDialog(reverseThread);
-    await hand.until("bob approval needed", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
-    });
+    await hand.until("bob approval needed", hasSurfaceText, SURFACE, "Your approval is needed", "Always allow this device");
     await capture("s1-6-bob-approval");
 
     const askingP = waitAsking(20_000);
@@ -827,10 +1418,7 @@ async function runStory1() {
     const asking = await askingP;
     asking.say("Bob’s helper checked the schedule: all clear.");
     asking.end();
-    await hand.until("bob reverse answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Bob’s helper checked the schedule: all clear.");
-    });
+    await hand.until("bob reverse answered", hasSurfaceText, SURFACE, "Bob’s helper checked the schedule: all clear.");
     await trace("reverse on Bob");
     await capture("s1-7-bob-answered");
     details.s1cEntries = await readDialogEntries();
@@ -841,9 +1429,9 @@ async function runStory1() {
     await closeDialogs();
     await openThreadDialog(threadId);
     for (let trial = 1; trial <= 3; trial += 1) {
-      await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+      await clickComposer();
       await mentionRemoteAgent(otherAgentName, otherDeviceName, `Timing check #${trial}.`);
-      await hand.until("terms strip timing", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Alice Mac"));
+      await hand.until("terms strip timing", hasSurfaceText, SURFACE, "Alice Mac");
       const prevRefs = await remoteRefsDigest();
       const t0 = Date.now();
       await pressDialogButton(`timing ${trial} reply`, "Reply");
@@ -899,10 +1487,7 @@ async function runStory1() {
       return list.some(t => t.thread === threadId) ? true : null;
     }, { tries: 25, waitMs: 400 });
     await openThreadDialog(threadId);
-    await hand.until("alice approval needed", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Your approval is needed") && txt.includes("Always allow this device");
-    });
+    await hand.until("alice approval needed", hasSurfaceText, SURFACE, "Your approval is needed", "Always allow this device");
     await capture("s1-2-alice-approval");
 
     const beforeWorkRefs = await remoteRefsDigest();
@@ -910,7 +1495,7 @@ async function runStory1() {
     await pressDialogButton("alice always allow", "Always allow this device");
     const asking1 = await asking1P;
     asking1.say("Alice’s helper checked both paragraphs: ");
-    await hand.until("alice working visible", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Working"));
+    await hand.until("alice working visible", hasSurfaceText, SURFACE, "Working");
     await capture("s1-3-alice-working");
     await waitAnyRemoteChange(beforeWorkRefs, 8_000);
     await syncSettled(6);
@@ -919,10 +1504,7 @@ async function runStory1() {
     await hear("s1a-bob-saw-working");
     asking1.say("they match.");
     asking1.end();
-    await hand.until("alice answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Alice’s helper checked both paragraphs: they match.");
-    });
+    await hand.until("alice answered", hasSurfaceText, SURFACE, "Alice’s helper checked both paragraphs: they match.");
     await observeAnswer("first on Alice", "Please check both paragraphs.");
     await capture("s1-4-alice-answered");
     details.s1aEntries = await readDialogEntries();
@@ -942,10 +1524,7 @@ async function runStory1() {
     const asking2 = await asking2P;
     asking2.say("Second check from Alice’s helper: confirmed without asking again.");
     asking2.end();
-    await hand.until("alice second answered", () => {
-      const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-      return txt.includes("Second check from Alice’s helper: confirmed without asking again.");
-    });
+    await hand.until("alice second answered", hasSurfaceText, SURFACE, "Second check from Alice’s helper: confirmed without asking again.");
     await syncSettled(6);
     await observeAnswer("second on Alice", "Second check please.");
     await capture("s1-5-alice-second");
@@ -960,15 +1539,14 @@ async function runStory1() {
       await new Promise(r => setTimeout(r, 250));
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
-    await hand.until("alice composer ready", () => Boolean(document.querySelector('[role="dialog"] .orbit-composer .cm-content')));
-    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await clickComposer();
     await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please confirm the schedule.");
-    await hand.until("terms strip shows Bob Mac", () => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes("Bob Mac"));
+    await hand.until("terms strip shows Bob Mac", hasSurfaceText, SURFACE, "Bob Mac");
     await capture("s1-6-alice-before-send");
     await pressDialogButton("alice comment", "Comment");
     await hand.until("alice first-use confirm", () => document.body.innerText.includes("Send request"));
     await hand.press("alice confirm send", "Send request");
-    await hand.until("alice comment posted", () => document.querySelectorAll('[role="dialog"] [data-entry]').length >= 1);
+    await hand.until("alice comment posted", (surface: string) => document.querySelectorAll(`${surface} [data-entry]`).length >= 1, SURFACE);
     await syncSettled(10);
     const allThreads = await listThreadsForNote();
     const reverseThread = allThreads.find(t => t.thread !== threadId)?.thread;
@@ -1001,11 +1579,11 @@ async function runStory1() {
       const beforeWork = await remoteRefsDigest();
       const asking = await askingP;
       asking.say(`Timing answer #${trial} `);
-      await hand.until("alice timing working", (question: string) => {
-        const text = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
+      await hand.until("alice timing working", (surface: string, question: string) => {
+        const text = [...document.querySelectorAll<HTMLElement>(surface)].filter(el => el.getClientRects().length).map(el => el.innerText).join("\n");
         const start = text.lastIndexOf(question);
         return start >= 0 && text.slice(start).includes("Working");
-      }, `Timing check #${trial}.`);
+      }, SURFACE, `Timing check #${trial}.`);
       const push2Res = await waitAnyRemoteChange(beforeWork, 8_000);
       await syncSettled(4);
       say(`timing-${trial}-working`, { pull1Ms, push2Ms: push2Res.ms });
@@ -1015,10 +1593,7 @@ async function runStory1() {
       asking.say("from Alice’s helper.");
       asking.end();
       const expectedAns = `Timing answer #${trial} from Alice’s helper.`;
-      await hand.until("alice timing answered", (words: string) => {
-        const txt = document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "";
-        return txt.includes(words);
-      }, expectedAns);
+      await hand.until("alice timing answered", hasSurfaceText, SURFACE, expectedAns);
       const push3Res = await waitAnyRemoteChange(beforeAns, 8_000);
       await syncSettled(4);
       say(`timing-${trial}-answered`, { push3Ms: push3Res.ms });
@@ -1027,6 +1602,48 @@ async function runStory1() {
   }
 
   await trace("after trials");
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await see("s1 kept private sources under Orbit-Ob/private/", async () => {
+    const files = await listPrivateFiles(vault);
+    const list = await listPrivateReadings();
+    return files.some(f => f.startsWith("Orbit-Ob/private/")) && list.some(r => r.private && r.sources > 0);
+  }, { tries: 25, waitMs: 300 });
+  const privateFiles = await listPrivateFiles(vault);
+  const readings = await listPrivateReadings();
+  const gitAudit = await gitPrivateAudit(vault);
+  const remoteAudit = !order.seed ? await gitPrivateAudit(remote, true) : null;
+  const excludeCounts = countPrivateRules(await readGitInfoExclude());
+  const checkIgnore = await gitCheckIgnorePrivate(vault);
+  const dryAdd = await gitDryRunAddPrivate(vault);
+  const notices = (await readNotices()).slice(beforeNotices.length);
+  const sourcesNotice = findSourcesNotice(notices, await readDialogText());
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s1 (${order.role}): .gitignore unexpectedly changed to include Orbit private rules`);
+  }
+  if (excludeCounts.current !== 1 || excludeCounts.legacy !== 1) {
+    throw new Error(`s1 (${order.role}): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeCounts)}`);
+  }
+  if (!checkIgnore.current.includes("info/exclude") || !checkIgnore.legacy.includes("info/exclude")) {
+    throw new Error(`s1 (${order.role}): git check-ignore did not match info/exclude: ${JSON.stringify(checkIgnore)}`);
+  }
+  if (gitAudit.status.length || gitAudit.tracked.length || gitAudit.history.length || dryAdd.length) {
+    throw new Error(`s1 (${order.role}): private files entered git or dry-run add: ${JSON.stringify({ gitAudit, dryAdd })}`);
+  }
+  if (remoteAudit && (remoteAudit.history.length || remoteAudit.tree.length)) {
+    throw new Error(`s1: private files entered shared remote repo: ${JSON.stringify(remoteAudit)}`);
+  }
+  if (sourcesNotice) {
+    issues.push(`s1 (${order.role}): unexpected unkept-sources notice after auto-exclude: ${sourcesNotice}`);
+  }
+  details.privateFiles = privateFiles;
+  details.readings = readings;
+  details.gitAudit = gitAudit;
+  details.remoteAudit = remoteAudit;
+  details.excludeCounts = excludeCounts;
+  details.checkIgnore = checkIgnore;
+  details.dryAdd = dryAdd;
+  details.notices = notices;
+  details.sourcesNotice = sourcesNotice;
   return details;
 }
 
@@ -1073,6 +1690,12 @@ try {
     await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: false });
     await syncSettled(12);
   }
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`init (${order.role}): .gitignore unexpectedly contains Orbit private rules at startup`);
+  }
+  if (hasPrivateExcludeRules(await readGitInfoExclude())) {
+    throw new Error(`init (${order.role}): .git/info/exclude unexpectedly contains Orbit private rules before any private write`);
+  }
   const storyOut: Record<string, unknown> = {};
   report.stories = storyOut;
   for (const story of order.stories) {
@@ -1082,11 +1705,13 @@ try {
     else if (story === "s4" && storyOut.s1) storyOut.s4 = await withdrawalAndStop();
     else if (story === "s5" && storyOut.s1) storyOut.s5 = storyOut.s7 = await whileWorking();
     else if (story === "s6" && storyOut.s1) storyOut.s6 = await permissions();
+    else if (story === "s8") storyOut.s8 = await privateChatAsMember(Boolean(storyOut.s1));
     else throw new Error(`unknown story: ${story}`);
   }
   report.consoleErrors = getHost()?.consoleErrors ?? [];
   report.ok = !issues.length;
 } catch (error) {
+  report.consoleErrors = getHost()?.consoleErrors ?? [];
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
   if (!String(report.error).includes('got "failed"')) say("failed");
   if (getHost()?.cdp && report.pairing) {

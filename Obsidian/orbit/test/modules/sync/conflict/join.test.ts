@@ -488,6 +488,28 @@ test("core-168: a concurrent edit remembered by the old path under a rename surf
   assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
 });
 
+test("issue 120: repeated identical pre-rename Sync uploads link a moved note's offline edit as a whole-file conflict", { tags: ["sync.merge-text"] }, async () => {
+  const base = "# Note\n\nFirst paragraph base.\n\nSecond paragraph base.\n";
+  const edit = base + "\nSentence appended by B.\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(base, "a"));
+  d.disk.set(trip, side(edit, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:538", text: base },
+    { path: trip, id: "obsidian-sync:536", text: base },
+    { path: trip, id: "obsidian-sync:533", text: base },
+  ];
+  for (const path of [moved, trip]) d.history.set(path, shared);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), base);
+  assert.equal(new TextDecoder().decode(d.disk.get(trip)!.bytes!), edit);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [base, edit].sort());
+  assert.ok(issue.first.copy?.path && issue.second.copy?.path);
+});
+
 test("only a host-attested copy with a common history may join automatically; a name alone only offers comparison", { tags: ["sync.merge-text"] }, async () => {
   const d = bench();
   versions(d, trip, copy);

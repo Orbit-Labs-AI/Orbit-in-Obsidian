@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { announce, dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
+import { announce, dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, reminderStatus, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import { sends } from "../../../src/contracts/detail.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
@@ -15,7 +15,8 @@ import { Work } from "../../../src/modules/task/work.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { beginningOf } from "../../../src/shared/due.ts";
 import { message } from "../../../src/modules/calendar/reminders.ts";
-import { screens } from "../../../src/ui/index.ts";
+import { statusSign } from "../../../src/contracts/layout.ts";
+import { screens, state } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { ActiveWorld as World, Device } from "../../kit/world/world.ts";
 import { Device as Member, taskModules, only } from "../task/fixture.ts";
@@ -199,9 +200,11 @@ class Computer extends Device {
 
 class Desktop extends Computer {
   readonly opened: unknown[] = [];
+  readonly language = state<"zh" | "en">("zh");
   override setup() {
     const setup = super.setup();
-    return { ...setup, services: [...setup.services!, [screens, {
+    return { ...setup, language: () => this.language.value, services: [...setup.services!, [screens, {
+      host: { language: this.language },
       open: async (view: { id: string }, input: unknown) => { this.opened.push([view.id, input]); },
     }] as const] };
   }
@@ -241,6 +244,8 @@ function watchCount({ orbit }: Device) {
   return () => words;
 }
 
+const unreadWords = (count: number, lang: "zh" | "en" = "zh") => count === 0 ? "" : lang === "zh" ? count === 1 ? "1 条未读提醒" : `${count} 条未读提醒` : count === 1 ? "1 unread reminder" : `${count} unread reminders`;
+
 test("two offline readers merge different marks, update both desktop counts and drop older days on the next read", { tags: ["calendar.acknowledge", "calendar.dialog"] }, async () => {
   const world = new World(16), hub = new Hub(world);
   const a = new Computer(world, [...taskModules, calendar]), b = new Computer(world, [...taskModules, calendar]);
@@ -251,11 +256,11 @@ test("two offline readers merge different marks, update both desktop counts and 
   await meet();
   const { reminders } = await right.call(listReminders, {});
   assert.equal(reminders.length, 2);
-  assert.deepEqual([here(), there()], ["2", "2"]);
+  assert.deepEqual([here(), there()], [unreadWords(2), unreadWords(2)]);
   await left.call(markRead, { reminders: [reminders[0]!.reminder] });
-  assert.deepEqual([here(), there()], ["1", "2"]);
+  assert.deepEqual([here(), there()], [unreadWords(1), unreadWords(2)]);
   await right.call(markRead, { reminders: [reminders[1]!.reminder] });
-  assert.deepEqual([here(), there()], ["1", "1"]);
+  assert.deepEqual([here(), there()], [unreadWords(1), unreadWords(1)]);
   await meet();
   assert.deepEqual([here(), there()], ["", ""]);
   for (const { call } of [left, right]) assert.equal((await call(listReminders, {})).unread, 0);
@@ -266,7 +271,7 @@ test("two offline readers merge different marks, update both desktop counts and 
   assert.deepEqual(Object.values([...left.orbit.me.all(readReminders)][0]!.read), [left.on(1)]);
   await meet();
   assert.equal((await right.call(listReminders, {})).unread, 1);
-  assert.deepEqual([here(), there()], ["1", "1"]);
+  assert.deepEqual([here(), there()], [unreadWords(1), unreadWords(1)]);
 });
 
 test("My reminders leads to dates first in the Inbox, or to today when the Inbox is off; its count stays independent of the message", { tags: ["calendar.dialog", "calendar.open"] }, async () => {
@@ -279,16 +284,42 @@ test("My reminders leads to dates first in the Inbox, or to today when the Inbox
   assert.equal(count(), "");
   await task("Later", { due: on(2) });
   await task("Earlier", { due: on(-1) });
-  assert.equal(count(), "2");
+  assert.equal(count(), unreadWords(2));
   await call(openReminders, {});
   assert.deepEqual(device.opened, [["inbox.main", undefined]]);
   assert.equal((await call(listWaiting, { limit: 1 })).entries[0]?.title, "Earlier");
   const { reminders } = await call(listReminders, {});
   await call(markRead, { reminders: [reminders[0]!.reminder] });
-  assert.equal(count(), "1");
+  assert.equal(count(), unreadWords(1));
   await call(switchModule, { module: "inbox", on: false, for: "device" });
   await call(openReminders, {});
   assert.deepEqual(device.opened[1], ["calendar.main", { day: on(0) }]);
+});
+
+test("the reminder status is a signed bell that names unread reminders in both languages and disappears at zero", { tags: ["calendar.dialog", "calendar.reminders"] }, async () => {
+  const device = new Desktop(new World(19), [...taskModules, calendar]);
+  const { call, task, on, world } = await desk(device);
+  assert.equal(statusSign(reminderStatus.data), true);
+  assert.equal(reminderStatus.data.icon, "bell");
+  await call(updateSettings, { for: "person", set: { [remind.id]: false } });
+  const words = watchCount(device);
+  await world.run();
+  assert.equal(words(), "");
+  await task("Only one", { due: on(0) });
+  assert.equal(words(), unreadWords(1, "zh"));
+  device.language.value = "en";
+  await world.run();
+  assert.equal(words(), unreadWords(1, "en"));
+  await task("Another", { due: on(1) });
+  await world.run();
+  assert.equal(words(), unreadWords(2, "en"));
+  device.language.value = "zh";
+  await world.run();
+  assert.equal(words(), unreadWords(2, "zh"));
+  const { reminders } = await call(listReminders, {});
+  await call(markRead, { reminders: reminders.map(one => one.reminder) });
+  await world.run();
+  assert.equal(words(), "");
 });
 
 test("on a phone the two legacy commands lead to My reminders without a desktop status item", { tags: ["calendar.dialog"] }, async () => {

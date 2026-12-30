@@ -289,4 +289,30 @@ export const actions: readonly Proof[] = [
       [language, "Escape", null, "the action"],
     ]));
   } },
+  { name: "a SettingSheet keeps a direct button at the left edge and stretches its main act across a phone dialog", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.rest(60);
+    await screen.run(() => {
+      Object.assign(orbit.host.hands, { value: { form: "phone", keyboard: "screen" } });
+      orbit.stand("sheet-owner", () => null);
+      orbit.openDialog(orbit.grounds.get("sheet-owner")!, orbit.lives.get("sheet-owner")!, {
+        title: ["连接", "Connect"], key: "sheet:probe", start: {},
+        draw: () => orbit.h(orbit.SettingSheet, { act: orbit.h(orbit.Button, { label: ["保存", "Save"], tone: "main", onPress: () => {} }) },
+          orbit.h(orbit.Button, { label: ["刷新", "Refresh"], onPress: () => {} }),
+          orbit.sentence(["说明", "Explanation"], {})),
+      });
+    });
+    await screen.rest(90);
+    const seen = await screen.run(() => {
+      const sheet = document.querySelector<HTMLElement>(".orbit-dialog .orbit-setting-sheet")!;
+      const direct = sheet.querySelector<HTMLElement>(":scope > .orbit-button")!, words = direct.querySelector<HTMLElement>(".orbit-button-words")!;
+      const act = sheet.querySelector<HTMLElement>(".orbit-setting-sheet-act")!, main = act.querySelector<HTMLElement>('[data-tone="main"]')!;
+      const s = sheet.getBoundingClientRect(), d = direct.getBoundingClientRect(), w = words.getBoundingClientRect(), a = act.getBoundingClientRect(), m = main.getBoundingClientRect();
+      return { page: Boolean(document.querySelector(".orbit-dialog[data-page]")), wordLeft: Math.round(w.left - s.left), directWidth: Math.round(d.width), sheetWidth: Math.round(s.width), mainWidth: Math.round(m.width), actWidth: Math.round(a.width) };
+    });
+    assert.ok(seen.page, "a phone dialog takes the page");
+    assert.ok(Math.abs(seen.wordLeft) <= 1 && seen.directWidth < seen.sheetWidth / 2, JSON.stringify(seen));
+    assert.ok(Math.abs(seen.mainWidth - seen.actWidth) <= 1, JSON.stringify(seen));
+    await screen.key("Escape");
+  } },
 ];
