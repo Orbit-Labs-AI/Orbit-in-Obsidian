@@ -60,7 +60,6 @@ const DenseTable = component({
     idOfUi: s.own<Ui<{}, {}>["id"]>(),
     say: s.own<(words: Words) => string>(),
     em: s.own<Live<number>>(),
-    room: s.own<Live<number>>(),
     high: s.own<Live<number>>(),
     look: s.own<State<Look>>(),
     edges: s.own<State<"none" | "start" | "end" | "both">>(),
@@ -72,14 +71,15 @@ const DenseTable = component({
   keys: [],
   states: {},
 }, ui => {
-  const { life, ground, host } = ui, { outer, at, idOfUi, say, em, room, high, look, edges, stay, keep } = ui.props.peek();
+  const { life, ground, host } = ui, { outer, at, idOfUi, say, em, high, look, edges, stay, keep } = ui.props.peek();
   const dense = createRef<HTMLElement>(), view = createRef<HTMLElement>(), head = createRef<HTMLElement>();
   const column = state(0), place = state<number | null>(null), held = state(0);
   const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
   const needs = needing(ui, dense, em, () => facts.peek(), 1.2);
   const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
   const gutter = derived(() => GUTTER_PX + (outer.value.chosen && !finger.value ? 16 : 0));
-  const space = derived(() => room.value - (outer.value.actions && !(finger.value && outer.value.onOpen) ? HIGH : 0));
+  const viewport = state(0);
+  const space = derived(() => Math.max(0, (viewport.value - gutter.value) / em.value - (outer.value.actions && !(finger.value && outer.value.onOpen) ? HIGH : 0)));
   /** Until a person sets a width, the columns share the place; from then on each keeps its own. */
   const shared = derived(() => shares(facts.value.map(fact => {
     const own = look.value.widths[fact.id], need = own === undefined ? needs.widthOf(fact) : own / TEXT_PX;
@@ -176,6 +176,7 @@ const DenseTable = component({
   ui.drawn(() => {
     if (!watched && view.current && head.current) {
       watched = true;
+      life.size(view.current, size => { viewport.value = size.width; });
       life.on(head.current, "pointerdown", () => { carried = false; }, { capture: true });
       drag(ground, life, head.current, carry);
       hint(ground, life, view.current, {
@@ -259,7 +260,7 @@ export const Table = component({
         /* A narrow row shows its last facts, and of a table a day or a number tells more than a word. */
         ? list({ ...props, facts: props.facts.toSorted((a, b) => Number(a.end ?? false) - Number(b.end ?? false)), sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
         : [
-            createElement(DenseTable, { key: "dense", outer: ui.props as Live<DenseGiven>, at: ui.at, idOfUi: ui.id, say: ui.say, em, room, high, look, edges, stay, keep }),
+            createElement(DenseTable, { key: "dense", outer: ui.props as Live<DenseGiven>, at: ui.at, idOfUi: ui.id, say: ui.say, em, high, look, edges, stay, keep }),
             createElement("i", { ...ui.at("more"), key: "more", "aria-hidden": "true" }),
           ]);
   };
