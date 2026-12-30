@@ -511,6 +511,7 @@ test("only access guards, and each shared collection is accounted for by one own
     "graph.places": "Any member can position a visible task card on the shared graph.",
     "identity.groups": "Members manage shared mention groups, which grant no roles.",
     "lifecycle.kept": "Settle refreshes the file references of a shared item, not a person's choices.",
+    "notify.subscriptions": "Follow and mute choices are never shared; only the owner’s private records are created or updated.",
     "search.saved": "Save creates private searches only; change and delete require a private row.",
   };
   const withoutRule: string[] = [];

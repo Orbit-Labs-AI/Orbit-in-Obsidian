@@ -4,7 +4,7 @@ import {
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { privateFolder } from "../../contracts/guard.ts";
-import { parseLegacySyncJson } from "./old-turn.ts";
+import { emptyLegacyRoster } from "../../shared/old-roster.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { gitCarries } from "../../contracts/sync.ts";
 import {
@@ -375,10 +375,7 @@ export function createMaintainersPart(
     if (!vacant(eye) || !context.has(teamOrigin)) return false;
     try {
       if (!await context.readyToFoundTeam() || !vacant(eye)) return false;
-      return await context.use(teamOrigin, caller).mayBegin(raw => {
-        const parsed = parseLegacySyncJson(raw);
-        return parsed.ok ? !parsed.value.maintainers.length : /^\s*\{\s*\}\s*$/.test(raw);
-      }, eye.signal);
+      return await context.use(teamOrigin, caller).mayBegin(emptyLegacyRoster, eye.signal);
     } catch (error) {
       if (eye.signal.aborted) throw error;
       return false;

@@ -70,8 +70,8 @@ export class NoteLog {
     if (origin.is === "orbit") return { from: "here", ...origin.by.agent && { agent: origin.by.agent.id } };
     return { from: origin.is === "other" ? "outside" : this.#context.workspace.kind === "solo" ? "mine" : "away" };
   }
-  #hear({ files: changed, moved }: FileChange): void {
-    const now = this.#context.now(), at = new Date(now).toISOString(), tells = this.#things.tellsOfEach(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
+  #hear({ files: changed, moved, at: observed }: FileChange): void {
+    const now = this.#context.now(), at = new Date(observed ?? now).toISOString(), tells = this.#things.tellsOfEach(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
     for (const { path, is, origin } of changed) {
       if ((isNote(path) || is === "created") && tells(path)) this.#put({ path, is: isNote(path) ? is : "attached", at, ...this.#way(origin) }, now);
     }
@@ -219,7 +219,7 @@ export function inDays(things: Things, look: Eye, { before, until, visit, most }
       if (look.by.agent && scope !== "shared") continue;
       lines.push(noteLine(path, is, {
         line, at, from, by: elsewhere(from) ? null : { person: look.by.person, agent }, times, first: began ?? null, private: scope === "private",
-        concerns: agent !== null && made.has(path), fresh: !imported(key) && Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
+        concerns: (agent !== null || from === "away") && made.has(path), fresh: !imported(key) && Boolean(visit && arrived > visit.at) && !(from === "here" && !agent),
       }));
     }
   }

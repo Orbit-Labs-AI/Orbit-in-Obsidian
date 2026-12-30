@@ -1,4 +1,4 @@
-import { guardGit, type GitMaintainerSnapshot, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { guardGit, type GitMaintainerSnapshot, type GuardGit, type SignerLedger, type TeamChecks } from "../../../src/contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { contract, give, implement, offer, type Module } from "../../../src/kernel/index.ts";
 import type { SigningWorld } from "../../kit/world/signing-world.ts";
@@ -41,9 +41,11 @@ export function stubIdentityModule(world: SigningWorld): Module {
   };
 }
 
-export function fakeGuardGit(snapshot: GitMaintainerSnapshot): ReturnType<typeof offer> {
+export function fakeGuardGit(snapshot: GitMaintainerSnapshot | SignerLedger): ReturnType<typeof offer> {
+  let checks: TeamChecks;
   const service: GuardGit = {
-    replayMaintainers: async () => snapshot,
+    ...("head" in snapshot && { bind: (next: TeamChecks) => { checks = next; } }),
+    replayMaintainers: async () => "head" in snapshot ? (await checks.inspect(snapshot)).roster : snapshot,
     signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
     verifyTeamFile: async path => ({ path, headBlob: "a".repeat(40), sha256: "1".repeat(64), trusted: !path.startsWith("Config/"), unverifiable: false, reason: path.startsWith("Config/") ? "untrusted" : "ok", author: "gh-alice" }),
     syncPreCommitHook: async () => ({ status: "skipped" }),

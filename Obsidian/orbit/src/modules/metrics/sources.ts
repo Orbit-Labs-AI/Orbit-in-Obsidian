@@ -1,11 +1,13 @@
-import { watchItems } from "../../shared/points.ts";
+import { identityReads } from "../../contracts/identity.ts";
+import { watchItems, watchPoint } from "../../shared/points.ts";
+import type { CreditContext } from "../../shared/record-credit.ts";
 import { counted, written, type Counted, type CountedSource, type Metric, type MetricId, type Standing } from "../../contracts/metrics.ts";
 import { metricCatalog } from "./catalog.ts";
 import { Refusal, type Context, type Day, type Eye, type Item } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 
 export type Source = Item<{ readonly metrics: readonly Metric[] }, CountedSource>;
-export interface Told { readonly unavailable?: readonly string[]; readonly counted: readonly Counted[]; readonly now: readonly Standing[]; readonly missing: readonly { readonly source: string; readonly why: string }[] }
+export interface Told { readonly credit: CreditContext; readonly unavailable?: readonly string[]; readonly counted: readonly Counted[]; readonly now: readonly Standing[]; readonly missing: readonly { readonly source: string; readonly why: string }[] }
 
 /** The metrics that can be counted now. On the page of one person nothing speaks of members, also in a team. */
 export const metricsOf = (sources: readonly Pick<Source, "data">[], workspace: "solo" | "team", own = workspace === "solo"): readonly Metric[] =>
@@ -16,9 +18,11 @@ export const metricsOf = (sources: readonly Pick<Source, "data">[], workspace: "
 export class Sources {
   readonly #context: Context;
   readonly #sources;
+  readonly #identity;
 
   constructor(context: Context) {
     this.#context = context;
+    this.#identity = context.workspace.kind === "team" ? watchPoint(context, identityReads) : null;
     this.#sources = watchItems<Source>(context.signal, tell => context.items(counted, tell));
   }
 
@@ -45,7 +49,7 @@ export class Sources {
 
   /** All that was done, and how things stand. A source that can't be read is named, and the others stay. */
   async read(look: Eye): Promise<Told> {
-    await this.#sources.ready;
+    await Promise.all([this.#sources.ready, this.#identity?.ready]);
     const unavailable: string[] = [];
     const today = localDay(this.#context.now()) as Day, missing: Told["missing"][number][] = [];
     const told = await Promise.all(this.#sources.now.map(async source => {
@@ -61,6 +65,7 @@ export class Sources {
     }));
     const facts: Counted[] = [];
     for (const source of told) for (const fact of source.counted) facts.push(fact);
-    return { counted: facts, now: told.flatMap(one => one.now), missing, unavailable };
+    const credit: CreditContext = { workspace: this.#context.workspace.kind, identity: this.#identity?.now };
+    return { credit, counted: facts, now: told.flatMap(one => one.now), missing, unavailable };
   }
 }

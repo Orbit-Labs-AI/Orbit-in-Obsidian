@@ -29,12 +29,12 @@ export class NoteInbox implements WaitingSource {
     this.#team = team;
     this.#names = names;
     if (!team) return;
-    context.hear(filesChanged, ({ files }) => {
+    context.hear(filesChanged, ({ files, at = context.now() }) => {
       for (const { path, is, origin } of files) {
         if (!path.toLowerCase().endsWith(".md")) continue;
         const id = "mentions:" + path;
         if (is === "deleted") context.work.forget(id);
-        else context.work.once(id, "idle", from => this.#see(path, origin, from));
+        else context.work.once(id, "idle", from => this.#see(path, origin, at, from));
       }
     });
   }
@@ -44,7 +44,7 @@ export class NoteInbox implements WaitingSource {
     return !!directory && audience([target], directory).some(one => one.me || one.key === this.#context.me);
   }
 
-  async #see(path: string, origin: Origin, from: Speaker): Promise<void> {
+  async #see(path: string, origin: Origin, observed: number, from: Speaker): Promise<void> {
     const team = this.#team, notes = team?.notes.peek(), register = team?.register.peek(), here = this.#context;
     if (!team || !notes || !team.members.peek() || !register || register.privacy(path, here) !== "shared") return;
     const stamp = notes.of(path), names = this.#names.peek();
@@ -67,6 +67,7 @@ export class NoteInbox implements WaitingSource {
     if (!now.length && !previous.length || was?.person === here.me && was.version === page.version) return;
     const own = origin.is === "typed" || origin.is === "orbit" && origin.by.person === here.me;
     const matches = matchedPassages(previous.map(one => plain(one.words)), now.map(one => plain(one.words)), !own && propertiesOf(tree)?.orbit_notify_rewrites !== false);
+    const since = new Date(observed).toISOString();
     const parts = now.map((one, index) => {
       const at = matches[index], earlier = at === undefined ? undefined : previous[at];
       const renew = !own && (!earlier || one.targets.length > earlier.targets.length);
@@ -74,7 +75,7 @@ export class NoteInbox implements WaitingSource {
       return {
         ...one, entry: earlier?.entry ?? "mention/" + round,
         round: renew ? round : earlier?.round ?? "",
-        since: renew ? new Date(here.now()).toISOString() : earlier?.since ?? null,
+        since: renew ? since : earlier?.since ?? null,
       };
     });
     const update = { parts, version: page.version, current };

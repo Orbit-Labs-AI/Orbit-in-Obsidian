@@ -252,7 +252,9 @@ test("a device that got a new key says so in a sentence of its own and asks once
   let now = await page(mac);
   assert.deepEqual(now.bars.map(({ id }) => id), ["new"]);
   assert.equal(now.asks?.source, former);
-  says(now.bars[0]!.text, /当作新设备：核对码换了.*以前在这里写的是你吗？回答只改变显示的名字。$/, /counts this device as a new one: its comparison code has changed.*Did you write here before\? Your answer changes names only\.$/);
+  says(now.bars[0]!.text,
+    "恢复备份、复制仓库或换人使用之后，Orbit 会把这台设备当作新设备：核对码换了，它和你的其他设备要重新互相确认。回答只改变显示的名字。",
+    "After a restored backup, a copied vault or a change of person, Orbit counts this device as a new one: its comparison code has changed, and it and your other devices have to confirm each other again. Your answer changes names only.");
   says(now.lead, /^你在这台设备上使用这个仓库。“iPad”也在用它/, /^You use this vault on this device\. iPad uses it too/);
   assert.deepEqual(now.devices.map(({ row }) => row.name), ["iPad", "Mac"], "the device of before is no other device");
   assert.equal(mac.identity.byline(wrote).you, false);

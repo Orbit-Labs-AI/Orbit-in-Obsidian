@@ -165,9 +165,9 @@ export const ViewNews = component({
   }
   if (!row || !opened.changed.value) return null
   if (clash) {
-    const stamp = clash.wrote ?? (clash.by ? { by: clash.by } : null), by = authorOf(stamp)
-    const credited = !clash.wrote || board.credits(clash.wrote, row.$.private)
-    const named = stamp && by && credited ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
+    const { wrote } = clash
+    const named = authorOf(wrote) && board.credits(wrote, row.$.private) ? board.author(wrote) : null
+    const who = named && !named.you ? authorLabel(named) : null
     return h(AlertBar, {
       tone: "warn",
       text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }),

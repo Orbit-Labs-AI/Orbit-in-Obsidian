@@ -1,4 +1,6 @@
 import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, taskChangeWriter, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
+import { notifyModule } from "../../contracts/notify.ts";
+import { follows, subscriptionSubject } from "../../contracts/subscriptions.ts";
 import { implement, Refusal, type Eye, type Name } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
@@ -33,7 +35,9 @@ export default implement(activityModule, context => {
     const byHand = (one: Happened) => Boolean(one.by && !one.by.agent && things.isMine(one.by.person)), by = (one: Happened) => (id: string): boolean => id === "me" ? byHand(one) : id === "mine" ? one.from === "mine" : id === "agents" ? Boolean(one.by?.agent)
       : id === "others" ? one.from === "others" : id === "outside" ? one.from === "outside" : id === whoOf(one);
     const holds = (one: Happened) => [one.title, one.under, one.path, one.says.zh, one.says.en, one.by?.agent, one.by && eye.nameOf(one.by.person)].some(part => part && foldText(part).includes(asked));
-    return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns) && (own !== false || !byHand(one)) && (!people?.length || people.some(by(one)))
+    const personal = concerns && context.workspace.kind === "team" && !eye.by.agent && context.isOn(notifyModule);
+    const followed = (one: Listed) => personal && !byHand(one) && follows(eye, one, things.register) && subscriptionSubject(eye, one, things.register);
+    return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns || !!followed(one)) && (own !== false || !byHand(one)) && (!people?.length || people.some(by(one)))
       && (kinds?.length ? kinds.some(id => id === one.event || one.event !== MOVED && one.event.startsWith(`${id}.`)) : one.event !== MOVED)
       && (!place || one.place === place || one.item === place || one.path === place || Boolean(one.place?.startsWith(`${place}/`))) && (!asked || holds(one));
   };

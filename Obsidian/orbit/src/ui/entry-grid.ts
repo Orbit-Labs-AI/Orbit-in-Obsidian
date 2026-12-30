@@ -50,6 +50,12 @@ export function entryName(row: Row, how: EntryLayout, say: Say, host: Host) {
   ];
 }
 
+export function inlineFact(at: Doing["at"], say: Say, fact: Fact<Row>, cell: Cell, end = false) {
+  return createElement("span", { ...at("fact", { end }), key: fact.id },
+    createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "),
+    drawCell(say, cell));
+}
+
 export function factCell(at: Doing["at"], fact: Fact<Row>, content: Child | string | number) {
   return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, content);
 }

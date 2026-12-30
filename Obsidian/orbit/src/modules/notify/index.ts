@@ -1,9 +1,11 @@
 import { reminded } from "../../contracts/calendar.ts";
 import { showing } from "../../contracts/detail.ts";
+import { fileRegister, registerChanged, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
 import { groupMinutes, here, limits, mobileBanners, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
+import { preference, subscriptionSubject, subscriptions } from "../../contracts/subscriptions.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { check } from "./check.ts";
@@ -11,7 +13,10 @@ import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
 import { personalReports } from "./old.ts";
 import { pace, restUntil } from "./pace.ts";
+import { choices, followed, following } from "./subscriptions.ts";
 import { messages, refusal, tell } from "./tell.ts";
+
+const changeOf = (item: Key, since: string) => digest(JSON.stringify([item, since]));
 
 export default implement(notifyModule, context => {
   const system = context.has(banners) ? context.use(banners) : undefined;
@@ -22,7 +27,9 @@ export default implement(notifyModule, context => {
   let identity: IdentityReads | undefined, daily: Matter | undefined;
   let ready = false, blocked: string | undefined;
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
-  const news = followNews(context, schedule), tests = check(context, system);
+  let files: FileRegister | undefined;
+  const news = followNews(context, schedule, () => files), tests = check(context, system);
+  const current = ({ subject }: Matter) => !subject || !!subscriptionSubject(context, subject, files) && preference(context, subject, files)?.mode !== "mute";
   system?.changed?.(schedule, context.signal);
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
@@ -54,6 +61,10 @@ export default implement(notifyModule, context => {
     if (sign(items) !== asked || missing.size > 0) { if (ready) ask(); else ticked = true; }
   });
   context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
+  context.defer(context.items(fileRegister, items => { files = items[0]?.code; schedule(); }));
+  context.hear(registerChanged, schedule);
+  context.defer(context.rights(schedule));
+  context.defer(context.live(subscriptions, {}, schedule));
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
@@ -87,7 +98,7 @@ export default implement(notifyModule, context => {
       if (daily) live.add(daily.matter);
       keep(one => missing.has(one.source) || live.has(one.matter));
     }
-    const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
+    const inInbox = new Set(entries.flatMap(row => row.since ? [changeOf(row.item, row.since)] : [])), recent = new Map<string, string>();
     if (fresh.length || activity.matters.length) {
       const since = now - minutes * 60_000;
       for (const receipt of context.own.all(told)) {
@@ -96,7 +107,7 @@ export default implement(notifyModule, context => {
         if ((recent.get(receipt.group) ?? "") < receipt.at) recent.set(receipt.group, receipt.at);
       }
     }
-    for (const one of activity.matters) consider(one, !known.has(one.source) && old(one) || !!one.item && inInbox.has(digest(one.item)));
+    for (const one of activity.matters) consider(one, !known.has(one.source) && old(one) || !!one.item && !!one.from && inInbox.has(changeOf(one.item, one.from)));
     const rest = restUntil(context.setting(quietHours), new Date(now));
     const plan = pace(fresh, key => recent.get(key), new Date(now).toISOString(), {
       minutes, rest: rest ?? (resting && Date.parse(resting) <= now ? resting : null),
@@ -123,12 +134,12 @@ export default implement(notifyModule, context => {
       const entry = batch.length === 1 ? byMatter.get(batch[0]!.matter) : undefined;
       const receipts = batch.map(({ matter, group }) => {
         const waiting = byMatter.get(matter);
-        return { matter, group, ...(waiting && { inboxItem: digest(waiting.item) }) };
+        return { matter, group, ...(waiting?.since && { inboxItem: changeOf(waiting.item, waiting.since) }) };
       });
       await caller.call(rememberTold, { told: receipts });
       if (context.signal.aborted) return;
       const source = entry && sources.find(item => item.id === entry.source);
-      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, async () => {
+      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, current, async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
       })) {
         if (!context.signal.aborted && !context.own.get(here, thisDevice)?.receipts) await caller.call(rememberTold, { told: [], receipts: true });
@@ -148,6 +159,7 @@ export default implement(notifyModule, context => {
     alarms: schedule,
     operations: {
       ...tests.operations,
+      ...choices(context, () => files),
       confirmTest(tx, { seen }) {
         const test = seen ? "seen" : "missed";
         if (!tx.get(here, thisDevice)?.test) throw new Refusal("not-allowed", notifyModule.name);
@@ -174,6 +186,8 @@ export default implement(notifyModule, context => {
     gives: {
       "notify.personal-reports": personalReports,
       "notify.test": tests.lines,
+      "notify.following": following,
+      "notify.followed": followed(context),
       "notify.mobile-banners": (_, show) => show([{ kind: "row", id: "notify.mobile", name: mobileBanners.name, what: banners.missing }]),
     },
   };

@@ -102,8 +102,8 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const want = input.also ?? [], daily = want.includes("days"), terms = want.includes("keywords"), score = want.includes("score");
   const onDevice = who === "everyone" && terms && look.readPrivate() ? local : personal;
   const consent = writingConsent(eye);
-  const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, consent, ...local && { here: local } });
-  const roster = team ? population(context, eye, writing, told.counted, consent) : null;
+  const writing = writingOf(eye.all(days), { credit: told.credit, me, device: context.device, who, private: own, consent, ...local && { here: local } });
+  const roster = team ? population(context, eye, writing, told, consent) : null;
   const members = roster?.members ?? new Set([me]);
   const facts = who === "everyone" && roster?.withheld.size
     ? told.counted.filter(fact => !fact.by || !roster.withheld.has(fact.by.person)) : told.counted;

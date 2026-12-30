@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - When it’s your turn to decide, you can save and revise a private suggestion without voting, settling the question or changing any tasks.
@@ -27,9 +28,11 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+- Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
-- On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
+- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
@@ -38,6 +41,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
 - Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
+- In portrait view, the dependency graph gives each task the width below its step heading. In task and project dialogs, the state sign also lets you finish or reopen a task, and overdue days read as in the list.
+- Trash has one “Back to the tasks” button in the header. The footer still shows the deleted task count and lets you load older tasks.
 - On phones, badge icons in Reading view no longer make the line taller.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
@@ -56,12 +61,16 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
+- Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
+- The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
 - When a teammate joins under a name already on the team list and confirms a co-sender invitation, both the writer and the invitee now see the confirmation.
+- When teammates choose different versions of a file, Orbit now names each person only if their choice can be attributed to them.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
 - Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
@@ -87,6 +96,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
+- In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
+- On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

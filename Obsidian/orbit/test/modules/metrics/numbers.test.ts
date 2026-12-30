@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { counted as point, days, listMetrics, metricsModule, noteKey, scores, updateDays, written, type Asked, type Counted, type DayCount, type MetricId, type NoteDay } from "../../../src/contracts/metrics.ts";
 import { createTask, finishSeen, finishTask, tasks } from "../../../src/contracts/task.ts";
-import { contract, files, give, implement, offer, type Day, type Files } from "../../../src/kernel/index.ts";
+import { contract, files, give, implement, offer, type Day, type Eye, type Files } from "../../../src/kernel/index.ts";
 import { activity, Related, total } from "../../../src/modules/metrics/activity.ts";
 import type { Here, HereDays } from "../../../src/modules/metrics/here.ts";
 import { createMetricsModule } from "../../../src/modules/metrics/index.ts";
+import { population } from "../../../src/modules/metrics/population.ts";
 import { dayScoreOf, scoreOf, scoreSeries } from "../../../src/modules/metrics/score.ts";
 import { writingOf } from "../../../src/modules/metrics/writing.ts";
 import { addDays } from "../../../src/shared/day.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
@@ -72,7 +74,34 @@ test("a phone can see Git days from a computer without double-counting attachmen
 function row(date: Day, person: string, notes: Record<string, NoteDay>, extra: Partial<DayCount> = {}, apart = false) {
   return { ...counted(notes, date), $: { made: { by: { person } }, private: apart }, ...extra } as DayCount;
 }
-const mine = { me: "me", device: "phone", who: "me" };
+const credit = { workspace: "team" as const, identity: { proof: proofStandIn("proven") } };
+const mine = { me: "me", device: "phone", who: "me", credit };
+test("team writing counts the credited member, never a name while the author is loading or unavailable", () => {
+  const rows = [row(day, "me", { paper: { own: 37 } })];
+  const authors = (proof?: ReturnType<typeof proofStandIn>) => {
+    const credit = { workspace: "team" as const, identity: { proof } };
+    return writingOf(rows, { ...mine, who: "everyone", credit }).days.get(day);
+  };
+  const shown = authors(proofStandIn({ state: "proven", why: "before-team", person: "lin" }));
+  assert.deepEqual([...shown ?? []].map(([id, entry]) => [id, entry.values["metrics.words"]]), [["lin", 37]]);
+  assert.equal(authors(proofStandIn({ state: "unknown", why: "loading" }))?.size ?? 0, 0);
+  assert.equal(authors()?.size ?? 0, 0);
+});
+
+test("team coverage counts a founder once across devices and waits for a member name without undoing withdrawals", () => {
+  const stamp = (person: string) => ({ by: { person }, at: "2026-12-29T12:00:00Z" });
+  const device = (person: string) => ({ $: { made: stamp(person), last: stamp(person) } });
+  const eye = { by: { person: "kai" }, all: () => [device("me"), device("lin"), device("ya")], get: () => device("ren") } as unknown as Eye;
+  const proof = proofStandIn(({ by }) => by?.person === "me" ? { state: "proven", why: "before-team", person: "lin" }
+    : by?.person === "lin" ? "proven" : { state: "unknown", why: "loading" });
+  const told = { credit: { workspace: "team" as const, identity: { proof } }, counted: [], now: [], missing: [] };
+  const consent = { since: new Map([["ren", Infinity]]), after: () => Infinity };
+  const roster = population({ isOn: () => true }, eye, writingOf([], mine), told, consent);
+  assert.deepEqual(roster.coverage, { of: 2, counted: 0 });
+  assert.deepEqual([...roster.since.keys()], ["lin"]);
+  assert.ok(roster.withheld.has("ren"));
+});
+
 test("unattributed earlier team totals are counted only for everyone, never a person or a private row", { tags: ["metrics.incremental"] }, () => {
   const counts = { "task.done": 1 };
   const rows = [row(day, "", {}, { from: "old", counts }), row(day, "", {}, { from: "old", counts }, true), row(day, "chenmo", {}, { from: "old", counts: { "task.done": 2 } })];
@@ -197,7 +226,7 @@ test("the device's open notes replace its row; Git, keywords, weekday hours, vau
 test("private acts stay out of team figures; imported facts are replaced and mentions, assignments and reviews keep their own weights", { tags: ["metrics.personal-reviews", "metrics.notification-count", "metrics.team-facts"] }, () => {
   const edits = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [String(i), { own: 1 }]));
   const writing = writingOf([row(day, "a", edits, { mentions: { b: 2 } }), row(day, "b", edits),
-    row("2026-12-25", "a", {}, { from: "old", counts: { "task.done": 4 } })], { me: "a", device: "here", who: "everyone" });
+    row("2026-12-25", "a", {}, { from: "old", counts: { "task.done": 4 } })], { credit, me: "a", device: "here", who: "everyone" });
   const at = new Date(2026, 11, 29, 12).toISOString(), by = { person: "a" };
   const facts: Counted[] = [
     { at, by, metric: "task.done", old: true }, { at, by, metric: "task.done", private: true },
@@ -284,12 +313,12 @@ test("writing consent filters stored rows and local unflushed rows from everyone
     since: new Map([["revoked", Infinity], ["resumed", cut], ["me", Infinity]]),
     after: (person: string | null) => person ? consent.since.get(person) ?? -Infinity : Infinity,
   };
-  const teamWriting = writingOf(records, { me: "me", device: "phone", who: "everyone", consent, here });
+  const teamWriting = writingOf(records, { credit, me: "me", device: "phone", who: "everyone", consent, here });
   const team = teamWriting.days.get(day)!;
   assert.equal(team.has("revoked"), false);
   assert.deepEqual([...team.keys()].sort(), ["resumed"]);
   assert.equal(team.get("resumed")!.values["metrics.words"], 60);
-  const own = writingOf(records, { me: "me", device: "phone", who: "me", consent, here }).days.get(day)!;
+  const own = writingOf(records, { credit, me: "me", device: "phone", who: "me", consent, here }).days.get(day)!;
   assert.equal(own.get("me")?.values["metrics.words"], 55);
   assert.equal(own.has("revoked"), false);
   const teamActivity = activity([day], teamWriting, [], { who: "everyone", me: "me", from: day, members: new Set(["me", "resumed", "revoked"]) })[0]!;
@@ -307,7 +336,7 @@ test("consent cutoff uses a timezone-safe window so local days neither leak pre-
     rec("2026-12-29", 50, "2026-12-30T05:00:00.000Z"),
     rec("2026-12-27", 700, "2026-12-30T05:00:00.000Z"),
     rec("2026-12-31", 20, "2026-12-30T05:00:00.000Z"),
-  ], { me: "ann", device: "dev", who: "everyone", consent });
+  ], { credit, me: "ann", device: "dev", who: "everyone", consent });
   assert.equal(team.days.get("2026-12-30" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 0);
   assert.equal(team.days.get("2026-12-29" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 50);
   assert.equal(team.days.get("2026-12-27" as Day)?.has("bob") ?? false, false);
@@ -326,7 +355,7 @@ test("consent cutoff uses the timezone window, post-cutoff since on switch day, 
     rec(d2, "bob", 25, "2026-12-29T11:00:00.000Z", "2026-12-29T12:00:00.000Z"),
   ];
   const consent = { since: new Map([["bob", cut]]), after: (p: string | null) => p ? consent.since.get(p) ?? -Infinity : -Infinity };
-  const team = writingOf(rows, { me: "ann", device: "dev", who: "everyone", consent });
+  const team = writingOf(rows, { credit, me: "ann", device: "dev", who: "everyone", consent });
   assert.equal(team.days.get(d1)?.has("bob") ?? false, false);
   assert.equal(team.days.get(d2)?.get("bob")?.values["metrics.words"], 25);
 
@@ -336,10 +365,10 @@ test("consent cutoff uses the timezone window, post-cutoff since on switch day, 
     open: new Map([[d2, { shared: { o: { own: 500 } }, apart: {} }]]),
     past: [], history: "none", reading: null,
   };
-  const localTeam = writingOf([], { me: "bob", device: "dev", who: "everyone", consent, here });
+  const localTeam = writingOf([], { credit, me: "bob", device: "dev", who: "everyone", consent, here });
   assert.equal(localTeam.days.get(d2)?.get("bob")?.values["metrics.words"] ?? 0, 0);
 
   const revoked = { since: new Map([["bob", Infinity]]), after: (p: string | null) => p ? revoked.since.get(p) ?? -Infinity : Infinity };
-  const anon = writingOf([rec(d2, undefined, 250, "2026-12-29T10:00:00.000Z")], { me: "ann", device: "dev", who: "everyone", consent: revoked });
+  const anon = writingOf([rec(d2, undefined, 250, "2026-12-29T10:00:00.000Z")], { credit, me: "ann", device: "dev", who: "everyone", consent: revoked });
   assert.equal(anon.days.get(d2)?.get("")?.values["metrics.words"] ?? 0, 0);
 });
