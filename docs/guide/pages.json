@@ -296,6 +296,7 @@
     {
       "id": "earlier",
       "group": "begin",
+      "walked": "1c926de25036",
       "en": "Come from an earlier Orbit",
       "zh": "从旧版本换过来",
       "question": {
