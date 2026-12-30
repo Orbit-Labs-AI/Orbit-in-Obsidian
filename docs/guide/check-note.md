@@ -12,7 +12,7 @@ With **Mark problems in notes** on under **Writing and export**, press an underl
 
 ## Repair it, or leave it
 
-Read the proposed repair before you choose it. If a code block runs into ordinary text after a blank line, choose **Close before the next paragraph**. **Close at the end** is then under **More**. If there’s no paragraph break, only **Close at the end** is offered. The message after a repair offers **Undo**.
+Read the proposed repair before you choose it. If a code block runs into ordinary text after a blank line, choose “Close before the next paragraph”. You’ll find “Close at the end” under **More**. Without a paragraph break, closing at the end is the only option. The message after a repair offers **Undo**.
 
 **More** beside a finding lists other repairs for it. If the same rule found at least two places in this note and their first repair edits the text directly, **More** also offers **Fix all {n} of this kind**. It applies the first repair to all of them in one step, even where another would fit better. When in doubt, go through them one by one. The result message offers **Undo**.
 
