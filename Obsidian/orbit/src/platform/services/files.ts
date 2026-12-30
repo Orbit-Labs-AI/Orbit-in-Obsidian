@@ -129,7 +129,7 @@ export class FileEventBatcher {
     const batch = this.#pending;
     this.#pending = [];
     const coalesced = coalesceFileEvents(batch);
-    if (coalesced) this.#emit(coalesced);
+    if (coalesced) this.#emit({ ...coalesced, at: this.#clock.now() });
   }
 
   clear(): void {

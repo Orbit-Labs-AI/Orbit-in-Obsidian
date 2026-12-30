@@ -94,6 +94,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
+- In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

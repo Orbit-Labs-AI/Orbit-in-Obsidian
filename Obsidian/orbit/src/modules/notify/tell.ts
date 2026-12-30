@@ -33,7 +33,9 @@ export function messages(context: Context): Messages {
   };
 }
 
-export function tell(track: Messages["track"], context: Context, ui: Screens | undefined, system: Banners | undefined, preview: boolean, group: readonly Matter[], opens: () => Promise<Act | undefined>) {
+export function tell(track: Messages["track"], context: Context, ui: Screens | undefined, system: Banners | undefined, preview: boolean, batch: readonly Matter[], current: (one: Matter) => boolean, opens: () => Promise<Act | undefined>) {
+  const group = batch.filter(current);
+  if (!group.length) return true;
   const first = group[0]!, single = group.length === 1;
   const sentence = first.private ? context.say(words.private) : first.says;
   const body = !single ? context.say(words.more, { first: sentence, n: group.length - 1 })
@@ -41,6 +43,11 @@ export function tell(track: Messages["track"], context: Context, ui: Screens | u
   const tag = digest(context.device + first.matter);
   const pressed = () => {
     if (!context.signal.aborted) context.work.once("open:" + tag, "now", async caller => {
+      if (single && !current(first)) return;
+      if (single && first.subject?.path && ui) {
+        await ui.notes.show(first.subject.path);
+        return;
+      }
       const act = single && await opens();
       if (act) await caller.call(act.by, act.input);
       else if (single && first.item) await caller.call(openItem, { item: first.item });

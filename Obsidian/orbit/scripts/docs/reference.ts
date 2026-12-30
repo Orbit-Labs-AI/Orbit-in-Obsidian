@@ -47,6 +47,7 @@ type OperationLike = {
   readonly feature: string;
   readonly does: "read" | "write" | "reach";
   readonly agent: "may" | "asks" | "never";
+  readonly catalogue?: "internal";
   readonly silent?: true;
   readonly shown?: true;
   readonly inNotes?: true;
@@ -1436,7 +1437,8 @@ function renderWords(data: LoadedData): Words {
 
 function formatAgentRights(op: OperationLike, lang: Lang): string {
   const parts: string[] = [];
-  if (op.agent === "may") parts.push(lang === "en" ? "Person or agent" : "本人或 Agent");
+  if (op.catalogue === "internal") parts.push(lang === "en" ? "Automatic only" : "仅限自动运行");
+  else if (op.agent === "may") parts.push(lang === "en" ? "Person or agent" : "本人或 Agent");
   else if (op.agent === "asks") parts.push(lang === "en" ? "Person, or agent after confirmation" : "本人，或经确认后的 Agent");
   else parts.push(lang === "en" ? "Person only" : "仅限本人");
   if (op.shown) parts.push(lang === "en" ? "preview required" : "需预演确认");

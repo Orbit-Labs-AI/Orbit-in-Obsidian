@@ -267,6 +267,7 @@ export const stays = [
   { kind: "operation", id: "notify.keep-told", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device what has been told, so nothing is told twice; only the module itself calls it." },
   { kind: "operation", id: "notify.open-system-settings", gate: "never", zone: "talk", rule: "rights", why: "Leads to the page of the system where only the person can allow Obsidian to send banners." },
   { kind: "operation", id: "notify.send-test", gate: "never", zone: "talk", rule: "rights", why: "Asks the system for the permission to send banners, which needs a press by the person." },
+  { kind: "operation", id: "notify.subscribe", gate: "never", zone: "talk", rule: "only-person-knows", why: "Only the person chooses which individual items to follow or mute on this device." },
   { kind: "operation", id: "notify.withdraw-told", gate: "never", zone: "talk", rule: "internal", why: "Takes back on this device what the system refused to show; only the module itself calls it." },
   { kind: "operation", id: "obsidian-sync.enable-conflict-copies", gate: "never", zone: "core", rule: "only-person-knows", why: "The person chooses whether Obsidian Sync keeps a separate copy instead of merging conflicting edits." },
   { kind: "operation", id: "obsidian-sync.enable-other-types", gate: "never", zone: "core", rule: "irreversible", why: "Turns on uploading non-Markdown vault files to Obsidian Sync remote storage." },

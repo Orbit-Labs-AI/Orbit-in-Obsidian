@@ -20,7 +20,7 @@ Refusal codes declared by the kernel and by module operations.
 | `incomplete` | Part of this record is missing. Wait for it before deciding. | 0 |
 | `invalid` | Only team settings can be locked or unlocked. | 6 |
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
-| `missing` | The record is not here. | 42 |
+| `missing` | The record is not here. | 43 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
 | `not-allowed` | This setting is locked by the team. | 26 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
@@ -494,6 +494,7 @@ Refusal codes declared by the kernel and by module operations.
 | `missing` | [`message.end-waiting`](message.md) | This message can’t be found |
 | `missing` | [`message.get`](message.md) | This message can’t be found |
 | `missing` | [`message.got-it`](message.md) | This message can’t be found |
+| `missing` | [`notify.subscribe`](notify.md) | This item cannot be read now. |
 | `missing` | [`sync.compare-held`](sync.md) | There is no held incoming change at this path. |
 | `missing` | [`sync.status`](sync.md) | There is no such file. |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.md) | No tab handoff record found for that device. |
