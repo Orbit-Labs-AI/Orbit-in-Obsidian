@@ -384,6 +384,7 @@
     {
       "id": "trouble",
       "group": "begin",
+      "walked": "831ba5c70fe4",
       "en": "When something is wrong",
       "zh": "出了问题",
       "question": {
