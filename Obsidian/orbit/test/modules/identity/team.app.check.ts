@@ -95,26 +95,32 @@ await walk(session, hand, "identity-team", ready, [
       }
       return added;
     });
-    for (const [lang, person, label, cancel, path, open, title, other] of [
-      ["en", mira, "Create board note", "Cancel", "Mira Board 2.md", "Open note", "Book the ferry", "取船票"],
-      ["zh-CN", yun, "新建看板笔记", "取消", "小云的看板.md", "打开笔记", "取船票", "Book the ferry"],
+    for (const [lang, person, label, path, open, title, other] of [
+      ["en", mira, "Create board note", "Mira Board 2.md", "Open note", "Book the ferry", "取船票"],
+      ["zh-CN", yun, "新建看板笔记", "小云的看板.md", "打开笔记", "取船票", "Book the ferry"],
     ] as const) {
-      await hand.run(async (lang, person) => {
+      await hand.run(async lang => {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": lang }, for: "person" });
-        await orbit.me.call(orbit.named("identity.open-card"), { person });
-      }, lang, person);
-      await says(label);
+      }, lang);
+      const showCard = async () => {
+        await hand.run(async person => {
+          const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+          await orbit.me.call(orbit.named("identity.open-card"), { person });
+        }, person);
+        await says(label);
+      };
+      await showCard();
       const actions = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-identity-card button")].slice(0, 2).map(button => [button.innerText.trim(), button.dataset.tone]));
       assert.deepEqual(actions, [[lang === "en" ? "2 open tasks" : "1 项未完成的任务", "main"], [label, "quiet"]]);
       for (const width of [1100, 390]) {
         await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width === 390 });
         await hand.picture(`board-note-${lang}-${width}`);
       }
-      await hand.press("make a note", label);
-      await hand.press("cancel", cancel);
-      await hand.until("confirmation closed", () => !document.querySelector('[role="alertdialog"]'));
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("the card closed without creating a note", () => !document.querySelector(".orbit-identity-card"));
       await assert.rejects(readFile(join(session.vault, path)), { code: "ENOENT" });
+      await showCard();
       await hand.run(() => document.querySelector<HTMLElement>(".orbit-identity-card .orbit-action-row button")!.focus());
       await hand.key("Tab", "Tab", 9);
       await hand.until("the note button has focus inside the narrow pane", label => {
@@ -123,9 +129,8 @@ await walk(session, hand, "identity-team", ready, [
         const { left, right, width } = button.getBoundingClientRect();
         return left >= 0 && right <= innerWidth && width > 0 && button.scrollWidth <= button.clientWidth + 1;
       }, label);
-      await hand.key("Enter", "Enter", 13);
-      await says(cancel);
-      await hand.press("confirm", label);
+      if (lang === "en") await hand.press("create the note in one press", label);
+      else await hand.key("Enter", "Enter", 13);
       await says(path);
       await hand.press("open the created note", open);
       await hand.until("the new note is active", path => (window as any).app.workspace.getActiveFile()?.path === path, path);
@@ -167,6 +172,7 @@ await walk(session, hand, "identity-team", ready, [
         const before = await card({ person, device });
         await orbit.me.call(orbit.named("identity.trust-device"), { key, person: member }, { press: orbit.press() });
         await orbit.me.call(orbit.named("task.create"), { title: "Mend the sail", assignees: [{ to: "person", person: member }] });
+        await orbit.still();
         const note = async (of: object) => {
           const shown = await card(of);
           return { ...shown, ...(await orbit.me.call(orbit.named("board.create-member-note"), shown.note)).out };
@@ -176,9 +182,9 @@ await walk(session, hand, "identity-team", ready, [
       assert.equal(before.note.person, pad.person, "the unconfirmed claim does not select the roster entry");
       assert.equal(roster.name, "Bo");
       assert.equal(signed.name, roster.name);
-      assert.deepEqual(signed.board.view.filters.assignees, [member]);
-      assert.deepEqual(signed.board, roster.board);
       assert.deepEqual(signed.note, { person: member, name: roster.name });
+      assert.deepEqual(signed.board, { view: { layout: "list", filters: { assignees: [member] } } });
+      assert.deepEqual(signed.board, roster.board);
       assert.match(await readFile(join(session.vault, roster.path), "utf8"), /Mend the sail/);
       assert.match(await readFile(join(session.vault, signed.path), "utf8"), /Mend the sail/);
       assert.equal(signed.link, roster.link);

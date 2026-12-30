@@ -402,10 +402,7 @@ export const cardDialog = dialog({
 export interface CardLine {
   line(of: { readonly person: PersonId; readonly name: string; readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly input: Json } | null>;
 }
-export interface CardLineData {
-  readonly opens: AnyOperation;
-  readonly confirm?: { readonly title: Words; readonly says: Words };
-}
+export interface CardLineData { readonly opens: AnyOperation }
 export const cardLines = point<CardLineData, CardLine>({
   id: "identity.card-lines",
   feature: "identity.member-card",

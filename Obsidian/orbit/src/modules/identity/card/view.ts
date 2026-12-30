@@ -1,6 +1,6 @@
 import { cardLines, getCard, identityChanged, openIdentity, type CardLine, type CardLineData, type CardOf, type CardShown } from "../../../contracts/identity.ts";
 import type { Draw, Item } from "../../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, confirm, Disclosure, FailedState, fill, h, LoadingState, mount, pair, SettingIntro, state, type From } from "../../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, Disclosure, FailedState, fill, h, LoadingState, mount, SettingIntro, state, type From } from "../../../ui/index.ts";
 import { W } from "./words.ts";
 
 export const drawCard: Draw = (screen, stay) => {
@@ -17,13 +17,8 @@ export const drawCard: Draw = (screen, stay) => {
       const lines = now.lines.flatMap(({ id, says, input }) => {
         const way = ways.value.find(one => one.id === id);
         if (!way) return [];
-        const { opens, confirm: ask } = way.data, label = asWritten(says);
-        const open = ({ event }: From) => go(stay.call(opens, input, { press: screen.pressed(event) }));
-        const onPress = ask ? confirm({
-          title: fill(pair(ask.title), { name: now.name }), says: pair(ask.says), tone: "main",
-          act: { label, onPress: open },
-        }) : open;
-        return [{ id, label, onPress }];
+        const onPress = ({ event }: From) => go(stay.call(way.data.opens, input, { press: screen.pressed(event) }));
+        return [{ id, label: asWritten(says), onPress }];
       });
       const because = [
         ...now.because.map(words => h(SettingIntro, { key: words, text: asWritten(words) })),

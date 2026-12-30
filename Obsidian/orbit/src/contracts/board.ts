@@ -566,19 +566,10 @@ export const boardModule = contract({
     way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban", direct: true, menuOrder: 10 }),
     way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban", direct: true, menuOrder: 10 }),
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
-    give(cardLines, {
-      id: "board.member-note", feature: "board.visit-view", when: createMemberNote.when,
-      data: {
-        opens: createMemberNote,
-        confirm: {
-          title: { en: "Create a board note for {name}?", zh: "为{name}新建看板笔记？" },
-          says: { en: "The note will be saved in the vault root with a link to the board and a list of open shared tasks.", zh: "笔记将保存在仓库根目录，包含看板链接和未完成的共享任务。" },
-        },
-      },
-    }),
     touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
+    give(cardLines, { id: "board.member-note", feature: "board.visit-view", when: createMemberNote.when, data: { opens: createMemberNote } }),
     give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     command(openBoard, { id: "board.open-about-note", needs: "note", input: {}, name: aboutNote, icon: "square-kanban" }),
