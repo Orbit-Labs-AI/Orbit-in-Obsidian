@@ -1,11 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
 import { asking, type Asker, type AskingBox } from "../../../src/contracts/mention.ts";
 import { contract, give, implement } from "../../../src/kernel/index.ts";
 import { asWritten, mount, sentence } from "../../../src/ui/index.ts";
+import { proofSeat } from "../task/fixture.ts";
 import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
+
+test("a Git check in a personal workspace never sends the reader to the device list", { tags: ["comment.side-view"] }, async t => {
+  const h = await side(t, { withGuard: true });
+  await h.go(A);
+  const thread = await h.say(await h.keyOf(A), "Remember the tide.");
+  const list = await h.open();
+  let guard: Guard | undefined;
+  const stop = h.me.items(transferGuard, items => { guard = items[0]?.code; });
+  await h.settle();
+  stop();
+  assert.ok(guard);
+  guard.ignoresChanged(() => null);
+  await h.settle();
+  const pending = list.text();
+  h.dom.clock.pass(1000);
+  await h.settle();
+  assert.match(list.text(), /Orbit can't tell yet which note this is/);
+  assert.doesNotMatch(list.text(), /Show the devices|No comments|\b0\b/);
+  guard.ignoresChanged(() => false);
+  await h.settle();
+  assert.deepEqual(list.rows(), [thread]);
+  await list.close();
+  assert.doesNotMatch(pending, /Show the devices|Orbit can't tell yet|No comments|\b0\b/);
+});
+
+test("a team sidebar waits for the first identity read before it recommends reviewing devices", { tags: ["comment.side-view"] }, async t => {
+  const gate = Promise.withResolvers<void>();
+  const seat = proofSeat("me", undefined, new Map(), () => gate.promise);
+  const h = await side(t, { ...TEAM, extra: [seat] });
+  await h.go(C);
+  const list = await h.open();
+  const pending = list.text();
+  gate.resolve();
+  await h.share("");
+  assert.match(list.text(), /No comments on this note yet/);
+  await list.close();
+  assert.doesNotMatch(pending, /Show the devices|Orbit can't tell yet|No comments|\b0\b/);
+});
 
 test("Escape releases a mounted reply contribution and the next thread gets a working composer", { tags: ["comment.side-view"] }, async t => {
   const mention = contract({ id: "mention", points: [asking], gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })] });

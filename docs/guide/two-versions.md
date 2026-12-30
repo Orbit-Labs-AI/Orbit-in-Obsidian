@@ -34,3 +34,7 @@ For a picture or PDF, Orbit saves separate copies of both versions beside the fi
 If Git holds a batch of deletions, check where the files were deleted and open the list of paths. Choose **Restore the files** to bring them back or **Confirm the deletion** to let the deletion go through. If the batch includes a return to an earlier version, the choices are **Use the server's version** and **Send these changes**.
 
 If Orbit says a file is empty and the server still has the text, choose **Use the other version** to get it back.
+
+## When a change never arrives
+
+If an item is waiting for an earlier change, let the other device finish syncing first. Only if it will never sync again, open the affected item, choose **Stop waiting** beside the warning and confirm. All devices will show later changes without the missing ones. The item stays marked incomplete.
