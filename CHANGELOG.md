@@ -40,6 +40,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
+- Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
