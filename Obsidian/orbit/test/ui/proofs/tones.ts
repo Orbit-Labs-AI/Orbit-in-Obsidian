@@ -255,8 +255,8 @@ export const tones: readonly Proof[] = [
       stage.dataset.kind = "dialog";
       stage.style.cssText = "position:fixed;left:20px;top:20px;width:420px;padding:16px";
       stage.innerHTML = [
-        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Comment</div></div></div></div></div>',
-        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><textarea>Fallback</textarea></div></div>',
+        '<div class="orbit-composer"><div class="orbit-composer-frame"><div class="orbit-field" data-shape="short"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Comment</div></div></div></div></div></div>',
+        '<div class="orbit-composer"><div class="orbit-composer-frame"><div class="orbit-field" data-shape="short"><textarea>Fallback</textarea></div></div></div>',
         '<div class="orbit-text is-edited" data-shape="long"><div class="orbit-field" data-shape="long"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Description</div></div></div></div></div>',
         '<div class="orbit-dialog-title"><div class="orbit-field" data-shape="line"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Title</div></div></div></div></div>',
       ].join("");
@@ -276,7 +276,7 @@ export const tones: readonly Proof[] = [
           const fs = getComputedStyle(field), clear = "rgba(0, 0, 0, 0)";
           const underline = (focused: boolean) => {
             if (fs.boxShadow !== "none") out.push(`${theme} ${label}: outer shadow ${fs.boxShadow}`);
-            if (field.matches(".orbit-composer > .orbit-field")) {
+            if (field.matches(".orbit-composer-frame > .orbit-field")) {
               if (fs.backgroundColor !== clear || fs.backgroundImage !== "none") out.push(`${theme} ${label}: composer fill`);
               if (fs.borderWidth !== "0px") out.push(`${theme} ${label}: a line inside the composer`);
               return getComputedStyle(field.parentElement!).borderColor;

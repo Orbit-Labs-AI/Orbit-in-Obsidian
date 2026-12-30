@@ -563,7 +563,8 @@ export const windows: readonly Proof[] = [
       const closeBtn = controls.querySelector<HTMLElement>(".orbit-unfolding-action")!;
       const resolveBtn = [...dialog.querySelectorAll<HTMLElement>("button")].find(b => b.textContent === "Resolve")!;
       const cr = controls.getBoundingClientRect(), ir = inside.getBoundingClientRect();
-      inside.scrollTop += resolveBtn.getBoundingClientRect().top - ir.top;
+      const edge = dialog.hasAttribute("data-keeps-head") ? dialog.querySelector<HTMLElement>(".orbit-dialog-head")!.getBoundingClientRect().bottom : ir.top;
+      inside.scrollTop += resolveBtn.getBoundingClientRect().top - edge;
       const rr = resolveBtn.getBoundingClientRect(), xr = closeBtn.getBoundingClientRect();
       const hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);
       const overlap = Math.min(rr.right, xr.right) - Math.max(rr.left, xr.left) > 0 && Math.min(rr.bottom, xr.bottom) - Math.max(rr.top, xr.top) > 0;

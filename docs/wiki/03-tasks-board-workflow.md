@@ -79,7 +79,7 @@ Three steps of this story belong to a person alone: pressing **Done / Accept** o
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A task is one piece of work with a title, one of six statuses, days, people, subtasks and the things it waits for. You meet it in the board, in the page of an item, in the note it came from, and in the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it waits for you.
+A task is one piece of work with a title, one of six statuses, days, people, subtasks and the things it waits for. You meet it in the board, in the page of an item, in the note it came from, and in the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it waits for you. In a team, a small shield beside a task means that Orbit could not confirm the device that wrote it ([Identity](02-sync-history-security.md#identity-identity)).
 
 Press **New task** and write a title. A new task is due seven days ahead, and the setting **New tasks are due after** changes that; subtasks get no date of their own. In the row, in the table and on the card you change **Status**, **Due date**, **Priority**, **Assignee** and **Project** where they stand. A control that would be refused is locked with the reason it would give.
 
@@ -294,7 +294,7 @@ A project gathers the tasks, notes, folders and repositories of one goal. A name
 
 **Folders** binds up to fifty folders to a project, **GitHub repositories** several repositories with a branch and a folder for publications. Only confirmed shared folders can be bound; the archive, hidden folders and Orbit's own folders are left out. A project follows its folder when an authorized person moves or renames it, and a move that an agent asks for needs a confirmation.
 
-In a team only the **Lead** and the maintainers change the project team, the folders and the repositories; an agent asks first. **Archive** takes a project out of the pickers and the groups, **Delete** puts it into the trash for thirty days, and its tasks stay as they are. A project without a lead can be edited by anyone on the team.
+In a team the **Lead** and the maintainers change the project team, and only the maintainers change the folders and the repositories; an agent asks first. A team's note goes out only if a maintainer has connected both its folder and the repository on a confirmed device; a branch or a publishing folder, if one is set, has to come from there too. **Archive** takes a project out of the pickers and the groups, **Delete** puts it into the trash for thirty days, and its tasks stay as they are. A project without a lead can be edited by anyone on the team.
 
 ### What an agent can do
 
