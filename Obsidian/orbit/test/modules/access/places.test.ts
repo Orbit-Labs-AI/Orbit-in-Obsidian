@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMemberNote } from "../../../src/contracts/board.ts";
+import { exportCalendar } from "../../../src/contracts/calendar.ts";
+import { createReference, exportReferences } from "../../../src/contracts/cite.ts";
+import { createCanvas } from "../../../src/contracts/graph.ts";
+import { createTask } from "../../../src/contracts/task.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { normalizeVaultPath, portableFileName } from "../../../src/shared/path.ts";
 import { createNote, ensureFile } from "../../../src/contracts/document.ts";
-import { carryRules, checkAccess, deleteRule, listPlaces, placeRules, places, protectPlace, setPriority, updateRule, type Touch } from "../../../src/contracts/access.ts";
+import { carryRules, checkAccess, deleteRule, listPlaces, placeRules, places, protectPlace, setPriority, touches, updateRule, type Touch, type Touches } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { planFolder } from "../../../src/contracts/identity.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
@@ -27,7 +33,37 @@ test("a member folder cannot be renamed inside a locked parent, but its complete
   assert.equal(one.orbit.me.may(planFolder, mine).yes, true);
 });
 
-test("new notes and member boards check the new file inside Members and at the vault root", { tags: ["access.check", "document.agent-create-update", "board.visit-view"] }, async t => {
+test("every declared create names the new item, not its parent", { tags: ["access.check"] }, () => {
+  const folder = "Members", path = "Members/Index.md";
+  const samples: Record<string, [object, string?]> = {
+    "access.set-priority": [{ path }],
+    "board.create-member-note": [{ folder, person: "yun", name: "Yun" }, "Members/Yun Board.md"],
+    "cite.export-references": [{ path: "Members/List.bib" }, "Members/List.bib"],
+    "docmodel.patch": [{ file: path, edits: [] }],
+    "document.create": [{ title: "Plan", path: folder }, "Members/Plan.md"],
+    "forge.publish-note": [{ path }],
+    "graph.create-canvas": [{ folder: "Members//Maps?", name: "Plan: A", items: ["task:a"] }, "Members/Maps_/Plan_ A.canvas"],
+    "history.restore": [{ path }],
+    "identity.plan-folder": [{ from: "Members/Old", to: "Members/New" }, "Members/New"],
+    "split.copy": [{ paths: [path], into: folder }],
+    "split.create-in-pane": [{ folder, kind: "note", name: "Plan" }, "Members/Plan.md"],
+    "split.move": [{ paths: [path], into: folder }],
+    "template.undo": [{ path }],
+  };
+  for (const { of } of modules) for (const gift of of.gives ?? []) {
+    if (gift.to !== touches || !("data" in gift)) continue;
+    const { of: operation, places } = gift.data as Touches;
+    const sample = samples[operation.id];
+    assert.ok(sample, `Add a target example for ${operation.id}`);
+    const [input, expected] = sample;
+    const actual = places(input, { normalizeVaultPath, portableFileName, nameOf: person => person, say: words => words.en, folderOf: normalizeVaultPath });
+    assert.deepEqual(actual.flatMap(touch => touch.does === "create" ? [touch.path] : []), expected ? [expected] : [], operation.id);
+    delete samples[operation.id];
+  }
+  assert.deepEqual(Object.keys(samples), [], "every example has a declaration");
+});
+
+async function teamWithTargets(extra: string[], files: Record<string, string> = {}) {
   const targets = new Set<string>();
   const of = contract({ id: "observer", gives: [give(placeRules, { id: "observer.paths", feature: "access.check", data: {} })] });
   const observer: Module = { of, load: async () => ({ default: implement(of, () => ({
@@ -36,7 +72,13 @@ test("new notes and member boards check the new file inside Members and at the v
       return null;
     } },
   })) }) };
-  const one = await home({ "Members/Index.md": "# Ferry" }, { team: true, only: ["access", "document", "docmodel", "guard", "board"], more: [observer] });
+  const only = ["access", "document", "docmodel", "guard", ...extra];
+  const one = await home({ "Members/Index.md": "# Ferry", ...files }, { team: true, only, more: [observer] });
+  return { one, targets };
+}
+
+test("new notes and member boards check the new file inside Members and at the vault root", { tags: ["access.check", "document.agent-create-update", "board.visit-view"] }, async t => {
+  const { one, targets } = await teamWithTargets(["board"]);
   t.after(() => one.close());
   const member = { person: "yun", name: "小云" };
   const note = { title: "Cafe\u0301.MD" };
@@ -46,6 +88,51 @@ test("new notes and member boards check the new file inside Members and at the v
   assert.deepEqual([...targets], ["Members/Café.md", one.orbit.me.say({ en: "Members/小云 Board.md", zh: "Members/小云的看板.md" })]);
   assert.equal(one.offers(createNote, note), false);
   assert.equal(one.offers(createMemberNote, member), false);
+});
+
+test("canvases follow note rules and check the numbered file actually written", { tags: ["access.check", "graph.canvas-export"] }, async t => {
+  const { one, targets } = await teamWithTargets(["board", "graph", "task", "detail", "project"], { "Members/Plan.canvas": "kept" });
+  t.after(() => one.close());
+  const { out: { tasks } } = await one.press(createTask, { title: "Check the tide" });
+  const input = { items: [tasks[0]!], name: "Plan" };
+  await assert.rejects(one.press(createCanvas, input), { code: "protected" });
+  assert.equal(one.kit.files.service.get("Plan.canvas"), undefined);
+  const { out } = await one.press(createCanvas, { ...input, folder: "Members/" });
+  assert.equal(out.path, "Members/Plan 2.canvas");
+  assert.ok(targets.has(out.path));
+  assert.ok(one.kit.files.service.get(out.path));
+});
+
+test("reference files follow note rules, and replacing one is an edit", { tags: ["access.check", "cite.files"] }, async t => {
+  const { one, targets } = await teamWithTargets(["cite", "anchor", "editor", "property"]);
+  t.after(() => one.close());
+  one.orbit.setRole("maintainer");
+  await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
+  one.orbit.setRole(null);
+  await one.world.run();
+  await one.press(createReference, { label: "estuary", title: "Estuary", authors: [], kind: "article" });
+  await assert.rejects(one.press(exportReferences, { path: "List.bib" }), { code: "protected" });
+  assert.equal(one.kit.files.service.get("List.bib"), undefined);
+  const path = "Members/List.bib";
+  const { out } = await one.press(exportReferences, { path });
+  assert.equal(out.path, path);
+  assert.ok(targets.has(path));
+  assert.ok(one.kit.files.service.get(path));
+  targets.clear();
+  await one.press(exportReferences, { path, replace: true });
+  assert.equal(targets.size, 0);
+});
+
+test("calendar export checks the vault root before writing a calendar file", { tags: ["access.check", "calendar.file"] }, async t => {
+  const one = await home({}, { team: true, only: ["access", "document", "docmodel", "guard", "calendar"] });
+  t.after(() => one.close());
+  one.kit.surroundings.update({ form: "phone" });
+  await assert.rejects(one.press(exportCalendar, { scope: "all" }), { code: "protected" });
+  assert.equal(one.kit.files.service.get("orbit-calendar.ics"), undefined);
+  one.orbit.setRole("maintainer");
+  const { out } = await one.press(exportCalendar, { scope: "all" });
+  assert.equal(out.path, "orbit-calendar.ics");
+  assert.ok(one.kit.files.service.get(out.path));
 });
 
 test("new notes ask about the destination folder, also when the caller names a note there", { tags: ["access.check", "access.explorer-changes"] }, async t => {
