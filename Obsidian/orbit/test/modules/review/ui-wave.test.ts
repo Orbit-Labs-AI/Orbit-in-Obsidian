@@ -163,6 +163,8 @@ test("review.explorer-list and review.pull-requests scope by folder, cap badge a
     turn: waiting ? ["bob"] : [],
     enough: "one",
     due: null,
+    rule: "legacy-single-verdict",
+    seats: [],
     can: [],
     revision: "rev1" as never,
   });

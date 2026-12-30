@@ -38,7 +38,7 @@ Allows viewing and comparing individual member statistics across the team. When 
 
 ### Include my writing in team stats (`metrics.share-writing`)
 
-Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Turning it off also withdraws the counts already in the team total, while your own statistics keep them; turning it on again counts only what you write afterwards.
+Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Disabling withdraws your already stored and unsent counts from team totals while keeping your own view; enabling it again counts only later writing.
 
 | Property | Value |
 | --- | --- |

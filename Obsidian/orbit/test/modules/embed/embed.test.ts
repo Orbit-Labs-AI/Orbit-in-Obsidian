@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { componentModule, kinds } from "../../../src/contracts/component.ts";
-import { copyDecision, decisionBlockKind, decisionItem, placeDecision } from "../../../src/contracts/decision.ts";
+import { copyDecision, createDecision, decisionBlockKind, decisionItem, placeDecision } from "../../../src/contracts/decision.ts";
 import { taskBlockKind } from "../../../src/contracts/task.ts";
 import { decisionKindCode } from "../../../src/modules/decision/blocks.ts";
 import { taskKindCode } from "../../../src/modules/task/blocks.ts";
 import { read } from "../../../src/shared/block/read.ts";
-import { act, detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
+import { act, detailModule, items as detailItems, parts as detailParts, type ItemNow } from "../../../src/contracts/detail.ts";
 import { docmodelModule, type ManagedNotes, type ManagedWrite } from "../../../src/contracts/docmodel.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
@@ -24,7 +24,8 @@ import { apply } from "../../../src/shared/markdown/text.ts";
 import type { Context, Eye, FileInfo, Files, Key, Module, Setup, Stay } from "../../../src/kernel/index.ts";
 import { findItemLinks, paperItemText, parseItemAddress, writeItemAddress, writeItemMarkdown } from "../../../src/shared/item-link.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { Device, World } from "../../kit/world/world.ts";
+import { ActiveWorld, Device, World } from "../../kit/world/world.ts";
+import { modules as allModules } from "../../../src/modules/index.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class EmbedDevice extends Device {
@@ -1168,7 +1169,7 @@ test("embed.update-titles and embed.stale-title never write or suggest private i
 
   const paper = { path: "Paper.md", text: "```orbit\ndecision: Paper stock\nid: decision:d1\n```" };
   const ownEye: Eye = Object.create(dev.orbit.me, { may: { value: undefined }, call: { value: undefined } });
-  await rule.check(paper, ownEye);
+  await world.finish(Promise.resolve(rule.check(paper, ownEye)));
   assert.equal(snapshots[0]!.readPrivate(), false);
   assert.equal(snapshots[0]!.may(placeDecision).yes, false);
   assert.equal(snapshots[0]!.may(copyDecision).yes, false);
@@ -1178,10 +1179,10 @@ test("embed.update-titles and embed.stale-title never write or suggest private i
       return { yes: this === authorized && operation === copyDecision };
     } },
   });
-  await rule.check(paper, authorized);
+  await world.finish(Promise.resolve(rule.check(paper, authorized)));
   assert.equal(snapshots[1]!.may(placeDecision).yes, false);
   assert.equal(snapshots[1]!.may(copyDecision).yes, true);
-  assert.deepEqual(events, ["stopped", "stopped"]);
+  assert.deepEqual(events, ["late refresh", "stopped", "late refresh", "stopped"]);
   const sharedFindings = await rule!.check({ path: "Plan.md", text: sharedBefore }, dev.orbit.me);
   assert.equal(sharedFindings.length, 1);
   assert.ok(!JSON.stringify(sharedFindings).includes("Private Canary Task"));
@@ -1371,4 +1372,117 @@ test("embed.picker rechecks scope and invalidates stale private rows when a note
   dom.flushFrames();
   assert.ok(!elWatch.textContent?.includes("Private Canary Task"));
   assert.ok(elWatch.textContent?.includes("Ship release"));
+});
+
+test("embed.get labels a decision created a moment ago by its question, not by its key", { tags: ["embed.read", "embed.link"] }, async t => {
+  const world = new ActiveWorld(41), dev = new Device(world, allModules);
+  const orbit = await dev.open(), { me } = orbit;
+  t.after(() => dev.close());
+  await world.finish(orbit.part("decision").start());
+  await world.finish(orbit.part("embed").start());
+  await world.finish(orbit.still());
+  const question = "Which paper for the cover?";
+  const created = await world.finish(me.call(createDecision, { question, options: [{ words: "Linen" }, { words: "Cotton" }] }, { press: orbit.press() }));
+  const item = created.out.decisions[0]!;
+  const { out } = await world.finish(me.call(getLink, { item, as: "link" }));
+  assert.equal(out.title, question);
+  assert.equal(out.markdown, writeItemMarkdown(item, question));
+});
+
+test("embed.get settles an unanswered item watch to unknown within a bound and stops it", { tags: ["embed.read"] }, async t => {
+  const world = new ActiveWorld(43);
+  let watches = 0, stops = 0;
+  const fake = contract({
+    id: "fakestuck",
+    name: { zh: "测试等待", en: "Fake waiting items" },
+    what: { zh: "测试", en: "Test" },
+    gives: [give(detailItems, { id: "fakestuck.decision", feature: "detail.item", data: decisionItem })],
+  });
+  const fakeMod: Module = {
+    of: fake,
+    load: async () => ({
+      default: implement(fake, () => ({
+        gives: {
+          "fakestuck.decision": {
+            watch: () => { watches++; return () => { stops++; }; },
+            parts: {}, choices: () => [], nameOf: () => "",
+          },
+        },
+      })),
+    }),
+  };
+  const dev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakeMod,
+  ], "ada");
+  const orbit = await dev.open(), { me } = orbit;
+  t.after(() => dev.close());
+  await world.finish(orbit.part("embed").start());
+  await world.finish(orbit.part("fakestuck").start());
+  await world.finish(orbit.still());
+  const item = "decision:stuck" as Key, before = world.now;
+  const { out } = await world.finish(me.call(getLink, { item, as: "link" }));
+  assert.equal(out.is, "unknown");
+  assert.equal(out.markdown, writeItemMarkdown(item, item));
+  assert.deepEqual([watches, stops], [1, 1]);
+  assert.ok(world.now - before >= 150 && world.now - before <= 1000, `waited ${world.now - before} ms`);
+});
+
+test("embed.get keeps a private item returned by an asynchronous watch out of shared notes", { tags: ["embed.titles"] }, async t => {
+  const world = new ActiveWorld(44);
+  const secret = "Private question";
+  const fake = contract({
+    id: "fakeprivateasync",
+    name: { zh: "测试私密", en: "Fake private items" },
+    what: { zh: "测试", en: "Test" },
+    gives: [give(detailItems, { id: "fakeprivateasync.decision", feature: "detail.item", data: decisionItem })],
+  });
+  const privateNow = (item: Key): ItemNow => ({
+    fate: "here", private: true, item: { key: item, title: secret, revision: "r1" as never },
+    values: {}, texts: {}, path: [], state: { words: { zh: "开放", en: "Open" }, mark: "todo" }, lines: [], steps: [], mayNot: [], open: [],
+  });
+  const fakeMod: Module = {
+    of: fake,
+    load: async () => ({
+      default: implement(fake, () => ({
+        gives: {
+          "fakeprivateasync.decision": {
+            watch: (item: Key, _stay: Stay, show: (now: ItemNow) => void) => {
+              let active = true;
+              void Promise.resolve().then(() => Promise.resolve()).then(() => { if (active) show(privateNow(item)); });
+              return () => { active = false; };
+            },
+            parts: {}, choices: () => [], nameOf: () => "",
+          },
+        },
+      })),
+    }),
+  };
+  const dev = new Device(world, [
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+    { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    fakeMod,
+  ], "ada");
+  const orbit = await dev.open(), { me } = orbit;
+  t.after(() => dev.close());
+  await world.finish(orbit.part("embed").start());
+  await world.finish(orbit.part("fakeprivateasync").start());
+  await world.finish(orbit.still());
+  let rule: NoteRulesCode | undefined;
+  const stop = me.items(lintRules, items => { rule = items.find(one => one.id === "embed.rules")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  assert.ok(rule);
+  const findings = await rule.check({ path: "Plan.md", text: "See [decision:priv](obsidian://orbit?decision=priv)." }, me);
+  assert.deepEqual(findings, []);
+  assert.ok(!JSON.stringify(findings).includes(secret));
 });
