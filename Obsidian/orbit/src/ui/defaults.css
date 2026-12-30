@@ -175,6 +175,7 @@
   .orbit-writing-bar.is-empty,
   .orbit-setting-find-results:empty,
   .orbit-composer-strip:empty,
+  .orbit-thread:has(.orbit-chat-line .orbit-action-row) :is(.orbit-empty-state, .orbit-thread-starters),
   .orbit-native:has(> .orbit-chat-file-input),
   .orbit-search .orbit-list-line:not(:hover, :focus-within) .orbit-list-under {
     display: none;

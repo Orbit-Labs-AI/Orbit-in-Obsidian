@@ -6,6 +6,7 @@ import { implement, type Draw } from "../../kernel/index.ts";
 import { taskKindCode, taskTagNamesSource } from "./blocks.ts";
 import { countedTasks } from "./counted.ts";
 import { datedTasks } from "./dated.ts";
+import { createTaskEraseStaying } from "./erase-staying.ts";
 import { notes } from "./notes.ts";
 import { ofProject } from "./of-project.ts";
 import { oldTasks } from "./old/import.ts";
@@ -37,6 +38,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.block-tags": taskTagNamesSource(context),
         "task.counted": countedTasks,
         "task.dated": datedTasks(work),
+        "task.erase-staying": createTaskEraseStaying(context),
         "task.follow-move": moving.follow,
         "task.found": foundTasks(context),
         "task.item": item,

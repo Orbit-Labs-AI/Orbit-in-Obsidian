@@ -9,6 +9,7 @@ Refusal codes declared by the kernel and by module operations.
 | Code | Meaning | Declared by operations |
 | --- | --- | ---: |
 | `ask-first` | Confirm the proposed action in Orbit before it runs. | 0 |
+| `busy` | Several runs are active. Try again when one finishes. | 18 |
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
 | `changed` | The record or the selected version has changed since you reviewed it. | 40 |
 | `conflict` | Choose between the competing values before approving this record. | 2 |
@@ -1226,9 +1227,9 @@ Refusal codes declared by the kernel and by module operations.
 | `too-many` | [`review.reopen`](review.md) | Ask fewer reviewers. |
 | `too-many` | [`review.submit`](review.md) | Ask fewer reviewers. |
 | `too-many` | [`review.update`](review.md) | Ask fewer reviewers. |
-| `too-many` | [`store.erase`](store.md) | Erase at most 500 items at once. |
-| `too-many` | [`store.erase-preview`](store.md) | Erase at most 500 items at once. |
-| `too-many` | [`store.open-erase`](store.md) | Erase at most 500 items at once. |
+| `too-many` | [`store.erase`](store.md) | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
+| `too-many` | [`store.erase-preview`](store.md) | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
+| `too-many` | [`store.open-erase`](store.md) | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
 | `too-many` | [`tool.create-access`](tool.md) | 20 programs can be connected at most; disconnect one that you don’t use |
 | `too-many-senders` | [`message.create`](message.md) | Up to 9 co-senders can join (10 senders in all) |
 | `too-much` | [`memory.merge`](memory.md) | Together they have more subjects, sources or details than one memory can hold. Merge fewer, or read them with memory.get and write shorter details |

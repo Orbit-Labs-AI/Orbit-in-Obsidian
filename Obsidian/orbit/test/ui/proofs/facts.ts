@@ -42,4 +42,19 @@ export const facts: readonly Proof[] = [
     await screen.key("Tab"); await screen.key("Enter"); await screen.rest(30); await screen.key("ArrowDown"); await screen.key("Enter"); await screen.rest(300);
     assert.deepEqual([(await screen.run(words))[0], await screen.run(() => document.activeElement!.closest("#facts") !== null)], ["负责人：林澈", true]);
   } },
+  { name: "in a row no fact is cut at 330, 400 and 560 px, and the sign to add stands beside the project, never alone", async run({ screen }) {
+    for (const width of [330, 400, 560]) {
+      const seen = await screen.run((width: number) => {
+        orbit.stand("row", () => orbit.createElement(orbit.PropertyList, { along: "row", label: ["任务", "Task"], properties: [
+          ...[["state", "进行中"], ["who", "沈以宁"], ["day", "1月2日 周六截止"], ["weight", "优先级高"]].map(([id, value]) => ({ id: id!, name: [id!, id!] as const, value: [value!, value!] as const, change: { turn: () => {} } })),
+          { id: "where", name: ["项目", "Project"], icon: "folder", draw: orbit.createElement(orbit.ItemLink, { title: "交付《长江口海岸候鸟手册》第一版给印厂和两位合著者", to: "project", bare: true, onOpen: () => {} }) },
+        ], end: orbit.createElement(orbit.UnfoldingAction, { icon: "plus", label: ["添加", "Add"], words: "icon", onPress: () => {} }) }), `width:${width}px`);
+        const row = document.querySelector<HTMLElement>("#row .orbit-property-list-lines")!, box = row.getBoundingClientRect();
+        const lines = [...row.children].map(one => one.getBoundingClientRect()), add = lines.at(-1)!, project = lines.at(-2)!;
+        return { over: lines.filter(one => one.right > box.right + 1).length, beside: Math.abs(add.top + add.height / 2 - project.top - project.height / 2) < 2 && add.left - project.right < 6 };
+      }, width);
+      await screen.rest(20);
+      assert.deepEqual(seen, { over: 0, beside: true }, `${width} px`);
+    }
+  } },
 ];
