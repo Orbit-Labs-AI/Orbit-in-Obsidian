@@ -415,7 +415,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       verify: (purpose, signed) => rules.verify(now, me, purpose, signed, adminOf()),
       isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,
       answers: agent => rules.answers(now(), me, agent, me.key, adminOf()),
-      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to, adminOf()),
+      mayAsk: async (purpose, signed, to) => rules.isHeldHere(host.former, signed.key) ? { ok: false, why: "waiting" } : rules.mayAsk(now, me, purpose, signed, to, adminOf()),
       vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act, adminOf()) : rules.vouches(now(), me, key, device, person, adminOf()),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent,
@@ -466,7 +466,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             ? existing
             : rules.begin(me, first, listOf(eye, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, found);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
-          return [...rules.rows(list, me, first, found.values(), seenAt, host.former, adminOf())];
+          return [...rules.rows(list, me, first, found.values(), seenAt, host.former, adminOf(), team)];
         },
         keepFolders: { async run(_, turn) { await places?.run(turn); } },
         planFolder: planned,
@@ -535,7 +535,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ),
         unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source, undecided }, found, tx) => {
           if (tx.by.agent && list.get(source)?.answer === "yes") throw new Refusal("person-only", identityRefusals["person-only"]);
-          if (list.get(source)?.answer === "yes") throw new Refusal("trusted", identityRefusals.trusted);
+          if (list.get(source)?.answer === "yes" && !(team && rules.isHeldHere(host.former, source))) throw new Refusal("trusted", identityRefusals.trusted);
           const row = rules.claim(list, me, source, found.get(source), false);
           return undecided && typeof row !== "string" ? { ...row, answer: null } : row;
         }),

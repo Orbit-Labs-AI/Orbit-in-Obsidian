@@ -16,9 +16,18 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ### Fixed
 
 - On phones, badge icons in Reading view no longer make the line taller.
+- Before the installer asks whether to install into a team's vault, it now names the vault.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
+- In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
 - When two devices import the same shared note from dev.23 before syncing, Orbit no longer creates duplicate reviews and access rules or reports conflicts just because each device assigned a different note key.
+- Phone dialogs show one or two tools beside the title unless the title is an editable field.
+- If a list would open with only folded headings, it shows the first group you have not closed yourself.
+- Today and List keep a task on one line when only its default status, date placeholder or normal priority would wrap.
+- Move, Close and the other dialog tools now line up at different text sizes, with one button’s width between icon centers.
+- When task details wrap on a phone, Add stays beside the last detail.
+- An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
+- Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
 
 ## [0.1.0-dev.24] — 2026-12-30

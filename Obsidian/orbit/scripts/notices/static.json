@@ -25,7 +25,7 @@
     "name": "obsidianmd/obsidian-skills",
     "version": "1.2.4",
     "usedIn": "Obsidian/orbit/skills/obsidian-skills/, Obsidian/orbit/src/platform/skills.ts",
-    "data": "Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets; SKILL.md texts are also bundled in src/platform/skills.ts.",
+    "data": "Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets. The build embeds the SKILL.md texts in main.js.",
     "sources": [
       "https://github.com/obsidianmd/obsidian-skills"
     ],
