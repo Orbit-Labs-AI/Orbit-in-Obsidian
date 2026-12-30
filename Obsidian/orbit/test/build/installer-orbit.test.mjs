@@ -24,6 +24,22 @@ const NOWHERE = Object.freeze({ ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_
 
 const sha256 = data => createHash("sha256").update(data).digest("hex");
 
+const retiredServices = ["orbit-service", "orbit-core-service"].map(id => [
+  id, id === "orbit-core-service" ? { ".orbit-personal-v1": "old" } : {}, { ["plugins/" + id + "/main.js"]: "// old service\n" }, id,
+]);
+
+function checkUpgrade(message, service) {
+  if (service) {
+    assert.ok(message.includes("plugins/" + service), message);
+    assert.match(message, /cannot migrate this Team 0\.0\.1 vault directly/);
+    assert.match(message, /full backup/);
+    assert.doesNotMatch(message, /Personal|0\.0\.9/);
+  } else {
+    assert.match(message, /Personal 0\.0\.1 with its old store/);
+    assert.match(message, /Upgrade to Orbit Personal 0\.0\.9/);
+  }
+}
+
 function writeOrbitBuild(dir, version = LABEL, overrides = {}) {
   mkdirSync(dir, { recursive: true });
   const manifest = { id: "orbit", name: "Orbit in Obsidian", version, minAppVersion: "1.15.0", isDesktopOnly: false, ...overrides.manifest };
@@ -408,6 +424,7 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.ok(ps1.includes("function Test-OldSharedList"));
     assert.ok(ps1.includes("$BuildFiles = @('manifest.json', 'styles.css', 'main.js')"));
     assert.ok(ps1.includes("Personal 0.0.1 with its old store"));
+    assert.ok(ps1.includes("cannot migrate this Team 0.0.1 vault directly"));
     assert.ok(ps1.includes("Orbit Personal"));
     assert.ok(ps1.includes("Orbit in Obsidian Personal"));
     assert.ok(ps1.includes("'collaboration'"));
@@ -620,7 +637,7 @@ describe("unified Orbit in Obsidian dev source installer", () => {
     assert.deepEqual(tree(orbitEnabledVault), orbitEnabledBefore);
   });
 
-  it("refuses unsupported Personal 0.0.1 old stores, unreadable plugin lists and linked folders through install.mjs without touching the vault", async t => {
+  it("refuses unsupported Team and Personal 0.0.1 old stores, unreadable plugin lists and linked folders through install.mjs without touching the vault", async t => {
     const { root, vault } = createInstaller(t);
     const build = writeOrbitBuild(path.join(root, "build"), "0.1.0-dev.25");
     const installer = path.resolve(installerDir, "../orbit/install.mjs");
@@ -634,10 +651,10 @@ describe("unified Orbit in Obsidian dev source installer", () => {
       return out;
     };
 
-    for (const [name, rootFiles, files] of [
+    for (const [name, rootFiles, files, service] of [
+      ...retiredServices,
       ["Store V1", { "Orbit/store-v1.json": "{}\n" }, { "plugins/orbit-identity/main.js": "// old\n" }],
       ["Personal V1", { ".orbit-personal-v1": "old\n" }, { "plugins/orbit-personal/manifest.json": '{"id":"orbit-personal","version":"0.0.1"}' }],
-      ["Retired Service", {}, { "plugins/orbit-service/main.js": "// old service\n" }],
       ["Real Personal Identity", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }), "plugins/orbit-identity/main.js": "// old\n" }],
       ["Real Personal Identity Alt", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.5" }) }],
       ["Collaboration Store", { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, { "plugins/orbit-identity/main.js": "// old\n" }],
@@ -655,9 +672,10 @@ describe("unified Orbit in Obsidian dev source installer", () => {
       for (const extra of [[], ["--dry-run"]]) {
         await assert.rejects(
           run(process.execPath, [installer, target, "--from", build, "--replace", "--enable", ...extra]),
-          error => /Personal 0\.0\.1 with its old store/.test(error.stderr)
-            && /Upgrade to Orbit Personal 0\.0\.9/.test(error.stderr)
-            && /Nothing was installed/.test(error.stderr),
+          error => {
+            checkUpgrade(error.stderr, service);
+            return /Nothing was installed/.test(error.stderr);
+          },
           name,
         );
         assert.deepEqual(bytes(target), before, name);
@@ -1740,7 +1758,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     }
   });
 
-  it("still refuses unsupported Personal 0.0.1 stores, unreadable plugin lists and linked folders with an actionable sentence", { tags: ["system.install-mixed-guard"] }, async t => {
+  it("still refuses unsupported Team and Personal 0.0.1 stores, unreadable plugin lists and linked folders with an actionable sentence", { tags: ["system.install-mixed-guard"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: writeOrbitBuild(path.join(root, "build")), edition: "orbit" }).out;
     for (const [name, marker] of [["V1 Store", "Orbit/store-v1.json"], ["Personal V1", ".orbit-personal-v1"]]) {
@@ -1755,7 +1773,8 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
       assert.match(res.out, /Nothing was changed/);
       assert.deepEqual(tree(target), before);
     }
-    for (const [name, rootFiles, files] of [
+    for (const [name, rootFiles, files, service] of [
+      ...retiredServices,
       ["Real Personal Identity", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit Personal", version: "0.0.9" }) }],
       ["Real Personal Identity Alt", {}, { "plugins/orbit-identity/manifest.json": JSON.stringify({ id: "orbit-identity", name: "Orbit in Obsidian Personal", version: "0.0.5" }) }],
       ["Real Personal Store", { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2, movedBy: "me" }) }, {}],
@@ -1769,8 +1788,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
       const before = tree(target);
       const res = await install(["--edition", "orbit", "--offline", release, "--vault", target, "--yes"]);
       assert.notEqual(res.code, 0, `${name}: ${res.out}`);
-      assert.match(res.out, /Personal 0\.0\.1 with its old store/, name);
-      assert.match(res.out, /Upgrade to Orbit Personal 0\.0\.9/, name);
+      checkUpgrade(res.out, service);
       assert.match(res.out, /Nothing was changed/, name);
       assert.deepEqual(tree(target), before, name);
     }
