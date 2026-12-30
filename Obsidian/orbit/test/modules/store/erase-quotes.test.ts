@@ -8,7 +8,7 @@ import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { eraseNow, previewErase, type EraseRecordTarget } from "../../../src/contracts/erase.ts";
 import { inboxModule, reports, reportWork, saveSnapshot, snapshots, snapshotOf, type Listed, type SettledEntry } from "../../../src/contracts/inbox.ts";
-import { mentionLinks, mentionModule } from "../../../src/contracts/mention.ts";
+import { mentionLinks, mentionModule, scrubMentionLinks } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
@@ -436,6 +436,31 @@ test("erasing a converted task clears its mention link, erases its orphaned pass
   strictEqual(kept.anchor, "anchor:keptquote");
   ok(orbit.me.get(passages, "anchor:keptquote"));
   ok(orbit.me.get(tasks, "task:mention-kept"));
+});
+
+test("mention.scrub-links refuses an agent and leaves another person's mention link uncleared", { tags: ["mention.convert", "store.erase-copies"] }, async t => {
+  const { orbit } = await open(t, { seed: 814, workspace: "team" });
+  const taskTable = orbit.store.table(tasks), anchorTable = orbit.store.table(passages), linkTable = orbit.store.table(mentionLinks);
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "mention.convert",
+    do: [
+      taskTable.change("task:scrub-guard", { title: "SCRUB-GUARD-TASK", ...taskBase }, true),
+      anchorTable.change("anchor:scrubguard", anchorRow("SCRUB-GUARD-WORDS", "SCRUB-BEFORE", "SCRUB-AFTER", "SCRUB-OLD-QUOTE"), true),
+      linkTable.change("link-ann", { source: "note/one", file: "file:quote", person: "ann", task: "task:scrub-guard", anchor: "anchor:scrubguard", words: "ANN-EXCERPT" }, true),
+      linkTable.change("link-bob", { source: "note/two", file: "file:quote", person: "bob", task: "task:scrub-guard", anchor: "anchor:scrubguard", words: "BOB-EXCERPT" }, true),
+    ],
+  });
+  await orbit.still();
+  const agent = orbit.as({ person: "ann", agent: { id: "alphaino" } }, "agent");
+  await rejects(async () => { await agent.call(scrubMentionLinks, { links: ["link-ann"] }); });
+  strictEqual(orbit.me.get(mentionLinks, "link-ann")?.words, "ANN-EXCERPT", "an agent cannot scrub mention links");
+  const other = await orbit.me.call(scrubMentionLinks, { links: ["link-bob"] }, { press: orbit.press() });
+  strictEqual(other.out.scrubbed, 0);
+  strictEqual(orbit.me.get(mentionLinks, "link-bob")?.words, "BOB-EXCERPT", "another person's link is left alone");
+  const own = await orbit.me.call(scrubMentionLinks, { links: ["link-ann", "link-bob"] }, { press: orbit.press() });
+  strictEqual(own.out.scrubbed, 1);
+  strictEqual(orbit.me.get(mentionLinks, "link-ann")?.words, "", "own link is scrubbed");
+  strictEqual(orbit.me.get(mentionLinks, "link-bob")?.words, "BOB-EXCERPT");
 });
 
 test("a team author erasing her shared thread erases its orphaned shared anchor.passages from the shared log and live image", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {

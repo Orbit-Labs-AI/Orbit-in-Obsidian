@@ -360,7 +360,7 @@ Clears the excerpt, task and passage pointers of mention-to-task rows after thei
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person or agent |
+| Rights | Person only |
 | Feature | `mention.convert` |
 
 #### Input

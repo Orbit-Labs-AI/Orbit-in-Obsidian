@@ -579,7 +579,7 @@ export const unlinkMention = operation({
   name: { zh: "取消提及与任务的关联", en: "Unlink a mention from its task" },
   what: { zh: "移除提及与任务的关联，使该提及回到待处理提醒中。", en: "Removes the link between a mention and a task, restoring the pending mention reminder." },
   input: shape({ link: text(64) }),
-  writes: [writes(mentionLinks, { fields: ["task"] })],
+  writes: [writes(mentionLinks, { fields: ["task", "anchor", "words"] })],
   refuses: { "other-person": convertMention.refuses["other-person"] },
   says: (_, language) => language === "zh" ? "取消提及关联" : "Unlink mention",
 });
@@ -588,7 +588,7 @@ export const scrubMentionLinks = operation({
   id: "mention.scrub-links",
   feature: "mention.convert",
   does: "write",
-  agent: "may",
+  agent: "never",
   name: { zh: "清理已抹除记录的提及对应", en: "Clear mention links of erased records" },
   what: {
     zh: "由 Orbit 在彻底抹除任务或原文后清除对应的提及与任务对应记录中的摘录、任务和原文引用，使该提及回到待处理。",
@@ -597,6 +597,7 @@ export const scrubMentionLinks = operation({
   input: shape({ links: list(text(64), 500) }),
   output: shape({ scrubbed: whole(0, 500) }),
   writes: [writes(mentionLinks, { fields: ["task", "anchor", "words"] })],
+  with: [unlinkMention],
   refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理提及对应记录。", en: "Only Orbit itself clears mention links." } },
   says: (_, language) => language === "zh" ? "清理提及对应记录" : "Clear mention links",
 });

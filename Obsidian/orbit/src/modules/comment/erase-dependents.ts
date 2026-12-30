@@ -163,7 +163,7 @@ export function createCommentEraseDependents(
           const kept = [...threadMap.values()].some(row => row.anchors.includes(anchor) && !erasing.has(row.thread))
             || [...commentMap.values()].some(row => row.about === anchor && !erasing.has(row.comment))
             || [...taskMap.values()].some(row => row.passages.some(passage => passage.anchor === anchor) && !erasing.has(row.key))
-            || [...links.values()].some(row => row.anchor === anchor && (!row.task || taskMap.has(row.task) && !erasing.has(row.task)));
+            || [...links.values()].some(row => row.anchor === anchor && !erasing.has(row.link) && (!row.task || taskMap.has(row.task) && !erasing.has(row.task)));
           if (!kept) add(passages.id, anchor);
         }
       }

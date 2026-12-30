@@ -1,5 +1,5 @@
 import { mentionLinks, type MentionLink } from "../../contracts/mention-links.ts";
-import { scrubMentionLinks } from "../../contracts/mention.ts";
+import { unlinkMention } from "../../contracts/mention.ts";
 import type { EraseCopyScrubber, EraseRecordTarget } from "../../contracts/erase.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 
@@ -30,12 +30,10 @@ export function createMentionEraseCopy(context: Context): EraseCopyScrubber {
         const rows = rowsFor(keys);
         if (!rows.length) return { scrubbed };
         try {
-          const done = await context.work.run({ lane: "now" }, caller => caller.call(
-            scrubMentionLinks,
-            { links: rows.map(row => row.link) },
-            { expect: rows.map(row => row.$.revision) },
-          ));
-          scrubbed += done.out.scrubbed;
+          await context.work.run({ lane: "now" }, async caller => {
+            for (const row of rows) await caller.call(unlinkMention, { link: row.link }, { expect: row.$.revision });
+          });
+          scrubbed += rows.length;
           return { scrubbed };
         } catch (error) {
           if (!(error instanceof Refusal) || (error.code !== "changed" && error.code !== "stale") || tries === 2) throw error;

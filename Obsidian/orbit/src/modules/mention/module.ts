@@ -1,5 +1,5 @@
 import { mentionLinks } from "../../contracts/mention-links.ts";
-import { canonical, isWhole, mentionModule, openMention, scrubMentionLinks, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
+import { canonical, isWhole, mentionModule, openMention, scrubMentionLinks, showPlace, putAway, refusals, requestKey, sendings, unlinkMention, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Draw, type Key, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
@@ -105,8 +105,8 @@ export const createMentionModule = (
         let scrubbed = 0;
         for (const link of links) {
           const row = tx.get(mentionLinks, link);
-          if (!row || !row.task && !row.anchor && !row.words) continue;
-          tx.change(mentionLinks, link, { task: null, anchor: null, words: "" });
+          if (!row || row.person !== tx.by.person || !row.task && !row.anchor && !row.words) continue;
+          tx.do(unlinkMention, { link });
           scrubbed += 1;
         }
         return { scrubbed };
