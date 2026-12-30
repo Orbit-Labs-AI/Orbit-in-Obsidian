@@ -10,6 +10,7 @@ import { messages, replyWaits, seesMessage, waitOf, type MessageKey } from "./me
 import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { mentionLinks } from "./mention-links.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, drafts, noteMarks } from "./editor.ts";
 import { eraseDependents } from "./erase.ts";
@@ -451,6 +452,7 @@ export const openThread = operation({
   feature: "comment.jump",
   does: "read",
   agent: "may",
+  opens: "note",
   name: { zh: "打开讨论", en: "Open a thread" },
   what: { zh: "打开讨论所在的笔记或条目，停在这段讨论或其中一条评论。", en: "Shows the note or item of a thread and stops at the thread or at one comment in it." },
   input: shape({ thread: threadKey, comment: maybe(commentKey), fromLink: maybe(flag()) }),
@@ -745,6 +747,7 @@ export const toggleMargin = operation({
   feature: "comment.margin",
   does: "read",
   agent: "may",
+  opens: "note",
   name: { zh: "展开或收起页边的评论", en: "Expand or collapse the comments beside the text" },
   what: { zh: "只影响这台设备当前的窗格；正在写的评论不会被收起。", en: "Only in this pane of this device; a comment that is being written stays open." },
   input: shape({}),
@@ -850,7 +853,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  reads: [drafts, passages, registeredFiles, seen, tasks],
+  reads: [drafts, mentionLinks, passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,

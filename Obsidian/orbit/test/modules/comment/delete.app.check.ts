@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
-import { chooseStatus, pressCommentAction, replyField, tabTo, useCommentDialog } from "./surfaces.ts";
+import { chooseStatus, pressCommentAction, pressThreadBack, replyField, tabTo, useCommentDialog } from "./surfaces.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const MOVED_NOTE_PATH = "Notes/Harbour-Moved.md";
@@ -458,7 +458,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "root deleted before opening Deleted list", snap => snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
-    await clickMatching(session, '[role="dialog"] button', ["全部讨论", "All threads"]);
+    await pressThreadBack(session);
     await waitUi(session, "Deleted and Open are separate views", snap => snap.text.includes("已删除 1") && snap.status === "未解决 1");
     await chooseStatus(session, ".orbit-dialog", ["已删除 1"]);
     const trashZh360 = await waitUi(session, "Deleted lists the comment and Restore at 360px", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
