@@ -1,6 +1,6 @@
 // AlphainO answers through a sign-in in Pi, in the real Obsidian with the build that people get; only the Pi program is a stand-in: node test/modules/alphaino/own-pi.app.check.ts [en|zh] [folder for pictures]
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -65,6 +65,10 @@ const openAgents = async () => {
   });
   await hand.until("the settings page has settled", () => !document.querySelector(".setting-page.is-sliding") && (document.querySelector<HTMLElement>(".orbit-setting-row, .orbit-setting-state, .orbit-setting-item")?.getBoundingClientRect().width ?? 0) > 0);
 };
+const openAdvanced = async () => {
+  await hand.reach("open Advanced settings", () => [...document.querySelectorAll<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold")].find(el => /^(Advanced settings|高级设置)/.test(el.innerText.trim())) ?? null);
+  await hand.until("Advanced settings is open", () => [...document.querySelectorAll<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold")].some(el => /^(Advanced settings|高级设置)/.test(el.innerText.trim()) && el.getAttribute("aria-expanded") === "true"));
+};
 const shot = async (name: string) => {
   if (!shots) return;
   await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
@@ -76,6 +80,7 @@ const shot = async (name: string) => {
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await wait(300);
 };
+const pressWord = async (label: string, words: string) => hand.reach(label, (words: string) => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1) ?? null, words);
 const openNote = async () => {
   await hand.run(async () => {
     const { app } = window as any;
@@ -115,12 +120,10 @@ const askInChat = async (words: string) => {
   await hand.key("Enter", "Enter", 13);
 };
 const growTo = async (surface: string | null, first: string, whole: string) => {
-  const text = () => surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText;
   await hand.until("the answer begins: " + first, (surface: string | null, first: string) => (surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText).includes(first), surface, first);
   const early = await hand.run((surface: string | null) => surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText, surface);
   assert.ok(!early.includes(whole), "the whole answer stood there at once instead of growing");
   await hand.until("the answer stands: " + whole, (surface: string | null, whole: string) => (surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText).includes(whole), surface, whole);
-  void text;
 };
 
 const steps: [string, () => Promise<void>][] = [
@@ -131,9 +134,17 @@ const steps: [string, () => Promise<void>][] = [
     await says(t("使用 Pi 订阅", "Use a Pi subscription"));
     assert.equal((await piAbout()).status, "unchecked");
     done(await call("agent.scan-programs", { pi: { slot: 1, add: "openai-codex" } }, true));
+    assert.equal((await piAbout()).status, "ready");
+    await openAdvanced();
+    await says("ChatGPT (Codex) 1");
+    const folder = await hand.run(() => document.body.innerText.match(/~\/\.orbit-pi-[a-z0-9]{20}/)?.[0]);
+    assert.ok(folder, "the page names the folder to set up in a terminal");
+    mkdirSync(join(session.home, folder!.slice(2)));
+    done(await call("agent.scan-programs", { kinds: ["pi"] }, true));
     const checked = await piAbout();
     assert.equal(checked.status, "ready");
     assert.equal(checked.connected, false);
+    assert.equal(checked.models.length, 2);
     assert.ok(checked.notice.says.en.includes("AlphainO answers you with this sign-in too"), checked.notice.says.en);
     assert.ok(checked.notice.says.zh.includes("AlphainO 也用这个登录回答你"), checked.notice.says.zh);
     const checks = seen().filter(one => one.checked);
@@ -158,7 +169,7 @@ const steps: [string, () => Promise<void>][] = [
     assert.deepEqual([mini.inPlan, mini.levels, mini.seesPictures], [true, ["off"], false]);
     await openAgents();
     await says(t("尚未选择模型", "No model chosen yet"));
-    await hand.press("choose", t("选择模型", "Choose a model"));
+    await pressWord("the choose button", t("选择模型", "Choose a model"));
     await hand.until("the dialog with the models", () => !!document.querySelector(".orbit-dialog [role=option]"));
     await hand.until("the group of the sign-in", () => {
       const box = document.querySelector(".orbit-dialog");
@@ -167,7 +178,7 @@ const steps: [string, () => Promise<void>][] = [
     await says(t("包含在订阅中", "Included in your plan"));
     await hand.until("the sign-in's first model stands on top", () => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes("gpt-6.2 (openai-codex)"));
     await shot("models");
-    await hand.press("use", t("用 ", "Use ") + "gpt-6.2 (openai-codex)");
+    await pressWord("the use button", t("用 ", "Use ") + "gpt-6.2 (openai-codex)");
     await hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
     await says(t("Agent 可以回答提问", "Your agents can answer"));
     const now = done(await call("model.status", {}));
@@ -187,7 +198,7 @@ const steps: [string, () => Promise<void>][] = [
     const words = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
     assert.ok(words.includes(t("由你在 Pi 中登录的 ChatGPT (Codex) 1 订阅承担，不计入每月费用上限。", "Covered by the ChatGPT (Codex) 1 subscription you have signed in to in Pi. It doesn't count towards the monthly limit.")), words.slice(0, 600));
     await shot("terms");
-    await hand.press("close", t("关闭", "Close"));
+    await pressWord("the close button", t("关闭", "Close"));
     await hand.until("the terms dialog has closed", () => !document.querySelector(".orbit-dialog"));
   }],
   ["a question in a comment is answered through Pi, growing, and stands there", async () => {
@@ -206,7 +217,7 @@ const steps: [string, () => Promise<void>][] = [
   ["a question in the chat is answered through Pi as well", async () => {
     act("answers");
     await askInChat(AGAIN);
-    await hand.until("the chat shows the question", () => document.body.innerText.includes(AGAIN));
+    await hand.until("the chat shows the question", shows, AGAIN);
     await growTo(null, "Nine boats", ANSWER);
     await lastState("answered");
     assert.ok(seen().findLast(one => one.input !== undefined)!.input!.includes(AGAIN));
@@ -218,10 +229,10 @@ const steps: [string, () => Promise<void>][] = [
     act("hangs");
     await askInChat(MORE);
     await hand.until("the first words of the hanging answer", () => document.body.innerText.includes("Nine boats"));
-    await hand.until("the stop button", () => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === t("停止", "Stop")));
+    await hand.until("the stop button", (words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), t("停止", "Stop"));
     const { pid, cwd } = seen().findLast(one => one.pid)!;
     assert.ok(isAlive(pid!), "the stand-in Pi is running");
-    await hand.press("stop", t("停止", "Stop"));
+    await pressWord("the stop button", t("停止", "Stop"));
     await lastState("failed");
     await until("the program goes after Stop", () => !isAlive(pid!) && !existsSync(cwd!));
     const ended = await hand.run(() => document.body.innerText);
