@@ -55,7 +55,7 @@ When enabled, Enter sends and Shift with Enter starts a new line; otherwise use 
 
 ### Instructions for AlphainO (`alphaino.instructions`)
 
-AlphainO reads this text before each answer to you, such as which language to use and what to say first. It counts in your own chats only and is never sent in shared chats.
+Specify how AlphainO should respond, including the language and the order of information. These instructions apply only to private chats and are never sent to shared chats.
 
 | Property | Value |
 | --- | --- |

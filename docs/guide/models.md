@@ -34,7 +34,7 @@ Under **Run limits**, **Maximum tokens per answer** includes thinking. The defau
 
 For [search](find.md), models require a computer. Phones and tablets search by words. If the local model is unavailable, Orbit uses words and never switches to a server on its own.
 
-1. Under **Model and accounts**, find **Search by meaning: EmbeddingGemma 2 (local)** and press **Check the local search model**. **Check size on Hugging Face** retrieves only model details.
+1. Under **Model and accounts**, find **Semantic search: EmbeddingGemma 2 (local)** and press **Check the local search model**. **Check size on Hugging Face** retrieves only model details.
 2. Check Google’s Apache 2.0 license, the Q8 file size and free space. Orbit reserves another 512 MiB. Press the button showing the download size to accept and download. **Stop** discards the partial file.
 3. If llama.cpp is missing, Orbit downloads the official b13805 build (MIT), checks its SHA-256 and keeps it outside the vault without automatic updates. If there’s no build for your system, Orbit explains why local search can’t run.
 

@@ -399,15 +399,19 @@ export const historySettingsLines: Lines = (_, show) => show([
 
 export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
   stay.answer(status, {}, ({ humanCount, agentCount, logCount, agentNoteCount, hiddenCount }) => {
+    const counts = ([
+      [humanCount, "人工区", "Human"], [agentCount, "Agent 区", "Agent"], [logCount, "Agent 日志", "Agent logs"],
+      [agentNoteCount, "Agent 笔记", "Agent notes"], [hiddenCount, "已隐藏", "Hidden"],
+    ] as const).filter(([count]) => count > 0);
     const lines: Line[] = [
       {
         kind: "row",
         id: "split-open-manager",
         name: { zh: "分栏的名称、顺序与显示", en: "Names, order and visibility of panes" },
-        what: {
-          zh: `现有人工区 ${humanCount} 项，Agent 区 ${agentCount} 项，Agent 日志 ${logCount} 项，Agent 笔记 ${agentNoteCount} 项，已隐藏 ${hiddenCount} 项。`,
-          en: `Now ${humanCount} Human, ${agentCount} Agent, ${logCount} Agent logs, ${agentNoteCount} Agent notes, ${hiddenCount} hidden.`,
-        },
+        what: counts.length ? {
+          zh: counts.map(([count, name]) => `${name} ${count} 项`).join("，") + "。",
+          en: counts.map(([count, , name]) => `${name}: ${count}`).join(", ") + ".",
+        } : { zh: "更改分栏的显示方式不会移动文件。", en: "Changing the pane layout does not move files." },
         control: { words: { zh: "管理", en: "Manage" }, act: { opens: dialogPaneManager, name: { zh: "管理分栏名称、顺序与显示", en: "Manage pane names, order, and visibility" } } },
         ...!dots && { note: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." } },
       },

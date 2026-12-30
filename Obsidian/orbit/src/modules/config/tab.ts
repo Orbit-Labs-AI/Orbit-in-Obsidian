@@ -54,7 +54,7 @@ const PAGE_SECTIONS: readonly { readonly id: string; readonly heading: Name; rea
   { id: "orbit.pages.everyday", heading: { zh: "日常", en: "Everyday" }, pages: ["general", "sync", "features", "notify"] },
   { id: "orbit.pages.notes", heading: { zh: "笔记", en: "Notes" }, pages: ["files", "writing"] },
   { id: "orbit.pages.together", heading: { zh: "协作", en: "Working together" }, pages: ["team", "github"] },
-  { id: "orbit.pages.agent", heading: { zh: "Agent", en: "Agent" }, pages: ["agents"] },
+  { id: "orbit.pages.agent", heading: { zh: "模型与自动化", en: "Models and automation" }, pages: ["agents"] },
   { id: "orbit.pages.system", heading: { zh: "系统", en: "System" }, pages: ["identity", "maintenance"] },
 ];
 
