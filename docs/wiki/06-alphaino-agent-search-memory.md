@@ -201,7 +201,7 @@ Search finds notes, headings, paragraphs, table rows, attachments, tasks, commen
 
 ### Index and meaning search
 
-Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. On macOS and Windows, pictures and PDF pages without text of their own first go through the system's text recognition (Apple Vision or Windows OCR) on the computer itself. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
+Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. On a Mac, pictures and PDF pages without text of their own first go through the system's text recognition (Apple Vision) on the computer itself. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
 
 On supported computers after your approval, meaning search defaults to local EmbeddingGemma 2. For example, asking how salty the water is finds a log recording salinity. An allowed reranking model reorders the top 20 results from titles and excerpts alone; word, name and pinyin search work with no model.
 
