@@ -47,6 +47,8 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     await hand.until("200 finds", () => document.querySelector(".orbit-search .orbit-list")?.getAttribute("aria-rowcount") === "202");
     assert.equal(await hand.run(active), id);
     assert.ok(await hand.run(() => document.querySelector(".orbit-search .orbit-foot-line")!.clientHeight < 60));
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+    await hand.until("1100 px", () => innerWidth === 1100);
     await hand.picture("finds");
     const reachedAt = () => hand.run(() => {
       const row = document.querySelector<HTMLElement>('.orbit-search .orbit-list-line[data-id*="Harbour/2.md"]');
@@ -55,14 +57,16 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
       return { words: after.innerText.trim(), lines: after.getClientRects().length, row: row.innerText.replace(/\s+/g, " "), width: innerWidth };
     });
     const wide = await reachedAt();
-    assert.ok(wide?.words && wide.width > 700, JSON.stringify(wide));
+    assert.ok(wide?.words && wide.width === 1100, JSON.stringify(wide));
     assert.equal(wide.lines, 1, JSON.stringify(wide));
+    assert.ok(wide.row.includes(wide.words), JSON.stringify(wide));
     assert.ok(!wide.row.includes("按意思匹配") && !wide.row.includes("By meaning"), JSON.stringify(wide));
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await hand.until("reached at 390 px", () => document.querySelector<HTMLElement>('.orbit-search .orbit-list-line[data-id*="Harbour/2.md"] .orbit-list-after')?.getClientRects().length === 1);
+    await hand.until("reached at 390 px", () => innerWidth === 390 && document.querySelector<HTMLElement>('.orbit-search .orbit-list-line[data-id*="Harbour/2.md"] .orbit-list-after')?.getClientRects().length === 1);
     const narrow = await reachedAt();
-    assert.ok(narrow?.words && narrow.width <= 390, JSON.stringify(narrow));
+    assert.ok(narrow?.words === wide.words && narrow.width === 390, JSON.stringify(narrow));
     assert.equal(narrow.lines, 1, JSON.stringify(narrow));
+    assert.ok(narrow.row.includes(narrow.words), JSON.stringify(narrow));
     await hand.picture("finds-390");
     await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
     await hand.until("wide again", () => innerWidth > 700);
