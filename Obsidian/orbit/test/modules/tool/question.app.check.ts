@@ -534,6 +534,11 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await setView(390, 844, "zh", true);
     await hand.run(() => { const host = document.getElementById("walk-below-host")!; host.style.width = "390px"; host.style.inset = "0"; host.style.maxHeight = "none"; host.querySelector(".orbit-tool-headline")!.scrollIntoView({ block: "start" }); });
     await hand.until("zh card", () => document.querySelector<HTMLElement>("#walk-below-host .orbit-tool-headline")?.innerText === "AlphainO 想做 3 项修改");
+    const beside = await hand.run(() => [...document.querySelectorAll("#walk-below-host .orbit-property-list-line")].map(line => {
+      const [name, value] = [...line.children].map(part => { const range = document.createRange(); range.selectNodeContents(part); return [...range.getClientRects()]; });
+      return { off: Math.round(Math.abs(name![0]!.top + name![0]!.height / 2 - value![0]!.top - value![0]!.height / 2)), lines: new Set(value!.map(rect => Math.round(rect.top))).size };
+    }));
+    assert.ok(beside.some(({ lines }) => lines > 1) && beside.every(({ off }) => off <= 4), `a name stands beside the first line of its value: ${JSON.stringify(beside)}`);
     await hand.picture("10-in-a-chat-390-zh-dark");
     await setView(1100, 800, "en", false);
     await hand.press("decline inline question", "Don’t allow");
