@@ -1,4 +1,5 @@
-// The look of the window in the real Obsidian, with the package as it is built: node test/modules/ui/look.app.check.ts [one of appParts] [folder for pictures]
+// The look of the window in the real Obsidian, with the package as it is built: node test/modules/ui/look.app.check.ts [first|start|own|updated|refused|looks-en|looks-zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { Hand } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["first", "start", "own", "updated", "refused", "looks-en", "looks-zh"] as const;
-const [scenario = appParts[0], shots] = process.argv.slice(2), zh = scenario === "start" || scenario === "looks-zh";
+const { part: scenario, shots } = appCheckArgs(appParts), zh = scenario === "start" || scenario === "looks-zh";
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const paper = { "theme.css": "body { --background-primary: #fbf3e4; --background-secondary: #efe3cc; }\n.theme-dark { --background-primary: #2b2418; --background-secondary: #221c12; }\n", "manifest.json": JSON.stringify({ name: "Paper", version: "1.0.0", minAppVersion: "1.0.0", author: "Ada" }) };
 /** Light, whatever this machine is; nothing else has been chosen in Obsidian. */

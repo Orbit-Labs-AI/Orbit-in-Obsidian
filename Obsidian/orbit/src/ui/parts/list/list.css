@@ -70,6 +70,21 @@
     min-inline-size: 4em;
   }
 
+  /* Beside the name the name gives way first, with its ellipsis; a state stands whole and what the row belongs to only after the name is cut. */
+  .orbit-list-name > .orbit-list-words {
+    flex: 0 99999 auto;
+    min-inline-size: 0;
+  }
+
+  .orbit-list-name > .orbit-list-after {
+    flex: 0 0 auto;
+  }
+
+  .orbit-list-name > .orbit-list-belongs {
+    flex: 0 1 auto;
+    min-inline-size: 4em;
+  }
+
   .orbit-list-name > .orbit-list-after:has(.orbit-state-mark[data-state="waiting"]) {
     min-inline-size: 10.5em;
   }
@@ -245,12 +260,12 @@
       pointer-events: none;
     }
 
-    .orbit-list[data-slim][data-picks]:not([data-picked]),
-    .orbit-list[data-slim]:not([data-picked]):has(.orbit-checkbox) {
+    .orbit-list[data-picks]:not([data-picked]),
+    .orbit-list:not([data-picked]):has(.orbit-checkbox) {
       --orbit-pick: 0px;
     }
 
-    .orbit-list[data-slim]:not([data-picked]) .orbit-stem-pick {
+    .orbit-list:not([data-picked]) .orbit-stem-pick {
       display: none;
     }
 
@@ -282,10 +297,12 @@
     padding-block: 24px 4px;
   }
 
-  /* A finger folds a group as well: its line is as high as a row there. */
+  /* A finger folds a group as well: its line is as high as a row there, and every heading keeps the same distance to its rows. */
   @media (hover: none) {
-    .orbit-list-line[data-kind="group"] {
+    .orbit-list .orbit-list-line[data-kind="group"],
+    .orbit-list .orbit-list-line[data-kind="group"][aria-posinset="1"] {
       min-block-size: var(--orbit-row);
+      padding-block: 24px 12px;
     }
   }
 

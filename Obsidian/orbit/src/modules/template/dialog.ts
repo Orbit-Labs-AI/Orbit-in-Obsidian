@@ -288,7 +288,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         const entries = Object.entries(blankPairs.value);
         return [
           h(TextField, { label: ["模板名称", "Template name"], value: saveName, first: true }),
-          h(TextField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords }),
+          h(WritingField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords, lines: "one" }),
           h(TextField, { label: ["填空的名称", "Name of the blank"], value: blankLabel }),
           h(ActionRow, { label: ["添加一处空", "Add blank"] }, h(Button, { label: ["添加一处空", "Add blank"], onPress: addPair })),
           ...entries.map(([w, n]) => sentence(["“{words}” → {blank}", "“{words}” → {blank}"], { words: asWritten(w), blank: asWritten(`{{${n}}}`) }, "side")),

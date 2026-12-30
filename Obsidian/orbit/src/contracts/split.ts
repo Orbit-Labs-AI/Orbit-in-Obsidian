@@ -74,7 +74,7 @@ export type KindReason =
   | { readonly by: "parent"; readonly parentPath: string }
   | { readonly by: "none" };
 
-export type HiddenBy = "shown" | "extension" | "dot-protected" | "dot-off" | "dot-rule" | "collapsed-kind";
+export type HiddenBy = "shown" | "extension" | "dot-protected" | "dot-off" | "dot-rule" | "records-off" | "collapsed-kind";
 
 export interface PathInspection {
   readonly path: string;
@@ -339,7 +339,7 @@ export const inspectPath = operation({
     kind: orNull(kindType),
     pane: paneIdText,
     visible: flag(),
-    hiddenBy: one(["shown", "extension", "dot-protected", "dot-off", "dot-rule", "collapsed-kind"]),
+    hiddenBy: one(["shown", "extension", "dot-protected", "dot-off", "dot-rule", "records-off", "collapsed-kind"]),
     summary: text(400),
   }),
 });
@@ -813,6 +813,22 @@ export const settingShowHidden = setting({
   replaces: fromBoth("showHidden", oldFlag),
 });
 
+export const settingShowRecords = setting({
+  id: "split.show-records", feature: "split.hidden-items", agent: "may",
+  type: flag(), normal: false, for: "device", level: "advanced",
+  at: "files/file-list-more", order: 25,
+  name: { zh: "显示 Orbit 记录文件夹", en: "Show Orbit's folder of records" },
+  what: { zh: "任务、评论、决策和设置保存在 Orbit-Ob 文件夹中，由 Orbit 读写，请勿手动修改。", en: "Tasks, comments, decisions and settings are kept in the folder Orbit-Ob. Orbit reads and writes them; please don't change them by hand." },
+  says: {
+    on: { zh: "这台设备的文件列表{显示} Orbit 的记录文件夹。", en: "On this device, the file list {shows} Orbit's folder of records." },
+    off: { zh: "这台设备的文件列表{不显示} Orbit 的记录文件夹。", en: "On this device, the file list {hides} Orbit's folder of records." },
+  },
+  words: [
+    { zh: "记录文件夹 Orbit 隐藏 显示 文件列表", en: "records folder Orbit-Ob hide show file list" },
+    { zh: "文件列表里出现 Orbit 记录文件夹", en: "Orbit-Ob folder shows in file list" },
+  ],
+});
+
 export const dialogHistory = dialog({
   id: "split.history-dialog", feature: "split.section-history",
   name: { zh: "分区操作历史", en: "File section history" },
@@ -902,6 +918,7 @@ export const revealFile = operation({
   input: shape({ path: pathText }),
   output: shape({ pane: orNull(paneIdText), why: orNull(one({
     hidden: { zh: "它是隐藏文件，列表现在不显示这类文件。", en: "It is a hidden file, and the list doesn't show those now." },
+    records: { zh: "记录文件夹已隐藏，列表现在不显示它。", en: "The records folder is hidden, so the list doesn't show it now." },
     extension: { zh: "列表设为不显示这种文件。", en: "The list is set to leave out files of this type." },
     missing: { zh: "找不到这个文件。", en: "There is no such file." },
   })) }),
@@ -1037,7 +1054,7 @@ export const splitModule = contract({
   signals: [splitChangedSignal],
   settings: [
     settingDefaultMoveScope, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
-    settingKeepHistory, settingLayout, settingMemberFolders, settingNewestFirst, settingSectionProperty, settingShowHidden,
+    settingKeepHistory, settingLayout, settingMemberFolders, settingNewestFirst, settingSectionProperty, settingShowHidden, settingShowRecords,
   ],
   properties: [workspaceProperty],
   gives: [
