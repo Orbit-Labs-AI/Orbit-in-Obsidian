@@ -15,6 +15,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
+- Importing again no longer shows the person who reacted to a comment as the one who wrote it.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
 
 ## [0.1.0-dev.24] — 2026-12-30

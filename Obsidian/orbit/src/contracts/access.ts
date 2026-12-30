@@ -22,6 +22,8 @@ export interface Actor extends By {
   readonly now: number;
   readonly restores: boolean;
   readonly beginning?: boolean;
+  /** An import-only write: the gate refuses it unless every change takes over a record of an older Orbit. */
+  readonly imports?: boolean;
   /** An agent never has the rights of a maintainer. Its person has them, and the gate asks her before anything of this act is written. */
   readonly proposes?: boolean;
 }
