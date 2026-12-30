@@ -27,9 +27,28 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-dependency-graph-ends > span {
+  .orbit-dependency-graph-ends > span,
+  .orbit-dependency-graph-goal-head {
     font-size: inherit;
     white-space: nowrap;
+  }
+
+  .orbit-dependency-graph-goal-head {
+    justify-self: start;
+  }
+
+  .orbit-dependency-graph-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75em;
+    row-gap: 0.25em;
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-rows > .orbit-dependency-graph-meta {
+    padding-block-end: 12px;
   }
 
   /* The caption over the first column marks what can be done now, as the lead in the head did. */
@@ -222,6 +241,7 @@
 
   .orbit-dependency-graph-word {
     align-self: start;
+    min-inline-size: 0;
     display: grid;
     place-items: center;
     min-block-size: calc(var(--orbit-port) * 2);
@@ -230,6 +250,11 @@
     line-height: 1.3;
     text-align: center;
     cursor: pointer;
+  }
+
+  .orbit-dependency-graph-word-name {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
   }
 
   .orbit-dependency-graph-word-name > .orbit-dependency-graph-together > .orbit-icon {
