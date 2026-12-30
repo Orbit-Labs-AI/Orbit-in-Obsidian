@@ -133,9 +133,9 @@ const steps: TouchStep[] = part === "iphone" ? [
     await hand.picture("iphone-post-kill");
     await hand.reach("close the recovered task", () => document.querySelector(".orbit-dialog-controls > button"));
     await hand.until("the task closes", () => !document.querySelector(".orbit-dialog"));
-  }],
-  ["iPhone guards and touch geometry stay clean", async hand => {
     await assertIosGuardsClean(hand, "iPhone after recovery");
+  }],
+  ["iPhone touch geometry stays clean", async hand => {
     await hand.verify();
   }],
 ] : [
