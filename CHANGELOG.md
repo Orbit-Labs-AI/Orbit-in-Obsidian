@@ -18,6 +18,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
+- Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
 - In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
