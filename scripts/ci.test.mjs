@@ -595,6 +595,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "npm:run check:registry",
     "npm:run typecheck",
     "npm:run check:boundaries",
+    "npm:run check:settings",
     "npm:run check:craft",
     "reproduce:begin",
     "npm:run build -- --out TMP",
@@ -620,6 +621,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
@@ -707,6 +709,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
@@ -887,6 +890,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run check:registry",
       "npm:run typecheck",
       "npm:run check:boundaries",
+      "npm:run check:settings",
       "npm:run check:craft",
       "reproduce:begin",
       "npm:run build -- --out TMP",
@@ -923,6 +927,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
@@ -1188,7 +1193,7 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   git("update-ref", "refs/remotes/origin/next", newer);
   const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
-    "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
+    "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:settings", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
     `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full", "output:windows_checks=false"
   ], "a docs-only marker checks its own commit and schedules every Linux share even after next advances");
@@ -1953,6 +1958,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   for (const action of ["opened", "reopened", "synchronize", "ready_for_review"]) {
     assert.deepEqual(simulateWorkflow({ action }), normal, action);
+    assert.deepEqual(simulateWorkflow({ action, checks: "off", labels: readyAndCross }), skipped, action);
     assert.deepEqual(simulateWorkflow({ action, ...affected }), { ...normal, packageTestsRuns: true }, action);
     assert.deepEqual(simulateWorkflow({ action, ...full }), { ...normal, packageTestsRuns: true }, action);
   }
