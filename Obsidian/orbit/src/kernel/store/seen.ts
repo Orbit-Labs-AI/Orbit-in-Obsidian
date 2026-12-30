@@ -119,11 +119,16 @@ export class Seen {
 }
 
 export const created = (a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" | "n">): number => a.n - b.n || (a.act < b.act ? -1 : a.act === b.act ? 0 : 1);
-export const stampOf = ({ act, n, at, by, device }: Act): Stamp => ({ act, n, at, by, device });
+export const stampOf = ({ act, n, at, by, device }: Act, proof?: { readonly key?: string | undefined; readonly group?: string | undefined }): Stamp => ({
+  act, n, at, by, device,
+  ...(proof?.key ? { key: proof.key } : proof?.group ? { group: proof.group } : undefined),
+});
 export interface Receipt { act: ActId; sum: string; out: unknown; jobs: [string, ActId][] }
 export interface Ready { act: Act; past: boolean; twin: boolean }
 
 export class Order {
+  readonly #stampFor: (act: Act) => Stamp;
+  constructor(stampFor: (act: Act) => Stamp = stampOf) { this.#stampFor = stampFor; }
   readonly erasedPrivate = new Map<string, Set<ActId>>();
   readonly erasedShared = new Map<string, Set<ActId>>();
   readonly erasedDigests = new Map<ActId, string>();
@@ -151,7 +156,16 @@ export class Order {
   readonly names = new Map<ActId, ActId>();
   readonly first = new Map<ActId, Stamp>();
   name = (id: ActId): ActId => this.names.get(id) ?? id;
-  stamp = (stamp: Stamp): Stamp => this.first.get(this.name(stamp.act)) ?? stamp;
+  stamp = (stamp: Stamp): Stamp => {
+    const first = this.first.get(this.name(stamp.act));
+    if (!first) return stamp;
+    if (first.act === stamp.act && !first.key && (stamp.key || (!first.group && stamp.group))) {
+      const enriched: Stamp = { ...first, ...(stamp.key ? { key: stamp.key } : stamp.group ? { group: stamp.group } : undefined) };
+      this.first.set(this.name(stamp.act), enriched);
+      return enriched;
+    }
+    return first;
+  };
   absent = (id: ActId): boolean => !this.seen.has(id) && !this.skipped.has(id);
 
   compare = (a: Stamp | Act, b: Stamp | Act): number => this.privateIds.size && Number(this.personal.has(a.act)) - Number(this.personal.has(b.act)) || created(a, b);
@@ -173,7 +187,8 @@ export class Order {
     const had = this.keys.get(act.req) ?? { act: act.act, sum: act.sum!, out: act.out, jobs: [] };
     const twin = had.jobs.find(([work]) => job === work)?.[1], root = twin ?? act.act;
     if (twin) this.names.set(act.act, root); else had.jobs.push([job, root]);
-    if (!twin || this.compare(act, this.first.get(root)!) < 0) this.first.set(root, stampOf(act));
+    const next = this.#stampFor(act), prev = this.first.get(root);
+    if (!twin || !prev || this.compare(act, prev) < 0 || (prev.act === act.act && !prev.key && (next.key || (!prev.group && next.group)))) this.first.set(root, next);
     if (had.sum !== act.sum) { had.sum = had.act = ""; had.out = null; }
     else if (had.act && this.compare(act, this.first.get(this.name(had.act))!) <= 0) { had.act = act.act; had.out = act.out; }
     this.remember(act.req, had);
@@ -220,16 +235,21 @@ export class Order {
     this.first.clear();
   }
 
-  repair(acts: Iterable<Act>, prefer?: (act: Act) => boolean): void {
+  repair(acts: Iterable<Act>, prefer?: (act: Act) => boolean | number): void {
     this.forget();
     for (const act of this.replay(acts, prefer)) this.#request(act);
   }
 
-  *replay(acts: Iterable<Act>, prefer?: (act: Act) => boolean): Iterable<Act> {
-    const lines = new Map<ActId, { act: Act; ok: boolean }>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
+  *replay(acts: Iterable<Act>, prefer?: (act: Act) => boolean | number): Iterable<Act> {
+    const rank = (act: Act): number => {
+      if (!prefer) return 1;
+      const value = prefer(act);
+      return typeof value === "number" ? value : value ? 1 : 0;
+    };
+    const lines = new Map<ActId, { act: Act; ok: number }>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
     for (const act of acts) if (this.seen.has(act.act)) {
-      const root = this.name(act.act), prev = lines.get(root), ok = prefer ? prefer(act) : true;
-      if (!prev || ok && !prev.ok || ok === prev.ok && act.do.length > prev.act.do.length) lines.set(root, { act, ok });
+      const root = this.name(act.act), prev = lines.get(root), ok = rank(act);
+      if (!prev || ok > prev.ok || ok === prev.ok && act.do.length > prev.act.do.length) lines.set(root, { act, ok });
     }
     for (const [id, { act }] of lines) {
       const need = new Set(act.do.flatMap(parents).map(this.name).filter(key => lines.has(key) && key !== id));

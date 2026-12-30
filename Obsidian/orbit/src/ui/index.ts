@@ -67,6 +67,7 @@ export { find, Page, type Find, type Tool } from "./parts/page/page.ts";
 export { Pair, type Half } from "./parts/pair/pair.ts";
 export { Path, type Step } from "./parts/path/path.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
+export { BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, needsUnprovenSign, ProofMark, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE, UNPROVEN_SIGN } from "./proof.ts";
 export type { MatchEntry, MatchHit, MatchIndex } from "../shared/match/index.ts";
 export { notes } from "./parts/notes/notes.ts";
 export { people } from "./parts/people/people.ts";

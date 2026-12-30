@@ -87,6 +87,7 @@ try {
       await hand.picture(language + (dark ? "-dark" : "-light"));
     }
     await hand.type("../Wrong");
+    await hand.key("Enter", "Enter", 13);
     await hand.until("invalid folder refused", word => document.body.innerText.includes(word), zh ? "请只填一个文件夹名" : "Enter a single folder name");
     await stored("");
     assert.equal(await hand.run(() => (document.activeElement as HTMLInputElement).value), "../Wrong");

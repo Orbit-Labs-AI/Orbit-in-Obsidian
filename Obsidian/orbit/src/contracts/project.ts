@@ -21,6 +21,7 @@ const perRepository = text(200);
 export const projects = collection({
   id: "project.projects", feature: "project.record", name: { zh: "项目", en: "Projects" },
   key: { key: key("project") }, shownAs: "name",
+  proven: ["folders", "files", "repositories", "branches", "targets"],
   oldRights: { lead: [], members: "remove" },
   fields: {
     name: text(projectLimits.name, { zh: "怎么称呼它", en: "What it is called" }),

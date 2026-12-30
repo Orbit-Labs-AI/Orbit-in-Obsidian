@@ -4,6 +4,7 @@ import type { Why } from "../../../src/contracts/agent.ts";
 import { getBlocks, growingAnswers, type GrowingAnswers } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { fields, type FieldsService } from "../../../src/contracts/editor.ts";
+import { pageChanged } from "../../../src/contracts/services.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { offer, Refusal, updateSettings } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -244,6 +245,42 @@ test("editing the target block while streaming drops overlay on finish and keeps
   assert.equal(growingIn(pane).length, 0, "overlay drops even when finish keeps answer as changed");
   assert.equal(desk.kept(sent)?.why, "changed");
   assert.equal(pane.text, NOW.replace("30", "31"));
+});
+
+test("a paragraph cut while streaming drops the homeless overlay and the staying panel keeps the words", { tags: ["alphaino.live-answer", "docmodel.drafts", "agent.answer-in-note"] }, async () => {
+  const desk = await new StreamNoteDesk().open();
+  const pane = desk.notes.open(NOTE);
+  const gate = Promise.withResolvers<void>();
+  let say!: (whole: string) => void;
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    say = whole => draft.say(whole);
+    await gate.promise;
+    return desk.end(draft);
+  };
+
+  const sent = await desk.askNoteKey("cut-paragraph", "below");
+  const shown: boolean[] = [];
+  const live = desk.answering as typeof desk.answering & { watchOverlay(request: Parameters<typeof desk.answering.follow>[0], show: (active: boolean) => void): () => void };
+  const stop = live.watchOverlay(sent.ask.request, active => shown.push(active));
+  say("Nine of the");
+  await desk.pass();
+  assert.equal(growingIn(pane).length, 1);
+  assert.equal(shown.at(-1), true, "the overlay stands beside the paragraph, the panel is quiet");
+
+  await desk.soon(desk.orbit.part(desk.bridge.module.of.id).start());
+  const before = pane.text;
+  desk.type(LINE, "");
+  desk.pageChanged({ path: NOTE, origin: { is: "typed" }, before, after: pane.text, saved: false });
+  await desk.pass();
+  assert.equal(growingIn(pane).length, 0, "no lost overlay stays beside the note");
+  assert.equal(shown.at(-1), false, "the staying panel shows the growing words again");
+
+  gate.resolve();
+  await desk.pass();
+  assert.equal(growingIn(pane).length, 0);
+  assert.equal(desk.kept(sent)?.text, "Nine of the", "the words stay in the panel after the paragraph is gone");
+  stop();
 });
 
 test("stop, error, non-monotonic updates, and subsequent requests leave zero overlays and never collide on key", { tags: ["alphaino.live-answer", "docmodel.drafts", "agent.stop"] }, async () => {

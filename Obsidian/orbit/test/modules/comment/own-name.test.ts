@@ -39,7 +39,7 @@ import * as wireModule from "../../../src/modules/comment/wire.ts";
 import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around } from "../../../src/modules/comment/window/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
-import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
+import { device as thisDeviceOf, logKeys, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import type { Ground } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
@@ -93,6 +93,7 @@ async function openPeer(
   }
   const person = (await personOf(secrets, options.called || undefined, language)).id;
   assert.match(person, /^[0-9a-f]{32}$/);
+  const keys = options.unsigned ? undefined : logKeys(host, person);
   const modules = [
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
@@ -111,6 +112,7 @@ async function openPeer(
       local,
       clock: new Time(),
       device: { id: host.id },
+      ...(keys && { keys }),
       hash: async text => hash(text),
       random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
     },
@@ -599,6 +601,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   const bobDisk = new Disk(), bobLocal = new Disk(), bobSecrets = projection();
   const bobHost = await thisDeviceOf(bobSecrets);
   const bobPerson = (await personOf(bobSecrets, "Bob", "en")).id;
+  const bobKeys = bobHost.key ? logKeys(bobHost, bobPerson) : undefined;
   const rng = random(++seq * 7919);
   let bobOrbitRef: Orbit | undefined;
   const front: Screens = {
@@ -621,6 +624,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
       local: bobLocal,
       clock: new Time(),
       device: { id: bobHost.id },
+      ...(bobKeys && { keys: bobKeys }),
       hash: async text => hash(text),
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
     },

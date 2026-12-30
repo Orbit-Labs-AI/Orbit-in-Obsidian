@@ -50,9 +50,21 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
   const id = device.key, prefix = "orbit/log/1\n";
   if (!id || !person) return;
   const decode = (value: string) => Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), ch => ch.charCodeAt(0));
+  const imported = new Map<string, Promise<CryptoKey>>();
+  const keyFor = (seal: string): Promise<CryptoKey> => {
+    let cached = imported.get(seal);
+    if (!cached) {
+      cached = crypto.subtle.importKey("raw", decode(seal), "Ed25519", false, ["verify"]).catch(error => {
+        imported.delete(seal);
+        throw error;
+      });
+      imported.set(seal, cached);
+    }
+    return cached;
+  };
   const authentic = async (text: string, { seal, sig }: { seal: string; sig: string }) => {
     if (!text.startsWith(prefix) || !/^[\w-]{43}$/.test(seal) || !/^[\w-]{86}$/.test(sig)) return false;
-    const key = await crypto.subtle.importKey("raw", decode(seal), "Ed25519", false, ["verify"]);
+    const key = await keyFor(seal);
     return crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(text));
   };
   return {
@@ -64,7 +76,7 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
     async check(text, { seal, sig }, act, vouches) {
       if (device.key !== id || !/^[\w-]{43}$/.test(seal) || !/^[\w-]{86}$/.test(sig)) return false;
       if (seal === id ? act.device !== device.id || act.by.person !== person : !vouches?.(seal, act.device, act.by.person)) return false;
-      const key = await crypto.subtle.importKey("raw", decode(seal), "Ed25519", false, ["verify"]);
+      const key = await keyFor(seal);
       return crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(text));
     },
   };
