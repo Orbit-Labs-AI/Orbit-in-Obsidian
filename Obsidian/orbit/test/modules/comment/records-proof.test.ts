@@ -10,8 +10,12 @@ import { identityModule, identityReads, trustDevice, known as identityKnown, typ
 import { commentModule, createComment, commentOf, comments } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { messageModule, createMessage, messages } from "../../../src/contracts/message.ts";
-import { proofOf as commentProofOf, proofNeedsSign as commentNeedsSign, threadProofs } from "../../../src/modules/comment/proof.ts";
-import { isCreditedTo, messageProof, proofNeedsSign as messageNeedsSign } from "../../../src/modules/message/proof.ts";
+import { threadProofs } from "../../../src/modules/comment/proof.ts";
+import { proofOf as commentProofOf } from "../../../src/shared/record-credit.ts";
+import { proofNeedsSign as commentNeedsSign } from "../../../src/shared/record-proof.ts";
+import { messageProof } from "../../../src/modules/message/proof.ts";
+import { isCreditedTo } from "../../../src/shared/record-credit.ts";
+import { proofNeedsSign as messageNeedsSign } from "../../../src/shared/record-proof.ts";
 import { h, mount, ProofMark } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { BEFORE_TEAM_SENTENCE, UNPROVEN_SENTENCE } from "../../../src/shared/record-proof.ts";
