@@ -16,9 +16,14 @@ Orbit 会检查两项 Obsidian Sync 设置，并在征得同意后提供直接�
 
 ## 用 Git 同步仓库
 
-请用装有 Git 的电脑。笔记仓库所在的文件夹本身要是 Git 仓库的根目录。在 Git 里设好姓名和邮箱，连接远端，先把分支推送一次。在另一台电脑上把这个 Git 仓库连同历史一起克隆下来，再用 Obsidian 打开这份仓库。在 Windows 上，给 `git clone` 加上 `--config core.autocrlf=false`；已经克隆好的文件夹，先关闭 Obsidian，确认 `git status` 没有列出已修改的文件，再依次运行 `git config --local core.autocrlf false` 和 `git checkout -- .`（另见[修改被暂缓时](trouble.zh-CN.md#修改被暂缓时)）。
+1. 使用装有 Git 的电脑。笔记仓库所在的文件夹本身要是 Git 仓库的根目录。
+2. 在 Git 里设好姓名和邮箱，连接远端，先把分支推送一次。
+3. 在另一台电脑上把这个 Git 仓库连同历史一起克隆下来，再用 Obsidian 打开。在 Windows 上，给 `git clone` 加上 `--config core.autocrlf=false`。
+4. 在每台电脑上打开 Orbit 设置，选**同步与备份**，开启 **Git 同步**。不要让其他插件同时同步这个 Git 仓库。
 
-在每台电脑上打开 Orbit 设置，选**同步与备份**，开启 **Git 同步**。不要让其他插件同时同步这个 Git 仓库。关闭 Git 同步不会开启 Obsidian Sync，也不会关闭**Git 实时备份**。请分别查看各项状态：备份已确认不代表已经收到其他设备的修改。
+在 Windows 上，如果文件夹已经克隆好，先关闭 Obsidian，确认 `git status` 没有列出已修改的文件，再依次运行 `git config --local core.autocrlf false` 和 `git checkout -- .`（另见[修改被暂缓时](trouble.zh-CN.md#修改被暂缓时)）。
+
+关闭 Git 同步不会开启 Obsidian Sync，也不会关闭**Git 实时备份**。请分别查看各项状态：备份已确认不代表已经收到其他设备的修改。
 
 ## 查看修改是否已经送到
 

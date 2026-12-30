@@ -24,7 +24,7 @@ While **Voting**, the owner can move or clear the deadline; closing early with *
 
 While the decision is **Voting**, eligible voters press an option to cast their own ballot right away; agents cannot vote. If **Answers in one’s own words** is allowed, choose **Something else**, write 1 to 200 characters, and press **Vote**. Where several answers are allowed, each press adds or removes that answer immediately.
 
-Press your chosen option again, or choose **Withdraw the vote**, to take your ballot back. A notice offers **Undo**, which casts what stood before because ballots stay in history. In the Inbox, direct voting is offered only for a single-choice vote with 2 to 6 options and no write-in answer. For other votes, open the full ballot (see [See what waits for you](waiting.md)).
+Press your chosen option again, or choose **Withdraw the vote**, to take your ballot back. A notice offers **Undo**, which casts what stood before because ballots stay in history. In the inbox you can vote directly only when a short list of options allows one choice and no write-in answer. For other votes, open the full ballot (see [See what waits for you](waiting.md)).
 
 Only a ballot written by the voter counts. Different voters never overwrite one another, and a ballot cast before the deadline counts whenever it arrives. After the deadline passes, Orbit keeps a two-minute **Counting** window for ballots in flight; changing a ballot after the deadline leaves the earlier vote in force and notes the late change. While any record cannot be read on this device, the state shows **Waiting for complete records** and no result appears.
 
