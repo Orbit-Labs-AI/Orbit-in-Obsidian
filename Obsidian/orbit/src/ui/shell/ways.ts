@@ -1,9 +1,9 @@
-import type { Menu, Plugin } from "obsidian";
+import type { Menu, MenuItem, Plugin } from "obsidian";
 import { ribbonRegistration } from "../../contracts/layout.ts";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
 import type { Host } from "../host.ts";
-import { inLanguage, pair, type Language, type Words } from "../words.ts";
+import { asWritten, inLanguage, pair, type Language, type Words } from "../words.ts";
 import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
@@ -114,7 +114,15 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
 }
 
 /** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
-export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
+type WayLine = Line & {
+  readonly direct?: boolean | undefined;
+  readonly menuGroup?: number | undefined;
+  readonly menuOrder?: number | undefined;
+};
+type SubmenuItem = MenuItem & { setSubmenu(): Menu };
+type SectionsMenu = Menu & { addSections?(sections: readonly string[], after?: string): unknown; sections?: string[] };
+
+export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly WayLine[] {
   const checked = new Map<AnyOperation, { module: string; yes: boolean }>();
   return ways.filter(way => {
     const { data } = way;
@@ -125,11 +133,12 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
     const yes = offered(offers, way, about);
     checked.set(data.invokes, { module: way.module, yes });
     return yes;
-  }).map((way): Line => {
+  }).map((way): WayLine => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
-      section: data.group && SECTIONS[data.group], onPress: ({ event }) => press(way, about, event),
+      section: data.group && SECTIONS[data.group], direct: data.direct, menuGroup: data.menuGroup, menuOrder: data.menuOrder,
+      onPress: ({ event }) => press(way, about, event),
     };
   });
 }
@@ -141,7 +150,11 @@ export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views]
 
 const inMenu = new WeakMap<Menu, Map<string, Set<string>>>();
 
-export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void, paths: readonly string[] = []) {
+const placeOf = (line: WayLine) => line.menuOrder ?? line.order ?? 100;
+const byPlace = (a: WayLine, b: WayLine) => placeOf(a) - placeOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const groupOf = (line: WayLine) => line.menuGroup ?? (line.section === "open" ? 1 : line.section === "share" ? 5 : 2);
+
+export function intoMenu(menu: Menu, lines: readonly (readonly WayLine[])[], language: Host["language"], press: (line: Line, event: Event) => void, paths: readonly string[] = []) {
   let selections = inMenu.get(menu);
   if (!selections) {
     inMenu.set(menu, selections = new Map());
@@ -150,16 +163,48 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
   const key = JSON.stringify(paths);
   let seen = selections.get(key);
   if (!seen) selections.set(key, seen = new Set());
-  for (const line of lines.flat()) {
-    if (seen.has(line.id)) continue;
+  const fresh = lines.flat().filter(line => {
+    if (seen.has(line.id)) return false;
     seen.add(line.id);
-    menu.addItem(item => {
+    return true;
+  });
+  const danger = fresh.filter(line => line.section === "danger");
+  const body = fresh.filter(line => line.section !== "danger");
+  const grouped = body.length > 6 && body.some(line => !line.direct);
+  const drawItem = (target: Menu, line: WayLine, section: string | undefined, warning = false) => {
+    target.addItem(item => {
+      item.setTitle(inLanguage(line.label, language.value));
       item.onClick(event => press(line, event));
       menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
       if (line.icon) item.setIcon(line.icon);
-      if (line.section === "danger") item.setSection("danger").setWarning(true);
+      if (section !== undefined) item.setSection(section);
+      if (warning) item.setWarning(true);
     });
+  };
+  if (grouped) {
+    const native = menu as SectionsMenu, sections = native.sections ?? [], dangerAt = sections.indexOf("danger");
+    native.addSections?.(["orbit"], dangerAt > 0 ? sections.slice(0, dangerAt).filter(s => s !== "").at(-1) : undefined);
+    for (const line of body.filter(line => line.direct).sort(byPlace)) drawItem(menu, line, "orbit");
+    const byGroup = new Map<number, WayLine[]>();
+    for (const line of body) {
+      if (line.direct) continue;
+      const group = groupOf(line), list = byGroup.get(group);
+      if (list) list.push(line); else byGroup.set(group, [line]);
+    }
+    const order = [...byGroup.keys()].sort((a, b) => a - b);
+    menu.addItem(parent => {
+      parent.setTitle(inLanguage(asWritten("Orbit"), language.value));
+      parent.setIcon("orbit-mark");
+      parent.setSection("orbit");
+      const sub = (parent as SubmenuItem).setSubmenu();
+      order.forEach((group, index) => {
+        for (const line of [...byGroup.get(group)!].sort(byPlace)) drawItem(sub, line, "orbit-menu-" + index);
+      });
+    });
+  } else {
+    for (const line of body) drawItem(menu, line, undefined);
   }
+  for (const line of danger) drawItem(menu, line, "danger", true);
 }
 
 type Known = { readonly item: AnyWay; end(): void };

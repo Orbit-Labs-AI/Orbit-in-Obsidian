@@ -10,6 +10,7 @@ import { messages, replyWaits, seesMessage, waitOf, type MessageKey } from "./me
 import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { mentionLinks } from "./mention-links.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, drafts, noteMarks } from "./editor.ts";
 import { eraseDependents } from "./erase.ts";
@@ -850,7 +851,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  reads: [drafts, passages, registeredFiles, seen, tasks],
+  reads: [drafts, mentionLinks, passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
@@ -893,7 +894,7 @@ export const commentModule = contract({
     give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     commentLink,
-    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
+    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square", direct: true, menuOrder: 20 }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     way("menu", openNew, { id: "comment.new-here", at: "editor", group: "open", icon: "message-square-plus" }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),

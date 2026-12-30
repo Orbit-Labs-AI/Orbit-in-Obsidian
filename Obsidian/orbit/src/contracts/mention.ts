@@ -3,6 +3,7 @@ import {
   type Contract, type Gesture, type Key, type Of, type Rec, type Revision, type Words,
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
+import { mentionLinks } from "./mention-links.ts";
 import { comments, createComment, threads } from "./comment.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
@@ -344,21 +345,7 @@ export const mentionSources = point<{ readonly kinds: readonly MentionKind[]; re
   name: { zh: "@ 列表候选来源", en: "Sources for the @ list" },
 });
 
-export const mentionLinks = collection({
-  id: "mention.links",
-  feature: "mention.convert",
-  name: { zh: "提及与任务的对应", en: "Mentions taken care of by a task" },
-  key: { link: text(64) },
-  fields: {
-    source: text(400),
-    file: maybe(key("file")),
-    person: text(80),
-    task: maybe(key("task")),
-    anchor: maybe(key("anchor")),
-    words: text(2_000),
-  },
-});
-export type MentionLink = Rec<typeof mentionLinks>;
+export { mentionLinks, type MentionLink } from "./mention-links.ts";
 
 export const notifyRewrites = property({
   id: "orbit_notify_rewrites",
