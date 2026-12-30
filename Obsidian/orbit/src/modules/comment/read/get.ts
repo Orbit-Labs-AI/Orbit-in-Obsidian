@@ -4,7 +4,7 @@ import { Refusal, type Eye, type Stamp, type Of } from "../../../kernel/index.ts
 import {
   fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
-import { isCreditedTo } from "../proof.ts";
+import { isCreditedTo } from "../../../shared/record-credit.ts";
 import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
 import { resolveTarget, type ReadEnv } from "./targets.ts";
 
@@ -84,7 +84,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
   }
 
   let reportList: readonly PassageReport[] = [];
-  const nameOf = (stamp: Stamp) => writerOf(stamp, tools, { private: view.thread.$.private })?.person ?? null;
+  const { thread } = view, nameOf = (stamp: Stamp) => writerOf(stamp, tools, { private: thread.$.private })?.person ?? null;
   if (view.thread.anchors.length > 0) {
     const engine = target.canReadPassages ? await env.anchors() : undefined;
     if (engine) {

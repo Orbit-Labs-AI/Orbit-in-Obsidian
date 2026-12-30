@@ -8,7 +8,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../../shared/author.ts";
-import { creditsProof } from "../proof.ts";
+import { creditsProof } from "../../../shared/record-credit.ts";
 import { standingOf, unsettled } from "../rules.ts";
 import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
 import type { ResolvedTarget } from "./targets.ts";

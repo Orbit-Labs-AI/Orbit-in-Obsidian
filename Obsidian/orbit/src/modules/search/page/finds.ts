@@ -110,7 +110,7 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, 
     after: ({ found, parent }) => {
       const state = found.reached ? pair(found.reached) : found.state && pair(found.state), proof = !parent && found.item ? proofOf(found.item) : null;
       return proof && needsUnprovenSign(proof)
-        ? sentence(["{state}{sign}", "{state}{sign}"], { state: state ?? "", sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) }) : state;
+        ? sentence(["{state}{sign}", "{state}{sign}"], { state: state ?? null, sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) }) : state;
     },
     sign: row => { const kind = kindOf(row, kinds); return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" }); },
     facts: [{ id: "search.place", name: ["位置", "Place"], width: 144, end: true, draw: factOf }],

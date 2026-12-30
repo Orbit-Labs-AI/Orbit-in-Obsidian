@@ -1,5 +1,6 @@
 import { written, type AboutPaths, type Act, type By, type Change } from "./store/act.ts";
-import { collection, contract, operation, writes, type Collection } from "./declare.ts";
+import { collection, contract, operation, writes } from "./declare.ts";
+import type { AnyCollection } from "./store/record.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
 import { checked, either, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
@@ -232,7 +233,7 @@ async function resolveUndoChains(
 
 export function doings(
   store: Store,
-  find: (name: string) => Collection<any> | undefined,
+  find: (name: string) => AnyCollection | undefined,
   check: (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined, via: string) => Json,
   solo: boolean,
   soloOwner: (person: string) => boolean,
@@ -417,7 +418,7 @@ export function doings(
         return { act, steps, keep: new Set() };
       },
       *do(tx, _, { act, steps, keep }) {
-        const created: { of: Collection<any>; id: string; target: string }[] = [];
+        const created: { of: AnyCollection; id: string; target: string }[] = [];
         let undone = 0, altChars = 0;
         const kept: string[] = [], alternatives: string[] = [];
         const addAlt = (entry: string) => {
