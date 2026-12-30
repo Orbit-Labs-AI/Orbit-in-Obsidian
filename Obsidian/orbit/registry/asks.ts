@@ -184,6 +184,7 @@ export const stays = [
   { kind: "operation", id: "guard.begin-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can accept the first administrator role and confirm the team's private folder." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "guard.forget-held-config", gate: "never", zone: "core", rule: "internal", why: "Removes this device’s resolved holds only after verification or replacement." },
+  { kind: "operation", id: "guard.found-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can open the own vault to others and become the first administrator." },
   { kind: "operation", id: "guard.hand-over-maintainers", gate: "never", zone: "core", rule: "rights", why: "Changes who can administer the team." },
   { kind: "operation", id: "guard.import-approved-builds", gate: "never", zone: "core", rule: "rights", why: "Only a person can import approved plugin builds into the team workspace." },
   { kind: "operation", id: "guard.import-approved-builds-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import approved plugin builds into a personal vault." },

@@ -20,6 +20,7 @@ import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { PersonChange } from "./platform/host/people.ts";
+import { completePendingFound, createFoundTicketStore } from "./platform/host/found-ticket.ts";
 import type { PendingIdentity, Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
 import type { PagesRuntime } from "./platform/pages/obsidian.ts";
@@ -60,6 +61,7 @@ export default class OrbitPlugin extends Plugin {
   shell: Shell | undefined;
   exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
+  readonly #foundTickets = createFoundTicketStore();
   #build: ReturnType<typeof beginBuild> | undefined;
   #startNotice: Notice | undefined;
   #window: ReturnType<typeof start> | undefined;
@@ -539,6 +541,7 @@ export default class OrbitPlugin extends Plugin {
           language: current, version: this.manifest.version, pages,
           device: services.surroundings.service, clock: services.clock,
           sync: services.obsidianSync, backupHistory: services.noteVersions.backupHistory,
+          foundTickets: this.#foundTickets,
           restart,
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
@@ -629,6 +632,10 @@ export default class OrbitPlugin extends Plugin {
             if (await gate.sleep(true)) return pause("list");
           }
           this.running = running;
+          if (running.pendingFound && !running.pendingIdentity && running.orbit.me.workspace.kind === "team") {
+            await completePendingFound(running.orbit, running.pendingFound, AbortSignal.any([life.signal, running.orbit.me.signal]));
+            if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+          }
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
           this.#diagramStop = diagrams.connect(running.orbit);

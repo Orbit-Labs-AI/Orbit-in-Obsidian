@@ -181,12 +181,16 @@ export const W = {
   diagnosticsPaused: ["已暂停接受其他设备，{devices}，{agents}", "Paused for other devices, {devices}, {agents}"],
   diagnosticsUnsigned: ["暂不能核对其他设备，{devices}，{agents}", "Verification unavailable here, {devices}, {agents}"],
   personalWorkspace: [
-    "这个仓库是个人空间，供你和你的 Agent 使用，Orbit 只显示一个人用得到的功能。空间类型根据仓库中的文件自动识别，无需设置。",
-    "This vault is a personal workspace for you and your agents, so Orbit shows only features for one person. It recognizes the kind of workspace from the files in the vault; there is nothing to set.",
+    "只有你和你的 Agent 使用这个仓库。要和别人一起用，可以把它变成团队空间。",
+    "Only you and your agents use this vault. To use it together with others, turn it into a team workspace.",
+  ],
+  personalWorkspaceHere: [
+    "只有你和你的 Agent 使用这个仓库。要和别人一起用，可以把它变成团队空间。请在电脑上建立。",
+    "Only you and your agents use this vault. To use it together with others, turn it into a team workspace. Set it up on a computer.",
   ],
   teamWorkspace: [
-    "“{name}”是团队空间，由多人共用，每位成员有自己的设备和 Agent。空间类型根据仓库中的文件自动识别，无需设置。",
-    "“{name}” is a team workspace that several people share, each with devices and agents of their own. Orbit recognizes the kind of workspace from the files in the vault; there is nothing to set.",
+    "“{name}”是团队空间，由多人共用，每位成员有自己的设备和 Agent。",
+    "“{name}” is a team workspace that several people share, each with devices and agents of their own.",
   ],
   inboxCode: ["核对码 {code}", "Code {code}"],
   inboxStoppedTitle: ["“{device}”已在另一台设备上移除", "{device} was removed on another device"],

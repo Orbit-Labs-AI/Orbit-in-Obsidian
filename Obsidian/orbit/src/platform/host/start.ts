@@ -2,15 +2,15 @@ import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/or
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { gitDesk, receiptScope, type GitDesk } from "../../contracts/git-backup.ts";
+import { gitDesk, gitProgram, receiptScope, type GitDesk } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
 import type { NoteVersionsController } from "../history/index.ts";
 import { deviceCare, sharedCare } from "../services/system-care.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit, installPreflightHost, teamOrigin } from "../../contracts/guard-team.ts";
+import { guardGit, installPreflightHost, teamFoundHost, teamOrigin } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
-import { syncDevice, transport } from "../../contracts/sync.ts";
+import { gitCarries, syncDevice, transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
@@ -22,6 +22,7 @@ import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { markTeam, monitor, teamMarker } from "./location.ts";
+import { clearFoundTicket, consumeFoundTicket, duringFounding, saveFoundTicket, type FoundTicketStore, type PendingFoundTicket } from "./found-ticket.ts";
 import { abortable, owner } from "./owner.ts";
 import {
   changePerson,
@@ -88,6 +89,7 @@ interface Options {
   readonly sync?: ObsidianSyncRuntime;
   readonly backupHistory?: NoteVersionsController["backupHistory"];
   readonly carrier?: "git" | "obsidian-sync" | null;
+  readonly foundTickets?: FoundTicketStore;
   leave?(): Promise<void>;
   leaveFailed?(): void;
   askIdentity?(pending: PendingIdentity): void;
@@ -211,6 +213,7 @@ export interface Running {
   readonly host: Host & { readonly person: { readonly id: string; readonly name: string } };
   readonly orbit: Orbit;
   readonly pendingIdentity?: PendingIdentity;
+  readonly pendingFound?: PendingFoundTicket;
   changePerson(target: PersonChange): Promise<void>;
   readonly pictures: LastPictures;
   close(): Promise<void>;
@@ -304,8 +307,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     }
     signal.throwIfAborted();
     const time = options.clock;
+    let foundingInProgress = false;
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
-      if (signal.aborted || lifetime.signal.aborted) return;
+      if (signal.aborted || lifetime.signal.aborted || foundingInProgress) return;
       options.restart();
       tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder}, ${legacyPrivateFolder} and the vault history before sharing.`,
         zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 ${privateFolder}、${legacyPrivateFolder} 和仓库历史。` });
@@ -567,6 +571,43 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         configured.push(offerService(gitDesk, backup));
       }
     }
+    if (git && desktop && gitHost && space.kind === "solo" && memory.writable() && !configured.some(([key]) => key === teamFoundHost)) {
+      const readSyncOn = () => {
+        try { return Boolean(orbit?.me.setting(gitCarries)); }
+        catch { return false; }
+      };
+      const readGitProgram = () => {
+        try { return orbit?.me.setting(gitProgram); }
+        catch { return undefined; }
+      };
+      configured.push(offerService(teamFoundHost, desktop.createTeamFoundHost({
+        carrier: git,
+        gitOptions: gitHost.options,
+        program: readGitProgram,
+        syncOn: readSyncOn,
+        beforeMarker: event => duringFounding(on => { foundingInProgress = on; }, async () => {
+          if (options.foundTickets) {
+            await saveFoundTicket(memory.local, options.foundTickets, {
+              called: event.called,
+              folder: event.folder,
+              enableGitSync: event.enableGitSync,
+              now: time.now(),
+            });
+          }
+        }),
+        onMarkerFailed: async () => {
+          foundingInProgress = false;
+          if (options.foundTickets) await clearFoundTicket(memory.local, options.foundTickets);
+        },
+        onMarkerWritten: () => {
+          git.touched(orbitFolder + teamMarker);
+          if (!signal.aborted && !lifetime.signal.aborted) options.restart();
+        },
+      })));
+    }
+    const pendingFound = space.kind === "team" && memory.writable() && options.foundTickets
+      ? (await consumeFoundTicket(memory.local, options.foundTickets, time.now())) ?? undefined
+      : undefined;
     if (git && space.kind === "team") {
       configured.push(offerService(teamOrigin, { mayBegin: git.team.mayBegin.bind(git.team) }));
       if (method === "git") {
@@ -628,7 +669,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       });
     }
-    return { host, orbit: opened, pictures, changePerson: performPersonChange, close };
+    return { host, orbit: opened, pictures, ...(pendingFound && { pendingFound }), changePerson: performPersonChange, close };
   } catch (error) {
     await close();
     throw error;

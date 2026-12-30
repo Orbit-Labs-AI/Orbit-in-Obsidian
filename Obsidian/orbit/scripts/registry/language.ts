@@ -120,6 +120,7 @@ const names: Readonly<Record<string, string>> = {
   "Git LFS": "Git's large file extension",
   "https://api.github.com": "The address of GitHub's public API",
   "Orbit/private/": "The vault directory to check before sharing",
+  "Private/": "The default folder that stays on this device",
   "Orbit/log": "The on-disk record directory",
   ".git/orbit-sync/kept": "The legacy backup directory",
   ".trash": "The name of the vault trash folder",
