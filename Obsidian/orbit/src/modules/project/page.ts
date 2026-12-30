@@ -1,5 +1,9 @@
 import { act, type Choice, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
 import { localRights } from "../../contracts/access.ts";
+import { decisions } from "../../contracts/decision.ts";
+import { flowActions, flowBindings, flowExceptions, gateStateOf, type FlowGuardKind } from "../../contracts/flow.ts";
+import { reviews } from "../../contracts/review.ts";
+import { tasks } from "../../contracts/task.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveProject, connectProject, deleteProject, projectFields, projects, restoreProject, setPeople, updateProject, type Project, type ProjectKey,
@@ -52,6 +56,15 @@ export function page(context: Context, asked: Asked): ItemCode {
     return found;
   };
   const here = (folder: string) => !folder || !vault || vault.get(folder)?.folder === true || [...vault.all()].some(one => one.folder && folderKey(one.path) === folderKey(folder));
+  const guards: readonly FlowGuardKind[] = ["task-done", "project-close", "note-publish"];
+  const gateLinesOf = (row: Project, stay: Stay): readonly Line[] => {
+    if (!stay.get(flowBindings, row.key)) return [];
+    return guards.flatMap(kind => {
+      const state = gateStateOf(stay, row.key, kind, context.now());
+      if (!state || state.status === "satisfied") return [];
+      return [{ words: state.sentence, ...(state.status === "waived" ? {} : { tone: "warn" as const }) }];
+    });
+  };
   const linesOf = (row: Project, stay: Stay): Line[] => {
     const own = Object.values(row.folders).sort(), homes = own.length && !row.archived ? new Homes(stay.all(projects)) : null;
     const away = own.filter(folder => !here(folder)).map((folder): Line => ({ tone: "warn", words: says.away, with: { folder }, mends: { field: "folders", name: says.another } }));
@@ -90,7 +103,7 @@ export function page(context: Context, asked: Asked): ItemCode {
         if (gone) say({ ...shown, fate: "deleted", steps });
         else if (open.some(one => one.is === "unreadable" || one.is === "incomplete")) say({ ...shown, fate: "damaged", lines: [{ tone: "warn", words: says.broken }] });
         else say({
-          ...shown, fate: "here", steps, open, lines: linesOf(row, stay), ...archived && can("unarchive") && { next: "unarchive" },
+          ...shown, fate: "here", steps, open, lines: [...linesOf(row, stay), ...gateLinesOf(row, stay)], ...archived && can("unarchive") && { next: "unarchive" },
           mayNot: archived ? "every" : (Object.keys(changes) as (keyof typeof changes)[]).flatMap(action => can(action) ? [] : changes[action]),
         });
       };
@@ -104,8 +117,18 @@ export function page(context: Context, asked: Asked): ItemCode {
         if (come.some(path => own.some(folder => folder.startsWith(path) || path.startsWith(folder)))) tell();
       });
       waiting.add(tell);
-      const stop = [stay.live(projects, {}, tell), stay.rights(tell), names.follow(stay, tell)];
-      return () => { over = true; waiting.delete(tell); for (const end of stop) end(); };
+      const gateStops: (() => void)[] = [];
+      const followGate = (bound: boolean) => {
+        if (!bound || gateStops.length) return;
+        gateStops.push(stay.live(tasks, {}, tell), stay.live(reviews, {}, tell), stay.live(decisions, {}, tell));
+      };
+      const stop = [
+        stay.live(projects, {}, tell), stay.live(flowBindings, { where: binding => binding.project === key }, rows => { followGate(rows.length > 0); tell(); }),
+        stay.live(flowActions, { where: action => action.project === key }, tell), stay.live(flowExceptions, { where: one => one.project === key }, tell),
+        stay.rights(tell), names.follow(stay, tell),
+      ];
+      followGate(!!stay.get(flowBindings, key));
+      return () => { over = true; waiting.delete(tell); for (const end of [...stop, ...gateStops]) end(); };
     },
     parts: {
       notes: {

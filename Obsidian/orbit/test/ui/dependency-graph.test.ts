@@ -37,15 +37,23 @@ const along = (one: Side, other: Side) => [0, 1].reduce((most, axis) => {
 }, 0);
 const signBox = ({ sign }: Drawn): Omit<Box, "name"> | null => sign && { left: sign[0] - 9, right: sign[0] + 9, top: sign[1] - 9, bottom: sign[1] + 9 };
 const said = (way: Way) => way.key.replaceAll("\n", " > ");
+/** Lines that share a source, a goal or a lane are drawn as one line there; they may lie on each other. */
+const kin = (a: Way, b: Way) => a.source.key === b.source.key || a.target.key === b.target.key
+  || a.turns.some(t => b.turns.some(u => t.gap === u.gap && t.lane === u.lane))
+  || Boolean(a.run && b.run && a.run.level === b.run.level && a.run.level % 1 !== 0 && a.run.lane === b.run.lane);
 const wrong = (shown: Shown, roll: (sides: number) => number) => {
   const { boxes, lines } = layOut(shown, roll), found: string[] = [];
+  if (Math.max(0, ...shown.ways.beside, ...shown.ways.below.values()) > 3) found.push(`more than three lanes: ${Math.max(0, ...shown.ways.beside, ...shown.ways.below.values())}`);
   lines.forEach(({ way, drawn, sides }, at) => {
     const sign = signBox(drawn);
-    for (const side of sides) for (const box of boxes) if (hits(side, box)) found.push(`${said(way)} crosses ${box.name}`);
-    for (const other of lines.slice(at + 1)) if (way.source !== other.way.source && way.target !== other.way.target) for (const one of sides) for (const two of other.sides) if (along(one, two) > 8) found.push(`${said(way)} lies on ${said(other.way)}`);
+    for (const side of sides) {
+      if (Math.abs(side.a[0] - side.b[0]) > 0.5 && Math.abs(side.a[1] - side.b[1]) > 0.5) found.push(`${said(way)} bends at no right angle`);
+      for (const box of boxes) if (hits(side, box)) found.push(`${said(way)} crosses ${box.name}`);
+    }
+    for (const other of lines.slice(at + 1)) if (!kin(way, other.way)) for (const one of sides) for (const two of other.sides) if (along(one, two) > 8) found.push(`${said(way)} lies on ${said(other.way)}`);
     if (way.late && !sign) found.push(`${said(way)} is late without a sign`);
     if (sign) for (const box of boxes) if (sign.right > box.left + 1 && sign.left < box.right - 1 && sign.bottom > box.top + 1 && sign.top < box.bottom - 1) found.push(`the sign of ${said(way)} lies on ${box.name}`);
-    if (sign) for (const other of lines) if (other.way !== way && other.sides.some(side => hits(side, sign))) found.push(`the sign of ${said(way)} lies on ${said(other.way)}`);
+    if (sign) for (const other of lines) if (other.way !== way && !kin(way, other.way) && other.sides.some(side => hits(side, sign))) found.push(`the sign of ${said(way)} lies on ${said(other.way)}`);
   });
   return found;
 };
@@ -79,12 +87,19 @@ test("on 300 ways of chance no line crosses a card or a word, no two lie on each
   for (let seed = 1; seed <= 300; seed += 1) { const map = chance(seed), roll = dice(seed); assert.deepEqual(wrong(show(map, ROOMS[seed % ROOMS.length]!, roll(columnsOf(map.items))), roll), [], `way ${seed}`); }
 });
 
-test("lines that lead to the same card share one lane, so that many of them don't lie side by side like a rope", tag, () => {
+test("lines that lead to the same card share one lane and height, and never more than three lanes stand between two columns", tag, () => {
   const item = (key: string, column: number, row: number, is: "task" | "goal" = "task"): MapItem => ({ is, task: key, key, step: column + 1, column, row, outside: false, late: false }), line = (source: string, target: string): MapLine => ({ source, target, from: source, to: target, deciding: false, late: false });
   const many = Array.from({ length: 7 }, (_, row) => item(`a${row}`, 0, row)), sheet = sheetOf({ items: [...many, item("goal", 1, 0, "goal")], lines: [] }, new Set([0, 1]));
   assert.deepEqual(waysOf(sheet, many.map(({ key }) => line(key, "goal"))).beside, [1]);
   const both = sheetOf({ items: [...many, item("b", 1, 1), item("goal", 1, 0, "goal")], lines: [] }, new Set([0, 1]));
-  assert.deepEqual(waysOf(both, many.flatMap(({ key }) => [line(key, "goal"), line(key, "b")])).beside, [3], "one for each of the two cards, and one for the line that would close a circle");
+  assert.deepEqual(waysOf(both, many.flatMap(({ key }) => [line(key, "goal"), line(key, "b")])).beside, [1], "one bus for both cards, branching only where the lines part");
+  const far = sheetOf({ items: [...many, { is: "goal", task: "goal", key: "goal", step: 3, column: 2, row: 0, outside: false, late: false }], lines: [] }, new Set([0, 1, 2]));
+  const merged = waysOf(far, many.map(({ key }) => line(key, "goal")));
+  assert.deepEqual(merged.beside, [1, 0], "lines to one goal share one lane where they part, and come in on the goal's row");
+  assert.equal(new Set(merged.ways.map(way => way.run!.level)).size, 1, "and one height on the way to it");
+  const targets = Array.from({ length: 6 }, (_, row) => item(`t${row}`, 2, row)), sheet2 = sheetOf({ items: [...many, ...targets, item("goal", 3, 0, "goal")], lines: [] }, new Set([0, 1, 2, 3]));
+  const bundled = waysOf(sheet2, many.flatMap(({ key }) => targets.map(target => line(key, target.key))));
+  assert.ok(Math.max(...bundled.beside) <= 3, `six goals between two columns still stand on at most three lanes: ${bundled.beside}`);
 });
 
 test("every item of the way stands there once, as a card or behind one word, and no two things in one place", tag, () => {

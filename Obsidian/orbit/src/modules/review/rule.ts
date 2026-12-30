@@ -1,12 +1,12 @@
 import {
-  evaluateReview, reviewRefusals, reviewRights, reviews, reviewTexts,
-  type Review, type ReviewAction, type ReviewDecision, type ReviewRequest,
+  evaluateReview, gaveBackInRound, reviewAuthors, reviewRefusals, reviewRights, reviews, reviewTexts,
+  type Review, type ReviewAction, type ReviewDecision, type ReviewRequest, type ReviewSeat, type ReviewTeam,
 } from "../../contracts/review.ts";
-import type { Actor as AccessActor, MayChange } from "../../contracts/access.ts";
+import type { Actor as AccessActor, MayChange, RecordChange } from "../../contracts/access.ts";
 import type { FieldOf, Look, May, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, type Who } from "../../shared/held.ts";
-import { askerOf, heldOf, mayDo, teamOf } from "./rights.ts";
+import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
 
 const yes: May = { yes: true };
 const no = (code: string, zh: string, en: string): May => ({ yes: false, code, says: { zh, en } });
@@ -34,14 +34,21 @@ function creditedTo(stamp: Stamp | null, by: AccessActor, who: Who, allowAgent =
 const requestAction = (kind: ReviewRequest["kind"]): ReviewAction =>
   kind === "submit" ? "submit" : kind === "revise" ? "revise" : kind === "reopen" ? "reopen" : kind === "withdraw" ? "withdraw" : "give-back";
 
-function standingFor(rows: readonly Review[], look: Pick<Look, "wrote">, by: AccessActor, who: Who) {
+export interface ReviewRuleOptions {
+  readonly team?: (held: Held) => ReviewTeam;
+  readonly qualified?: (seat: ReviewSeat) => readonly string[];
+}
+
+function standingFor(rows: readonly Review[], look: Pick<Look, "wrote">, by: AccessActor, who: Who, options?: ReviewRuleOptions) {
   const held = heldOf(rows, look, who, by.solo);
-  const team = by.solo ? undefined : teamOf(held);
+  const team = by.solo ? undefined : options?.team
+    ? options.team(held)
+    : teamOf(held, undefined, seat => (options?.qualified ? options.qualified(seat) : seat.people.map(one => who(one, { device: by.device }) ?? one)));
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
-  const asker = team ? team.asker : askerOf(held)?.by || null;
+  const asker = team ? team.asker : askerOf(held)?.by || null, authors = new Set(evaluation.authors);
   const can = (version: ReviewRequest["version"] | null) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
-  return { held, evaluation, asker, can };
+  return { held, team, evaluation, asker, authors, can };
 }
 
 function decisionEntryAllowed(entry: ReviewDecision, by: AccessActor, who: Who): boolean {
@@ -58,7 +65,7 @@ function requestEntryAllowed(entry: ReviewRequest, by: AccessActor, who: Who, al
   return allowed.includes(action);
 }
 
-export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
+export const mayChangeReview = (change: RecordChange<typeof reviews>, by: AccessActor, options?: ReviewRuleOptions): May => {
   const who = actorWho(by);
 
   if (change.is === "create") {
@@ -75,6 +82,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       for (const one of requests) if (!requestEntryAllowed(one, by, who, can)) return by.agent && reviewRights[requestAction(one.kind)].agent === "never" ? personOnly : notAllowed;
     }
     if (!by.solo && (change.set.asked ?? []).some(one => who(one, { device: by.device }) === by.person)) return selfReview;
+    if (!by.solo && (change.set.seats ?? []).some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person))) return selfReview;
     return yes;
   }
 
@@ -108,7 +116,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       return peer ? peer.wrote(field as FieldOf<typeof reviews>, member) : key === before.review ? wrote(field as FieldOf<typeof reviews>, member) : null;
     },
   };
-  const { held, evaluation, asker, can } = standingFor(rows, look, by, who);
+  const { held, team, evaluation, authors, can } = standingFor(rows, look, by, who, options);
 
   if (change.field === "file") {
     if (change.old === null && change.new !== null) return yes;
@@ -131,18 +139,27 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       }
     }
 
+    const gave = gaveBackInRound(held.requests, held.asked, evaluation.round);
     for (const [id, next] of newMap) {
       if (oldMap.has(id)) continue;
       touched++;
       if (!decisionEntryAllowed(next, by, who)) return personOnly;
       if (!by.solo) {
-        if (asker === by.person) return selfReview;
-        if (evaluation.state === "withdrawn" || !held.asked.includes(by.person)) return notAsked;
+        if (authors.has(by.person)) return selfReview;
+        if (evaluation.state === "withdrawn" || gave.has(by.person) || team?.left?.(by.person)) return notAsked;
+        if (held.seats.length > 0) {
+          const fitsSeat = held.seats.some(seat => options?.qualified
+            ? options.qualified(seat).includes(by.person)
+            : seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person) || (seat.maintainers === true && by.maintains));
+          if (!fitsSeat) return notAsked;
+        } else if (!held.asked.includes(by.person)) return notAsked;
       }
     }
 
     if (touched === 0) {
-      return by.solo || (evaluation.state !== "withdrawn" && held.asked.includes(by.person)) ? notAllowed : notAsked;
+      if (by.solo) return notAllowed;
+      if (evaluation.state === "withdrawn") return notAsked;
+      return held.seats.length > 0 || held.asked.includes(by.person) ? notAllowed : notAsked;
     }
     return yes;
   }
@@ -180,7 +197,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     return askerOf({ requests: ownHeld.requests, decisions: ownHeld.decisions })?.by === by.person
       && ownHeld.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === by.person);
   });
-  const isUpdater = by.solo || by.maintains || asker === by.person || ownRow;
+  const isUpdater = by.solo || by.maintains || authors.has(by.person) || ownRow;
   const rowKeys = new Set<string>(rows.map(row => row.review));
   const batchRequests = change.batch
     ? change.batch.flatMap(item => item.in !== reviews.id || !rowKeys.has(item.id) ? [] : Object.entries(item.set)
@@ -191,11 +208,21 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   const priorIds = new Set(priorRequests.map(one => one.id));
   const newRequests = [...new Map(batchRequests.map(one => [one.id, one])).values()].filter(one => !priorIds.has(one.id));
   const afterRequests = [...new Map([...priorRequests, ...batchRequests].map(one => [one.id, one])).values()];
+  const afterRound = Math.max(evaluation.round, ...afterRequests.map(one => one.round));
   const opensOwnRound = !by.solo && newRequests.length > 0
     && newRequests.some(one => one.kind === "submit" || one.kind === "reopen" || one.kind === "revise")
     && newRequests.every(one => requestEntryAllowed(one, by, who, can(one.version)))
-    && askerOf({ requests: afterRequests, decisions: held.decisions })?.by === by.person;
-  const canUpdateRound = isUpdater || opensOwnRound;
+    && reviewAuthors(afterRequests, afterRound).round.includes(by.person);
+  const seatAuthors = new Set([...reviewAuthors(afterRequests, afterRound).all, ...authors]), canUpdateRound = isUpdater || opensOwnRound;
+
+  if (change.field === "seats" || change.field === "rule") {
+    if (!canUpdateRound) return notAllowed;
+    if (change.field === "seats") {
+      if (afterRound === evaluation.round && evaluation.people.some(one => one.decision !== null)) return answeredRefusal;
+      if (!by.solo && (change.new ?? []).some(seat => seat.people.some(one => seatAuthors.has(one) || seatAuthors.has(who(one, { device: by.device }) ?? "")))) return selfReview;
+    }
+    return yes;
+  }
 
   if (change.field === "asked") {
     const oldPeople = new Map<string, string[]>();
@@ -215,8 +242,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       const entry = evaluation.people.find(one => one.person === person);
       if (entry?.decision !== null && entry?.decision !== undefined) return answeredRefusal;
     }
-    const nextAsker = opensOwnRound ? by.person : asker;
-    if (!by.solo && nextAsker !== null && added.includes(nextAsker)) return selfReview;
+    if (!by.solo && added.some(one => seatAuthors.has(one))) return selfReview;
 
     if (by.restores && added.length === 1 && added[0] === by.person && !removed.length) {
       const left = wrote("asked", by.person);
