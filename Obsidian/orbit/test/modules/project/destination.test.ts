@@ -5,6 +5,7 @@ import { connectProject, createProject, getDestination, getHome, moveFolder, pro
 import type { OldSource } from "../../../src/contracts/old-records.ts";
 import { oldProjects } from "../../../src/modules/project/old/import.ts";
 import { recordProof } from "../../../src/shared/record-proof.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { World } from "../../kit/world/world.ts";
 import { meet, open, sync, trust } from "./fixture.ts";
 
@@ -75,7 +76,7 @@ test("the deepest project wins, a personal root supplies defaults, and an agent 
 });
 
 test("both devices recheck the current rights of the deciding writers, including a branch cleared offline", { tags: ["project.binding"] }, async t => {
-  const world = new World(42), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
+  const world = new SigningWorld(42), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
   const verified = new Set(["ada", "bob"]);
   const a = await open({ team: true, world, notes, verified }), b = await open({ team: true, world, notes, verified, person: "bob" });
   t.after(async () => { await a.device.close(); await b.device.close(); });
@@ -88,6 +89,7 @@ test("both devices recheck the current rights of the deciding writers, including
   await b.call(updateProject, { project, set: { repositories: { add: ["lab/bob"] } } });
   verified.delete("bob");
   await meet(a, b);
+  assert.equal(a.identity()?.isCurrent?.(), true, "device cards have been checked before testing the writers' current roles");
   await assert.rejects(a.call(getDestination, { path }), { code: "unconfirmed" });
   await assert.rejects(a.call(getDestination, { path, repository: "lab/bob" }), { code: "unconfirmed" });
   assert.equal((await a.call(getDestination, { path, repository: "lab/other" })).out.branch, null);
@@ -183,7 +185,7 @@ test("a GitHub destination migrates once, while a different server stays in the 
 });
 
 test("core-185: unsigned or bad-signature acts naming a maintainer never alter project bindings or pass getDestination; signed changes work and ordinary edits stay readable", { tags: ["project.binding"] }, async t => {
-  const world = new World(85), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1, "Other/": 0, "Other/Trap.md": 1 };
+  const world = new SigningWorld(85), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1, "Other/": 0, "Other/Trap.md": 1 };
   const verified = new Set(["ada", "bob"]);
   const a = await open({ team: true, world, notes, verified, person: "ada" });
   const b = await open({ team: true, world, notes, verified, person: "bob" });
@@ -276,7 +278,7 @@ test("core-185: unsigned or bad-signature acts naming a maintainer never alter p
 });
 
 test("core-185: a signed destination from an unconfirmed device waits until that device is confirmed", { tags: ["project.binding"] }, async t => {
-  const world = new World(86), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
+  const world = new SigningWorld(86), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
   const verified = new Set(["ada", "bob"]);
   const a = await open({ team: true, world, notes, verified, person: "ada" });
   const b = await open({ team: true, world, notes, verified, person: "bob" });
