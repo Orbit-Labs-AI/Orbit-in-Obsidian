@@ -252,7 +252,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 </p>
 <!-- markdownlint-enable MD033 -->
 
-**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. When a change was lost with its device, a person or an agent can stop waiting for it once; what depended on it is shown and keeps a mark.
+**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. If the device will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows later changes without the missing ones, and the item stays marked incomplete. An agent needs approval.
 
 Every record that you may erase has **Erase for good…** at the end of its **More** menu, apart from Delete, which only moves things to the trash.
 
@@ -319,6 +319,8 @@ If an earlier plugin list arrives while Orbit is awake, Orbit stops at once; bec
 
 With Orbit awake, **Check only** counts the earlier records and **Import records** writes them once with their original author and date; **Stop import** pauses, and a new check continues without duplicating records. Source files are never changed. The import runs only on request; it does not follow later edits made by an old plugin.
 
+When team members import the same shared note before syncing, Orbit uses the same key on each device if the path matches and neither copy has a key yet. Existing keys stay in use. Private notes keep separate keys that cannot be inferred from the path.
+
 Old Markdown task lists, quarterly archived task notes, legacy task fields and damaged thread histories are read one by one; an unreadable note is set aside with its path, line and reason while its last known tasks stay usable. **Needs review** lists what needs a look, and **Reviewed, leave unchanged** dismisses one remark without editing the old file. Recognized records in `Orbit/` are copied once into `Orbit-Ob/` while the originals stay as backups; a collision keeps both versions and says where to look.
 
 **Import old drafts on this device** recovers unsent comments, replies and drafts for the current account after a person's press, leaves newer text in place and never sends the queue. Migration also records each device's Orbit build and the format it can read, and checks for a compatible device of every member before a team format upgrade; a store upgrade also waits for recently active devices. On a phone or tablet the plugin switch uses Obsidian's own plugin list, and records arrive by sync from a computer. In a personal workspace device identifiers stay local and the team format check is hidden. A device report counts only after the device is confirmed as one member's, and devices silent for more than 180 days are listed separately.
@@ -338,7 +340,7 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 
 Usage data counts on this device how often each operation runs, how long it takes and which errors occur, then sends a summary of each finished day. It never sends note text, titles, file paths, names, prompts or comments. The community build contains no sender, no setting and no address for usage data. A build check refuses a community package that carries the sender. The sender reads the vault size class from the index the host already keeps, so it never walks the files to count notes.
 
-In a build that includes the sender, the switch is **Send usage data** under Maintenance. It is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on. In the current source, the receiver address is loopback (`http://127.0.0.1:8411`), so it can only reach a listener on this same computer and sends nothing to a remote server.
+In a build that includes the sender, the switch is **Send usage data** under Maintenance. It is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on. The sender uses the HTTPS address specified when the direct build was made. There is no default receiver.
 
 ### What is counted
 

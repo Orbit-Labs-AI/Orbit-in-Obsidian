@@ -10,7 +10,8 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface ReadDeps {

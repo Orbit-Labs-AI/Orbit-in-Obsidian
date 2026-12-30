@@ -1,11 +1,6 @@
 import type { IdentityReads, RecordProof } from "../../contracts/identity.ts";
 import { isCreditedTo, proofOf, type CreditContext } from "../../shared/record-credit.ts";
-import { needsUnprovenSign, type ProofStamp } from "../../shared/record-proof.ts";
-
-export { creditsProof, isCredited, isCreditedTo } from "../../shared/record-credit.ts";
-export { proofOf } from "../../shared/record-credit.ts";
-export type { CreditContext as ProofContext } from "../../shared/record-credit.ts";
-export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boolean(proof && needsUnprovenSign(proof));
+import type { ProofStamp } from "../../shared/record-proof.ts";
 
 export type StampedRow = { readonly $: { readonly made: ProofStamp; readonly last?: ProofStamp; readonly private?: boolean } };
 

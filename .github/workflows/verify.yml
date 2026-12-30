@@ -5,7 +5,7 @@ on:
     branches: [ci/next]
   pull_request:
     branches: [next]
-    types: [labeled]
+    types: [opened, reopened, synchronize, ready_for_review, labeled]
 
 permissions:
   contents: read
@@ -19,10 +19,13 @@ concurrency:
   group: >-
     verify-${{
       ((github.event_name == 'push' && !github.event.deleted && !github.event.forced)
-      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
-          && github.event.label.name == 'ci: cross-platform'
-          && !github.event.pull_request.draft
-          && contains(github.event.pull_request.labels.*.name, 'state: ready')))
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && ((vars.PULL_REQUEST_CHECKS != 'off'
+              && (github.event.action == 'opened' || github.event.action == 'reopened'
+                  || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'))
+              || (github.event.action == 'labeled'
+                  && github.event.label.name == 'ci: cross-platform'
+                  && contains(github.event.pull_request.labels.*.name, 'state: ready')))))
       && github.ref || format('noop-{0}', github.run_id)
     }}
   cancel-in-progress: true
@@ -32,16 +35,18 @@ jobs:
     name: Fast checks
     if: >-
       (github.event_name == 'push' && !github.event.deleted && !github.event.forced)
-      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
-          && github.event.label.name == 'ci: cross-platform'
-          && !github.event.pull_request.draft
-          && contains(github.event.pull_request.labels.*.name, 'state: ready'))
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && ((vars.PULL_REQUEST_CHECKS != 'off'
+              && (github.event.action == 'opened' || github.event.action == 'reopened'
+                  || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'))
+              || (github.event.action == 'labeled'
+                  && github.event.label.name == 'ci: cross-platform'
+                  && contains(github.event.pull_request.labels.*.name, 'state: ready'))))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
       test_groups: ${{ steps.check.outputs.test_groups }}
       test_mode: ${{ steps.check.outputs.test_mode }}
-      windows_checks: ${{ steps.check.outputs.windows_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,7 +105,8 @@ jobs:
     name: Windows
     needs: [fast]
     if: >-
-      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
+      github.event_name == 'pull_request'
+      && github.event.label.name == 'ci: cross-platform'
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -119,7 +125,8 @@ jobs:
     name: macos-latest
     needs: [fast]
     if: >-
-      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
+      github.event_name == 'pull_request'
+      && github.event.label.name == 'ci: cross-platform'
     runs-on: macos-latest
     timeout-minutes: 6
     steps:
@@ -149,10 +156,10 @@ jobs:
           TEST_GROUPS: ${{ needs.fast.outputs.test_groups }}
           TEST_MODE: ${{ needs.fast.outputs.test_mode }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
-          WINDOWS_CHECKS: ${{ needs.fast.outputs.windows_checks }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
           CROSS_PLATFORM_REQUESTED: >-
-            ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform' }}
+            ${{ github.event_name == 'pull_request'
+            && github.event.label.name == 'ci: cross-platform' }}
         run: |
           if [ "$FAST_RESULT" != "success" ]; then
             echo "Fast checks did not succeed: $FAST_RESULT" >&2
@@ -180,30 +187,13 @@ jobs:
             echo "Missing or invalid test_mode output from fast checks: $TEST_MODE" >&2
             exit 1
           fi
-          if [ "$WINDOWS_CHECKS" != "true" ] && [ "$WINDOWS_CHECKS" != "false" ]; then
-            echo "Missing windows_checks output from fast checks" >&2
-            exit 1
-          fi
-          if [ "$CROSS_PLATFORM_REQUESTED" != "true" ] && [ "$CROSS_PLATFORM_REQUESTED" != "false" ]; then
-            echo "Missing cross-platform request state" >&2
-            exit 1
-          fi
-          if [ "$WINDOWS_CHECKS" = "true" ] || [ "$CROSS_PLATFORM_REQUESTED" = "true" ]; then
-            if [ "$WINDOWS_RESULT" != "success" ]; then
-              echo "Windows checks did not succeed: $WINDOWS_RESULT" >&2
-              exit 1
-            fi
-          elif [ "$WINDOWS_RESULT" != "skipped" ]; then
-            echo "Unexpected Windows check state: $WINDOWS_RESULT" >&2
-            exit 1
-          fi
-          if [ "$CROSS_PLATFORM_REQUESTED" = "true" ]; then
-            if [ "$CROSS_PLATFORM_RESULT" != "success" ]; then
-              echo "Cross-platform checks did not succeed: $CROSS_PLATFORM_RESULT" >&2
-              exit 1
-            fi
-          elif [ "$CROSS_PLATFORM_RESULT" != "skipped" ]; then
-            echo "Unexpected cross-platform state: $CROSS_PLATFORM_RESULT" >&2
+          case "$CROSS_PLATFORM_REQUESTED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) echo "Missing cross-platform request state" >&2; exit 1 ;;
+          esac
+          if [ "$WINDOWS_RESULT" != "$expected" ] || [ "$CROSS_PLATFORM_RESULT" != "$expected" ]; then
+            echo "Expected $expected for both platforms; Windows: $WINDOWS_RESULT, macOS: $CROSS_PLATFORM_RESULT" >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

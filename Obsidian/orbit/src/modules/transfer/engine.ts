@@ -1,7 +1,8 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal, type Stay } from "../../kernel/index.ts";
 import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
-import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
+import { RETIRED_V001_PLUGIN_IDS } from "../../shared/install-preflight.ts";
+import { isLegacyPluginId } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
 export interface Device {
@@ -181,17 +182,26 @@ export class Switch {
     if (this.#switching) throw changed();
     this.#switching = true;
     try {
-      await this.prepare();
       const d = this.device;
-      const raw = await d.read(this.path);
-      const list = parseList(raw);
-      const check = () => this.check();
-      await this.verify();
-      if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
-      if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
-      await this.shortcuts();
-      const next = list.filter(id => !legacy(id));
-      await d.replace(this.path, raw!, JSON.stringify(next, null, 2), check);
+      for (let attempt = 0; ; attempt++) {
+        await this.prepare();
+        const raw = await d.read(this.path), list = parseList(raw);
+        await this.verify();
+        if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
+        if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
+        await this.shortcuts();
+        const next = list.filter(id => !legacy(id));
+        try {
+          await d.replace(this.path, raw!, JSON.stringify(next, null, 2), () => this.check());
+          break;
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.code !== "destination-changed") throw error;
+          if (attempt > 0) throw new Refusal("plugin-list-changed", {
+            zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more.",
+          });
+          await d.wait?.(300);
+        }
+      }
       d.reload();
     } catch (error) {
       this.#switching = false;

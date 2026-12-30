@@ -4,7 +4,7 @@ import {
 } from "../../contracts/layout.ts";
 import { views, type Draw, type Item, type Operation, type Stay, type ViewData } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, menu, mount, PersonMark, sentence, state, Time, toast,
+  ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, choiceMenu, menu, mount, PersonMark, sentence, state, Time, toast,
   UnfoldingAction, WindowSketch, type From, type Line, type SketchPanel, type SketchSide, type Words,
 } from "../../ui/index.ts";
 import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
@@ -180,8 +180,9 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
         const { says, sketch, acts } = matter.is === "offer" ? offerDrawn(matter) : matter.is === "former" ? formerDrawn(matter) : tabsDrawn(matter);
         const others = matters.value.filter(one => one !== matter);
         const endLabel = (one: Matter): Words => one.is === "offer" ? anotherOfferLabel(one.offer) : one.name;
+        const label = fill(w.others, { n: others.length });
         const end = others.length > 2
-          ? h(Button, { label: fill(w.others, { n: others.length }), onPress: menu(() => others.map((one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) }))) })
+          ? h(Button, { label, onPress: choiceMenu(label, others, (one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) })) })
           : others.map(one => h(Button, { key: one.key, icon: one.icon, label: endLabel(one), onPress: choose(one) }));
         return [says, sketch, h(ActionRow, { key: "acts", label: matter.name, ...(others.length ? { end } : {}) }, ...acts)];
       };

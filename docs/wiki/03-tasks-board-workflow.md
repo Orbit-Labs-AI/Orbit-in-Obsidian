@@ -132,7 +132,7 @@ Only a person’s action copies a link or decision block to the clipboard. See t
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The board starts on **Today**. Each listed task appears once, under overdue, in progress, ready or waiting. Switch to **List**, **Table** or **Columns** without changing the tasks. In columns, **Swimlanes** lets you group cards by a second field across the rows. To trace prerequisites, open the [dependency graph](#relations-graph).
+The board opens first on **Today**. Each listed task appears once, under overdue, in progress, ready or waiting. Switch to **List**, **Table** or **Columns** without changing the tasks. In **Columns**, **Swimlanes** groups cards by a second field across rows. Empty columns fold into narrow strips in Columns and Swimlanes; press a strip to open it. Cards omit the field named in the swimlane heading unless you choose to show it. To trace prerequisites, open the [dependency graph](#relations-graph).
 
 **Group by** status, person, project, note, priority, tag or parent. With **Order by**, choose a field available in this view and workspace or use **Manual order**. **Filter** by status, project, priority, tag, person or date. Select a count such as **Overdue** to apply that filter. Active filters appear above the list.
 

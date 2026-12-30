@@ -679,7 +679,7 @@ export const config = declare({
     sharedPart,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，用 config.update 修改。",
-    en: "When somebody says that a setting is wrong or something doesn't work, use config.update to change it.",
+    zh: "有人反映问题时，先排查原因，说明相关设置的名称和位置，不要擅自修改。只有本人明确要求且权限允许时，才用 config.update 修改指定的设置。其他设置保持原样。",
+    en: "When someone reports a problem, diagnose it first. Name the relevant setting and explain where to find it. Stop there unless the person explicitly asks for a change and has permission. Use config.update for that setting and leave all other settings unchanged.",
   },
 });

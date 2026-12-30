@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src/contracts/docmodel.ts";
-import { allowSteps, createApproval, declineSteps, plans, steps, toolModule, type Became, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
+import { allowSteps, createApproval, declineSteps, plans, steps, toolModule, undoSteps, type Became, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import {
-  agentEntry, agree, collection, contract, implement, key, operation, questions, shape, text, writes, type AgentEntry, type Context, type Json, type Module,
+  agentEntry, agree, collection, contract, implement, key, maybe, operation, questions, shape, text, undo, writes, type AgentEntry, type Context, type Json, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -11,16 +11,16 @@ import { add, count, deskModule, drive, fetchTitle, finish, hang, notes, rename,
 import { DELTA, TEXT, deskWithRuns } from "../docmodel/desk.ts";
 
 const part = modules.find(({ of }) => of === toolModule)!;
-const own = collection({ id: "mine.notes", feature: "desk.notes", name: words("mine"), key: { note: key("mine") }, fields: { title: text(80) }, shownAs: "title" });
+const own = collection({ id: "mine.notes", feature: "desk.notes", name: words("mine"), key: { note: key("mine") }, fields: { title: text(80), priority: text(12) }, shownAs: "title" });
 const about = (verb: string) => ({ id: "mine." + verb, feature: "desk.notes" as const, name: words(verb), what: words(verb), does: "write" as const, agent: "may" as const, says: () => verb });
 const save = operation({ ...about("save"), input: shape({ title: text(80) }), output: key("mine"), writes: [writes(own, { create: true })] });
-const retitle = operation({ ...about("retitle"), input: shape({ note: key("mine"), title: text(80) }), output: shape({ old: text(80) }), writes: [writes(own, { fields: ["title"] })] });
+const retitle = operation({ ...about("retitle"), input: shape({ note: key("mine"), title: text(80), priority: maybe(text(12)) }), output: shape({ old: text(80) }), writes: [writes(own, { fields: ["title", "priority"] })] });
 const mine = contract({ id: "mine", name: words("mine"), collections: [own], operations: { save, retitle } });
 const mineModule: Module = { of: mine, load: async () => ({ default: implement(mine, () => ({ operations: {
-  save: (tx, { title }) => tx.create(own, { title }, { private: true }),
-  retitle: (tx, { note, title }) => {
+  save: (tx, { title }) => tx.create(own, { title, priority: "low" }, { private: true }),
+  retitle: (tx, { note, title, priority }) => {
     const old = tx.need(own, note).title;
-    tx.change(own, note, { title });
+    tx.change(own, note, { title, ...priority && { priority } });
     return { old };
   },
 } })) }) };
@@ -71,6 +71,26 @@ const settled = async (at: Awaited<ReturnType<typeof table>>, work: Promise<Beca
   await at.pass();
   return () => result;
 };
+
+test("a partial undo from history still reports fields changed later", { tags: ["tool.changes", "alphaino.undo-run"] }, async () => {
+  const at = await table(), { out: note } = await at.world.finish(at.me().call(save, { title: "Initial" }));
+  at.entry().get(at.run(), own, note);
+  const expect = [at.me().get(own, note)!.$.revision];
+  const result = await at.world.finish(at.propose([
+    { operation: retitle.id, input: { note, title: "Agent", priority: "high" }, expect },
+  ]));
+  assert.equal(result.state, "done");
+  await at.world.finish(at.me().call(retitle, { note, title: "Edited later" }));
+  const act = at.rows()[0]!.steps[0]!.act!;
+  const partial = await at.world.finish(at.me().call(undo, { act }, { press: at.device.orbit.press() }));
+  assert.equal(partial.out.undone, 1);
+  assert.equal(partial.out.kept.length, 1);
+  const all = await at.world.finish(at.me().call(undoSteps, { plan: result.plan }, { press: at.device.orbit.press() }));
+  assert.equal(all.out.back, 0);
+  assert.deepEqual(all.out.stayed.map(({ step, why }) => [step, why]), [[1, "changed"]]);
+  const row = at.me().get(own, note)!;
+  assert.deepEqual([row.title, row.priority], ["Edited later", "low"]);
+});
 
 test("changes of one answer to the same record are all made, in their order and with a receipt each, at once or under one press", { tags: ["tool.changes", "agent.approval"] }, async () => {
   for (const origin of [undefined, "link"] as const) {

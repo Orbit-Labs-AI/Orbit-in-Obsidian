@@ -208,6 +208,8 @@ export interface ReportChecks {
   rights?: RightsEvidence;
 }
 
+export type SharedNotes = { revision: string; blame: Record<string, BlameLine[]> } | { error: string };
+
 export interface Report {
   run: string;
   pair: string;
@@ -222,6 +224,7 @@ export interface Report {
   adapters?: AdapterName[];
   orderSeed?: string;
   looks: Record<string, Look>;
+  shared?: SharedNotes;
   checks?: ReportChecks;
   unproven?: UnprovenGap[];
   shots?: string[];
