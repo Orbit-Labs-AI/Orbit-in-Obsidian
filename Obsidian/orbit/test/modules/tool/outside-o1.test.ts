@@ -288,7 +288,8 @@ test("among agent-readable read operations in real contracts, outside read refus
   assert.deepEqual(refused, [
     "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
     "forge.auto-connect", "forge.copy-link", "identity.open", "identity.open-members", "mention.open-convert",
-    "mention.open-name", "mention.show-place", "property.open", "split.open-folder-picker", "split.open-history", "transfer.open",
+    "mention.open-name", "mention.show-place", "property.open", "split.inspect-path", "split.open-folder-picker", "split.open-history",
+    "transfer.open",
   ]);
   for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info"]) {
     assert.ok(readable.some(op => op.id === id && isSideEffectFreeRead(op)), `${id} must stay callable through outside read`);
