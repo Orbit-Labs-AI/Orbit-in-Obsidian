@@ -128,7 +128,7 @@ export const schedule: readonly Proof[] = [
       await screen.size(768, 1024, true);
       await screen.run(mountSample, { mode: "week", style: "width:584px" });
       await screen.run(() => {
-        orbit.settings.language.value = "en";
+        orbit.speak("en");
         const under = "Alexander Hoffmann-Lindqvist › AlphainO 长江口海岸候鸟手册校对助手 › Winter bird survey";
         heldSched.setItems([
           { id: "word", title: "Pneumonoultramicroscopicsilicovolcanoconiosis", due: "2026-12-28", under },
