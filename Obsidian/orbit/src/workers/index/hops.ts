@@ -1,4 +1,4 @@
-import { limits, type Found } from "../../contracts/search.ts";
+import type { Found, limits } from "../../contracts/search.ts";
 import { blockKinds, isNote, type NamedFile, type PlacesOf, type Sheet, type Span } from "../../shared/search/types.ts";
 import type { Near } from "./meaning.ts";
 
@@ -23,7 +23,7 @@ export interface Walk {
 }
 
 /** The best finds a walk begins with, and how many notes it goes on from and shows. */
-const SEEDS = 6, FRONTIER = 8, NEAR_FROM = 3, MOST = limits.reached;
+const SEEDS = 6, FRONTIER = 8, NEAR_FROM = 3;
 /** A walk ends after this many milliseconds, whatever it has reached. */
 const BUDGET = 800, SLICE = 500;
 /** The longest name a phrase may hold: with the words around it, `reached` stays within the 200 characters of its contract. */
@@ -65,14 +65,14 @@ function opening(sheet: Sheet): Span {
  * Only notes that the question itself could have found are looked at, so that nothing hidden is a bridge.
  */
 export function* walk(home: Walk, steps: number): Generator<void, void> {
-  const began = home.now(), { shelf, answers } = home;
+  const began = home.now(), { shelf, answers } = home, most = home.limits.reached;
   const allowed = (path: string) => {
     const file = shelf.get(path);
     return !!file?.sheet && isNote(path) && answers.includes(file.meta) && !answers.holds(path);
   };
   const reached = new Map<string, Found>(), met = new Set<string>();
   let frontier = answers.seeds(SEEDS).filter(path => { met.add(path); return !!shelf.get(path)?.sheet; });
-  for (let step = 0; step < steps && frontier.length && reached.size < MOST; step++) {
+  for (let step = 0; step < steps && frontier.length && reached.size < most; step++) {
     const found = new Map<string, { how: How; from: string; span: Span | null }>();
     const offer = (path: string, how: How, from: string, span: Span | null = null) => {
       if (met.has(path) || !allowed(path)) return;
@@ -126,7 +126,7 @@ export function* walk(home: Walk, steps: number): Generator<void, void> {
     if (!fresh.length) break;
     const next: string[] = [];
     for (const [path, { how, from, span }] of fresh) {
-      if (reached.size >= MOST) break;
+      if (reached.size >= most) break;
       met.add(path);
       if (next.length < FRONTIER) next.push(path);
       if (how !== "out" && how !== "in" && how !== "near") continue;
