@@ -217,12 +217,16 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   const { values, positionals } = parseArgs({
     options: {
       all: { type: "boolean" }, release: { type: "boolean" },
+      distribution: { type: "string" }, usage: { type: "boolean" }, receiver: { type: "string" },
       changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
       times: { type: "string" }, share: { type: "string" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true }, check: { type: "boolean" },
     },
     allowPositionals: true,
   });
+  if (!values.release && (values.distribution !== undefined || values.usage || values.receiver !== undefined)) {
+    throw Error("Direct build options belong to test:release");
+  }
   if (values.release || (values.all && !positionals.length && !values.changed && !values.join && !values.list && !values.share && !values.lines)) {
     if (values.release && positionals.length !== 1) throw Error("Use npm run test:release -- COMMIT");
     const { everything } = await import("./release-proof.ts");

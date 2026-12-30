@@ -23,6 +23,18 @@ test("the limit follows this scenario, counting its Obsidian children but not a 
   assert.ok(limit({ ...one, part: "found" }).ms > 220_000);
 });
 
+test("a direct release forwards the complete explicit trio; a community build carries no receiver", async () => {
+  const { releaseBuildArgs } = await import("../../../scripts/release-proof.ts");
+  const receiver = "https://receiver.invalid/ingest";
+  assert.deepEqual(releaseBuildArgs({}), []);
+  assert.deepEqual(releaseBuildArgs({ distribution: "direct", usage: true, receiver }),
+    ["--distribution=direct", "--usage", "--receiver=" + receiver]);
+  for (const options of [{ receiver }, { usage: true }, { distribution: "direct", usage: true },
+    { distribution: "direct", receiver }, { distribution: "community", receiver, usage: true }]) {
+    assert.throws(() => releaseBuildArgs(options), /direct/);
+  }
+});
+
 test("a package that only starts on retry cannot pass a ten-update release", async () => {
   const { upgrades, appRow } = await import("../../../scripts/release-proof.ts");
   assert.equal(upgrades.length, 10);

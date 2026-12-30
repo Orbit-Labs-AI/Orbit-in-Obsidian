@@ -34,10 +34,22 @@ export function buildRevision(commit: string, out: string) {
   }
 }
 
-type Options = { on: string[]; out?: string; times?: string; "at-once"?: string; limit: string };
+type Distribution = { distribution?: string; usage?: boolean; receiver?: string };
+
+export function releaseBuildArgs({ distribution, usage, receiver }: Distribution) {
+  if (distribution === undefined && !usage && receiver === undefined) return [];
+  if (distribution !== "direct" || !usage || !receiver) {
+    throw Error("Supply --distribution=direct --usage --receiver=<URL> together or omit all three");
+  }
+  return ["--distribution=direct", "--usage", "--receiver=" + receiver];
+}
+
+type Options = Distribution & { on: string[]; out?: string; times?: string; "at-once"?: string; limit: string };
 type Result = { passed: boolean; detail: string };
 
 export async function everything(revision: string | undefined, options: Options) {
+  const flags = releaseBuildArgs(options);
+  if (flags.length) (await import("./build.ts")).buildOptions(flags);
   const commit = git("rev-parse", "--verify", "--end-of-options", (revision ?? "HEAD") + "^{commit}");
   const allowed = (revision ? 90 : 45) * 60_000;
   const atOnce = Number(options["at-once"] ?? 2);
@@ -46,7 +58,7 @@ export async function everything(revision: string | undefined, options: Options)
     if (options.on.length !== 1) throw Error("Use one --on prefix for the whole run");
     const args = ["node", "Obsidian/orbit/scripts/test.ts", ...revision ? ["--release", commit] : ["--all"],
       "--at-once", String(atOnce), "--limit", options.limit, ...options.out ? ["--out", options.out] : [],
-      ...options.times ? ["--times", options.times] : []];
+      ...options.times ? ["--times", options.times] : [], ...flags];
     const child = spawnSync("/bin/sh", ["-c", `exec ${options.on[0]} "$@"`, "sh", ...args], { cwd: repo, timeout: allowed, stdio: "inherit" });
     if (child.error) throw child.error;
     return child.status ?? 1;
@@ -95,7 +107,7 @@ export async function everything(revision: string | undefined, options: Options)
   });
   await row("Registry", () => run("registry", ["scripts/registry.ts", "--release", "--proof", round]));
   const packageDir = join(out, "orbit");
-  const built = await row("Package", () => run("build", ["scripts/build.ts", "--out", packageDir]));
+  const built = await row("Package", () => run("build", ["scripts/build.ts", "--out", packageDir, ...flags]));
   async function apps(name: string, planned: AppCase[], previousDir?: string) {
     if (!built) throw Error("Missing package");
     const last = times && join(dirname(times), name + ".json");
