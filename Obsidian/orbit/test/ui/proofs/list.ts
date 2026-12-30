@@ -37,6 +37,67 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a task keeps its facts a line below its title and a long person on one line", async run({ screen }) {
+    for (const [width, touch] of [[768, true], [700, false], [1100, false]] as const) {
+      await screen.size(width, 800, touch);
+      await screen.run((width: number) => {
+        orbit.clear();
+        orbit.speak("en");
+        const { createElement: h, EditableWord, state } = orbit, chosen = state<ReadonlySet<string>>(new Set());
+        const person = ["负责人", "Assignee"] as const, day = ["截止日期", "Due"] as const;
+        const names = ["Alexander Hoffmann-Lindqvist", "AlphainO 长江口海岸候鸟手册校对助手"];
+        const value = (name: typeof person | typeof day, text: string) => h(EditableWord, { name, value: [text, text], change: { turn: () => { document.body.dataset.act = "edit"; } } });
+        orbit.stand("task-lines", () => h(orbit.Page, { title: ["任务", "Tasks"] }, orbit.list<string>({
+          place: "task-lines", label: ["任务", "Tasks"], empty: ["空", "Empty"], rows: ["a", "b", "c"], id: row => row,
+          name: row => row === "a" ? "Check the winter plumage of each species on the three maps and send the revised captions to the printer" : "Pneumonoultramicroscopicsilicovolcanoconiosis",
+          chosen, sign: () => h(orbit.StateMark, { state: "in-progress", words: "none" }),
+          group: () => "ready", groups: [{ id: "ready", name: ["可开始", "Ready"], more: h(orbit.Button, { label: ["查看全部", "See all"], onPress: () => {} }) }],
+          parent: row => row === "b" ? "a" : null,
+          belongs: row => row === "a" && h(orbit.Path, { line: true, steps: ["Guide", "Maps", "Chapter"].map(id => ({ id, name: [id, id] })) }),
+          facts: [
+            { id: "status", name: ["状态", "Status"], width: 180, draw: row => row === "c" ? null : ["进行中", "In progress"] },
+            { id: "who", name: person, width: 154, draw: row => row === "c" ? null : value(person, names[row === "a" ? 0 : 1]!) },
+            { id: "due", name: day, width: 140, end: true, draw: () => value(day, "1 day overdue") },
+          ], onOpen: () => { document.body.dataset.act = "open"; },
+        })), "width:" + (width === 700 ? 650 : width) + "px;height:740px");
+      }, width);
+      await screen.rest(60);
+      const rows = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#task-lines .orbit-list-line")].map(row => {
+        const box = (sel: string) => row.querySelector<HTMLElement>(".orbit-" + sel)?.getBoundingClientRect();
+        const name = box("list-words") ?? box("list-heading")!, under = box("list-under"), sign = box("stem-sign"), fold = box("stem-fold");
+        const center = (rect: DOMRect) => rect.top + rect.height / 2;
+        return {
+          high: Math.round(row.getBoundingClientRect().height), x: Math.round((sign ?? name).left),
+          off: [sign, fold].map(mark => mark && Math.round(center(mark) - center(name))),
+          gap: under && Math.round(center(under) - center(name)),
+          lines: [...row.querySelectorAll(".orbit-editable-word")].map(word => {
+            const range = document.createRange(); range.selectNodeContents(word.lastElementChild!);
+            return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size;
+          }),
+        };
+      }));
+      const [heading, parent, child, single] = rows, seen = width + ": " + JSON.stringify(rows);
+      assert.equal(rows.length, 4, seen);
+      assert.ok(rows.every(row => row.lines.every(count => count === 1)), seen);
+      assert.equal(heading!.x, parent!.x, seen);
+      assert.equal(heading!.x, await screen.run(() => Math.round(document.querySelector(".orbit-page-title")!.getBoundingClientRect().left)), seen);
+      assert.ok(rows.every(row => row.off.every(d => !d || Math.abs(d) <= 1)), seen);
+      if (width < 1100) {
+        assert.ok([parent, child].every(row => Math.abs(row!.gap! - 20) <= 2 && row!.high >= 52 && row!.high <= 61), seen);
+        if (touch) assert.deepEqual([parent!.high, child!.high, single!.high], [60, 60, 44], seen);
+      }
+      if (width === 1100) {
+        await screen.move(await screen.at("#task-lines .orbit-list-line[data-id=a] [data-fact=who]"));
+        await screen.rest(550);
+        assert.match(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? ""), /Alexander Hoffmann-Lindqvist/);
+      }
+      const where = await screen.at("#task-lines .orbit-list-line[data-id=a] .orbit-editable-word");
+      if (touch) { await screen.touch("touchStart", where); await screen.touch("touchEnd"); }
+      else await screen.click(where);
+      await screen.rest();
+      assert.equal(await screen.run(() => document.body.dataset.act), touch ? "open" : "edit", seen);
+    }
+  } },
   { name: "deep rows stop at five steps or three on a phone and the fold misses the sign's touch target", async run({ screen }) {
     for (const [width, touch, depth] of [[1100, false, 5], [390, true, 3]] as const) {
       await screen.size(width, 800, touch);

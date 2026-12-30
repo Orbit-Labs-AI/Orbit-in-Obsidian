@@ -94,7 +94,7 @@
   .orbit-stem::before {
     content: "";
     inset-inline-start: calc(var(--orbit-gutter, 0px) + var(--orbit-pick) + 8px);
-    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in));
+    inline-size: calc(min(var(--orbit-level), var(--orbit-deepest)) * var(--orbit-in) - 1px);
     background: repeating-linear-gradient(to right, var(--indentation-guide-color, var(--orbit-line)) 0 var(--indentation-guide-width, 1px), transparent var(--indentation-guide-width, 1px) var(--orbit-in));
   }
 
