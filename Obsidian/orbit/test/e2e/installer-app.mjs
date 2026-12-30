@@ -97,18 +97,23 @@ function environment(home, prefixDirs = []) {
 
 const quoteForCmd = value => (/^[\w./\\:-]+$/.test(value) ? value : '"' + value + '"');
 
-function installer({ home, vault = "", yes = false, folder = extracted, launcher = false, offline = false, detached = false, prefixDirs = [] }) {
+function installer({ home, vault = "", yes = false, folder = extracted, launcher = false, offline = false, detached = false, prefixDirs = [], answer, input }) {
   const env = environment(home, prefixDirs);
+  function launch(command, args) {
+    if (answer === undefined) return run(command, args, { env, detached, input, windowsHide: true });
+    const driver = fileURLToPath(new URL("./installer-terminal.py", import.meta.url));
+    return run(windows ? "python" : "python3", [driver, answer, command, ...args], { env, windowsHide: true, timeout: 20_000 });
+  }
   if (windows) {
     const flags = [...(vault ? ["-Vault", vault] : []), ...(yes ? ["-Yes"] : []), ...(offline ? ["-Offline", folder] : [])];
     if (launcher) {
       const line = '""' + path.join(folder, "Install-Orbit.cmd") + '" ' + flags.map(quoteForCmd).join(" ");
       return run(comspec, ["/d", "/s", "/c", line + '"'], { env, windowsVerbatimArguments: true, windowsHide: true });
     }
-    return run(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(folder, "install.ps1"), ...flags], { env, windowsHide: true });
+    return launch(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(folder, "install.ps1"), ...flags]);
   }
   const flags = [...(vault ? ["--vault", vault] : []), ...(yes ? ["--yes"] : []), ...(offline ? ["--offline", folder] : [])];
-  return run(path.join(folder, "install.sh"), flags, { env, detached });
+  return launch(path.join(folder, "install.sh"), flags);
 }
 
 function extract(archive, folder) {
@@ -272,6 +277,51 @@ try {
     assert.deepEqual(JSON.parse(readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit-identity", "orbit"]);
     return "orbit " + version + " beside orbit-identity";
   });
+
+  const teamStarted = performance.now();
+  for (const [answer, outcome] of [
+    ["n", "no leaves every file unchanged"],
+    ["", "an empty answer defaults to no"],
+    ["eof", "end of input defaults to no"],
+    [null, "a piped yes without a terminal is not consent"],
+    ["y", "yes installs Orbit without editing the shared files"],
+  ]) {
+    await step("team vault: " + outcome, () => {
+      const vault = makeVault("Team " + (answer === null ? "pipe" : answer || "empty"), ["other-plugin"]);
+      seedPlugin(vault, "other-plugin");
+      writeFiles(vault, { "Tools/obsidian/sync.json": "{}\n", "Notes/Welcome.md": "# Welcome\n" });
+      const home = makeHome("home-" + path.basename(vault), [vault]);
+      for (const args of [["init", "--quiet", "--template="], ["add", "--force", ".obsidian/community-plugins.json"]]) {
+        const git = run("git", args, { cwd: vault, env: environment(home) });
+        assert.equal(git.code, 0, git.out);
+      }
+      const before = tree(vault);
+      const interaction = answer === null ? { input: "y\n", detached: !windows } : { answer };
+      const result = installer({ home, vault, ...interaction });
+      const out = result.out.replace(/\s+/g, " ");
+      const question = out.indexOf("Install anyway? [y/N]");
+      const explanation = question === -1 ? out : out.slice(0, question);
+      assert.match(explanation, /team vault \(Tools\/obsidian\/sync\.json\): changing plugins here may affect other members\./i);
+      if (answer === null) {
+        assert.equal(question, -1, out);
+        assert.ok(out.includes(windows ? "-TeamVault" : "--team-vault"), out);
+      } else {
+        assert.notEqual(question, -1, out);
+        assert.ok(explanation.includes(path.basename(vault)), "question omitted the vault: " + out);
+      }
+      if (answer === "y") {
+        assert.equal(result.code, 0, out);
+        assert.match(out.slice(question), /installing after confirmation/);
+        before[".obsidian"].plugins.orbit = installed();
+      } else {
+        assert.equal(result.code, 1, out);
+        assert.match(out, /Nothing was changed\./);
+        assert.doesNotMatch(out, /installing after confirmation/);
+      }
+      assert.deepEqual(tree(vault), before);
+    });
+  }
+  console.log("Team vault checks: " + Math.round(performance.now() - teamStarted) + " ms");
 
   await step("a damaged archive is refused", () => {
     const damaged = path.join(work, "Downloads", "Orbit Installer (damaged)");

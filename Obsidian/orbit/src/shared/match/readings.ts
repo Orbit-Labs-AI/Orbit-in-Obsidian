@@ -1,3 +1,4 @@
+import { lazy } from "../memo.ts";
 import { CJK_END, CJK_LEN, CJK_START, foldHanCodePoint, foldText, isPureLowerAscii } from "./fold.ts";
 import { PINYIN_TABLE } from "./pinyin-data.ts";
 
@@ -20,11 +21,7 @@ interface ExtraReading {
   readonly sylBits: Uint32Array;
 }
 
-let tables: ReturnType<typeof buildPinyinTables> | undefined;
-
-export function getPinyinTables() {
-  return tables ??= buildPinyinTables();
-}
+export const getPinyinTables = lazy(buildPinyinTables);
 
 export function letterBit(code: number): number {
   return code >= 97 && code <= 122 ? 1 << (code - 97) : 0;

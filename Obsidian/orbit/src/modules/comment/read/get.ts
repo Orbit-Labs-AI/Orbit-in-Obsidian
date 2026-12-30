@@ -1,10 +1,10 @@
 import { passages, type PassageReport } from "../../../contracts/anchor.ts";
 import { comments, getThread, readThread, threads, type Comment, type CommentKey } from "../../../contracts/comment.ts";
-import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
+import { Refusal, type Eye, type Stamp, type Of } from "../../../kernel/index.ts";
 import {
   fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
-import { isCreditedTo } from "../proof.ts";
+import { isCreditedTo } from "../../../shared/record-credit.ts";
 import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
 import { resolveTarget, type ReadEnv } from "./targets.ts";
 
@@ -84,6 +84,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
   }
 
   let reportList: readonly PassageReport[] = [];
+  const { thread } = view, nameOf = (stamp: Stamp) => writerOf(stamp, tools, { private: thread.$.private })?.person ?? null;
   if (view.thread.anchors.length > 0) {
     const engine = target.canReadPassages ? await env.anchors() : undefined;
     if (engine) {
@@ -95,11 +96,11 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
         if (allowedAnchors.length > 0) {
           for (const item of await engine.report(allowedAnchors, eye)) byKey.set(item.anchor, item);
         }
-        const fallback = new Map(fallbackPassageReports(view.thread.anchors, target.is, eye, gate).map(item => [item.anchor, item]));
+        const fallback = new Map(fallbackPassageReports(view.thread.anchors, target.is, eye, gate, nameOf).map(item => [item.anchor, item]));
         reportList = view.thread.anchors.map(anchor => byKey.get(anchor) ?? fallback.get(anchor)!);
       }
     } else {
-      reportList = fallbackPassageReports(view.thread.anchors, target.is, eye, gate);
+      reportList = fallbackPassageReports(view.thread.anchors, target.is, eye, gate, nameOf);
     }
   }
 

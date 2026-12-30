@@ -17,7 +17,7 @@ if (args.includes("--version")) { note({ checked: args }); process.stdout.write(
 if (args.includes("auth") && args.includes("check")) {
   note({ checked: args });
   const provider = after("--provider");
-  if (read("act") === "signed-out") { process.stdout.write(JSON.stringify({ status: "not_ready", provider }) + "\n"); process.exit(1); }
+  if (read("act") === "signed-out") { process.stdout.write(JSON.stringify({ status: "not_ready", provider, reason: "credentials_not_configured" }) + "\n"); process.exit(1); }
   process.stdout.write(JSON.stringify({ status: "ready", provider, authType: "oauth" }) + "\n");
   process.exit(0);
 }
@@ -25,9 +25,9 @@ if (args.includes("--list-models")) {
   note({ checked: args });
   if (read("act") === "signed-out") { process.stderr.write("No models available. Use /login to log into a provider via OAuth or API key.\n"); process.exit(1); }
   process.stdout.write("provider      model             context  max-out  thinking  images\n"
-    + "openai-codex  gpt-6.2           400K     128K     yes       yes\n"
-    + "openai-codex  gpt-6.2-mini      400K     128K     no        no\n"
-    + "anthropic     claude-opus-5-6   1M       128K     yes       yes\n");
+    + "openai-codex  gpt-6.2           400K     4.1K     yes       yes   \n"
+    + "openai-codex  gpt-6.2-mini      400K     8.2K     no        no    \n"
+    + "anthropic     claude-opus-5-6   1M       128K     yes       yes   \n");
   process.exit(0);
 }
 
@@ -89,8 +89,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   try { message = JSON.parse(line); } catch { continue; }
   const { id, type } = message, answer = more => say({ id, type: "response", command: type, success: true, ...more });
   if (type === "get_state") {
-    const [provider, ...rest] = (after("--model") ?? "openai-codex/gpt-6.2").split("/");
-    say({ id, type: "response", command: "get_state", success: true, data: { model: { provider, id: rest.join("/") }, thinkingLevel: after("--thinking") ?? "off" } });
+    const [provider, ...rest] = (after("--model") ?? "openai-codex/gpt-6.2").split("/"), model = rest.join("/");
+    say({ id, type: "response", command: "get_state", success: true, data: {
+      model: { id: model, name: model, provider, baseUrl: "http://127.0.0.1:47653/v1", input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, api: "openai-completions", reasoning: false, contextWindow: 128000, maxTokens: 4096 },
+      thinkingLevel: "off", isStreaming: false, isCompacting: false, steeringMode: "one-at-a-time", followUpMode: "one-at-a-time", sessionId: "standin-session", autoCompactionEnabled: true, messageCount: 0, pendingMessageCount: 0,
+    } });
   } else if (type === "prompt") {
     note({ input: message.message, images: message.images?.length ?? 0 });
     if (read("act") === "signed-out") { say({ id, type: "response", command: "prompt", success: false, error: "No API key found for the selected model.\n\nUse /login to log into a provider." }); continue; }

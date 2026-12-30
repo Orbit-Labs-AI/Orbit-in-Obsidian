@@ -350,16 +350,23 @@ export function destination(raw: string): { address: string; title: string | nul
 
 /** What a tag may consist of, for whoever looks for tags outside of a parsed note too. */
 export const tagName = "(?:[a-zA-Z\\d_/-]|[^\\x00-\\x7f\\u2000-\\u206f\\s])+"
-const tag = new RegExp(`#(${tagName})`, "uy")
-const url = /(?:https?:\/\/|mailto:|obsidian:\/\/|ftp:\/\/|www\.)[^\s<>\[\]"`]+/iy
-const delimiters = /\*\*?|__?|==|~~/y
+function sticky(pattern: RegExp) {
+  return (text: string, at: number) => {
+    pattern.lastIndex = at
+    return pattern.exec(text)
+  }
+}
+
+const tagAt = sticky(new RegExp(`#(${tagName})`, "uy"))
+const urlAt = sticky(/(?:https?:\/\/|mailto:|obsidian:\/\/|ftp:\/\/|www\.)[^\s<>\[\]"`]+/iy)
+const delimiterAt = sticky(/\*\*?|__?|==|~~/y)
 const punctuation = /[.,!?:;，。；：！？]/
 const word = /[\p{L}\p{N}_]/u
 
 function addressEnd(text: string, i: number): number {
-  url.lastIndex = i
-  if (!url.test(text)) return i
-  let end = url.lastIndex
+  const match = urlAt(text, i)
+  if (!match) return i
+  let end = i + match[0].length
   let balance = 0
   for (let j = i; j < end; j++) {
     if (text[j] === "(") balance++
@@ -573,11 +580,11 @@ export function readInline(
         (text[i - 1] === "=" && text[i - 2] === "=") ||
         parts.at(-1)?.to === base + i)
     ) {
-      tag.lastIndex = i
-      const match = tag.exec(text)
+      const match = tagAt(text, i)
       if (match && /[^0-9]/.test(match[1]!)) {
-        parts.push({ kind: "tag", name: match[1]!, ...span(i, tag.lastIndex) })
-        i = tag.lastIndex
+        const end = i + match[0].length
+        parts.push({ kind: "tag", name: match[1]!, ...span(i, end) })
+        i = end
         continue
       }
     }
@@ -591,8 +598,7 @@ export function readInline(
       }
     }
     if ("*_~=".includes(c)) {
-      delimiters.lastIndex = i
-      const mark = delimiters.exec(text)?.[0]
+      const mark = delimiterAt(text, i)?.[0]
       if (mark && !(c === "_" && word.test(text[i - 1] ?? "") && word.test(text[i + mark.length] ?? ""))) {
         const start = opened.get(mark),
           end = i + mark.length
