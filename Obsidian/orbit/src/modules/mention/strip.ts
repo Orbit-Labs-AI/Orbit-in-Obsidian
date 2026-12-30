@@ -305,17 +305,21 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
       const levelOptions: Option[] = ids.length > 1 ? [{ id: OWN, label: words.itsOwn }, ...ids.map(level => ({ id: level, label: thinking(level) }))] : [];
       return { options, levelOptions };
     };
+    const modelValue = state(wish.model ?? OWN), levelValue = state(wish.thinking ?? OWN);
     const chooser = h(EditableWord, {
       name: choiceWords.which,
       value: shownOf(wish, reading),
       change: { slip: (close: () => void): Child => {
         const { options, levelOptions } = groups(wish, reading);
-        const chooseModel = { get value() { return wish.model ?? OWN; }, set value(id: string) { change({ ...wish, model: id === OWN ? null : id, thinking: null }); } };
-        const chooseLevel = { get value() { return wish.thinking ?? OWN; }, set value(id: string) { change({ ...wish, thinking: id === OWN ? null : id }); } };
         return [
-          h(Segmented, { label: words.model, along: "column", options, value: chooseModel as unknown as State<string>,
-            onPick: (id: string) => { if (levelsOf(id === OWN ? { ...wish, model: null, thinking: null } : { ...wish, model: id, thinking: null }, reading).length <= 1) close(); } }),
-          levelOptions.length > 0 && h(Segmented, { label: words.level, along: "column", options: levelOptions, value: chooseLevel as unknown as State<string>, onPick: () => close() }),
+          h(Segmented, { label: words.model, along: "column", options, value: modelValue,
+            onPick: (id: string) => {
+              levelValue.value = OWN;
+              change({ ...wish, model: id === OWN ? null : id, thinking: null });
+              if (levelsOf({ ...wish, model: id === OWN ? null : id, thinking: null }, reading).length <= 1) close();
+            } }),
+          levelOptions.length > 0 && h(Segmented, { label: words.level, along: "column", options: levelOptions, value: levelValue,
+            onPick: (id: string) => { change({ ...wish, thinking: id === OWN ? null : id }); close(); } }),
         ];
       } },
     });
