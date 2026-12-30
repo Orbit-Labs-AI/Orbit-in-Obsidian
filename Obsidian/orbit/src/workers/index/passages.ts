@@ -91,6 +91,10 @@ class Direction {
     this.#squared = squared;
   }
 
+  addTo(sum: Float64Array) {
+    for (let i = 0; i < this.#values.length; i++) sum[i]! += this.#values[i]!;
+  }
+
   cosine(other: Direction) {
     const a = this.#values;
     const b = other.#values;
@@ -223,6 +227,23 @@ export class PassageIndex {
     this.#vectors.add(row);
     this.#generation++;
     return true;
+  }
+
+  /** The mean of the vectors of a source, to look for what is near it. */
+  vectorOf(sourceId: string): PassageVector | undefined {
+    const live = this.#sources.get(sourceId);
+    if (!live || typeof live === "number" || this.#space.format !== "int8") return;
+    const sum = new Float64Array(this.#space.dimensions);
+    let many = 0;
+    for (const row of live.rows.values()) {
+      if (!row.direction) continue;
+      row.direction.addTo(sum);
+      many++;
+    }
+    if (!many) return;
+    const values = new Int8Array(sum.length);
+    for (let i = 0; i < sum.length; i++) values[i] = Math.max(-128, Math.min(127, Math.round(sum[i]! / many)));
+    return { fingerprint: this.#space.fingerprint, values };
   }
 
   search({ include, vector, limit = 20, batchSize = 256 }: PassageQuery) {
