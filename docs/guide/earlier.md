@@ -35,7 +35,7 @@ Choose **Import old drafts on this device** to see which settings, sidebars, tab
 
 Open **Details** inside **Switch Orbit plugins** to check shortcuts that cannot be moved automatically. A row shows the old command’s ID and where its action lives now, or, when shortcuts clash, the name of the Orbit command affected and what will happen to the shortcut. After checking or importing earlier records, open **Needs review** in the same window to inspect unreadable or conflicting items by path and line, and press **Reviewed, leave unchanged** once you have checked one without changing the old file.
 
-When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette. The prompt at the top offers **I wrote that** or **Not me**; under **Advanced settings**, **Records from the earlier Personal version** and **Records from before this device was treated as a new one** offer **I wrote that** or **Take it back**. That choice changes the display name only and grants no rights. In a team, the prompt offers **Yes, confirm** when this device itself remembers its former key; see [Join a team](join.md).
+When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette. The prompt at the top offers **I wrote that** or **Not me**; under **Advanced settings**, **Records from the earlier Personal version** and **Records from before this device was treated as a new one** offer **I wrote that** or **Take it back**. That choice changes the display name only and grants no rights.
 
 ## The copy from before
 

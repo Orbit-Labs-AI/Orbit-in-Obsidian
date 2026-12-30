@@ -132,7 +132,7 @@ async function pressOnPage(world: World, who: Seat, label: string, source?: stri
   } finally { pages.end(); ui.dispose(); }
 }
 
-test("core-206: whose device was started anew brings his notes and comments back with one press on the page", { tags: ["identity.trust", "comment.read"] }, async t => {
+test("core-206: whose device was started anew brings his notes and comments back with one press on the page", { tags: ["identity.trust", "identity.writer"] }, async t => {
   const world = new TestWorld(4131);
   const linLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
   const chenLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
