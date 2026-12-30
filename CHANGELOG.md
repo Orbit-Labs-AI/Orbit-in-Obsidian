@@ -15,6 +15,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.

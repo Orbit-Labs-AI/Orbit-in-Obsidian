@@ -46,8 +46,10 @@ export type ThreadSteps = {
 
 export type ThreadReaction = {
   readonly id: string;
-  readonly mark: string;
-  readonly count: number;
+  readonly mark: string | Child;
+  readonly label?: Words;
+  readonly title?: string;
+  readonly count?: number;
   readonly mine?: boolean | undefined;
   readonly onToggle?: (() => unknown) | undefined;
 };
@@ -87,6 +89,7 @@ export type ThreadEntry = {
   readonly streaming?: boolean | undefined;
   readonly summary?: { readonly label: Words; readonly body: string } | undefined;
   readonly reactions?: readonly ThreadReaction[] | undefined;
+  readonly notes?: Child;
   readonly actions?: readonly ThreadEntryAction[] | undefined;
   readonly block?: Child | undefined;
 };
@@ -514,14 +517,18 @@ export const Thread = component({
       Boolean(fold) && foldButton(openBodies, id, expanded)),
     plain ? drawEntryActions(actions, id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(actions),
     entry.block && createElement("div", part("entry-block"), entry.block),
-    reactions && reactions.length > 0 && createElement("div", part("reactions"),
-      reactions.map(r => createElement("button", {
+    (entry.notes || Boolean(reactions?.length)) && createElement("div", part("reactions"),
+      reactions?.map(r => createElement("button", {
         ...part("reaction", { mine: Boolean(r.mine) }),
         key: r.id,
         type: "button",
+        "aria-label": r.label && say(r.label),
         "aria-pressed": Boolean(r.mine),
-        onClick: () => r.onToggle?.(),
-      }, r.mark, " ", r.count)))));
+        "aria-description": r.title && [r.count, r.title].join(" · "),
+        title: r.title ?? (r.label && say(r.label)),
+        disabled: !r.onToggle,
+        onClick: r.onToggle && run(r.onToggle),
+      }, r.mark, r.count)), entry.notes)));
   };
 
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
