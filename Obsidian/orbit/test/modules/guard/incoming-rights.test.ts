@@ -9,7 +9,7 @@ import {
   keptVersions, listKept, privateFolder, type KeptVersions, type Version,
 } from "../../../src/contracts/guard.ts";
 import { guardGit } from "../../../src/contracts/guard-team.ts";
-import { trustDevice } from "../../../src/contracts/identity.ts";
+import { devices, trustDevice } from "../../../src/contracts/identity.ts";
 import {
   gitCarries, syncChoose, syncCompareHeld, syncHeld, syncStatus, transport,
 } from "../../../src/contracts/sync.ts";
@@ -150,7 +150,7 @@ interface Seat {
   sync(): Promise<void>;
   onNextBuild(work: () => Promise<void>): void;
   /** Starts again on the same disk. What is named in `late`, a module or the `roster` read from Git, is there only once its promise is kept. */
-  restart(late?: Readonly<Record<string, Promise<void>>>): Promise<void>;
+  restart(late?: Readonly<Record<string, Promise<void>>>, opened?: (orbit: Orbit) => void): Promise<void>;
   press<I, O>(operation: Operation<I, O, never>, input: NoInfer<I>, options?: Options): Promise<O>;
   git(...args: string[]): Promise<string>;
   close(): Promise<void>;
@@ -269,7 +269,7 @@ async function openTeamWorld(
     await firstOrbit.store.log.settle();
     await firstOrbit.close();
 
-    async function begin(late: Readonly<Record<string, Promise<void>>> = {}) {
+    async function begin(late: Readonly<Record<string, Promise<void>>> = {}, opened?: (orbit: Orbit) => void) {
       const life = new AbortController();
       const carrier = newCarrier(), { team } = carrier;
       const replay = team.replayMaintainers.bind(team);
@@ -314,6 +314,7 @@ async function openTeamWorld(
           ...(!options.solo ? [offer(guardGit, team)] : []),
         ],
       });
+      opened?.(orbit);
       await orbit.settled;
       const stopRole = attachRole(orbit, life.signal);
       for (const id of ["identity", "sync", "guard", "document", "access"]) if (!late[id]) await orbit.part(id).start();
@@ -348,10 +349,10 @@ async function openTeamWorld(
         live.carrier.touched(path, { deleted: true });
       },
       onNextBuild(work) { beforePush = work; },
-      async restart(late) {
+      async restart(late, opened) {
         await live.close();
         await diskFiles.refresh();
-        live = await begin(late);
+        live = await begin(late, opened);
       },
       async sync() {
         const { orbit, carrier } = live;
@@ -790,6 +791,68 @@ test("with rules switched off or in a solo workspace, arriving edits are never h
   assert.equal(me.carrier.place("Notes/Diary.md")?.at, "elsewhere");
 });
 
+async function waitForDecision(seat: Seat, path: string) {
+  const ready = Promise.withResolvers<void>(), limit = AbortSignal.timeout(15_000);
+  const check = () => {
+    if (seat.carrier.state.phase !== "working" && seat.carrier.place(path)?.why === "incoming-rights") ready.resolve();
+  };
+  const stop = seat.carrier.watch(check);
+  const expired = () => ready.reject(new Error("No review appeared for " + path));
+  limit.addEventListener("abort", expired);
+  try {
+    check();
+    await ready.promise;
+  } finally {
+    stop();
+    limit.removeEventListener("abort", expired);
+  }
+}
+
+test("a new device card and edit in one round bring up review without another press", {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const path = "Finance/Budget.md";
+  const { world, alice } = await setupTeam(t, { [path]: "Original budget\n" });
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+
+  const other = await world.addSeat("Tablet", "dana");
+  await other.press(trustDevice, { key: alice.key, person: alice.person });
+  await other.sync();
+  assert.ok(other.orbit.me.get(devices, other.key));
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+    await writeFile(join(dir, path), "Proposed budget\n", "utf8");
+  });
+  assert.ok(!alice.orbit.me.get(devices, other.key));
+  await alice.sync();
+  await waitForDecision(alice, path);
+  assert.equal(alice.orbit.me.get(devices, other.key)?.key, other.key);
+  assert.equal(await alice.read(path), "Original budget\n");
+  assert.equal((await alice.press(syncStatus, {})).asks, 1);
+});
+
+test("a team that never enabled edit rules does not wait for identity after a restart", {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const path = "Notes/Minutes.md";
+  const world = await openTeamWorld(t, { [path]: "Before\n" }, { maintainers: ["alice"] });
+  const alice = await world.addSeat("Alice", "alice");
+  await alice.sync();
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+    await writeFile(join(dir, path), "After\n", "utf8");
+  });
+  const identity = Promise.withResolvers<void>();
+  try {
+    await alice.restart({ identity: identity.promise });
+    assert.equal(alice.orbit.me.setting(enforceRules), false);
+    await alice.sync();
+    assert.equal(await alice.read(path), "After\n");
+  } finally {
+    identity.resolve();
+  }
+});
+
 for (const [whose, proof] of [["the owner's", "identity"], ["a member's", "roster"]] as const) {
   test("after " + whose + " device restarts, arriving edits wait for the " + proof + " proof before the rules decide", {
     tags: ["access.enforce", "sync.skipped-files"],
@@ -806,16 +869,26 @@ for (const [whose, proof] of [["the owner's", "identity"], ["a member's", "roste
       await writeFile(join(dir, open), "Better note\n", "utf8");
     });
 
-    const proven = Promise.withResolvers<void>();
-    await seat.restart({ [proof]: proven.promise });
-    await seat.carrier.now(AbortSignal.timeout(15_000));
-    assert.deepEqual([await seat.read(locked), await seat.read(open)], ["Original budget\n", "Original note\n"]);
-    assert.deepEqual([locked, open].map(path => seat.carrier.place(path)?.why), ["rights-pending", "rights-pending"]);
-    const { out: status } = await seat.orbit.me.call(syncStatus, {});
-    assert.deepEqual([status.held, status.asks, said(status).mark], [2, 0, "waiting"]);
-
-    proven.resolve();
-    for (const end = Date.now() + 10_000; Date.now() < end && await seat.read(open) !== "Better note\n";) await new Promise(resolve => setTimeout(resolve, 25));
+    const proven = Promise.withResolvers<void>(), guard = Promise.withResolvers<void>();
+    try {
+      let enforced: boolean | undefined;
+      await seat.restart({ [proof]: proven.promise, guard: guard.promise }, orbit => {
+        enforced = orbit.me.setting(enforceRules);
+        guard.resolve();
+      });
+      assert.equal(enforced, true);
+      await seat.orbit.part("guard").start();
+      await seat.orbit.still();
+      await seat.carrier.now(AbortSignal.timeout(15_000));
+      assert.deepEqual([await seat.read(locked), await seat.read(open)], ["Original budget\n", "Original note\n"]);
+      assert.deepEqual([locked, open].map(path => seat.carrier.place(path)?.why), ["rights-pending", "rights-pending"]);
+      const { out: status } = await seat.orbit.me.call(syncStatus, {});
+      assert.deepEqual([status.held, status.asks, said(status).mark], [2, 0, "waiting"]);
+    } finally {
+      guard.resolve();
+      proven.resolve();
+    }
+    await waitForDecision(seat, locked);
     assert.deepEqual([await seat.read(locked), await seat.read(open)], ["Original budget\n", "Better note\n"]);
     assert.equal(seat.carrier.place(locked)?.why, "incoming-rights");
   });
