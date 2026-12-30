@@ -252,8 +252,8 @@ const MARKED = "nine of them pay", passage: Steps = [
       return box?.querySelector<HTMLElement>(".orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)")?.innerText.trim() ?? "";
     };
     let said = "";
-    for (let still = 0, turn = 0; still < 3 && turn < 50; turn += 1) {
-      await new Promise(done => setTimeout(done, 80));
+    for (let still = 0, turn = 0; still < 5 && turn < 80; turn += 1) {
+      await new Promise(done => setTimeout(done, 100));
       const next = await hand.run(standing, SURFACE);
       still = next && next === said ? still + 1 : 0;
       said = next;
