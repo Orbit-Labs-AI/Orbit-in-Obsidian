@@ -11,13 +11,12 @@ import { fixture, pluginManifest } from "./fixture.ts";
 
 const orbit = fileURLToPath(new URL("../../", import.meta.url));
 
-/** The scripts come whole, and with them what they import from the tests, followed to the end: a list kept by hand was short after each new import. */
-function testsOfScripts() {
+function scriptInputs() {
   const api = new API(), found = new Set(), open = paths(orbit, "scripts/**/*.ts");
   try {
     for (const file of open) {
       for (const { target } of imports(api, orbit, file)) {
-        if (!target?.startsWith("test/") || found.has(target)) continue;
+        if (!target || found.has(target) || !(target.startsWith("test/") || target.startsWith("src/contracts/"))) continue;
         found.add(target);
         open.push(target);
       }
@@ -163,7 +162,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
-    ...testsOfScripts(),
+    ...scriptInputs(),
     "Obsidian/orbit-collab-core/e2e/host.mjs": readFileSync(new URL("../../../orbit-collab-core/e2e/host.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
