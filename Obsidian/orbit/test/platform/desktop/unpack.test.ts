@@ -4,13 +4,12 @@ import { test } from "node:test";
 import { unpack } from "../../../src/platform/desktop/unpack.ts";
 import { bytes, tar, zip } from "../../kit/archive.ts";
 
-test("a build in a tar.gz keeps the two programs, the libraries with their links and the licence, flat and without anything else", () => {
+test("a build in a tar.gz keeps the programs, the libraries with their links and the licence, flat, and skips macOS companion files", () => {
   const kept = unpack(gzipSync(tar([
+    { name: "._llama-b1", data: bytes("mac") }, { name: "llama-b1/._llama-server", data: bytes("mac") },
     { name: "llama-b1/llama-server", data: bytes("server"), mode: 0o755 }, { name: "llama-b1/llama-embedding", data: bytes("cli"), mode: 0o755 },
     { name: "llama-b1/libllama.so.1.2.0", data: bytes("library") }, { name: "llama-b1/libllama.so.1", link: "libllama.so.1.2.0" }, { name: "llama-b1/libllama.so", link: "libllama.so.1" },
     { name: "llama-b1/LICENSE", data: bytes("MIT") }, { name: "llama-b1/llama-cli", data: bytes("other") }, { name: "llama-b1/sub/libx.so", data: bytes("nested") },
-    { name: "llama-b1/../evil", data: bytes("outside") }, { name: "llama-b1/lib..\\evil", data: bytes("backslash") }, { name: "llama-b1/libbad.so", link: "../../etc/passwd" },
-    { name: "llama-b1/libloop.so", link: "libloop2.so" }, { name: "llama-b1/libloop2.so", link: "libloop.so" },
   ])));
   deepStrictEqual(kept.map(one => [one.name, one.link ?? null, one.mode]), [
     ["llama-server", null, 0o755], ["llama-embedding", null, 0o755], ["libllama.so.1.2.0", null, 0o644], ["libllama.so.1", "libllama.so.1.2.0", 0o644], ["libllama.so", "libllama.so.1", 0o644], ["LICENSE", null, 0o644],
@@ -20,17 +19,34 @@ test("a build in a tar.gz keeps the two programs, the libraries with their links
 
 test("a build in a zip keeps the same, stored or deflated, with the mode of its maker", () => {
   const kept = unpack(zip([
-    { name: "llama-server.exe", data: bytes("server"), store: true, mode: 0o755 }, { name: "llama-server-impl.dll", data: bytes("impl") },
-    { name: "ggml-cpu-x64.dll", data: bytes("cpu".repeat(500)) }, { name: "LICENSE-LLVM-OpenMP", data: bytes("LLVM") }, { name: "llama-cli.exe", data: bytes("other") }, { name: "folder/", data: new Uint8Array(), store: true },
+    { name: "._llama-b13805", data: bytes("mac"), store: true },
+    { name: "llama-b13805/llama-server.exe", data: bytes("server"), store: true, mode: 0o755 }, { name: "llama-b13805/._llama-server.exe", data: bytes("mac"), store: true },
+    { name: "llama-b13805/llama-server-impl.dll", data: bytes("impl") }, { name: "llama-b13805/ggml-cpu-x64.dll", data: bytes("cpu".repeat(500)) },
+    { name: "llama-b13805/LICENSE-LLVM-OpenMP", data: bytes("LLVM") }, { name: "llama-b13805/llama-cli.exe", data: bytes("other") }, { name: "llama-b13805/folder/", data: new Uint8Array(), store: true },
   ]));
   deepStrictEqual(kept.map(one => [one.name, one.mode]), [["llama-server.exe", 0o755], ["llama-server-impl.dll", 0o644], ["ggml-cpu-x64.dll", 0o644], ["LICENSE-LLVM-OpenMP", 0o644]]);
   strictEqual(new TextDecoder().decode(kept[2]!.data), "cpu".repeat(500));
 });
 
-test("what is not an archive, or ends within a file, is refused", () => {
-  throws(() => unpack(bytes("not an archive at all, but long enough to look like one to a careless reader".repeat(8))));
-  const good = gzipSync(tar([{ name: "llama-b1/llama-server", data: bytes("server") }]));
+test("an archive with a name outside the release folder, a name that comes twice, or a link out of it is refused whole", () => {
+  const one = (extra: readonly { name: string; data?: Uint8Array; link?: string }[]) => gzipSync(tar([{ name: "llama-b1/llama-server", data: bytes("server") }, ...extra]));
+  for (const extra of [
+    [{ name: "../evil", data: bytes("outside") }],
+    [{ name: "/etc/passwd", data: bytes("absolute") }],
+    [{ name: "llama-b1/lib..\\evil", data: bytes("backslash") }],
+    [{ name: "llama-b1/libbad.so", link: "../../etc/passwd" }],
+    [{ name: "llama-b1/libbad.so", link: "/etc/passwd" }],
+    [{ name: "llama-b1/libloop.so", link: "libloop2.so" }, { name: "llama-b1/libloop2.so", link: "libloop.so" }],
+    [{ name: "llama-b1/libmissing.so", link: "libnothere.so" }],
+    [{ name: "llama-server", data: bytes("twice") }],
+    [{ name: "another/file", data: bytes("other top") }],
+    [{ name: "llama-b1/llama-cli", data: bytes("only inside folder") }, { name: "llama-b1/llama-server", data: bytes("again") }],
+  ] as const) throws(() => unpack(one([...extra])), String(extra[0]!.name));
+  throws(() => unpack(gzipSync(tar([{ name: "llama-b1/libbad.so", link: "../../etc/passwd" }, { name: "llama-b1/llama-server", data: bytes("server") }]))));
+  const good = one([]);
   throws(() => unpack(good.subarray(0, good.length - 40)));
+  throws(() => unpack(bytes("not an archive at all, but long enough to look like one to a careless reader".repeat(8))));
   const zipped = zip([{ name: "llama-server", data: bytes("server"), store: true }]);
   throws(() => unpack(zipped.subarray(0, zipped.length - 10)));
+  throws(() => unpack(zip([{ name: "llama-server", data: bytes("server") }, { name: "llama-server", data: bytes("again") }])));
 });

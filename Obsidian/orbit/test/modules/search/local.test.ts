@@ -89,7 +89,7 @@ function fixture() {
     return { status: offset ? 206 : 200, headers: { "content-range": `bytes ${offset}-${bytes.length - 1}/${bytes.length}` }, out: receive() };
   }, {
     get build() { return { ...program, sha256: state.programSha }; },
-    async fetch(url) { state.order.push("fetch"); equal(url, program.url); return programBytes; },
+    async fetch(url, most) { state.order.push("fetch"); equal(url, program.url); equal(most, program.bytes); return programBytes; },
     async install() { state.order.push("install"); },
     async remove() { state.order.push("remove-program"); },
   });
@@ -557,6 +557,43 @@ test("a source deleted while the local runtime is starting cannot be dispatched"
   doesNotMatch(state.prompts.join(" "), /removedmarker/);
   deepEqual(titles(await s.look("removedmarker")), []);
   deepEqual(state.requests, []);
+});
+
+test("turning local search off, choosing another model and Remove end the running server at once", tags, async t => {
+  const { local, state } = fixture();
+  state.installed = hash;
+  const s = await openSenses(t, { local });
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  state.order.length = 0;
+  await s.press(choose, { ...options, model: null });
+  ok(state.order.includes("release"));
+  state.order.length = 0;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  state.order.length = 0;
+  const key = await s.add();
+  await s.use("vectors", key);
+  ok(state.order.includes("release"));
+  state.order.length = 0;
+  state.installed = hash;
+  await s.press(manageLocal, { action: "remove", ticket: hash });
+  ok(state.order.includes("release"));
+});
+
+test("the local row names the remote model search uses when there is no llama.cpp and still opens the fetch", tags, async t => {
+  const { local, state } = fixture();
+  state.supported = false;
+  const s = await openSenses(t, { local, notes }), key = await s.add();
+  await s.use("vectors", key);
+  const { box, opened } = await accounts(t, s);
+  const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-state, .orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
+  ok(row, box.textContent ?? "");
+  match(row.textContent ?? "", /search by meaning uses/i);
+  doesNotMatch(row.textContent ?? "", /search goes by words/i);
+  const button = row.querySelector("button");
+  ok(button, "the row keeps the action that opens the local search sheet");
+  button.click();
+  await s.pass(50);
+  deepEqual(opened, [localSearch]);
 });
 
 for (const form of ["computer", "phone"] as const) test(`${form} without a runtime stays lexical rather than choosing a configured server`, tags, async t => {

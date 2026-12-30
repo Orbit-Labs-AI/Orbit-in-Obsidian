@@ -49,6 +49,7 @@ export interface LocalEmbeddings {
   review(): Promise<LocalOffer>;
   install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
   remove(sha: string): Promise<void>;
+  stop(): void;
   embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
 }
 
@@ -166,6 +167,7 @@ export interface ProcessHandle {
   closeInput?(): Promise<void>;
   readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly errStream?: AsyncIterable<Uint8Array>;
   readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }

@@ -313,12 +313,26 @@ export function createDesktopProcesses(options: {
       return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err: err.end(), program: at };
     },
     async open(command, signal, receive) {
-      const words = lastWords();
-      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
+      const words = lastWords(), chunks: Buffer[] = [], waiting: (() => void)[] = [];
+      let closed = false;
+      const wake = () => { for (const run of waiting.splice(0)) run(); };
+      const stderr = (chunk: Buffer) => { words.take(chunk); chunks.push(Buffer.from(chunk)); wake(); };
+      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), stderr);
+      const finish = () => { closed = true; wake(); };
+      const errStream: AsyncIterable<Uint8Array> = {
+        async *[Symbol.asyncIterator]() {
+          for (;;) {
+            while (chunks.length) yield chunks.shift()!;
+            if (closed) return;
+            await new Promise<void>(resolve => waiting.push(resolve));
+          }
+        },
+      };
       return {
         ended,
         folder: Promise.resolve(folder),
-        err: ended.then(words.end, words.end),
+        err: ended.then(() => { finish(); return words.end(); }, () => { finish(); return words.end(); }),
+        errStream,
         async write(data) {
           if (signal.aborted || !child.stdin.writable) throw stoppedProcess();
           await new Promise<void>((resolve, reject) => {

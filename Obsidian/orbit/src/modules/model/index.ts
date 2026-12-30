@@ -218,11 +218,13 @@ export default implement(modelModule, async context => {
           return { ...await need({ work, model: model ?? undefined }, eye.signal), local: current?.supported && !!current.sha };
         },
         do(tx, { work: asked, model, level }, { all, catalogue, local }) {
-          const work = asked ?? "answers", current = choiceRow(tx, work);
+          const work = asked ?? "answers", current = choiceRow(tx, work), wasLocal = work === "vectors" && current?.model === localId;
+          const leaving = () => { if (wasLocal && model !== localId && context.has(localEmbeddings)) context.use(localEmbeddings).stop(); };
           const back = { ...asked && { work }, model: current?.model ?? null, ...current?.level && { level: current.level } };
           if (model === null) {
             if (level !== undefined) return refuse("level", choose.refuses.level);
             if (current) tx.change(choices, current.key, { model: null, level: null, name: "" });
+            leaving();
             return { back };
           }
           const found = local ? { levels: [], name: "EmbeddingGemma 2" } :
@@ -232,6 +234,7 @@ export default implement(modelModule, async context => {
           const next = { model, name: found.name, level: chosen ?? null };
           if (current) tx.change(choices, current.key, next);
           else tx.create(choices, next, { key: tx.get(choices, choiceFor(work)) ? choiceKeyOf(work) : choiceFor(work) });
+          leaving();
           return { back };
         },
       },

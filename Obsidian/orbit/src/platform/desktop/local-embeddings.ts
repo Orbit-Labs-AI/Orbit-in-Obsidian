@@ -106,7 +106,10 @@ function store(vault: string, build: LlamaBuild | undefined) {
   }
   async function removeBuild() {
     if (!build || await root(builds) !== builds) return;
-    await rm(join(builds, build.sha256), { recursive: true, force: true });
+    const away = join(builds, `${process.pid}-${randomUUID()}.part`);
+    try { await rename(join(builds, build.sha256), away); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    await rm(away, { recursive: true, force: true });
     await rmdir(builds).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
     });
@@ -146,7 +149,7 @@ export function desktopEmbeddings(vault: string, processes: Processes, net: NetC
   const { files, stage, removeBuild } = store(vault, build);
   const program: GemmaProgram = {
     build,
-    fetch: (url, signal) => release(net.service, url, signal),
+    fetch: (url, most, signal) => release(net, url, most, signal),
     async install(archive, sha) {
       const staged = await stage();
       try { await fill(staged.path, archive); await staged.publish(sha); }

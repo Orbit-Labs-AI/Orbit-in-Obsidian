@@ -49,7 +49,7 @@ export interface GemmaRuntime {
 /** What runs the model when the computer has none: the build to fetch, how its bytes come in, and where its files are kept. */
 export interface GemmaProgram {
   readonly build: LlamaBuild | undefined;
-  fetch(url: string, signal: AbortSignal): Promise<Uint8Array>;
+  fetch(url: string, most: number, signal: AbortSignal): Promise<Uint8Array>;
   install(archive: Uint8Array, sha: string): Promise<void>;
   remove(): Promise<void>;
 }
@@ -87,7 +87,7 @@ async function verify(files: GemmaFiles, path: string, sha: string, signal: Abor
 async function bring(program: GemmaProgram | undefined, build: LlamaBuild, signal: AbortSignal): Promise<number> {
   if (!program) throw programFailed();
   let bytes: Uint8Array;
-  try { bytes = await program.fetch(build.url, signal); }
+  try { bytes = await program.fetch(build.url, build.bytes, signal); }
   catch (error) { signal.throwIfAborted(); if (error instanceof Refusal) throw error; throw fetchFailed(); }
   signal.throwIfAborted();
   if (bytes.length !== build.bytes || createHash("sha256").update(bytes).digest("hex") !== build.sha256) throw checksum();
@@ -201,7 +201,13 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             signal.throwIfAborted();
             await stage.publish(item.sha);
             brought = false;
-          } finally { await runtime.release(); await stage.discard(); if (brought && program) await program.remove(); }
+          } finally {
+            try { await runtime.release(); }
+            finally {
+              try { await stage.discard(); }
+              finally { if (brought && program) await program.remove(); }
+            }
+          }
         } finally { end(); }
       },
       async remove(sha) {
@@ -219,6 +225,11 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
           await files.remove(sha);
           await program?.remove();
         } finally { end(); }
+      },
+      stop() {
+        installed.abort();
+        installed = new AbortController();
+        void runtime.release();
       },
       async embed(sha, texts, asking) {
         const stop = AbortSignal.any([signal, installed.signal, asking.signal]);

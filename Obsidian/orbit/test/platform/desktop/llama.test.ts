@@ -2,6 +2,7 @@ import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -33,11 +34,12 @@ interface Started {
   file: string;
   args: readonly string[];
   readonly batches: { readonly input: readonly string[]; readonly format: string }[];
+  requests: number;
   ended: boolean;
 }
 
 /** A computer with llama-server beside the vault and the model in its cache. The program that starts is a real server on the port and with the key it was given. */
-async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false } = {}) {
+async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false, listenGate = undefined as Promise<void> | undefined } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "orbit-llama-"))), old = process.env.HOME;
   process.env.HOME = home;
   const vault = join(home, "vault"), dir = join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault));
@@ -62,17 +64,29 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
   const processes = createFakeProcesses({
     signal: life.signal,
     open: (command, signal): ProcessHandle => {
-      const ended = Promise.withResolvers<number>(), record: Started = { path: "", port: 0, key: "", file: "", args: [], batches: [], ended: false };
+      const ended = Promise.withResolvers<number>(), record: Started = { path: "", port: 0, key: "", file: "", args: [], batches: [], requests: 0, ended: false };
       started.push(record);
-      let server: http.Server | undefined;
-      const over = () => { record.ended = true; server?.closeAllConnections(); server?.close(); ended.resolve(0); };
+      let server: http.Server | undefined, line: string | undefined, closed = false, wake: (() => void) | undefined;
+      const note = () => { const run = wake; wake = undefined; run?.(); };
+      const stopStream = () => { closed = true; note(); };
+      const errStream: AsyncIterable<Uint8Array> = {
+        async *[Symbol.asyncIterator]() {
+          for (;;) {
+            if (line !== undefined) { yield new TextEncoder().encode(line); return; }
+            if (closed) return;
+            await new Promise<void>(resolve => { wake = resolve; });
+          }
+        },
+      };
+      const over = () => { record.ended = true; stopStream(); server?.closeAllConnections(); server?.close(); ended.resolve(0); };
       signal.addEventListener("abort", over, { once: true });
       void (async () => {
         const start = await entry(command, vault, "open", undefined, programs);
         const at = (name: string) => start.args[start.args.indexOf(name) + 1]!;
-        Object.assign(record, { path: start.path, port: Number(at("--port")), key: at("--api-key"), file: at("-m"), args: start.args });
-        if (dies) { record.ended = true; ended.resolve(1); return; }
+        Object.assign(record, { path: start.path, key: start.env.LLAMA_API_KEY ?? "", file: at("-m"), args: start.args });
+        if (dies) { record.ended = true; stopStream(); ended.resolve(1); return; }
         server = http.createServer((request, response) => {
+          record.requests++;
           const keyed = request.headers.authorization === `Bearer ${record.key}`;
           if (request.url === "/props") { response.writeHead(keyed || open ? 200 : 401, { "content-type": "application/json" }).end("{}"); return; }
           if (!keyed) { response.writeHead(401).end(); return; }
@@ -86,10 +100,15 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
             response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: input.map((_: string, index: number) => ({ index, embedding: vector(first + index) })) }));
           });
         });
-        await new Promise<void>(resolve => server!.listen(record.port, "127.0.0.1", resolve));
-        if (signal.aborted) over();
-      })().catch(error => ended.reject(error));
-      return { async write() {}, ended: ended.promise, out: (async function* () {})() };
+        await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
+        const port = (server!.address() as AddressInfo).port;
+        record.port = port;
+        if (listenGate) await listenGate;
+        if (signal.aborted) return over();
+        line = `srv  server_on_li: listening on http://127.0.0.1:${port}\n`;
+        note();
+      })().catch(error => { stopStream(); ended.reject(error); });
+      return { async write() {}, ended: ended.promise, out: (async function* () {})(), errStream };
     },
   });
   t.after(async () => {
@@ -134,7 +153,8 @@ test("one llama-server on a free port with a key of its own serves every batch, 
   ok(started[0]!.batches.every(({ format }) => format === "float"));
   equal(started[0]!.file, join(dir, sha + ".gguf"));
   match(started[0]!.key, /^[0-9a-f]{64}$/);
-  deepEqual(started[0]!.args, ["--offline", "-m", started[0]!.file, "--host", "127.0.0.1", "--port", String(started[0]!.port), "--api-key", started[0]!.key, "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"]);
+  deepEqual(started[0]!.args, ["--offline", "-m", started[0]!.file, "--host", "127.0.0.1", "--port", "0", "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"]);
+  ok(!started[0]!.args.some(word => word.includes(started[0]!.key)));
 
   t.mock.timers.tick(3 * 60_000 - 1);
   await new Promise(setImmediate);
@@ -262,13 +282,33 @@ test("a redirect of the program to another address is refused and leaves nothing
   deepEqual([await readdir(dir), (await here.inspect()).sha], [[], ""]);
 });
 
-test("the loaded server is only llama-server with exactly the arguments of its own, bound to the loopback", desktop, async t => {
+test("the key is sent to nobody before the child names its port in its own output, and no port is guessed before", desktop, async t => {
+  const gate = Promise.withResolvers<void>(), { started, use } = await computer(t, { listenGate: gate.promise }), here = use();
+  const asking = { signal: new AbortController().signal, leaves: () => true };
+  const work = here.embed(sha, ["one"], asking);
+  let done = false;
+  void work.then(() => { done = true; }, () => { done = true; });
+  await new Promise<void>(resolve => {
+    const check = () => started[0]?.port ? resolve() : setTimeout(check, 2);
+    check();
+  });
+  await new Promise(setImmediate);
+  ok(started[0]!.port > 0);
+  deepEqual([started[0]!.requests, done], [0, false]);
+  gate.resolve();
+  equal((await work).length, 1);
+  ok(started[0]!.requests > 0);
+});
+
+test("the loaded server is only llama-server with exactly the arguments of its own, bound to the loopback, its key only in the environment", desktop, async t => {
   const { home, programs, vault } = await computer(t);
-  const command = programs.serve("weights.gguf", 51234, "k".repeat(64));
+  const command = programs.serve("weights.gguf", 0, "k".repeat(64));
   deepEqual(command, { program: "llama-server", files: {}, args: [] });
   const start = await entry(command, vault, "open", undefined, programs);
   equal(start.path, join(home, "llama-server"));
-  deepEqual(start.args, ["--offline", "-m", "weights.gguf", "--host", "127.0.0.1", "--port", "51234", "--api-key", "k".repeat(64), "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"]);
+  equal(start.env.LLAMA_API_KEY, "k".repeat(64));
+  ok(!start.args.some(word => word.includes("k".repeat(64))));
+  deepEqual(start.args, ["--offline", "-m", "weights.gguf", "--host", "127.0.0.1", "--port", "0", "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"]);
   await rejects(entry({ ...command, files: { ...command.files } }, vault, "open", undefined, programs), { code: "forbidden" });
   await rejects(entry({ ...command, args: ["--host", "0.0.0.0"] }, vault, "open", undefined, programs), { code: "forbidden" });
   await rejects(entry({ ...command, program: "llama-embedding" }, vault, "open", undefined, programs), { code: "forbidden" });
