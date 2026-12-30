@@ -14,8 +14,12 @@ const open = async (path: string) => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("access.open"), { path });
   }, path);
-  await hand.until("the permission sentence", () => document.querySelector('[role="dialog"] [role="button"]'));
+  await hand.until("the permission rows", () => document.querySelector('[role="dialog"] [role="button"]'));
 };
+const rows = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-property-list-line')].filter(line => line.getClientRects().length > 0).map(line =>
+  line.querySelector("dt")!.innerText.trim() + " | " + (line.querySelector<HTMLElement>("dd [role=button] > span:nth-of-type(2), dd > .orbit-property-list-part")?.innerText.trim() ?? "")));
+const holds = (label: string, row: string) => hand.until(label, (row: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-property-list-line')].some(line =>
+  line.innerText.replace(/\s+/g, " ").trim() === row), row);
 const turn = async (label: string) => {
   await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"] [role="button"]')?.focus());
   await hand.key("Enter", "Enter", 13);
@@ -41,13 +45,14 @@ await walk(session, hand, "access-window", ready, [
   ["a person alone sees just the lock and agents and can change a word from the keyboard", async () => {
     await open("Finance/Budget.md");
     const initial = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
-    assert.match(initial, /“Budget”/);
+    assert.match(initial, /Editing permissions for “Budget”/);
+    assert.deepEqual(await rows(), ["Lock | Unlocked", "My agents | May edit"]);
     assert.doesNotMatch(initial, /Finance\/|\.md|colleague|ask to edit|owner|team|member|maintainer/i);
     await turn("Lock");
-    await hand.until("the note is locked", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("is locked"));
+    await hand.until("the note is locked", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("Locked"));
+    await holds("agent policy is described as applying only after unlock", "My agents May edit once unlocked");
     await picture("solo", 1100, "en");
     await picture("solo", 390, "zh");
-    await hand.until("agent policy is described as applying only after unlock", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("解锁后"));
     await turn("解锁");
     await hand.until("unlocked before changing workspaces", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("未锁定"));
     await close();
@@ -85,12 +90,14 @@ await walk(session, hand, "access-window", ready, [
       const places = orbit.part("access").of.collections.find((one: { id: string }) => one.id === "access.places");
       return [...orbit.me.all(places)].some((one: any) => one.path === "Finance" && one.edits === "owners");
     });
+    assert.deepEqual(await rows(), ["Can edit | Only whoever is in charge", "People in charge | Not set"]);
     await picture("team", 1100, "en");
     await hand.run(() => { (window as any).app.plugins.plugins.orbit.running.orbit.setRole(null); });
     await hand.until("read-only reason", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("maintainer"));
     await picture("member", 390, "zh");
     const member = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
-    assert.match(member, /“Finance”目前没有负责人，只有维护者可以修改。/);
+    assert.match(member, /谁能修改“Finance”/);
+    assert.match(member, /只有维护者\s*目前没有负责人。/);
     assert.equal(member.split("维护者").length, 2);
     await close();
   }],
