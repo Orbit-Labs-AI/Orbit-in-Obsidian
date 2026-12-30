@@ -2,7 +2,7 @@
 
 English | [简体中文](others-agents.zh-CN.md)
 
-Ask another member’s **AlphainO** in a [shared comment](comment.md#write-a-comment) or [message](messages.md#write-a-message). It runs on the computer you select, uses its owner’s model account and replies in the same place. Team delivery uses Git sync.
+Ask another member’s **AlphainO** in a [shared comment](comment.md#write-a-comment) or [message](messages.md#write-a-message). It runs on the computer you select, uses its owner’s model account and replies in the same place. Team delivery uses Git sync on computers.
 
 Keep private information out of the request. People with access to the shared files or Git history may be able to read copies of the exchange.
 
@@ -20,7 +20,7 @@ In advanced agent settings, **Daily remote requests** limits how many requests f
 
 ## Share a memory or allow it in a shared answer
 
-To let your agent use a sentence in an answer, you don’t need to share the whole memory. [Check what each choice reveals](memory.md#correct-it-or-let-it-be-forgotten) before allowing it.
+To let your agent use a sentence in an answer, you don’t need to share the whole memory. A shared answer can repeat the sentence you allowed, without its source or details. [Check what each choice reveals](memory.md#correct-it-or-let-it-be-forgotten) before allowing it.
 
 ## Ask, and see who pays
 
