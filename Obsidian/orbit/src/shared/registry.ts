@@ -18,6 +18,8 @@ export type Platforms = "all" | PlatformExceptions;
 export type Feature<Module extends string = string> = Name & {
   readonly id: FeatureId<Module>;
   readonly what: string;
+  readonly refs?: readonly Ref[];
+  readonly code?: `${"src" | "scripts"}/${string}.ts#${string}` | `src/${string}.css#${string}`;
   readonly solo?: Solo;
   readonly level?: "advanced";
   readonly platforms?: Platforms;

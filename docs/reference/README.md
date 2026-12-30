@@ -48,7 +48,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`genui`](genui.md) | Interactive blocks | Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them. | [`component`](component.md), [`ops`](ops.md), [`ui`](ui.md) | Optional | 9 all |
 | [`git`](git.md) | Git | Uses Git to sync or to keep a separate backup and shows saved states and worktrees. | [`guard`](guard.md), `host`, [`sync`](sync.md) | Optional | 27 different |
 | [`graph`](graph.md) | Relations | Knows what belongs to what and what waits for what, and draws it from beginning to end. | [`board`](board.md), [`detail`](detail.md), [`task`](task.md) | Optional | 13 all, 2 different |
-| [`guard`](guard.md) | Protection | Keep files private and check unexpected deletions. | `host`, [`ops`](ops.md) | Always on | 9 all, 9 different |
+| [`guard`](guard.md) | Protection | Keep files private and check unexpected deletions. | `host`, [`ops`](ops.md) | Always on | 8 all, 10 different |
 | [`history`](history.md) | History | Shows how a note came to be what it is and brings back what it was. | [`docmodel`](docmodel.md) | Optional | 7 all, 1 different |
 | `host` | Host adapter | Is the only door to Obsidian, files, processes, the network, keys and the platform. | `jobs`, [`runtime`](runtime.md) | — | 3 all, 4 different |
 | [`identity`](identity.md) | Identity | Who acts here: I, my devices and my agents. | `host`, [`store`](store.md) | Always on | 19 all, 1 different |

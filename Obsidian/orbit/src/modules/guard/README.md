@@ -48,6 +48,8 @@ In “Files”, add vault-relative paths to “Excluded folders” (`document.ex
 
 Orbit keeps the whole file on this device for 30 days before replacing it or merging other changes into your save. Saving only your own typing needs no copy, even when this space is full. No carrier takes these copies. If the device is full or the copies would exceed 512 MiB or 20,000 versions, the file stays as it is. Free space on the device or wait for older versions to expire. Expired versions are removed on the next listing or successful save. If the clock jumps by more than 30 days, nothing expires on that check. Copies dated in the future or implausibly far in the past get a fresh date.
 
+In **Maintenance** under **Local file copies**, choose **Browse**, then **Show copies**. Filter a page by path, or move to older copies. Opening a copy shows text when available, never rendered Markdown or embedded resources. **Restore** asks for confirmation of the path and version before restoring the complete file.
+
 Only a person can use these operations, each with a fresh confirmation:
 
 1. `guard.list-versions` lists the path, time, size, reason and `id`, newest first. Increase `offset` by 100 for the next page.

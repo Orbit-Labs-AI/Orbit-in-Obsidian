@@ -2,57 +2,58 @@
 
 English | [简体中文](waiting.zh-CN.md)
 
-The **Inbox** collects everything that waits for you in one sidebar list. It holds none of those matters itself and remembers only what you have read, put away, or snoozed.
+Run **Open the inbox** from the command palette to see what needs an answer, approval or action. The **Inbox** opens in the right sidebar. Tasks, reviews and comments stay where they are. While **Updating…** is visible, you may see the last list cached on this device.
 
 ## Open the inbox
 
-Open the **Inbox** whenever you want to check what needs your attention.
+You can also use the ribbon icon, the page title menu or the count in **Today** on the board. The count matches **Waiting**, including entries you’ve read. If an agent asks to open the inbox, you’ll see **Your agent wants to show you the inbox**. Choose **Open the inbox** to accept.
 
-- Run **Open the inbox** from the command palette, or press the inbox icon in the ribbon.
-- On the board's **Today** view, press the waiting-count button to open the **Inbox**.
-- When an agent calls to open the **Inbox**, Orbit shows **Your agent wants to show you the inbox** with an **Open the inbox** button instead of opening it unasked.
+Dated entries come first, earliest due first. Undated ones follow, longest wait first. Each row shows who needs what, the note for a comment, and the due date or when the wait began. A dot means unread.
 
-The **Inbox** opens in the right sidebar with three views, **Waiting**, **Progress** and **Put away**. All waiting entries stand in one list: what is due first comes first, and what has no date follows by how long it has waited. Each row has its title, below it who asks you for what (for a comment, the note it stands in), and at the right end the day it is due or has waited since. A small dot marks what you have not read yet. Point at a waiting row or focus it to see the next step, such as **Reply**, followed by **Snooze** and **Put away**. On a phone, open the row’s **More** menu. This menu also holds actions that do not fit on a computer.
+Point to a row or focus it to see its next action, then **Snooze** and **Put away**. On a phone, use **More**. It also holds actions that don’t fit on a computer.
 
 ## What stands there, and when it goes
 
-These matters stand in the list, and each leaves by itself once it is done.
+Entries leave **Waiting** when the underlying work is settled. Look here for:
 
-- To accept: tasks submitted for your acceptance (for example, by an agent) until you accept them.
-- To review: notes whose review state is **Needs review**, **Revised, ready for re-review**, or **Approved, changed since** until you approve, request changes, or withdraw the review.
-- To answer: unresolved comment threads where someone else (in a personal vault, an agent) wrote the last reply, until you reply or resolve the thread.
-- Due soon: open tasks (neither finished, canceled, nor awaiting acceptance) that are due within three days or overdue. Archived and canceled tasks never appear.
+- Tasks submitted for your acceptance, including an agent’s work.
+- Reviews marked **Needs review**, **Revised, ready for re-review** or **Approved, changed since**. The last appears five minutes after an edit. Approving, requesting changes or withdrawing clears the request.
+- Unresolved threads where your agent replied last in a personal workspace. In a shared vault, someone else must have replied last in a thread you joined or were mentioned in. Reply or resolve the thread to clear it.
+- Open tasks overdue or due within three days, excluding archived, canceled and completed tasks and those awaiting acceptance.
 
-**Progress** lists assignment updates, completed tasks and decision outcomes without adding waiting work.
+Other possible entries include tasks given to you in a shared vault, requests to revise a note, [GitHub reviews](github.md), decisions or approval requests, mentions, messages, agent completion reports, reviews with nobody left or given back, unreadable tasks, conflicting files, devices awaiting confirmation and maintenance items. Note mentions in a shared vault can also wait for you.
 
-The ribbon badge, the **Waiting** tab and the board's waiting-count button show the same number: every entry in **Waiting**. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
+In **More**, choose **Only mentions and decisions** to find pending requests by note. **Progress** shows task handoffs, completions and decision outcomes without adding to the waiting count.
+
+A new reply, resubmission, review round, edit after approval, changed due date or newly overdue task brings the entry back unread, even if you put it away.
 
 ## Do it right there
 
-Use the **Inbox** actions to settle straightforward items without leaving the list. For full workflows, see [tasks](tasks.md#see-what-comes-next), [agent notes](agent-notes.md#approve-it-or-send-it-back), and [comments](comment.md#answer-change-and-react).
+Select a row or press Enter to open it and mark it read. Previewing a mention in a note leaves it unread. Creating or linking a task marks it read. Use **Expand excerpt** and **Collapse excerpt** to check the original wording in place.
 
-- Select a row (or press Enter) to open the item or jump straight to the comment thread. Opening it marks the entry as read, except a mention written in a note: its preview never marks it read, and turning it into a task or linking it to one does.
-- Choose **Expand excerpt** on a row to read the original text in place. **Collapse excerpt** hides it again.
-- Use the row’s actions when no extra note or subtask check is needed: **Accept**, **Accept again**, or **Done** on a task, and **Approve** on a review (for **Approved, changed since**, open the note first to check what changed).
-- If you can edit a task, choose **Set due date** or **Change due date** from **More** (or press D on the focused row) to pick or clear a date.
-- On a comment entry, choose **Reply** (or press R on the focused row) to open the reply box at the bottom of the **Inbox**. It shares the same draft as the comment window. Once sent, the entry leaves **Waiting** and focus returns to the list.
-
-Tasks that have open subtasks moving with them, or steps that need a reason, open the task instead of showing a one-press action.
+- For [tasks](tasks.md#see-what-comes-next), choose **Accept**, **Accept again** or **Done**. If a reason or a check of open subtasks is required, open the task.
+- For [reviews](agent-notes.md#approve-it-or-send-it-back), only you can choose **Approve** here, and only after viewing this exact version on this device. Otherwise, open the note first, especially for **Approved, changed since**.
+- If you can edit the task, use **Set due date** or **Change due date** in **More** (D) to pick or clear a date.
+- For [comments](comment.md#answer-change-and-react), choose **Reply** (R). The box below the list shares a draft with the comment window. Sending clears the entry and returns focus to the list.
 
 ## Put it off, or put it away
 
-When you cannot handle an entry yet, move it out of the way without changing the underlying task, review, or comment. Your marks sync to your other devices without naming the item.
+These marks sync to your devices without the title or text. They don’t change the original item. Keyboard shortcuts act on the focused row.
 
-- Choose **Snooze** (or press S on the focused row), then pick **In 1 hour** or **Tomorrow at this time**. The entry moves under **Snooze** inside **Put away** and returns to **Waiting** unread when that time arrives, even while the **Inbox** stays open.
-- Choose **Put away** (or press E on the focused row) to move an entry to **Put away** until a new round begins. Inside **Put away**, choose **Put back** (directly on the row or inside **More**, or press the same key again) to restore it.
-- Choose **Mark as read** or **Mark as unread** from **More** (or press U on the focused row in **Waiting**) to change read state, or press **Mark all as read** to mark all unread entries in the current filtered **Waiting** list. An agent's read state is kept separate from yours.
+- Choose **Snooze** (S), then **In 1 hour** or **Tomorrow at this time**. The entry moves to **Snooze** under **Put away** and returns unread when due, even with the inbox open.
+- **Put away** (E) moves a waiting or progress entry to **Put away**. Choose **Put back** on the row or in **More**, or press E again to return it to its original list.
+- In **More**, choose **Mark as read** or **Mark as unread** (U in **Waiting** or **Progress**). **Mark all as read** applies only to loaded entries. Load more first if needed. Your agent’s read marks are separate.
 
-Use **Search the inbox** (or press /) to filter by title, excerpt, location, or sender name, and press **Clear the search** to reset. When more than 100 entries match, **Show more** loads 500 more at a time.
+Use **Search the inbox** (/) for a title, excerpt, location or sender. Select **Clear the search** to reset. The first 100 matches appear. **Show more** adds up to 500 at a time, up to 10,000.
 
 ## When an entry can't be shown
 
-The Inbox shows one notice at a time, with errors first. Dismiss a notice to see the next. The number beside **Put away** counts entries in that view. If the summary of recently settled entries runs past two lines, point at it to read the rest.
+Notices appear one at a time, errors first. Dismiss one to see the next. If a source is unavailable, choose **Try again** above the list. Other sources remain visible. A failed action leaves the entry in place with the reason. For a mention, use **Dismiss error** to clear the message. Choose **Jump to new** when updates arrive above the visible rows.
 
-If one source fails to load, a warning banner above the list tells you some content could not be read and why, with **Try again**. Every other source stays listed.
+Open an unavailable task or review to check for a deleted item, a note still syncing or unreadable task fields. For unreadable fields, update Orbit and reopen it. **Put away** shows its own count and a summary of recent completions. Point to a summary longer than two lines to read it all.
 
-If an action fails, an error banner above the list shows the reason and keeps the entry in place so you can retry. Opening a task or review that cannot be edited here explains its state inside the item: a deleted note or task, a note that is still syncing, or task fields this device cannot read (update Orbit and reopen).
+## Be reminded in time
+
+Run **Open my reminders** or use the desktop bell. Dated entries open first in the inbox, or in today’s calendar if the inbox is off. Point to the bell for the count. It disappears when no reminders are unread and can be hidden in advanced settings.
+
+With **Task due reminders** on, you get one daily message starting three days before a deadline and continuing while overdue. Private items appear only in the local message. Decisions with a date to revisit also appear three days ahead. Marking reminders read clears them for today across devices, not tomorrow. A changed due date can remind you again today. Reopening a task brings it back to the inbox immediately and to daily reminders the next day. Turn off the setting to stop the daily message.

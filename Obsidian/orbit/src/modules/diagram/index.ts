@@ -1,6 +1,6 @@
 import { vaultPathInput } from "../../shared/path.ts";
 import { watchPoint } from "../../shared/points.ts";
-import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
+import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, redrawDiagrams, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { saveAs, surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, implement, Refusal, type Context, type Look } from "../../kernel/index.ts";
@@ -180,6 +180,10 @@ export default implement(diagramModule, context => {
       },
     },
     gives: {
+      "diagram.redraw-open": (_, show) => show([{
+        kind: "row", id: redrawDiagrams.id, name: redrawDiagrams.name, what: redrawDiagrams.what,
+        control: { words: { zh: "重绘", en: "Redraw" }, act: { by: redrawDiagrams, input: { all: true } } },
+      }]),
       "diagram.heatmap-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountHeatmap(screen.el, text, screen.signal); },
       "diagram.folders-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountFolderMap(screen.el, text, screen.signal); },
     },
