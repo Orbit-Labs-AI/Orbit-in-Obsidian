@@ -2,7 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type State } from "../../component.ts";
 import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
 import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Row } from "../../entries.ts";
-import { hint, isCut } from "../../hint.ts";
+import { cutWords, hint } from "../../hint.ts";
 import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { standing } from "../../outline.ts";
 import { moveKeys } from "../../rowkeys.ts";
@@ -116,7 +116,7 @@ export const List = component({
       begun = true;
       hint(ground, life, root.current, {
         at: target => target.closest<HTMLElement>(CUT) ?? (target.matches(".orbit-list-line:focus-visible") ? target.querySelector<HTMLElement>(".orbit-list-words") : null),
-        text: part => isCut(part) ? part.textContent!.slice(part.querySelector("[data-unseen]")?.textContent?.length ?? 0).trim() : null,
+        text: cutWords,
       });
       life.size(root.current, ({ width }) => {
         const size = parseFloat(ground.win.peek().getComputedStyle(root.current!).fontSize);

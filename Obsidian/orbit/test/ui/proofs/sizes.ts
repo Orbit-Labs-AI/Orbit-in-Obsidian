@@ -88,6 +88,24 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
     } catch (error) {
       throw new Error(`sizes ${width} px (${group}) failed while applying ${theme} ${language} ${size}`, { cause: error });
     }
+    if (theme === "default-light" && width === 360 && size === "20" && group === "lists") {
+      const gaps = await screen.run(() => [...document.querySelectorAll(".orbit-property-list-value")].flatMap(value => {
+        const links = [...value.querySelectorAll(".orbit-property-list-part > .orbit-item-link")];
+        return links.slice(1).flatMap((link, i) => {
+          const first = [...links[i]!.getClientRects()].at(-1), next = link.getClientRects()[0];
+          return first && next && first.right > next.left && next.right > first.left ? [next.top - first.bottom] : [];
+        });
+      }));
+      assert.ok(gaps.length && gaps.every(gap => gap >= 2), JSON.stringify({ language, gaps }));
+    }
+    if (theme === "default-light" && width === 360 && group === "the rest" && language === "en" && size === "20") {
+      const targets = await screen.run(() => {
+        const [first, second] = [...document.querySelectorAll<HTMLElement>('[data-from="editable-word 6"] .orbit-editable-word, [data-from="editable-word 7"] .orbit-editable-word')];
+        const top = first!.getBoundingClientRect(), next = second!.getClientRects()[0]!;
+        return { gap: next.top - top.bottom, first: top.height, next: next.height };
+      });
+      assert.ok(targets.gap >= 2 && targets.first >= 44 && targets.next >= 44, JSON.stringify(targets));
+    }
     if (theme === "default-light") {
       geomChecks += 1;
       geomMs += stage.geomMs;

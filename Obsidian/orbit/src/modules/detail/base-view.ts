@@ -315,7 +315,7 @@ export abstract class View {
       }),
     ];
   }
-  protected holdSlip(name: string, slot: string, kind: "number" | "add" | "field" | "part"): Held {
+  protected holdSlip(name: string, slot: string, kind: "number" | "add" | "field" | "part" | "split"): Held {
     const next = new Set(this.openSlips.peek());
     if (kind !== "part") next.add(name);
     next.add(slot);
@@ -323,7 +323,7 @@ export abstract class View {
     const held = this.hold(name), existing = this.drafts.get(slot);
     if (existing) {
       held.draft = { revision: existing.revision, text: existing.text };
-      if (kind === "number") held.typed.value = existing.text;
+      if (kind === "number" || kind === "split") held.typed.value = existing.text;
       else if ((kind === "add" || kind === "part") && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
     }
     return held;

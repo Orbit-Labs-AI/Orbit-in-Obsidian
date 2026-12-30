@@ -8,6 +8,8 @@ Use panes in Obsidian’s Files sidebar to separate your notes from agent files 
 
 Open the file or folder menu and choose **Switch to Agent file section** or **Switch to Human file section**. For an open note, run **Put this file into the Agent file section** or **Put this file into the Human file section**. You can switch back without reopening it.
 
+To check a single file or folder, open its menu and choose **Why this file section?** under **Orbit**. The explanation shows which rule, property, folder or default decided its section. It does not move the item or change its section.
+
 Under **Where file section moves save**, choose **Shared vault rules** or **This device only**. Private paths and paths not confirmed as shared stay local. **Split view status** shows counts by section, Agent logs, Agent notes and hidden items.
 
 The file or folder menu also lets you mark Agent logs and notes, clear a mark or restore the inherited rule. You can undo each change. Human panes keep both kinds folded by default. Reveal them from the folder menu, use **Show Agent logs** or **Show Agent notes** in **Pane options**, or run **Show or hide Agent logs** or **Show or hide Agent notes**.

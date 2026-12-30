@@ -3,11 +3,18 @@ import test from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { checkboxes, updateCheckbox } from "../../../src/contracts/task-notes.ts";
 import { tasks } from "../../../src/contracts/task.ts";
+import { splitSteps } from "../../../src/modules/task/checkbox.ts";
 import { desk } from "../docmodel/desk.ts";
 import { taskModules } from "./fixture.ts";
 
 const path = "Books/Proof.md";
 const before = "\ufeff# Proof\r\n\r\n- [ ] Top\r\n\t+ [ ]\tRead @kai 📅 2026-12-30 ⏫ ^mine  \r\n\t  Keep this.\r\n- [ ] Tail\r\n";
+
+test("splitting offers only unambiguous checklist lines without a link or a repeating rule", { tags: ["task.split"] }, () => {
+  const keep = ["- [ ] Duplicate", "- [ ] Already linked ^orbit-example", "- [ ] Weekly 🔁 every week", "- [ ] Duplicate", "~~~", "- [ ] Example", "~~~"];
+  const chosen = "+ [ ] 核对图例  ";
+  assert.deepEqual(splitSteps([...keep, chosen].join("\r\n")), [{ title: "核对图例", step: chosen }]);
+});
 
 export async function opened(text: string) {
   const one = await desk({ [path]: text }, true, taskModules);

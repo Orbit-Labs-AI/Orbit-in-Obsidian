@@ -60,6 +60,19 @@ try {
   assert.ok(await hand.run(() => !!(window as any).app.vault.getFileByPath("Archive/map.png") && !(window as any).app.vault.getFileByPath("map.png")));
   await hand.until("dark theme", () => document.body.classList.contains("theme-dark"));
   await hand.picture("restart");
+
+  const restore = await call("lifecycle.open", { action: "restore", path: archived });
+  assert.equal(restore.shown, "here");
+  await hand.until("restore preview shows the original destination and the archive path", (from, to) => {
+    const dialog = document.querySelector<HTMLElement>(".orbit-dialog");
+    return dialog?.getClientRects().length && dialog.innerText.includes(from) && dialog.innerText.includes("恢复至") &&
+      dialog.innerText.split("\n").some(line => line.trim() === to) &&
+      [...dialog.querySelectorAll("button")].some(button => button.innerText.trim() === "恢复" && !button.disabled);
+  }, archived, path);
+  await hand.picture("restore");
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("restore preview closes", () => !document.querySelector(".orbit-dialog"));
+  assert.equal((await call("document.get-key", { file })).path, archived, "previewing a restore did not move the note");
   const draft = await call("document.ensure-key", { path: "Draft.md" });
   const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
   await hand.press("note menu", "Draft", "right");

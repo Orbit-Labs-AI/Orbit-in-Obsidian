@@ -3,6 +3,7 @@ import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
+import { waitSynced } from "../../../orbit-collab-core/e2e/lib.mjs";
 import { buildPlugin, compileBundle, writePlugin } from "../../scripts/build.ts";
 import { hostPackages } from "../../scripts/policy.ts";
 
@@ -36,13 +37,21 @@ async function desktopImport(host, device, config) {
   console.log(`Desktop: ${hostPackages.length} host packages loaded, dynamic node:os returned ${platform}`);
 }
 
-async function resources(host) {
+async function resources(host, peers) {
+  if (peers.includes("orbit-sync")) await waitSynced(host);
+  await host.waitFor(async () => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const sync = window.app.plugins.plugins["orbit-sync"]?.engine;
+    return !sync?.running && !sync?.touchTimer &&
+      !document.getAnimations().some(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+  }, [], { label: "peer refreshes and unload transitions", interval: 100, timeout: 10_000 });
+  await host.cdp.send("HeapProfiler.collectGarbage");
+  await host.eval(() => new Promise(done => requestIdleCallback(() => done(true), { timeout: 500 })));
   await host.cdp.send("HeapProfiler.collectGarbage");
   const { metrics } = await host.cdp.send("Performance.getMetrics");
   const counts = await host.eval(() => ({
     head: document.head.childElementCount, body: document.body.childElementCount,
     standing: [...document.body.children].map(one => one.outerHTML.slice(0, 160)),
-    globals: Object.getOwnPropertyNames(window),
   }));
   for (const key of ["Nodes", "JSEventListeners"]) counts[key] = metrics.find(m => m.name === key).value;
   return counts;
@@ -53,9 +62,10 @@ async function cycle(host, peers, phone) {
   assert.deepEqual(enabled.errors, {});
   assert.deepEqual(enabled.enabled, peers);
   await host.cdp.send("Performance.enable");
-  const before = await resources(host);
-  const turns = 5;
-  const state = await host.eval(async turns => {
+  const cold = await host.eval(() => ({
+    head: document.head.childElementCount, body: document.body.childElementCount, globals: Object.getOwnPropertyNames(window),
+  }));
+  const reload = turns => host.eval(async (turns, legacy) => {
     const { plugins, commands, setting } = window.app;
     let previous;
     for (let turn = 0; turn < turns; turn++) {
@@ -63,10 +73,13 @@ async function cycle(host, peers, phone) {
       const current = plugins.plugins.orbit;
       await current?.ready;
       const kernel = current?.running?.orbit;
-      if (!current?._loaded || !kernel || current === previous) throw new Error("Orbit did not load a fresh kernel");
+      if (!current?._loaded || current === previous) throw new Error("Orbit did not load a fresh plugin");
+      if (legacy ? kernel || !document.querySelector("[data-orbit-transfer]") : !kernel) {
+        throw new Error(legacy ? "Orbit did not yield to the old plugins" : "Orbit did not start a kernel");
+      }
       await plugins.disablePlugin("orbit");
       await current.close();
-      if (current.running || !kernel.me.signal.aborted || current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
+      if (current.running || (kernel && !kernel.me.signal.aborted) || current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
         throw new Error("Orbit remained active after unload");
       }
       if (Object.keys(commands.commands).some(id => id.startsWith("orbit:")) || setting.pluginTabs.some(tab => tab.plugin === current)) {
@@ -79,9 +92,17 @@ async function cycle(host, peers, phone) {
       phone: document.body.classList.contains("is-phone"),
       loaded: Object.keys(plugins.plugins).filter(id => plugins.plugins[id]._loaded).sort(),
     };
-  }, turns);
-  const after = await resources(host);
-  assert.deepEqual(after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name)), []);
+  }, turns, peers.length > 0);
+  // Compare like-for-like: Obsidian populates the explorer and its caches on the first load.
+  await reload(1);
+  const before = await resources(host, peers);
+  for (const key of ["head", "body"]) assert.ok(before[key] <= cold[key], `first unload grew ${key} from ${cold[key]} to ${before[key]}`);
+  const turns = 5;
+  const state = await reload(turns);
+  const after = await resources(host, peers);
+  const names = await host.eval(() => Object.getOwnPropertyNames(window));
+  assert.deepEqual(names.filter(name => name !== "__obsidianPluginScript" && !cold.globals.includes(name)), []);
+  console.log(`Raw counts: nodes ${before.Nodes} to ${after.Nodes}; listeners ${before.JSEventListeners} to ${after.JSEventListeners}`);
   for (const key of ["head", "body", "Nodes", "JSEventListeners"]) {
     assert.ok(after[key] <= before[key], `${key} grew from ${before[key]} to ${after[key]}: ${after.standing.filter(one => !before.standing.includes(one)).join("\n")}`);
   }
@@ -96,7 +117,7 @@ async function run(device, peers, files) {
     await rename(join(config, "plugins"), join(device.dir, "legacy"));
     await writeFile(join(config, "community-plugins.json"), "[]");
   }
-  await mkdir(join(device.vault, "Orbit"), { recursive: true });
+  await mkdir(join(device.vault, "Orbit-Ob"), { recursive: true });
   const install = join(config, "plugins", "orbit");
   writePlugin(install, files);
   const host = new Host(device, { log: console.log });

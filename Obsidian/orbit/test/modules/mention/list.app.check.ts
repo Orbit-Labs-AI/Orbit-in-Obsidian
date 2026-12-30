@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["list", "places", "choose", "keys", "send"] as const;
 const { part: which, shots } = appCheckArgs(appParts), asks = which !== "list" && which !== "places";
@@ -60,7 +60,7 @@ const letters = async (text: string) => { for (const one of text) await hand.typ
 const key = (name: "ArrowDown" | "ArrowRight" | "Enter" | "Escape" | "Backspace" | "Tab", modifiers = 0) => hand.key(name, name, { ArrowDown: 40, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, Tab: 9 }[name], modifiers);
 const terms = () => (window as any).asked.map(({ terms: { model, account } }: any) => [model, account]);
 const byline = () => document.querySelectorAll<HTMLElement>(".orbit-thread [data-entry]")[1]!.innerText;
-const clear = async () => { await hand.key("a", "KeyA", 65, process.platform === "darwin" ? 4 : 2); await key("Backspace"); await at("empty", "", words); };
+const clear = async () => { await hand.key("a", "KeyA", 65, MOD); await key("Backspace"); await at("empty", "", words); };
 const look = async (night: boolean, language: "en" | "zh", width: number) => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 740 : 800, deviceScaleFactor: 1, mobile: width < 500 });
   await hand.run((night: boolean, language: string) => {
@@ -276,15 +276,14 @@ const typing: typeof list = [
   }],
   ["an account that changes unseen is shown first, and nothing goes out on the old one", async () => {
     await hand.run(() => { (window as any).account = "account:work"; });
-    const mod = process.platform === "darwin" ? 4 : 2;
-    await key("Enter", mod);
+    await key("Enter", MOD);
     await hand.until("said", shows, "so nothing was sent. Look at them");
     await line("the line names the other account", "Large Model default on your Sample account “Work”");
     assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll(".orbit-thread [data-entry]").length]), [0, 0]);
     assert.equal(await words(), "how many or @AlphainO boats?");
     await pictures("changed");
     await clickField();
-    await key("Enter", mod);
+    await key("Enter", MOD);
     await hand.until("the answer", shows, "Twelve boats.");
     assert.deepEqual(await hand.run(terms), [["sample/large", "account:work"]]);
     assert.match(await hand.run(byline), /alphaino/i);
