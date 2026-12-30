@@ -61,12 +61,26 @@ const small = async (name: string) => {
   await hand.picture(name + "-360-dark-zh");
   const over = await hand.run((surface: string) => {
     const box = document.querySelector<HTMLElement>(surface) ?? document.querySelector<HTMLElement>(".orbit-margin") ?? document.querySelector<HTMLElement>(".orbit-note-panel:not([data-beside])");
-    return box ? box.scrollWidth - box.clientWidth : 0;
+    if (!box) return [];
+    const bounds = box.getBoundingClientRect(), range = document.createRange(), out: string[] = [];
+    const unseen = (el: Element) => Boolean(el.closest("[data-unseen], [hidden], [aria-hidden=true]")) || getComputedStyle(el).visibility === "hidden" || getComputedStyle(el).display === "none";
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!node.textContent?.trim() || !parent || unseen(parent)) continue;
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) if (rect.width > 1 && rect.height > 1 && (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)) out.push("text " + node.textContent.trim().slice(0, 24));
+    }
+    for (const el of box.querySelectorAll<HTMLElement>(".orbit-icon svg, .orbit-icon, svg, img")) {
+      const style = getComputedStyle(el), rect = el.getBoundingClientRect();
+      if (!unseen(el) && style.visibility !== "hidden" && style.display !== "none" && rect.width > 1 && rect.height > 1 && (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)) out.push("icon " + el.className);
+    }
+    return out.slice(0, 4);
   }, SURFACE);
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
-  assert.equal(over, 0, name + " sticks out sideways by " + over);
+  assert.deepEqual(over, [], name + ": something seen stands outside sideways");
 };
 
 let asking: Awaited<ReturnType<typeof providers.next>>;
