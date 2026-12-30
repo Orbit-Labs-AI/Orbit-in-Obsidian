@@ -237,10 +237,10 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
           if (v !== main) {
             for (const file of from.children) if (!v.fileItems[file.path] && includes(id, file)) v.onCreate(file);
           }
-          const all = sorted(from), rows = all.filter(row => includes(id, row.file));
-          if (v === main && (from !== folder || rows.length !== all.length)) filtered.add(folder === root ? "" : folder.path).add(from === root ? "" : from.path);
+          const all = sorted(from), rows = all.filter(row => includes(id, row.file)), ordered = arranged(rows);
+          if (v === main && (from !== folder || rows.length !== all.length || ordered !== rows)) filtered.add(folder === root ? "" : folder.path).add(from === root ? "" : from.path);
           if (folder === root) body.toggleAttribute("data-empty", from === root && !rows.length);
-          return arranged(rows);
+          return ordered;
         };
         undo.push(() => {
           delete body.dataset.orbitPane;

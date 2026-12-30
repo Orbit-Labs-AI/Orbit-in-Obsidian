@@ -4,7 +4,7 @@ import { titleIn } from "../shared/diagram/svg.ts";
 import type { StillDocument } from "../shared/still.ts";
 import type { StillPaperSize } from "../shared/still-theme.ts";
 import type { WordExportResult } from "../shared/word-export.ts";
-import { saveVaultExport } from "./export-files.ts";
+import { guardedExportVault, saveVaultExport } from "./export-files.ts";
 import { svgElementToPngBytes } from "./services/image-copy.ts";
 import { startWorker } from "./worker.ts";
 
@@ -164,9 +164,10 @@ function renderWordInWorker(
   });
 }
 
-export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
+export function createObsidianWordAdapter(plugin: Plugin, checkCreation: (path: string) => void): WordHostAdapter {
   let nextWordJob = 0;
   const app = plugin.app;
+  const vault = guardedExportVault(app.vault, checkCreation);
   const isMobile = Boolean(Platform.isMobile || ("isMobile" in app && app.isMobile));
 
   return {
@@ -188,7 +189,7 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(++nextWordJob, doc, availableFonts, paperSize, signal),
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void, privateCopy?: boolean): Promise<string> {
-      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath, undefined, check, privateCopy);
+      return saveVaultExport(vault, defaultName, "docx", bytes, folderPath, undefined, check, privateCopy);
     },
   };
 }
