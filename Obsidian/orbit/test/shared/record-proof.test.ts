@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { RecordProof } from "../../src/contracts/identity.ts";
 import type { Stamp } from "../../src/kernel/index.ts";
 import { nameAuthor } from "../../src/shared/author.ts";
 import {
@@ -85,6 +86,39 @@ test("nameAuthor forwards act, key, and group to identity.byline", () => {
     },
   });
   assert.deepEqual(received, { act: "w9.4", key: "Z".repeat(43), group: "b".repeat(20) });
+});
+
+test("loading proof shows no sign and no words in lists or when opened; device and unsigned still show the sign and sentence", () => {
+  const loading: RecordProof = { state: "unknown", why: "loading", device: "dev-bob", deviceName: "Bob’s phone", signer: "K".repeat(43), person: null };
+  assert.equal(needsUnprovenSign(loading), false);
+  const device: RecordProof = { state: "unknown", why: "device", device: "dev-bob", deviceName: "Bob’s phone", signer: "K".repeat(43), person: null };
+  assert.equal(needsUnprovenSign(device), true);
+  const unsigned: RecordProof = { state: "unproven", why: "unsigned", device: "dev-bob", deviceName: null, signer: null, person: null };
+  assert.equal(needsUnprovenSign(unsigned), true);
+
+  const env = domHost();
+  const prevDoc = globalThis.document;
+  (globalThis as unknown as { document: Document }).document = env.dom.document;
+  try {
+    const place = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(place);
+    const render = (proof: RecordProof, mode: "icon" | "badge" | "line"): string => {
+      const m = mount(env.host, place, () => h(ProofMark, { proof, mode }));
+      env.flushFrames();
+      const text = place.textContent?.trim() ?? "";
+      m.end();
+      return text;
+    };
+    for (const mode of ["icon", "badge", "line"] as const) {
+      assert.equal(render(loading, mode), "", `loading shows nothing in ${mode} mode`);
+      assert.equal(render(device, mode).includes(UNPROVEN_SENTENCE[1]), true, `device shows the sentence in ${mode} mode`);
+    }
+    assert.equal(render(unsigned, "icon").includes(UNPROVEN_SENTENCE[1]), true);
+    assert.equal(render(unsigned, "line").includes(UNPROVEN_SENTENCE[1]), true);
+  } finally {
+    (globalThis as unknown as { document: Document }).document = prevDoc;
+    env.dispose();
+  }
 });
 
 test("ProofMark renders quietly per mode: no sign for proven/before-team/old in lists, quiet line when opened, sign+sentence for unproven/unknown", () => {
