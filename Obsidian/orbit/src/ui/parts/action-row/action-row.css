@@ -26,7 +26,7 @@
   }
 
   /* With a button at the end the sentence keeps half the row, and what one can do goes to the next line. */
-  .orbit-action-row:has(> .orbit-action-row-end > .orbit-button) > .orbit-sentence-pattern {
+  .orbit-action-row:where(:has(> .orbit-action-row-end > .orbit-button)) > .orbit-sentence-pattern {
     min-inline-size: 50%;
   }
 

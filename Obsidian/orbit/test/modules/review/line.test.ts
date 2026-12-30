@@ -16,7 +16,7 @@ type Drawn = {
 const stands = (more: Partial<ReviewCheckOutput>): ReviewCheckOutput => ({
   exists: true, approved: false, review: "review:plan", file: "file:plan", path: "Notes/Plan.md", title: "Plan", fileState: "here", state: "waiting", round: 1,
   currentVersion: "v1", approvedVersion: null, reason: "", note: "The rollout is drafted.", waiting: true, since: null, holding: null, others: [],
-  askedBy: { person: "me", agent: "alphaino" }, people: [], turn: ["me"], enough: "one", due: null, can: ["approve", "send-back", "give-back"],
+  askedBy: { person: "me", agent: "alphaino" }, people: [], turn: ["me"], enough: "one", due: null, rule: "legacy-single-verdict", seats: [], can: ["approve", "send-back", "give-back"],
   answered: null, revision: "r1" as ReviewCheckOutput["revision"], ...more,
 });
 const asked = stands({});

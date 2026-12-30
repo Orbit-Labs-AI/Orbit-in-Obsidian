@@ -1137,6 +1137,15 @@ Refusal codes declared by the kernel and by module operations.
 | `save-failed` | [`layout.apply-team-layout`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.open-device-tabs`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `seat-empty` | [`review.reopen`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-empty` | [`review.submit`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-empty` | [`review.update`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-role` | [`review.reopen`](review.md) | Each seat needs a name. |
+| `seat-role` | [`review.submit`](review.md) | Each seat needs a name. |
+| `seat-role` | [`review.update`](review.md) | Each seat needs a name. |
+| `seats-solo` | [`review.reopen`](review.md) | Seats are for team reviews. |
+| `seats-solo` | [`review.submit`](review.md) | Seats are for team reviews. |
+| `seats-solo` | [`review.update`](review.md) | Seats are for team reviews. |
 | `secret` | [`agent.start-part`](agent.md) | This text may hold a key or sign-in credential, so it can’t be handed to a Swarm part. |
 | `secret` | [`alphaino.add-answer`](alphaino.md) | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 | `secret` | [`memory.confirm`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
@@ -1320,6 +1329,9 @@ Refusal codes declared by the kernel and by module operations.
 | `unknown-author` | [`comment.restore`](comment.md) | Comments without a known author cannot be deleted or restored yet |
 | `unknown-author` | [`comment.update`](comment.md) | Comments without a known author can’t be changed; you can reply |
 | `unknown-candidate` | [`guard.pin-signers`](guard.md) | That candidate key version was not found. Refresh and try again. |
+| `unknown-group` | [`review.reopen`](review.md) | This group cannot be found. |
+| `unknown-group` | [`review.submit`](review.md) | This group cannot be found. |
+| `unknown-group` | [`review.update`](review.md) | This group cannot be found. |
 | `unknown-kind` | [`search.find`](search.md) | There is no such kind, or its module is off |
 | `unknown-person` | [`guard.hand-over-maintainers`](guard.md) | One or more people in this list are not recognized yet. |
 | `unknown-person` | [`project.set-people`](project.md) | Nobody is known by that name. Choose a member. |

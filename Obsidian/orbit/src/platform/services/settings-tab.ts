@@ -20,6 +20,7 @@ type SettingManager = {
   openPagePath?(tabId: string, path: readonly string[], keepTab?: boolean): unknown;
   scrollToDefinition?(tab: PluginSettingTab, def: unknown): void;
   removeSettingTab?(tab: PluginSettingTab): void;
+  readonly containerEl?: HTMLElement;
   pageStack?: readonly { readonly page?: {
     title: string;
     readonly tab: PluginSettingTab;
@@ -321,6 +322,32 @@ export function createObsidianSettingsTab(
   const manager = (): SettingManager | undefined =>
     (app as unknown as { setting?: SettingManager }).setting;
 
+  /** Obsidian's Settings in a window of its own has no layout yet: a page opened then slides in at 64 px until the window lays out. */
+  const laidOut = (setting: SettingManager): Promise<void> => new Promise(done => {
+    const modalOf = (doc?: Document) => doc?.querySelector<HTMLElement>(".modal.mod-settings") ?? null;
+    const own: HTMLElement | undefined = tab.containerEl;
+    const box = modalOf((globalThis as { activeDocument?: Document }).activeDocument) ?? modalOf(own?.ownerDocument)
+      ?? (typeof own?.closest === "function" ? own.closest<HTMLElement>(".modal.mod-settings") : null)
+      ?? setting.containerEl ?? own;
+    const win = box?.ownerDocument?.defaultView as (Window & typeof globalThis) | null | undefined;
+    const wide = () => (box?.getBoundingClientRect?.().width ?? 0) > 0 || (box?.clientWidth ?? 0) > 0;
+    if (!box || !win || wide() || typeof win.requestAnimationFrame !== "function") { done(); return; }
+    let ended = false, frame = 0, left = 8, timer: number | undefined;
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      win.cancelAnimationFrame(frame);
+      if (timer !== undefined) win.clearTimeout(timer);
+      sizes?.disconnect();
+      done();
+    };
+    const sizes = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (wide()) finish(); }) : null;
+    sizes?.observe(box);
+    const look = () => { if (wide() || --left <= 0) finish(); else if (!ended) frame = win.requestAnimationFrame(look); };
+    frame = win.requestAnimationFrame(look);
+    if (typeof win.setTimeout === "function") timer = win.setTimeout(finish, 250);
+  });
+
   return {
     tab,
     device: options.device,
@@ -362,6 +389,8 @@ export function createObsidianSettingsTab(
         }
         targetPath = valid;
       }
+      await laidOut(setting);
+      if (disposed) return;
       if (targetPath.length > 0 && setting.openPagePath) {
         setting.openPagePath(tabId, [...targetPath], true);
       } else {

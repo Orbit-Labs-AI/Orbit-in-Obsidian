@@ -70,7 +70,7 @@ import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeProject } from "./project/rights.ts";
-import { mayChangeReview, mayChangeReviewText } from "./review/rule.ts";
+import { mayChangeReviewText } from "./review/rule.ts";
 import { mayChangeEditing } from "./sync/presence.ts";
 import { mayChangeReport } from "./transfer/devices.ts";
 import { mayChangeTask } from "./task/rights.ts";
@@ -153,7 +153,7 @@ export const modules: readonly Module[] = [
   { of: guarded(metricsModule, daysRule), load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
-  { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
+  { of: guarded(reviewModule, recordRule(reviews, "owner"), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: searchModule, load: () => import("./search/index.ts") },
   { of: guarded(splitModule, recordRule(panes, "owner"), recordRule(places, "owner"), recordRule(vaultRules, "owner")), load: () => import("./split/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },

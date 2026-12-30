@@ -156,7 +156,9 @@ export function openNote(app: App, { life }: { readonly life: Life }, sections: 
     },
     async text(path) {
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
-      return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
+      if (!(view instanceof MarkdownView)) return file instanceof TFile ? vault.cachedRead(file) : null;
+      const live = view.getViewData(), unloaded = live === "" && !view.data;
+      return unloaded && file instanceof TFile ? (await vault.cachedRead(file)) || live : live;
     },
     point(path, owner) {
       come(active());
