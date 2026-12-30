@@ -393,7 +393,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await waitRun("r3");
     await closeQuestion();
 
-    const deletion = await deletionOf({ kind: "book", title: "Summer Moorings Atlas" });
+    const deletion = await deletionOf({ kind: "book", title: "Summer Moorings Atlas", authors: [{ family: "Chen", given: "Lin" }], issued: "2027" });
     await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion], "The atlas has a new edition.");
     const grave = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!, line = card.querySelector<HTMLElement>(".orbit-tool-reason")!, allow = card.querySelector<HTMLElement>("button[data-tone=danger]");
@@ -524,7 +524,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     const activeId = await hand.run(() => document.activeElement?.id ?? "");
     assert.equal(activeId, "walk-typing-input", "question never interrupts typing beside it");
     const inline = await hand.run(() => {
-      const card = document.querySelector<HTMLElement>("#walk-below-host .orbit-tool-headline")!.parentElement!;
+      const card = document.getElementById("walk-below-host")!;
       return { headline: card.querySelector<HTMLElement>(".orbit-tool-headline")!.innerText, boxes: card.querySelectorAll('input[type="checkbox"]').length, text: card.innerText };
     });
     assert.deepEqual([inline.headline, inline.boxes], ["AlphainO wants to make 3 changes", 3], "the card in a chat has the order of the window");

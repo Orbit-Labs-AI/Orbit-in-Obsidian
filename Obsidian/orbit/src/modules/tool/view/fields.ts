@@ -79,7 +79,7 @@ const names = {
   alias: ["原来的登记", "Former entry"], away: ["收起", "Put away"], along: ["一起公开的文件", "Files made public too"], around: ["上下文", "Around it"], blanks: ["要填写的地方", "Blanks"], checkboxes: ["显示复选框", "Checkboxes"], choice: ["处理方式", "What happens"], col: ["列", "Column"], density: ["行距", "Density"],
   example: ["示例", "Example"], foldersOnly: ["只匹配文件夹", "Folders only"], gone: ["来源已不在", "Source is gone"], key: ["本次修改的名称", "Name of this piece of work"], length: ["长度", "Length"], levels: ["层级", "Levels"], maintainers: ["维护者可以会签", "Maintainers may sign off"], metric: ["指标", "Metric"], mine: ["由连接的账号负责", "Assigned to the connected account"],
   months: ["月数", "Months"], negated: ["排除", "Exception"], not: ["不包括", "Not"], now: ["现在的段落", "Passage now"], option: ["选项", "Option"], rank: ["手动排序", "Order by hand"], ready: ["可以审阅", "Ready for review"], ref: ["对象", "Which one"], rest: ["其余部分", "The rest"], ribbonHidden: ["功能区中隐藏的按钮", "Hidden in the ribbon"],
-  right: ["右侧边栏", "Right sidebar"], selection: ["选中的原文", "Words selected"], showArchived: ["显示已归档的", "Shows archived ones"], showCanceled: ["显示已取消的", "Shows canceled ones"], side: ["优点或缺点", "For or against"], swimlane: ["泳道", "Swimlane"], then: ["旧版本中的段落", "Passage in that version"],
+  right: ["右侧边栏", "Right sidebar"], selection: ["选中的原文", "Words selected"], showArchived: ["显示已归档的", "Shows archived ones"], showCanceled: ["显示已取消的", "Shows canceled ones"], side: ["优点或缺点", "For or against"], span: ["文字范围", "Range of the words"], swimlane: ["泳道", "Swimlane"], then: ["旧版本中的段落", "Passage in that version"],
   tool: ["工具", "Tool"], type: ["文件类型", "File type"], weekly: ["周报文件夹", "Folder for weekly notes"], weeks: ["周数", "Weeks"], widget: ["形式", "Shown as"], x: ["横向位置", "Across"], y: ["纵向位置", "Down"],
 } as const satisfies Readonly<Record<string, Words>>;
 
@@ -165,13 +165,13 @@ const placeOf = (value: unknown, reader: Reader): Words => {
   const note = typeof value === "string" ? recordName(value.split("/")[0]!, reader) : undefined;
   return note ? fill(words.spotIn, { note }) : words.spot;
 };
-/** The name of a record. One that is called after another record, as a review is after its note, has the name of that one. */
+/** The name of a record. A review has none of its own and is called after its note. */
 function recordName(key: string, reader: Reader): Words | undefined {
   const name = reader.nameOf?.(key as Key);
-  return !name || name === key ? undefined : isKey(name) ? recordName(name, reader) : asWritten(name);
+  return !name || name === key ? undefined : key.startsWith("review:") ? recordName(name, reader) : asWritten(name);
 }
-/** Records that never have a name, so its absence doesn't tell that one is gone. */
-const nameless = new Set(["comment", "thread", "anchor", "request"]);
+/** Records without a name of their own, so its absence doesn't tell that one is gone. */
+const nameless = new Set(["comment", "thread", "anchor", "request", "review"]);
 const missing = (key: string): Words => {
   const kind = kindOf(key);
   return fill(kind && !nameless.has(key.slice(0, key.indexOf(":"))) ? words.gone : words.nameless, { kind: kind ?? record });
@@ -220,7 +220,7 @@ function valueOf(value: unknown, type: Type<unknown> | undefined, operation: Kno
     const known = addressee(value, reader), of = fieldsOf(type, value), entries = Object.entries(value).filter(([, one]) => one !== undefined), [only] = entries;
     if (known) return known;
     if (!only) return words.none;
-    if (entries.length === 1 && typeof only[1] === "string" && kindOf(only[1])) return valueOf(only[1], of[only[0]], operation, reader);
+    if (entries.length === 1 && typeof only[1] === "string" && isKey(only[1]) && ["item", only[1].split(":")[0]].includes(only[0])) return valueOf(only[1], of[only[0]], operation, reader);
     const rows = entries.map(([key, one]) => pick(of, key) ? rowOf(key, one, of[key], operation, reader, person) : { label: asWritten(key), value: valueOf(one, undefined, operation, reader) });
     const lines = judgedFirst(rows).map(row => fill(words.named, { name: row.label, value: row.value }));
     return joined(lines.filter(([zh], index) => lines.findIndex(line => line[0] === zh) === index), "；", "; ");
