@@ -11,6 +11,12 @@ All notable changes to Orbit in Obsidian are recorded here, newest first. The fo
 
 Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). Changelogs of the earlier separate plugins stay linked under [Earlier release lines](#earlier-release-lines) and are not copied here.
 
+## [Unreleased]
+
+### Fixed
+
+- Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 This is a development build. Try it in a test vault first, back up a real vault before you open it with this build, and read [what does not work yet](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet).

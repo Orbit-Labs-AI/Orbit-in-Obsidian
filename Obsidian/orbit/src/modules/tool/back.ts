@@ -25,18 +25,39 @@ function mapRefusal(error: unknown): StayReason {
   return "failed";
 }
 
+async function undoLinks(context: Context, steps: readonly Step[], signal: AbortSignal) {
+  const links = new Map<string, string>();
+  const acts = steps.flatMap(step => step.act && step.operation !== patchNote.id ? [step.act] : []);
+  if (!acts.length) return links;
+  const originals = await context.past({ acts, most: acts.length });
+  const records = [...new Set(originals.acts.flatMap(({ act }) => act.do.map(change => change.id)))];
+  if (!records.length) return links;
+  let before: string | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await context.past({ records, most: 100, ...before && { before } });
+    for (const { act } of page.acts) {
+      if (act.undoes) links.set(act.undoes, act.act);
+    }
+    before = page.next ?? undefined;
+  } while (before);
+  return links;
+}
+
 async function lastOf(
   act: string,
   speaker: Speaker,
+  links: ReadonlyMap<string, string>,
 ): Promise<{ readonly act: string; readonly stands: boolean } | "unclear"> {
   let current = act;
   let stands = true;
   for (let hop = 0; hop < 200; hop++) {
     const was = await speaker.became(undo, keyOf(current));
     if (was.is === "uncertain") return "unclear";
-    if (was.is === "never") return { act: current, stands };
-    if (!was.act) return "unclear";
-    current = was.act;
+    const next = was.is === "done" && was.out.undone > 0 ? was.act : links.get(current);
+    if (next === undefined) return { act: current, stands };
+    if (!next) return "unclear";
+    current = next;
     stands = !stands;
   }
   return "unclear";
@@ -89,6 +110,7 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
 
       for (const originalPlan of orderedPlans) {
         const steps = originalPlan.steps.slice();
+        const links = await undoLinks(context, steps, speaker.signal);
         const indices = steps.map((_, index) => index);
         if (!again) indices.reverse();
         let mutated = false;
@@ -144,7 +166,7 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
             continue;
           }
 
-          const tip = await lastOf(step.act, speaker);
+          const tip = await lastOf(step.act, speaker, links);
           if (tip === "unclear") {
             stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "unclear" });
             continue;
