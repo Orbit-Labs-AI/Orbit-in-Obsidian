@@ -94,7 +94,7 @@ const NEVER_TEAM_LOCKED = new Set([
   "ui.language", "notify.system-banners", "notify.banner-preview", "notify.kinds",
   "calendar.reminders", "notify.open-in", "layout.text-width-default", "layout.text-width-slider",
   "config.keep-own-appearance", "card.fetch-online", "export.replace-builtin-pdf",
-  "comment.show-in-margin", "comment.auto-collapse-margin", "comment.margin-width",
+  "comment.show-in-margin", "comment.collapse-margin", "comment.margin-width",
 ]);
 
 const LONG = "团队/进展汇报/周报/{name}/2026 年第四季度的完整记录与附件";

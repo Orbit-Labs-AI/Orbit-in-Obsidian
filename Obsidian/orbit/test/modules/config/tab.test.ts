@@ -15,6 +15,7 @@ import { lookPart } from "../../../src/contracts/ui.ts";
 import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
 import { finder } from "../../../src/modules/config/finder.ts";
+import { collapseMargin, showInMargin } from "../../../src/contracts/comment.ts";
 import { folderSetting, folderTemplates } from "../../../src/contracts/template.ts";
 import { renderTabPageInto } from "./harness.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
@@ -180,7 +181,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
     "config.keep-own-appearance",
     "layout.status-bar-entries",
     "comment.show-in-margin",
-    "comment.auto-collapse-margin",
+    "comment.collapse-margin",
     "card.paste-as-card",
     "card.fetch-online",
     "card.show-in",
@@ -215,7 +216,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   const writingFold = writingSolo.groups.find(g => g.id === "writing.fold");
   assert.ok(writingFold && writingFold.look === "advanced");
   assert.equal(writingFold.rows[0]?.id, "writing.advanced");
-  assert.ok(writingSolo.groups.find(g => g.id === "writing/comments")?.rows.some(r => r.id === "comment.auto-collapse-margin"), "the row of an advanced group stands behind the fold, in its own group");
+  assert.ok(writingSolo.groups.find(g => g.id === "writing/comments")?.rows.some(r => r.id === "comment.collapse-margin"), "the row of an advanced group stands behind the fold, in its own group");
 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
@@ -421,6 +422,25 @@ test("Writing pairs folders with templates, preserves refused edits and reopens 
   assert.match(row().textContent ?? "", /Templates\/Plan\.md/);
   assert.equal(row().querySelectorAll("button, input").length, 0);
   stop();
+});
+
+test("Writing finds automatic margin folding and reopens the switch set on this device", { tags: ["comment.margin", "config.search"] }, async t => {
+  const env = domHost();
+  t.after(() => env.dispose());
+  const stand = createStandinStay();
+  const toggle = () => env.dom.document.querySelector<HTMLButtonElement>(`[data-row-id="${collapseMargin.id}"] [role="switch"]`)!;
+  const stop = writingPage(env, stand.stay, collapseMargin, showInMargin);
+  assert.equal(toggle().getAttribute("aria-checked"), "true");
+  toggle().click();
+  await new Promise<void>(done => setImmediate(done));
+  env.flushFrames();
+  assert.deepEqual(stand.stats.updateCalls, [{ id: collapseMargin.id, value: false, scope: "device" }]);
+  assert.equal(stand.stay.setting(showInMargin), true);
+  stop();
+  const again = createStandinStay({ initial: stand.values() });
+  const close = writingPage(env, again.stay, collapseMargin, showInMargin);
+  assert.equal(toggle().getAttribute("aria-checked"), "false");
+  close();
 });
 
 test("changed settings survive a simulated restart through persistent storage", { tags: ["config.unified-settings"] }, async () => {

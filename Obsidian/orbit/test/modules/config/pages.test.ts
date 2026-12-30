@@ -470,7 +470,7 @@ describe("config settings pages in Chrome", () => {
         const orbit = (window as any).orbit;
         const ids = [
           "comment.show-in-margin",
-          "comment.auto-collapse-margin",
+          "comment.collapse-margin",
           "card.paste-as-card",
           "card.fetch-online",
           "export.replace-builtin-pdf",
@@ -488,7 +488,7 @@ describe("config settings pages in Chrome", () => {
         const stop = harness.renderTabPageInto(box, writing);
         await new Promise(done => requestAnimationFrame(() => setTimeout(done, 40)));
         const explainOnOpen = { ...standin.stats.explainById };
-        const advMountedBeforeFold = box.querySelector('[data-row-id="comment.auto-collapse-margin"] .orbit-setting-row') !== null;
+        const advMountedBeforeFold = box.querySelector('[data-row-id="comment.collapse-margin"] .orbit-setting-row') !== null;
 
         const mutatedRows = new Set<string>();
         const observer = new MutationObserver(records => {
@@ -506,7 +506,7 @@ describe("config settings pages in Chrome", () => {
 
         box.querySelector<HTMLButtonElement>('[data-row-id="writing.advanced"] .orbit-setting-fold')!.click();
         await new Promise(done => requestAnimationFrame(() => setTimeout(done, 40)));
-        const advMountedAfterFold = box.querySelector('[data-row-id="comment.auto-collapse-margin"] .orbit-setting-row') !== null;
+        const advMountedAfterFold = box.querySelector('[data-row-id="comment.collapse-margin"] .orbit-setting-row') !== null;
 
         stop();
         return {
