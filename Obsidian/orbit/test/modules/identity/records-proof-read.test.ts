@@ -3,11 +3,12 @@ import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { Device as KitDevice, type Device } from "../../kit/world/world.ts";
 import { SigningWorld as TestWorld } from "../../kit/world/signing-world.ts";
+import { identityOf } from "./signed-seats.ts";
 import { carrier } from "../../kit/world/carriers.ts";
 import { device as platformDevice, logKeys, person as personOf, random as hexRandom, type ThisDevice } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
-import { identityModule, identityReads, trustDevice, removeDevice, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
+import { identityModule, trustDevice, removeDevice, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
 import { commentModule, createComment, updateComment, deleteComment, reactTo, comments, threads, commentOf } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
@@ -75,9 +76,7 @@ async function seat(world: TestWorld, name: string, called: string, options: Sea
     };
   };
   const orbit = await device.open();
-  const reads = Promise.withResolvers<IdentityReads>();
-  const stop = orbit.me.items(identityReads, ([item]) => { if (item?.code) reads.resolve(item.code); });
-  const identity = await world.finish(reads.promise).finally(stop);
+  const identity = await identityOf(device);
   assert.ok(keys, "a signed seat has real Ed25519 log keys");
   return { name, device, orbit, authority, person, keys, identity, secrets };
 }

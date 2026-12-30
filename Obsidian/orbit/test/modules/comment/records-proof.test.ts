@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { Device as KitDevice, World } from "../../kit/world/world.ts";
+import { Device as KitDevice } from "../../kit/world/world.ts";
+import { SigningWorld as TestWorld } from "../../kit/world/signing-world.ts";
+import { identityOf } from "../identity/signed-seats.ts";
 import { carrier } from "../../kit/world/carriers.ts";
 import { device as platformDevice, logKeys, person as personOf } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
-import { identityModule, identityReads, trustDevice, known as identityKnown, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { identityModule, trustDevice, known as identityKnown, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { commentModule, createComment, commentOf, comments } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { messageModule, createMessage, messages } from "../../../src/contracts/message.ts";
@@ -22,15 +24,6 @@ import { BEFORE_TEAM_SENTENCE, UNPROVEN_SENTENCE } from "../../../src/shared/rec
 import type { Module } from "../../../src/kernel/index.ts";
 
 const sha20 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
-
-class TestWorld extends World {
-  override async finish<T>(work: PromiseLike<T>): Promise<T> {
-    let done = false; const end = () => { done = true; };
-    void work.then(end, end);
-    for (let turn = 0; turn < 2000; turn++) { await this.run(this.now + 10); if (done) return work; }
-    throw new Error("a change did not settle");
-  }
-}
 
 interface Seat {
   readonly name: string;
@@ -79,11 +72,8 @@ async function seat(world: TestWorld, name: string, called: string, options: Sea
     };
   };
   const orbit = await device.open();
-  let identity: IdentityReads | undefined;
-  orbit.me.items(identityReads, items => { const item = items[0] as { code?: IdentityReads } | undefined; if (item?.code) identity = item.code; });
-  await world.finish(orbit.still());
-  assert.ok(identity, "identity reads are present for " + name);
-  return { name, device, orbit, identity: identity!, person, key, authority, secrets };
+  const identity = await identityOf(device);
+  return { name, device, orbit, identity, person, key, authority, secrets };
 }
 
 async function settle(world: TestWorld, ...seats: Seat[]) {

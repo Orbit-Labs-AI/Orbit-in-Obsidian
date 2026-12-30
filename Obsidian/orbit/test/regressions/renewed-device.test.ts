@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { identityModule, identityReads, page, trustDevice, unlinkRecords, type IdentityReads } from "../../src/contracts/identity.ts";
+import { identityModule, page, trustDevice, unlinkRecords } from "../../src/contracts/identity.ts";
 import { createComment, replyTo, listThreads } from "../../src/contracts/comment.ts";
 import { ensureFile, getFile } from "../../src/contracts/document.ts";
 import { privateFolder } from "../../src/contracts/guard.ts";
@@ -11,19 +11,11 @@ import { device as platformDevice, logKeys, person as personOf, type ThisDevice 
 import { projection } from "../../src/platform/host/storage.ts";
 import { deviceServices } from "../../src/platform/host/kernel.ts";
 import { carrier } from "../kit/world/carriers.ts";
-import { Device as KitDevice, World } from "../kit/world/world.ts";
+import { Device as KitDevice, type World } from "../kit/world/world.ts";
+import { SigningWorld } from "../kit/world/signing-world.ts";
 import { domHost } from "../ui/dom-host.ts";
 import { Pages } from "../ui/shell/pages.ts";
 import { VaultFiles } from "../modules/document/harness.ts";
-
-class TestWorld extends World {
-  override async finish<T>(work: PromiseLike<T>): Promise<T> {
-    let done = false; const end = () => { done = true; };
-    void work.then(end, end);
-    for (let turn = 0; turn < 2000; turn++) { await this.run(this.now + 10); if (done) return work; }
-    throw new Error("a change did not settle");
-  }
-}
 
 const maintainers: string[] = [];
 function makeGit(me: string): GuardGit {
@@ -39,7 +31,7 @@ function makeGit(me: string): GuardGit {
 
 interface Ledger { readonly secrets: ReturnType<typeof projection>; authority: ThisDevice }
 interface Seat {
-  called: string; person: string; ledger: Ledger; device: KitDevice; orbit: KitDevice["orbit"]; identity: IdentityReads | undefined;
+  called: string; person: string; ledger: Ledger; device: KitDevice; orbit: KitDevice["orbit"];
   key(): string;
 }
 
@@ -84,10 +76,8 @@ async function openSeat(world: World, called: string, ledger: Ledger, disk?: any
   if (local) device.local = local;
   const orbit = await device.open();
   for (const id of parts) await world.finish(orbit.part(id).start());
-  let identity: IdentityReads | undefined;
-  orbit.me.items(identityReads, items => { const one = items[0] as { code?: IdentityReads } | undefined; if (one?.code) identity = one.code; });
   await rest(world, orbit);
-  return { called, person, ledger, device, orbit, identity, key: () => ledger.authority.key ?? "" };
+  return { called, person, ledger, device, orbit, key: () => ledger.authority.key ?? "" };
 }
 async function call<I, O>(world: World, s: Seat, op: Operation<I, O>, input: NoInfer<I>, options: Options = {}): Promise<O> {
   const res = await world.finish(s.orbit.me.call(op, input, op.agent === "never" ? { press: s.orbit.press(), ...options } : options));
@@ -133,7 +123,7 @@ async function pressOnPage(world: World, who: Seat, label: string, source?: stri
 }
 
 test("core-206: whose device was started anew brings his notes and comments back with one press on the page", { tags: ["identity.trust", "identity.writer", "document.move-tracking", "guard.private-folder"] }, async t => {
-  const world = new TestWorld(4131);
+  const world = new SigningWorld(4131);
   const linLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
   const chenLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
   linLedger.authority = await platformDevice(linLedger.secrets, async () => {});
