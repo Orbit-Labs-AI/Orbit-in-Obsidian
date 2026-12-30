@@ -64,7 +64,7 @@ Use Cmd+Shift+M for selected text or Cmd+Shift+K for a block (Ctrl instead of Cm
 
 You cannot comment on an excluded or archived note. In a team, comments are read-only until Orbit knows whether the note is private or shared. Sharing a note does not publish earlier private threads. Start a new thread for the new audience. A shield beside a comment or message means Orbit could not verify the author’s device; see [Identity](02-sync-history-security.md#identity-identity).
 
-Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
+Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Point at a comment, or hold it on a touch screen, and choose **Like** or **Dislike**. The reaction stands beside the name and the time; press it there to withdraw yours.
 
 ### When a thread is settled
 
