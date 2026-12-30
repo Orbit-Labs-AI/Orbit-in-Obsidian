@@ -52,7 +52,7 @@ export const Head = component({
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
   return ({ goal, name, label, others, quiet }) => {
-    const says = [createElement("span", { ...at("goal-title"), key: "name", title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
+    const says = [createElement("span", { ...at("goal-title"), key: "name", title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: quiet ? "due" : "left" }))]];
     const heading = createElement("h3", { ...at("heading"), id: label, ...quiet && { "data-unseen": "" } },
       others && !quiet ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, says, createElement(Icon, { name: "chevron-down" })) : says);
     return quiet ? createElement("div", { key: "head", style: { gridColumn: "1 / -1" } }, heading) : createElement("header", { ...at("head"), key: "head" }, heading);
