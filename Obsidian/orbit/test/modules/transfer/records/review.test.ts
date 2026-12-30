@@ -40,6 +40,27 @@ test("a review follows the decision's page, not its copied green line; each vote
   await device.close();
 });
 
+test("a legacy agent review page takes its decision from orbit_review_decision when it has no review line", { tags: ["review.legacy"] }, async () => {
+  const { files, device, orbit, run } = await setup("team-dev23", undefined, "linwei", false, all);
+  const legacyId = "40000000-0000-4000-8000-000000000010", page = "Docs/LegacyDecision.md";
+  files.set(page, Buffer.from(`---\norigin: agent\norbit_reviewers: [bob]\norbit_review_decision: ${legacyId}\n---\nBody.\n`));
+  const put = (name: string, actor: string, patch: object, parents: string[] = [], vote = false) => {
+    const event = { schema: 1, id: name, actor, at: name.startsWith("open") ? start : at, parents, patch,
+      entity: vote ? "ballot" : "decision", entityId: vote ? legacyId + "--" + actor : legacyId };
+    files.set("Collaboration/log/events/2026-09/" + name + ".json", Buffer.from(JSON.stringify(event)));
+  };
+  put("open-legacy", "alice", { title: "审阅：LegacyDecision", status: "open", eligible: ["bob"], owner: "alice", allowOther: false,
+    options: [{ id: "approve" }, { id: "revise" }], rationale: "审阅 [[Docs/LegacyDecision|LegacyDecision]] · round:2:revised:" + start + " · @alice" });
+  put("vote-legacy", "bob", { decisionId: legacyId, choices: ["approve"], withdrawn: false }, [], true);
+  put("close-legacy", "bob", { status: "closed", outcome: "approve" }, ["open-legacy"]);
+  await run();
+  const row = [...orbit.me.all(reviews)].find(one => one.file === "file:" + page);
+  ok(row);
+  const state = evaluateReview(row, "current");
+  deepStrictEqual([state.state, state.holding?.by], ["approved", "bob"]);
+  await device.close();
+});
+
 async function importNotes(t: TestContext, team: boolean, notes: Record<string, string>) {
   const world = new World(), vault = new VaultFiles(() => world.now, () => {});
   for (const [path, text] of Object.entries(notes)) vault.seed(path, text);

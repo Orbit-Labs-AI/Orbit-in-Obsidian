@@ -64,7 +64,8 @@ function makeBoard(initialTasks: readonly Task[], initialProjects: readonly Proj
     by: { person: "ann" },
     workspace: { kind: "team" as const },
     all: () => [],
-    get: (_of: unknown, key: string) => projectsByKey.get(key),
+    get: (_of: unknown, key: string) => projectsByKey.get(key) ?? taskRows.find(row => row.key === key),
+    deleted: () => undefined,
     fate: () => "here" as const,
     wrote: (_of: unknown, key: string, field: string) => {
       wroteCounts.total++

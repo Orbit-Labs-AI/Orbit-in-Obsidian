@@ -12,7 +12,7 @@ import { program } from "../../../src/workers/metrics/protocol.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device } from "../task/fixture.ts";
+import { Seated as Device } from "../task/fixture.ts";
 
 const module = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
 const bridge = contract({ id: "agent", uses: [agentEntry] });

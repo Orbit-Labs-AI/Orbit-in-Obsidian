@@ -1,4 +1,5 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
+// A question to a colleague's agent that waited, was declined once and answered with a signature, in the real Obsidian: node test/modules/delivery/delivery.app.check.ts [en|zh] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { asks, type RequestKey } from "../../../src/contracts/ask.ts";

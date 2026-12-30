@@ -61,9 +61,9 @@ export function hereOf(context: Context, screen: Screen, stay: Stay, surface: Su
       const found = parts.value.flatMap(({ of }) => Object.values(of.operations ?? {})).find(one => one.id === id);
       return found?.name ? pair(found.name) : null;
     },
-    who({ person, agent }: { readonly person: string; readonly agent: string | null }): Words {
+    who(by: { readonly person: string; readonly agent: string | null } | null): Words {
       void turn.value;
-      return authorLabel(nameAuthor({ person, ...agent && { agent } }, {
+      return authorLabel(nameAuthor(by, {
         me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: identity.value, nameOf: id => stay.nameOf(id),
       }));
     },

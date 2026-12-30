@@ -18,7 +18,7 @@ import { screens, type Host } from "../../../src/ui/index.ts";
 import { ask, type AnyWay } from "../../../src/ui/shell/ways.ts";
 import { createTestServices, type ServiceKey, type TestServicesKit } from "../../kit/services/index.ts";
 import { ActiveWorld as World, Device } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import { proofSeat, taskModules } from "../task/fixture.ts";
 
 const calendar = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
 const decision = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
@@ -136,7 +136,7 @@ async function openDesk(options: HarnessOptions = {}) {
     open: async (what: { id: string }, input?: unknown) => { opened.push([what.id, input]); },
   };
   const sources = options.calendarOnly ? [] : [...taskModules, decision];
-  const modules = [...sources, calendar, ...kit.modules, ...(options.extraModules ?? [])];
+  const modules = [...sources, calendar, ...kit.modules, proofSeat("alice"), ...(options.extraModules ?? [])];
   class TestDevice extends Device {
     override setup() {
       const base = super.setup();

@@ -68,7 +68,8 @@
 
   .orbit-dialog-tools {
     grid-area: tools;
-    margin-inline-end: 4px;
+    /* The gap grows with the text, as the two hangs beside it do. */
+    margin-inline-end: calc(var(--orbit-control) / 2 - 12px);
     display: flex;
     min-inline-size: 0;
   }

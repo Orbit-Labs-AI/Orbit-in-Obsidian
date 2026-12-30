@@ -34,6 +34,12 @@ export const creditsProof = (proof: RecordProof): boolean =>
 export const isCredited = (stamp: ProofStamp | null | undefined, context: CreditContext): boolean =>
   isOpen(context) || Boolean(stamp) && creditsProof(proofOf(stamp, context));
 
+/** Whom it counts for: the one whom the proof names, or under a proven import the author whom the earlier Orbit wrote. */
+export function creditedPerson(stamp: ProofStamp | null | undefined, context: CreditContext): string | null {
+  const proof = proofOf(stamp, context);
+  return !creditsProof(proof) ? null : proof.state === "proven" ? proof.person : stamp?.by?.person ?? null;
+}
+
 export interface CreditedSubject {
   readonly person: string;
   readonly agent?: string | null | undefined;
@@ -46,10 +52,9 @@ export interface CreditedAuthor {
 
 /** Who a record counts as: its made and last stamps must both be credited, and the proof may name the person as it is now. */
 export function creditedAuthor(made: ProofStamp | null | undefined, last: ProofStamp | null | undefined, context: CreditContext): CreditedAuthor | null {
-  const by = authorOf(made);
-  if (!by || !isCredited(made, context) || last && !isCredited(last, context)) return null;
-  const proof = proofOf(made, context);
-  return { person: proof.person ?? by.person, agent: by.agent?.id ?? null };
+  const by = authorOf(made), person = creditedPerson(made, context);
+  if (!by || person === null || last && !isCredited(last, context)) return null;
+  return { person, agent: by.agent?.id ?? null };
 }
 
 /** A record from before the team says "me" in its stamp and in its own fields, while its proof names the owner: both are him. */
@@ -80,6 +85,18 @@ export interface StampLook<H extends StampedHome, K extends string, S extends Pr
   get(of: H, key: K): StampedRow<S> | undefined;
   deleted(of: H, key: K): StampedRow<S> | undefined;
   wrote(of: H, key: K, field: never, member?: string): S | null;
+}
+
+interface OldWords {
+  readonly by?: ProofStamp["by"];
+  readonly made?: { readonly by?: ProofStamp["by"] } | undefined;
+}
+
+/** What `past` tells of one change, as the record itself would carry it: words brought over are the earlier author's, and whoever brought them answers for the import. */
+export function changeStamp(stamp: ProofStamp, old: OldWords | undefined): ProofStamp {
+  if (!old) return stamp;
+  const { by, ...rest } = stamp;
+  return { ...rest, device: null, by: (old.made ?? old).by, old: { ...old, ...by && { broughtBy: by } } };
 }
 
 const stampKey = (stamp: ProofStamp): string =>

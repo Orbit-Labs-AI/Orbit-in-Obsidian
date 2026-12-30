@@ -12,6 +12,7 @@ import { documentModule, fileRegister, type FileRegister } from "../../../src/co
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
 import { embedModule, getLink, linkedKinds, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles, type LinkedNow } from "../../../src/contracts/embed.ts";
 import { exportNotes } from "../../../src/contracts/export.ts";
+import { identityChanged, identityReads } from "../../../src/contracts/identity.ts";
 import { lintRules, type NoteRulesCode } from "../../../src/contracts/lint.ts";
 import { itemSources } from "../../../src/contracts/search.ts";
 import { screens, type Pasted, type PastedAt, type Pasting, type Screens } from "../../../src/ui/host.ts";
@@ -19,7 +20,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { contract, dialogs, files, give, implement, offer, pages, Refusal, type Draw } from "../../../src/kernel/index.ts";
 import { createInserter } from "../../../src/modules/embed/insert.ts";
 import { createEmbedMarks } from "../../../src/modules/embed/marks.ts";
-import type { KnownItems } from "../../../src/modules/embed/known.ts";
+import { KnownItems } from "../../../src/modules/embed/known.ts";
 import { apply } from "../../../src/shared/markdown/text.ts";
 import type { Context, Eye, FileInfo, Files, Key, Module, Setup, Stay } from "../../../src/kernel/index.ts";
 import { findItemLinks, paperItemText, parseItemAddress, writeItemAddress, writeItemMarkdown } from "../../../src/shared/item-link.ts";
@@ -1387,6 +1388,38 @@ test("embed.get labels a decision created a moment ago by its question, not by i
   const { out } = await world.finish(me.call(getLink, { item, as: "link" }));
   assert.equal(out.title, question);
   assert.equal(out.markdown, writeItemMarkdown(item, question));
+});
+
+test("the line of an item in a note names a person and writes a day out, never as an ID, and follows the names", { tags: ["embed.link", "embed.read"] }, async () => {
+  const line = { words: { zh: "{day}起等待 {person} 验收。", en: "Waiting for {person} to accept from {day}." }, with: { person: { person: "gh-bob" }, day: { day: "2031-01-07" } } };
+  const now = {
+    fate: "here", item: { key: "decision:d1", title: "Cover", revision: "r1" }, values: {}, texts: {}, path: [], lines: [line],
+    state: { words: { zh: "待验收", en: "In review" }, mark: "in-review" }, steps: [], mayNot: [], open: [],
+  } as unknown as ItemNow;
+  const code = { watch: (_item: Key, _stay: Stay, show: (now: ItemNow) => void) => { show(now); return () => {}; }, parts: {}, choices: () => [], nameOf: () => "" };
+  const byline = (name: string) => ({ byline: () => ({ you: false, name, person: "gh-bob", agent: null, sure: "known" }) });
+  const identity: ((items: readonly unknown[]) => void)[] = [];
+  let changed = () => {};
+  const context = {
+    signal: new AbortController().signal, me: "gh-ada", device: "d1", workspace: { kind: "team", name: "" },
+    say: (words: { en: string }) => words.en, nameOf: (key: string) => key, defer: () => {},
+    hear: (signal: unknown, heard: () => void) => { if (signal === identityChanged) changed = heard; },
+    items(point: unknown, show: (items: readonly unknown[]) => void) {
+      if (point === identityReads) identity.push(show);
+      show(point === detailItems ? [{ data: decisionItem, code }] : []);
+      return () => {};
+    },
+  } as unknown as Context;
+  const known = new KnownItems(context), item = "decision:d1" as Key, says: (string | null)[] = [];
+  known.watch(item, context as unknown as Stay, seen => says.push(known.describe(item, seen).says));
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(says, ["Waiting for Somebody not known yet to accept from Tue, Jan 7, 2031."]);
+  for (const show of identity) show([{ code: byline("Bob Lee") }]);
+  assert.equal(says.at(-1), "Waiting for Bob Lee to accept from Tue, Jan 7, 2031.");
+  for (const show of identity) show([{ code: byline("Robert Lee") }]);
+  says.length = 0;
+  changed();
+  assert.deepEqual(says, ["Waiting for Robert Lee to accept from Tue, Jan 7, 2031."]);
 });
 
 test("embed.get settles an unanswered item watch to unknown within a bound and stops it", { tags: ["embed.read"] }, async t => {
