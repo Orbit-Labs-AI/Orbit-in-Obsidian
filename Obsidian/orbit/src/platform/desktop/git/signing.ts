@@ -8,6 +8,24 @@ import { GitError, type GitProcess } from "./process.ts";
 
 const sshConfig = ["-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen"];
 const batchSize = 128;
+export const ROSTER_LOG_PATTERN = '(^|[^\\\\])"in"[[:space:]]*:[[:space:]]*"guard\\.maintainers"';
+export const ROSTER_SEARCH_TIMEOUT = 15_000;
+
+export async function hasRosterInLogHistory(
+  git: GitProcess,
+  signal: AbortSignal,
+  options: { timeout?: number; reflog?: boolean; env?: NodeJS.ProcessEnv } = {},
+): Promise<boolean> {
+  const timeout = options.timeout ?? ROSTER_SEARCH_TIMEOUT;
+  const args = [
+    "log", "--all", ...(options.reflog === false ? [] : ["--reflog"]), "--full-history",
+    "-m", "--text", "--no-ext-diff", "--no-textconv", "-1", "--format=%H",
+    "-G", ROSTER_LOG_PATTERN,
+    "--", ":(icase,literal)Orbit-Ob/log/", ":(icase,literal)Orbit/log/",
+  ];
+  const hit = await git.text(args, { signal, timeout, ...(options.env && { env: options.env }) });
+  return hit.length > 0;
+}
 
 export function binds(principal: string, email: string) {
   const login = gitLogin(email);
@@ -72,21 +90,48 @@ export class GitSigning {
     return ids ? ids.split("\n").map(id => oid(id, this.#format)) : [];
   }
 
-  async emptyRosterHistory(empty: (text: string) => boolean, remotes: readonly string[], signal: AbortSignal): Promise<boolean> {
-    if (remotes.length) {
-      const tracked = (await this.#git.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal })).split("\n");
-      if (remotes.some(name => !tracked.some(ref => ref.startsWith("refs/remotes/" + name + "/")))) return false;
+  async emptyRosterHistory(
+    empty: (text: string) => boolean,
+    remotes: readonly string[],
+    signal: AbortSignal,
+    options: { timeout?: number; coveredRemotes?: ReadonlySet<string> } = {},
+  ): Promise<boolean> {
+    const timeout = options.timeout ?? ROSTER_SEARCH_TIMEOUT;
+    try {
+      if (remotes.length) {
+        const tracked = (await this.#git.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal, timeout })).split("\n");
+        if (remotes.some(name => !options.coveredRemotes?.has(name) && !tracked.some(ref => ref.startsWith("refs/remotes/" + name + "/")))) return false;
+      }
+      if (await hasRosterInLogHistory(this.#git, signal, { timeout, reflog: true })) return false;
+      const raw = await this.#git.read([
+        "log", "--all", "--reflog", "--full-history", "-m", "--diff-filter=d", "--format=%x1e%H", "--name-only", "-z",
+        "--", ":(icase,literal)Tools/obsidian/sync.json",
+      ], { signal, timeout });
+      if (!raw.length) return true;
+      const specs = new Map<string, { oid: string; path: string }>();
+      let current = "", afterHeader = false;
+      for (const token of raw.toString("utf8").split("\0")) {
+        if (!token) continue;
+        if (token.startsWith("\x1e") || token.startsWith("\n\x1e")) {
+          current = oid(token.replace(/^\n?\x1e/, "").trim(), this.#format);
+          afterHeader = true;
+        } else if (current) {
+          const filePath = afterHeader && token.startsWith("\n") ? token.slice(1) : token;
+          afterHeader = false;
+          if (!filePath) continue;
+          const key = current + "\0" + filePath;
+          if (!specs.has(key)) specs.set(key, { oid: current, path: filePath });
+        }
+      }
+      if (!specs.size) return true;
+      for await (const file of objects(this.#git, this.#format, [...specs.values()], { signal, maxBytes: 512 * 1024 })) {
+        if (!file || file.type !== "blob" || file.truncated || !isUtf8(file.bytes) || !empty(file.bytes.toString())) return false;
+      }
+      return true;
+    } catch (error) {
+      if (signal.aborted || (error instanceof GitError && (error.kind === "cancelled" || error.kind === "disposed"))) throw error;
+      return false;
     }
-    const logs = await this.#git.text(["log", "--all", "--reflog", "--full-history", "-1", "--format=%H", "--", ":(icase,literal)Orbit-Ob/log/"], { signal });
-    if (logs) return false;
-    const path = "Tools/obsidian/sync.json";
-    const history = await this.#git.text(["log", "--all", "--reflog", "--full-history", "--format=%H", "--", ":(icase,literal)" + path], { signal });
-    if (!history) return true;
-    const ids = history.split("\n").map(id => ({ oid: oid(id), path }));
-    for await (const file of objects(this.#git, this.#format, ids, { signal, maxBytes: 512 * 1024 })) {
-      if (!file || file.type !== "blob" || file.truncated || !isUtf8(file.bytes) || !empty(file.bytes.toString())) return false;
-    }
-    return true;
   }
 
   async ledger(head: string, signal: AbortSignal): Promise<SignerLedger> {
