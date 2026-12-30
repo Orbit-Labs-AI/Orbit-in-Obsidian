@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { carried } from "../../../src/modules/ui/files.ts";
 import { samples } from "../../../src/modules/ui/theme.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["first", "start", "own", "updated", "refused", "looks-en", "looks-zh"] as const;
 const { part: scenario, shots } = appCheckArgs(appParts), zh = scenario === "start" || scenario === "looks-zh";
+const beforeRestart: string[] = [];
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const paper = { "theme.css": "body { --background-primary: #fbf3e4; --background-secondary: #efe3cc; }\n.theme-dark { --background-primary: #2b2418; --background-secondary: #221c12; }\n", "manifest.json": JSON.stringify({ name: "Paper", version: "1.0.0", minAppVersion: "1.0.0", author: "Ada" }) };
 /** Light, whatever this machine is; nothing else has been chosen in Obsidian. */
@@ -116,7 +117,7 @@ const dark = (on: boolean) => hand.run(on => { (window as any).app.changeTheme(o
 
 if (scenario === "first") {
   let before: Record<string, string>;
-  step("a fresh vault opens no window and changes nothing before the look is asked for", async () => {
+  step("a fresh vault keeps its look until a change is requested", async () => {
     await notice();
     assert.ok(await hand.run(() => !document.querySelector(".orbit-setting-sheet, .orbit-dialog")));
     before = await everything();
@@ -258,6 +259,9 @@ if (scenario === "first") {
     await hand.picture("reason");
     assert.deepEqual([await theme(), await everything()], ["", before]);
     assert.equal((await session.readVaultFile(".obsidian/themes")).text, "This is a file where Obsidian has a folder.");
+    beforeRestart.push(...session.host.consoleErrors);
+    await session.relaunch();
+    await pastFirstPage(hand, "restart");
   });
 } else {
   step("the look in General holds in both looks, light and dark, wide and narrow", async () => {
@@ -321,14 +325,14 @@ if (scenario === "first") {
 let failed = 0;
 try {
   await session.launch({ enableOrbit: true });
-  steps.unshift(["the kernel runs", ready]);
+  steps.unshift(["the kernel runs", ready], ["the first start matches the package", () => pastFirstPage(hand, "install")]);
   for (const [name, work] of steps) {
     const began = Date.now();
     try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
     catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1500)}`); await hand.picture("wrong-" + failed).catch(() => {}); break; }
   }
   /** Obsidian 1.16.2 itself, on an emulated iPhone: loading any theme asks for the size of a workspace that doesn't stand yet. It says so without Orbit too. */
-  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, putThere = /ENOTDIR: not a directory, scandir .*\.obsidian\/themes'[\s\S]*app:\/\/obsidian\.md\/app\.js/, errors = session.host.consoleErrors.filter(error => scenario === "refused" ? !putThere.test(error) : !scenario.startsWith("looks-") || !itsOwn.test(error));
+  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, putThere = /ENOTDIR: not a directory, scandir .*\.obsidian\/themes'[\s\S]*app:\/\/obsidian\.md\/app\.js/, errors = [...beforeRestart, ...session.host.consoleErrors].filter(error => scenario === "refused" ? !putThere.test(error) : !scenario.startsWith("looks-") || !itsOwn.test(error));
   if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
 } finally {
   const { dirGone, allPidsGone } = await session.close();
