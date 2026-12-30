@@ -19,6 +19,8 @@ const SWARM_NEEDS_API = new Refusal("not-allowed", {
   zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
   en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
 });
+const WAITING_WORKER = { zh: "等待空闲工作线程", en: "Waiting for a free worker" } as const;
+const ANSWERING_WITH = { zh: "正在使用 {model} 回答", en: "Answering with {model}" } as const;
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -115,7 +117,7 @@ async function workerFor(context: Context, gate: PartGate, part: PartWork, life:
       try { return context.use(workers).start("alphaino", over); }
       catch (error) {
         if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
-        await part.progress("Waiting for a free worker");
+        await part.progress(context.say(WAITING_WORKER));
         await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve()); });
       }
     }
@@ -133,7 +135,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
   if (!terms) throw cannot("rule");
   if (piModelOf(terms.model)) throw SWARM_NEEDS_API;
   const model = await gate.door();
-  const activity = `Answering with ${terms.model}`.slice(0, crewLimits.maxActivity);
+  const activity = context.say(ANSWERING_WITH, { model: terms.model }).slice(0, crewLimits.maxActivity);
   const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {
     if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; });
   };
