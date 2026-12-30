@@ -57,7 +57,7 @@ function vault(engine: Engine = real, step = 0) {
   return { world, disk, events, passages, post, settle, metas, files, notes, ask, answers, found };
 }
 
-test("a question finds the note two links away only when it asks for steps, and says how it was reached", async () => {
+test("a question finds the note two links away only when it asks for steps, and says how it was reached", { tags: ["search.hops"] }, async () => {
   const v = vault();
   v.notes({ "A.md": "sediment core from the delta\n[[B]]", "B.md": "The middle note\n[[C]]", "C.md": "The far note" });
   await v.settle();
@@ -74,7 +74,7 @@ test("a question finds the note two links away only when it asks for steps, and 
   assert.match(two[2]!.places[0]!.excerpt, /The far note/);
 });
 
-test("a note that links to a find is reached as well, and a note bound only by a tag or a heading carries the walk on", async () => {
+test("a note that links to a find is reached as well, and a note bound only by a tag or a heading carries the walk on", { tags: ["search.hops"] }, async () => {
   const v = vault();
   v.notes({
     "A.md": "---\ntags: [geo]\n---\nsediment core\n\n## Delta",
@@ -89,7 +89,7 @@ test("a note that links to a find is reached as well, and a note bound only by a
   assert.deepEqual(two[1]?.reached, { zh: "由「B」链接而来", en: "Linked from B" });
 });
 
-test("what a person may not find stays out at every step, also as a bridge between two others", async () => {
+test("what a person may not find stays out at every step, also as a bridge between two others", { tags: ["search.hops"] }, async () => {
   const v = vault();
   v.notes({
     "Projects/A.md": "sediment core\n[[Private/B]]",
@@ -104,7 +104,7 @@ test("what a person may not find stays out at every step, also as a bridge betwe
   assert.deepEqual(kept[1]?.reached, { zh: "链接到「A」", en: "Links to A" });
 });
 
-test("a note near a find in meaning is reached when no word, link or tag joins them", async () => {
+test("a note near a find in meaning is reached when no word, link or tag joins them", { tags: ["search.hops"] }, async () => {
   const v = vault();
   v.post({ do: "meaning", home: "home", by: { fingerprint: "one", most: 400 } });
   v.notes({ "A.md": "sediment core\nThe telescope can be borrowed.", "D.md": "binoculars loan for the club" });
@@ -122,7 +122,7 @@ test("a note near a find in meaning is reached when no word, link or tag joins t
   assert.deepEqual(reached[1]?.reached, { zh: "与「A」意思相近", en: "Near A in meaning" });
 });
 
-test("a walk ends when a round brings nothing new, when the clock runs out and when it is stopped", async () => {
+test("a walk ends when a round brings nothing new, when the clock runs out and when it is stopped", { tags: ["search.hops"] }, async () => {
   const lonely = vault();
   lonely.notes({ "A.md": "sediment core", "B.md": "unrelated" });
   await lonely.settle();
@@ -151,7 +151,7 @@ test("a walk ends when a round brings nothing new, when the clock runs out and w
   assert.ok(stopped.answers(1).every(answer => !answer.last), "a stopped walk brings no final answer");
 });
 
-test("ten thousand notes with two steps end within the time a person waits", async () => {
+test("ten thousand notes with two steps end within the time a person waits", { tags: ["search.hops"] }, async () => {
   const texts: Record<string, string> = { "0.md": "sediment core\n[[1]] [[2]] #geo\n\n## 3" };
   for (let i = 1; i < 10_000; i++) texts[i + ".md"] = `note ${i} #geo\n[[${(i * 7) % 10_000}]] [[${(i + 1) % 10_000}]]\n\n## ${(i + 3) % 10_000}`;
   const v = vault(quick);
@@ -166,7 +166,7 @@ test("ten thousand notes with two steps end within the time a person waits", asy
   inTime(ms, 800, "ten thousand notes with two steps");
 });
 
-test("a walk goes on from notes whose text the host reads only after the question", async () => {
+test("a walk goes on from notes whose text the host reads only after the question", { tags: ["search.hops"] }, async () => {
   const texts: Record<string, string> = { "A.md": "sediment core from the delta\n[[B]]", "B.md": "The middle note\n[[C]]", "C.md": "The far note" };
   const v = vault();
   const all = v.metas(texts);
@@ -189,7 +189,7 @@ test("a walk goes on from notes whose text the host reads only after the questio
   assert.deepEqual(last.answer.found.map(({ file }) => file), ["A.md", "B.md", "C.md"]);
 });
 
-test("a walk reaches at most thirty notes from one hub that links fifty", async () => {
+test("a walk reaches at most thirty notes from one hub that links fifty", { tags: ["search.hops"] }, async () => {
   const texts: Record<string, string> = { "Hub.md": "sediment core\n" + Array.from({ length: 50 }, (_, i) => `[[N${i}]]`).join(" ") };
   for (let i = 0; i < 50; i++) texts[`N${i}.md`] = `plain note ${i}`;
   const v = vault(quick);
@@ -200,7 +200,7 @@ test("a walk reaches at most thirty notes from one hub that links fifty", async 
   assert.equal(reached.length, 30, `reached ${reached.length} notes`);
 });
 
-test("a reached note says how it was reached within the 200 characters of the contract", async () => {
+test("a reached note says how it was reached within the 200 characters of the contract", { tags: ["search.hops"] }, async () => {
   const long = "L".repeat(240);
   const texts: Record<string, string> = { [`${long}.md`]: "sediment core\n[[B]]", "B.md": "The far note" };
   const v = vault(quick);
@@ -214,7 +214,7 @@ test("a reached note says how it was reached within the 200 characters of the co
   assert.doesNotThrow(() => find.output.check(last.answer, "search.find"));
 });
 
-test("a full limit of direct finds and the notes a walk reached together fit the answer", async () => {
+test("a full limit of direct finds and the notes a walk reached together fit the answer", { tags: ["search.hops"] }, async () => {
   const texts: Record<string, string> = {};
   for (let i = 0; i < 200; i++) texts[`M${i}.md`] = "sediment core [[Z]]";
   texts["Z.md"] = "plain note";

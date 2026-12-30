@@ -1,3 +1,5 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
+// An answer that grows in an open note while the agent writes, in the real Obsidian: node test/modules/alphaino/live-note-stream.app.check.ts [folder for pictures]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,7 +7,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const providers = new StandInProviders();
 const server = await providers.serve();
 
