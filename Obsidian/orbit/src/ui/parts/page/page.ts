@@ -265,7 +265,7 @@ export const Page = component({
   });
   let seen: readonly Line[] = [], guideHere: ReturnType<GuideHelp["find"]> = null;
   const destinationsList = (): readonly Line[] => {
-    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
+    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = ui.ground.places?.value ?? [];
     return turns.length ? [...turns, ...places.filter(({ current, section }) => !current || section !== "open").map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
   };
   const offered = menu(destinationsList), picking = state<Opens | null>(null);
