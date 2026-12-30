@@ -12,7 +12,7 @@ import { members, type Member, type Members } from "../../../src/contracts/ident
 import { contract, give, implement, resolveConflict, updateSettings } from "../../../src/kernel/index.ts";
 import { ballotWriter } from "../../../src/modules/decision/ballots.ts";
 import { only } from "../task/fixture.ts";
-import { asks, desk } from "./fixture.ts";
+import { asks, desk, roster } from "./fixture.ts";
 
 test("the released team default and its setter keep their keys while team.json stores tieBreaker", { tags: ["decision.tie-breaker"] }, () => {
   assert.deepEqual(defaultTieBreaker.replaces, [{ key: "team/orbit-identity/setting/team.tieBreaker" }]);
@@ -68,7 +68,7 @@ test("a maintained team default is captured only on new decisions and never repl
 });
 
 test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
-  const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });
+  const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 }, [roster]);
   assert.equal((await a.get()).state, "draft");
   await assert.rejects(b.call(startVote, { decision }), only("not-owner"));
   await start();
@@ -155,7 +155,7 @@ test("maintainers may archive another person's decision under their own name but
 });
 
 test("undo cannot substitute another voter or let a maintainer decide for the tie-breaker", { tags: ["decision.rights","decision.tie-breaker"] }, async () => {
-  const { a, b, start, meet, decision, world } = await desk({ tieBreaker: "bob" });
+  const { a, b, start, meet, decision, world } = await desk({ tieBreaker: "bob" }, [roster]);
   await start();
   await a.cast(0);
   await b.cast(1);
@@ -391,7 +391,7 @@ test("the owner can record a reason and day after an automatic result but cannot
 });
 
 test("starting from the draft applies only the rules and wording the owner saw", { tags: ["decision.start-end","decision.voters"] }, async () => {
-  const { a, decision } = await desk();
+  const { a, decision } = await desk({}, [roster]);
   const initial = await a.get();
   await a.call(updateDecision, { decision, set: { question: "Different press?" } });
   await assert.rejects(a.call(startVote, { decision, review: initial.revision }), only("changed"));
