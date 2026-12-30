@@ -22,7 +22,7 @@ Open **Find in settings** from the command palette, go to **Agents**, and look u
 
 Orbit enforces these boundaries for every request on this device:
 
-- With tools enabled, **AlphainO** can make changes that can be undone right away on this device, including deletions. It asks before making changes that can’t be undone, sending data off the device or editing shared content after reading private notes. Only people can vote, approve or draw conclusions.
+- With tools enabled, **AlphainO** can make changes that can be undone right away on this device, including deletions. It asks before making changes that can’t be undone, sending data off the device or editing shared content after reading private notes. Only people can give approval or make final decisions.
 - Only one request runs at a time on this device; up to 5 more of your own requests wait in line and start automatically in turn, and further requests are refused until space opens.
 - By default, a single run may take at most 60 minutes before Orbit stops it (you can set **Longest run** from 1 to 240 minutes in **Agents** settings). If Obsidian closes during a run, it does not restart automatically; any saved preview stays on this device as described in [Ask an agent from a note](ask-agent.md).
 - Every request leaves only after you see the terms and press to send it. Set your monthly spending estimate and reply length limit under **Agents** in [Choose models and limit the cost](models.md).
