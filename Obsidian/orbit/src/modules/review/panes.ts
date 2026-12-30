@@ -307,7 +307,7 @@ export function openWaitingOperation(
         });
       };
       if (eye.by.agent) {
-        toast(ui.here, { key: "review.open-list", text: WORDS.agentOffer, action: { label: WORDS.show, onPress: show }, lasting: true });
+        toast(ui.here, { key: "review.open-list", text: WORDS.agentOffer, action: { label: WORDS.show, onPress: show }, lasting: true, arrives: true });
         return { shown: "offered" as const };
       }
       show();

@@ -338,7 +338,7 @@ type Operations = Pick<Implementation<typeof alphainoModule>["operations"], "ope
 
 export function chatPage(context: Context, parts: Parts = {}): { readonly draw: Draw; readonly operations: Operations } {
   const pages = new Pages(), asker = given(context, asking), box = derived(() => asker.now.value?.box ?? null), screens = () => context.use(screenService), subjects = subjectsOf(context, screens);
-  const offer = (key: string, text: Words, label: Words, onPress: () => Promise<void>) => { toast(screens().here, { key, text, action: { label, onPress }, lasting: true }); return { shown: "offered" } as const; };
+  const offer = (key: string, text: Words, label: Words, onPress: () => Promise<void>) => { toast(screens().here, { key, text, action: { label, onPress }, lasting: true, arrives: true }); return { shown: "offered" } as const; };
   return {
     draw(screen, stay) { mount(screens().host, screen, stay, surface => pageOf({ context, screens: screens(), subjects, box, parts, pages }, surface)); },
     operations: {
