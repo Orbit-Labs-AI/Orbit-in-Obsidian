@@ -40,7 +40,7 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
   const remarks = (item: ReviewKey, stay: Stay, show: (all: readonly Remark[]) => void): Stop => follow(stay, async () => {
     const register = await reads.register(), named = stay.get(reviews, item)?.file, file = named && canonicalFileKey(register, named, stay);
     const began = file && reviewsOf(stay, register, file).flatMap(one => [...one.requests, ...one.decisions].map(step => step.at)).toSorted()[0];
-    if (!stay.signal.aborted) show(file && began ? remarksOn(stay, register, file, began) : []);
+    if (!stay.signal.aborted) show(file && began ? remarksOn(stay, register, file, began, { workspace: context.workspace.kind, identity: reads.identity }) : []);
   }, [threads, comments]);
 
   const changes: Draw = (screen, stay) => {
