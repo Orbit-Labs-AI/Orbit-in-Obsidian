@@ -4,7 +4,7 @@ import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type May, type Name } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
-import { accepted, acceptorOf, address, assigned, heldOf, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
+import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
 import { proofWho } from "./proof.ts";
 
@@ -112,9 +112,7 @@ export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && 
 export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly Assignee[] =>
   assignees.filter(one => one.person === by.person && (!by.agent || one.to === "agent" && one.agent === by.agent.id));
 
-function authority(by: By, device: string, solo: boolean, maintains: boolean, identity?: Pick<IdentityReads, "proof"> | null, secret?: boolean) {
-  const live = proofWho(solo ? "solo" : "team", by.person, device, identity, { private: secret });
-  const who = proofWho(solo ? "solo" : "team", by.person, device, identity, { old: true, private: secret });
+function heldAuthority(by: By, solo: boolean, maintains: boolean, live: Who, who: Who) {
   const actor = { ...actorOf(by), maintains, solo };
   const stood = (wrote: KnownTask["wrote"]): By | undefined => {
     const now = wrote("status"), author = authorOf(now), person = now && author ? live(author.person, now, "writer") : null;
@@ -124,6 +122,20 @@ function authority(by: By, device: string, solo: boolean, maintains: boolean, id
     ...heldOf(before, who, wrote, nameOfAssignee), submitted: before.status === "in-review" ? stood(wrote) : undefined,
   });
   return { who, actor, stood, heldBy };
+}
+
+function authority(by: By, device: string, solo: boolean, maintains: boolean, identity?: Pick<IdentityReads, "proof"> | null, secret?: boolean) {
+  const workspace = solo ? "solo" : "team";
+  return heldAuthority(by, solo, maintains,
+    proofWho(workspace, by.person, device, identity, { private: secret }),
+    proofWho(workspace, by.person, device, identity, { old: true, private: secret }));
+}
+
+function guardAuthority(by: GuardActor) {
+  const workspace = by.solo ? "solo" : "team";
+  return heldAuthority(by, by.solo, by.maintains,
+    identities(workspace, by.person, by.device),
+    identities(workspace, by.person, by.device, { old: true }));
 }
 
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false, identity?: Pick<IdentityReads, "proof"> | null) {
@@ -171,7 +183,7 @@ export function checkTaskRestoreParent(row: Task, parent: Task | null | undefine
 export const wasAccepted = (row: Task) => row.status === "done" && accepted(row, false) !== null;
 
 export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
-  const { who, actor, stood, heldBy } = authority(by, by.device, by.solo, by.maintains);
+  const { who, actor, stood, heldBy } = guardAuthority(by);
   const under = (parent: TaskKey | null | undefined): boolean => {
     if (!parent) return true;
     const at = change.other(tasks, parent);

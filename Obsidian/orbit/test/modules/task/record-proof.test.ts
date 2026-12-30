@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { identityReads, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
+import { listChanges } from "../../../src/contracts/detail.ts";
 import { createTask, deleteTask, getTask, listDeleted, listTasks, nameOfAssignee, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -63,6 +64,7 @@ test("an unproven or mismatched stamp naming my own device and name is not credi
   strictEqual(proofWho("team", "ada", "mac", unproven)("ada", spoof), null);
   strictEqual(proofWho("team", "ada", "mac", mismatch)("ada", spoof), null);
   strictEqual(proofWho("team", "ada", "mac", proven)("ada", spoof), "ada");
+  strictEqual(proofWho("team", "ada", "mac", null)("ada", spoof), null);
 });
 
 test("a proven task keeps its author, acceptor and status report", async () => {
@@ -100,6 +102,28 @@ test("an unsigned forged task stays readable and credits neither the colleague n
   ok((await bob.me(listTasks, {})).out.tasks.some((one: { key: string }) => one.key === key));
   ok((await alice.me(listTasks, {})).out.tasks.some((one: { key: string }) => one.key === key));
   await rejects(alice.me(updateTask, { tasks: [key], set: { title: "Mine now" } }), only("not-allowed"));
+});
+
+test("#26662 a forged bad-signature act naming a confirmed colleague cannot impersonate task roles or rights", async () => {
+  const { alice, bob, meet, rule, world } = await pair();
+  const key = (await alice.me(createTask, { title: "Real work", editing: "asker" })).out.tasks[0] as TaskKey;
+  await meet();
+  const forged = await world.finish(bob.orbit.store.commit({
+    by: { person: "gh-bob" }, via: "window", op: updateTask.id,
+    do: [bob.orbit.store.table(tasks).change(key, {
+      askedBy: "gh-bob", acceptor: "gh-bob", editing: "asker", assignees: { add: [{ to: "person", person: "gh-bob" }] },
+    })],
+  }));
+  rule.answer = wrote => wrote.act === forged.act ? { state: "unproven", why: "mismatch" } : undefined;
+  await meet();
+  const profile = (await alice.me(getTask, { task: key })).out;
+  deepStrictEqual([profile.people?.askedBy ?? null, profile.people?.acceptor ?? null, profile.assignees.rows], [null, "gh-alice", []]);
+  const look = alice.orbit.stay(alice.orbit.me, new AbortController().signal);
+  const proof = taskProof(look, alice.orbit.me.get(tasks, key)!, { workspace: "team", identity: proofFor(rule) });
+  deepStrictEqual([proof.state, proof.why, needsUnprovenSign(proof)], ["unproven", "mismatch", true]);
+  await rejects(bob.me(updateTask, { tasks: [key], set: { title: "Hijacked" } }), only("not-allowed"));
+  const history = (await alice.me(listChanges, { item: key })).out.changes as readonly { readonly act: string; readonly by: unknown }[];
+  strictEqual(history.find(one => one.act === forged.act)?.by ?? null, null);
 });
 
 test("an unsigned field edit on an already-proven task makes the weakest state unproven while keeping the words", async () => {

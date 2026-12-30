@@ -5,14 +5,26 @@ import { editorModule } from "../../../src/contracts/editor.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { contract, give, implement, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Host, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
 import { accepted } from "../../../src/shared/held.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
 
+export function proven(me: string): Module {
+  const of = contract({ id: "identity", name: { zh: "身份", en: "Identity" }, points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })] });
+  const byline: IdentityReads["byline"] = ({ by }) => {
+    const person = by?.person ?? null, you = person === me && !by?.agent;
+    return { you, name: "", person, agent: by?.agent ? { name: "", model: null, mine: person === me } : null, sure: "known" };
+  };
+  const proof = proofStandIn("proven");
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }) };
+}
 export class Device extends Alone {
+  constructor(world: World, modules: readonly Module[], person = "me", more: Partial<Host> = {}) {
+    super(world, modules.some(one => one.of.id === "identity") ? modules : [...modules, proven(person)], person, more);
+  }
   override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Spring guide" } }; }
 }
 export const module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };

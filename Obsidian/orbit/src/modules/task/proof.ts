@@ -111,7 +111,7 @@ export function proofWho(
   options: { readonly old?: boolean | undefined; readonly private?: boolean | undefined } = {},
 ): Who {
   const base = identities(workspace, me, device, options.old ? { old: true } : undefined);
-  if (workspace === "solo" || options.private || typeof identity?.proof !== "function") return base;
+  if (workspace === "solo" || options.private) return base;
   return (id, wrote, role) => {
     if (!recordStamp(wrote)) return base(id, wrote, role);
     return keepsProof(wrote, { workspace, identity, device, person: me, private: options.private }) ? base(id, wrote, role) : null;
