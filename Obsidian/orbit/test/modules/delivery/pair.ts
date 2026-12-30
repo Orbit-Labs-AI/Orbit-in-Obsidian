@@ -12,7 +12,7 @@ import { tasks } from "../../../src/contracts/task.ts";
 import { contract, give, implement, offer, Orbit, type Module, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
-import { device } from "../../../src/platform/host/device.ts";
+import { device, logKeys } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 import { modelHost } from "../../kit/models.ts";
@@ -47,6 +47,8 @@ export class Mac {
   provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
   messages = false;
+  /** Whether its log is signed as on a real device; whom a message counts for hangs on it. */
+  signs = false;
   kind: "team" | "solo" = "team";
   constructor(name: string, seed: number) {
     this.person = name;
@@ -72,6 +74,7 @@ export class Mac {
     };
     this.orbit = await Orbit.open({
       disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id }, privacy: { tell() {} },
+      ...this.signs && { keys: logKeys(this.host, this.person)! },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
@@ -91,7 +94,11 @@ export class Mac {
     await this.rest();
   }
   async rest() {
-    for (let i = 0; i < 4; i++) await this.orbit.still();
+    for (let i = 0; i < 4; i++) {
+      await this.orbit.still();
+      // A signature takes real time, which this clock doesn't know.
+      if (this.signs) await new Promise(done => setTimeout(done, 5));
+    }
     assert.deepEqual(this.orbit.problems.map(p => [p.where, String(p.error)]), []);
   }
   async press<I, O>(operation: Operation<I, O, never>, input: I, plan?: string) {
@@ -114,6 +121,11 @@ export class Mac {
   }
   async state(request: RequestKey) {
     return (await this.orbit.me.call(status, { request })).out;
+  }
+  /** Rests until the request stands so, five seconds at most. */
+  async reaches(request: RequestKey, state: string) {
+    for (let i = 0; i < 250 && (await this.state(request)).state !== state; i++) await this.rest();
+    assert.equal((await this.state(request)).state, state);
   }
   async permit(other: Mac, yes = true) {
     await this.press(allow, { key: other.address.key, agent, allow: yes });

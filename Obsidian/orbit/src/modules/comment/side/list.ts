@@ -1,5 +1,6 @@
 import { commentModule, listThreads, threadStates, type NotePassage, type ThreadFilter, type ThreadKey } from "../../../contracts/comment.ts";
 import type { Name, Of, Stay, Stop } from "../../../kernel/index.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
 import { asWritten, state, type Group, type Life, type Live, type Words } from "../../../ui/index.ts";
 import type { Talk } from "../note/talks.ts";
 import { drawnQuote, saysOf } from "../window/standing.ts";
@@ -64,8 +65,9 @@ export interface TalkNeed {
   alone(by: { readonly person: string | null; readonly agent: string | null }): boolean;
   /** The first words of what somebody wrote, without the signs of Markdown. */
   previewOf(text: string): string;
+  proofOf?(row: ThreadRow): RecordProof | undefined;
 }
-export function talkOf(row: ThreadRow, { places, drafted, alone, previewOf }: TalkNeed): TalkOf {
+export function talkOf(row: ThreadRow, { places, drafted, alone, previewOf, proofOf }: TalkNeed): TalkOf {
   const { first, last, passages: [passage], comments: count, thread } = row, by = last?.by;
   const isLost = row.passages.length > 0 && row.passages.every(({ anchor, lost }) => { const now = places.get(anchor)?.shown; return now ? saysOf(now).lost === true : lost === true; });
   const state = [
@@ -76,6 +78,7 @@ export function talkOf(row: ThreadRow, { places, drafted, alone, previewOf }: Ta
     last: { who: by && !alone(by) ? asWritten(by.name) : null, at: last?.at ?? null },
     state: state.length ? [state.map(one => one[0]).join("，"), state.map(one => one[1]).join(", ")] : null,
     said: count > 1 && last ? cut(previewOf(last.start), LAST) : null,
+    ...(proofOf ? { proof: proofOf(row) } : {}),
   };
 }
 /** The notes and items of these threads, those with the latest comment first. */

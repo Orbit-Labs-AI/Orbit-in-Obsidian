@@ -40,6 +40,8 @@ export const words = {
   replyCount: ["回复数", "Replies"],
   lastSaid: ["最后的评论", "Last comment"],
   lastBy: ["{who}，{when}", "{who}, {when}"],
+  lastByMark: ["{who}{proof}，{when}", "{who}{proof}, {when}"],
+  lastWhoMark: ["{who}{proof}", "{who}{proof}"],
   passage: ["“{words}”", "“{words}”"],
   unseen: ["标为已解决时，最后的回复还没有读到。", "It was resolved before the last reply had been read."],
   selected: ["不能确定选中的文字在笔记里的位置，所以没有记下。可以在编辑视图里重新选择，或评论整篇笔记。", "Where the selected words stand in the note isn’t certain, so they were not kept. Select them again in the editor, or comment on the whole note."],
