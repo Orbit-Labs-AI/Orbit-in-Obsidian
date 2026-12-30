@@ -79,7 +79,11 @@ as: lines
   }, path);
   await stage.hand.until("the chart", () => document.querySelector(".markdown-preview-view .orbit-trend-chart"));
   await stage.still();
-  const card = await stage.rect(".markdown-preview-view .orbit-card-box"), height = await stage.clear(INNER, card.y + card.height + 28);
+  await stage.hand.until("footnote below the data table", () => !!document.querySelector(".markdown-preview-view .footnotes li"));
+  const foot = await stage.rect(".markdown-preview-view .footnotes li");
+  const height = await stage.clear(INNER, foot.y + foot.height + 24);
   await stage.size(INNER, height);
+  const last = await stage.rect(".markdown-preview-view .footnotes li");
+  if (last.y + last.height > height) throw new Error("footnote outside the note");
   await stage.shot("writing-note", { x: 0, y: 0, width: INNER, height });
 }

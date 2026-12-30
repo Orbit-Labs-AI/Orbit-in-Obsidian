@@ -1,5 +1,6 @@
 import { CHAT, type Stage, openSettingsPage, pressLabel, snapBox, closeModals, fitClean, fitRect } from "../kit.ts";
 import { answer, asks, notes, paths, gatherSolo } from "../story.ts";
+import { targetOf } from "../plates.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import { hosts, routeToStandIn, sampleKeys } from "../../kit/accounts.ts";
 
@@ -21,6 +22,7 @@ async function naturalHeight(stage: Stage, selector: string, width: number, side
 export default async function assistant(stage: Stage): Promise<void> {
   const tell = stage.say.bind(stage);
   const at = paths(stage.language);
+  const search = targetOf("assistant", "search"), chat = targetOf("assistant", "chat"), memory = targetOf("assistant", "memory");
   const providerServer = await stage.providers.serve();
   try {
     await gatherSolo(stage);
@@ -89,23 +91,17 @@ export default async function assistant(stage: Stage): Promise<void> {
       const seaPath = at.home + tell("/现场记录/2026-10-27 海况.md", "/Field log/2026-10-27 Sea state.md");
       const boatPath = at.home + tell("/现场记录/2026-10-28 船期.md", "/Field log/2026-10-28 Boat log.md");
       const seaBase = seaPath.split("/").pop()!.replace(/\.md$/, "");
-      const boatBase = boatPath.split("/").pop()!.replace(/\.md$/, "");
+      await stage.write(at.home + tell("/现场记录/2026-10-26 预警.md", "/Field log/2026-10-26 Warning.md"), tell(
+        "暴雨将至，今晚收回岸边的样方框。", "Rain forecast. Bring in the quadrat frames tonight."));
       await stage.write(seaPath, tell(
-        "整夜大风大雨，浪打上了栈桥，船都没有出港。测波仪最高记到 3.1 米。\n",
-        "Wind and rain all night, waves over the jetty, and no boat left port. The wave gauge read up to 3.1 m.\n"));
+        "整夜大风大雨，测波仪最高记到 3.1 米。", "Wind and rain all night. Waves reached 3.1 m."));
+      await stage.write(at.home + tell("/现场记录/2026-10-27 栈桥.md", "/Field log/2026-10-27 Jetty.md"), tell(
+        "暴雨中浪打上栈桥，封闭入口。", "Rain and waves over the jetty. We closed the gate."));
       await stage.write(boatPath, tell(
-        "昨天停航：浪高 3 米，雨里看不清航标。今天下午恢复。\n",
-        "No trip yesterday: waves of 3 m, and the buoys were out of sight in the rain. Boats run again this afternoon.\n"));
-      await stage.hand.run(async ({ paths: ps, texts }: { paths: string[]; texts: string[] }) => {
-        const vault = (window as any).app.vault;
-        for (let i = 0; i < ps.length; i += 1) {
-          const f = vault.getAbstractFileByPath(ps[i]);
-          if (f) await vault.modify(f, texts[i]);
-        }
-      }, { paths: [at.gale, seaPath, boatPath], texts: [notes(stage.language)[at.gale]!, tell("整夜大风大雨，浪打上了栈桥，船都没有出港。测波仪最高记到 3.1 米。\n", "Wind and rain all night, waves over the jetty, and no boat left port. The wave gauge read up to 3.1 m.\n"), tell("昨天停航：浪高 3 米，雨里看不清航标。今天下午恢复。\n", "No trip yesterday: waves of 3 m, and the buoys were out of sight in the rain. Boats run again this afternoon.\n")] });
+        "昨天雨里看不清航标，今天下午复航。", "The rain hid the buoys yesterday. Boats sail this afternoon."));
 
       await stage.bare();
-      await stage.call("search.open", { words: tell("坏天气", "severe weather"), order: "name" });
+      await stage.call("search.open", { words: tell("坏天气", "severe weather"), order: "changed" });
       await stage.hand.run(() => {
         const ws = (window as any).app.workspace;
         const leaves: any[] = [];
@@ -119,14 +115,14 @@ export default async function assistant(stage: Stage): Promise<void> {
         ws.setActiveLeaf(leaf, { focus: true });
         ws.revealLeaf(leaf);
       });
-      await fitRect(stage, SEARCH_VIEW, 730, consentH, "left");
+      await fitRect(stage, SEARCH_VIEW, search.width, consentH, "left");
       await stage.still();
       const st0 = await stage.call<any>("search.status", {});
       console.log("search before wait " + JSON.stringify({ state: st0.state, notes: st0.notes, meaning: st0.meaning }));
       for (const end = Date.now() + 90_000; Date.now() < end;) {
         const st = await stage.call<any>("search.status", {});
         if (st.meaning?.waits) console.log("search meaning waits " + JSON.stringify(st.meaning.waits));
-        if (st.meaning && st.meaning.all >= 8 && st.meaning.ready >= st.meaning.all) break;
+        if (st.meaning && st.meaning.all >= 10 && st.meaning.ready >= st.meaning.all) break;
         await wait(500);
       }
       console.log("search ready " + JSON.stringify(await stage.call("search.status", {})));
@@ -150,7 +146,7 @@ export default async function assistant(stage: Stage): Promise<void> {
       console.log("search.find semantic matches=0 count " + semHits.length + " of " + (foundRes.found ?? []).length + " files " + JSON.stringify(semHits.slice(0, 4).map((f: any) => f.file)));
       console.log("search pane shows sea note " + await stage.hand.run(({ sel, b }: { sel: string; b: string }) => (document.querySelector<HTMLElement>(sel)?.innerText ?? "").includes(b), { sel: SEARCH_VIEW, b: seaBase }));
       if (!semHits.length) throw new Error("search.find returned no meaning-only hit (matches === 0)");
-      await fitClean(stage, "assistant-search", SEARCH_VIEW, 730, consentH, "left", ".orbit-list-line, [role='row']");
+      await fitClean(stage, "assistant-search", SEARCH_VIEW, search.width, consentH, "left", ".orbit-list-line, [role='row']");
     } finally {
       await runningVec.close();
     }
@@ -165,12 +161,10 @@ export default async function assistant(stage: Stage): Promise<void> {
       ["空斑集中在 B2 低潮线", "Bare patches on B2 low shore", "b2", sLow],
       ["样方数两遍，5% 内可信", "Counts within 5% agree", "method", sErr],
       ["探头用 35.0 海水校准", "Calibrate probe at 35.0", "probe", sProbe],
-      ["退潮后一小时上礁", "Reef visit after low tide", "field", sLow],
       ["两遍相差超 5% 换人复测", "Recount past 5% difference", "method", sErr],
       ["偏差超 0.2 就换电极", "Replace electrode past 0.2", "probe", sProbe],
       ["荔枝螺不是减少的主因", "Whelks not the main cause", "b2", sLow],
       ["报告 11 月 27 日前交保护区", "Report due 27 November", "report", sLow],
-      ["大潮最低潮高 0.3 米", "Spring low tide 0.3 m", "field", sLow],
     ];
     for (const [zhT, enT, subj, src] of memories) {
       const subjWords = subj === "method" ? tell("方法", "Methods") : subj === "probe" ? tell("设备", "Equipment") : tell("秋季调查", "Autumn survey");
@@ -182,7 +176,7 @@ export default async function assistant(stage: Stage): Promise<void> {
       const el = document.querySelector<HTMLElement>(sel);
       return !!el && el.getClientRects().length > 0 && el.innerText.includes("35.0");
     }, MEMORY_VIEW);
-    const memNeed = await naturalHeight(stage, MEMORY_VIEW, 410, "main", 380);
+    const memNeed = await naturalHeight(stage, MEMORY_VIEW, memory.width, "main", 300);
     console.log("assistant memory natural height " + memNeed);
 
     await stage.hand.run(() => {
@@ -192,17 +186,17 @@ export default async function assistant(stage: Stage): Promise<void> {
     await stage.size(1300, 800);
     await stage.openNote(at.report, "source");
     await stage.bare();
-    const last = await stage.ask(asks(stage.language), at.report, 730, [at.gale, at.second]);
+    const last = await stage.ask(asks(stage.language), at.report, chat.width, [at.gale, at.second]);
     last.say(answer(stage.language));
     last.end();
     await stage.hand.until("the answer", (chat: string, words: string) => [...document.querySelectorAll<HTMLElement>(chat)].some(el => el.getClientRects().length && el.innerText.includes(words)), CHAT, tell("还不能写成定论", "Not proven yet"));
     await stage.still();
     await stage.still();
-    const chatNeed = await naturalHeight(stage, CHAT_VIEW, 730, "right", 520);
-    const H2 = Math.min(1300 - consentH - 70, Math.max(memNeed, chatNeed, 480));
+    const chatNeed = await naturalHeight(stage, CHAT_VIEW, chat.width, "right", 340);
+    const H2 = Math.min(1300 - consentH - 70, Math.max(memNeed, chatNeed));
     console.log("assistant chat natural " + chatNeed + ", H2 " + H2 + ", total " + (consentH + 20 + H2 + 40));
     if (consentH + 20 + H2 + 40 > 1300) throw new Error("assistant plate would exceed 1300 px");
-    await fitClean(stage, "assistant-chat", CHAT_VIEW, 730, H2, "right", "");
+    await fitClean(stage, "assistant-chat", CHAT_VIEW, chat.width, H2, "right", "");
 
     await closeModals(stage);
     await stage.call("memory.open", {});
@@ -211,7 +205,7 @@ export default async function assistant(stage: Stage): Promise<void> {
       const el = document.querySelector<HTMLElement>(sel);
       return !!el && el.getClientRects().length > 0 && el.innerText.includes("35.0");
     }, MEMORY_VIEW);
-    await fitClean(stage, "assistant-memory", MEMORY_VIEW, 410, H2, "main", "");
+    await fitClean(stage, "assistant-memory", MEMORY_VIEW, memory.width, H2, "main", "");
   } finally {
     await providerServer.close().catch(() => {});
   }

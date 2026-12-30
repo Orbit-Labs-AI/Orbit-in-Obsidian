@@ -13,17 +13,17 @@ const beside = (...parts: readonly Part[]): Row => ({ beside: parts });
 const above = (...parts: readonly Part[]): Stack => ({ above: parts });
 
 export const plates = {
-  overview: beside(pane("note", 780), above(pane("tasks", 360), pane("comment", 360))),
-  tasks: above(pane("columns", INNER), beside(pane("task", 440), pane("graph", 700))),
+  overview: beside(pane("note", 690), above(pane("tasks", 450), pane("comment", 450))),
+  tasks: above(pane("columns", INNER), beside(pane("task", 340), pane("graph", 800))),
   writing: pane("note", INNER),
   discuss: beside(pane("note", 740), pane("decision", 400)),
   "board-layouts": above(beside(pane("today", 570), pane("list", 570)), pane("table", INNER)),
   "decide-review": beside(pane("decision", 570), pane("compare", 570)),
   "calendar-project": above(beside(pane("month", 600), pane("project", 540)), pane("statistics", INNER)),
-  "inbox-messages": above(beside(pane("inbox", 440), pane("board", 700)), pane("mention", INNER)),
+  "inbox-messages": above(beside(pane("inbox", 380), pane("board", 760)), pane("mention", INNER)),
   sync: beside(above(pane("page", 570), pane("conflict", 570)), pane("history", 570)),
   "people-access": beside(above(pane("members", 720), pane("groups", 720)), above(pane("rules", 420), pane("methods", 420))),
-  assistant: above(beside(pane("consent", 410, 400), pane("search", 730, 400)), beside(pane("chat", 730, 540), pane("memory", 410, 540))),
+  assistant: above(beside(pane("consent", 490, 400), pane("search", 650, 400)), beside(pane("chat", 670, 540), pane("memory", 470, 540))),
   everywhere: beside(above(pane("settings", 750, 340), pane("guide", 750, 340)), pane("phone", 390, 700)),
   blocks: above(beside(pane("form", 560, 420), pane("heatmap", 580, 420)), pane("mermaid", INNER, 260)),
   references: above(beside(pane("cards", 570, 420), pane("picker", 570, 420)), beside(pane("cite", 570, 380), pane("lint", 570, 380))),
