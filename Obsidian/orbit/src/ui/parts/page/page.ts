@@ -88,7 +88,7 @@ export const Page = component({
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
-  words: { more: ["更多", "More"], close: ["关闭搜索", "Close the search"] },
+  words: { more: ["更多", "More"] },
   role: "region",
   keys: [{ press: "/", does: ["打开搜索", "Open search"] }, { press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In search: first clears it, then returns focus"] }],
   states: {
@@ -233,8 +233,7 @@ export const Page = component({
   const close = () => {
     const at = top.current!, finding = at.hasAttribute("data-finding");
     at.removeAttribute("data-finding");
-    const query = step() >= FOLDS.seek && (!from?.isConnected || title.current?.contains(from)) ? at.querySelector<HTMLElement>(".orbit-page-searched > button") : null;
-    const back = query ?? (from?.isConnected ? from : at.querySelector<HTMLElement>(".orbit-page-seek > button"));
+    const back = from?.isConnected ? from : at.querySelector<HTMLElement>(".orbit-page-seek > button");
     from = null;
     if (back?.getClientRects().length || finding) back?.focus(); else (top.current!.ownerDocument.activeElement as HTMLElement | null)?.blur();
   };

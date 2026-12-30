@@ -213,6 +213,16 @@
     }
   }
 
+  .orbit-page-top:not([data-finding]) .orbit-page-find > button {
+    position: absolute;
+    inset-inline-end: 0;
+    pointer-events: auto;
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-find:not([data-stays]) .orbit-page-field {
+    padding-inline-end: calc(var(--orbit-page-find-hint, 0) * var(--orbit-target));
+  }
+
   .orbit-page-top:not([data-finding]) .orbit-page-field {
     flex: none;
     inline-size: var(--orbit-page-find-room, var(--orbit-target));
@@ -246,7 +256,7 @@
   }
 
   .orbit-page-seek,
-  .orbit-page-find > .orbit-unfolding-action,
+  .orbit-page-top:not([data-finding]) .orbit-page-find:not(:focus-within):has(input:placeholder-shown) > button,
   .orbit-page-more[data-folded],
   .orbit-page-top[data-fold="0"] :is(.orbit-page-searched, .orbit-page-second[data-bare]),
   .orbit-page-top:not([data-fold="0"]) .orbit-page-find,

@@ -175,7 +175,7 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
     if (type === viewType(boardMain.id) && expected.fields.includes("Map")) {
       await hand.run(() => {
         const page: HTMLElement = (window as any).app.workspace.activeLeaf.view.contentEl;
-        const clear = page.querySelector<HTMLButtonElement>(".orbit-page-find .orbit-plain-field-clear button");
+        const clear = page.querySelector<HTMLButtonElement>(".orbit-page-find button");
         if (!clear) throw new Error("The Board search has no clear button");
         clear.click();
       });
