@@ -109,6 +109,11 @@
     display: inline-flex;
   }
 
+  /* Where the head is folded the sign stands in More, as the tools do. */
+  .orbit-page-top:not([data-fold="0"]) .orbit-page-guide {
+    display: none;
+  }
+
   /* Where a page is empty its one word leads to the guide; the head says nothing more. */
   .orbit-page:has(.orbit-empty-state[data-guide-word]) .orbit-page-guide {
     display: none;

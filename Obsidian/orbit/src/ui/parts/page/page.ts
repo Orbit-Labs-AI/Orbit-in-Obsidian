@@ -1,5 +1,6 @@
 import { createElement, createRef, type RefObject } from "preact";
 import { component, type State } from "../../component.ts";
+import type { GuideHelp } from "../../guide-help.ts";
 import { hint } from "../../hint.ts";
 import { roomOf, watchRoom } from "../../layers.ts";
 import type { End, Win } from "../../life.ts";
@@ -15,7 +16,7 @@ import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { findKeys, findParts, findSeek } from "./find.ts";
-import { guideSign } from "./guide.ts";
+import { GUIDE_WORD, guideSign } from "./guide.ts";
 
 type Selection = { readonly label: Words; readonly value: State<string> };
 export type Find = Selection & { readonly stays?: boolean };
@@ -254,7 +255,7 @@ export const Page = component({
     ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; measuredSize = ""; fold(); });
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
-  let seen: readonly Line[] = [];
+  let seen: readonly Line[] = [], guideHere: ReturnType<GuideHelp["find"]> = null;
   const offered = menu(() => {
     /** Where something waits stands among the tools, and beside other choices the page that is open needs no line to itself. */
     const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
@@ -278,6 +279,8 @@ export const Page = component({
     const { find } = ui.props.value;
     if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
+    const guide = ui.host.guide, link = guideHere;
+    if (guide && link && step() >= FOLDS.tools && !root.current?.querySelector(".orbit-empty-state[data-guide-word]")) lines.push({ id: "page.guide", label: GUIDE_WORD, icon: "circle-help", section: "change", order: 40, onPress: from => guide.open({ page: link.page, section: link.section }, from.event) });
     return [...lines, ...acted, ...(typeof more === "function" ? more() : more)];
   });
   const others = Object.assign((from: From) => {
@@ -301,6 +304,7 @@ export const Page = component({
             createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
           createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
             const guide = ui.host.guide, link = guide && surface?.kind === "view" ? guide.find(surface.features) : null;
+            guideHere = link;
             return link ? createElement("div", { ...ui.at("guide") }, guideSign(guide, link)) : null;
           }),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
