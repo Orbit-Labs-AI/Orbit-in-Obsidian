@@ -6,7 +6,7 @@ import { sheetIn, standsAs, type Steps } from "./frame.ts";
 import { pullDown } from "./pull.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
-import { place, px, type Align, type Box, type Side } from "./place.ts";
+import { place, px, type Align, type Box, type Placed, type Side } from "./place.ts";
 
 export type Kind = "dialog" | "popover" | "menu" | "hint" | "message";
 export type Reason = "done" | "closed" | "escape" | "back" | "outside" | "anchor" | "replaced" | "owner" | "window";
@@ -390,6 +390,8 @@ function scrollElementIntoRoom(win: Win, layer: Layer, active: HTMLElement, room
 }
 
 const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
+const crosses = (a: Box, b: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }) =>
+  a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top;
 const canFocus = (element: Element) => visible(element) && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled;
 const safeFocus = (element: Element) => canFocus(element) && !element.matches(DANGER);
 export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element =>
@@ -901,14 +903,30 @@ export class Layer implements Steps {
       const caret = caretRectOf(this.#stack.win, anchor as HTMLElement);
       target = { left: box.left, width: box.width, top: caret.top, height: caret.bottom - caret.top };
     }
-    const at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
+    const guide = this.#options.stays === true && !beside ? anchor.closest<HTMLElement>(".orbit-dialog") : null;
+    let at: Placed | null = null, foot = false;
+    if (guide) {
+      const avoid = [box, ...tabbable(guide).map(one => one.getBoundingClientRect())].filter(rect => rect.width > 0 && rect.height > 0);
+      const sides: readonly Side[] = [side, ...(["below", "after", "before"] as const).filter(one => one !== side)];
+      for (const next of sides) {
+        const fit = place({ anchor: target, size, room, side: next, align, gap: GAP_PX, edge: EDGE_PX });
+        if (fit.width < size.width || fit.height < size.height || avoid.some(rect => crosses(fit, rect))) continue;
+        at = fit;
+        break;
+      }
+      if (!at) {
+        const width = Math.min(size.width, room.width - 2 * EDGE_PX), height = Math.min(size.height, room.height - 2 * EDGE_PX);
+        at = { left: room.left + (room.width - width) / 2, top: room.top + room.height - EDGE_PX - height, width, height, side: "below" };
+        foot = true;
+      }
+    } else at = place({ anchor: target, size, room, side, align, gap: GAP_PX, edge: EDGE_PX });
     if (beside && at.height < size.height) {
       const style = this.#stack.win.getComputedStyle(element);
       const start = parseFloat(style.paddingTop) + element.clientTop;
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
       applyRoomVars(element, this.#stack.win, { ...room, top: at.top + start, height: Math.max(0, at.height - border - padding) });
     }
-    element.dataset.side = at.side;
+    element.dataset.side = foot ? "foot" : at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
       maxWidth: at.width < size.width ? px(at.width) : "",
