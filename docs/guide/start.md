@@ -38,7 +38,7 @@ The guide’s first page lists four steps: write a task, comment on a note, find
 
 The first time you open a module on this device, a card introduces its controls. Close it at any point. The guide lets you replay these introductions or reset them to appear again.
 
-Where help is available, choose **How this works** (the question mark) in the page’s **More** menu, the dialog tools or beside a settings heading to open the relevant section.
+Where help is available, the **How this works** question mark stands in the page header; on a narrow screen the header folds and it moves into **More**. It also stands in dialog tools and beside settings headings. Choose it to open the relevant section.
 
 ## Five things to try
 

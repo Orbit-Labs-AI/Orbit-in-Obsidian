@@ -46,7 +46,7 @@ On a computer, disabling a feature removes its ribbon and status bar icons. To h
 
 Under General, let Orbit follow Obsidian’s language or choose Simplified Chinese or English. Views, commands and dialogs update immediately. Open threads stay open and note text doesn’t change.
 
-In General’s window look, choose Orbit’s own light and dark look (which follows Obsidian’s light/dark setting) or your own theme. You can also run **Use Orbit's own look** or **Go back to my own theme**. Switching back to Orbit’s look restores the theme you had before. The **Workspace** row identifies who uses this vault from its files. On a computer, start setup there to share a personal vault with others.
+In General’s window look, choose Orbit’s own light and dark look (which follows Obsidian’s light/dark setting) or your own theme. You can also run **Use Orbit's own look** or **Go back to my own theme**. Switching back to your own theme restores the theme you had before. The **Workspace** row identifies who uses this vault from its files. On a computer, start setup there to share a personal vault with others.
 
 Set **Default text width** to 700–1700 px on this device. With a note open, use the desktop status bar slider or run **Make text wider**, **Make text narrower** or **Reset text width**. A note’s `editor-width` property takes precedence.
 

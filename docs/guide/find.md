@@ -34,9 +34,9 @@ Remote search can send queries and passages to a provider. Ranking results needs
 
 ## Search PDF, pictures and tables
 
-Orbit searches text in PDFs, Word documents, canvases and text files. On macOS and Windows it can also read PNG, JPEG, WebP and HEIC images and scanned PDF pages. Text recognition runs locally. macOS supports Chinese and English; Windows needs the matching recognition language packs and codecs for WebP or HEIC.
+On a computer, Orbit searches text in PDFs, Word documents, canvases and text files. On macOS and Windows it can also read PNG, JPEG, WebP and HEIC images and scanned PDF pages. Text recognition runs locally. macOS supports Chinese and English; Windows needs the matching recognition language packs and codecs for WebP or HEIC.
 
-On Linux, phones and tablets, pictures and scanned pages are found by file name only. The same applies if Windows lacks a required language pack or codec. Orbit tells you what it couldn’t read. On phones and tablets, a request for excerpts can still read embedded text in a PDF up to 20 MB.
+On phones and tablets, Orbit searches only attachment names, not their contents; to search inside attachments, use a computer. On Linux, pictures and scanned pages are found by file name only, and the same applies on Windows when a required language pack or codec is missing. Orbit tells you what it couldn’t read. On phones and tablets, a request for excerpts can still read embedded text in a PDF up to 20 MB.
 
 ## Open the place
 

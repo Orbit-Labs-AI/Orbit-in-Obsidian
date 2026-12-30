@@ -42,6 +42,6 @@ For records with a placeholder author or from before a device reset, run **Open 
 
 ## The copy from before
 
-Before replacing `community-plugins.json` or `hotkeys.json`, Orbit keeps the original in local storage outside the vault for 30 days. If there’s no room, it stops before replacing the file. Old settings and drafts stay in place. To recover a single setting, look up its value in the old plugin’s backed-up `data.json`.
+Before replacing `community-plugins.json` or `hotkeys.json`, Orbit keeps the original in local storage outside the vault for 30 days. If there’s no room, it stops before replacing the file. Old settings and drafts stay untouched in place; Orbit doesn’t back up or copy `data.json`. To recover a single setting, open it in the old plugin’s folder and copy the value by hand.
 
 To switch back, enable the earlier plugins in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit-Ob/` but the old plugins cannot show them.

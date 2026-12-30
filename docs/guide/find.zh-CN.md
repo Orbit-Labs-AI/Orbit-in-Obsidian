@@ -34,9 +34,9 @@
 
 ## 搜索 PDF、图片和表格
 
-Orbit 能搜索 PDF、Word 文档、白板和文本文件中的文字。macOS 和 Windows 还可以识别 PNG、JPEG、WebP、HEIC 图片和 PDF 扫描页上的文字。识别在本地完成。macOS 自带中英文识别功能，Windows 需要相应的文字识别语言包，WebP 和 HEIC 图片还需要对应的解码器。
+在电脑上，Orbit 能搜索 PDF、Word 文档、白板和文本文件中的文字。macOS 和 Windows 还可以识别 PNG、JPEG、WebP、HEIC 图片和 PDF 扫描页上的文字。识别在本地完成。macOS 自带中英文识别功能，Windows 需要相应的文字识别语言包，WebP 和 HEIC 图片还需要对应的解码器。
 
-在 Linux、手机和平板上，只能按文件名查找图片和扫描页。Windows 缺少所需语言包或解码器时也是如此。Orbit 会说明哪些内容未能读取。手机和平板在请求摘录时，仍能读取不超过 20 MB 的 PDF 中的内嵌文字。
+在手机和平板上，Orbit 只搜索附件名称，不搜索附件内容；要搜索附件里的文字，请使用电脑。在 Linux 上，只能按文件名查找图片和扫描页；Windows 缺少所需语言包或解码器时也是如此。Orbit 会说明哪些内容未能读取。手机和平板在请求摘录时，仍能读取不超过 20 MB 的 PDF 中的内嵌文字。
 
 ## 打开所在位置
 
