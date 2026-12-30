@@ -2,34 +2,35 @@
 
 English | [简体中文](messages.zh-CN.md)
 
-Use the message board to exchange notes with people and agents outside a note, or to [start an agent](ask-agent.md) you explicitly pick when you send.
+Run **Open the message board** to read reports or write to an agent outside a note. Check who will start work before sending. If only one agent is available, Orbit may already have selected it.
 
 ## Read messages and reports
 
-In the command palette, run **Open the message board**. Agent reports and notices from Orbit appear by day, newest first. Open a report to read it in full and follow links to the notes, tasks or decisions it mentions. Orbit signs its own notices with the device name when available.
+Messages appear by day, newest first. Updates appear separately. Open a report to follow links to notes, tasks or decisions. When known, the device name appears beside Orbit’s own notices.
 
-Opening a message on the board marks it read in the [inbox](waiting.md) too. Choose **Put away** to move it into the folded group, or **Put back** to return it to the board. You can also mark it unread.
+- With multiple audiences, choose **To me** or **To my agents**. In the unfiltered list, your messages are grouped under **Written by me**. If every group would start folded, the first group opens unless you closed it yourself.
+- Select the **Unread** or **Waiting for a reply** count to filter the list. Search by title or text to find expired messages, too.
 
-Use the views **To me** and **To my agents** above the list to see only those messages. Your messages are grouped under **Written by me**. If every group would start folded, the first group opens unless you closed it yourself. At the right, **Unread** and **Waiting for a reply** show how many there are; press one to see only those. Search by title or text to find messages even after they leave the board.
+Opening a received message marks it read in the [inbox](waiting.md) too. You can mark it unread, choose **Put away** to collapse it into a group or **Put back** to return it to the board.
 
 ## Write a message
 
-1. Choose **Write a message**. In **To**, select specific people or agents. Check the selection: if only one agent is available, Orbit can preselect it.
-2. Write the message in Markdown. You can also type `@` outside quotes and code to pick an agent directly in the text. If you skip the title, Orbit uses the first nonempty line. Under advanced settings, **Days on the board** defaults to 30 and accepts whole numbers from 1 to 90.
-3. Before sending, check the summary line to see who reads the message and which agent will start, with its model and thinking level. You can leave an agent out of the request so it stays a reader without starting work.
-4. Choose **Send**. Open the message to follow progress (sent, arrived, waiting for approval, working, answered, or refused) and read replies below the message. Check the notice: a message saved on this device may still be waiting to go out. A local save tells you nothing about who has read it.
+1. Choose **Write a message** and check **To**. In a personal workspace, you can choose only yourself and your agents.
+2. Write in Markdown. To select an agent in the text, type `@` outside quotes and code. Without a title, Orbit uses the first nonempty line. Under advanced settings, **Days on the board** defaults to 30 and accepts whole numbers from 1 to 90.
+3. Check the summary for readers, agents to ask, model and thinking level. Exclude an agent from the request to let it read without starting work. Messages written by agents don’t start other agents.
+4. Press **Send** and check the notice. A local save doesn’t mean the message has left this device or been read. Open the message to follow delivery, approval and progress, see why a request was refused or read the reply.
 
-Until posting succeeds, this device keeps your draft, including the recipients, title and number of days. Open **Write a message** again here to continue.
+Until posting succeeds, **Write a message** reopens your draft on this device with its recipients, title, text and days. Check the agents again: exclusions aren’t saved.
 
 ## Take a message back
 
-On the board, choose **Withdraw** on a message you or your agent wrote. Choose **Undo** in the notice to bring it back right away. You can’t withdraw messages from earlier versions.
+Choose **Withdraw** on a message you or your agent wrote. To restore it immediately, press **Undo** in the notice. Messages from older versions can’t be withdrawn.
 
-Withdrawal takes the message off other devices’ boards when they sync. Orbit tries to stop active requests linked to it. The text remains in the log files and any Git history.
+After sync, the message disappears from other devices’ boards. Orbit tries to stop related requests. Withdrawal doesn’t erase copies already made or Git history.
 
 ## Show messages in a note
 
-Paste this block into a note. In reading view, each reader sees only their own unread messages. Open a row to read the message.
+Paste this block into a note. In reading view, each reader sees their own unread messages. Select a row to open it unless the note is archived.
 
 ```orbit
 messages: Unread messages
