@@ -133,8 +133,11 @@ function modelRows({ now: { choice, terms, blocked, signIn }, payers, models, us
     zh: terms.here ? "你的问题和相关内容由这台设备处理。" : "你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发送给这个服务商。可以随时查看发送条件，或收回同意。",
     en: terms.here ? "This device processes your questions and their context." : "Your questions, and the notes and pictures that AlphainO reads to answer them, go to this provider. You can read the terms or take your consent back at any time.",
   }, { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } });
-  else if (signIn && !blocked) row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, signIn.notice, {
-    words: signIn.receives ?? called(signIn.label),
+  else if (signIn && !blocked) row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, {
+    zh: "你的问题，以及 AlphainO 为回答而读到的笔记、说明和图片，会经这台电脑上的 Pi 发送给所选模型的服务商。可以随时查看发送条件。",
+    en: "Your questions, and the notes, instructions and pictures that AlphainO reads to answer them, go through Pi on this computer to the model’s provider. You can read the terms at any time.",
+  }, {
+    words: signIn.receives ? { zh: signIn.receives.zh, en: signIn.receives.en.slice(0, 1).toUpperCase() + signIn.receives.en.slice(1) } : called(signIn.label),
     act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } },
   });
   if (usage.lines.length) row("model.spent", { zh: "本月用量", en: "Use of this month" }, {

@@ -278,7 +278,9 @@ test("Agents page follows every state of plan-models.md: empty desktop vs phone,
   deepStrictEqual(paysRow.control.act.input, { page: "agents", setting: programPaths.id });
   const receivesRow = connected.lines().find(one => one.id === "model.receives");
   ok(receivesRow?.kind === "row");
-  strictEqual(receivesRow.what?.en, PI_NOTICE.en);
+  match(receivesRow.what?.en ?? "", /go through Pi on this computer to the model’s provider/);
+  match(receivesRow.what?.zh ?? "", /经这台电脑上的 Pi 发送给所选模型的服务商/);
+  ok(receivesRow.control && "words" in receivesRow.control && receivesRow.control.words.en === "The provider of the model that Pi uses");
   ok(receivesRow.control && "act" in receivesRow.control && receivesRow.control.act && "opens" in receivesRow.control.act && receivesRow.control.act.opens === reading);
   ok(!connected.lines().some(one => one.id === "model.spent"), "no monthly API usage row when nothing spent on API");
 
@@ -298,6 +300,28 @@ test("Agents page follows every state of plan-models.md: empty desktop vs phone,
   await noModelPi.settle();
   strictEqual(noModelPi.opened.dialogs.at(-1)?.id, choosing.id, "settingUp opens model picker when Pi is connected and no model is chosen");
   noModelPi.end.abort();
+
+  const signedOutUnchosen = await open({
+    pi: {
+      accounts: [makePiAccount({
+        models: [],
+        blocked: { why: "program-signed-out", says: { zh: "Pi 未登录。", en: "Pi is signed out." } },
+      })],
+    },
+  });
+  signedOutUnchosen.hooks.emitSetUp!(signedOutUnchosen.stay);
+  await signedOutUnchosen.settle();
+  strictEqual(signedOutUnchosen.opened.dialogs.length, 0, "signed-out Pi without a chosen model does not open an empty model picker");
+  deepStrictEqual(signedOutUnchosen.opened.settings.at(-1), { page: "agents", setting: programPaths.id });
+  signedOutUnchosen.end.abort();
+
+  const gonePi = await open();
+  await gonePi.press(choose, { model: PI_MODEL, level: "medium" });
+  gonePi.piState.accounts = [makePiAccount({ models: [] })];
+  gonePi.hooks.emitSetUp!(gonePi.stay);
+  await gonePi.settle();
+  strictEqual(gonePi.opened.dialogs.at(-1)?.id, choosing.id, "settingUp opens model picker when the chosen Pi model is gone");
+  gonePi.end.abort();
 });
 
 test("PickModel renders the Pi sign-in group first with Included in your plan and ReadTerms shows the Pi notice cleanly", { tags: ["model.choose", "model.disclosure"] }, async t => {
