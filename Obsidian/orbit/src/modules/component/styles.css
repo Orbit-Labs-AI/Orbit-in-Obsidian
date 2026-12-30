@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-block {
     --orbit-kb: 0px;
+    --orbit-submit-space: 7rem;
     container-type: inline-size;
     margin-block: 0 1.25rem;
   }
@@ -16,8 +17,57 @@
   .orbit-root[data-orbit-form] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 16px;
     padding-block-end: var(--orbit-kb);
+  }
+
+  /* In the text of a note a form is as tight as the text; the room for a problem comes with the problem. */
+  [data-orbit-form] .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble {
+    display: none;
+  }
+
+  /* The signs stand in the margin beside the first line, below each other: never over what the block shows. A finger has a long press instead. */
+  .orbit-block > .orbit-root {
+    position: relative;
+  }
+
+  .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 100%;
+    z-index: 1;
+    inline-size: 28px;
+    min-inline-size: 28px;
+    justify-content: center;
+    padding-inline: 0;
+    min-block-size: 28px;
+    block-size: 28px;
+    transition: opacity var(--orbit-quick);
+  }
+
+  .cm-embed-block .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    inset-block-start: 28px;
+  }
+
+  .cm-embed-block:has(> .orbit-block) {
+    overflow: visible !important;
+    contain: layout !important;
+  }
+
+  .cm-embed-block:has(> .orbit-block) > .embed-actions {
+    inset: 0 -28px auto auto !important;
+  }
+
+  .orbit-block:not(:hover, :focus-within) > .orbit-root > .orbit-unfolding-action:first-child:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+
+  @media (hover: none) {
+    .orbit-block > .orbit-root > .orbit-unfolding-action:first-child:not(:focus-visible) {
+      inset-inline: auto 0;
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 
   .orbit-block-says-slot,
@@ -28,7 +78,7 @@
 
   [data-orbit-form] :is(.orbit-root > *, .orbit-plain-field-input, .orbit-writing-field),
   .orbit-root[data-orbit-form] > * {
-    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
+    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + var(--orbit-submit-space));
   }
 
   .orbit.orbit-action-row:is([data-orbit-button], [data-orbit-form-submit]),
@@ -38,7 +88,7 @@
 
   [data-orbit-form-submit][data-kb-open] {
     position: sticky;
-    inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
+    inset-block-end: 0px;
     z-index: 2;
     padding-block: 8px;
     background: var(--orbit-ground);

@@ -60,13 +60,17 @@ test("at 360px long names, absences and notes each occupy just one of two lines"
     const detail = title.nextElementSibling as HTMLElement | null;
     return {
       height: body.offsetHeight, title: title.title, clipped: title.scrollWidth > title.clientWidth, right: title.getBoundingClientRect().right, name: title.innerText, mark: !!title.querySelector(".orbit-person-mark"),
-      detail: detail?.innerText, ellipsis: getComputedStyle(title).textOverflow,
+      detail: detail?.innerText, detailTitle: detail?.title, ellipsis: getComputedStyle(title).textOverflow,
+      detailClipped: !!detail && detail.scrollWidth > detail.clientWidth, detailEllipsis: detail ? getComputedStyle(detail).textOverflow : "",
       lines: [...body.children].map(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))),
     };
   }));
   assert.deepEqual(rows.map(r => r.lines), [[1, 1], [1, 1], [1, 1], [1, 1]]);
   assert.equal(new Set(rows.map(r => r.height)).size, 1);
   assert.ok(rows.every(r => r.mark && r.ellipsis === "ellipsis"));
+  assert.ok(rows[1]!.detailClipped && rows[1]!.detailEllipsis === "ellipsis");
+  assert.ok(rows[2]!.detailClipped && rows[2]!.detailEllipsis === "ellipsis");
+  assert.deepEqual([rows[1]!.detailTitle, rows[2]!.detailTitle].map(t => t!.trim()), [rows[1]!.detail, rows[2]!.detail]);
   assert.ok(rows[0]!.clipped && rows[0]!.right <= 360);
   assert.equal(rows[0]!.title, "Long".repeat(10));
   assert.equal(rows[0]!.name, rows[0]!.title);

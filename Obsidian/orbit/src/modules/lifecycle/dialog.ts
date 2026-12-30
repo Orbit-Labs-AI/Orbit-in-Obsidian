@@ -62,7 +62,7 @@ const words = {
   failed: ["操作失败，请重试。", "Could not complete this action. Please try again."],
   blocked: ["无法修改文件，请检查占用情况和写入权限。", "Could not change the file. Check whether it is in use or write-protected."],
   again: ["再试一次", "Try again"], back: ["恢复 {what}", "Restore {what}"], restored: ["已恢复 {what}。", "Restored {what}."],
-  cancel: ["取消", "Cancel"], close: ["关闭", "Close"],
+  cancel: ["取消", "Cancel"],
 } as const satisfies Record<string, Words>;
 
 function summary(action: Action, { roots, goes }: Plan, label: Words) {
@@ -137,10 +137,20 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
     const name = roots.length === 1 ? shortName(roots[0]!.path) : "";
     if (name) surface.title(fill(words.title, { action: act, name }));
     const become = (ticket: string) => new Promise<Outcome>(done => {
-      stay.answer(result, { ticket }, outcome => {
+      let settled = false;
+      let stop: (() => void) | undefined;
+      const finish = (outcome: Outcome) => {
+        if (settled) return;
+        settled = true;
+        stop?.();
+        done(outcome);
+      };
+      stop = stay.answer(result, { ticket }, outcome => {
+        if (settled) return;
         waits.value = outcome.state === "retrying";
-        if (outcome.state !== "pending" && outcome.state !== "retrying") done(outcome);
+        if (outcome.state !== "pending" && outcome.state !== "retrying") finish(outcome);
       });
+      if (settled) stop();
     });
     const go = async ({ event }: From) => {
       const { plan, choices } = current.peek(), keep: string[] = [], stayAtts: string[] = [];
@@ -179,21 +189,20 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
     const warn = (text: Words) => h(AlertBar, { tone: "warn", text });
     const button = (label: Words, onPress: (from: From) => void, tone: "quiet" | "main" | "danger" = "quiet") =>
       h(Button, { key: label[1], label, onPress, tone });
-    const leave = (label: Words) => button(label, () => screen.close());
     return () => {
       const { plan, choices } = current.value, trouble = stuck.value;
       if (trouble) {
         const { outcome, taken } = trouble, what = amount(taken), problem = outcome.state === "changed" ? words.changed : words.blocked;
         return [
           warn(taken.length ? fill(deleting ? words.halfDelete : words.halfArchive, { problem, what }) : problem),
-          h(ActionRow, { label: act, end: [
+          h(ActionRow, { label: act }, [
+            button(words.again, again, "main"),
             taken.length > 0 && button(fill(words.back, { what }), async ({ event }) => {
               await stay.call(undo, { act: outcome.act }, { press: screen.pressed(event) });
               screen.close();
               toast(ground, { key: outcome.act, text: fill(words.restored, { what }) });
             }),
-            leave(words.close), button(words.again, again, "main"),
-          ] }),
+          ]),
         ];
       }
       const folds = linked(choices);
@@ -208,7 +217,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
         !!plan.links && sentence(words.links, { notes: counted(plan.links, "篇笔记", "other note", "other notes") }, "side"),
         folds.length > 0 && h(Disclosure, { label: words.more, place: `lifecycle.${action}`, folds }),
         waits.value && h(AlertBar, { text: words.waits }),
-        h(ActionRow, { label: act, end: [leave(words.cancel), button(act, go, deleting ? "danger" : "main")] }),
+        h(ActionRow, { label: act }, [button(act, go, deleting ? "danger" : "main"), button(words.cancel, () => screen.close())]),
       ];
     };
   });

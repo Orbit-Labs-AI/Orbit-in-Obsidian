@@ -15,7 +15,7 @@ const written = ({ zh, en }: { zh: string; en: string }): Words => [zh, en];
 
 export function partRows(rows: readonly Row[], total: CostRecord | null, stop: (part: Row["part"]) => (from: From) => Promise<void>, folded = true): Child {
   if (!rows.length) return null;
-  const cost = costOf(total), title = fill(["Swarm · {n} 项", rows.length === 1 ? "1 part" : "{n} parts"], { n: rows.length });
+  const cost = costOf(total), title = fill(["Swarm · {n} 项", rows.length === 1 ? "1 subtask" : "{n} subtasks"], { n: rows.length });
   const summary: Words = cost ? [`${title[0]} · ${cost[0]}`, `${title[1]} · ${cost[1]}`] : title;
   const draw = () => rows.map(row => {
     const doing = isActive(row.state), agent = Object.hasOwn(programKinds, row.agent) ? written(programKinds[row.agent as ProgramKind]) : asWritten(row.agent);
@@ -36,7 +36,7 @@ export const drawSwarm = (host: () => Host): Draw => (screen, stay) => {
   const { request: root } = screen.input as { request: RequestKey };
   mount(host(), screen, stay, ({ watch }) => {
     const problem = state<Words | null>(null);
-    const summary = watch<Summary | null>(show => stay.answer(listParts, { root }, show, error => { problem.value = error instanceof Refusal ? written(error.says) : ["无法读取 Swarm 进度。", "Cannot read swarm progress."]; }), null);
+    const summary = watch<Summary | null>(show => stay.answer(listParts, { root }, show, error => { problem.value = error instanceof Refusal ? written(error.says) : ["无法读取 Swarm 进度。", "Cannot read Swarm progress."]; }), null);
     const stop = (part?: Row["part"]) => async ({ event }: From): Promise<void> => {
       problem.value = null;
       try {
@@ -52,7 +52,7 @@ export const drawSwarm = (host: () => Host): Draw => (screen, stay) => {
       return [
         problem.value && sentence(["{why}", "{why}"], { why: problem.value }, "side"),
         data?.active ? h(Button, { label: ["全部停止", "Stop all"], icon: "circle-stop", onPress: stop() }) : null,
-        data && (data.parts.length ? partRows(data.parts, data.totalCost, stop, false) : sentence(["这个请求没有 Swarm 子任务。", "This request has no parts."], {}, "side")),
+        data && (data.parts.length ? partRows(data.parts, data.totalCost, stop, false) : sentence(["这个请求没有 Swarm 子任务。", "This request has no Swarm subtasks."], {}, "side")),
       ];
     };
   });

@@ -48,6 +48,12 @@
     cursor: pointer;
   }
 
+  /* The sign at the end of the tabs stands on the edge of what is above and below it. */
+  .orbit-disclosure-end > .orbit-unfolding-action:last-child,
+  .orbit-disclosure-more > .orbit-unfolding-action:last-child {
+    margin-inline-end: var(--orbit-hang);
+  }
+
   .orbit-disclosure-tab[data-open] {
     font-weight: 600;
     background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 calc(100% - 1px) / 100% 2px no-repeat;
@@ -63,8 +69,27 @@
       min-block-size: var(--orbit-target);
     }
 
+    /* The room of a finger lies around each word alike, so that all words stand at one distance. */
+    .orbit-disclosure[data-as="tabs"] .orbit-disclosure-line {
+      gap: 2px;
+      margin-inline-start: -9px;
+    }
+
+    .orbit-disclosure-tab {
+      justify-content: center;
+      padding-inline: 9px;
+    }
+
     .orbit-disclosure-tab[data-open] {
+      background-origin: content-box;
       background-position: 0 calc(100% - 7px);
+    }
+
+    /* The last sign keeps its whole target inside the line and still stands on its right edge. */
+    .orbit-disclosure :is(.orbit-disclosure-end, .orbit-disclosure-more) > .orbit-unfolding-action:last-child[data-words="icon"] {
+      margin-inline-end: 0;
+      justify-content: flex-end;
+      padding-inline: calc(var(--orbit-target) - var(--orbit-text) * 1.125) 0;
     }
   }
 }

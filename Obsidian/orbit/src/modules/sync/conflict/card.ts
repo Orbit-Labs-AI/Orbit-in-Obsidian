@@ -155,7 +155,7 @@ export function card(context: Context) {
     const ui = context.use(screens), open = () => ui.open(conflictDialog, input);
     if (!by.agent) { await open(); return { shown: "dialog" }; }
     const offer = toast(ui.here, {
-      key: showConflicts.id, lasting: true,
+      key: showConflicts.id, lasting: true, arrives: true,
       text: ["Agent 请你核对两版内容。", "Your agent wants you to compare two versions."],
       action: { label: ["核对", "Compare"], onPress: open },
     });

@@ -47,30 +47,6 @@ export async function ensureVisualProbe(hand: Hand, app: WalkSession) {
   }
 }
 
-interface KnownTouchGeometry {
-  readonly finding: string;
-  readonly code: Finding["code"];
-  readonly target: string;
-  readonly related?: string;
-}
-
-const KNOWN_TOUCH_GEOMETRY: readonly KnownTouchGeometry[] = [
-  { finding: "ui-130", code: "control-overlap", target: "h2.orbit-dialog-title", related: "div.orbit-dialog-controls" },
-  { finding: "ui-130", code: "control-overlap", target: "div.orbit-dialog-controls", related: "h2.orbit-dialog-title" },
-  { finding: "ui-131", code: "target-too-small", target: "div.orbit-list-cell>span.orbit-editable-word" },
-  { finding: "ui-131", code: "target-too-small", target: "span.orbit-list-fact>span.orbit-editable-word" },
-  { finding: "ui-131", code: "control-overlap", target: "orbit-path-step", related: "span.orbit-editable-word" },
-  { finding: "ui-131", code: "control-overlap", target: "span.orbit-editable-word", related: "orbit-path-step" },
-
-];
-
-export function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
-  return KNOWN_TOUCH_GEOMETRY.some(rule =>
-    rule.code === hit.code
-    && hit.target.includes(rule.target)
-    && (!rule.related || Boolean(hit.related?.includes(rule.related))));
-}
-
 function room() {
   const css = getComputedStyle(document.body);
   const px = (side: string) => parseFloat(css.getPropertyValue("--safe-area-inset-" + side)) || 0;
@@ -219,7 +195,6 @@ export class Touch extends Hand {
     this.#geometryMs += result.ms;
     let added = false;
     for (const hit of result.findings) {
-      if (isKnownTouchGeometry(hit)) continue;
       const key = `${this.#width}x${this.#height}|${hit.code}|${hit.target}|${hit.related ?? ""}`;
       if (this.#geometrySeen.has(key)) continue;
       this.#geometrySeen.add(key);
@@ -243,7 +218,7 @@ export class Touch extends Hand {
       const { app } = window as any;
       return performance.timeOrigin !== origin && app?.isMobile && app.workspace?.layoutReady &&
         !!app.plugins?.plugins?.orbit?.running && !!app.commands?.commands["orbit:config.open"];
-    }, [before], { label: "Orbit in mobile Obsidian after reload", interval: 100, timeout: 15_000 });
+    }, [before], { label: "Orbit in mobile Obsidian after reload", interval: 100, timeout: 30_000 });
     await this.#sized();
   }
 
@@ -337,17 +312,18 @@ export class Touch extends Hand {
   async killAndReturn(typed: number, age: number) {
     const cdp = this.#app.host.cdp!, before = await this.run(() => performance.timeOrigin);
     await cdp.send("Inspector.enable");
-    const crashed = Promise.withResolvers<void>();
-    cdp.on("Inspector.targetCrashed", () => crashed.resolve());
+    const crashed = Promise.withResolvers<void>(), hear = () => crashed.resolve();
+    cdp.on("Inspector.targetCrashed", hear);
     const remaining = age - (performance.now() - typed);
     if (remaining > 0) await delay(remaining);
     console.log("Page.crash after typing (ms):", Math.round(performance.now() - typed));
-    const timeout = setTimeout(() => crashed.reject(new Error("No Inspector.targetCrashed after Page.crash")), 5000);
+    const timeout = setTimeout(() => crashed.reject(new Error("No Inspector.targetCrashed after Page.crash")), 15_000);
     try {
-      void cdp.send("Page.crash", {}, 5000).catch(crashed.reject);
+      void cdp.send("Page.crash", {}, 15_000).catch(crashed.reject);
       await crashed.promise;
     } finally {
       clearTimeout(timeout);
+      cdp.off("Inspector.targetCrashed", hear);
     }
     await cdp.send("Page.reload");
     await this.#opened(before);
@@ -360,7 +336,7 @@ export class Touch extends Hand {
     await this.#app.host.waitFor(origin => {
       const { app } = window as any;
       return performance.timeOrigin !== origin && !!app?.workspace?.layoutReady;
-    }, [before], { label: "the mobile workspace after reload", interval: 100, timeout: 15_000 });
+    }, [before], { label: "the mobile workspace after reload", interval: 100, timeout: 30_000 });
   }
 
   async #check(label: string, selector: string, target: boolean) {

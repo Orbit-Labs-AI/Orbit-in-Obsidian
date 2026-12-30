@@ -4,6 +4,10 @@
     max-inline-size: 22em;
   }
 
+  :not([data-stands="sheet"]) > .orbit-menu:has([data-places]) {
+    max-inline-size: 32em;
+  }
+
   :is([data-side="after"], [data-side="before"]):has(> .orbit-menu) {
     margin-block: -7px 0;
   }
@@ -29,6 +33,18 @@
     border-block-start: 1px solid var(--orbit-line);
   }
 
+  /** The other pages are looked for by sign and place: two columns keep all of them in sight. */
+  .orbit-menu-section[data-places] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (hover: none) {
+    .orbit-menu-section[data-places] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   .orbit-menu-line,
   .orbit-menu-nothing {
     display: flex;
@@ -43,13 +59,28 @@
   .orbit-menu-line[data-level] {
     padding-inline-start: 32px;
   }
+
+  /* A fact stands at the end of the line where both have room, else below the name. */
+  .orbit-menu-words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    column-gap: 16px;
+  }
+
   .orbit-menu-sign,
+  .orbit-menu-check,
   .orbit-menu-beside {
     flex: none;
     align-self: start;
     inline-size: 1.125em;
     padding-block: 0.15em;
     color: var(--orbit-soft);
+  }
+
+  .orbit-menu-check {
+    color: var(--orbit-here);
   }
 
   .orbit-menu-line[data-on] > .orbit-menu-sign {

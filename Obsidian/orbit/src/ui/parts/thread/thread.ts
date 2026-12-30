@@ -562,7 +562,7 @@ export const Thread = component({
           density: "inline",
           reason: empty?.reason ?? ["还没有评论，可以从下面写下第一条。", "No entries yet. Start the thread below."],
           exits: look === "talk" ? empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })) : undefined,
-        }), look === "exchange" && empty?.starters?.length && createElement("div", { ...part("starters"), key: "starters" },
+        }), look === "exchange" && !!empty?.starters?.length && createElement("div", { ...part("starters"), key: "starters" },
           empty.starters.slice(0, 3).map((starter, at) => createElement(Button, { key: at, label: starter.label, onPress: starter.onPick })))]
         : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, entries[index]!.id === firstUnread, away)),
         spacer(rows.below, below));

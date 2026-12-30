@@ -1,4 +1,4 @@
-import type { Handoff, Why } from "../../contracts/agent.ts";
+import { codeOnly, type Handoff, type Why } from "../../contracts/agent.ts";
 import { askProgram, programs, type ProgramModel } from "../../contracts/crew.ts";
 import { processes } from "../../contracts/services.ts";
 import { Refusal, type Context, type Speaker } from "../../kernel/index.ts";
@@ -61,6 +61,6 @@ export async function converse(context: Context, { handoff, launch, harness, sta
   }
 }
 
-export function report(context: Context, error: unknown): void { if (!context.signal.aborted) context.work.once("failed", "now", () => { throw error; }); }
+export function report(context: Context, error: unknown): void { if (!context.signal.aborted) context.work.once("failed", "now", () => { throw codeOnly(error); }); }
 /** What a refusal on the way to a program means for the run. */
 export const whyRefused = (error: unknown): Why => error instanceof Refusal ? "changed" : "unavailable";

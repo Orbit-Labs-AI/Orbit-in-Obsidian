@@ -1,5 +1,7 @@
 import { collection, contract, dialog, flag, give, key, list, maybe, moment, number, one, operation, orNull, setting, settingsPart, shape, signal, text, whole, writes, type Name, type Of } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
 import { keyUsers, otherWays } from "./auth.ts";
+import { programs } from "./crew.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { rankers, vectorMakers } from "./search.ts";
 import { localEmbeddings, net, surroundings, workers } from "./services.ts";
@@ -69,8 +71,8 @@ export const longestAnswer = setting({
   at: "agents/runs", order: 5,
   name: { zh: "单次回答 Token 上限", en: "Maximum tokens per answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
-    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，超出即截断并给出提示。若所选模型自身上限更低则以模型为准；设为 0 表示交由模型自行决定。",
-    en: "Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.",
+    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，达到上限即截断并给出提示。若所选模型自身上限更低则以模型为准。若模型无法遵守上限，则不会发送问题，并会说明原因；设为 0 表示交由模型自行决定。",
+    en: "Caps the number of tokens one answer may use, reasoning included; an answer that reaches the cap is cut there and marked. Lower model-specific caps still apply; 0 lets the model decide. If a model can't keep to a cap, nothing is sent and Orbit says why.",
   },
   words: [
     { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },
@@ -121,6 +123,7 @@ const wanted = {
 const option = shape({
   model: modelName, name: text(200), provider, providerName: text(80), levels: list(level, 20),
   seesPictures: flag(), window: whole(0, most), longest: whole(0, most), price, dearest: price, chosen: flag(), blocked,
+  inPlan: maybe(flag({ zh: "是否包含在已有订阅中，不按 API 计费", en: "Whether this model is part of an existing plan rather than billed by API" })),
 });
 const payer = shape({ account, provider, label: text(60), state: one(accountStates), inUse: flag(), blocked,
   usedUp: flag({ zh: "服务商因为额度、余额或请求太多，没有接受这个账号的上一次提问", en: "The provider turned the last question of this account away because of its allowance, its credit or too many requests" }),
@@ -140,7 +143,9 @@ export const status = operation({
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
   output: shape({
-    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms), blocked,
+    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms),
+    signIn: maybe(shape({ account, label: text(60), notice: words, receives: maybe(words) })),
+    blocked,
   }),
   example: { input: {} },
 });
@@ -340,6 +345,7 @@ export const modelModule = contract({
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
+  reads: [programs, requests],
   operations: {
     checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, localInfo, manageLocal, recordServerCheck, reserveRequest, settleRequest, status, updateServer,
   },

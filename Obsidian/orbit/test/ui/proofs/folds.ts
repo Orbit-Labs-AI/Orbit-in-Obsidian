@@ -92,4 +92,30 @@ export const folds: readonly Proof[] = [
     });
     assert.deepEqual(info, { openId: "facts", inSight: true, hasMore: true, body: "Inside Facts" });
   } },
+  { name: "tabs in a 352 px grid column stay inside it and fold behind More before any frame", async run({ screen }) {
+    const info = await screen.run(async () => {
+      const { createElement: e, Disclosure, sentence } = orbit;
+      orbit.speak("en");
+      const tabs = [
+        ["subtasks", "Subtasks", "1/300"],
+        ["comments", "Comments", "2"],
+        ["notes", "Notes", "24"],
+        ["relations", "Relations", "3"],
+        ["history", "History", ""],
+      ].map(([id, name, count]) => ({ id: id!, name: [name!, name!] as const, ...(count ? { count } : {}), says: [name!, name!] as const, draw: () => sentence([`Inside ${name}`, `Inside ${name}`], {}) }));
+      const frame = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      window.requestAnimationFrame = () => 0;
+      window.cancelAnimationFrame = () => {};
+      orbit.stand("narrow-grid", () => e(Disclosure, { label: ["其余内容", "Everything else"], as: "tabs", place: "proof:352", folds: tabs }), "display:grid;grid-template-columns:minmax(0,1fr);width:352px;padding:0");
+      await Promise.resolve();
+      await Promise.resolve();
+      window.requestAnimationFrame = frame;
+      window.cancelAnimationFrame = cancel;
+      const box = document.querySelector("#narrow-grid")!.getBoundingClientRect();
+      const tabsRect = [...document.querySelectorAll<HTMLElement>("#narrow-grid .orbit-disclosure-tab")].map(tab => Math.round(tab.getBoundingClientRect().right));
+      return { boxRight: Math.round(box.right), tabsRight: Math.max(...tabsRect), count: tabsRect.length, hasMore: Boolean(document.querySelector("#narrow-grid .orbit-disclosure-more")) };
+    });
+    assert.ok(info.tabsRight <= info.boxRight + 1, JSON.stringify(info));
+    assert.ok(info.hasMore && info.count < 5, JSON.stringify(info));
+  } },
 ];

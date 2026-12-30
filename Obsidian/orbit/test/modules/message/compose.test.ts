@@ -14,7 +14,7 @@ import {
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { files, offer, type Host, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
-import { draftRecordKey, isSendShortcut, namesOfPicks, outcomeOf, parseDaysInput } from "../../../src/modules/message/compose.ts";
+import { draftRecordKey, isSendShortcut, namesOfPicks, outcomeOf, parseDaysInput, scrollToReveal } from "../../../src/modules/message/compose.ts";
 import { dedupeRecipients, defaultRecipients, discoverSoloRecipients, recipientKey } from "../../../src/modules/message/recipients.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -131,11 +131,12 @@ test("solo recipient discovery merges localAgents, mine places, history agents a
     recipientKey({ to: "agent", person: "ada", agent: "alphaino" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "codex" }, true),
     recipientKey({ to: "agent", person: "ada", agent: "scout" }, true),
-    recipientKey({ to: "agents-of", person: "ada" }, true),
     recipientKey({ to: "person", person: "ada" }, true),
   ]);
+  assert.equal(choices.some(c => c.recipient.to === "agents-of"), false, "agents-of wildcard is retired from picker");
   assert.equal(choices[0]!.option.person?.status, "ready", "local agent status should win over remote duplicate");
   assert.equal(choices[1]!.option.note?.[1], "On Mac mini");
+  assert.equal(choices[1]!.place?.device, "d-mini");
   assert.ok(!choices.some(c => c.recipient.to === "everyone"), "solo never exposes everyone");
   assert.ok(!choices.some(c => c.id.includes("bob-bot")), "solo never exposes non-mine places");
   assert.ok(!choices.some(c => c.id.includes("legacy-bot")), "old legacy records do not invent active solo recipients");
@@ -461,4 +462,11 @@ test("isSendShortcut, parseDaysInput, and namesOfPicks handle platform shortcuts
     ]),
     [{ from: 0, to: 5, target: { to: "file", file: "file:abc" } }],
   );
+});
+
+test("scrollToReveal lifts a composer foot below the dialog body by just enough to clear its edge", { tags: ["message.write"] }, () => {
+  assert.equal(scrollToReveal(518, 451), 75, "a composer foot below the dialog body scrolls up into view with an 8px gap");
+  assert.equal(scrollToReveal(512, 451), 69, "the Send button alone needs only enough scroll to clear the edge");
+  assert.equal(scrollToReveal(320, 451), 0, "a visible Send button leaves the dialog body where it is");
+  assert.equal(scrollToReveal(459, 451, 8), 16, "a Send button inside the gap still clears the edge");
 });

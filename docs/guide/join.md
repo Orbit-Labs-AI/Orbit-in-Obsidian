@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. If a first-start window opens because a setting needs your choice, its title names the vault and it closes when you press **Start**. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 
@@ -38,7 +38,7 @@ Every device that syncs the vault holds a copy of the vault's files, so removing
 
 ## What the team sets, and what stays yours
 
-Settings work as described in [Change a setting](settings.md#change-a-setting). When you press an underlined word in a setting sentence, the card shows where a change counts: **For the whole team**, **On all your devices**, or **On this device only**.
+Settings work as described in [Change a setting](settings.md#change-a-setting). The words at the right of a section's heading say where its changes count: **For the whole team**, **All your devices** or **This device**.
 
 - Team settings show a lock sign to members who are not maintainers and display **This setting counts for the whole team; only a maintainer can change it**.
 - When the team sets a suggested value for a personal or device setting that differs from yours, the setting shows the suggested value below its explanation. Press the arrow beside its name to follow the team's value again.

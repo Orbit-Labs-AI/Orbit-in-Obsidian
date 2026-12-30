@@ -7,6 +7,7 @@ import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reco
 import { followers, followWords } from "./compose-follow.ts";
 import { dated } from "./calendar.ts";
 import { noteMarks } from "./editor.ts";
+import { eraseDependents } from "./erase.ts";
 import { acts as componentActs, kinds as componentKinds, nameSources as componentNames, noteAct } from "./component.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -16,7 +17,7 @@ import {
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Tx, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
-import { act, detailModule, itemKind, items, openNew, parts as itemParts, unitOf } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew, parts as itemParts, tabs, unitOf } from "./detail.ts";
 import { clipboard } from "./services.ts";
 import { progress as progressPoint, waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -861,7 +862,7 @@ export const defaultDue = setting({
   },
 });
 
-const on = itemKind("task"), relationsTab = { id: "relations", name: { zh: "关联", en: "Relations" }, order: 200 } as const;
+const on = itemKind("task");
 const f = tasks.fields, givenTo = each(assignee, limits.members, one => one.person + (one.to === "agent" ? "/" + one.agent : ""), f.assignees.says);
 export const taskItem = on.item({
   name: { zh: "任务", en: "Task" }, icon: "circle-check",
@@ -875,9 +876,9 @@ export const taskItem = on.item({
     canceled: on.field(maybe(day()), { name: { zh: "取消日期", en: "Canceled" }, in: "sentence" }),
     repeat: on.field(repeat, { name: taskFields.repeat, icon: "repeat", in: "facts", says: { zh: "{value}重复", en: "repeats {value}" }, write: ({ key, revision }, value) => act(repeatTask, { tasks: [key], repeat: value }, [revision]) }),
     priority: on.field(f.priority, { name: taskFields.priority, icon: "flag", in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
-    tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
+    tags: on.field(f.tags, { name: taskFields.tags, icon: "tag", in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
-    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
+    estimate: on.field(f.estimate, { name: taskFields.estimate, icon: "timer", in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision, was, names }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? ""), ...names && { names } }, ...(was !== undefined && { descriptionDigest: digest(was) }) }, [revision]) }),
@@ -907,7 +908,7 @@ export const taskItem = on.item({
   parts: {
     description: on.part({ name: taskFields.description, place: "centre", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
     subtasks: on.part({
-      name: other["subtasks"]!, place: "folded", order: 100, as: "rows", waits: true, says: { one: { zh: "1 个子任务", en: "1 subtask" }, many: { zh: "{n} 个子任务", en: "{n} subtasks" } },
+      name: other["subtasks"]!, place: "folded", order: 100, as: "rows", waits: true, empty: { zh: "还没有子任务", en: "No subtasks yet" }, says: { one: { zh: "1 个子任务", en: "1 subtask" }, many: { zh: "{n} 个子任务", en: "{n} subtasks" } },
       add: {
         name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
         chosen: ({ key }, all, rank) => act(moveTask, { tasks: all.map(one => one.key), parent: key, rank }, all.map(one => one.revision)),
@@ -915,17 +916,17 @@ export const taskItem = on.item({
       move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
     }),
     prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
-      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, tab: relationsTab, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
+      name: { zh: "它在等", en: "It waits for" }, place: "folded", order: 200, tab: tabs.relations, as: "rows", says: { one: { zh: "在等 1 项", en: "waits for 1" }, many: { zh: "在等 {n} 项", en: "waits for {n}" } },
       add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { prerequisites: { add: all.map(one => one.key) } } }, []) },
       move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
     }),
-    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, tab: relationsTab, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "folded", order: 210, tab: tabs.relations, as: "rows", says: { one: { zh: "1 项在等它", en: "1 waits for it" }, many: { zh: "{n} 项在等它", en: "{n} wait for it" } } }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: taskFields.related, place: "folded", order: 220, tab: relationsTab, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
+      name: taskFields.related, place: "folded", order: 220, tab: tabs.relations, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
       add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
     files: on.part<"file">({
-      name: taskFields.files, place: "folded", order: 230, tab: relationsTab, as: "rows",
+      name: taskFields.files, place: "folded", order: 230, tab: tabs.relations, as: "rows",
       says: { one: { zh: "1 篇笔记", en: "1 note" }, many: { zh: "{n} 篇笔记", en: "{n} notes" } },
       add: {
         name: { zh: "关联笔记", en: "Link notes" },
@@ -1018,11 +1019,12 @@ export const taskModule = contract({
     beside, ties,
   ],
   gives: [
-    give(itemParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 140, as: "own" } }),
+    give(itemParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 236, tab: tabs.relations, as: "own" } }),
     taskBlockKind,
     taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(eraseDependents, { id: "task.erase-staying", feature: "store.erase-dialog", data: { of: tasks.id } }),
     give(followers, { id: "task.follow-move", feature: "task.follows-page", data: { kind: "tasks" } }),
     give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),

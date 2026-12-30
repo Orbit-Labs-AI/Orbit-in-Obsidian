@@ -2,6 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import type { End, Life } from "../../life.ts";
+import { frontsChanged } from "../../layers.ts";
 import { clamp } from "../../place.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -51,7 +52,7 @@ export interface MarginLines {
   onMoved(run: () => void): End;
 }
 
-const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4, REST_MS = 400, TYPE_QUIET_MS = 800;
+const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4, MARKS_BESIDE_PX = 64, REST_MS = 400, TYPE_QUIET_MS = 800;
 
 /** Changes the width of the text and keeps the first line that can be seen where it is. */
 function still({ scroller, text }: MarginLines, change: () => void) {
@@ -61,7 +62,7 @@ function still({ scroller, text }: MarginLines, change: () => void) {
   if (first && before !== undefined && scroller.scrollTop > 0) scroller.scrollTop += first.getBoundingClientRect().top - before;
 }
 
-const inLayer = (node: Node | null): boolean => node instanceof Element && Boolean(node.closest(".orbit-menu, .orbit-popover"));
+const inLayer = (node: Node | null): boolean => Boolean((node as Element | null)?.closest?.(".orbit-menu, .orbit-popover"));
 
 export const Margin = component({
   id: "margin",
@@ -188,11 +189,15 @@ export const Margin = component({
     return life.after(wait, () => { if (over.peek() && !hasSelection() && ground.clock.now() - lastTypedAt >= TYPE_QUIET_MS) rests.value = true; });
   });
 
+  let openCard: Element | null = null;
+  life.own(() => { if (openCard) frontsChanged(ground); });
   ui.drawn(() => {
     const now = new Map([...root.current?.querySelectorAll<HTMLElement>(":scope > [data-card]") ?? []].map(element => [element.dataset.card!, element] as const));
     for (const [id, element] of drawn) if (now.get(id) !== element) { sizes.delete(element); drawn.delete(id); }
     for (const [id, element] of now) if (!drawn.has(id)) { drawn.set(id, element); if (!asMarks.peek()) sizes.add(element); }
     arrange();
+    const shown = root.current?.querySelector(":scope > .orbit-margin-card[data-open]") ?? null;
+    if (shown !== openCard) { openCard = shown; frontsChanged(ground); }
     const open = content.peek()?.open, page = root.current?.ownerDocument;
     if (hadFocus && page && (page.activeElement === page.body || !page.activeElement)) (root.current!.querySelector<HTMLElement>(open == null ? `[data-card="${CSS.escape(last ?? "")}"] > button` : ":scope > [data-open]"))?.focus({ preventScroll: true });
     hadFocus = false;
@@ -223,7 +228,7 @@ export const Margin = component({
     if (way) { event.preventDefault(); ui.props.peek().onWidth(clamp(width.peek() + way * STEP_PX, LEAST_WIDTH, MOST_WIDTH)); }
   };
   const edge = () => {
-    if (asMarks.value) return MARK_EDGE_PX;
+    if (asMarks.value) return text.value === null || finger.value ? MARK_EDGE_PX : Math.max(MARK_EDGE_PX, (pane.value.width - text.value) / 2 - MARKS_BESIDE_PX);
     if (room.value !== "free" || text.value === null) return GUTTER;
     const side = (pane.value.width - text.value) / 2;
     return side - width.value - Math.min(48, Math.max(GUTTER, (side - width.value) / 2));

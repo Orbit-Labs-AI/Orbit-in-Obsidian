@@ -32,8 +32,34 @@ export interface TeamGuardOutcome {
   canBegin: boolean | null;
 }
 
-export async function ensureTeamGuard(call: GuardCall, options: { folder?: string; canFound?: boolean } = {}): Promise<TeamGuardOutcome> {
-  const first = await call<GuardStatusValue>("guard.status", {}, false);
+export interface TeamGuardOptions {
+  folder?: string;
+  canFound?: boolean;
+  waitMs?: number;
+  stepMs?: number;
+}
+
+const FOUND_WAIT_MS = 15_000;
+const JOIN_WAIT_MS = 20_000;
+const STEP_MS = 250;
+
+const sleep = (ms: number) => ms > 0 ? new Promise<void>(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+
+function occupied(team: GuardCallOutcome<TeamStatusValue>): boolean {
+  return team.ok && (team.value?.verified === true || (team.value?.maintainers?.length ?? 0) > 0);
+}
+
+export async function startOrbitTeam(
+  call: GuardCall,
+  options: TeamGuardOptions = {}
+): Promise<TeamGuardOutcome> {
+  const cfg = await call("config.update", { set: { "sync.git": true }, for: "device" }, true);
+  if (!cfg.ok) throw new Error("config.update sync.git failed: " + cfg.error);
+  return ensureTeamGuard(call, options);
+}
+
+export async function ensureTeamGuard(call: GuardCall, options: TeamGuardOptions = {}): Promise<TeamGuardOutcome> {
+  let first = await call<GuardStatusValue>("guard.status", {}, false);
   if (!first.ok) throw new Error("guard.status failed: " + first.error);
   if (!first.value?.setup) {
     return { found: false, configured: true, method: "already-configured", canBegin: null };
@@ -41,26 +67,72 @@ export async function ensureTeamGuard(call: GuardCall, options: { folder?: strin
   let canBegin: boolean | null = null;
   let beginError = "";
   let found = false;
-  const team = await call<TeamStatusValue>("guard.team-status", {}, false);
+  let team = await call<TeamStatusValue>("guard.team-status", {}, false);
+  const stepMs = options.stepMs ?? STEP_MS;
   if (team.ok) {
     canBegin = team.value?.canBegin === true;
-    if (canBegin && options.canFound !== false) {
-      const begun = await call("guard.begin-team", { folder: options.folder ?? "" }, true);
-      if (begun.ok) found = true;
-      else beginError = begun.error;
+    if (options.canFound === false) {
+      const deadline = Date.now() + (options.waitMs ?? JOIN_WAIT_MS);
+      while (first.value?.setup && Date.now() < deadline) {
+        await call("sync.now", {}, false);
+        await sleep(stepMs);
+        first = await call<GuardStatusValue>("guard.status", {}, false);
+        if (!first.ok) throw new Error("guard.status failed: " + first.error);
+        if (!first.value?.setup) break;
+        team = await call<TeamStatusValue>("guard.team-status", {}, false);
+        if (team.ok) canBegin = team.value?.canBegin === true;
+      }
+      if (!first.value?.setup) {
+        return { found: false, configured: true, method: "already-configured", canBegin };
+      }
+    } else {
+      const deadline = Date.now() + (options.waitMs ?? FOUND_WAIT_MS);
+      while (!canBegin && first.value?.setup && !occupied(team) && Date.now() < deadline) {
+        await sleep(stepMs);
+        team = await call<TeamStatusValue>("guard.team-status", {}, false);
+        if (!team.ok) break;
+        canBegin = team.value?.canBegin === true;
+        first = await call<GuardStatusValue>("guard.status", {}, false);
+        if (!first.ok) throw new Error("guard.status failed: " + first.error);
+      }
+      if (!first.value?.setup) {
+        return { found: false, configured: true, method: "already-configured", canBegin };
+      }
+      if (canBegin) {
+        const begun = await call("guard.begin-team", { folder: options.folder ?? "" }, true);
+        if (begun.ok) found = true;
+        else beginError = begun.error;
+      }
     }
   }
-  const after = await call<GuardStatusValue>("guard.status", {}, false);
+  let after = await call<GuardStatusValue>("guard.status", {}, false);
   if (!after.ok) throw new Error("guard.status failed: " + after.error);
   if (!after.value?.setup) {
     return { found, configured: true, method: found ? "begin-team" : "already-configured", canBegin };
   }
+  if (found) {
+    for (let i = 0; i < 10 && after.ok && after.value?.setup; i++) {
+      await sleep(100);
+      after = await call<GuardStatusValue>("guard.status", {}, false);
+    }
+    if (!after.ok) throw new Error("guard.status failed: " + after.error);
+    if (!after.value?.setup) {
+      return { found, configured: true, method: "begin-team", canBegin };
+    }
+  }
   const setup = after.value.setup;
   const resolved = await call(setup.operation, setup.input, true);
-  const verify = await call<GuardStatusValue>("guard.status", {}, false);
+  let verify = await call<GuardStatusValue>("guard.status", {}, false);
   if (!verify.ok) throw new Error("guard.status failed: " + verify.error);
+  if (verify.value?.setup && (found || resolved.ok)) {
+    for (let i = 0; i < 10 && verify.ok && verify.value?.setup; i++) {
+      await sleep(100);
+      verify = await call<GuardStatusValue>("guard.status", {}, false);
+    }
+    if (!verify.ok) throw new Error("guard.status failed: " + verify.error);
+  }
   if (!verify.value?.setup) {
-    return { found, configured: true, method: found ? "begin-team+config-update" : "config-update", canBegin };
+    return { found, configured: true, method: found ? (resolved.ok ? "begin-team+config-update" : "begin-team") : "config-update", canBegin };
   }
   if (!resolved.ok) {
     const parts: string[] = [];

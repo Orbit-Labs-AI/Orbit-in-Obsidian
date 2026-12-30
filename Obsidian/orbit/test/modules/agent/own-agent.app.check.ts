@@ -93,7 +93,6 @@ const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "agents" });
     });
     await pressBelow("connect", "Connect an account");
@@ -222,10 +221,16 @@ const MARKED = "nine of them pay", passage: Steps = [
       await hand.key("Escape", "Escape", 27);
       await hand.until("closed", () => !document.querySelector(".orbit-dialog"));
     } else {
-      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .markdown-source-view .cm-sizer .cm-content');
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
-    const marginPath = await hand.run(() => Boolean(document.querySelector(".orbit-margin")) && !document.querySelector('.workspace-leaf-content[data-type="orbit-comment.side"]'));
+    const marginPath = await hand.run(() => {
+      const visible = (selector: string) => {
+        const el = document.querySelector<HTMLElement>(selector);
+        return Boolean(el && el.getClientRects().length > 0);
+      };
+      return visible(".orbit-margin") && !visible('.workspace-leaf-content[data-type="orbit-comment.side"]');
+    });
     await hand.run((words: string, openNew: boolean) => {
       const { app } = window as any, { editor } = app.workspace.activeEditor, from = editor.getValue().indexOf(words);
       editor.replaceRange("eleven of them pay", editor.offsetToPos(from), editor.offsetToPos(from + words.length));

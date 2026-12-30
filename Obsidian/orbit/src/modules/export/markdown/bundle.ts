@@ -5,6 +5,7 @@ import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges, FileText } from "../../../shared/markdown/text.ts";
 import type { Span } from "../../../shared/markdown/tree.ts";
 import { decodeEntities, findCloseTag, htmlTagAt, URL_ATTRS, type HtmlLimits } from "../../../shared/outgoing/helpers.ts";
+import { safePrivateLinkWords } from "../note/flow.ts";
 import { isWhole, listTaken, type Cut, type FileRef, type NoteRef, type Outgo, type Outgoing, type Ways } from "../../../shared/outgoing.ts";
 import type { Diagram, Join, Slugs, Travel } from "../../../shared/travel.ts";
 import { planNames, relativeLink, safeName } from "./names.ts";
@@ -22,6 +23,8 @@ export interface MarkdownSource {
   readonly vault: string;
   readonly breaks: boolean;
   shared(path: string): boolean;
+  sharedTarget?(path: string): boolean;
+  privatePath?(path: string): boolean;
   read(path: string): Promise<{ readonly text: string; readonly version: string }>;
   follow(target: string, from: string): string | null;
   asset(path: string): Omit<BundleFile, "to"> | null;
@@ -78,7 +81,12 @@ interface CheckContext {
 }
 
 const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
-const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>"')\]]/;
+const LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):/;
+const OBSIDIAN_SCHEME = /\bobsidian:/;
+const ADDRESS_TOKEN = /[^\s<>"()\]]+/g;
+const COLON_SOURCE = /[:&%]/;
+const PATH_SOURCE = /[\/\\?&%]/;
+const AUTOLINK = /<([a-z][a-z0-9+.-]*:[^<>\s]*)>/gi;
 const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
 const UNC_PATH = /(?:^|[\s("'=])(?:\\\\|\/\/)[a-z0-9._-]+(?:\\|\/)[^\s\\/"'<>]+/;
 const MD_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_\x60{|}~])/g;
@@ -101,8 +109,8 @@ function decodeValue(raw: string, markdown: boolean, control: RegExp): string {
   return current;
 }
 
-function unfold(raw: string, control: RegExp = TEXT_CONTROL): string {
-  return decodeValue(raw, true, control).replaceAll("\\", "/").normalize("NFC").toLowerCase();
+function unfold(raw: string, control: RegExp = TEXT_CONTROL, markdown = true): string {
+  return decodeValue(raw, markdown, control).replaceAll("\\", "/").normalize("NFC").toLowerCase();
 }
 
 function uncUnsafe(raw: string): boolean {
@@ -110,10 +118,24 @@ function uncUnsafe(raw: string): boolean {
   return UNC_PATH.test(clean);
 }
 
-function bareUnsafe(text: string): boolean {
+function schemeUnsafe(text: string, markdown: boolean): boolean {
+  if (!PATH_SOURCE.test(text)) return false;
+  for (const token of text.matchAll(ADDRESS_TOKEN)) {
+    const raw = token[0]!;
+    if (!COLON_SOURCE.test(raw) || !PATH_SOURCE.test(raw)) continue;
+    const decoded = unfold(raw, TEXT_CONTROL, markdown).replace(WEB_URL, " ");
+    const slash = decoded.lastIndexOf("/");
+    if (slash > 0 && LOCAL_SCHEME.test(decoded.slice(0, slash))) return true;
+    const query = decoded.lastIndexOf("?");
+    if (query > 0 && OBSIDIAN_SCHEME.test(decoded.slice(0, query))) return true;
+  }
+  return false;
+}
+
+function bareUnsafe(text: string, markdown: boolean): boolean {
   if (uncUnsafe(text)) return true;
-  const withoutWeb = unfold(text).replace(WEB_URL, " ");
-  return BARE_LOCAL_SCHEME.test(withoutWeb) || BARE_LOCAL_PATH.test(withoutWeb);
+  const withoutWeb = unfold(text, TEXT_CONTROL, markdown).replace(WEB_URL, " ");
+  return BARE_LOCAL_PATH.test(withoutWeb) || schemeUnsafe(text, markdown);
 }
 
 function resolveEmitted(from: string, path: string): string | null {
@@ -152,7 +174,7 @@ function destinationUnsafe(raw: string, context: CheckContext, from: string): bo
 }
 
 function contentUnsafe(raw: string, context: CheckContext): boolean {
-  if (bareUnsafe(raw)) return true;
+  if (bareUnsafe(raw, false)) return true;
   const folded = folderKey(unfold(raw).replace(WEB_URL, " "));
   for (const key of context.localKeys) if (folded.includes(key)) return true;
   return false;
@@ -268,7 +290,8 @@ function checkText(text: string, context: CheckContext, to: string) {
     at = Math.max(at, span.to);
   }
   if (at < text.length) masked += text.slice(at);
-  if (bareUnsafe(masked)) unsafe();
+  if (bareUnsafe(masked, true)) unsafe();
+  for (const autolink of masked.matchAll(AUTOLINK)) if (destinationUnsafe(autolink[1]!, context, to)) unsafe();
 }
 
 function checkPaths(name: string, tos: readonly string[], context: CheckContext) {
@@ -280,13 +303,30 @@ function checkPaths(name: string, tos: readonly string[], context: CheckContext)
   if (context.vaultKey && folderKey(name) === context.vaultKey) unsafe();
 }
 
-function filterPrivate(out: Outgoing, from: string, resolved: ReadonlyMap<string, string | null>): Outgoing {
+interface LeftOut {
+  readonly private: boolean;
+  readonly raw: string;
+}
+
+function filterPrivate(out: Outgoing, from: string, resolved: ReadonlyMap<string, string | null>, leftOut: ReadonlyMap<string, LeftOut>): Outgoing {
   const cuts = out.cuts.map((cut): Cut => {
-    const ref = cut.ref;
-    const target = ref && resolved.get(from + "\0" + ("target" in ref ? ref.target : ref.note));
-    if (target === null) return { from: cut.from, to: cut.to, kind: cut.kind, does: "out", what: "", insert: "" };
+    const ref = cut.ref, rawTarget = ref ? ("target" in ref ? ref.target : ref.note) : "";
+    const info = ref ? leftOut.get(from + "\0" + rawTarget) : undefined;
+    if (info) {
+      const span = out.source.slice(cut.from, cut.to);
+      if (/^\s*\[[^\]]*\]:/.test(span)) return { from: cut.from, to: cut.to, kind: cut.kind, does: "out", what: "", insert: "" };
+      if (info.private && cut.kind === "vault-link") {
+        const words = safePrivateLinkWords(cut.insert, info.raw);
+        return { from: cut.from, to: cut.to, kind: cut.kind, does: words ? "changed" : "out", what: "", insert: words };
+      }
+      if (!info.private && cut.kind === "vault-link") {
+        return { from: cut.from, to: cut.to, kind: cut.kind, does: cut.insert ? "changed" : "out", what: "", insert: cut.insert };
+      }
+      return { from: cut.from, to: cut.to, kind: cut.kind, does: "out", what: "", insert: "" };
+    }
+    const target = ref && resolved.get(from + "\0" + rawTarget);
     if (!cut.inner) return cut;
-    const inner = filterPrivate(cut.inner, target ?? from, resolved);
+    const inner = filterPrivate(cut.inner, target ?? from, resolved, leftOut);
     if (inner.text === cut.inner.text) return { ...cut, inner };
     const previous = cut.inner.text.split("\n"), lines = cut.insert.split("\n");
     const insert = inner.text.split("\n").map((line, i) => {
@@ -314,26 +354,45 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     const addresses = new Set<string>(), files = new Map<string, BundleFile>(), cuts: Cut[] = [];
     const texts: { to: string; text: string }[] = [];
     const loaded = new Map<string, Awaited<ReturnType<MarkdownSource["read"]>>>();
-    const guard = (path: string) => {
-      if (!source.shared(path)) noNote();
+    const rootInitial = new Map<string, boolean>(), deps = new Set<string>();
+    const targetOk = (path: string) => (source.sharedTarget ?? source.shared)(path);
+    const rootOk = (path: string) => rootInitial.get(path) ? source.shared(path) : targetOk(path);
+    const guardRoot = (path: string) => {
+      if (!rootInitial.has(path)) rootInitial.set(path, source.privatePath?.(path) ?? false);
+      if (!rootOk(path)) noNote();
+      touched.add(path);
+    };
+    const guardDep = (path: string) => {
+      if (!targetOk(path)) noNote();
+      deps.add(path);
       touched.add(path);
     };
     const check = () => {
       signal.throwIfAborted();
-      for (const path of touched) if (!source.shared(path)) noNote();
+      for (const path of rootInitial.keys()) if (!rootOk(path)) noNote();
+      for (const path of deps) if (!targetOk(path)) noNote();
     };
-    const read = async (path: string) => {
+    const readRoot = async (path: string) => {
       signal.throwIfAborted();
-      guard(path);
-      const known = loaded.get(path);
-      if (known) return known;
+      guardRoot(path);
       const now = await source.read(path);
-      guard(path);
+      guardRoot(path);
       const note = { text: new FileText(now.text).text, version: now.version };
       loaded.set(path, note);
       return note;
     };
-    for (const path of roots) await read(path);
+    const read = async (path: string) => {
+      signal.throwIfAborted();
+      guardDep(path);
+      const known = loaded.get(path);
+      if (known) return known;
+      const now = await source.read(path);
+      guardDep(path);
+      const note = { text: new FileText(now.text).text, version: now.version };
+      loaded.set(path, note);
+      return note;
+    };
+    for (const path of roots) await readRoot(path);
     const parts: { title: string; text: string }[] = [];
     const titles = roots.map(path => path.split("/").at(-1)!.replace(/\.md$/i, ""));
     const headingsOf = (path: string) => parse(loaded.get(path)!.text).roots.flatMap(b => b.kind === "heading" ? [b.title] : []);
@@ -369,7 +428,7 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
       const note = loaded.get(path)!, to = names.notes.get(path)!;
       const base = source.select ? selected(note.text, source.select(note.text), tools.outgo) : note.text;
       const text = source.prepare ? await source.prepare(path, base) : base;
-      const resolved = new Map<string, string | null>(), replies = new Map<string, string | null>();
+      const resolved = new Map<string, string | null>(), leftOut = new Map<string, LeftOut>(), replies = new Map<string, string | null>();
       const tasks = new Map<string, () => Promise<string | null>>();
       const ask = (key: string, job: () => Promise<string | null>) => {
         if (!replies.has(key)) tasks.set(key, job);
@@ -379,25 +438,28 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
         const target = "target" in ref ? ref.target : ref.note, key = from + "\0" + target;
         if (resolved.has(key)) return resolved.get(key)!;
         const found = target ? source.follow(target, from) : from;
-        const allowed = found && source.shared(found) ? found : null;
+        const allowed = !target ? from : found && targetOk(found) ? found : null;
         resolved.set(key, allowed);
-        if (!found && "target" in ref) missing.add(target.split("/").at(-1)!);
+        if (!allowed && target) {
+          leftOut.set(key, { private: Boolean(found), raw: target });
+          if (!found && "target" in ref) missing.add(target.split("/").at(-1)!);
+        }
         return allowed;
       };
       const along = (from: string, ref: FileRef) => {
         const target = destination(from, ref);
         if (!target || /\.(?:md|markdown|base|canvas)$/i.test(target)) return null;
         if (!files.has(target)) {
-          guard(target);
+          guardDep(target);
           const asset = source.asset(target);
           if (!asset) { missing.add(target); return null; }
           const file = names.attachment(target, path);
           files.set(target, {
             path: target, to: file, bytes: asset.bytes,
             async read() {
-              guard(target);
+              guardDep(target);
               const bytes = await asset.read();
-              guard(target);
+              guardDep(target);
               if (bytes.length !== asset.bytes) unsafe();
               return bytes;
             },
@@ -447,7 +509,7 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
         for (const [key, job] of tasks) replies.set(key, await job());
         tasks.clear();
       }
-      const clean = filterPrivate(result, path, resolved);
+      const clean = filterPrivate(result, path, resolved, leftOut);
       cuts.push(...clean.cuts);
       for (const address of clean.addresses) addresses.add(address);
       const options = { reader: choices.reader, language: source.language, breaks: source.breaks };
@@ -480,6 +542,6 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     };
     for (const output of texts) checkText(output.text, context, output.to);
     checkPaths(names.name, [...texts.map(t => t.to), ...[...files.values()].map(f => f.to)], context);
-    return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), check };
+    return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), private: roots.some(path => source.privatePath?.(path) ?? false), check };
   };
 }

@@ -7,11 +7,13 @@ import {
   listRemarks, movedAt, oldDevice, oldVersion, remarkOf, remarks, runs, saveRemarks, saveRun, start, transferChanged,
   transferRefusals, transferStatus, updateRemark, type OldStore, type Remark, type Run,
 } from "../../contracts/transfer.ts";
-import { Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { files, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { hiddenEvent, shorten } from "../../shared/old.ts";
 import { trackMoves } from "./records/moves.ts";
 import { watchItems, watchPoint } from "../../shared/points.ts";
 import { recordMigrator } from "./records/index.ts";
+import { parseAttachmentListReport, REGISTRIES_FILE } from "./legacy-settings.ts";
+import { readSharedFile } from "../../shared/privacy.ts";
 import { oldPlaces } from "./places.ts";
 
 type Issue = Omit<Remark, "$" | "remark" | "at" | "settled">;
@@ -22,6 +24,7 @@ const unpack = <T extends { readonly $: unknown }>(row: T) =>
   Object.fromEntries(Object.entries(row).filter(([key, value]) => key !== "$" && value !== null));
 
 const lineNumber = (index: number | undefined) => index === undefined ? null : index + 1;
+const openCounts = (rows: readonly ImportCount[] | undefined) => (rows ?? []).some(row => row.unread > 0 || row.waiting > 0);
 
 function issue(store: OldStore, one: OldRemark, mine: boolean): Issue {
   const full = one.words ?? "";
@@ -55,6 +58,26 @@ export function migration(context: Context) {
         finally { batches.delete(batch); }
       }
     }
+  }
+
+  async function attachmentListRemarks(): Promise<OldRemark[]> {
+    if (context.workspace.kind !== "team" || !context.has(files)) return [];
+    const sourceFiles = context.use(files), info = sourceFiles.get(REGISTRIES_FILE);
+    if (!info || info.folder) return [];
+    let raw: string | null = null;
+    try { raw = await readSharedFile(sourceFiles, REGISTRIES_FILE, () => false); } catch { raw = null; }
+    return parseAttachmentListReport(raw).problems.map(problem => ({
+      is: problem.id === "unreadable" || problem.id === "version" || problem.id === "registries" ? "unreadable" : "invalid-entry",
+      field: "attachment-lists", id: problem.id.slice(0, 120), path: REGISTRIES_FILE, says: problem.why, words: problem.why.en.slice(0, 500),
+    }));
+  }
+
+  const gitSyncSays = {
+    zh: "接管后请在设置的“同步”页为本台电脑打开“Git 同步”；旧版的开关没有带过来。",
+    en: "Turn on Git sync (sync.git) for this computer in Orbit Settings → Sync after the takeover; the old Git sync switch was not carried over.",
+  };
+  function gitSyncReportNote(): OldRemark {
+    return { is: "note", field: "git-sync", says: gitSyncSays, words: gitSyncSays.en };
   }
 
   async function begin({ trial = false }: Of<typeof start.input>, turn: Turn) {
@@ -107,18 +130,24 @@ export function migration(context: Context) {
           if (current) turn.importProgress?.({ now: current.kind, counts: current.counts });
           else turn.importProgress?.(undefined);
         } };
-        let completed = false;
+        let completed = false, whole = false, clean = false;
         try {
           const result = await recordMigrator(host, caller, readers)({ edition: store, missingFields: [], dryRun: trial });
-          completed = !signal.aborted && result.status !== "skipped";
+          clean = result.pendingFields.length === 0 && result.warnings.length === 0 && !reports.some(one =>
+            openCounts(one.counts) || openCounts(one.private?.counts) || (one.private?.later.size ?? 0) > 0
+            || one.private?.remarks.some(row => row.is !== "decided"));
+          completed = !trial && !signal.aborted && result.status === "done" && clean;
+          whole = !signal.aborted && result.status !== "skipped" && (trial ? clean : completed);
         } finally {
           if (run && !turn.signal.aborted) {
+            const extra = context.workspace.kind === "team" ? [...await attachmentListRemarks(), gitSyncReportNote()] : await attachmentListRemarks();
+            if (extra.length) reports.push({ counts: [], remarks: extra, later: new Map<string, unknown>() });
             await keep(store, run, reports);
             await context.own.call(saveRun, { store, run, counts: reports.flatMap(one => one.counts), complete: completed });
           }
         }
         const issues = reports.reduce((n, one) => n + one.remarks.length + (one.private?.remarks.length ?? 0), 0);
-        return { run, counts: reports.flatMap(one => one.counts), whole: completed, looks: Math.min(issues, 5_000) };
+        return { run, counts: reports.flatMap(one => one.counts), whole, looks: Math.min(issues, 5_000) };
       };
       return await (trial ? migrate() : withSyncHold(context, turn, start.id, start.name, migrate));
     } finally {

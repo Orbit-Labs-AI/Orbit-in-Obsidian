@@ -2,7 +2,7 @@ import { isPrivateVaultPath, legacyPrivateFolder, mentionsPrivateFolder, private
 import type { Change } from "./act.ts";
 import { decoded, writeWhole, type Disk, type Host } from "./host.ts";
 import type { Health } from "./record.ts";
-import { PRIVATE_FILE, Refusal } from "./schema.ts";
+import { PRIVATE_FILE, Refusal, type Words } from "./schema.ts";
 
 export const personal = new WeakSet<Change>();
 const DAY = 86_400_000;
@@ -62,6 +62,24 @@ const here = { en: "This vault is shared. Private work stays on this device only
 const excluded = { en: "Private files are not shared.", zh: "私密文件不会共享。" };
 const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "这个文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
 const damagedSays = { en: "A private file on this device is damaged and cannot be read.", zh: "这台设备上的一个私密文件已损坏，无法读取。" };
+function gitPrivateRefusal(proof: string): Words {
+  if (proof === "missing") return {
+    en: `${privateFolder} and ${legacyPrivateFolder} are not excluded from team Git yet. Nothing private was written. A maintainer can open Git backups, press “Check Git setup”, then “Update Orbit .gitignore rules”; after the next sync the whole team can save private content.`,
+    zh: `团队 Git 尚未排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。维护者可打开“Git 备份”页，点“核对 Git 设置”，再点“更新 .gitignore 中的 Orbit 规则”；下次同步后，整个团队即可保存私密内容。`,
+  };
+  if (proof === "tracked") return {
+    en: `Private files in ${privateFolder} or ${legacyPrivateFolder} are already in team Git. Nothing private was written. A maintainer has to remove them from Git first.`,
+    zh: `${privateFolder} 或 ${legacyPrivateFolder} 中已有私密文件在团队 Git 里。未写入私密内容。维护者需要先将它们从 Git 中移除。`,
+  };
+  if (proof === "history") return {
+    en: `Private files in ${privateFolder} or ${legacyPrivateFolder} were once in the history of team Git, or this computer has only part of that history. Nothing private was written. If the history is incomplete, fetch all of it first; otherwise a maintainer has to remove the files from the history.`,
+    zh: `${privateFolder} 或 ${legacyPrivateFolder} 中的私密文件曾进入团队 Git 历史，或这台电脑只有部分历史。未写入私密内容。如果历史不完整，请先拉取完整历史；否则需由维护者将这些文件从历史中移除。`,
+  };
+  return {
+    en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written. Check the Git backups page.`,
+    zh: `无法确认团队 Git 及其历史已排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。请查看“Git 备份”页。`,
+  };
+}
 export function privatePath(path: string): boolean { return isPrivateVaultPath(path) || /^private(?:[\\/]|$)/i.test(path); }
 
 export class PrivateFolder {
@@ -97,10 +115,7 @@ export class PrivateFolder {
       const proof = await Promise.resolve().then(privacy.git).catch(() => "unknown");
       if (!sync()) {
         if (proof === "excluded") return disk;
-        throw new Refusal("private", {
-          en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written.`,
-          zh: `无法确认团队 Git 及其历史已排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。`,
-        });
+        throw new Refusal("private", gitPrivateRefusal(proof));
       }
     }
     if (!this.#told) {

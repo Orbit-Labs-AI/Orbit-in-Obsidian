@@ -63,6 +63,7 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.approve-incoming", gate: "asks", zone: "talk", rule: "rights", why: "Keeping a held incoming change lets all devices accept an edit that went against the edit rules." },
   { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
   { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
   { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },
@@ -180,6 +181,7 @@ export const stays = [
   { kind: "operation", id: "graph.import-places", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import the team's earlier card positions with their previous authors." },
   { kind: "operation", id: "graph.import-places-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can bring over personal card positions from an earlier version." },
   { kind: "operation", id: "guard.approve-build", gate: "never", zone: "core", rule: "rights", why: "Approves executable plugin files for other team devices." },
+  { kind: "operation", id: "guard.begin-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can accept the first administrator role and confirm the team's private folder." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "guard.forget-held-config", gate: "never", zone: "core", rule: "internal", why: "Removes this device’s resolved holds only after verification or replacement." },
   { kind: "operation", id: "guard.hand-over-maintainers", gate: "never", zone: "core", rule: "rights", why: "Changes who can administer the team." },
@@ -275,6 +277,7 @@ export const stays = [
   { kind: "operation", id: "search.remember", gate: "never", zone: "agent", rule: "internal", why: "Records the person's search on this device only after the person opened a result, never on an agent's request." },
   { kind: "operation", id: "store.cancel-erase", gate: "asks", zone: "core", rule: "only-person-knows", why: "Cancels a scheduled permanent erasure before the undo window expires; only the person knows whether to abort it." },
   { kind: "operation", id: "store.erase", gate: "never", zone: "core", rule: "irreversible", why: "Permanently removes words from logs, images, attachments and local copies without undo; requires a direct press by the person." },
+  { kind: "operation", id: "store.open-erase", gate: "never", zone: "core", rule: "only-person-knows", why: "Opens the confirmation for erasing one item for good in the window; agents cannot open it, and only the person can decide whether to go on." },
   { kind: "operation", id: "store.schedule-erase", gate: "never", zone: "core", rule: "irreversible", why: "Queues permanent erasure after an undo grace window; requires a direct press by the person." },
   { kind: "operation", id: "store.stop-waiting", gate: "asks", zone: "core", rule: "irreversible", why: "Permanently stops waiting for missing changes on all devices when only the person knows a device is lost." },
   { kind: "operation", id: "sync.choose", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses whether to send this file or accept the other version." },

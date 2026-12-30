@@ -68,14 +68,21 @@ await walk(session, hand, "access-window", ready, [
     await hand.run(async () => {
       const plugin = (window as any).app.plugins.plugins.orbit, { orbit } = plugin.running;
       plugin.shell.host.language.value = "en";
-      orbit.setRole("maintainer");
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    await hand.until("the maintainer is verified", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": "", "access.enforce-rules": true } }, { press: orbit.press() });
     });
     await open("Finance");
     await turn("Only whoever is in charge");
     await hand.until("the folder has a rule", () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      return [...orbit.me.all(orbit.part("access").of.collections[0])].some((one: any) => one.path === "Finance" && one.edits === "owners");
+      const places = orbit.part("access").of.collections.find((one: { id: string }) => one.id === "access.places");
+      return [...orbit.me.all(places)].some((one: any) => one.path === "Finance" && one.edits === "owners");
     });
     await picture("team", 1100, "en");
     await hand.run(() => { (window as any).app.plugins.plugins.orbit.running.orbit.setRole(null); });

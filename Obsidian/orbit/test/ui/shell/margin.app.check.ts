@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, walk } from "../../e2e/hand.ts";
+import { Hand, installWith, otherWindow, walk } from "../../e2e/hand.ts";
 
 const [scenario = "editor", shots] = process.argv.slice(2);
 /** 5,000 lines with 60 marks, the first ones under one heading, some in long paragraphs, lists and tables. */
@@ -51,8 +51,14 @@ const scrolling = () => hand.run(async () => {
   return { middle: work[75]!, most: work.at(-1)!, late: work.filter(one => one > 16).length };
 });
 
+const turn = (module: string, on: boolean) => hand.run(async (module, on) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, module, on);
 const reading = scenario === "reading";
 step("cards stand at their words beside a text that does not move for them", async () => {
+  await turn("comment", false);
   await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:strip.begin"); });
   await hand.until("the module runs", () => (window as any).strip);
   await size(1500);
@@ -145,14 +151,22 @@ step("they go with the note into the other view and into a window of their own, 
   await hand.run(async () => { const { app } = window as any; await app.workspace.activeLeaf.openFile(app.vault.getAbstractFileByPath("Short.md")); });
   await still();
   assert.equal(await hand.run(() => document.querySelectorAll(".orbit-margin").length), 0);
-  const apart = await hand.run(async () => {
+  const apart = await otherWindow(session, () => hand.run(async () => {
     const { app } = window as any, leaf = app.workspace.openPopoutLeaf({ size: { width: 1000, height: 800 } });
     await leaf.openFile(app.vault.getAbstractFileByPath("Long.md"));
-    for (let turn = 0; turn < 40 && !leaf.view.contentEl.querySelector(".orbit-margin [data-card]"); turn += 1) await new Promise(done => setTimeout(done, 50));
-    const strip = leaf.view.contentEl.querySelector(".orbit-margin"), found = [strip?.ownerDocument !== document, strip?.querySelectorAll("[data-card]").length > 0];
-    leaf.detach();
-    return found;
+  }));
+  const seen = await apart.run(async () => {
+    for (let turn = 0; turn < 160 && !document.querySelector(".orbit-margin [data-card]"); turn += 1) await new Promise(done => setTimeout(done, 50));
+    const strip = document.querySelector<HTMLElement>(".orbit-margin"), boxes = document.querySelectorAll(".orbit-margin-box").length;
+    return {
+      here: strip?.ownerDocument === document, cards: strip?.querySelectorAll("[data-card]").length ?? 0,
+      as: strip?.dataset.as ?? null, mode: document.querySelector(".markdown-source-view") ? "source" : document.querySelector(".markdown-preview-view") ? "reading" : null,
+      box: strip ? [strip.clientWidth, strip.clientHeight] : null, boxes,
+    };
   });
-  assert.deepEqual(apart, [true, true]);
+  assert.equal(seen.here, true, `the strip stands in the window of the note: ${JSON.stringify(seen)}`);
+  assert.ok(seen.cards > 0, `cards stand beside the note in its own window: ${JSON.stringify(seen)}`);
+  assert.equal(await hand.run(() => document.querySelectorAll(".orbit-margin").length), 0, "the first window keeps no strip for the note that left it");
+  await hand.run(() => { (window as any).app.workspace.floatingSplit.children[0].win.close(); });
 });
 await walk(session, hand, "margin", () => hand.until("the kernel runs", () => (window as any).app?.commands?.commands["orbit:strip.begin"]), steps);

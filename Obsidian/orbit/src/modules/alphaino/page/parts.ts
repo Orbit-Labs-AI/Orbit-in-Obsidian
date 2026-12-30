@@ -29,6 +29,8 @@ export type DrawAlong = (around: Around, chat: Live<ChatKey | null>, model: Live
   readonly now: Live<Along>;
   readonly sendable: Live<Along>;
   readonly chips: (always: readonly Handle[]) => Child;
+  /** The sign that adds a file, for the line below the field. */
+  readonly clip: () => Child;
   hear(composer: HTMLElement, end?: Life): void;
 };
 

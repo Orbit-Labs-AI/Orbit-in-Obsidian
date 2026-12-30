@@ -3,18 +3,21 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { createAdapter } from "./app.ts";
+import { createAdapter, installOrbitSwitch, type AdapterContext, type PeerAdapter } from "./app.ts";
 import { PULL_BUDGET_MS, withinBudget } from "./budget.ts";
 import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
+import { writeReport } from "./reports.ts";
 import type { JourneyId, JourneyOrder, Look, Order, Report, ReportChecks, Step } from "./types.ts";
 
 const ssh =
   "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
 
 const order: Order = JSON.parse(process.argv[2] ?? "");
-const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pair } = process.env;
-if (!scratch || !pair) throw new Error("a peer runs only inside gate pair");
+const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pair, ORBIT_GATE_OUT: out } = process.env;
+if (!scratch || !pair || !out) throw new Error("a peer runs only inside gate pair");
+
+class PeerAborted extends Error {}
 
 const root = await mkdtemp(join(scratch, "two-host-"));
 const frames = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
@@ -29,13 +32,33 @@ function say(journey: JourneyId, cue: string, place?: string) {
 }
 
 async function hear(journey: JourneyId, cue: string): Promise<string> {
-  const { value, done } = await frames.next();
-  if (done) throw new Error(`the other Mac left before it said "${cue}" in ${journey}`);
-  const frame = JSON.parse(value.slice("ORBIT_PAIR ".length));
-  if (frame.journey !== journey || frame.cue !== cue) {
-    throw new Error(`the other Mac said "${frame.journey}:${frame.cue}" instead of "${journey}:${cue}"`);
+  for (;;) {
+    const { value, done } = await frames.next();
+    if (done) throw new Error(`the other Mac left before it said "${cue}" in ${journey}`);
+    const frame = JSON.parse(value.slice("ORBIT_PAIR ".length));
+    if (frame.kind === "control" && frame.cue === "abort") {
+      throw new PeerAborted(String(frame.place ?? "the other Mac failed"));
+    }
+    if (frame.journey !== journey || frame.cue !== cue) {
+      throw new Error(`the other Mac said "${frame.journey}:${frame.cue}" instead of "${journey}:${cue}"`);
+    }
+    return frame.place ?? "";
   }
-  return frame.place ?? "";
+}
+
+async function waitForAbortAck(timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
+    const next = await Promise.race([
+      frames.next(),
+      new Promise<{ timeout: true }>(resolve => setTimeout(() => resolve({ timeout: true }), left)),
+    ]);
+    if ("timeout" in next || next.done) return;
+    const frame = JSON.parse(next.value.slice("ORBIT_PAIR ".length));
+    if (frame.kind === "control" && (frame.cue === "aborted" || frame.cue === "abort")) return;
+  }
 }
 
 async function cloneVault(folder: string, home: string, remote: string, vault: string, useSsh: boolean): Promise<string> {
@@ -47,6 +70,7 @@ async function cloneVault(folder: string, home: string, remote: string, vault: s
     ["user.name", order.login],
     ["user.email", noreply(order.login)],
     ["commit.gpgsign", "false"],
+    ["core.autocrlf", "false"],
     ["core.hooksPath", ".git/hooks"],
   ] as const) {
     await git(vault, ["config", key, value], home);
@@ -94,8 +118,10 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     }
   }
   const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
-  const adapter = createAdapter(order.adapter, {
+  const baseContext: AdapterContext = {
     login: order.login,
+    ...(order.otherLogin ? { otherLogin: order.otherLogin } : {}),
+    autoTrust: order.adapter === "orbit",
     home,
     vault,
     userdata,
@@ -106,7 +132,9 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     useSsh,
     ...(useSsh ? { sshCommand: ssh } : {}),
     ...(localRemote ? { localRemote } : {}),
-  });
+  };
+  let adapter: PeerAdapter = createAdapter(order.adapter, baseContext);
+  const adaptersUsed: ("dev23" | "orbit")[] = [order.adapter];
 
   const looks: Record<string, Look> = {};
   const shots: string[] = [];
@@ -226,6 +254,25 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "createDecision":
         await adapter.createDecision(step.question, step.options);
         return;
+      case "finishTask":
+        await adapter.finishTask(step.title);
+        return;
+      case "voteDecision":
+        await adapter.voteDecision(step.question, step.option);
+        return;
+      case "answerReview":
+        await adapter.answerReview(step.path, step.verdict);
+        return;
+      case "upgrade": {
+        const left = await adapter.quit();
+        allGone = allGone && left.gone;
+        allPortsClosed = allPortsClosed && left.portClosed;
+        if (step.adapter === "orbit") await installOrbitSwitch(vault);
+        adapter = createAdapter(step.adapter, { ...baseContext, founding: step.founding === true });
+        adaptersUsed.push(step.adapter);
+        await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+        return;
+      }
       case "commentText":
         await adapter.postComment(step.note, step.anchor, step.text);
         return;
@@ -236,6 +283,12 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "lookVault":
         looks[step.moment] = await adapter.lookVault(step.readPaths);
         return;
+      case "rights": {
+        if (adapter.name !== "orbit") return;
+        const evidence = await adapter.rights(step.check);
+        checks.rights = { ...checks.rights, ...evidence };
+        return;
+      }
     }
   };
 
@@ -251,6 +304,15 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
       await adapter.syncOnce();
       say(entry.journey, "started");
+    }
+    await adapter.trustPeer();
+    await adapter.syncOnce();
+    if (order.seed) {
+      say(entry.journey, "trusted");
+      await hear(entry.journey, "trusted");
+    } else {
+      await hear(entry.journey, "trusted");
+      say(entry.journey, "trusted");
     }
     const steps = spec.buildSteps ? spec.buildSteps(entry, order.adapter)[order.side] : spec.steps[order.side];
     for (const step of steps) {
@@ -268,14 +330,16 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       ...(personId ? { personId } : {}),
       machine: machineTag(order.run),
       ownApp: await adapter.ownsApp(),
-      adapter: order.adapter,
+      adapter: adapter.name,
+      adapters: adaptersUsed,
       ...(entry.orderSeed ? { orderSeed: entry.orderSeed } : {}),
       looks,
       ...(Object.keys(checks).length ? { checks } : {}),
       ...(gaps.length ? { unproven: gaps } : {}),
       ...(shots.length ? { shots } : {}),
     };
-    console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
+    const file = await writeReport(out, report);
+    console.error(`${order.login} [${entry.journey}]: report ${file}`);
     if (order.seed) {
       say(entry.journey, "done");
     } else {
@@ -291,15 +355,26 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
 
 let pidsGone = true;
 let portsClosed = true;
+let currentJourney: JourneyId | null = null;
 try {
   for (const entry of order.journeys) {
+    currentJourney = entry.journey;
     const res = await runJourney(entry);
     pidsGone = pidsGone && res.gone;
     portsClosed = portsClosed && res.portClosed;
   }
 } catch (error) {
-  console.error(`${order.login}: ${error instanceof Error ? error.stack : error}`);
-  process.exitCode = 1;
+  if (error instanceof PeerAborted) {
+    console.error(`${order.login}: stopped because the other Mac failed: ${error.message}`);
+    send({ kind: "control", journey: currentJourney ?? "", cue: "aborted", place: error.message });
+  } else {
+    console.error(`${order.login}: ${error instanceof Error ? error.stack : error}`);
+    process.exitCode = 1;
+    const reason = error instanceof Error ? error.message : String(error);
+    send({ kind: "control", journey: currentJourney ?? "", cue: "abort", place: reason });
+    await waitForAbortAck(60_000);
+    await new Promise<void>(resolve => setTimeout(resolve, 5_000));
+  }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   send({ kind: "cleanup", ok: !existsSync(root), pidsGone, portsClosed });

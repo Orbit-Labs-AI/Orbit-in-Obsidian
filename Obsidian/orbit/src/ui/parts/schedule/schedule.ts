@@ -94,7 +94,7 @@ const WORDS = {
   scaleDay: ["14 天", "14 days"],
   scaleWeek: ["28 天", "28 days"],
   overdueTitle: ["已逾期", "Overdue"],
-  overdueCount: ["{count} 项已逾期", "{count} overdue"],
+  overdue: ["逾期", "Overdue"],
   undatedTitle: ["没有日期", "No date"],
   undatedCount: ["{count} 项没有日期", "{count} with no date"],
   countItems: ["{count} 项", "{count} items"],
@@ -183,6 +183,8 @@ export const Schedule = component({
     mark: s.optional(s.own<(day: Day) => DayMark | undefined>()),
     solo: s.preset(s.flag(), false),
     filters: s.optional(s.own<readonly ScheduleFilter[]>()),
+    /** What else narrows the days, beside what is overdue. */
+    beside: s.optional(s.slot()),
     empty: s.optional(s.own<Words | Child>()),
     canMove: s.optional(s.own<(item: ScheduleItem, change: ScheduleMove) => ScheduleCanMove>()),
     onMove: s.optional(s.act<[item: ScheduleItem, change: ScheduleMove, event: Event]>()),
@@ -240,6 +242,9 @@ export const Schedule = component({
   const emPx = state(16);
   const dragging = state<DragPreview | null>(null);
   const said = state<string>("");
+  const lateKey = `open:schedule-overdue:${init.place}`;
+  const late = state((ui.host.keep.read(lateKey) as { readonly at?: unknown } | null | undefined)?.at === "overdue");
+  ui.life.effect(() => { ui.host.keep.write(lateKey, { at: late.value ? "overdue" : null }); });
 
   const rootRef = createRef<HTMLElement>();
   const bodyRef = createRef<HTMLElement>();
@@ -1050,7 +1055,7 @@ export const Schedule = component({
           createElement(StateMark, { state: "waiting", label: entry.conflict })),
         entry.item.locked && createElement("span", ui.at("lock-text"),
           createElement(StateMark, { state: "locked", label: entry.item.locked })))),
-    canAct && createElement(UnfoldingAction, {
+    canAct && ui.host.hands.value.form !== "phone" && createElement(UnfoldingAction, {
       icon: "ellipsis",
       label: ui.words("itemActions"),
       words: "icon",
@@ -1391,7 +1396,7 @@ export const Schedule = component({
             onClick: () => toggleFold(key),
           },
           createElement(Icon, { name: row.folded ? "chevron-right" : "chevron-down" }),
-          createElement("span", ui.at("tree-group-name"), ui.say(row.name)),
+          createElement("span", { ...ui.at("tree-group-name"), title: ui.say(row.name) }, ui.say(row.name)),
           createElement("span", ui.at("count"), row.count)));
       }
       const { entry, depth, hasChildren, folded: isFolded } = row;
@@ -1573,18 +1578,7 @@ export const Schedule = component({
     const rangeTitle = formatRangeTitle(isNarrow ? "week" : m, m === "month" && !isNarrow ? monthStart(a) : range.from, range.to, lang);
     const hasVisibleItems = range.days.some(d => (idx.byDay.get(d)?.length ?? 0) > 0);
     const activeDrag = dragging.value;
-    const agenda = (id: "overdue" | "undated", label: Words, count: Words) => {
-      const entries = idx[id];
-      if (!entries.length) return null;
-      return createElement("div", ui.at(id), createElement(Disclosure, {
-        label, place: `schedule-${id}:${props.place}`,
-        folds: [{
-          id, says: fill(count, { count: entries.length }),
-          draw: () => createElement("ul", ui.at("agenda-list"),
-            entries.map(entry => renderAgendaRow(entry, lang, today, props.solo))),
-        }],
-      }));
-    };
+    const overdue = idx.overdue, undated = idx.undated;
 
     return createElement("section", {
       ...ui.at(undefined, { mode: isNarrow ? "narrow" : m, narrow: isNarrow, dragging: Boolean(activeDrag) }),
@@ -1619,11 +1613,12 @@ export const Schedule = component({
           on: f.on,
           tone: f.tone,
         }))),
-      !isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
+      props.beside,
+      overdue.length > 0 && createElement(FilterChip, { label: WORDS.overdue, count: overdue.length, on: late, tone: "crit" }),
       createElement("div", ui.at("nav"),
         createElement("h2", { ...ui.at("range"), id: ui.id("range-title"), ...isNarrow && { hidden: true } }, rangeTitle),
+        !(isNarrow && a === today) && createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
         createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "start", onPress: () => stepPeriod(-1) }),
-        createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
         createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }))),
 
     createElement("div", { ...ui.at("body"), ref: bodyRef },
@@ -1635,8 +1630,17 @@ export const Schedule = component({
     !hasVisibleItems && createElement("p", ui.at("empty-banner"),
       props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
 
-    isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
-    agenda("undated", WORDS.undatedTitle, WORDS.undatedCount),
+    late.value && overdue.length > 0 && createElement("div", ui.at("overdue"), createElement("ul", ui.at("agenda-list"),
+      overdue.map(entry => renderAgendaRow(entry, lang, today, props.solo)))),
+    undated.length > 0 && createElement("div", ui.at("undated"), createElement(Disclosure, {
+      label: WORDS.undatedTitle,
+      place: `schedule-undated:${props.place}`,
+      folds: [{
+        id: "undated", says: fill(WORDS.undatedCount, { count: undated.length }),
+        draw: () => createElement("ul", ui.at("agenda-list"),
+          undated.map(entry => renderAgendaRow(entry, lang, today, props.solo))),
+      }],
+    })),
 
     activeDrag && createElement("div", {
       ...ui.at("ghost", { refused: Boolean(activeDrag.refused) }),

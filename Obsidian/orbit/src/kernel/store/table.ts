@@ -50,7 +50,11 @@ export class Table {
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   readonly recovery: Recovery | undefined;
-  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery) {
+  readonly review: ((act: Act, change: Change) => boolean) | undefined;
+  readonly #proof: ((act: Act) => boolean) | undefined;
+  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery, review?: (act: Act, change: Change) => boolean, proof?: (act: Act) => boolean) {
+    this.review = review;
+    this.#proof = proof;
     this.of = of;
     this.recovery = recovery;
     this.#order = order;
@@ -231,6 +235,7 @@ export class Table {
   }
 
   admits(act: Act): boolean {
+    if (this.#proof && !this.#proof(act)) return false;
     const fields = this.of.authorOnly;
     if (!fields || this.#order.personal.has(act.act)) return true;
     if (this.#ruling?.act === act.act) return this.#ruling.allowed;
@@ -244,7 +249,7 @@ export class Table {
     return allowed;
   }
   replay(acts: Iterable<Act>, authors: Table = this): void {
-    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
+    for (const line of this.#order.replay(acts, line => authors.admits(line))) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(stampOf(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);
@@ -503,7 +508,7 @@ export class Table {
     this.#ordered = undefined;
   }
   copy(ids: Iterable<string>): Table {
-    const table = new Table(this.of, this.#order, this.recovery);
+    const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof);
     for (const [id, row] of this.rows) table.rows.set(id, row);
     for (const id of ids) {
       const row = this.rows.get(id);

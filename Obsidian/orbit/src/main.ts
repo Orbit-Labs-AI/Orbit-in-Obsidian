@@ -69,6 +69,7 @@ export default class OrbitPlugin extends Plugin {
   #editor: OfferedEditorServices | undefined;
   #diagrams: ObsidianDiagramRuntime | undefined;
   #diagramStop: (() => void) | undefined;
+  #languageStop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
   #clearWarning: (() => void) | undefined;
   #pendingRestart: PromiseWithResolvers<void> | undefined;
@@ -391,6 +392,7 @@ export default class OrbitPlugin extends Plugin {
     const earlier = gate.installed().length > 0;
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
+    active.register(() => { this.#languageStop?.(); this.#languageStop = undefined; });
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     let reload: (() => Promise<void> | undefined) | undefined;
     const loaded = Promise.all([
@@ -443,7 +445,7 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      }, guide: shell.host.guide, language: () => shell.host.language.peek() });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek(), whenShown: open => { shell.notice("settings", "config.tab", open); } });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
@@ -478,7 +480,7 @@ export default class OrbitPlugin extends Plugin {
       const legacy = legacyVault(this.app, () => {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
-      });
+      }, services.desktop);
       return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document, person => gate.previousGuide(person))), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
@@ -488,6 +490,8 @@ export default class OrbitPlugin extends Plugin {
       handoff?.resolve();
     };
     const restart = () => {
+      this.#languageStop?.();
+      this.#languageStop = undefined;
       this.#clearWarning?.();
       this.#clearWarning = undefined;
       const previous = this.#window;
@@ -526,6 +530,8 @@ export default class OrbitPlugin extends Plugin {
             this.#refreshWarning(shell);
             shell.detach();
             shell.setPictures(null);
+            this.#languageStop?.();
+            this.#languageStop = undefined;
             this.#diagramStop?.();
             this.#diagramStop = undefined;
             this.running = undefined;
@@ -544,7 +550,8 @@ export default class OrbitPlugin extends Plugin {
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
-        active.register(me.settings([uiLanguage], follow));
+        this.#languageStop?.();
+        this.#languageStop = me.settings([uiLanguage], follow);
         if (modules.some(({ of }) => of.id === guardModule.id)) {
           const guard = running.orbit.part(guardModule.id);
           if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
@@ -659,6 +666,8 @@ export default class OrbitPlugin extends Plugin {
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;
+    this.#languageStop?.();
+    this.#languageStop = undefined;
     this.#diagramStop?.();
     this.#diagramStop = undefined;
     this.#diagrams?.dispose();

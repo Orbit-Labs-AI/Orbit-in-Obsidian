@@ -36,6 +36,7 @@ export interface CentreExcess {
 }
 
 export interface MeasureCentreOptions {
+  readonly page?: string | undefined;
   readonly kind?: CentreKind | undefined;
   readonly openedBeside?: boolean | undefined;
   readonly clipToViewport?: boolean | undefined;
@@ -95,11 +96,6 @@ export const CENTRE_METRICS: readonly CentreMetric[] = [
   "accent",
 ];
 
-export const CENTRE_LIMITS: Readonly<Record<CentreKind, CentreLimits>> = {
-  page: { levels: 2, bars: 1, actions: 5, lineKinds: 4, columns: 1, accent: 2 },
-  dialog: { levels: 1, bars: 1, actions: 4, lineKinds: 4, columns: 1, accent: 1 },
-};
-
 export function measureCentre(root: Element, options: MeasureCentreOptions = {}): CentreMeasure {
   type RGBA = readonly [number, number, number, number];
   type Box = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number };
@@ -119,9 +115,13 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       ? "dialog"
       : "page"
   );
+  const wide = vpW >= 900;
+  /** Settings pages and Identity hold title, intro, section headings, explained rows, state banners and Advanced together (look-bar.md, Settings; #24797). */
+  const isSettingsSurface = detectedKind === "page"
+    && (options.page === "settings" || options.page === "identity" || Boolean(options.page?.startsWith("settings/")));
   const limits: CentreLimits = detectedKind === "dialog"
-    ? { levels: 1, bars: 1, actions: 4, lineKinds: 4, columns: 1, accent: 1 }
-    : { levels: 2, bars: 1, actions: 5, lineKinds: 4, columns: options.openedBeside && vpW >= 900 ? 2 : 1, accent: 2 };
+    ? { levels: 1, bars: 2, actions: 6, lineKinds: 4, columns: 1, accent: 1 }
+    : { levels: 2, bars: 2, actions: wide ? 8 : 5, lineKinds: isSettingsSurface ? 6 : 4, columns: options.openedBeside && wide ? 2 : 1, accent: 2 };
 
   const styleCache = new Map<Element, CSSStyleDeclaration>();
   const styleOf = (el: Element): CSSStyleDeclaration => {
@@ -821,7 +821,20 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
           const hasControlsOnly = [...el.children].length > 0 && !hasDirectVisibleText(el)
             && [...el.children].every(c => isNativePressable(c) && !isInlineEditableWord(c));
           if (!hasControlsOnly && txt.length >= 4 && box.height >= 16) {
-            consider(box.top);
+            let startTop = box.top;
+            if (tag === "P") {
+              for (let cur = el.parentElement; cur && cur !== root; cur = cur.parentElement) {
+                if (isBarRegion(cur)) break;
+                const named = cur.getAttribute("role") === "group"
+                  && Boolean((cur.getAttribute("aria-labelledby") ?? "").trim() || (cur.getAttribute("aria-label") ?? "").trim());
+                if (named && !cur.querySelector("header, nav, [role=banner], [role=navigation], [role=toolbar], [role=tablist]")) {
+                  const groupBox = visibleBox(cur);
+                  if (groupBox) startTop = groupBox.top;
+                  break;
+                }
+              }
+            }
+            consider(startTop);
             return;
           }
         }
@@ -946,7 +959,9 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
   }));
 
   const actionItems: CentreItem[] = [];
-  const countedSwitchGroups = new Set<Element>();
+  /** The first switch of a page or dialog chooses its view; that is no tool, and neither is a toggle with a number, which filters by what it counts. */
+  let views: Element | undefined;
+  const filtersByCount = (el: Element): boolean => el.hasAttribute("aria-pressed") && /\d$/.test(wordsOf(el).trim());
   const collectActions = (el: Element) => {
     for (const child of el.children) {
       const box = visibleBox(child);
@@ -955,15 +970,11 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
 
       const role = child.getAttribute("role");
       if (role === "radiogroup" || role === "tablist") {
-        if (!countedSwitchGroups.has(child)) {
-          countedSwitchGroups.add(child);
-          const labels = [...child.querySelectorAll("[role=radio], [role=tab], button")]
-            .filter(opt => visibleBox(opt) !== null)
-            .map(opt => wordsOf(opt));
-          if (labels.length > 0) {
-            actionItems.push({ words: labels.join(" / "), detail: role });
-          }
-        }
+        const labels = [...child.querySelectorAll("[role=radio], [role=tab], button")]
+          .filter(opt => visibleBox(opt) !== null)
+          .map(opt => wordsOf(opt));
+        if (!views) views = child;
+        else if (labels.length > 0) actionItems.push({ words: labels.join(" / "), detail: role });
         continue;
       }
 
@@ -972,6 +983,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
         if (isInListRow(child)) continue;
         if (isInlineEditableWord(child)) continue;
         if (isDisclosureButton(child)) continue;
+        if (filtersByCount(child)) continue;
         actionItems.push({ words: wordsOf(child), detail: child.tagName.toLowerCase() });
         continue;
       }
@@ -1119,6 +1131,14 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     return styleType !== "none" || parent.closest("[contenteditable=true], article") !== null;
   };
 
+  /** A name with its explanation and its control, whatever the control is, stands as one line of one kind. */
+  const isNamedRow = (el: Element): boolean => {
+    if (el.getAttribute("role") !== "group") return false;
+    const inside = (attribute: string) => (el.getAttribute(attribute) ?? "").split(/\s+/).map(id => id ? doc.getElementById(id) : null).find(one => one && el.contains(one));
+    const name = inside("aria-labelledby");
+    return Boolean(name && !isHeadingEl(name) && inside("aria-describedby")) && !el.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]");
+  };
+
   const collectLines = (el: Element) => {
     for (const child of el.children) {
       const box = visibleBox(child);
@@ -1141,6 +1161,10 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       }
       if (role === "radiogroup" || role === "tablist" || role === "toolbar") {
         pushAtom(child, box, "controls");
+        continue;
+      }
+      if (isNamedRow(child)) {
+        pushAtom(child, box, "row");
         continue;
       }
       if (isRowElement(child)) {

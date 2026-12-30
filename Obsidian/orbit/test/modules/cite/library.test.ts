@@ -247,7 +247,7 @@ test("cite.library comes back with the words of its search and the filters of it
   assert.deepEqual(page.kept.at(-1), { query: "Sea", unconfirmed: true, dupes: false });
 });
 
-test("cite.library export form lives in news only when open and toast names the written file", { tags: ["cite.library"] }, async t => {
+test("cite.library asks for the export path in a slip at its tool, never above the table, and a toast names the written file", { tags: ["cite.library"] }, async t => {
   const page = await mountCite(t, "cite.references", {
     rows: [refRow("c1", { confirmed: "2024-01-01T00:00:00Z" as Ref["confirmed"] })], lang: "zh",
   });
@@ -258,17 +258,18 @@ test("cite.library export form lives in news only when open and toast names the 
 
   const exportTool = page.el.querySelector('[data-tool="export"] button');
   await page.click(exportTool);
-  const news = page.el.querySelector(".orbit-page-news");
-  assert.ok(news, "news slot rendered when export toggled on");
-  const input = news.querySelector("input");
-  assert.ok(input, "path field in news slot");
-  assert.ok(buttonByText(news, "导出文献文件"), "export button in news slot");
+  await page.settle(1024);
+  assert.equal(page.el.querySelector(".orbit-page-news"), null, "nothing moves the table");
+  const slip = page.dom.win.document.querySelector(".orbit-popover");
+  assert.ok(slip, "slip at the tool");
+  const input = slip.querySelector("input");
+  assert.ok(input, "path field in the slip");
   assert.equal(page.el.querySelector(".orbit-page-body input"), null, "content body still has no export field");
 
   input.value = "Exports/MyLib.bib";
   input.dispatchEvent(new page.dom.win.Event("input", { bubbles: true }));
   await page.settle(1024);
-  await page.click(buttonByText(news, "导出文献文件"));
+  await page.click(buttonByText(slip, "导出"));
   await page.settle(1024);
   const exportCalls = page.calls.filter(call => call.id === c.exportReferences.id);
   assert.equal(exportCalls.length, 1);

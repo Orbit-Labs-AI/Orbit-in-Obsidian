@@ -117,7 +117,7 @@ const FACTS: readonly Fact<ListedChat>[] = [
   },
 ];
 
-export const drawList: DrawList = ({ context, surface: { stay, screen, ground, live } }, open) => {
+export const drawList: DrawList = ({ context, screens, surface: { stay, screen, ground, live } }, open) => {
   const query = state(""), tick = state(0);
   const active = live<Chat>(chats, { where: (row: Chat) => row.$.private || context.workspace.kind === "team" && memberChat(row) });
   const allTurns = live<Turn>(turns, {});
@@ -184,16 +184,24 @@ export const drawList: DrawList = ({ context, surface: { stay, screen, ground, l
     try {
       await stay.call(restoreChat, { chat: row.chat }, { expect: row.revision });
       tick.value += 1;
-      toast(ground, { key: `alphaino.restored:${row.chat}`, text: fill(words.chatRestored, { title: asWritten(row.title) }) });
+      toast(ground, { key: `alphaino.deleted:${row.chat}`, text: fill(words.chatRestored, { title: asWritten(row.title) }) });
     } catch (error) {
       ground.host.report(error, ground);
     }
   };
 
+  const contributed = (row: ListedChat): readonly ToolbarAction[] => screens.lines("alphaino.chat", { item: row.chat }).map(line => ({
+    id: line.id, icon: line.icon ?? "trash-2", label: line.label,
+    ...(line.section === "danger" && { tone: "danger" as const }),
+    ...(line.blocked && { blocked: line.blocked }),
+    onPress: line.onPress,
+  }));
+
   const rowActions = (row: ListedChat): readonly ToolbarAction[] => row.member ? [] : row.group === "deleted"
     ? [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restore(row) }]
     : [
       { id: "rename", icon: "pencil", label: words.renameAct, onPress: renaming(stay, row.chat, row.title) },
+      ...contributed(row),
       { id: "delete", icon: "trash-2", label: words.deleteAct, tone: "danger", onPress: () => remove(row) },
     ];
 

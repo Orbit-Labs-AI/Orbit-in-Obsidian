@@ -259,7 +259,7 @@ const access = key("access", { zh: "哪个程序", en: "Which program" });
 export const createAccess = operation({
   id: "tool.create-access", feature: "tool.programs", does: "write", silent: true, agent: "never", uses: [secrets], when: { device: "computer" },
   name: { zh: "连接一个程序", en: "Connect a program" },
-  what: { zh: "让这台电脑上的一个程序以你的名义在这个仓库中工作。它能读你能读的内容，私密内容除外；修改前会先问你。", en: "Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things, and asks before it changes anything." },
+  what: { zh: "让这台电脑上的一个程序以你的名义在这个仓库中工作。它能读你能读的内容，私密内容除外。可撤销的修改会直接进行，其他操作会先问你。你可以让更多类型的修改也先问你，也可以随时断开它。", en: "Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things. Changes that can be undone go ahead; everything else asks you first. You can have it ask first for more kinds of change, and disconnect it at any time." },
   input: shape({ agent: text(40, { zh: "短名，例如 claude-code", en: "Its short name, such as claude-code" }), name: text(80, { zh: "显示的名称", en: "The name that is shown" }) }),
   output: shape({ access: key("access") }), writes: [writes(accesses, { create: true })],
   refuses: {
@@ -293,11 +293,30 @@ export const saveSkill = operation({
   says: (_, language) => language === "zh" ? "保存给外部 Agent 的说明" : "Save the instructions for outside agents",
 });
 
+const sideEffectingReadServices: readonly string[] = [
+  "clipboard", "processes", "banners", "saveAs", "printing", "privateFiles", "themes",
+  "localDoor", "settingsTab", "config.obsidian-files", "host.note-lock",
+];
+
+export function isSideEffectFreeRead(operation: AnyOperation): boolean {
+  return operation.does === "read" && !(operation.uses ?? []).some(service => sideEffectingReadServices.includes(service.id));
+}
+
+export const outsideRefusals = {
+  unknown: { zh: "找不到操作 {name}", en: "There is no operation {name}" },
+  "invalid-operation": { zh: "请写明要调用的操作名称", en: "Name the operation to call" },
+  "read-only": { zh: "read 只能调用只读操作", en: "The read tool only calls read operations" },
+  "read-side-effect": { zh: "只读调用不能执行有副作用的操作（例如写入剪贴板或运行进程）", en: "Read cannot run an operation with side effects (such as writing to the clipboard or running processes)" },
+} as const satisfies Record<string, Name>;
+
 /** The three tools that a model gets, inside Orbit and through MCP; everything else is found with `help` and named in `read` or `change`. */
 export const tools = {
   help: { what: getHelp.what, input: getHelp.input },
   read: {
-    what: { zh: "调用一个只读取的操作，例如 docmodel.get 或 task.list。", en: "Calls one operation that only reads, such as docmodel.get or task.list." },
+    what: {
+      zh: "调用一个无副作用的只读操作（不写剪贴板、不运行进程），例如 docmodel.get 或 task.list。",
+      en: "Calls one side-effect-free read operation (never writes the clipboard or runs processes), such as docmodel.get or task.list.",
+    },
     input: shape({ operation: change.fields.operation, input: change.fields.input }),
   },
   change: { what: runSteps.what, input: runSteps.input },

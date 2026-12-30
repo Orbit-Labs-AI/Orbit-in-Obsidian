@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closedBy } from "../../../src/shared/search/closed.ts";
-import { keepSearch, SearchKeep } from "../../../src/modules/search/keep.ts";
+import { keepSearch, SearchKeep, type WordsRead } from "../../../src/modules/search/keep.ts";
 import { closedFolders, find, searchMoved, searchStatus, type Answer } from "../../../src/contracts/search.ts";
 import { pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
@@ -10,13 +10,14 @@ import { contract, files, give, implement, offer } from "../../../src/kernel/ind
 import { Work } from "../../../src/kernel/work.ts";
 import { createIndex } from "../../../src/workers/index/held.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
-import type { ToIndex } from "../../../src/shared/search/types.ts";
+import type { NamedFile, ToIndex } from "../../../src/shared/search/types.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { noVectors } from "../../kit/vectors.ts";
+import { noVectors, VectorDisk } from "../../kit/vectors.ts";
+import type { VectorStore } from "../../../src/workers/index/vector-store.ts";
 
-function setup(mobile = false, scope = true) {
+function setup(mobile = false, scope = true, options: { readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>; readonly store?: VectorStore } = {}) {
   const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
   const pool = createFakeWorkers({ signal: life.signal });
   const sent: ToIndex[] = [], reads: string[] = [], errors: unknown[] = [];
@@ -35,7 +36,7 @@ function setup(mobile = false, scope = true) {
   let crash!: () => void;
   pool.register("index", worker => {
     crash = () => worker.fail("crash");
-    const post = createIndex({ store: noVectors(),
+    const post = createIndex({ store: options.store ?? noVectors(),
       readQuestion, now: clock.now, send: worker.post, later: (ms, run) => world.later(ms, run),
       nameFit: () => null, scoreOf: () => 0,
       sheetOf: (path, text) => ({ path, text, title: path.split("/").pop()!, aliases: [], links: [], tags: [], properties: {},
@@ -48,6 +49,7 @@ function setup(mobile = false, scope = true) {
   let tell: (() => void) | undefined;
   const progress: string[] = [];
   const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
+    ...(options.readWords && { readWords: options.readWords }),
     moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
   keep.guard({ privacy: path => path === "Unknown.md" ? "unknown" : pathPrivacy(path, { folder: "Personal", ignored: false }) });
   if (scope) keep.scope({
@@ -276,6 +278,49 @@ test("cancelling a cold phone search drops outstanding reads ahead of a narrow s
   const end = await v.world.finish((async () => { let s = await next.next(); while (!s.done) s = await next.next(); return s.value; })());
   assert.equal(end.all.found, 1);
   assert.deepEqual(v.reads.slice(count), ["Target/Only.md"]);
+  v.end();
+});
+
+test("a normal search that ends while an attachment is read ahead keeps the index worker alive", async () => {
+  const gate = Promise.withResolvers<void>();
+  let reading = false, aborted = false;
+  const v = setup(false, true, {
+    store: new VectorDisk().store(),
+    readWords: async (file, signal) => {
+      if (file.path !== "ZAttachment.txt") throw new Error("unexpected file: " + file.path);
+      reading = true;
+      signal.addEventListener("abort", () => { aborted = true; });
+      await gate.promise;
+      return { text: "attachment words", parts: [] };
+    },
+  });
+  v.disk.seed("ANote.md", "hit");
+  v.disk.seed("ZAttachment.txt", "attachment words");
+  v.keep.meaning({ do: "meaning", home: "home", by: { fingerprint: "one", most: 400 } });
+  await v.world.run(v.world.now + 31_000);
+  for (let turn = 0; turn < 20 && !reading; turn++) {
+    await v.world.run(v.world.now + 10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(reading, true);
+  assert.equal(v.pool.activeCount, 1);
+  const pages = v.keep.find({ words: "hit", path: "ANote.md" }, new AbortController().signal);
+  const answer = await v.world.finish((async () => {
+    let step = await pages.next();
+    while (!step.done) step = await pages.next();
+    return step.value;
+  })());
+  assert.equal(answer.all.found, 1);
+  await v.world.run(v.world.now + 1);
+  assert.equal(v.pool.activeCount, 1);
+  assert.deepEqual(v.pool.terminated, []);
+  assert.equal(aborted, false);
+  gate.resolve();
+  for (let turn = 0; turn < 20 && !v.sent.some(m => m.do === "text" && m.path === "ZAttachment.txt"); turn++) {
+    await v.world.run(v.world.now + 10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(v.sent.some(m => m.do === "text" && m.path === "ZAttachment.txt"));
   v.end();
 });
 

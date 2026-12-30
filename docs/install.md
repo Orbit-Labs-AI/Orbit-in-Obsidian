@@ -5,7 +5,7 @@ English | [简体中文](install.zh-CN.md)
 This internal development build is for isolated tests. If you have a plugin-only ZIP or built from source, use [manual installation](#manual-installation). The offline installer instructions apply only if you have a matching `orbit-installer.zip`.
 
 > [!CAUTION]
-> Use a new, empty test vault, never a vault with real notes. For a test vault that already has Orbit, follow [Update and migrate](update.md) first. Never enable the old and new plugins together.
+> Use a new, empty test vault, never a vault with real notes. For a test vault that already has earlier Orbit plugins, follow [Update and migrate](update.md) first so Orbit stays asleep until you switch cleanly.
 
 ## What you need
 
@@ -44,15 +44,32 @@ By default, the bundled scripts look in the extracted folder for the plugin ZIP,
 
 ## Manual installation
 
-For a plugin-only ZIP, use the commands above with its actual filename. Check that file’s entry in the same release’s `SHA256SUMS`, not the installer’s entry. Stop if it is missing or differs. For a [source build](../README.md#install-in-a-test-vault), use `Obsidian/orbit/dist/`.
+For a plugin-only ZIP, use the commands above with its actual filename. Check that file’s entry in the same release’s `SHA256SUMS`, not the installer’s entry. Stop if it is missing or differs. For a [source build](../README.md#install), use `Obsidian/orbit/dist/`.
 
 1. In the test vault, open “Settings → Community plugins”. Use the folder icon beside “Installed plugins” to locate `.obsidian/plugins/`, then quit Obsidian. To see hidden folders, use `Cmd+Shift+.` in Finder, “View → Show → Hidden items” in File Explorer, or `Ctrl+H` on Linux.
 2. Unpack the verified plugin ZIP and copy its `orbit` folder into `.obsidian/plugins/`. For a source build, create that folder yourself. Place `main.js`, `manifest.json` and `styles.css` directly in `.obsidian/plugins/orbit/`, with no extra folder level.
 3. Reopen the test vault, allow community plugins, refresh “Installed plugins” and enable Orbit in Obsidian.
 
-## Verify that installation worked
+## Build from source
 
-Close Settings. Orbit starts right away without changing your theme (if **Orbit is ready** appears for a setting that needs your choice, select **Start**). Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux. Run **Open the board**, create a test task and check that it returns after restarting Obsidian. Orbit stores its records in `Orbit-Ob/` at the vault root. Your notes stay in Markdown.
+A source build produces the same three program files as the release. Use Obsidian `1.15.0` or later on a computer and Node.js 22.19 or newer (`package.json`; continuous integration runs Node.js 26), and build for a test vault only.
+
+```sh
+git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+cd Orbit-in-Obsidian
+npm ci --ignore-scripts
+npm run build
+```
+
+`npm run build` writes `main.js`, `manifest.json` and `styles.css` to `Obsidian/orbit/dist/`, which Git ignores (third-party notices are embedded in `main.js` from `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`). Copy those three files into `Orbit Test/.obsidian/plugins/orbit/` as in [manual installation](#manual-installation), then refresh the plugin list and enable Orbit in Obsidian. The checks that run on the sources are listed in [Contributing](../CONTRIBUTING.md).
+
+## First launch
+
+Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is. On the first start a window opens once and says where to find Orbit: **Take the first steps** opens the guide, **Start** closes the window. A small notice in the corner offers Orbit's own look with **Try it** (followed by **Undo** if you try it) and never comes back. To open the guide later, run **Open the guide** from the command palette.
+
+Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux and run **Open the board**. Create a test task, restart Obsidian and check that the task is still there. Orbit stores its records in `Orbit-Ob/` at the vault root, and your notes stay in Markdown.
+
+Among the places of Orbit, **First steps** lists what can be done first in this workspace and marks each item as done from the records, so nothing has to be ticked off. Its entry **Look around** starts the tour, which points at the main places of Orbit one after another. You can try each of them, and the tour goes on where you stopped.
 
 ## Install on iPhone and iPad
 

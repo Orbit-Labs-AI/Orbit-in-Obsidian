@@ -23,6 +23,10 @@ interface Program {
 const own = (name: string): Words => ({ zh: name, en: name });
 const NOTHING: Words = { zh: "它的工具全部关闭，读不到这台电脑上的其他文件。", en: "All its tools are switched off, so it can’t read other files on this computer." };
 const BY_ORBIT: Words = { zh: "它只有 Orbit 的工具，可以在它的 Agent 权限内查阅 Orbit，读不到这台电脑上的其他文件。", en: "It has only the tools of Orbit: it can look things up in Orbit as far as its agent may, and can’t read other files on this computer." };
+const FOR_ALPHAINO: Words = {
+  zh: "选用它的模型时，AlphainO 也用这个登录回答你；对话、你写给 AlphainO 的说明和附上的图片会随问题一起发送，AlphainO 仍按自己的权限查阅和修改 Orbit。",
+  en: " When you choose one of its models, AlphainO answers you with this sign-in too: the chat, your instructions for AlphainO and attached pictures then go along with the question, and AlphainO still reads and changes Orbit within its own permissions.",
+};
 
 export const PROGRAMS = {
   agy: {
@@ -65,16 +69,16 @@ export function placesOf(entries: readonly string[]): Readonly<Partial<Record<Pr
 /** What the models of Pi are called, which of them think, and nothing about their price. */
 function modelsOf(told: string, levels: readonly string[], selected?: string): readonly ProgramModel[] {
   return told.split("\n").flatMap(line => {
-    const [, provider, id, thinks] = /^([^\s-]\S*) +([^\s-]\S*) +\S+ +\S+ +(yes|no) +(?:yes|no)\s*$/.exec(line) ?? [];
-    return provider && id && (!selected || selected === provider) ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null }] : [];
+    const [, provider, id, thinks, sees] = /^([^\s-]\S*) +([^\s-]\S*) +\S+ +\S+ +(yes|no) +(yes|no)\s*$/.exec(line) ?? [];
+    return provider && id && (!selected || selected === provider) ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null, sees: sees === "yes" }] : [];
   }).slice(0, crewLimits.maxModels);
 }
 
 function noticeOf(kind: ProgramKind, bounds: ProgramBound, isTeam: boolean, profile?: PiProfile, owner?: string, checked?: string): ProgramSummary["notice"] {
-  const { receives } = PROGRAMS[kind], name = profile ? profileName(profile) : programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
+  const { receives } = PROGRAMS[kind], name = profile ? profileName(profile) : programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", also: Words = kind === "pi" ? FOR_ALPHAINO : { zh: "", en: "" }, reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
   const says = {
-    zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
-    en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
+    zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${also.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
+    en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${also.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
   };
   return { id: digest(JSON.stringify(profile ? [kind, says, owner, profile.slot, planAt(profile), profile.slot ? checked : null] : [kind, says])), says };
 }
@@ -163,8 +167,7 @@ export class Programs {
     let last: RequestRow | undefined;
     for (const row of seen.all(requests)) {
       if (!row.$ || !this.#mine(row)) continue;
-      if (account && row.terms?.account !== account) continue;
-      if (row.agent === kind && (row.state === "answered" || row.why === "signed-out") && (!last || row.$.made.n > last.$.made.n)) last = row;
+      if ((account ? row.terms?.account === account : row.agent === kind) && (row.state === "answered" || row.why === "signed-out") && (!last || row.$.made.n > last.$.made.n)) last = row;
     }
     return !last ? "unknown" : last.state === "answered" ? "in" : "out";
   }

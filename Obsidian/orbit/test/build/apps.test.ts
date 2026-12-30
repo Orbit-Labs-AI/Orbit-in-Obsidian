@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { fixture } from "./fixture.ts";
 import { TooLate } from "../kit/timing.ts";
 
@@ -117,7 +118,26 @@ test("a package run uses those bytes without building and runs just its ordered 
     assert.match(readFileSync(join(root, "results", report.checks[1].tries[0].log), "utf8"), /previous/);
 });
 
-test("hosted shards partition the staged app by discovered part without rebuilding", t => {
+test("a shard runs every check once when person is not the first check", t => {
+  const script = (marker: string) => `import * as fs from "node:fs";
+    const report = JSON.parse(fs.readFileSync("results/run.json", "utf8"));
+    if (report.state !== "broken") throw Error("missing input");
+    fs.appendFileSync("events", ${JSON.stringify(marker)} + "\\n");
+    console.log("ok");`;
+  const { root, report, exit, output } = run(t, {
+    "supplied/main.js": "production",
+    "test/e2e/crash-reopen.app.check.ts": script("crash"),
+    "test/e2e/person.app.check.ts": script("person"),
+  }, "", "throw Error('must not build')", 'packageDir: "supplied", shard: "1/1"');
+  assert.equal(exit, 0, output);
+  assert.equal(report.checks.length, 2);
+  assert.match(report.checks[0].file, /crash-reopen/);
+  assert.match(report.checks[1].file, /person\.app\.check\.ts$/);
+  const events = readFileSync(join(root, "events"), "utf8").trim().split("\n").sort();
+  assert.deepEqual(events, ["crash", "person"]);
+});
+
+test("hosted shards partition the staged app by measured time without rebuilding", t => {
   const parts = ["1/2", "2/2"].map(shard => {
     const { exit, output, report } = run(t, {
       "supplied/main.js": "production",
@@ -128,13 +148,149 @@ test("hosted shards partition the staged app by discovered part without rebuildi
     assert.equal(exit, 0, output);
     return report.checks.map(({ part, file }: { part: string | null; file: string }) => part ?? file);
   });
-  assert.deepEqual(parts, [["Obsidian/orbit/test/e2e/person.app.check.ts", "b", "Obsidian/orbit/test/z.app.check.ts"], ["a", "c"]]);
+  assert.deepEqual(parts, [["Obsidian/orbit/test/e2e/person.app.check.ts"], ["a", "b", "c", "Obsidian/orbit/test/z.app.check.ts"]]);
 });
 
 test("an out-of-range app shard cannot silently run all checks", t => {
   const { exit, output } = run(t, { "test/a.app.check.ts": begin }, "", build, 'shard: "2/1"');
   assert.equal(exit, 2, output);
   assert.match(output, /--shard/);
+});
+
+test("measured-time shares keep every discovered case exactly once for five to thirteen counts", async () => {
+  const { discoverApps, planShares, shareCounts, rehearsalShare, timingOf, windowsCases, stepMinutes, workflowSettings } =
+    await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const dir = fileURLToPath(new URL("../..", import.meta.url));
+  const cases = discoverApps(dir);
+  const key = (one: { file: string; part: string | null }) => one.part ? one.file + "#" + one.part : one.file;
+  const keys = (list: readonly { file: string; part: string | null }[]) => list.map(key).sort();
+  const all = keys(cases);
+  for (let count = 5; count <= 13; count += 1) {
+    const shares = planShares(cases, count);
+    assert.equal(shares.length, count);
+    assert.deepEqual(keys(shares.flatMap((share: { cases: readonly { file: string; part: string | null }[] }) => share.cases)), all);
+    assert.ok(shares.every((share: { cases: readonly unknown[] }) => share.cases.length > 0));
+  }
+  assert.deepEqual(shareCounts, { linux: 13, windows: 8 });
+  const allShares = planShares(cases, shareCounts.linux);
+  for (const share of allShares) assert.ok(stepMinutes(share, "linux") <= workflowSettings("ci/package-all").app_step_timeout, "share " + share.index);
+  const rehearsal = cases.filter((one: { file: string; part: string | null }) => timingOf(one).rehearsal);
+  assert.equal(rehearsal.length, 11);
+  const chosen = new Set(keys(allShares[rehearsalShare - 1]!.cases));
+  for (const one of rehearsal) assert.ok(chosen.has(key(one)), key(one));
+  const person = cases.find((one: { file: string; part: string | null }) => one.file === "test/e2e/person.app.check.ts");
+  assert.ok(person && timingOf(person).seconds === 125.3);
+  const marked = windowsCases(cases);
+  assert.ok(marked.length >= 45 && marked.length <= 60, String(marked.length));
+  for (const wanted of [
+    "test/modules/metrics/writing.app.check.ts",
+    "test/modules/model/page.app.check.ts",
+    "test/modules/lifecycle/menu.app.check.ts",
+    "test/modules/system/build/version.app.check.ts",
+    "test/modules/agent/seen.app.check.ts#stop",
+    "test/e2e/person.app.check.ts",
+    "test/modules/alphaino/passage.app.check.ts",
+    "test/modules/editor/editor-notes.app.check.ts",
+    "test/modules/notify/tell.app.check.ts",
+    "test/ui/shell/places.app.check.ts",
+    "test/ui/shell/margin.app.check.ts",
+    "test/ui/shell/obsidian.app.check.ts#states",
+    "test/ui/shell/obsidian.app.check.ts#restart",
+  ]) assert.ok(keys(marked).includes(wanted), wanted);
+  assert.ok(!keys(marked).some(one => one.startsWith("test/modules/transfer/")), "transfer is not a hosted gate");
+  const subset = planShares(marked, shareCounts.windows);
+  assert.deepEqual(keys(subset.flatMap((share: { cases: readonly { file: string; part: string | null }[] }) => share.cases)), keys(marked));
+  const pkg = workflowSettings("ci/package");
+  for (const share of subset) {
+    assert.ok(stepMinutes(share, "windows") <= pkg.app_step_timeout, "windows share " + share.index);
+    assert.ok(stepMinutes(share, "windows") + 1 <= pkg.app_job_timeout, "windows job " + share.index);
+  }
+  const rehearsalJob = subset[rehearsalShare - 1]!;
+  assert.deepEqual(keys(rehearsalJob.cases), keys(rehearsal));
+  const trying = workflowSettings("ci/package-try");
+  for (const job of [...trying.app_jobs, ...trying.rest_jobs]) {
+    const share = subset[job.index - 1]!;
+    assert.ok(stepMinutes(share, "windows") <= trying.app_step_timeout, "try share " + job.index);
+    assert.ok(stepMinutes(share, "windows") + 1 <= trying.app_job_timeout, "try job " + job.index);
+  }
+  for (const job of trying.rest_jobs) {
+    const share = subset[job.index - 1]!;
+    const modeled = Math.ceil(stepMinutes(share, "windows") + 1) * 2;
+    assert.ok(modeled <= job.reserve, "try wave 2 reserve " + job.index + ": modeled " + modeled + " > reserve " + job.reserve);
+  }
+});
+
+test("shares split by measured seconds, not by position in the list", async () => {
+  const { planShares } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const heavy = { file: "test/ui/rich-field/field.app.check.ts", part: "clicks" };
+  const light = Array.from({ length: 8 }, (_, at) => ({ file: "test/light/" + at + ".app.check.ts", part: null }));
+  const shares = planShares([light[0]!, heavy, ...light.slice(1)], 2);
+  assert.equal(shares[0]!.cases[0], heavy);
+  assert.ok(shares[0]!.cases.length < shares[1]!.cases.length);
+  assert.ok(Math.abs(shares[0]!.seconds - shares[1]!.seconds) <= 12.8);
+});
+
+test("workflow settings choose shares and limits for try, package and package-all", async () => {
+  const { workflowSettings, parseShard, shareCounts, rehearsalShare } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  assert.equal(rehearsalShare, 4);
+  const trying = workflowSettings("ci/package-try");
+  assert.deepEqual(trying.app_jobs, [
+    { os: "windows-latest", index: 4, of: 8 },
+    { os: "windows-latest", index: 5, of: 8 },
+    { os: "windows-latest", index: 8, of: 8 },
+  ]);
+  assert.deepEqual(trying.rest_jobs, [
+    { os: "windows-latest", index: 3, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 6, of: 8, reserve: 12 },
+    { os: "windows-latest", index: 1, of: 8, reserve: 28 },
+  ]);
+  assert.deepEqual(trying.installer_os, ["windows-latest"]);
+  assert.equal(trying.installer_job_timeout, 4);
+  assert.equal(trying.installer_step_timeout, 3);
+  assert.equal(trying.app_job_timeout, 15);
+  assert.equal(trying.app_step_timeout, 13);
+  assert.equal(trying.budget_minutes, 68);
+  const pkg = workflowSettings("ci/package");
+  assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 0);
+  assert.equal(pkg.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, shareCounts.windows);
+  assert.deepEqual(pkg.rest_jobs, []);
+  assert.deepEqual(pkg.installer_os, ["windows-latest", "ubuntu-latest"]);
+  assert.equal(pkg.app_job_timeout, 15);
+  assert.equal(pkg.app_step_timeout, 13);
+  assert.equal(pkg.budget_minutes, 0);
+  const all = workflowSettings("ci/package-all");
+  assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "ubuntu-latest").length, 13);
+  assert.equal(all.app_jobs.filter((job: { os: string }) => job.os === "windows-latest").length, 13);
+  assert.deepEqual(all.rest_jobs, []);
+  assert.equal(all.app_job_timeout, 19);
+  assert.equal(all.app_step_timeout, 17);
+  assert.equal(all.budget_minutes, 0);
+  assert.throws(() => parseShard("0/10"), /--shard/);
+  assert.throws(() => parseShard("11/10"), /--shard/);
+});
+
+test("a dry run prints all three package plans with billed minutes", () => {
+  const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan"], {
+    encoding: "utf8", timeout: 30_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /=== ci\/package-try ===/);
+  assert.match(result.stdout, /wave 1 windows-latest 4\/8: 11 cases, 102\.0 s, step 4\.90 min, job 5\.90 min, billed 12/);
+  assert.match(result.stdout, /wave 1 windows-latest 5\/8: 7 cases, 88\.4 s, step 4\.24 min, job 5\.24 min, billed 12/);
+  assert.match(result.stdout, /wave 1 windows-latest 8\/8: 9 cases, 91\.3 s, step 4\.38 min, job 5\.38 min, billed 12/);
+  assert.match(result.stdout, /total expected billed: 41 \(build 1 \+ shares 36 \+ installer 4\)/);
+  assert.match(result.stdout, /budget cap 68 billed min; wave 2 runs in order while spent \+ reserve fits:/);
+  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 12 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 12 billed min/);
+  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 28 billed min/);
+  assert.match(result.stdout, /=== ci\/package ===/);
+  assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
+  assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
+  assert.match(result.stdout, /=== ci\/package-all ===/);
+  assert.match(result.stdout, /ubuntu-latest 1\/13: 8 cases, 187\.1 s, step 7\.81 min, job 8\.81 min, billed 9/);
+  assert.match(result.stdout, /windows-latest 1\/13: 8 cases, 187\.1 s, step 15\.00 min, job 16\.00 min, billed 32/);
+  assert.match(result.stdout, /total expected billed: 372 \(build 1 \+ shares 365 \+ installer 6\)/);
 });
 
 test("an empty package selection cannot be green", t => {
@@ -257,6 +413,26 @@ test("passing checks with Error text or Chinese pass while leftover group, profi
   assert.equal(report.state, "passed");
   assert.equal(report.checks[0].why, null);
   for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) await gone(pid);
+});
+
+test("a passed check stays passed when a lingering lock holds its profile folder", { skip: process.platform === "win32" }, t => {
+  const unlock = `const fs = require("node:fs");
+    setTimeout(() => { try { fs.chmodSync(process.argv[1], 0o700); } catch {} }, 1200);`;
+  const { report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": `import { spawn } from "node:child_process";
+      import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      ${begin}
+      const locked = join(process.env.ORBIT_E2E_TMP, "locked");
+      mkdirSync(locked, { recursive: true });
+      writeFileSync(join(locked, "held.txt"), "held");
+      chmodSync(locked, 0o500);
+      const helper = spawn(process.execPath, ["-e", ${JSON.stringify(unlock)}, locked], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH ?? "" } });
+      helper.unref();`,
+  });
+  assert.equal(exit, 0, output);
+  assert.equal(report.state, "passed");
+  assert.equal(report.checks[0].state, "passed");
 });
 
 test("an already-aborted stop signal prevents launch from spawning or opening its log", async t => {

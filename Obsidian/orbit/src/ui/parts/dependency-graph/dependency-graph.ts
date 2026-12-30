@@ -5,10 +5,11 @@ import type { Beside, DependencyGraphProps, Ties } from "../../causes.ts";
 import { component, derived, state, type Child, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, lastWord, type Row } from "../../entries.ts";
+import { hint } from "../../hint.ts";
 import { filling } from "../../filling.ts";
 import { Icon } from "../../icon.ts";
 import { long } from "../../long.ts";
-import type { Opens } from "../../press.ts";
+import { byKeys, type Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { attachTies } from "../../ties.ts";
@@ -23,8 +24,8 @@ import { endedWords, faultWords, Told, type Telling, type Tells } from "./told.t
 import { BESIDE, LANE, NARROW, layTracks, openColumns, type Track } from "./tracks.ts";
 import { waysOf, type Way } from "./ways.ts";
 
-const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300;
-const WORDS = { steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], now: ["现在可以开始", "Ready now"], hidden: ["其中有日期互相矛盾", "with dates that contradict each other"] } as const satisfies Record<string, Words>;
+const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300, FEW_NAMES = 5;
+const WORDS = { steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], others: ["，另有 {count} 项", " and {count} more"], now: ["现在可以开始", "Ready now"], hidden: ["其中有日期互相矛盾", "with dates that contradict each other"] } as const satisfies Record<string, Words>;
 const wordsOf = ({ steps }: { readonly steps: number }): Words => steps === 0 ? WORDS.end : steps === 1 ? WORDS.step : fill(WORDS.steps, { count: steps });
 /** About how wide a word for columns is, in letters, with the space around it. */
 const wideOf = (text: string) => [...text].reduce((sum, sign) => sum + (sign > "\u2e80" ? 1 : 0.55), 0) * 0.875 + 1;
@@ -209,6 +210,7 @@ export const DependencyGraph = component({
       let went = 0;
       return { move(dx, dy) { went = Math.abs(dx) > 2 * Math.abs(dy) ? dx : 0; }, drop() { if (Math.abs(went) > SWIPE_PX) turn(went < 0 ? 1 : -1); }, cancel() {} };
     });
+    hint(ground, life, element, { at: target => target.closest<HTMLElement>("[data-word]"), text: part => namesBehind(Number(part.dataset.word)) });
     life.own(attachTies({ ground, life, root: element, scroller: element, getTies: () => props.peek().ties }));
   };
   life.effect(() => {
@@ -241,6 +243,11 @@ export const DependencyGraph = component({
   });
 
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
+  /** The word for columns without room says who stands there to whoever points at it. */
+  const namesBehind = (column: number) => {
+    const piece = sheet.peek().pieces.find(piece => piece.is === "word" && piece.items.some(item => item.column === column)), names = piece?.is === "word" ? piece.items.flatMap(item => item.is === "more" ? item.tasks : [item.task]).map(nameOf) : [], rest = names.length - FEW_NAMES;
+    return names.length ? names.slice(0, FEW_NAMES).map(name => say([`“${name}”`, `“${name}”`])).join(say(["、", ", "])) + (rest > 0 ? say(fill(WORDS.others, { count: rest })) : "") : null;
+  };
   /** What lies on the way of the chosen task, by the names of the cards. */
   const beside = derived(() => { const id = chosen.value; return id === null ? null : new Set([...props.value.near.value, id, goal.value]); });
   const near = derived(() => {
@@ -322,15 +329,15 @@ export const DependencyGraph = component({
     const what = given ? telling.value : null, { back, goals, loose } = props.value, over = ended.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
     return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small.value }), ref: root, role: "group", "aria-labelledby": given ? label : undefined, style: { blockSize: small.value || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(say, empty)) : [
-        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0, narrow: small.value, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", ...over && { ended: over.words, endedOpen: over.open }, doing: heading }),
+        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0 || small.value && wrongs.value.length > 0, narrow: small.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", ...over && { ended: over.words, endedOpen: over.open }, doing: heading }),
         small.value ? createElement("div", { ...at("rows"), key: "rows" }, narrow()) : createElement("div", {
           ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": label, "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
           onContextMenu: (event: MouseEvent) => { const at = targetItem(event); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },
           onAuxClick: (event: MouseEvent) => { const id = targetItem(event)?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
         },
-          wide.value > 0 && createElement("div", { ...at("ends"), "aria-hidden": "true", style: { gridTemplateColumns: tracks.value.css } },
-            createElement("span", null, given.goal.now > 0 && say(WORDS.now)),
-            createElement("span", { style: { gridColumn: `${2 * sheet.value.tracks.length - 1}` } }, say(WORDS.end))),
+          wide.value > 0 && createElement("div", { ...at("ends"), style: { gridTemplateColumns: tracks.value.css } },
+            given.goal.now > 0 && createElement("span", { ...at("now", { active: markNow.value }), role: "button", tabIndex: 0, "aria-pressed": markNow.value, onClick: heading.now, onKeyDown: byKeys(heading.now) }, say(WORDS.now)),
+            createElement("span", { style: { gridColumn: `${2 * sheet.value.tracks.length - 1}` }, "aria-hidden": "true" }, say(WORDS.end))),
           createElement("div", { ...at("scroller"), ref: scroller }, guard(steps.before), plane(), guard(steps.after))),
         what && createElement(Told, { key: "told", what, of: props, doing: tells }),
       ]);

@@ -8,11 +8,12 @@ import { Host, listProcesses, ownsProcess } from "../../../../orbit-collab-core/
 import {
   actor, openAndPlaceCursor, pauseSync, pluginRequest, pollUntil, readNote, resumeSync, runCommand, syncNow, syncStatus, waitSynced
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
 import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
-import { ensureTeamGuard } from "./team-guard.ts";
+import { startOrbitTeam } from "./team-guard.ts";
 import type {
-  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, ReviewSummary, RightsCheck, RightsEvidence, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -48,6 +49,8 @@ interface RenderedCopy {
 
 export interface AdapterContext {
   login: string;
+  otherLogin?: string;
+  autoTrust?: boolean;
   home: string;
   vault: string;
   userdata: string;
@@ -68,6 +71,8 @@ export interface PeerAdapter {
   ownsApp(): Promise<boolean>;
   person(): Promise<string>;
   personId(): Promise<string>;
+  trustPeer(): Promise<void>;
+  rights(check: RightsCheck): Promise<Partial<RightsEvidence>>;
   pauseSync(): Promise<void>;
   resumeSync(): Promise<void>;
   syncOnce(): Promise<SyncSnapshot>;
@@ -81,6 +86,9 @@ export interface PeerAdapter {
   deleteNote(path: string): Promise<void>;
   createTask(title: string): Promise<void>;
   createDecision(question: string, options: string[]): Promise<void>;
+  finishTask(title: string): Promise<void>;
+  voteDecision(question: string, option: string): Promise<void>;
+  answerReview(path: string, verdict: "approved" | "changes-requested"): Promise<void>;
   postComment(note: string, quote: string, text: string): Promise<void>;
   replyComment(text: string): Promise<void>;
   look(note: string): Promise<Look>;
@@ -138,6 +146,35 @@ export async function scanSharedVault(vault: string): Promise<Array<VaultFileEnt
 
 async function waitUiSettle(host: Host): Promise<void> {
   await host.eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150)))));
+}
+
+export async function installOrbitSwitch(vault: string): Promise<void> {
+  const dir = join(vault, ".obsidian", "plugins", "orbit");
+  for (const name of ["manifest.json", "main.js", "styles.css"]) await readFile(join(dir, name));
+  await writeFile(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2) + "\n");
+}
+
+export async function resolvePendingIdentity(): Promise<boolean> {
+  const w = (globalThis as unknown as {
+    window?: {
+      app?: {
+        plugins?: {
+          plugins?: {
+            orbit?: {
+              ready?: Promise<unknown>;
+              running?: { pendingIdentity?: { choose: (choice: string) => Promise<unknown> } };
+            };
+          };
+        };
+      };
+    };
+  }).window;
+  const plugin = w?.app?.plugins?.plugins?.orbit;
+  const pending = plugin?.running?.pendingIdentity;
+  if (!pending) return false;
+  await pending.choose("new");
+  await plugin?.ready;
+  return true;
 }
 
 async function captureScreenshotFromHost(host: Host, name: string, log: (line: string) => void, enabled: boolean): Promise<string | null> {
@@ -275,7 +312,7 @@ export function parseCommentAuthorLabel(label: string, viewer: string): string {
   if (!clean) return "";
   const at = /@([A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(clean);
   if (at) return at[1]!;
-  if (/^(?:你|You)$/i.test(clean)) return viewer;
+  if (/^(?:你|You|我|Me)$/i.test(clean)) return viewer;
   return clean;
 }
 
@@ -587,6 +624,12 @@ class Dev23Adapter implements PeerAdapter {
     return "";
   }
 
+  async trustPeer(): Promise<void> {}
+
+  async rights(_check: RightsCheck): Promise<Partial<RightsEvidence>> {
+    return {};
+  }
+
   async captureScreenshot(name: string): Promise<string | null> {
     return captureScreenshotFromHost(this.activeHost(), name, this.ctx.log, this.ctx.shots === true);
   }
@@ -696,12 +739,81 @@ class Dev23Adapter implements PeerAdapter {
     await deleteNoteInHost(this.activeHost(), path);
   }
 
-  async createTask(_title: string): Promise<void> {
-    throw new Error("createTask is only supported on the orbit adapter");
+  async createTask(title: string): Promise<void> {
+    const made = await this.request<{ id?: string }>({ operation: "task.create", values: { title, assignees: [this.ctx.login] } });
+    if (!made?.id) throw new Error(`${this.ctx.login}: task.create returned no id for "${title}"`);
   }
 
-  async createDecision(_question: string, _options: string[]): Promise<void> {
-    throw new Error("createDecision is only supported on the orbit adapter");
+  async createDecision(question: string, options: string[]): Promise<void> {
+    const made = await this.activeHost().eval(async (title: string, labels: string[]) => {
+      const api = (window as unknown as { app: { plugins: { plugins: Record<string, { api?: { request?: (body: object) => Promise<unknown> } } | undefined> } } })
+        .app.plugins.plugins["orbit-decisions"]?.api;
+      if (typeof api?.request !== "function") return { error: "orbit-decisions request API unavailable" };
+      try {
+        const res = await api.request({ operation: "decision.create", values: { title, options: labels, allowOther: false }, start: true }) as { decision?: { id?: string } | string; id?: string };
+        const id = typeof res?.decision === "string" ? res.decision : res?.decision?.id || res?.id || "";
+        return { id };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    }, question, options);
+    if (!made.id) throw new Error(`${this.ctx.login}: decision.create failed for "${question}": ${made.error ?? "no id"}`);
+  }
+
+  async finishTask(title: string): Promise<void> {
+    const host = this.activeHost();
+    const found = await host.eval((wanted: string) => {
+      const api = (window as unknown as { app: { plugins: { plugins: Record<string, { api?: { request?: (body: object) => Promise<unknown>; get?: (kind: string, id: string) => { heads?: string[] } | undefined } } | undefined> } } })
+        .app.plugins.plugins["orbit-identity"]?.api;
+      return api?.request ? api.request({ operation: "workspace.query", kind: "task" }).then(rows => {
+        const hit = (Array.isArray(rows) ? rows : []).find((row: { values?: { title?: string } }) => row?.values?.title === wanted) as { id?: string; heads?: string[] } | undefined;
+        return hit?.id ? { id: hit.id, heads: hit.heads ?? api.get?.("task", hit.id)?.heads ?? [] } : null;
+      }) : null;
+    }, title);
+    if (!found?.id) throw new Error(`${this.ctx.login}: dev.23 task not found for "${title}"`);
+    await this.request({ operation: "task.toggle", id: found.id, done: true, expectedHeads: found.heads ?? [] });
+  }
+
+  async voteDecision(question: string, option: string): Promise<void> {
+    const cast = await this.activeHost().eval(async (title: string, label: string) => {
+      type Dev23Api = {
+        request?: (body: object) => Promise<unknown>;
+        get?: (kind: string, id: string) => { values?: { options?: Array<{ id: string; label: string }> } } | undefined;
+        vote?: (id: string, choices: string[]) => Promise<unknown>;
+      };
+      const plugins = (window as unknown as { app: { plugins: { plugins: Record<string, { api?: Dev23Api } | undefined> } } }).app.plugins.plugins;
+      const decisions = plugins["orbit-decisions"]?.api, identity = plugins["orbit-identity"]?.api;
+      if (typeof decisions?.request !== "function" || typeof decisions.vote !== "function" || !identity?.get) return { error: "orbit-decisions API unavailable" };
+      try {
+        const listed = await decisions.request({ operation: "decision.query", text: title, limit: 100 }) as { decisions?: Array<{ id: string; title?: string }> };
+        const hit = (listed?.decisions ?? []).find(row => row.title === title);
+        if (!hit) return { error: `decision "${title}" not found` };
+        const options = identity.get("decision", hit.id)?.values?.options ?? [];
+        const target = options.find(one => one.label === label) ?? options.find(one => one.id === label);
+        if (!target) return { error: `option "${label}" not found in decision "${title}"` };
+        await decisions.vote(hit.id, [target.id]);
+        return { ok: true };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    }, question, option);
+    if (!cast.ok) throw new Error(`${this.ctx.login}: dev.23 vote failed for "${question}": ${cast.error ?? "unknown"}`);
+  }
+
+  async answerReview(path: string, verdict: "approved" | "changes-requested"): Promise<void> {
+    const to = verdict === "approved" ? "approved" : "changes-requested";
+    const result = await this.activeHost().eval(async (target: string, next: string) => {
+      const api = (window as unknown as { app: { plugins: { plugins: Record<string, { api?: { reviews?: { transition?: (path: string, to: string, options?: object) => Promise<unknown> } } } | undefined> } } })
+        .app.plugins.plugins["orbit-identity"]?.api;
+      if (typeof api?.reviews?.transition !== "function") return { error: "dev.23 review API unavailable" };
+      try {
+        await api.reviews.transition(target, next, { expected: "pending" });
+        return { ok: true };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    }, path, to);
+    if (!result.ok) throw new Error(`${this.ctx.login}: dev.23 review answer failed for ${path}: ${result.error ?? "unknown"}`);
   }
 
   async postComment(note: string, quote: string, text: string): Promise<void> {
@@ -1011,10 +1123,49 @@ class Dev23Adapter implements PeerAdapter {
         notes[rel] = await readFile(join(this.ctx.vault, rel), "utf8");
       } catch {}
     }
+    const records = await this.activeHost().eval(async () => {
+      type IdentityApi = { request?: (body: object) => Promise<unknown>; reviews?: { list?: () => Array<{ path?: string; state?: string; round?: number }> } };
+      type DecisionsApi = { request?: (body: object) => Promise<unknown> };
+      const plugins = (window as unknown as { app: { plugins: { plugins: Record<string, { api?: IdentityApi & DecisionsApi } | undefined> } } }).app.plugins.plugins;
+      const identity = plugins["orbit-identity"]?.api, decisions = plugins["orbit-decisions"]?.api;
+      const normalize = (state?: string): string => {
+        if (state === "pending") return "waiting";
+        if (state === "changes-requested") return "sent-back";
+        return state ?? "";
+      };
+      const out: {
+        tasks: Array<{ id: string; text: string; author: string; state: string }>;
+        decisions: Array<{ id: string; text: string; author: string; state: string; ballots: Array<{ voter: string; labels: string[] }> }>;
+        reviews: Array<{ path: string; state: string; round: number; answers: Array<{ person: string; state: string }> }>;
+      } = { tasks: [], decisions: [], reviews: [] };
+      try {
+        const rows = identity?.request ? await identity.request({ operation: "workspace.query", kind: "task" }) : [];
+        out.tasks = (Array.isArray(rows) ? rows : []).map((row: { id?: string; values?: { title?: string; author?: string; createdBy?: string; owner?: string; status?: string } }) => ({
+          id: String(row?.id ?? ""), text: String(row?.values?.title ?? ""),
+          author: String(row?.values?.author ?? row?.values?.createdBy ?? row?.values?.owner ?? ""),
+          state: String(row?.values?.status ?? ""),
+        }));
+      } catch {}
+      try {
+        const listed = decisions?.request ? await decisions.request({ operation: "decision.query", results: true, limit: 500 }) as { decisions?: Array<{ id?: string; title?: string; owner?: string; phase?: string; tally?: { ballots?: Array<{ actor?: string; choices?: string[] }> } }> } : null;
+        out.decisions = (listed?.decisions ?? []).map(row => ({
+          id: String(row.id ?? ""), text: String(row.title ?? ""), author: String(row.owner ?? ""), state: String(row.phase ?? ""),
+          ballots: (row.tally?.ballots ?? []).map(ballot => ({ voter: String(ballot.actor ?? ""), labels: (ballot.choices ?? []).map(String) })),
+        }));
+      } catch {}
+      try {
+        const rows = identity?.reviews?.list?.() ?? [];
+        out.reviews = rows.map(row => ({ path: String(row.path ?? ""), state: normalize(row.state), round: Number(row.round ?? 0), answers: [] }));
+      } catch {}
+      return out;
+    });
     return {
       ...base,
       vaultFiles: scanned.map(({ path, sha256, size }) => ({ path, sha256, size })),
       notes,
+      tasks: records.tasks,
+      decisions: records.decisions,
+      reviews: records.reviews,
     };
   }
 }
@@ -1053,13 +1204,14 @@ export class OrbitAdapter implements PeerAdapter {
   private async orbitRequest<T>(
     operation: string,
     input: Record<string, unknown> = {},
-    press = false
+    press = false,
+    expect?: string
   ): Promise<{ ok: true; value: T } | { ok: false; error: string; code?: string }> {
-    return this.activeHost().eval(async (op: string, payload: Record<string, unknown>, withPress: boolean) => {
+    return this.activeHost().eval(async (op: string, payload: Record<string, unknown>, withPress: boolean, wantExpect: string | undefined) => {
       type OrbitKernel = {
         named: (name: string) => unknown;
         press?: () => unknown;
-        me: { call: (opDef: unknown, input: unknown, options?: { press?: unknown }) => Promise<{ out?: unknown }> };
+        me: { call: (opDef: unknown, input: unknown, options?: { press?: unknown; expect?: unknown }) => Promise<{ out?: unknown }> };
       };
       type OrbitPlugin = { running?: { orbit?: OrbitKernel } };
       const plugin = (window as unknown as { app: { plugins: { plugins: Record<string, OrbitPlugin | undefined> } } }).app.plugins.plugins["orbit"];
@@ -1068,25 +1220,32 @@ export class OrbitAdapter implements PeerAdapter {
         return { ok: false as const, error: `orbit kernel unavailable for ${op}` };
       }
       try {
-        const res = await orbit.me.call(orbit.named(op), payload, withPress && orbit.press ? { press: orbit.press() } : undefined);
+        const options = (withPress && orbit.press) || wantExpect
+          ? { ...(withPress && orbit.press ? { press: orbit.press() } : {}), ...(wantExpect ? { expect: wantExpect } : {}) }
+          : undefined;
+        const res = await orbit.me.call(orbit.named(op), payload, options);
         return { ok: true as const, value: JSON.parse(JSON.stringify(res?.out ?? null)) as T };
       } catch (error) {
         const err = error as { code?: string; message?: string; says?: { en?: string } };
         const detail = err?.says?.en ? `${err.code ?? "refused"}: ${err.says.en}` : (err?.message ?? String(error));
         return { ok: false as const, error: detail, ...(err?.code ? { code: err.code } : {}) };
       }
-    }, operation, input, press);
+    }, operation, input, press, expect);
   }
 
   private async waitKernelReady(host: Host): Promise<void> {
-    const ready = await pollUntil(async () => {
-      const ok = await host.eval(() => {
-        const plugin = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { orbit?: unknown } } } } } }).app?.plugins?.plugins?.orbit;
-        return Boolean(plugin?.running?.orbit);
-      });
-      return ok ? true : null;
-    }, { tries: 120, waitMs: 250 });
-    if (!ready) throw new Error(`${this.ctx.login}: orbit kernel did not start within 30 s`);
+    const waitRunning = async (label: string): Promise<void> => {
+      const ready = await pollUntil(async () => {
+        const ok = await host.eval(() => {
+          const plugin = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { orbit?: unknown } } } } } }).app?.plugins?.plugins?.orbit;
+          return Boolean(plugin?.running?.orbit);
+        });
+        return ok ? true : null;
+      }, { tries: 120, waitMs: 250 });
+      if (!ready) throw new Error(`${this.ctx.login}: orbit kernel did not start within 30 s (${label})`);
+    };
+    await waitRunning("boot");
+    if (await host.eval(resolvePendingIdentity)) await waitRunning("after-pending-identity");
 
     await host.eval(async () => {
       const w = window as unknown as { app: { plugins: { plugins: { orbit?: { running?: { orbit?: { still?: () => Promise<void> } } } } } } };
@@ -1131,13 +1290,32 @@ export class OrbitAdapter implements PeerAdapter {
     this.host = host;
     await host.launch({ earlyAttach: !firstBoot });
     await host.openVault();
+    if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
     const { missing } = await host.enablePlugins(plugins);
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await this.waitKernelReady(host);
     if (firstBoot) {
-      await ensureTeamGuard((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
-      const cfg = await this.orbitRequest("config.update", { set: { "sync.git": true }, for: "device" });
-      if (!cfg.ok) this.ctx.log(`${this.ctx.login}: config.update sync.git failed: ${cfg.error}`);
+      await host.eval(async (login: string) => {
+        const plugin = (window as unknown as {
+          app?: {
+            plugins?: {
+              plugins?: {
+                orbit?: {
+                  changePerson?: (target: { kind: "signIn"; name: string; called?: string }) => Promise<unknown>;
+                  ready?: Promise<unknown>;
+                };
+              };
+            };
+          };
+        }).app?.plugins?.plugins?.orbit;
+        if (typeof plugin?.changePerson !== "function") return false;
+        await plugin.changePerson({ kind: "signIn", name: login, called: login });
+        await plugin.ready;
+        return true;
+      }, this.ctx.login);
+      await this.waitKernelReady(host);
+      if (this.ctx.founding === false && this.ctx.autoTrust === true) await this.trustPeer();
+      await startOrbitTeam((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
       await pollUntil(async () => {
         const now = await this.orbitRequest<{ phase?: string }>("sync.now", {});
         if (!now.ok) return true;
@@ -1174,12 +1352,7 @@ export class OrbitAdapter implements PeerAdapter {
   }
 
   async person(): Promise<string> {
-    if (!this.host) return this.ctx.login;
-    const name = await this.activeHost().eval(() => {
-      const running = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { host?: { person?: { name?: string } } } } } } } }).app?.plugins?.plugins?.orbit?.running;
-      return running?.host?.person?.name ?? "";
-    });
-    return name || this.ctx.login;
+    return this.ctx.login;
   }
 
   async personId(): Promise<string> {
@@ -1188,6 +1361,83 @@ export class OrbitAdapter implements PeerAdapter {
       const running = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { host?: { person?: { id?: string } } } } } } } }).app?.plugins?.plugins?.orbit?.running;
       return running?.host?.person?.id ?? "";
     });
+  }
+
+  async trustPeer(): Promise<void> {
+    const other = this.ctx.otherLogin;
+    if (!other) return;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const listed = await this.orbitRequest<Array<{ source: string; person?: string | null; whose?: string | null; is?: string }>>("identity.list-devices", {});
+      if (!listed.ok) throw new Error(this.ctx.login + ": identity.list-devices failed: " + listed.error);
+      const rows = listed.value.filter(row => (row.person === other || row.whose === other) && row.is !== "gone" && row.is !== "stopped");
+      const waiting = rows.filter(row => row.is === "waiting");
+      if (rows.length && !waiting.length) return;
+      if (waiting.length) {
+        for (const row of waiting) {
+          const trusted = await this.orbitRequest("identity.trust-device", { key: row.source, person: other }, true);
+          if (!trusted.ok) throw new Error(this.ctx.login + ": identity.trust-device failed: " + trusted.error);
+        }
+        await this.orbitRequest("sync.now", {});
+        continue;
+      }
+      await this.orbitRequest("sync.now", {});
+      await new Promise<void>(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error(this.ctx.login + ": the device of " + other + " never appeared to trust");
+  }
+
+  async rights(check: RightsCheck): Promise<Partial<RightsEvidence>> {
+    type TeamStatus = { maintains?: boolean | null; maintainers?: string[]; protection?: { topLevel?: boolean } };
+    const teamStatus = async () => {
+      const res = await this.orbitRequest<TeamStatus>("guard.team-status", {});
+      return res.ok ? res.value : null;
+    };
+    if (check === "self-promote") {
+      const own = await this.orbitRequest<{ person?: string }>("identity.get", {});
+      const person = own.ok ? String(own.value?.person ?? "") : "";
+      const attempt = await this.orbitRequest("guard.hand-over-maintainers", { add: [person] }, true);
+      const after = await teamStatus();
+      return {
+        joinerPerson: person,
+        selfPromoteRefused: !attempt.ok,
+        selfPromoteError: attempt.ok ? "" : attempt.error,
+        joinerMaintainsBefore: after ? after.maintains ?? null : null,
+        joinerMaintainersBefore: after?.maintainers ?? [],
+      };
+    }
+    if (check === "maintainers") {
+      const status = await teamStatus();
+      return { adminMaintains: status ? status.maintains ?? null : null, adminMaintainers: status?.maintainers ?? [] };
+    }
+    if (check === "appoint-maintainer") {
+      const other = this.ctx.otherLogin ?? "";
+      const res = await this.orbitRequest("guard.hand-over-maintainers", { add: [other] }, true);
+      return { appointed: res.ok, appointedError: res.ok ? "" : res.error };
+    }
+    if (check === "accept-appointment") {
+      const status = await teamStatus();
+      return { joinerMaintainsAppointed: status ? status.maintains ?? null : null, joinerMaintainersAppointed: status?.maintainers ?? [] };
+    }
+    if (check === "remove-maintainer") {
+      const other = this.ctx.otherLogin ?? "";
+      const res = await this.orbitRequest("guard.hand-over-maintainers", { remove: [other] }, true);
+      return { removedMaintainer: res.ok, removedMaintainerError: res.ok ? "" : res.error };
+    }
+    if (check === "after-removal") {
+      const status = await teamStatus();
+      const attempt = await this.orbitRequest("guard.update-protection", { topLevel: false }, true);
+      return {
+        joinerMaintainsAfter: status ? status.maintains ?? null : null,
+        joinerMaintainersAfter: status?.maintainers ?? [],
+        removedWriteRefused: !attempt.ok,
+        removedWriteError: attempt.ok ? "" : attempt.error,
+      };
+    }
+    if (check === "observe-removed") {
+      const status = await teamStatus();
+      return { adminMaintainersAfter: status?.maintainers ?? [] };
+    }
+    throw new Error("unknown rights check " + check);
   }
 
   async pauseSync(): Promise<void> {
@@ -1301,9 +1551,50 @@ export class OrbitAdapter implements PeerAdapter {
     const res = await this.orbitRequest<{ decision?: string }>("decision.create", {
       question,
       options: options.map(words => ({ words })),
+      open: true,
     });
     if (!res.ok) {
       this.recordGap({ capability: "decisions", step: "createDecision", reason: `decision.create refused: ${res.error}` });
+    }
+  }
+
+  async finishTask(title: string): Promise<void> {
+    const listed = await this.orbitRequest<{ tasks?: Array<{ key: string; title: string }> }>("task.list", { search: title, in: "all", limit: 50 });
+    const hit = listed.ok ? listed.value?.tasks?.find(task => task.title === title) : undefined;
+    if (!hit) {
+      this.recordGap({ capability: "tasks", step: "finishTask", reason: listed.ok ? `task "${title}" not found` : `task.list refused: ${listed.error}` });
+      return;
+    }
+    const got = await this.orbitRequest<{ revision?: string }>("task.get", { task: hit.key });
+    const revision = got.ok ? got.value?.revision : undefined;
+    const done = await this.orbitRequest("task.finish", { tasks: [hit.key] }, true, revision);
+    if (!done.ok) this.recordGap({ capability: "tasks", step: "finishTask", reason: `task.finish refused: ${done.error}` });
+  }
+
+  async voteDecision(question: string, option: string): Promise<void> {
+    const listed = await this.orbitRequest<{ decisions?: Array<{ key: string; question: string }> }>("decision.list", { search: question, limit: 50 });
+    const hit = listed.ok ? listed.value?.decisions?.find(row => row.question === question) : undefined;
+    if (!hit) {
+      this.recordGap({ capability: "decisions", step: "voteDecision", reason: listed.ok ? `decision "${question}" not found` : `decision.list refused: ${listed.error}` });
+      return;
+    }
+    const got = await this.orbitRequest<{ wording?: string; options?: Array<{ id: string; words: string }> }>("decision.get", { decision: hit.key });
+    const target = got.ok ? got.value?.options?.find(one => one.words === option) : undefined;
+    if (!target || !got.ok) {
+      this.recordGap({ capability: "decisions", step: "voteDecision", reason: got.ok ? `option "${option}" not found` : `decision.get refused: ${got.error}` });
+      return;
+    }
+    const voted = await this.orbitRequest("decision.vote", { decision: hit.key, wording: got.value?.wording ?? "", options: [target.id] }, true);
+    if (!voted.ok) this.recordGap({ capability: "decisions", step: "voteDecision", reason: `decision.vote refused: ${voted.error}` });
+  }
+
+  async answerReview(path: string, verdict: "approved" | "changes-requested"): Promise<void> {
+    if (verdict === "approved") {
+      const res = await this.orbitRequest("review.approve", { path }, true);
+      if (!res.ok) this.recordGap({ capability: "reviews", step: "answerReview", reason: `review.approve refused: ${res.error}` });
+    } else {
+      const res = await this.orbitRequest("review.send-back", { path, reason: "The planned changes are needed." }, true);
+      if (!res.ok) this.recordGap({ capability: "reviews", step: "answerReview", reason: `review.send-back refused: ${res.error}` });
     }
   }
 
@@ -1628,10 +1919,9 @@ export class OrbitAdapter implements PeerAdapter {
         return { available: false as const, error: error instanceof Error ? error.message : String(error) };
       }
       const myId = running?.host?.person?.id ?? "";
-      const myName = running?.host?.person?.name || viewer;
       const authorOf = (personId?: string): string => {
         if (!personId) return "";
-        if (personId === myId) return myName;
+        if (personId === myId) return viewer;
         const named = orbit.me?.nameOf?.(personId);
         return named && named !== personId ? named : personId;
       };
@@ -1971,10 +2261,18 @@ export class OrbitAdapter implements PeerAdapter {
     textField: "title" | "question"
   ): Promise<{ available: true; records: RecordSummary[] } | { available: false; error: string }> {
     return this.activeHost().eval(async (mod: string, colId: string, field: string, viewer: string) => {
+      type BallotRow = { options?: string[]; words?: string; withdrawn?: boolean };
+      type OptionRow = { id?: string; words?: string };
       type Row = {
         key?: string;
         title?: string;
         question?: string;
+        status?: string;
+        askedBy?: string;
+        owner?: string;
+        oldFinish?: { at?: string; person?: string | null } | null;
+        options?: OptionRow[];
+        ballots?: Record<string, BallotRow[]>;
         $?: { made?: { by?: { person?: string }; at?: string } };
       };
       type Running = {
@@ -2003,25 +2301,85 @@ export class OrbitAdapter implements PeerAdapter {
         await orbit.store.load?.(col);
         const rows = [...orbit.store.lookUp.all(col)] as Row[];
         const myId = running?.host?.person?.id ?? "";
-        const myName = running?.host?.person?.name || viewer;
-        const authorOf = (personId?: string): string => {
+        const nameOf = (raw?: string | null): string => {
+          const personId = raw ? String(raw) : "";
           if (!personId) return "";
-          if (personId === myId) return myName;
+          if (personId === myId) return viewer;
           const named = orbit.me?.nameOf?.(personId);
-          return named && named !== personId ? named : personId;
+          if (named && named !== personId) return named;
+          if (personId.startsWith("old:team:")) return personId.slice("old:team:".length);
+          return personId;
         };
         const records = rows
-          .map(row => ({
-            id: String(row.key ?? ""),
-            text: String((field === "title" ? row.title : row.question) ?? ""),
-            author: authorOf(row.$?.made?.by?.person),
-          }))
+          .map(row => {
+            const base: RecordSummary = {
+              id: String(row.key ?? ""),
+              text: String((field === "title" ? row.title : row.question) ?? ""),
+              author: nameOf(row.$?.made?.by?.person) || nameOf(row.askedBy) || nameOf(row.owner),
+            };
+            if (mod === "task") {
+              return { ...base, state: String(row.status ?? ""), ...(row.oldFinish?.person ? { finishedBy: nameOf(row.oldFinish.person) } : {}) };
+            }
+            const labels = new Map((row.options ?? []).map(option => [String(option.id ?? ""), String(option.words ?? "")]));
+            const ballots = Object.entries(row.ballots ?? {}).flatMap(([person, list]) =>
+              (Array.isArray(list) ? list : []).filter(ballot => ballot.withdrawn !== true).map(ballot => ({
+                voter: nameOf(person),
+                labels: (ballot.options ?? []).map(choice => labels.get(String(choice)) ?? String(choice)),
+              }))
+            );
+            return { ...base, ballots };
+          })
           .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
         return { available: true as const, records };
       } catch (error) {
         return { available: false as const, error: error instanceof Error ? error.message : String(error) };
       }
     }, moduleId, collectionId, textField, this.ctx.login);
+  }
+
+  private async readOrbitReviews(): Promise<{ available: true; reviews: ReviewSummary[] } | { available: false; error: string }> {
+    return this.activeHost().eval(async (viewer: string) => {
+      type ReviewRow = {
+        path?: string | null;
+        state?: string;
+        round?: number;
+        people?: Array<{ person?: string; is?: string }>;
+      };
+      type Running = {
+        host?: { person?: { id?: string }; };
+        orbit?: {
+          named?: (name: string) => unknown;
+          me?: { call?: (op: unknown, input: unknown) => Promise<{ out?: unknown }>; nameOf?: (person: string) => string };
+        };
+      };
+      const running = (window as unknown as { app: { plugins: { plugins: { orbit?: { running?: Running } } } } }).app.plugins.plugins.orbit?.running;
+      const orbit = running?.orbit;
+      if (!orbit?.named || typeof orbit.me?.call !== "function") {
+        return { available: false as const, error: "orbit kernel unavailable for review.list" };
+      }
+      try {
+        const res = await orbit.me.call(orbit.named("review.list"), { limit: 200 }) as { out?: { reviews?: ReviewRow[] } };
+        const myId = running?.host?.person?.id ?? "";
+        const nameOf = (raw?: string | null): string => {
+          const personId = raw ? String(raw) : "";
+          if (!personId) return "";
+          if (personId === myId) return viewer;
+          const named = orbit.me?.nameOf?.(personId);
+          if (named && named !== personId) return named;
+          if (personId.startsWith("old:team:")) return personId.slice("old:team:".length);
+          return personId;
+        };
+        const reviews = (res?.out?.reviews ?? []).map(row => ({
+          path: String(row.path ?? ""),
+          state: String(row.state ?? ""),
+          round: Number.isInteger(row.round) ? Number(row.round) : 0,
+          answers: (Array.isArray(row.people) ? row.people : []).map(entry => ({ person: nameOf(entry.person), state: String(entry.is ?? "") })),
+        }));
+        return { available: true as const, reviews };
+      } catch (error) {
+        return { available: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    }, this.ctx.login);
   }
 
   async lookVault(readPaths: string[]): Promise<Look> {
@@ -2034,16 +2392,25 @@ export class OrbitAdapter implements PeerAdapter {
         notes[rel] = await readFile(join(this.ctx.vault, rel), "utf8");
       } catch {}
     }
+    let disk: { sha256: string; bytes: number } | null = null;
+    try {
+      const raw = await readFile(join(this.ctx.vault, DAY_OPEN_NOTE));
+      disk = { sha256: createHash("sha256").update(raw).digest("hex"), bytes: raw.length };
+    } catch {
+      disk = null;
+    }
     const text = notes[DAY_OPEN_NOTE] ?? (await readNote(this.activeHost(), DAY_OPEN_NOTE)) ?? "";
     const noteShown = await readVisibleNoteFromHost(this.activeHost(), DAY_OPEN_NOTE);
-    const [commentsRead, tasksRead, decisionsRead] = await Promise.all([
+    const [commentsRead, tasksRead, decisionsRead, reviewsRead] = await Promise.all([
       this.readOrbitComments(DAY_OPEN_NOTE),
       this.readOrbitRecords("task", "task.tasks", "title"),
       this.readOrbitRecords("decision", "decision.decisions", "question"),
+      this.readOrbitReviews(),
     ]);
     if (!commentsRead.available) this.recordGap({ capability: "comments", step: "lookVault", reason: commentsRead.error });
     if (!tasksRead.available) this.recordGap({ capability: "tasks", step: "lookVault", reason: tasksRead.error });
     if (!decisionsRead.available) this.recordGap({ capability: "decisions", step: "lookVault", reason: decisionsRead.error });
+    if (!reviewsRead.available) this.recordGap({ capability: "reviews", step: "lookVault", reason: reviewsRead.error });
     this.recordGap({ capability: "note-authorship", step: "lookVault", reason: ORBIT_CARRIER_GAPS.noteAuthorship });
     const comments = commentsRead.available ? commentsRead.comments : [];
     const shownComments = commentsRead.available ? commentsRead.shownComments : [];
@@ -2055,6 +2422,7 @@ export class OrbitAdapter implements PeerAdapter {
       shownComments,
       ...(commentThreads ? { commentThreads } : {}),
       note: text,
+      ...(disk ? { noteSha256: disk.sha256, noteBytes: disk.bytes } : {}),
       noteShown,
       blame: [],
       places: noteShown ? [{ place: `note:${DAY_OPEN_NOTE}`, words: noteShown, author: "", uiShown: true }] : [],
@@ -2064,6 +2432,7 @@ export class OrbitAdapter implements PeerAdapter {
       notes,
       tasks: tasksRead.available ? tasksRead.records : [],
       decisions: decisionsRead.available ? decisionsRead.records : [],
+      reviews: reviewsRead.available ? reviewsRead.reviews : [],
     };
   }
 }

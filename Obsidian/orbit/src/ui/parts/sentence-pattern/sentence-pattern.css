@@ -38,9 +38,20 @@
   .orbit-sentence-pattern-place[data-after] { margin-inline-start: 0.125em; }
   .orbit-sentence-pattern-place[data-before] { margin-inline-end: 0.125em; }
 
+  .orbit-sentence-pattern-place:has(> .orbit-icon) {
+    display: inline-flex;
+    vertical-align: -3px;
+    margin-inline-end: 5px;
+  }
+
+  .orbit-sentence-pattern-place > .orbit-icon {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
   @media (hover: none) {
     .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
-      line-height: 2.1;
+      line-height: max(46px, 2.1em);
     }
   }
 }

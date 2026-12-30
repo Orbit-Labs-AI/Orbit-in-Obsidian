@@ -128,7 +128,11 @@
     font-variant-numeric: tabular-nums;
   }
 
-  @container orbit-columns-top (inline-size < 15em) {
+  .orbit-columns-late {
+    white-space: nowrap;
+  }
+
+  @container orbit-columns-top (inline-size < 18em) {
     .orbit-columns-late {
       display: none;
     }
@@ -166,6 +170,7 @@
     display: flex;
     gap: 1.125em;
     overflow: auto hidden;
+    scrollbar-width: none;
   }
 
   .orbit-columns-beyond-before,
@@ -359,28 +364,22 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-columns-path .orbit-path-step,
-  .orbit-columns-quiet,
-  .orbit-columns-rest,
   .orbit-columns-full-word {
     line-height: 24px;
   }
 
-  .orbit-columns-path {
-    flex-wrap: nowrap;
+  /* On a card the way down runs on like a sentence. */
+  .orbit-columns-path .orbit-path-step {
+    display: inline;
+    padding: 0;
   }
 
-  .orbit-columns-path .orbit-path-item:first-child:not(:last-child) {
-    flex: none;
-    max-inline-size: 45%;
+  .orbit-columns-fact .orbit-item-link {
+    padding-block: 0;
   }
 
   .orbit-columns-main {
     align-items: center;
-  }
-
-  .orbit-columns-path .orbit-path-item:has(> .orbit-path-more) {
-    flex: none;
   }
 
   .orbit-columns-full-word {
@@ -476,11 +475,18 @@
       min-width: var(--orbit-target);
     }
 
-    .orbit-columns-path .orbit-path-step,
-    .orbit-columns-quiet,
     .orbit-columns-rest,
     .orbit-columns-full-word {
       line-height: var(--orbit-target);
+    }
+
+    .orbit-columns[data-single] .orbit-columns-fact .orbit-tooltip,
+    .orbit-columns[data-single] .orbit-columns-fact .orbit-editable-word {
+      display: inline;
+      min-inline-size: 0;
+      margin: 0;
+      padding: 0;
+      pointer-events: none;
     }
   }
 }

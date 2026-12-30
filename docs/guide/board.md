@@ -4,7 +4,7 @@ English | [简体中文](board.zh-CN.md)
 
 The board shows the same tasks in **Today**, **List**, **Table**, and **Columns**. Choose the layout that fits what you are doing, then keep that arrangement as a saved view. For creating, editing, and archiving tasks, see [Keep track of tasks](tasks.md).
 
-On a wide board, hover over the magnifying glass to reveal the search box. Click it, tab to it, or press `/` to start typing. The box stays highlighted while a search is active. If the view name needs more room, the search box folds into the magnifying glass before **Filter** and **Display** lose their labels. Click or tap the glass to search across the whole toolbar. If the icon is hidden, open **More** and choose **Search tasks**.
+On a wide board, hover over the magnifying glass to reveal the search box. Click it, tab to it, or press `/` to start typing. The box stays highlighted while a search is active. If the view name needs more room, the search box folds into the magnifying glass. **Filter**, **Display** and **Inbox** are icons; point at one, reach it by keyboard or hold it to see its name. Click or tap the glass to search across the whole toolbar. If the icon is hidden, open **More** and choose **Search tasks**.
 
 Type words from the task title, tags, or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box.
 
@@ -28,16 +28,16 @@ Finished, canceled, and archived tasks stay hidden in **List** and **Table** unt
 
 ## Save a view
 
-**Today**, **All tasks**, and **With my agents** are built in. This device remembers the last view you opened, your unsaved edits, column widths, and which groups and subtasks you collapsed.
+**Today**, **All tasks**, and **With my agents** (tasks assigned to your own agents) are built in. This device remembers the last view you opened, your unsaved edits, column widths, and which groups and subtasks you collapsed.
 
 Save a named view when you want the same layout, grouping, sort, field order, density, display switches, search, and filters on all your synced devices. **Today** cannot be saved as a view.
 
-1. Open the view name menu beside the board title and choose **Save view…** (or **Save as…** inside an existing saved view).
+1. Open **More** at the top of the board and choose **Save view…** (or **Save view as…** inside an existing saved view).
 2. Type a name and press **Save view** (or Enter).
 
-When you change a saved view, the line below the heading offers **Keep** (or **Keep in this view** in the menu), **Save as…**, and **Go back** (**Go back to the saved one**). Open the view menu to **Rename…** or **Delete view**; deleting a view removes only the arrangement and keeps every task. If you edit the same field on two devices, Orbit asks whether to use the saved version or keep your edit.
+When you change a saved view, the line below the heading offers **Save changes** and **Discard changes**, or **Save as…** and **Discard changes** in a view that belongs to somebody else. **More** has **Rename view…** and **Delete view**; deleting a view removes only the arrangement and keeps every task. If you edit the same field on two devices, Orbit asks whether to use the saved version or keep your edit.
 
-**Copy link** in the view menu leaves out private notes and folders, even when a filter excludes them. Orbit tells you if it left anything out. The filters on your own board stay as they were.
+**Copy link to view** in **More** leaves out private notes and folders, even when a filter excludes them. Orbit tells you if it left anything out. The filters on your own board stay as they were.
 
 ## Use the keyboard
 

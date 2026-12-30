@@ -188,7 +188,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   });
 
   const write = (now: Shown, onEnter: "send" | "line", published: boolean) => (element: HTMLElement, end: Life) => {
-    const place_ = element.ownerDocument.createElement("div"), others = state(false);
+    const place_ = element.ownerDocument.createElement("div"), clip = element.ownerDocument.createElement("div"), others = state(false);
     let ask: ComposerOptions["send"] | null = null, made: ComposerHandle | null = null;
     const contextOf = (turn: TurnKey) => {
       const { about, files } = stay.get(turns, turn) ?? along.sendable.peek();
@@ -218,7 +218,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       return () => { ask = null; own.end(); };
     });
     const currentMade = made = service(end).composer(element, {
-      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(starting(now) ? words.hint : words.on), sendLabel: say(published ? words.teamSend : words.send),
+      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(starting(now) ? words.hint : words.on), sendLabel: say(published ? words.teamSend : words.send), sendSign: true,
       note: () => { if (published) return ""; const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
@@ -232,7 +232,9 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     if (!published) along.hear(element, end);
     element.classList.add("orbit-chat-writing");
     place_.className = "orbit orbit-chat-line";
-    element.append(place_);
+    clip.className = "orbit orbit-chat-clip";
+    element.append(clip, place_);
+    if (!published) end.own(mount(host, clip, along.clip).end);
     end.own(() => { if (mounted?.composer === currentMade) mounted = null; });
     end.effect(() => {
       const from = box.value, chosen = wish.value;
@@ -336,7 +338,7 @@ type Operations = Pick<Implementation<typeof alphainoModule>["operations"], "ope
 
 export function chatPage(context: Context, parts: Parts = {}): { readonly draw: Draw; readonly operations: Operations } {
   const pages = new Pages(), asker = given(context, asking), box = derived(() => asker.now.value?.box ?? null), screens = () => context.use(screenService), subjects = subjectsOf(context, screens);
-  const offer = (key: string, text: Words, label: Words, onPress: () => Promise<void>) => { toast(screens().here, { key, text, action: { label, onPress }, lasting: true }); return { shown: "offered" } as const; };
+  const offer = (key: string, text: Words, label: Words, onPress: () => Promise<void>) => { toast(screens().here, { key, text, action: { label, onPress }, lasting: true, arrives: true }); return { shown: "offered" } as const; };
   return {
     draw(screen, stay) { mount(screens().host, screen, stay, surface => pageOf({ context, screens: screens(), subjects, box, parts, pages }, surface)); },
     operations: {

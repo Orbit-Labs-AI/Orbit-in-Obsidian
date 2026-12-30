@@ -9,7 +9,7 @@ Explains what needs attention and what you can do.
 | Module | `system` |
 | Needs | [`runtime`](runtime.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 11 all, 19 different ([details](platforms.md)) |
+| Platforms | 12 all, 19 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -36,6 +36,22 @@ Vault note containing your team's custom guide, linked directly from Orbit's bui
 | --- | --- |
 | `""` | The team has no guide of its own, only the built-in one. |
 | Text | The team's own guide is …. |
+
+### Module guides on first entry (`system.module-guides`)
+
+The first time each module opens, a floating card points step by step to its main buttons and controls. The modules already seen are recorded on this device; you can replay a module guide from the guide at any time, or reset the records for all module guides.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | On this device, the first time a module opens, show its guide automatically. |
+| `false` | On this device, opening a module does not show its guide automatically. |
 
 ## Operations
 
@@ -365,6 +381,37 @@ No output.
 }
 ```
 
+### Reset module guides (`system.reset-module-guides`)
+
+Clears which module guides were seen on this device, so they appear again the next time each module opens.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `system.module-onboarding` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cleared` | `integer (0..80)` | Yes | How many module records were cleared |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "cleared": 2
+  }
+}
+```
+
 ### Restart when idle (`system.restart`)
 
 Wait for work to finish, save the tabs and recheck the files before restarting Obsidian.
@@ -393,6 +440,47 @@ No output.
 }
 ```
 
+### Start a module guide (`system.start-module-guide`)
+
+Opens or replays the interactive guide of a module, pointing at its main buttons and controls step by step.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `system.module-onboarding` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `module` | `string (<= 40)` | Yes | Module |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `active` | `boolean` | Yes | Whether the guide is under way |
+| `module` | `string (<= 40)` | Yes | Which module |
+| `steps` | `integer (0..20)` | Yes | How many steps there are |
+| `seen` | `boolean` | Yes | Whether it was seen on this device |
+
+#### Example
+
+```json
+{
+  "input": {
+    "module": "board"
+  },
+  "output": {
+    "active": true,
+    "module": "board",
+    "steps": 3,
+    "seen": false
+  }
+}
+```
+
 ### Start the tour (`system.start-tour`)
 
 Points at one place after another, each of which can be tried, and goes on where it stopped.
@@ -412,8 +500,8 @@ No input.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `active` | `boolean` | Yes | Whether the tour is under way |
-| `seen` | `integer (0..40)` | Yes | How many stops were seen |
-| `total` | `integer (0..40)` | Yes | How many stops there are here |
+| `seen` | `integer (0..80)` | Yes | How many stops were seen |
+| `total` | `integer (0..80)` | Yes | How many stops there are here |
 
 #### Example
 

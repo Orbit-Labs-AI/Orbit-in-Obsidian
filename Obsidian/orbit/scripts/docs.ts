@@ -71,7 +71,7 @@ export async function loadRepoDocsContext(root: string) {
       : [],
   );
 
-  const oldDir = join(root, "docs", "human", "en-US", "orbit-collab");
+  const oldDir = join(root, "docs", "archive", "legacy-dev23", "human-orbit-collab", "en-US", "orbit-collab");
   const old = existsSync(oldDir)
     ? readdirSync(oldDir).filter(f => f.endsWith(".md")).map(f => f.slice(0, -3)).sort()
     : [];

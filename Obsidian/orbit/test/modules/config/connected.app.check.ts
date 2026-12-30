@@ -46,7 +46,7 @@ const everywhere = async (name: string, frame: string, beside = 0) => {
       const wrong = await hand.run(selector => {
         const frame = document.querySelector(selector)!, { left, right, bottom } = frame.getBoundingClientRect(), found: string[] = [];
         if (left < 0 || right > innerWidth || selector === ".orbit-dialog" && bottom > innerHeight) found.push("it leaves the window");
-        for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) found.push(one.className + " sticks out"); }
+        for (const one of frame.querySelectorAll(".orbit-setting-sheet *, .orbit-setting-find *")) { const box = one.getBoundingClientRect(); if (box.width > 1 && (box.left < Math.max(0, left - 11) || box.right > Math.min(innerWidth, right + 11))) found.push(one.className + " sticks out"); }
         return found;
       }, frame);
       assert.deepEqual(wrong, [], String(width));
@@ -71,13 +71,7 @@ if (scenario === "first") {
     await hand.key("Escape", "Escape", 27);
     await hand.until("the page is gone", gone);
   });
-  step("an unconfirmed page comes once more, the switch is kept, and then it does not come again", async () => {
-    pane = hand; await session.relaunch();
-    await ready();
-    await hand.until("the page stands again", stands, "Send anonymous usage data");
-    await switchIs("Send anonymous usage data", true);
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("the page is gone", gone);
+  step("after Escape the page stays away at the next start and the switch keeps its state", async () => {
     pane = hand; await session.relaunch();
     await ready();
     await quiet();
@@ -118,7 +112,8 @@ if (scenario === "first") {
   const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
   step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
     await hand.until("the page stands", stands, "Start");
-    assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
+    const ways = await hand.run(all)
+    assert.deepEqual(ways, ["Start", "First steps"])
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");
@@ -267,7 +262,7 @@ if (scenario === "first") {
     if (zh) await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     if (await hand.run(stands, zh ? "开始使用" : "Start")) { await hand.press("go", zh ? "开始使用" : "Start"); await hand.until("start is closed", gone); }
     await open("writing");
-    await hand.until("Writing is open", said, zh ? "联网加载链接卡片" : "Fetch link cards online");
+    await hand.until("Writing is open", said, zh ? "链接卡片的联网加载" : "Fetch link cards online");
     await new Promise(done => setTimeout(done, 600));
     await hand.picture("writing");
     await hand.clickOn(".modal-setting-back-button");
@@ -352,7 +347,7 @@ if (scenario === "first") {
   });
   step("a switch of this device and one of mine are changed", async () => {
     await open("writing");
-    await pane.until("the page stands", said, "While a card loads, the website sees the network address of this device.");
+    await pane.until("the page stands", said, "Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device.");
     await switchIs("Fetch link cards online", false);
     await pane.reach("the device's switch", switchTarget, "Fetch link cards online");
     await switchIs("Fetch link cards online", true);

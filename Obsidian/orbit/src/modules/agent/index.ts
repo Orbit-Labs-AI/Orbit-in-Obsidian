@@ -20,6 +20,7 @@ import { starting } from "./consent.ts";
 import { createAgentEraseCopy } from "./erase-copy.ts";
 import { passageAt, wordsOf } from "./note.ts";
 import { once } from "./once.ts";
+import { ownPiOf } from "./own-pi.ts";
 import { drawProposals } from "./proposals.ts";
 import { ProgramDriver } from "./program-driver.ts";
 import { Programs } from "./programs.ts";
@@ -78,12 +79,14 @@ export default implement(agentModule, async context => {
       "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
       "agent.happened": agentHappened(context),
+      "agent.on-message": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.here": { session: runs.session, askedByOwner: by => runs.askedByOwner(by) },
       "agent.answers-here": answers,
       "agent.below-comment": { draw, acts: undoBeside(answers) },
       "agent.proposals-below": { draw: drawProposals(() => ({ host: context.use(screens).host })) },
       "agent.requests-here": { draw },
+      "agent.own-pi-here": ownPiOf(context, known, starts, rpc),
       "agent.programs-now": known,
       "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
       "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),

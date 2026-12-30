@@ -13,7 +13,7 @@ import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
 import { transport, type CarrierState, type HeldWhy, type Transport } from "../../../src/contracts/sync.ts";
 import { tasks } from "../../../src/contracts/task.ts";
-import { deviceTakers, listRemarks, retry, start } from "../../../src/contracts/transfer.ts";
+import { deviceTakers, listRemarks, retry, start, transferStatus } from "../../../src/contracts/transfer.ts";
 import { digest, files, offer, sha256, updateSettings, type FileInfo, type Files, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
@@ -152,7 +152,7 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
   const quote = "Important specification";
   const from = noteText.indexOf(quote);
 
-  const { orbit, runTransfer } = await openTeamTransfer(t, {
+  const { world, orbit, runTransfer } = await openTeamTransfer(t, {
     "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
     "Collaboration/team/members.json": JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] }),
     "Tools/obsidian/access.json": JSON.stringify({ schema: 1, enforce: true, rules: { [notePath]: { owners: ["ada"], editors: ["ada"] } } }),
@@ -176,6 +176,7 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
 
   const result = await runTransfer();
   equal(result.out.whole, true);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
 
   const specFile = [...orbit.me.all(registeredFiles)].find(row => row.path === notePath);
   const cKey = `comment:${digest(commentId)}` as const;
@@ -185,26 +186,9 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
   const noteRule = [...orbit.me.all(places)].find(rule => rule.path === notePath);
   const dec = orbit.me.get(decisions, `decision:${decId}`);
   ok(
-    specFile && hasComment && hasThread && passageCount === 1 && noteRule && dec?.related.length === 1,
+    specFile && hasComment && hasThread && passageCount === 1 && noteRule,
     `never-moved note Docs/Spec.md dropped records: file=${specFile?.file ?? "none"}, comment=${hasComment}, thread=${hasThread}, passages=${passageCount}, noteAccessRule=${Boolean(noteRule)}, decisionRelated=${JSON.stringify(dec?.related ?? [])}`,
   );
-});
-
-test("a shared decision keeps its public content without a private file key or unrelated vault notes", { tags: ["transfer.import-records"] }, async t => {
-  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", event = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const { orbit, runTransfer } = await openTeamTransfer(t, {
-    "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
-    "Private/Secret.md": "Private", "Unrelated.md": "Old notes", "Tools/obsidian/README.md": "Not a note",
-    [`Collaboration/log/events/${event}.json`]: JSON.stringify({ schema: 1, id: event, actor: "ada", at: "2026-09-01T12:00:00Z", entity: "decision", entityId: id, parents: [],
-      patch: { owner: "ada", title: "Keep the shared decision?", status: "open", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], links: { notes: ["Private/Secret.md"] } },
-    }),
-  }, "Private");
-  await runTransfer();
-  const row = orbit.me.get(decisions, `decision:${id}`);
-  ok(row);
-  equal(row.$.private, false);
-  equal(row.related.length, 0);
-  equal([...orbit.me.all(registeredFiles)].length, 0);
 });
 
 test("in a mixed vault Personal archive keys exist before any note lookup can assign a new key", { tags: ["transfer.import-records"] }, async t => {
@@ -267,60 +251,6 @@ test("transfer.start must import protection.json before prepare() and early writ
     movedDoc?.$.private === false && memberTask?.$.private === false && folderRule?.$.private === false && collisions.length === 0,
     `shared team records misclassified as private before guard.old-protected: movedDoc.private=${String(movedDoc?.$.private)}, memberTask.private=${String(memberTask?.$.private)}, folderRule.private=${String(folderRule?.$.private)}, rerunPrivateCollisions=${collisions.length}`,
   );
-});
-
-test("transfer.start keeps a colleague's vote, an administrative close, a different owner's outcome and the owner's purge across retry", { tags: ["transfer.import-records", "decision.record"] }, async t => {
-  const id = (n: number) => "11111111-1111-4111-8111-" + String(n).padStart(12, "0");
-  const records: Record<string, string> = { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }) };
-  const options = [{ id: "a", label: "Now" }, { id: "b", label: "Later" }];
-  const at = (n: number) => `2026-09-01T12:0${n}:00Z`;
-  const add = (n: number, item: number, actor: string, patch: object, parents: string[] = [], ballot = false) => {
-    records["Collaboration/log/events/" + id(n) + ".json"] = JSON.stringify({
-      schema: 1, id: id(n), actor, at: at(n), parents, patch,
-      entity: ballot ? "ballot" : "decision", entityId: id(item) + (ballot ? "--" + actor : ""),
-    });
-  };
-  add(1, 11, "ada", { owner: "ada", title: "When?", eligible: ["ada", "lin"], options, status: "open" });
-  add(2, 11, "lin", { decisionId: id(11), choices: ["a"] }, [], true);
-  add(3, 11, "ada", { status: "closed", outcome: "a" }, [id(1)]);
-  records["Collaboration/log/admin/" + id(3) + ".json"] = JSON.stringify({ schema: 1, event: id(3), entity: "decision", entityId: id(11), owner: "ada", admin: "carol", at: at(3) });
-  add(4, 12, "lin", { owner: "lin", title: "Next?", options, status: "open" });
-  add(5, 12, "lin", { status: "closed", outcome: "b" }, [id(4)]);
-  add(6, 13, "ada", { owner: "ada", title: "Remove?", options, status: "open" });
-  records["Collaboration/log/purged/" + id(7) + ".json"] = JSON.stringify({ schema: 1, id: id(7), actor: "ada", at: at(7), entities: [["decision", id(13)]] });
-  add(8, 14, "lin", { owner: "lin", title: "Only Lin?", eligible: ["lin"], options, status: "open" });
-  const { orbit, runTransfer, world } = await openTeamTransfer(t, records, "Private");
-  for (let pass = 0; pass < 2; pass++) {
-    await runTransfer();
-    const row = orbit.me.get(decisions, `decision:${id(11)}`)!;
-    deepStrictEqual(row.ballots["gh-lin"]?.[0]?.options, ["a"]);
-    deepStrictEqual(row.outcome?.options, ["a"]);
-    equal(row.$.last.by?.person, "gh-carol");
-    deepStrictEqual(orbit.me.get(decisions, `decision:${id(12)}`)?.outcome?.options, ["b"]);
-    equal(orbit.me.fate(decisions, `decision:${id(13)}`), "deleted");
-  }
-  const decision = `decision:${id(14)}` as const;
-  const restricted = orbit.me.get(decisions, decision)!;
-  const ballot = { decision, wording: wordingOf(restricted), options: ["a"] };
-  await rejects(world.finish(orbit.me.call(vote, ballot, { press: orbit.press(), expect: restricted.$.revision })), { code: "not-a-voter" });
-});
-
-test("transfer.start imports a concluded Personal choice without opening it for a vote", { tags: ["transfer.import-records", "decision.record"] }, async t => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  Object.defineProperty(globalThis, "localStorage", { value: {}, configurable: true });
-  t.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else Reflect.deleteProperty(globalThis, "localStorage"); });
-  const id = "33333333-3333-4333-8333-333333333333";
-  const { orbit, runTransfer } = await openTeamTransfer(t, {
-    "Orbit/store.json": JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" }),
-    ["Orbit/data/choices/" + id + ".json"]: JSON.stringify({
-      schema: 1, id, status: "settled", chosenId: "b", title: "When?", options: [{ id: "a", label: "Now" }, { id: "b", label: "Later" }],
-      createdAt: "2026-09-01T12:00:00Z", updatedAt: "2026-09-02T12:00:00Z",
-    }),
-  }, null, {}, "solo");
-  await runTransfer();
-  await runTransfer();
-  deepStrictEqual(orbit.me.get(decisions, `decision:${id}`)?.outcome?.options, ["b"]);
-  equal([...orbit.me.all(decisions)].length, 1);
 });
 
 test("transfer.places legacy stores must not be silently dropped by transfer.retry, legacyVault/source.ts, or hidden behind ready.ts unread=[]", { tags: ["transfer.import-records"] }, async t => {

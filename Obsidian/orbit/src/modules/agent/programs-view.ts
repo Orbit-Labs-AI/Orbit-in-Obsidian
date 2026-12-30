@@ -33,9 +33,11 @@ function piLines({ folder, profile }: NonNullable<PiDetails>): Line[] {
   return rows;
 }
 
+const installed: Words = { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" };
+
 export function programLines({ canRunHere, note, programs }: Of<typeof listPrograms.output>, pi?: PiDetails): Line[] {
-  if (!canRunHere) return [{ kind: "says", id: "agent.computer", places: {}, says: note ?? crewRefusals["desktop-only"] }];
-  const lines: Line[] = [{ kind: "act", id: "agent.check", act: { by: scanPrograms, input: {}, name: { zh: "重新检查", en: "Check again" } } }];
+  if (!canRunHere) return [{ kind: "row", id: "agent.computer", name: installed, what: note ?? crewRefusals["desktop-only"] }];
+  const lines: Line[] = [{ kind: "row", id: "agent.check", name: installed, what: scanPrograms.what, control: { words: { zh: "重新检查", en: "Check again" }, act: { by: scanPrograms, input: {}, name: scanPrograms.name } } }];
   for (const { kind, name, status, connected, notice, says, why, bounds, act, signIn } of programs) {
     const ready = status === "ready", detail = ready ? connected ? programBounds[bounds] : notice.says : why ?? says;
     const beside: Words = detail === says ? says : { zh: `${says.zh} ${detail.zh}`, en: `${says.en} ${detail.en}` };

@@ -36,7 +36,6 @@
 | `personal/orbit-notify/setting/foldMinutes` | 设置 | [`notify.group-minutes`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
-| `personal/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `personal/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | 视图 | [`inbox.main`](inbox.zh-CN.md) | — |
@@ -412,7 +411,6 @@
 | `team/orbit-notify/setting/kinds.mention` | 设置 | [`notify.mentions`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.task` | 设置 | [`notify.tasks`](notify.zh-CN.md) | — |
-| `team/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `team/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-changes` | 视图 | [`history.note`](history.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
@@ -483,7 +481,6 @@
 | `team/orbit-sync/record/Tools/obsidian/protection.json` | 记录 | [`guard.protected`](guard.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/sync.json` | 记录 | [`guard.maintainers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
-| `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | 设置 | [`git.check-interval`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/gitBinary` | 设置 | [`git.program`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/keepsAppearance` | 设置 | [`config.keep-own-appearance`](config.zh-CN.md) | — |
@@ -527,6 +524,7 @@
 | 旧版本 | 旧插件 | 旧键名 | 去向 |
 | --- | --- | --- | --- |
 | 团队版与个人版 | `orbit-board` | `projectRoot` | 改为数据记录 |
+| 团队版与个人版 | `orbit-notify` | `openIn` | 由程序自动决定 |
 | 团队版与个人版 | `orbit-notify` | `schema` | 改为状态记录 |
 | 团队版与个人版 | `orbit-split-explorer` | `labels` | 由程序自动决定 |
 | 团队版与个人版 | `orbit-split-explorer` | `position` | 由程序自动决定 |
@@ -602,6 +600,7 @@
 | 团队版 | `orbit-projects` | `openIn` | 自动记住上次选择 |
 | 团队版 | `orbit-projects` | `projects.json` | 改为数据记录 |
 | 团队版 | `orbit-split-explorer` | `author` | 已移除 |
+| 团队版 | `orbit-sync` | `enabled` | 由程序自动决定 |
 | 团队版 | `orbit-sync` | `obsidianGit` | 改为状态记录 |
 | 团队版 | `orbit-sync` | `signersPin` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.defaults` | 合并入 `config.team-policy` |

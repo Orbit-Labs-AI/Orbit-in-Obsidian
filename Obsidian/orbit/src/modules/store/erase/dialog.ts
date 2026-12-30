@@ -29,7 +29,7 @@ export interface ConfirmEraseOptions {
 const pairWords = (name: Name): Words => [name.zh, name.en];
 
 export function buildEraseConfirmSpec(
-  preview: Pick<ErasePreview, "items" | "limits">,
+  preview: Pick<ErasePreview, "items" | "limits" | "staying">,
   options: {
     readonly subject?: EraseDialogSubject;
     readonly onConfirm: (from: From) => unknown;
@@ -63,6 +63,7 @@ export function reviewedErase(preview: ErasePreview): Of<typeof eraseNow.input> 
   return {
     scope: preview.scope,
     targets: preview.items.map(({ of, key, revision }) => ({ of, key, revision })),
+    ...(preview.stayingTargets !== undefined ? { staying: preview.stayingTargets } : {}),
   };
 }
 

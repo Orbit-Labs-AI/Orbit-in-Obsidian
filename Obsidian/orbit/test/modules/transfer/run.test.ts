@@ -1,4 +1,7 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-records.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
@@ -92,14 +95,63 @@ test("an old task on line zero and later damaged records survive transfer and re
   await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
   await world.finish(orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }));
   for (let attempt = 0; attempt < 2; attempt++) {
-    equal((await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out.whole, true);
-    equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
+    const moved = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+    equal(moved.whole, false);
+    equal(moved.looks > 0, true);
+    const status = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+    equal(status.is, "stopped");
+    equal(status.first?.ended, undefined);
     const { remarks } = (await world.finish(orbit.me.call(listRemarks, {}))).out;
     const task = remarks.find(row => row.path === path && row.kind === "cycle");
     deepStrictEqual([task?.line, task?.endLine], [1, 1]);
     deepStrictEqual(remarks.filter(row => row.path === policy && row.words).map(row => [row.line, row.words]).sort(), [[1, "{first"], [2, "{second"]]);
     ok(remarks.some(row => row.path === damaged && row.line === undefined));
   }
+});
+
+test("AU-01/AU-03: partial imports never report done, clean dry checks stay whole, and a later clean retry earns done", { tags: ["transfer.import-records", "transfer.quarantine-unreadable-note"] }, async t => {
+  const world = new World(), source = new Map([["Orbit/data/a.json", "first"]]);
+  const device = new Device(world, [
+    { of: transferModule, load: () => import("../../../src/modules/transfer/index.ts") },
+    { of: sample, load: async () => ({ default: implement(sample, () => ({
+      operations: { team: writer.take, solo: writer.take }, gives: { "sample.old": one },
+    })) }) },
+  ]);
+  device.setup = () => ({ person: "me", workspace: { kind: "solo", name: "Test" }, services: [offer(oldVersion, {
+    async records() { return { store: "personal" as const, host: { paths: () => source.keys(), roster: [], read: async path => source.get(path) } }; },
+    read: async path => source.get(path) ?? null, devices: async () => [],
+  })] });
+  const orbit = await device.open();
+  t.after(() => device.close());
+
+  source.set("Orbit/data/broken.json", "{broken");
+  const dryDamaged = (await world.finish(orbit.me.call(start, { trial: true }, { press: orbit.press() }))).out;
+  equal(dryDamaged.whole, false);
+  equal(dryDamaged.run, null);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "waits");
+
+  source.delete("Orbit/data/broken.json");
+  const dryClean = (await world.finish(orbit.me.call(start, { trial: true }, { press: orbit.press() }))).out;
+  equal(dryClean.whole, true);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "waits");
+
+  source.set("Orbit/data/unknown.json", "unclaimed words");
+  const partial = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(partial.whole, false);
+  const partialStatus = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+  equal(partialStatus.is, "stopped");
+  equal(partialStatus.later[0]?.ended ?? partialStatus.first?.ended, undefined);
+
+  source.delete("Orbit/data/unknown.json");
+  const retried = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(retried.whole, true);
+  const doneStatus = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+  equal(doneStatus.is, "done");
+
+  source.set("Orbit/data/late-unknown.json", "late unclaimed");
+  const laterPartial = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(laterPartial.whole, false);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "stopped");
 });
 
 test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
@@ -138,6 +190,26 @@ test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an o
   equal(await source!.host.read("Orbit/任务.md"), "previous");
   await rejects(source!.host.read("Orbit-Ob/Tasks.md"), { code: "forbidden" });
   await rejects(source!.host.read("Config/plugins/notes.md"), { code: "forbidden" });
+});
+
+test("a phone reads the old store without desktop code; a computer still refuses a file that also lies elsewhere", { tags: ["transfer.import-records"] }, async t => {
+  const folder = await mkdtemp(join(tmpdir(), "orbit-old-reader-")), path = "Orbit/store.json";
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const marker = JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" });
+  await mkdir(join(folder, "Orbit"));
+  await writeFile(join(folder, path), marker);
+  await link(join(folder, path), join(folder, "twin.json"));
+  let asked = 0;
+  const app = { vault: { configDir: ".obsidian", adapter: {
+    getBasePath: () => { asked++; return folder; },
+    stat: async () => ({ type: "file", size: marker.length }), read: async () => marker,
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const reader = (desktop: boolean) => legacyVault(app, () => ({ me: "me", team: false }), desktop)[0]![1] as OldVersion;
+  equal(await reader(false).read(path), marker);
+  equal(asked, 0);
+  await rejects(reader(true).read(path), { code: "forbidden" });
+  await rm(join(folder, "twin.json"));
+  equal(await reader(true).read(path), marker);
 });
 
 test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {

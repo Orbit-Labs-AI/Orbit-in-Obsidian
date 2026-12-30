@@ -6,16 +6,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
+import { Host, ownsProfile, stopProcess } from "../../../orbit-collab-core/e2e/host.mjs";
 import {
   OrbitAppSession,
   acquireProfileLease,
+  isPidAlive,
   removeOnExit,
   storedRecord,
   verifyCleanQuit,
   type BuildRecord,
   type QuitProof,
 } from "./app.ts";
+import { removeFolder, removeFolderSync } from "./cleanup.ts";
 import { runNegativeControls } from "./install-reopen.app.check.ts";
 
 const manifest = { id: "orbit", name: "Orbit in Obsidian", version: "0.1.0-dev.24", minAppVersion: "1.15.0", isDesktopOnly: false };
@@ -197,6 +199,133 @@ test("verifyCleanQuit accepts app.quit and rejects forced SIGTERM and SIGKILL ex
   verifyCleanQuit(clean);
   for (const how of ["SIGTERM", "SIGKILL", "taskkill /F"]) {
     assert.throws(() => verifyCleanQuit({ ...clean, how }), /app\.quit/);
+  }
+});
+
+test("folder cleanup retries Windows EPERM, EBUSY and ENOTEMPTY locks with short delays", async () => {
+  const codes = ["EPERM", "EBUSY", "ENOTEMPTY"];
+  let now = 0;
+  let calls = 0;
+  const sleeps: number[] = [];
+  const result = await removeFolder("C:\\temp\\check-8XC6QB", {
+    timeoutMs: 500,
+    delayMs: 100,
+    now: () => now,
+    sleep: async ms => { sleeps.push(ms); now += ms; },
+    remove: async () => {
+      const code = codes[calls++];
+      if (code) throw Object.assign(new Error("locked " + code), { code });
+    },
+  });
+  assert.deepEqual(result, { removed: true, attempts: 4, code: null });
+  assert.deepEqual(sleeps, [100, 100, 100]);
+});
+
+test("folder cleanup stops at its deadline on a persistent Windows lock without hanging", async () => {
+  let now = 0;
+  let calls = 0;
+  const result = await removeFolder("C:\\temp\\check-8XC6QB", {
+    timeoutMs: 300,
+    delayMs: 100,
+    now: () => now,
+    sleep: async ms => { now += ms; },
+    remove: async () => { calls += 1; throw Object.assign(new Error("locked"), { code: "EPERM" }); },
+  });
+  assert.deepEqual(result, { removed: false, attempts: 4, code: "EPERM" });
+  assert.equal(calls, 4);
+  assert.equal(now, 300);
+});
+
+test("synchronous cleanup retries a transient Windows lock and stops at its deadline", () => {
+  let now = 0;
+  let calls = 0;
+  const sleeps: number[] = [];
+  const result = removeFolderSync("C:\\temp\\check-8XC6QB", {
+    timeoutMs: 200,
+    delayMs: 100,
+    now: () => now,
+    sleep: ms => { sleeps.push(ms); now += ms; },
+    remove: () => { calls += 1; if (calls === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" }); },
+  });
+  assert.deepEqual(result, { removed: true, attempts: 2, code: null });
+  assert.deepEqual(sleeps, [100]);
+  const blocked = removeFolderSync("C:\\temp\\check-8XC6QB", {
+    timeoutMs: 0,
+    delayMs: 100,
+    now: () => 0,
+    sleep: () => { throw new Error("must not sleep past the deadline"); },
+    remove: () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); },
+  });
+  assert.deepEqual(blocked, { removed: false, attempts: 1, code: "EPERM" });
+});
+
+test("Windows profile ownership ignores quoting, slash direction and case", () => {
+  const profile = "C:\\Users\\Runner\\Temp\\check-8XC6QB";
+  assert.equal(ownsProfile('"Obsidian.exe" --user-data-dir="c:\\users\\runner\\temp\\check-8xc6qb\\orbit-app-1\\userdata"', profile, "win32"), true);
+  assert.equal(ownsProfile('"Obsidian.exe" --user-data-dir=C:/Users/Runner/Temp/check-8XC6QB/orbit-app-1/userdata --type=renderer', profile, "win32"), true);
+  assert.equal(ownsProfile('"Obsidian.exe" --user-data-dir="C:\\Users\\Runner\\Temp\\check-8XC6QB2\\userdata"', profile, "win32"), false);
+});
+
+test("a hung Windows taskkill settles within its timeout and falls back to killing the pid", async () => {
+  const killed: number[] = [];
+  const settled = await Promise.race([
+    stopProcess(4242, {
+      force: true,
+      tree: true,
+      platform: "win32",
+      timeoutMs: 50,
+      exec: () => new Promise(() => {}),
+      kill: pid => { killed.push(pid); },
+    }).then(() => true),
+    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2_000)),
+  ]);
+  assert.equal(settled, true, "stopProcess must not wait forever for taskkill");
+  assert.deepEqual(killed, [4242]);
+});
+
+test("close after a crashed main process kills the profile tree without waiting for a graceful quit", async t => {
+  const session = await makeSession(await tempDir(t, "orbit-close-crash-"));
+  const saved = {
+    launch: Host.prototype.launch,
+    openVault: Host.prototype.openVault,
+    eval: Host.prototype.eval,
+    waitForPluginLoads: Host.prototype.waitForPluginLoads,
+  };
+  let sleeper: ReturnType<typeof spawn> | undefined;
+  (globalThis as unknown as Record<string, unknown>)["app"] = fakeAppOf({ _loaded: true, running: { started: true }, ready: Promise.resolve() });
+  Host.prototype.launch = async function (this: Host) {
+    const dead = spawn(process.execPath, ["-e", ""]);
+    await new Promise<void>(done => dead.once("exit", () => done()));
+    this.pid = dead.pid ?? 0;
+    assert.ok(this.pid > 0);
+    const child = spawn(process.execPath, [
+      "-e", "process.on('SIGTERM', () => {}); console.log('up'); setInterval(() => {}, 1000);",
+      "--", "--user-data-dir=" + this.device.userdata,
+    ], { stdio: ["ignore", "pipe", "ignore"] });
+    sleeper = child;
+    await new Promise<void>(done => child.stdout!.once("data", () => done()));
+  };
+  Host.prototype.openVault = async () => {};
+  Host.prototype.waitForPluginLoads = async () => true;
+  Host.prototype.eval = async <T, A extends unknown[]>(fn: (...args: A) => T | Promise<T>, ...args: A): Promise<T> => fn(...args);
+  const started = performance.now();
+  try {
+    await session.launch();
+    if (!sleeper?.pid) throw new Error("the side process did not start");
+    const pid = sleeper.pid;
+    const proof = await session.close();
+    assert.ok(performance.now() - started < 6_000, "teardown waited for a graceful quit of a crashed process");
+    assert.equal(proof.allPidsGone, true);
+    assert.equal(proof.allPortsClosed, true);
+    assert.equal(proof.dirGone, true);
+    assert.equal(isPidAlive(pid), false, "the lingering profile process must be gone");
+  } finally {
+    Host.prototype.launch = saved.launch;
+    Host.prototype.openVault = saved.openVault;
+    Host.prototype.eval = saved.eval;
+    Host.prototype.waitForPluginLoads = saved.waitForPluginLoads;
+    delete (globalThis as unknown as Record<string, unknown>)["app"];
+    if (sleeper && sleeper.exitCode === null) sleeper.kill("SIGKILL");
   }
 });
 

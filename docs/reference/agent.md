@@ -15,7 +15,7 @@ Hands a request that the person confirmed to the agent on this device and says t
 
 ### Parallel Swarm subtasks (`agent.at-once`)
 
-This device handles one request at a time, with at most four Swarm subtasks in parallel.
+Each request runs at most this many Swarm subtasks at once; on this device all requests together run at most four.
 
 | Property | Value |
 | --- | --- |
@@ -26,7 +26,7 @@ This device handles one request at a time, with at most four Swarm subtasks in p
 
 | Value | Sentence |
 | --- | --- |
-| `2` | This device runs up to 2 subtasks at once per Swarm request. |
+| `2` | On this device each request runs up to 2 subtasks at once. |
 
 ### Daily remote requests (`agent.daily-remote`)
 
@@ -62,7 +62,7 @@ Allows your own agents to modify notes and tasks without asking for confirmation
 
 ### Longest run (`agent.minutes`)
 
-Then it stops; what is done stays, and it can go on.
+Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued.
 
 | Property | Value |
 | --- | --- |
@@ -77,7 +77,7 @@ Then it stops; what is done stays, and it can go on.
 
 ### Where other agent programs are (`agent.program-paths`)
 
-Needed only where Orbit doesn't find an installed program.
+Gives the full path of agent programs. It is needed only where Orbit doesn't find an installed program.
 
 | Property | Value |
 | --- | --- |
@@ -95,7 +95,7 @@ Needed only where Orbit doesn't find an installed program.
 
 ### Try again after an interruption (`agent.try-again`)
 
-It may cost a second request to the model, so it is off at first.
+Tries again by itself after an interruption. This may cost another request to the model, so it is off by default.
 
 | Property | Value |
 | --- | --- |
@@ -339,7 +339,7 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `not-connected` | Check this program first, then connect it. |
-| `notice-changed` | The notice has just changed. Please read it again. |
+| `notice-changed` | The description has just changed. Please read it again. |
 
 ### Ask the agent (`agent.create-request`)
 
@@ -606,9 +606,9 @@ No output.
 | `no-answer` | This answer is in its place already, or no longer on this device |
 | `not-allowed` | Only Orbit itself records this |
 
-### List swarm parts (`agent.list-parts`)
+### List Swarm subtasks (`agent.list-parts`)
 
-Lists every part of a request with its state, current activity and de-duplicated cost summary.
+Lists every Swarm subtask of a request with its state, current activity and deduplicated cost summary.
 
 | Property | Value |
 | --- | --- |
@@ -1069,13 +1069,13 @@ No output.
 | --- | --- |
 | `over` | The request was withdrawn or its time has passed |
 
-### Start a swarm part (`agent.start-part`)
+### Start a Swarm subtask (`agent.start-part`)
 
-Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.
+Hands one subtask from your own active request to another of your own agents, with at most 2 levels, 4 running at once and 12 in total.
 
 | Property | Value |
 | --- | --- |
-| Kind | Write |
+| Kind | Silent device write |
 | Rights | Person or agent |
 | Feature | `agent.swarm` |
 
@@ -1088,6 +1088,7 @@ Hands one part of an active own-person request to another of your own agents, wi
 | `agent` | `string (<= 40)` | Yes | Which agent takes this part |
 | `title` | `string (<= 200)` | Yes | Short description of this part |
 | `prompt` | `string (<= 60000)` | Yes | Prompt for this part |
+| `name` | `string (<= 80)` | No | A name for this part; asking again with the same name gives the same part back |
 | `model` | `string (<= 200) \| null` | No | — |
 | `thinking` | `string (<= 80) \| null` | No | — |
 
@@ -1103,13 +1104,16 @@ Hands one part of an active own-person request to another of your own agents, wi
 
 | Code | Meaning |
 | --- | --- |
-| `at-once-limit` | The limit on parts running at once is reached; wait for one to finish. |
-| `cross-person` | A request from another person cannot be split among several agents. |
-| `depth-limit` | Swarm parts can go at most two levels deep. |
-| `not-running` | Only an active run can start or stop a part. |
-| `not-trusted` | Only the person of this device can manage external agent programs or stop swarm parts. |
-| `parts-limit` | One request can split into at most 12 parts in all. |
+| `at-once-limit` | The maximum number of concurrently running subtasks is reached; wait for one to finish. |
+| `cross-person` | A request from another person cannot be split into multiple Swarm subtasks. |
+| `depth-limit` | Swarm subtasks can be nested at most two levels deep and cannot be split further. |
+| `model` | This program doesn’t offer this model or thinking level now. Choose another. |
+| `not-connected` | Check this program first, then connect it. |
+| `not-running` | Only an active run can start or stop a subtask. |
+| `not-trusted` | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
+| `parts-limit` | One request can be split into at most 12 subtasks. |
 | `program-missing` | This agent program was not found on this computer. |
+| `secret` | This text may hold a key or sign-in credential, so it can’t be handed to a Swarm part. |
 | `unbounded` | This program’s own permissions cannot be limited to Orbit’s operations, so it only answers for its own person. |
 
 #### Example
@@ -1164,13 +1168,13 @@ No output.
 | `too-long` | This is too long for the agent |
 | `unavailable` | The agent can’t work here now; nothing was sent to it |
 
-### Stop a swarm part (`agent.stop-part`)
+### Stop a Swarm subtask (`agent.stop-part`)
 
-Stops one active swarm part and its children while other parts continue.
+Stops one active Swarm subtask and its child subtasks while other subtasks continue.
 
 | Property | Value |
 | --- | --- |
-| Kind | Write |
+| Kind | Silent device write |
 | Rights | Person or agent |
 | Feature | `agent.stop` |
 
@@ -1178,7 +1182,7 @@ Stops one active swarm part and its children while other parts continue.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `part` | `key(part)` | Yes | Which part to stop |
+| `part` | `key(part)` | Yes | Which subtask to stop |
 
 #### Answer
 
@@ -1188,8 +1192,8 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `not-running` | Only an active run can start or stop a part. |
-| `not-trusted` | Only the person of this device can manage external agent programs or stop swarm parts. |
+| `not-running` | Only an active run can start or stop a subtask. |
+| `not-trusted` | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 
 #### Example
 
@@ -1271,9 +1275,9 @@ Reverses all applied steps of this proposal in reverse order under a single clic
 }
 ```
 
-### Update swarm part progress (`agent.update-part`)
+### Update Swarm subtask progress (`agent.update-part`)
 
-Recorded only by the executing run for live activity, cost, result or final state.
+Only the run executing this subtask records its live activity, cost, result or final state.
 
 | Property | Value |
 | --- | --- |
@@ -1291,7 +1295,7 @@ Recorded only by the executing run for live activity, cost, result or final stat
 | `activity` | `string (<= 240)` | No | — |
 | `model` | `string (<= 200) \| null` | No | — |
 | `thinking` | `string (<= 80) \| null` | No | — |
-| `why` | `enum (18) \| null` | No | — |
+| `why` | `enum (36) \| null` | No | — |
 | `cost` | `object` | No | — |
 | `result` | `string (<= 200000)` | No | — |
 | `endedAt` | `date-time` | No | — |
@@ -1304,7 +1308,7 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `not-running` | Only an active run can start or stop a part. |
+| `not-running` | Only an active run can start or stop a subtask. |
 
 #### Example
 
