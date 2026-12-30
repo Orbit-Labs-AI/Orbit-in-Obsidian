@@ -207,7 +207,7 @@ function createFakePlugin(opts: {
 
 describe("createObsidianExportAdapter over a vault: old files, patch and notes", () => {
   for (const format of ["docx", "zip"] as const) {
-    it(`checks the final ${format} path before a phone writes to the vault`, { tags: [format === "docx" ? "export.word" : "export.markdown"] }, async () => {
+    it(`checks the final ${format} path before a phone writes to the vault`, { tags: ["export.word", "export.markdown"] }, async () => {
       const original = "Harbour." + format, next = "Harbour 2." + format;
       const { plugin, disk } = createFakePlugin({ files: { [original]: "kept" } });
       const checked: string[] = [];
