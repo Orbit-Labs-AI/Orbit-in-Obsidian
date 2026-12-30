@@ -90,6 +90,7 @@ export { table, type Sort, type TableProps } from "./parts/table/table.ts";
 export { Switch } from "./parts/switch/switch.ts";
 export { TextField } from "./parts/text-field/text-field.ts";
 export { Thread, type ThreadAuthor, type ThreadBody, type ThreadComposer, type ThreadDraw, type ThreadEmpty, type ThreadEntry, type ThreadEntryAction, type ThreadPassage, type ThreadReaction, type ThreadStepItem, type ThreadSteps } from "./parts/thread/thread.ts";
+export { listDay } from "./parts/time/said.ts";
 export { Time } from "./parts/time/time.ts";
 export { Timeline, type TimelineMark, type TimelineMissing, type TimelineProps, type TimelineStep } from "./parts/timeline/timeline.ts";
 export { focusNewestMessage, toast } from "./parts/toast/toast.ts";

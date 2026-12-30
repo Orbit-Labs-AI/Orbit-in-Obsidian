@@ -9,7 +9,7 @@ import { localDay } from "../../shared/day.ts";
 import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, Time, toast, UnfoldingAction,
   type Child, type Fold, type From, type Half, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import type { DraftTarget, SavedDraft } from "./drafts.ts";
@@ -488,13 +488,18 @@ export class PageView extends View {
     } : undefined;
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions, ...(moves && { moves }),
-      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under, { listed: true }) : null }],
-      sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
+      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: ({ under }) => {
+        if (!under) return null;
+        const value = under.with?.["day"];
+        return under.of === "due" && typeof value === "object" && "day" in value ? h(Time, { at: value.day, as: "list" }) : this.lineWords(under, { listed: true });
+      } }],
+      sign: row => {
+        const mark = row.mark && h(StateMark, { state: row.mark, words: "hidden" }), step = row.tick?.step;
+        return step && page.writable ? h(UnfoldingAction, { icon: row.tick!.done ? "circle-check" : "circle", sign: mark, words: "icon", label: pair(step.name), onPress: (from: From) => this.take(step, from) }) : mark;
+      },
       after: row => {
-        const state = row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null
-        const key = row.item?.key ?? row.to, proof = key ? this.proofOfItem(key) : null
-        const sign = proof && needsUnprovenSign(proof) ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null
-        return sign ? [state, sign] : state
+        const key = row.item?.key ?? row.to, proof = key ? this.proofOfItem(key) : null;
+        return proof && needsUnprovenSign(proof) ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null;
       },
       onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to ? this.go(row.to, beside) : row.path && this.screen.ui.notes?.show(row.path, undefined, beside ? { fresh: true } : undefined),
     };

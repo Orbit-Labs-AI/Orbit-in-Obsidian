@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type State } from "../../component.ts";
-import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
+import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, inlineFact, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
 import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Row } from "../../entries.ts";
 import { hint, isCut } from "../../hint.ts";
 import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
@@ -44,7 +44,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = (alone: boolean) => createElement("div", { ...at("name", { acts: Boolean(acts) && !finger && alone }), role: "gridcell" }, begin,
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
-  const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
+  const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => inlineFact(at, say, fact, words, last);
   if (!slim) {
     return [
       name(true),

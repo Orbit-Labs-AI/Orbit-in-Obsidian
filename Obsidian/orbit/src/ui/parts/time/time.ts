@@ -1,9 +1,10 @@
 import { createElement, createRef } from "preact";
+import { localDay } from "../../../shared/day.ts";
 import { component } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { minute } from "../../minute.ts";
 import { s } from "../../schema.ts";
-import { ago, due, left, whole } from "./said.ts";
+import { ago, due, left, listDay, whole } from "./said.ts";
 
 export const Time = component({
   id: "time",
@@ -12,7 +13,7 @@ export const Time = component({
   props: {
     /** A day such as 2027-01-09, or a moment with its zone. */
     at: s.text(),
-    as: s.preset(s.choice("ago", "due", "left"), "ago"),
+    as: s.preset(s.choice("ago", "due", "left", "list"), "ago"),
     /** What is finished is no longer overdue. */
     closed: s.preset(s.flag(), false),
   },
@@ -36,7 +37,7 @@ export const Time = component({
     hint(ui.ground, ui.life, element.current, { text: () => ui.say(whole(ui.props.peek().at)) });
   });
   return ({ at, as, closed }) => {
-    const { text, tone } = as === "due" ? due(at, now.value, closed) : as === "left" ? left(at, now.value) : ago(at, now.value);
+    const { text, tone } = as === "list" ? listDay(at, localDay(now.value), closed) : as === "due" ? due(at, now.value, closed) : as === "left" ? left(at, now.value) : ago(at, now.value);
     return createElement("time", { ...ui.at(undefined, { tone }), ref: element, dateTime: at }, ui.say(text));
   };
 });

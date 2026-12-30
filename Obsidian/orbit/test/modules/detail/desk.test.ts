@@ -971,6 +971,31 @@ test("work-18: estimates name working days in both languages with singular and p
   deepStrictEqual(view.said("estimate", 90), ["90 个工作日", "90 working days"]);
 });
 
+test("a subtask shows its current state once on the action and gives its day to the list", async () => {
+  const here = await alone(), { world, me, make, open } = here, due = addDays(localDay(world.now), -1);
+  const [parent, child] = await make({ title: "Book", subtasks: [{ title: "Page", due }] }) as [TaskKey, TaskKey];
+  await world.finish(me.call(updateTask, { tasks: [child], status: "in-progress" }, { expect: me.get(tasks, child)!.$.revision }));
+  const page = await open(parent), view = viewOf(here, page), row = page.rows["subtasks"]!.peek()![0]!;
+  const shown = view.rows(page.parts.find(part => part.name === "subtasks")!);
+  const action = shown.sign!(row) as { props: { sign?: { props: { state: string } }; onPress: (from: { event: Event }) => unknown } };
+  strictEqual(action.props.sign?.props.state, "in-progress");
+  ok(!shown.after!(row));
+  const date = shown.facts[0]!.draw(row) as { props: { at: string; as: string } };
+  deepStrictEqual([date.props.at, date.props.as], [due, "list"]);
+  await world.finish(Promise.resolve(action.props.onPress({ event: click })));
+  strictEqual(me.get(tasks, child)?.status, "done");
+});
+
+test("an empty assignee reads as one phrase rather than assigning the task to nobody", async () => {
+  const here = await team(), [key] = await here.make({ title: "Proofread", assignees: [] });
+  const view = viewOf(here, await here.open(key!));
+  const row = view.factRow({ zh: "{assignees}负责。", en: "Assigned to {assignees}." }, null, null);
+  const list = (row.child as { props: { properties: { id: string; missing?: readonly string[] }[] } }[])[1]!;
+  const missing = list.props.properties.find(prop => prop.id === "assignees")!.missing;
+  const empty = taskItem.fields["assignees"]!.empty!;
+  deepStrictEqual(missing, [empty.zh, empty.en[0]!.toUpperCase() + empty.en.slice(1)]);
+});
+
 test("a finished or canceled task shows when it ended instead of due or overdue in both dialog and subtask rows", async () => {
   const here = await alone(), { world, me, make, open } = here;
   const [parent, child] = await make({ title: "Parent", due: "2026-01-01", subtasks: [{ title: "Child", due: "2026-01-01" }] }) as [TaskKey, TaskKey];

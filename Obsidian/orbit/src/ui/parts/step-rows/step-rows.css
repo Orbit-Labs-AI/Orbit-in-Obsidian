@@ -123,34 +123,38 @@
   }
 
   @media (hover: none) {
+    .orbit-step-rows-step {
+      display: block;
+    }
+
     .orbit-step-rows .orbit-step-rows-item {
       flex-direction: row;
       flex-wrap: wrap;
-      column-gap: 0.5em;
       align-items: center;
       min-block-size: var(--orbit-target);
-      padding-block: 8px;
+      padding: 8px 0;
+      gap: 0;
     }
 
     .orbit-step-rows-head {
-      flex: 1 1 0;
+      flex: 1 1 24px;
       align-items: center;
-      min-inline-size: 0;
+      gap: 8px;
+    }
+
+    .orbit-step-rows-sign {
+      inline-size: 16px;
+      padding-block-start: 0;
     }
 
     .orbit-step-rows-facts {
-      flex: 0 1 auto;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      min-inline-size: 0;
       max-inline-size: 50%;
       padding-inline-start: 0;
     }
 
     .orbit-step-rows-fact {
-      flex-wrap: wrap;
       min-inline-size: 0;
-      max-inline-size: 100%;
+      flex-wrap: wrap;
     }
 
     .orbit-step-rows-fact > .orbit-time {
@@ -159,21 +163,37 @@
 
     .orbit-step-rows-belongs,
     .orbit-step-rows-more-text,
-    .orbit-step-rows-ties {
+    .orbit-step-rows-ties,
+    .orbit-step-rows-facts[data-inline-facts] {
       flex: 1 0 100%;
+      max-inline-size: none;
+      padding-inline-start: 24px;
     }
 
-    .orbit-step-rows-fact > .orbit-editable-word {
-      min-inline-size: var(--orbit-target);
+    .orbit-step-rows-facts[data-inline-facts] {
+      flex-wrap: nowrap;
+      gap: 12px;
     }
 
-    .orbit-step-rows-sign {
-      padding-block-start: 0;
+    .orbit-step-rows-facts[data-inline-facts] > .orbit-step-rows-fact {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .orbit-step-rows-fact[data-end] {
+      order: -1;
+      flex: none;
     }
 
     .orbit-step-rows-open {
       max-inline-size: 100%;
       padding-block: calc((var(--orbit-target) - 1.45em) / 2);
+    }
+
+    .orbit-step-rows-item:has([data-inline-facts]) .orbit-step-rows-open {
+      margin-block: calc((1.45em - var(--orbit-target)) / 2);
     }
   }
 }
