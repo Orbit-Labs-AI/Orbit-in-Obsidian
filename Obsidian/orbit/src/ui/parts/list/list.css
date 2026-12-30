@@ -222,7 +222,13 @@
     white-space: pre;
   }
 
+  /* Make room for the start of a long name before its location, without padding a short name. */
   .orbit-list-after > .orbit-sentence-pattern > :first-child {
+    flex: 1 1 7ch;
+    max-inline-size: max-content;
+  }
+
+  .orbit-list-after > .orbit-sentence-pattern > :nth-child(2) {
     flex-shrink: 99999;
   }
 
@@ -306,7 +312,7 @@
   }
 
   .orbit-list[data-preview] .orbit-list-line[data-kind="row"]:not(:has(> .orbit-list-under)) {
-    grid-template-rows: minmax(var(--orbit-row), auto);
+    padding-block: calc((var(--orbit-row) - var(--orbit-lead)) / 2);
   }
 
   .orbit-list[data-preview] .orbit-list-line:has(> .orbit-list-under) {

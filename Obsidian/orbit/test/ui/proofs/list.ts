@@ -44,7 +44,7 @@ export const list: readonly Proof[] = [
         orbit.clear();
         orbit.speak("en");
         orbit.stand("letters", () => orbit.list<string>({
-          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview"], id: id => id, name: () => "Plates",
+          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview", "next"], id: id => id, name: () => "Plates",
           preview: true, more: id => id === "preview" ? "Northern shorebird survey. ".repeat(30) : null,
           facts: [{ id: "to", name: ["收件人", "Recipient"], width: 148, draw: () => orbit.sentence(["给{to}", "To {to}"], { to: orbit.asWritten("Alexander Hoffmann-Lindqvist") }) }],
         }), "width:" + (width - 48) + "px");
@@ -57,10 +57,16 @@ export const list: readonly Proof[] = [
           return { top, height: recipient.height };
         });
         const start = document.querySelector<HTMLElement>("#letters .orbit-list-more > span")!;
-        return { lines, height: start.clientHeight, one: parseFloat(getComputedStyle(start).lineHeight), width: start.clientWidth };
+        const prior = document.querySelector('#letters [data-id="preview"] .orbit-list-under') ?? document.querySelector('#letters [data-id="preview"] .orbit-list-words')!;
+        const next = document.querySelector('#letters [data-id="next"] .orbit-list-words')!;
+        const opening = start.getBoundingClientRect(), first = prior.getBoundingClientRect(), last = next.getBoundingClientRect();
+        const one = parseFloat(getComputedStyle(start).lineHeight);
+        return { lines, height: start.clientHeight, one, width: start.clientWidth,
+          above: opening.top + one / 2 - first.top - first.height / 2, below: last.top + last.height / 2 - opening.bottom + one / 2 };
       });
       assert.ok(layout.lines.every(one => one.height <= 22 && one.top === layout.lines[0]!.top), JSON.stringify(layout));
       assert.ok(layout.width <= 720 && Math.abs(layout.height - layout.one * 2) <= 1, JSON.stringify(layout));
+      assert.ok(Math.abs(layout.above - 20) <= 2 && layout.below >= 32, JSON.stringify(layout));
       if (width === 1100) {
         await screen.move(await screen.at("#letters .orbit-list-cell"));
         await screen.rest(520);
@@ -75,10 +81,11 @@ export const list: readonly Proof[] = [
         orbit.clear();
         orbit.speak("en");
         orbit.stand("events", () => orbit.list<string>({
-          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo"], id: id => id,
+          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo", "reply"], id: id => id,
           name: () => "Survey methods of the Chongming Dongtan wetlands for the next edition of the handbook".repeat(3),
           after: id => {
             const who = orbit.asWritten("AlphainO Shorebird Handbook Proofreader"), what = orbit.asWritten("New task");
+            if (id === "reply") return orbit.sentence(["{who} 等你回复{where}", "{who} waits for your reply{where}"], { who, where: ["，手册", " in the Shorebird Handbook"] }, "side");
             return id === "ask" ? orbit.sentence(["{who} 请你审阅", "{who} asks for your review"], { who }, "side")
               : id === "event" ? orbit.sentence(["{who}：{what}", "{who}: {what}"], { who, what }, "side")
               : orbit.sentence(["{what}", "{what}"], { what }, "side");
@@ -92,13 +99,19 @@ export const list: readonly Proof[] = [
         row.focus();
         const after = row.querySelector<HTMLElement>(".orbit-list-after")!, sentence = after.firstElementChild!;
         const range = document.createRange();
-        range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
+        if (row.dataset.id === "reply") {
+          const actor = sentence.firstElementChild!;
+          range.setStart(actor.firstChild!, 0);
+          range.setEnd(actor.firstChild!, 6);
+          if (range.getBoundingClientRect().width + 8 > actor.clientWidth) return false;
+          range.selectNodeContents(actor.nextSibling!);
+        } else range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
         const box = range.getBoundingClientRect(), frame = after.getBoundingClientRect();
         const actions = row.querySelector(".orbit-list-actions")?.getBoundingClientRect();
         const clear = !actions || actions.bottom <= box.top + 1 || actions.left >= box.right - 1;
         return clear && box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
       }));
-      assert.deepEqual(seen, [true, true, true], "at " + width);
+      assert.deepEqual(seen, [true, true, true, true], "at " + width);
     }
   } },
   { name: "only drawn signs and facts take space and a name reaches the first fact in its row", async run({ screen }) {
