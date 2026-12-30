@@ -224,7 +224,7 @@ At the end of this walkthrough, two members share a Git-backed team vault with c
 1. On the maintainer's computer, open the Git-backed team vault in Obsidian, go to Orbit settings under **General**, and check the **Workspace** row; then open **Sync and backup** and turn on **Git sync**.
    You should see Orbit recognize the vault as a team workspace automatically and report **Synced** once the first Git pass completes.
 2. Under **Sync and backup**, check **Additional private folder** if your team keeps another local-only folder beyond `private/` and `Orbit-Ob/private/`.
-   You should see Orbit confirm that private folders remain excluded from Git commits on every computer.
+   You should see in its description that folders of that name stay private at any depth, along with the built-in private folders and files that Git ignores.
 3. Run **Open identity and devices** from the command palette, switch to **Members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).
    You should see the invitation link copied without granting repository access by itself; that member opens it inside the same vault to display matching verification codes.
 

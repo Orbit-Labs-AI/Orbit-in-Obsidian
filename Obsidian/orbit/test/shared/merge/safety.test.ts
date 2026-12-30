@@ -66,6 +66,18 @@ test("one common Han character is not evidence of ancestry, but an empty base is
   }
 })
 
+test("a shared replacement above an edited line does not hide a deletion against it", () => {
+  for (const [base, edited, deleted] of [
+    ["- 场地待定\n- 找供应商要报价\n", "- 周五全天验收\n- 找供应商要最低报价\n", "- 周五全天验收\n"],
+    ["- 找供应商要报价\n- 场地待定\n", "- 找供应商要最低报价\n- 周五全天验收\n", "- 周五全天验收\n"]
+  ] as const) for (const [ours, theirs] of [[edited, deleted], [deleted, edited]] as const) {
+    const result = merge("note", { base, ours, theirs })
+    assert.equal(result.origin, "given")
+    assert.equal(result.clashes.length, 1)
+    assert.equal(result.text, merge("note", { base, ours: theirs, theirs: ours }).text)
+  }
+})
+
 test("numeric spelling can change, but losing significant digits still holds the entire document", () => {
   const base = '{"n":2,"t":true}', theirs = '{"n":2,"t":false}'
   for (const n of ["1.0", "1e5", "-0", "1.23400E-02", "0.00001", "-0.001e2", "2e+25", "1e-500", "1e500", "1.00000000000000001"]) {

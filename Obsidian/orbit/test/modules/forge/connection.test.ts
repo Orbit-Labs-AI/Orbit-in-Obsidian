@@ -382,7 +382,7 @@ test("the connect dialog names a custom GitHub host in its primary action and hi
     return { el, close };
   };
   const standard = await show();
-  assert.ok([...standard.el.querySelectorAll("button")].some(button => button.textContent?.includes("Use a sign-in on this computer")));
+  assert.ok([...standard.el.querySelectorAll(".orbit-action-row button")].some(button => button.textContent?.includes("Use a sign-in on this computer")), "the quieter ways stand together at the left");
   standard.close();
   await set({ "forge.api-address": custom });
   const enterprise = await show();

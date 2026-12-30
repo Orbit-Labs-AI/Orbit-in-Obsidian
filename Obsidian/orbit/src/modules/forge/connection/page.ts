@@ -3,7 +3,7 @@ import { clearCopies, getAccount, signInWith } from "../../../contracts/forge-ac
 import { identityChanged, openIdentity } from "../../../contracts/identity.ts";
 import { processes, secrets, surroundings } from "../../../contracts/services.ts";
 import type { Context, Draw, Lines } from "../../../kernel/index.ts";
-import { AlertBar, Button, PlainField, SettingIntro, SettingSheet, fill, h, mount, state, type From, type Words } from "../../../ui/index.ts";
+import { ActionRow, AlertBar, Button, PlainField, SettingIntro, SettingSheet, fill, h, mount, state, type From, type Words } from "../../../ui/index.ts";
 import type { Session } from "../session.ts";
 import { defaultBase } from "./host.ts";
 
@@ -119,10 +119,13 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
       h(PlainField, { label: ["GitHub 个人访问令牌", "GitHub personal access token"], value: token, kind: "secret",
         keychain: ctx.has(secrets) ? ["保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."]
           : ["只用于本次会话。", "For this session only."] }),
-      base === defaultBase && ctx.has(processes) && !phone(ctx) && ctx.setting(signInWith) !== "token" &&
-        h(Button, { label: ["使用电脑上已登录的账号", "Use a sign-in on this computer"], onPress: send(() => ({ discover: true })) }),
-      session.oldAvailable && base === defaultBase && !phone(ctx) &&
-        h(Button, { label: ["核对旧版保存的账号", "Check the previous sign-in"], onPress: send(() => ({ old: true })) }));
+      (base === defaultBase && ctx.has(processes) && !phone(ctx) && ctx.setting(signInWith) !== "token"
+        || session.oldAvailable && base === defaultBase && !phone(ctx)) && h(ActionRow, { label: ["其他连接方式", "Other ways to connect"] }, [
+        base === defaultBase && ctx.has(processes) && !phone(ctx) && ctx.setting(signInWith) !== "token" &&
+          h(Button, { key: "discover", label: ["使用电脑上已登录的账号", "Use a sign-in on this computer"], onPress: send(() => ({ discover: true })) }),
+        session.oldAvailable && base === defaultBase && !phone(ctx) &&
+          h(Button, { key: "old", label: ["核对旧版保存的账号", "Check the previous sign-in"], onPress: send(() => ({ old: true })) }),
+      ]));
     };
   });
 };
