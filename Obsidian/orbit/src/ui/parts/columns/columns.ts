@@ -5,7 +5,7 @@ import { drawnName } from "../../entry-grid.ts";
 import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
-import { isCut } from "../../hint.ts";
+import { cutWords, hint, hintWords, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
@@ -38,6 +38,7 @@ export type Lane = {
 export type Widths = Readonly<Record<string, number>>;
 
 const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 36, TAB_ROLL_PX = 8, STEP = 1.1429;
+const DETAIL = ".orbit-columns-fact, .orbit-columns-path .orbit-path-step";
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
@@ -486,6 +487,7 @@ export const Columns = component({
     menu(id) {
       const start = byId.peek().get(id), at = element(id), anchor = at?.querySelector("button.orbit-unfolding-action") ?? at;
       if (!start || !anchor) return;
+      const details = at && ground.win.peek().matchMedia("(hover: none)").matches && hintWords(at);
       const { onMove } = ui.props.peek(), actions = menuOf.peek();
       if (!onMove && !(actions?.(start.row)?.length)) return;
       const one = life.child();
@@ -495,7 +497,7 @@ export const Columns = component({
         const { name, onMove: canMove } = ui.props.value, actionsOf = menuOf.value;
         const own = actionsOf?.(current.row) ?? [], list: readonly ToolbarAction[] = [...canMove ? [{ id: "\nmove", icon: "move", label: WORDS.move, onPress: () => moveTo(id, anchor) }] : [], ...own];
         if (!list.length) { layer.close(); return null; }
-        return createElement(Toolbar, {
+        return [details && createElement("div", ui.at("details"), details), createElement(Toolbar, {
           label: asWritten(name(current.row)), along: "column", edge: "start", words: "shown",
           actions: list.map(action => ({
             ...action,
@@ -506,7 +508,7 @@ export const Columns = component({
               if (fresh && !fresh.blocked) return fresh.onPress(from);
             },
           })),
-        });
+        })];
       } });
       if (!layer) one.end();
     },
@@ -586,6 +588,14 @@ export const Columns = component({
       begun = true;
       watch();
       life.on(at, "pointerdown", () => { carried = false; cancelledDrop = null; }, { capture: true });
+      hint(ground, life, at, {
+        at: target => target.closest<HTMLElement>(DETAIL) ?? (target.matches(".orbit-columns-entry") ? target as HTMLElement : null),
+        text: part => {
+          const fields = part.matches(".orbit-columns-entry") ? [...part.querySelectorAll<HTMLElement>(DETAIL)] : [part];
+          return fields.map(cutWords).filter(Boolean).join(" · ") || null;
+        },
+        hold: target => !canMoveProp() || Boolean(target.closest(CONTROL)),
+      });
       drag(ground, life, at, carry, { hold: true });
       drag(ground, life, at, stretch);
     }

@@ -88,6 +88,14 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
     } catch (error) {
       throw new Error(`sizes ${width} px (${group}) failed while applying ${theme} ${language} ${size}`, { cause: error });
     }
+    if (theme === "default-light" && width === 360 && group === "the rest" && language === "en" && size === "20") {
+      const targets = await screen.run(() => {
+        const [first, second] = [...document.querySelectorAll<HTMLElement>('[data-from="editable-word 6"] .orbit-editable-word, [data-from="editable-word 7"] .orbit-editable-word')];
+        const top = first!.getBoundingClientRect(), next = second!.getClientRects()[0]!;
+        return { gap: next.top - top.bottom, first: top.height, next: next.height };
+      });
+      assert.ok(targets.gap >= 2 && targets.first >= 44 && targets.next >= 44, JSON.stringify(targets));
+    }
     if (theme === "default-light") {
       geomChecks += 1;
       geomMs += stage.geomMs;

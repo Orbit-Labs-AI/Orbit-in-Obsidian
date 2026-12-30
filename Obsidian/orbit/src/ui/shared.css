@@ -598,10 +598,11 @@
   .orbit-page-title > button > .orbit-button-words,
   .orbit-margin-name,
   .orbit-table-words,
-  .orbit-table-cell,
   .orbit-columns-ghost-name,
   .orbit-columns-band-head > .orbit-columns-title,
   .orbit-columns-quiet > .orbit-columns-fact,
+  .orbit-columns-fact .orbit-item-link-title,
+  :is(.orbit-list-fact, .orbit-columns-fact) .orbit-person-mark-name,
   [data-inline-facts="card"] > span,
   .orbit-columns-fact-name,
   .orbit-list-fact-name,
@@ -609,6 +610,18 @@
   .orbit-suggest-way-step,
   .orbit-chat-line .orbit-unfolding-action-words {
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :is(.orbit-list-fact, .orbit-columns-fact) .orbit-person-mark {
+    display: flex;
+    align-items: center;
+  }
+
+  .orbit-list-cell,
+  .orbit-table-cell {
+    overflow: clip visible;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
