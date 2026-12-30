@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { piModel } from "../../../src/contracts/crew.ts";
+import { flowModule, turnOn } from "../../../src/contracts/flow.ts";
 import { status } from "../../../src/contracts/model.ts";
 import { drawAutomation } from "../../../src/modules/flow/dialog.ts";
-import type { Context, Screen, Stay } from "../../../src/kernel/index.ts";
+import { Refusal, type Context, type Screen, type Stay } from "../../../src/kernel/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
 test("flow automation dialog refuses a Pi sign-in with one bilingual sentence and blocks Turn on", { tags: ["flow.automation"] }, async t => {
@@ -62,4 +64,20 @@ test("flow automation dialog refuses a Pi sign-in with one bilingual sentence an
   assert.match(place.textContent ?? "", /自动化不能使用 Pi 中的订阅/);
   ending.abort();
   assert.deepEqual(env.errors, []);
+});
+
+test("flow.turn-on refuses a Pi subscription model even when called directly outside the dialog", { tags: ["flow.automation"] }, async t => {
+  const world = new World(7), dev = new Device(world, [{ of: flowModule, load: () => import("../../../src/modules/flow/index.ts") }]);
+  await world.finish(dev.open());
+  t.after(() => dev.close());
+  await assert.rejects(
+    world.finish(dev.orbit.me.call(turnOn, {
+      automation: null,
+      when: "task.created",
+      ask: "Review new tasks",
+      agreed: { model: piModel(1, "openai-codex/pro"), thinking: "high", account: "account:pi-1", destination: "openai-codex" },
+    }, { press: dev.orbit.press() })),
+    (error: unknown) => error instanceof Refusal && error.code === "not-allowed"
+      && /subscription in Pi/i.test(error.says.en) && /Pi 中的订阅/.test(error.says.zh),
+  );
 });
