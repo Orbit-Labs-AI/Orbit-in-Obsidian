@@ -190,7 +190,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     remembered: [
       ["14-remembered", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /笔记的评论也会重新列出|the comments of your notes are listed again/],
-      ["15-confirmed", async () => { const former = (await identity.rows("Mac")).find(row => row.remembered)!; await identity.press("Mac", "trust", { key: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /已确认。这些记录算作你写的|Confirmed\. These records count as yours/],
+      ["15-confirmed", async () => { const former = (await identity.rows("Mac")).find(row => row.remembered)!; await identity.press("Mac", "trust", { key: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].find(one => /^(高级|Advanced)/.test(one.innerText))?.click(); }, /已确认。这些记录算作你写的|Confirmed\. These records count as yours/],
     ],
   };
   for (const [story, steps] of Object.entries(scenes)) for (const language of ["zh", "en"] as const) test(`${story}: each state says what holds, and no words are squeezed at 1100 and 360 px (${language})`, { timeout: 60_000, tags: ["identity.overview", "identity.devices"] }, async t => {
