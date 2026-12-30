@@ -42,6 +42,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
+- When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
