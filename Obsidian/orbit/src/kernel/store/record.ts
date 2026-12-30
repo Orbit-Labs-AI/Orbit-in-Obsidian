@@ -118,7 +118,7 @@ export interface PastAsk {
 export interface Past {
   past(ask: PastAsk): Promise<{
     readonly acts: readonly {
-      readonly act: Act; readonly fresh: boolean;
+      readonly act: Act; readonly fresh: boolean; readonly stamp: Stamp;
       readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
     }[];
     readonly next: string | null;
