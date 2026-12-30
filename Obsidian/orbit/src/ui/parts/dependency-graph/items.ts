@@ -67,17 +67,18 @@ export const Item = component({
     const say = (words: Words) => ui.say(words), known = row !== undefined, mine = chosen.value, unread = known && how.unread?.(row) === true, several = look === "more";
     const sign = known ? how.sign?.(row) : beside?.sign, opens = !several && (known || beside?.onOpen !== undefined), name = several ? [say(fill(WORDS.more, { count }))] : known ? named({ ...how, ...!mine && { after: undefined } }, row, say, at("after")) as Child[] : [beside?.name ?? ""];
     const facts = !known ? [] : (now || mine ? how.facts : late && look !== "goal" ? how.facts.filter(fact => fact.id === how.day) : []).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), belongs = known && mine ? how.belongs?.(row, apart) : null;
-    const line = (part: string, ...kids: unknown[]) => createElement("div", at(part), ...kids as Child[]);
+    const full = look === "goal" || whole.value;
+    const line = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), "data-inline-facts": part === "facts" ? "card" : undefined }, ...kids as Child[]);
     doing.widths.value;
     return createElement("div", {
       ...at("item", { look, now, chosen: mine, near: near.value === true, off: near.value === false && !mine, outside, unread, done: known && Boolean(how.done?.(row)) }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-selected": mine,
     }, createElement("div", { ...at("cell"), role: "gridcell", "aria-colindex": column + 1 },
       line("title",
         createElement("span", at("sign"), several ? createElement(Icon, { name: "layers" }) : sign ?? createElement("i", at("dot"))),
-        createElement("span", { ...at("name", { whole: whole.value }), ref: title, ...opens && { "data-open": "" } }, unread && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("unread"), " "), ...name)),
-      cut.value && !whole.value && line("quiet", createElement("span", { ...at("whole"), role: "button", tabIndex: 0, "data-whole": "", onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, ui.say("whole"))),
+        createElement("span", { ...at("name", { whole: full }), ref: full ? null : title, ...opens && { "data-open": "" } }, unread && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("unread"), " "), ...name)),
+      cut.value && !full && line("quiet", createElement("span", { ...at("whole"), role: "button", tabIndex: 0, "data-whole": "", onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, ui.say("whole"))),
       !isNothing(belongs) && line("quiet", drawCell(say, belongs)),
-      facts.length > 0 && line("facts", facts.map(([fact, cell]) => { const wrong = late && fact.id === how.day; return createElement("span", { ...at("fact", { late: wrong, first: wrong && first }), key: fact.id }, wrong && createElement(Icon, { name: "circle-alert" }), createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, cell), wrong && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("late"))); })),
+      facts.length > 0 && line("facts", facts.map(([fact, cell]) => { const wrong = late && fact.id === how.day; return createElement("span", { ...at("fact", { end: fact.id === how.day || fact.end === true, late: wrong, first: wrong && first }), key: fact.id }, wrong && createElement(Icon, { name: "circle-alert" }), createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, cell), wrong && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("late"))); })),
       look === "parent" && count > 0 && line("quiet", createElement("span", { ...at("into"), role: "button", "data-into": id }, ui.say(count === 1 ? "part" : fill(WORDS.parts, { count })), createElement(Icon, { name: "chevron-right" }))),
       mine && outside && line("quiet", ui.say("outside"))),
     port && createElement("i", { ...at("port"), "data-port": id, "aria-hidden": "true" }));
