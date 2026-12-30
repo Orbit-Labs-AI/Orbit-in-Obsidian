@@ -208,6 +208,7 @@ export const deleteTeamLayout = operation({
     "changed-since-seen": { zh: "该团队布局方案已变化，与预期删除的内容不一致。", en: "That team layout offer changed and no longer matches what you expected to delete." },
   },
   says: ({ id }, lang) => lang === "zh" ? `删除团队布局方案 ${id}` : `Delete team layout offer ${id}`,
+  saysField: "id",
 });
 export const dismissTeamLayout = operation({
   id: "layout.dismiss-team-layout", feature: "layout.team-sidebars", does: "write", silent: true, agent: "may", when: { workspace: "team" },
@@ -260,6 +261,7 @@ export const publishTeamLayout = operation({
   writes: [writes(teamTemplate, { create: true, fields: ["sidebars", "startupViews", "note", "digest", "publishedBy", "publishedAt"] })],
   refuses: { "ghost-leaf": { zh: "侧边栏包含未加载完成的占位标签页，请稍后再发布。", en: "Sidebars contain an unresolved placeholder leaf; publish once views finish loading." } },
   says: ({ note }, lang) => lang === "zh" ? `发布团队推荐侧边栏方案${note ? `：${note}` : ""}` : `Publish team sidebar layout offer${note ? `: ${note}` : ""}`,
+  saysField: "note",
 });
 export const resetSidebarDefaults = operation({
   id: "layout.reset-sidebar-defaults", feature: "layout.sidebar-defaults", does: "reach", agent: "may",

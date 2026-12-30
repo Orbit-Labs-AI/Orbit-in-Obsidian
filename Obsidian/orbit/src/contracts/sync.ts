@@ -331,6 +331,7 @@ export const syncChoose = operation({
   input: shape({ path, version: text(200, { zh: "刚看过的版本", en: "The version just shown" }), action: one(heldActions) }),
   output: shape({ accepted: flag() }),
   says: ({ path, action }, language) => heldActions[action][language] + (language === "zh" ? "：" : ": ") + path,
+  saysField: "path",
   example: { input: { path: "Plan.md", version: "reviewed", action: "send" } },
 });
 

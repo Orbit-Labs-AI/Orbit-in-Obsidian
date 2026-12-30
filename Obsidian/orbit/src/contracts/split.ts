@@ -313,6 +313,7 @@ export const createInPane = operation({
   }),
   output: shape({ path: pathText, pane: paneIdText }),
   says: ({ kind, folder }, lang) => lang === "zh" ? `新建${kind === "note" ? "笔记" : "文件夹"}${folder ? `到 ${folder}` : ""}` : `Create ${kind}${folder ? ` in ${folder}` : ""}`,
+  saysField: "folder",
 });
 
 export const createSnapshot = operation({
