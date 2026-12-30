@@ -81,6 +81,63 @@ async function inNote(t: import("node:test").TestContext) {
   return { one, me, text, open };
 }
 
+test("the editor menu does not convert a replacement that arrives as the operation reads the note", { tags: ["task.document-task"] }, async t => {
+  const { one, me, open, text } = await inNote(t);
+  await one.finish(me.call(ensureFile, { path: NOTE_A }));
+  const dialog = await open(makeNoteTask, "menu");
+  const replacement = "# Arrival\n\nNew words from the other device.\n";
+  let changed = false;
+  one.pages.meanwhile = (moment, path) => {
+    if (moment !== "read" || path !== NOTE_A || changed) return;
+    changed = true;
+    one.pages.outside(path, replacement);
+  };
+  await dialog.click("Make task");
+  assert.ok(changed);
+  assert.deepEqual({ text: text(), tasks: [...me.all(tasks)].length, closed: dialog.closed.aborted },
+    { text: replacement, tasks: 0, closed: false });
+});
+
+test("an older conversion confirmation followed by a fresh retry leaves one task and preserves the YAML", { tags: ["task.document-task"] }, async t => {
+  const { one, me, open, text } = await inNote(t);
+  const body = "---\nplace: 港口 # keep\n---\n\n" + text();
+  one.pages.outside(NOTE_A, body);
+  const early = await open(makeNoteTask, "command");
+  const second = await open(makeNoteTask, "menu");
+  await second.click("Make task");
+  const made = text();
+  assert.equal(made.replace("orbit_kind: document-task\n", ""), body);
+  await early.click("Make task");
+  const again = await open(makeNoteTask, "command");
+  await again.click("Make task");
+  assert.equal(text(), made);
+  assert.equal([...me.all(tasks)].length, 1);
+  assert.equal(again.closed.aborted, true);
+});
+
+test("a second copy of the reviewed task line arriving before confirm changes neither side", { tags: ["task.hand-edit"] }, async t => {
+  const { one, me, open, text } = await inNote(t);
+  const { file } = await one.finish(me.call(ensureFile, { path: NOTE_A }));
+  const { rows } = await one.finish(me.call(checkboxes, { file }));
+  const { task } = await one.finish(me.call(promoteCheckbox, { file, at: rows[0]!.at, priority: "high" }));
+  const original = me.get(tasks, task)!;
+  const edited = text().replace("Proofread", "核对潮汐表");
+  one.pages.outside(NOTE_A, edited);
+  const first = await open(takeLine, "command");
+  const duplicated = edited + edited.slice(edited.indexOf("- [ ]"));
+  one.pages.outside(NOTE_A, duplicated);
+  await first.click("Update title");
+  assert.equal(first.closed.aborted, false);
+  assert.equal(me.get(tasks, task)!.$.revision, original.$.revision);
+  assert.equal(text(), duplicated);
+  await first.click("Cancel");
+  one.pages.outside(NOTE_A, edited);
+  const fresh = await open(takeLine, "menu");
+  await fresh.click("Update title");
+  assert.equal(me.get(tasks, task)!.title, "核对潮汐表");
+  assert.equal(text(), edited);
+});
+
 test("the note command confirms the whole note, keeps its checklist and reuses the task on retry", { tags: ["task.document-task"] }, async t => {
   const { one, me, text, open } = await inNote(t);
   const body = text();
