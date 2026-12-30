@@ -39,7 +39,13 @@ const size = (length: number): number => length < 8192 ? 0 : length < 65536 ? 1 
 interface File { readonly directory?: Directory; readonly holds: Seen; readonly length: number; readonly joined?: number }
 type Pending = Omit<Act, "act" | "after">;
 const PURPOSE = "orbit/log/1\n";
-interface Content { readonly acts: Act[]; readonly warning: string; readonly text: string }
+interface Content {
+  readonly acts: Act[];
+  readonly warning: string;
+  readonly text: string;
+  readonly checksum: string | undefined;
+  readonly damaged: boolean;
+}
 
 export const logChecksum = (path: string) => NAME.exec(path)?.[5];
 
@@ -77,7 +83,7 @@ export async function decodeLog(
   for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
   const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
     newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
-  return { acts, warning, text };
+  return { acts, warning, text, checksum: sum, damaged };
 }
 
 class Writer {
