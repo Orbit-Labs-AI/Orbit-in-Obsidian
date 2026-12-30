@@ -4,7 +4,7 @@ import {
   type Comment, type CommentKey, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../../shared/author.ts";
+import { authorOf } from "../../../shared/author.ts";
 import { choicesOf, projectWas, type NameOf } from "../../../shared/passage/report.ts";
 import { creditsProof } from "../../../shared/record-credit.ts";
 import { standingOf, unsettled } from "../rules.ts";

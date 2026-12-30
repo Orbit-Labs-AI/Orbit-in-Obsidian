@@ -3,7 +3,7 @@ import type {
   Evidence as StoredEvidence, FileKey, OldPassage, PassageNow, PassageRow,
   Place, SeenRow, Selection, Span, Standing, Step as StoredStep, Target, Version,
 } from "../../contracts/anchor.ts";
-import type { Act, Moment } from "../../kernel/index.ts";
+import type { Moment } from "../../kernel/index.ts";
 import { find, follow, nameOf as shortNameOf, placeOf, spanOf, spotOf } from "../../shared/markdown/place.ts";
 import type { Place as MdPlace, Spot as MdSpot } from "../../shared/markdown/place.ts";
 import { FileText } from "../../shared/markdown/text.ts";
