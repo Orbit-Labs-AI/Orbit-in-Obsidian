@@ -262,14 +262,16 @@ A new version is offered only when the release is verified. An offline check is 
 
 | Purpose | Operations |
 | --- | --- |
-| Open the guide | `system.open-guide` |
-| Start the tour and note what was seen | `system.start-tour`, `system.note-seen` |
-| Start a module guide, or reset them all | `system.start-module-guide`, `system.reset-module-guides` |
+| Look up the target page or section in the guide | `system.open-guide` |
+| Check tour progress | `system.start-tour` |
+| Check a module guide’s status | `system.start-module-guide` |
+| Mark a tour stop as seen on this device | `system.note-seen` |
+| Reset module guide records on this device | `system.reset-module-guides` |
 | Read and save the device log | `system.recent`, `system.stats`, `system.flush` |
 | Check for updates, open the release notes and the update guide | `system.check-build`, `system.release-notes`, `system.update-guide` |
 | Rebuild device caches | `system.clean-device` |
 
-An agent can look up a guide link or check tour progress, and reset module guide records. Only a person can open the guide or start an on-screen tour or module guide; an agent’s call returns only status. Copying a report and restarting are for a person: `system.copy-report` and `system.restart` refuse an agent. Previewing and removing obsolete shared files is a maintainer’s work on a computer, and an agent cannot call it. Input, results and refusals are in the [diagnostics and maintenance reference](../reference/system.md).
+Only a person can open the guide or start the on-screen tour or a module guide. Copying a report and restarting are for a person: `system.copy-report` and `system.restart` refuse an agent. Previewing and removing obsolete shared files is a maintainer’s work on a computer, and an agent cannot call it. Input, results and refusals are in the [diagnostics and maintenance reference](../reference/system.md).
 
 ## Related pages
 

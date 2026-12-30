@@ -262,14 +262,16 @@ Orbit 在 Obsidian 的设置里只有一个入口。它的页面有**通用**、
 
 | 要做的事 | 操作 |
 | --- | --- |
-| 打开指南 | `system.open-guide` |
-| 开始导览，记下看过的一站 | `system.start-tour`、`system.note-seen` |
-| 开始一个模块的引导，或全部重置 | `system.start-module-guide`、`system.reset-module-guides` |
+| 查找指南链接指向的页面或章节 | `system.open-guide` |
+| 查询界面导览进度 | `system.start-tour` |
+| 查询模块操作引导的状态 | `system.start-module-guide` |
+| 在这台设备上将导览中的一站标为已看过 | `system.note-seen` |
+| 重置这台设备上的模块引导记录 | `system.reset-module-guides` |
 | 查看和保存本机日志 | `system.recent`、`system.stats`、`system.flush` |
 | 检查更新，打开版本说明和更新指南 | `system.check-build`、`system.release-notes`、`system.update-guide` |
 | 重建本机缓存 | `system.clean-device` |
 
-Agent 可以查找指南链接、查询导览进度，也可以重置模块引导记录。只有本人操作才会打开指南或启动屏幕上的导览、模块引导；Agent 调用只返回状态。**复制以便反馈**和重启只能由本人做：`system.copy-report` 和 `system.restart` 会拒绝 Agent。预览和移除过期共享文件是维护者在电脑上做的事，Agent 不能调用。输入、返回和拒绝情况见[诊断与维护参考](../reference/system.zh-CN.md)。
+只有本人操作才会打开指南、开始界面导览或启动模块操作引导。**复制以便反馈**和重启只能由本人做：`system.copy-report` 和 `system.restart` 会拒绝 Agent。预览和移除过期共享文件是维护者在电脑上做的事，Agent 不能调用。输入、返回和拒绝情况见[诊断与维护参考](../reference/system.zh-CN.md)。
 
 ## 相关页面
 
