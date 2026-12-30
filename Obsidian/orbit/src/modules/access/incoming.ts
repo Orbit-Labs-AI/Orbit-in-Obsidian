@@ -64,7 +64,7 @@ export interface AttestedPush {
   readonly files: readonly { readonly path: string; readonly before: string | null; readonly after: string | null }[];
 }
 
-export interface ReplayedCommit {
+export interface ReplayedCommit extends Pick<RuleRecord, "isWhole"> {
   readonly enforced: boolean;
   readonly judge: Judge;
   readonly attestations: readonly AttestedPush[];
@@ -119,13 +119,14 @@ export async function replayCommitLogs(
     const key = actKeys.get(act);
     return key ? stampOf(act, { key }) : stampOf(act);
   };
+  const mismatched = new Set<string>(), intact = new Set<string>();
   const names = [...logFiles.keys()].sort();
   const hashText = async (text: string) => sha256(text);
 
   for (const name of names) {
     signal?.throwIfAborted();
     const raw = logFiles.get(name);
-    if (!raw) continue;
+    if (raw === undefined) continue;
     const fileDevice = LOG_DEVICE_RE.exec(name)?.[1];
     if (!fileDevice) continue;
     const sealChecks = new Map<Seal, Promise<boolean>>();
@@ -142,9 +143,12 @@ export async function replayCommitLogs(
       actKeys.set(entry, seal.seal);
       return undefined;
     });
+    if (decoded.checksum) (decoded.damaged ? mismatched : intact).add(decoded.checksum);
     for (const act of decoded.acts) verifiedActs.push(act);
   }
 
+  // The reader can supply the intact prior text under a different name.
+  const isWhole = [...mismatched].every(sum => intact.has(sum));
   const order = new Order();
   for (const act of verifiedActs) order.admit(act);
   const ordered = [...order.replay(verifiedActs)];
@@ -238,7 +242,7 @@ export async function replayCommitLogs(
     maintainers: env.maintainers,
     nameOf: env.nameOf,
   };
-  return { enforced, judge: new Judge(words, facts), attestations };
+  return { enforced, judge: new Judge(words, facts), attestations, isWhole };
 }
 
 const denied = (answer: PlaceMay) => answer.yes ? undefined : answer;
@@ -301,7 +305,7 @@ export interface IncomingInspector {
 
 export function createIncomingInspector(context: Context, here: Places): IncomingInspector {
   const who = identities(context.workspace.kind, context.me, context.device);
-  const cache = new Map<string, Promise<ReplayedCommit & Pick<RuleRecord, "isWhole">>>();
+  const cache = new Map<string, Promise<ReplayedCommit>>();
   const keyCache = new Map<string, Promise<CryptoKey>>();
   const active = new Map<string, IncomingHoldInfo>();
   const notedCrossings = new Set<string>();
@@ -342,7 +346,10 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     let pending = cache.get(key);
     if (!pending) {
       if (cache.size >= 32) cache.clear();
-      pending = incoming.readLogs().then(async ({ files, isWhole }) => ({ ...await replayCommitLogs(files, env, signal, keyCache), isWhole }));
+      pending = incoming.readLogs().then(async ({ files, isWhole }) => {
+        const replay = await replayCommitLogs(files, env, signal, keyCache);
+        return isWhole ? replay : { ...replay, isWhole: false };
+      });
       pending.catch(() => { cache.delete(key); });
       cache.set(key, pending);
     }

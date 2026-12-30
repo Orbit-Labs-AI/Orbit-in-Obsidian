@@ -971,6 +971,52 @@ for (const [state, spoil] of [
   await assertWaits(alice, path, "rights-unread");
 });
 
+for (const timing of ["in the same push", "in an earlier push", "before a restart"] as const)
+  test("incoming edits respect the available rules when a damaged log arrived " + timing, {
+    tags: ["access.enforce", "sync.skipped-files"],
+  }, async t => {
+    const budget = "Finance/Budget.md", plan = "Plans/Next.md", open = "Open/Note.md";
+    const { world, alice } = await setupTeam(t, { [budget]: kept, [plan]: kept, [open]: kept });
+    await world.warmFolders(alice, "Finance", "Plans");
+    for (const path of ["Plans", "Finance"]) {
+      await alice.press(updateRule, { path, owners: { add: ["alice"] }, edits: "owners" });
+      await alice.sync();
+    }
+
+    const together = timing === "in the same push";
+    const writeEdits = async (dir: string) => {
+      for (const path of [budget, plan, open]) await writeFile(join(dir, path), "Arrived\n");
+    };
+    let damaged = "";
+    await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+      const logs = join(dir, "Orbit-Ob/log");
+      for (const name of await readdir(logs, { recursive: true })) {
+        if (!name.endsWith(".jsonl")) continue;
+        const file = join(logs, name), text = await readFile(file, "utf8");
+        if (!text.includes('"in":"access.places"') || !text.includes('"Finance"')) continue;
+        damaged = join("Orbit-Ob/log", name);
+        await writeFile(file, "{\n");
+        if (together) await writeFile(file + ".conflict.jsonl", "Conflict copy\n");
+      }
+      assert.ok(damaged);
+      if (together) await writeEdits(dir);
+    });
+    const seat = together ? alice : await world.addSeat("Tablet", "dana");
+    if (!together) {
+      assert.equal(await seat.read(damaged), "{\n");
+      await seat.press(trustDevice, { key: alice.key, person: alice.person });
+      await seat.sync();
+      if (timing === "before a restart") await seat.restart();
+      await world.rawPush("Bob", "2+bob@users.noreply.github.com", writeEdits);
+    }
+    await seat.sync();
+
+    await assertWaits(seat, plan, "incoming-rights");
+    await assertWaits(seat, budget, together ? "incoming-rights" : "rights-unread");
+    if (together) assert.equal(await seat.read(open), "Arrived\n");
+    else await assertWaits(seat, open, "rights-unread");
+  });
+
 test("an arriving edit is judged by the rules that a former maintainer switched on, though his part can't be proven any more", {
   tags: ["access.enforce", "sync.skipped-files"],
 }, async t => {
