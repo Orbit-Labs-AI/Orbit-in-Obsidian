@@ -76,13 +76,15 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
     life.on(screen.el.closest<HTMLElement>(".orbit-dialog") ?? screen.el, "keydown", event => {
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.repeat || !(event.target as Element).matches?.(".orbit-text-field-input")) return;
       event.preventDefault();
-      void submit(event);
+      if (!wrongName()) void submit(event);
     });
 
     const checkedNow = () => checked.ready.value ? checked.value.value : undefined;
+    /** What the title says under itself, on Enter too. An empty one says nothing there, so the act has to. */
+    const wrongName = () => title.value ? checkedNow()?.problem : undefined;
     const naming = () => {
-      const problem = checkedNow()?.problem;
-      return h(TextField, { label: ["笔记标题", "Note title"], value: title, size: "title", first: true, problem: title.value && problem ? pair(nameProblems[problem]) : undefined });
+      const problem = wrongName();
+      return h(TextField, { label: ["笔记标题", "Note title"], value: title, size: "title", first: true, problem: problem ? pair(nameProblems[problem]) : undefined });
     };
     const named = heading(naming);
 
