@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +13,7 @@ const orbitDir = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ID = "orbit";
 const USAGE = "Usage: node install.mjs <vault> [--from <dir>] [--config <name>] [--replace] [--enable] [--dry-run]";
 const NEXT_STEP = "Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar.";
+const NEXT_STEP_ENABLE = "Next: open the vault in Obsidian, then enable Orbit in Settings > Community plugins (or re-run this installer with --enable); if old Orbit plugins are enabled, choose Switch in the status bar.";
 
 function fail(message) {
   console.error(`Orbit in Obsidian installer: ${message}`);
@@ -99,11 +100,23 @@ try {
 
   const installed = await applyInstallPlan(plan, { signal: cancellation.signal });
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
+  const listPath = path.join(plan.config, "community-plugins.json");
+  const listStat = await statOrNull(listPath);
+  let orbitEnabled = false;
+  if (listStat?.isFile() && !listStat.isSymbolicLink()) {
+    try {
+      const enabledList = JSON.parse(await readFile(listPath, "utf8"));
+      orbitEnabled = Array.isArray(enabledList) && enabledList.includes(PLUGIN_ID);
+    } catch {
+      orbitEnabled = false;
+    }
+  }
   if (plan.sharedList) {
     console.log("community-plugins.json was left unchanged because this team shares its plugin list through Orbit Sync.");
-    console.log("Next: stop sharing the active plugin list (or let a maintainer roll Orbit out), then enable Orbit in Settings > Community plugins.");
+    console.log(orbitEnabled ? NEXT_STEP
+      : "Next: stop sharing the active plugin list (or let a maintainer roll Orbit out), then enable Orbit in Settings > Community plugins; if old Orbit plugins are enabled, choose Switch in the status bar.");
   } else {
-    console.log(NEXT_STEP);
+    console.log(orbitEnabled ? NEXT_STEP : NEXT_STEP_ENABLE);
   }
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
