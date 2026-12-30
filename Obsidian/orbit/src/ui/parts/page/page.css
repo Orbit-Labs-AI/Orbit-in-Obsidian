@@ -105,6 +105,15 @@
     margin-inline-start: 8px;
   }
 
+  .orbit-page-guide {
+    display: inline-flex;
+  }
+
+  /* Where a page is empty its one word leads to the guide; the head says nothing more. */
+  .orbit-page:has(.orbit-empty-state[data-guide-word]) .orbit-page-guide {
+    display: none;
+  }
+
   .orbit-page-top[data-fold="0"] .orbit-page-actions:has(> .orbit-page-find)::before {
     content: "";
     inline-size: var(--orbit-page-search-width);

@@ -105,12 +105,48 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
 
       assert.deepEqual(result.beforeCounts, { meta: 0, body: 0 }, "no unpack before Advanced renders");
       assert.deepEqual(result.afterFirstCounts, { meta: 0, body: 0 }, "Advanced must not unpack the guide");
-      assert.equal(result.writtenDialog, "How this works");
-      assert.deepEqual(result.opened, [{ page: "tasks", section: "write" }]);
-      assert.equal(result.plainDialog, null, "plain feature hides How this works");
-      assert.equal(result.unwrittenDialog, null, "unwritten page hides How this works");
+      assert.equal(result.writtenDialog, null, "Advanced says nothing more; the head of the surface carries the one sign");
+      assert.deepEqual(result.opened, []);
+      assert.equal(result.plainDialog, null, "plain feature hides the guide");
+      assert.equal(result.unwrittenDialog, null, "unwritten page hides the guide");
       assert.equal(result.teamSoloDialog, null, "team-only feature hidden when solo");
-      assert.equal(result.viewNotDialog, null, "Advanced outside a dialog hides How this works");
+      assert.equal(result.viewNotDialog, null, "no guide sign where the feature has no guide");
+    } finally {
+      await screen.close();
+    }
+  });
+
+  test("system.guide-reader: one sign names the guide in its own words and opens the written page, only where the feature has one", {
+    tags: ["system.guide-reader"],
+  }, async () => {
+    const screen = await openPage();
+    try {
+      const result = await screen.run(async () => {
+        const orbit = (window as any).orbit;
+        const h = (window as BrowserWithGuide).guideHarness;
+        orbit.speak("en");
+        const opened: unknown[] = [];
+        const guide = h.createGuideHelp(() => ({ workspace: "solo" }), async (target: unknown) => { opened.push(target); });
+        const render = (features: string[]) => {
+          const box = document.createElement("div");
+          document.body.append(box);
+          const link = guide.find(features);
+          const mounted = h.mount({ ...orbit.host, guide }, box, () => h.guideSign(guide, link) ?? h.createElement("span", null, "none"));
+          const button = box.querySelector<HTMLButtonElement>("button.orbit-unfolding-action");
+          const words = button?.querySelector(".orbit-unfolding-action-words")?.textContent ?? null;
+          button?.click();
+          mounted.end();
+          box.remove();
+          return { words, has: Boolean(button) };
+        };
+        const written = render(["board.open"]);
+        const plain = render(["card.show"]);
+        await new Promise(r => setTimeout(r, 20));
+        return { written, plain, opened };
+      });
+      assert.deepEqual(result.written, { words: "How this works", has: true });
+      assert.deepEqual(result.plain, { words: null, has: false });
+      assert.deepEqual(result.opened, [{ page: "tasks", section: "write" }]);
     } finally {
       await screen.close();
     }

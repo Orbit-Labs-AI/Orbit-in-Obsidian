@@ -12,8 +12,10 @@ import { FilterChip } from "../filter-chip/filter-chip.ts";
 import type { Line } from "../menu/lines.ts";
 import { menu, type Lines } from "../menu/menu.ts";
 import { PlainField } from "../plain-field/plain-field.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { Segmented, type Option } from "../segmented/segmented.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { guideSign } from "./guide.ts";
 
 type Selection = { readonly label: Words; readonly value: State<string> };
 export type Find = Selection & { readonly stays?: boolean };
@@ -306,6 +308,10 @@ export const Page = component({
           find && createElement("div", ui.at("seek"), createElement(UnfoldingAction, { label: find.label, icon: "search", toward: "start", onPress: seek })),
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
             createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress, action: id }), count ? createElement("span", ui.at("count"), count) : null)),
+          createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
+            const guide = ui.host.guide, link = guide && surface?.kind === "view" ? guide.find(surface.features) : null;
+            return link ? createElement("div", { ...ui.at("guide") }, guideSign(guide, link)) : null;
+          }),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
             createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
           act && createElement(Button, act))),

@@ -27,6 +27,7 @@ import type { ExportModule } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import { isOpaqueId } from "./shared/author.ts";
 import { AlertBar, Button, h, openDialog, Segmented, SettingIntro, SettingSheet, state, type Option, type Words } from "./ui/index.ts";
+import { guideHint } from "./ui/parts/page/guide.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
@@ -445,7 +446,7 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      }, guide: shell.host.guide, language: () => shell.host.language.peek(), whenShown: open => { shell.notice("settings", "config.tab", open); } });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek(), hint: (element, text) => guideHint(shell.host, element, text), whenShown: open => { shell.notice("settings", "config.tab", open); } });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
