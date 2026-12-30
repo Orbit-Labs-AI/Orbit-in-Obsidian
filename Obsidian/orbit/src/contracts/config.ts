@@ -146,7 +146,7 @@ export const places = {
   github: ["connection"],
   identity: [],
   team: ["rules", "team-ways"],
-  maintenance: ["usage", "tools"],
+  maintenance: ["files", "usage", "tools"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type PageId = keyof typeof places;

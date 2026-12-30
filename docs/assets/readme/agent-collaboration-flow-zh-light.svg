@@ -44,7 +44,7 @@
   <text x="52" y="596" font-size="20" fill="#555b65">付费</text>
   <text x="152" y="596" font-size="21" fill="#1b1d21">你自己的 API 密钥</text>
   <text x="52" y="636" font-size="20" fill="#555b65">费用</text>
-  <text x="152" y="636" font-size="21" fill="#1b1d21">每百万 Token 的单价，和每月上限</text>
+  <text x="152" y="636" font-size="21" fill="#1b1d21">每百万 Token 的单价，和每月限额</text>
   <rect x="52" y="684" width="120" height="44" rx="8" fill="#1b1d21"/>
   <text x="112" y="713.2" font-size="20" fill="#ffffff" text-anchor="middle" font-weight="600">同意发送</text>
   <rect x="640" y="476" width="532" height="206" rx="12" fill="#ffffff" stroke="#808994" stroke-width="1.5"/>

@@ -1,4 +1,4 @@
-import { VIEW, type Stage, openSettingsPage, cleanAt, closeModals, COACH, measureIntervals, quietNotices, shoot, stopCoach, fitRect } from "../kit.ts";
+import { VIEW, type Stage, boardGuide, openSettingsPage, cleanAt, closeModals, COACH, measureIntervals, quietNotices, shoot, stopCoach, fitRect } from "../kit.ts";
 import { alone, work } from "../story.ts";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -115,25 +115,16 @@ export default async function everywhere(stage: Stage): Promise<void> {
     const modal = document.querySelector<HTMLElement>(".modal.mod-settings")!;
     const top = modal.getBoundingClientRect().top;
     let bottom = 0;
-    const walker = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || !p.getClientRects().length) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const b of range.getClientRects()) if (b.width > 0 && b.height > 0) bottom = Math.max(bottom, b.bottom - top);
-    }
+    for (const { rect } of window.orbitPictureLines(modal)) bottom = Math.max(bottom, rect.bottom - top);
     for (const el of modal.querySelectorAll<HTMLElement>("button, input, .orbit-setting-find")) {
       if (el.getClientRects().length) bottom = Math.max(bottom, el.getBoundingClientRect().bottom - top);
     }
     return Math.ceil(bottom);
   });
-  const settingsH = Math.min(r.height, panelInk + 16);
-  const settingsClip = { x: Math.round(r.x), y: Math.round(r.y), width: 750, height: settingsH };
+  const field = await stage.rect(findSel);
+  const top = Math.max(r.y, field.y - 16);
+  const settingsH = Math.min(r.height, panelInk + 16) - (top - r.y);
+  const settingsClip = { x: r.x, y: top, width: r.width, height: settingsH };
   const sa = await shoot(stage, "everywhere-settings", settingsClip);
   console.log("settings dialog " + JSON.stringify(settingsClip) + " audit " + JSON.stringify(sa));
   await closeModals(stage);
@@ -151,16 +142,8 @@ export default async function everywhere(stage: Stage): Promise<void> {
   await stage.still();
   const phoneIvRows = await stage.hand.run(() => {
     const out: { t: number; b: number }[] = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const el = node.parentElement;
-      if (!el || el.closest("[hidden]")) continue;
-      const cs = getComputedStyle(el);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange(); range.selectNodeContents(node);
-      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= 391 && r.top > 2 && r.bottom < 895) out.push({ t: r.top, b: r.bottom });
+    for (const { rect: r } of window.orbitPictureLines(document.body)) {
+      if (r.left >= -1 && r.right <= 391 && r.top > 2 && r.bottom < 895) out.push({ t: r.top, b: r.bottom });
     }
     return out;
   });
@@ -170,34 +153,30 @@ export default async function everywhere(stage: Stage): Promise<void> {
   });
   await phoneLeave(stage);
 
-  // 3. Guide on desktop with coach card started by operation
   await ensureIdentity(stage);
-  await stopCoach(stage);
   await stage.bare();
-  await stage.call("board.open", { view: { layout: "columns", showCanceled: false } });
-  await stage.call("config.update", { for: "device", set: { "system.module-guides": true } });
-  await stage.call("system.reset-module-guides", {});
-  await stage.still();
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    await stage.call("system.start-module-guide", { module: "board" }).catch(() => {});
-    const shown = await stage.hand.run((sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length > 0 && e.innerText.trim().length > 0), COACH);
-    if (shown) break;
-    await wait(1000);
-  }
-  await stage.hand.until("coach card over board", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length > 0 && e.innerText.trim().length > 0), COACH);
-  await ensureIdentity(stage);
-  await quietNotices(stage);
-  await stage.still();
+  await stage.size(750, 700);
+  await boardGuide(stage, { layout: "today" });
   await fitRect(stage, VIEW, 750, 445, "main");
   const cardR = await stage.rect(COACH);
   const cardM = await measureIntervals(stage, COACH);
   const boardM = await measureIntervals(stage, VIEW, ".orbit-card");
   const guideIv = [...boardM.intervals, ...cardM.intervals];
   const vx = boardM.rect.x, vy = boardM.rect.y;
-  const footH = await stage.hand.run(() => {
-    const foot = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line")].filter(e => e.getClientRects().length).at(-1);
-    return foot ? Math.ceil(foot.getBoundingClientRect().height) : 0;
-  });
+  const { inset, breaks } = await stage.hand.run((selector: string) => {
+    const page = document.querySelector<HTMLElement>(selector)!;
+    const body = page.querySelector<HTMLElement>(".orbit-page-body")!;
+    const rect = page.getBoundingClientRect();
+    const rows = [...body.querySelectorAll<HTMLElement>('[role="row"][data-id]')].filter(row => row.getClientRects().length);
+    const breaks = rows.flatMap((row, index) => {
+      const next = rows[index + 1];
+      if (next && next.dataset["kind"] !== "group") return [];
+      const bottom = row.getBoundingClientRect().bottom - rect.top;
+      const until = next ? next.getBoundingClientRect().top - rect.top + parseFloat(getComputedStyle(next).paddingTop) : bottom + 24;
+      return [{ bottom, until }];
+    });
+    return { inset: rect.bottom - body.getBoundingClientRect().bottom, breaks };
+  }, VIEW);
 
   const phoneCleanAt = (hp: number): boolean => {
     const top = hp - phoneBar;
@@ -215,18 +194,18 @@ export default async function everywhere(stage: Stage): Promise<void> {
   for (const hp of hpCandidates) {
     if (!phoneCleanAt(hp)) continue;
     const hg = hp - settingsH - 20;
-    if (hg - footH - 4 < 240) continue;
-    if (!cleanAt(guideIv, vx, vy, 750, hg - footH - 4)) continue;
+    if (!breaks.some(({ bottom, until }) => hg - inset >= bottom - 0.5 && hg - inset <= until + 0.5)) continue;
+    if (!cleanAt(guideIv, vx, vy, 750, hg - inset)) continue;
     if (!(cardR.x >= vx + 4 && cardR.x + cardR.width <= vx + 750 - 8 && cardR.y >= vy + 4 && cardR.y + cardR.height <= vy + hg - 12)) continue;
     pair = { hg, hp };
     break;
   }
   if (!pair) {
     const pc = hpCandidates.filter(phoneCleanAt).slice(0, 20);
-    const gc = hpCandidates.map(hp => hp - settingsH - 20).filter(hg => cleanAt(guideIv, vx, vy, 750, hg - footH - 4)).slice(0, 20);
-    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " footH=" + footH + " phoneBar=" + phoneBar + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
+    const gc = hpCandidates.map(hp => hp - settingsH - 20).filter(hg => cleanAt(guideIv, vx, vy, 750, hg - inset)).slice(0, 20);
+    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " groups=" + JSON.stringify(breaks) + " inset=" + inset + " phoneBar=" + phoneBar + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
   }
-  console.log("everywhere heights " + JSON.stringify({ settingsH, footH, phoneBar, ...pair }));
+  console.log("everywhere heights " + JSON.stringify({ settingsH, inset, phoneBar, ...pair }));
 
   await fitRect(stage, VIEW, 750, pair.hg, "main");
   const gm2 = await measureIntervals(stage, VIEW, ".orbit-card");
