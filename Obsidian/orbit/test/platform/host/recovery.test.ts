@@ -85,7 +85,7 @@ test("a read-only folder cannot block recovery of earlier records or lose a miss
     async read(path) { if (path.endsWith("missing.jsonl")) return undefined; return "old"; },
     async write() { throw Object.assign(new Error("folder"), { code: "EROFS" }); },
     async remove() { throw new Error("no removal expected"); },
-  }, () => true, text => warnings.push(text.en), { paused: () => paused });
+  }, () => true, text => warnings.push(text.en), () => paused);
   const disk = await recover(files, local, () => assert.fail());
   paused = true;
   await disk.list("log", 1, "private/log");
@@ -301,7 +301,7 @@ test("recover.write checks write permission before persisting recover/ when paus
     async mkdir() {},
     async remove() {},
   });
-  const pausedGuard = guarded(emptyPhone, () => true, () => {}, { paused: () => true });
+  const pausedGuard = guarded(emptyPhone, () => true, () => {}, () => true);
   const pausedRec = await recover(pausedGuard, spyLocal, () => {}, "solo", () => {});
   await assert.rejects(pausedRec.write("log/dev/a.jsonl", "refused"), { code: "read-only" });
   const readonlyGuard = guarded(emptyPhone, () => false, () => {});

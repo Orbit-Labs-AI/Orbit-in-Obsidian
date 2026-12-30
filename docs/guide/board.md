@@ -12,7 +12,7 @@ Type words from the task title, tags, or project. Only tasks matching every word
 
 Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 37 em, about 592 px at a text size of 16 px), and **Columns** shows one column at a time with the others as tabs above it.
 
-Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. Less common fields and **Compact rows** sit under **Advanced settings**; **Reset display** clears your overrides for the open view.
+Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. Less common fields and **Compact rows** sit under **Advanced settings**; **Reset display** clears your overrides for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** by default. You can add it back under **Fields**.
 
 Drag the line after any column header (including the title) left or right to resize it; the title stays in sight and the table scrolls sideways while other columns keep their width. Drag a field header left or right to reorder columns. With the keyboard on a column header, press Shift+ArrowLeft or Shift+ArrowRight to resize, Shift+Enter to fit the content, and Alt+ArrowLeft or Alt+ArrowRight to reorder.
 

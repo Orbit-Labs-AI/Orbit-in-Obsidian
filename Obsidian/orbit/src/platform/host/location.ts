@@ -150,25 +150,37 @@ export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mk
   }
 }
 
-export function monitor(adapter: VaultFiles, config: string, name: string, restart: () => void, clock: Pick<Clock, "wait">) {
-  const markers: readonly (readonly [string, RegExp])[] = [...signs(config), [orbitRoot, marked], [legacyOrbitRoot, marked]];
-  let mode: "opening" | "solo" | "checking" | "team" | "stopped" = "opening", revision = 0;
-  let checking: Promise<Setup["workspace"]> | undefined;
-  async function waitForCheck(check: Promise<Setup["workspace"]>) {
-    const stop = new AbortController();
-    try {
-      const space = await Promise.race([check, clock.wait(10_000, stop.signal)]);
-      if (!space) throw markUnpublished(new Refusal("read-only", {
-        en: "Orbit could not finish checking this vault for team data. Nothing was saved. Try again.",
-        zh: "Orbit 未能完成对仓库中团队数据的检查。这次没有保存，请重试。",
-      }));
-    } finally { stop.abort(); }
+export interface Pending { readonly wait: Promise<unknown> }
+export type Confirm = () => void | Pending;
+
+export function confirmed(confirm: Confirm | undefined): Promise<void>;
+export function confirmed<T>(confirm: Confirm | undefined, change: () => Promise<T>, verify?: () => Promise<void>): Promise<T>;
+export async function confirmed<T>(confirm: Confirm | undefined, change?: () => Promise<T>, verify?: () => Promise<void>) {
+  for (;;) {
+    if (verify) await verify();
+    const pending = confirm?.();
+    if (!pending) return change?.();
+    await pending.wait;
   }
+}
+
+export function checkWorkspace(paused?: () => boolean | Pending) {
+  const pause = paused?.();
+  if (pause === true) throw markUnpublished(new Refusal("read-only", {
+    en: "Orbit found team data and stopped writing. Your draft stays on this device.",
+    zh: "Orbit 检测到团队数据，已停止写入。草稿保留在这台设备上。",
+  }));
+  return pause || undefined;
+}
+
+export function monitor(adapter: VaultFiles, config: string, name: string, clock: Clock, restart: () => void) {
+  const markers: readonly (readonly [string, RegExp])[] = [...signs(config), [orbitRoot, marked], [legacyOrbitRoot, marked]];
+  let mode: "opening" | "solo" | "team" | "stopped" | (Pending & { expired: boolean }) = "opening", revision = 0;
   async function open() {
     for (;;) {
       const before = revision, answer = await workspace(adapter, config, name);
       if (answer.kind === "solo" && before !== revision) continue;
-      if (mode === "checking" && answer.kind === "team") {
+      if (typeof mode === "object" && answer.kind === "team") {
         mode = "stopped";
         restart();
       } else mode = answer.kind;
@@ -177,8 +189,14 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
   }
   return {
     open,
-    paused: () => mode === "checking" || mode === "stopped",
-    pending: () => mode === "checking" && checking ? waitForCheck(checking) : undefined,
+    paused() {
+      if (typeof mode !== "object") return mode === "stopped";
+      if (mode.expired) throw markUnpublished(new Refusal("read-only", {
+        en: "Orbit timed out checking this vault for team data. Check that the vault is available and try saving again.",
+        zh: "Orbit 检查仓库中的团队数据时超时。请确认仓库可用，然后重试保存。",
+      }));
+      return mode;
+    },
     arrived(path?: string) {
       if (mode === "team" || mode === "stopped") return;
       const lower = path?.toLowerCase();
@@ -186,8 +204,12 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
         lower.startsWith(folder.toLowerCase() + "/") && sign.test(path.slice(folder.length + 1).split("/", 1)[0]!))) return;
       revision++;
       if (mode !== "solo") return;
-      mode = "checking";
-      checking = open();
+      const stop = new AbortController();
+      const scan = Promise.resolve().then(open).finally(() => stop.abort());
+      const deadline = clock.wait(10_000, stop.signal).then(() => { check.expired = true; });
+      const check = { wait: Promise.race([scan, deadline]), expired: false };
+      mode = check;
+      return scan;
     },
   };
 }

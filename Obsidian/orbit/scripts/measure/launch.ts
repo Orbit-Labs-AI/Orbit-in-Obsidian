@@ -141,7 +141,7 @@ export async function measure(root: string, build: Packages, plan: Plan) {
   const queued: { fixture: Awaited<ReturnType<typeof profile>>; row: Row }[] = [];
   const verify = plan.mode === "verify", exercising = plan.mode === "exercise" || verify;
   const board = plan.mode === "board", counting = board || plan.mode === "closed";
-  const isolated = <T>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
+  const isolated = <T extends object>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
   let corpus: string | undefined;
   let trial: { round: number; variant: Variant; phase: string } | undefined;
   const rejected = await untilBusy(async () => {
@@ -177,9 +177,11 @@ export async function measure(root: string, build: Packages, plan: Plan) {
       const { device, ids, dir } = fixture;
       row.exercise = await isolated(device, () => withApp(device, async host => {
         await launch(host, meter, row.variant, ids, false);
-        return actions(host, meter, verify ? 1 : 20);
+        const exercise = await actions(host, meter, verify ? 1 : 20);
+        if (!exercise) throw new Error("No action measurements for " + row.variant);
+        return exercise;
       }));
-      console.error(verify ? "Verified " + row.variant + ": " + Object.keys(row.exercise!.times).join(", ") :
+      console.error(verify ? "Verified " + row.variant + ": " + Object.keys(row.exercise.times).join(", ") :
         JSON.stringify({ round: row.round, variant: row.variant, exercise: row.exercise }));
       rmSync(dir, { recursive: true, force: true });
     }

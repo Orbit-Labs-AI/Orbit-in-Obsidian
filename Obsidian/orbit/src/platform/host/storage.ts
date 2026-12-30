@@ -1,27 +1,21 @@
 import { markUnpublished, Refusal, wasUnpublished } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
-import { byTarget, type Disk, type Storage, type WriteCheck } from "./disk.ts";
+import { byTarget, type Disk, type Storage } from "./disk.ts";
+import { checkWorkspace, confirmed, type Pending } from "./location.ts";
 import type { Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { lost, writeError, type Tell } from "./messages.ts";
 
 class UnconfirmedSave extends Error {}
 
-export function guarded(files: Storage, writable: () => boolean, tell: Tell, workspace?: { paused(): boolean; pending?(): Promise<void> | undefined }): Storage {
+export function guarded(files: Storage, writable: () => boolean, tell: Tell, paused?: () => boolean | Pending): Storage {
   function confirm() {
-    if (workspace?.paused()) throw markUnpublished(new Refusal("read-only", {
-      en: "Orbit paused writes to check for team data. Your draft stays on this device.",
-      zh: "Orbit 已暂停写入，正在检查团队数据。草稿保留在这台设备上。",
-    }));
+    const pending = checkWorkspace(paused);
     if (!writable()) { tell(lost); throw markUnpublished(new UnconfirmedSave(lost.en)); }
-    files.confirm?.();
+    return pending ?? files.confirm?.();
   }
-  const write = workspace?.pending ? Object.assign(() => confirm(), { pending: workspace.pending }) : confirm;
-  async function save(check: WriteCheck, change: (check: WriteCheck) => Promise<void>) {
-    const pending = check.pending?.();
-    if (pending) await pending;
-    check();
-    try { await change(check); }
+  async function save(change: () => Promise<void>) {
+    try { await confirmed(confirm, change); }
     catch (cause) {
       if (cause instanceof Refusal || cause instanceof UnconfirmedSave) throw cause;
       const message = writeError(cause);
@@ -32,26 +26,26 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, wor
   return {
     ...files,
     get keeps() { return files.keeps; },
-    confirm: write,
+    confirm,
     async list(folder, cleanBefore, also, scan) {
-      if (cleanBefore === undefined || !writable() || workspace?.paused()) return files.list(folder, undefined, also, scan);
+      if (cleanBefore === undefined || !writable()) return files.list(folder, undefined, also, scan);
       const retries: (string | undefined)[] = [];
       try {
-        const seen = await files.list(folder, cleanBefore, also, {
+        const seen = await confirmed(confirm, () => files.list(folder, cleanBefore, also, {
           ...scan,
           retry: path => retries.push(path),
           confirm,
-        });
+        }));
         for (const path of retries) scan?.retry?.(path);
         return seen;
       } catch (error) {
-        tell(writeError(error));
+        if (!(error instanceof Refusal || error instanceof UnconfirmedSave)) tell(writeError(error));
         return files.list(folder, undefined, also, scan);
       }
     },
-    write: (path, text) => save(write, check => files.write(path, text, check)),
-    ...(files.writeBytes && { writeBytes: (path, bytes) => save(write, check => files.writeBytes!(path, bytes, check)) }),
-    remove: path => save(confirm, check => files.remove(path, check)),
+    write: (path, text) => save(() => files.write(path, text, confirm)),
+    ...(files.writeBytes && { writeBytes: (path, bytes) => save(() => files.writeBytes!(path, bytes, confirm)) }),
+    remove: path => save(() => files.remove(path, confirm)),
   };
 }
 
@@ -116,9 +110,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
     async write(path, text) {
       if (!record(path)) return files.write(path, text);
       return serial(path, async () => {
-        const checking = files.confirm?.pending?.();
-        if (checking) await checking;
-        files.confirm?.();
+        await confirmed(files.confirm);
         const key = "recover/" + path;
         const previous = copies.has(key) ? (await local.read([key])).get(key) : undefined;
         if (previous !== undefined && previous !== text) throw new Refusal("stale", {
@@ -153,7 +145,7 @@ export async function recover(files: Storage, local: Local, changed: () => void,
     },
     async remove(path) {
       return serial(path, async () => {
-        files.confirm?.();
+        await confirmed(files.confirm);
         const key = "recover/" + path;
         if (copies.has(key)) await forget(key);
         await files.remove(path);

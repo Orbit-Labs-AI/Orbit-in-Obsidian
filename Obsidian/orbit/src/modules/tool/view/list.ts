@@ -18,7 +18,7 @@ import {
 } from "./shared.ts";
 
 export { drawAskSteps, drawPlanReportBody, drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap, openTarget } from "./shared.ts";
-export type { AskListOptions, ReportListOptions, StayedKey, StayedReason, UndoResult } from "./shared.ts";
+export type { AskListOptions, ReportListOptions, StayedKey, StayedReason } from "./shared.ts";
 
 function foldedTitleOf(rows: readonly Plan[]): Words {
   const allSteps = rows.flatMap(plan => plan.steps);

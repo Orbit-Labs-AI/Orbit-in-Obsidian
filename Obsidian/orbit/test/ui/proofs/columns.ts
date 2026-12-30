@@ -34,6 +34,27 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
+  { name: "a long swimlane counts every subtask without mounting all the cards; each family and the last item remain reachable", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      const rows = Array.from({ length: 404 }, (_, i) => ({ id: String(i), parent: i % 101 ? String(i - i % 101) : null }));
+      orbit.stand("families", () => orbit.columns({ label: ["分列", "Columns"], place: "families", empty: ["空", "Empty"], rows, id: row => row.id, name: row => "Check the winter plumage on page " + row.id, parent: row => row.parent, facts: [],
+        lane: () => "one", lanes: [{ id: "one", name: ["待处理", "Todo"] }], bands: [{ id: "normal", name: ["普通", "Normal"] }], band: () => "normal",
+      }), "width:440px;height:600px;overflow:auto");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const bottom = document.querySelector("#families")!.getBoundingClientRect().bottom, entries = [...document.querySelectorAll(".orbit-columns-band .orbit-columns-entry")];
+      return { count: document.querySelector(".orbit-columns-band-head .orbit-columns-count")!.textContent, shown: entries.length, visible: entries.filter(row => row.getBoundingClientRect().top < bottom).length };
+    });
+    assert.equal(seen.count, "404");
+    assert.ok(seen.visible > 0 && seen.shown <= 2 * seen.visible, JSON.stringify(seen));
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-band [data-id="0"]')!.focus());
+    await screen.key("End"); await screen.rest(60);
+    await screen.key("Enter"); await screen.rest(80);
+    await screen.key("End"); await screen.rest(60);
+    assert.equal(await screen.run(focus), "403");
+  } },
   ...[1440, 1100, 760, 360].map((width): Proof => ({ name: `the hard workspace at ${width} px: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes`, async run({ screen }) {
     await screen.size(Math.max(width + 60, 420), 900);
     const wrong = await screen.run(async (width: number) => {
@@ -76,10 +97,10 @@ export const columns: readonly Proof[] = [
     await screen.click(await screen.at(".orbit-path-step", 1));
     assert.deepEqual(await screen.run(log), ["open whole"]);
   } },
-  { name: "on a card the way down runs on as one text, set as closely as its other lines, and on a phone a card shows no more-sign and only the chosen column has a line", async run({ screen }) {
+  { name: "a card keeps the project and parent together on one line with an ellipsis; on a phone only the chosen column has a line", async run({ screen }) {
     const stand = (width: number) => {
       orbit.clear();
-      const rows = [{ id: "top", lane: "b", of: undefined }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
+      const rows = [{ id: "root", lane: "c", of: undefined }, { id: "top", lane: "b", of: "root" }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
       orbit.stand("cards", () => orbit.columns({
         label: ["看板", "Board"], place: "cards", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.id === "top" ? "交付《长江口海岸候鸟手册》第一版给印厂" : "定稿第三章", parent: row => row.of ?? null, lane: row => row.lane, onOpen: () => {}, onMove: () => {},
         group: () => "guide", groups: [{ id: "guide", name: ["长江口海岸候鸟手册的全部附录", "Guide to migratory birds"] }], more: () => ["等“封面用哪种纸？”完成", "Waits for the paper"],
@@ -91,15 +112,69 @@ export const columns: readonly Proof[] = [
     await screen.run(stand, 560);
     await screen.rest(80);
     const wide = await screen.run(() => {
-      const card = document.querySelector<HTMLElement>('[data-id="part"]')!, steps = [...card.querySelectorAll<HTMLElement>(".orbit-path-step")].map(one => [...one.getClientRects()]);
-      return { steps: steps.length, on: Math.abs(steps[1]![0]!.top - steps[0]!.at(-1)!.top) < 2, left: Math.abs(steps[1]!.at(-1)!.left - steps[0]![0]!.left) < 2, lines: steps[1]!.length, high: getComputedStyle(card.querySelector(".orbit-path-step")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight && getComputedStyle(card.querySelector(".orbit-columns-quiet")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight };
+      const card = document.querySelector<HTMLElement>('[data-id="part"]')!, steps = [...card.querySelectorAll<HTMLElement>(".orbit-path-step")], [first, second] = steps;
+      return { steps: steps.length, on: Math.abs(second!.getBoundingClientRect().top - first!.getBoundingClientRect().top) < 2, ellipsis: steps.some(step => step.scrollWidth > step.clientWidth && getComputedStyle(step).textOverflow === "ellipsis"), lines: second!.getClientRects().length, high: getComputedStyle(first!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight && getComputedStyle(card.querySelector(".orbit-columns-quiet")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight };
     });
-    assert.ok(wide.steps === 2 && wide.on && wide.left && wide.lines > 1 && wide.high, JSON.stringify(wide));
+    assert.ok(wide.steps === 2 && wide.on && wide.ellipsis && wide.lines === 1 && wide.high, JSON.stringify(wide));
+    await screen.click(await screen.at('[data-id="part"] .orbit-path-more'));
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelectorAll('[data-id="part"] .orbit-path-step').length), 3);
     await screen.size(390, 800, true);
     await screen.run(stand, 334);
     await screen.rest(80);
     const narrow = await screen.run(() => ({ more: document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length, high: Math.round(document.querySelector('[data-id="alone"]')!.getBoundingClientRect().height), bar: getComputedStyle(document.querySelector(".orbit-columns-tabs")!).scrollbarWidth }));
     assert.ok(narrow.more === 0 && narrow.bar === "none" && narrow.high < 100, JSON.stringify(narrow));
+  } },
+  { name: "swimlanes share the strips of columns; one line gives up the person before the day, and a finger opens a card or its menu, never both", async run({ screen }) {
+    const show = (width: number, swim: boolean) => {
+      orbit.clear();
+      const rows = ["Alexander Hoffmann-Lindqvist", "AlphainO 长江口海岸候鸟手册校对助手"].map((who, i) => ({ id: String(i), who })), log: string[] = [];
+      Object.assign(window, { held: { log } });
+      orbit.stand("lanes", () => orbit.columns({
+        label: ["看板", "Board"], place: "lanes", empty: ["空", "Empty"], rows, id: r => r.id, lane: () => "1",
+        name: r => r.id === "0" ? "Check the winter plumage and the tide and time of every photograph in the shorebird guide before sending the proofs" : "Pneumonoultramicroscopicsilicovolcanoconiosis",
+        lanes: Array.from({ length: 6 }, (_, i) => ({ id: String(i), name: ["状态", "Status"] as const })),
+        ...swim && { bands: [{ id: "high", name: ["高", "High"] as const }], band: () => "high" },
+        after: () => orbit.h(orbit.Chip, { icon: "list-checks", label: ["子任务", "Subtasks"], count: 0, of: 1, words: "hidden" }),
+        facts: [
+          { id: "who", name: ["人", "Who"], width: 132, draw: r => orbit.h(orbit.EditableWord, { name: ["人", "Who"], value: [r.who, r.who], change: { turn() {} } }) },
+          { id: "priority", name: ["优先级", "Priority"], width: 84, end: true, draw: () => "High" },
+          { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => orbit.h(orbit.EditableWord, { name: ["截止", "Due"], value: ["1 day overdue", "1 day overdue"], change: { turn() {} } }) },
+        ], onMove() {}, onOpen: r => { log.push(r.id); },
+      }), `width:${width}px;height:600px;overflow:auto`);
+    };
+    const read = () => {
+      const root = document.querySelector<HTMLElement>(".orbit-columns")!, band = root.querySelector(".orbit-columns-band-head"), first = root.querySelector(".orbit-columns-name")!.getBoundingClientRect();
+      return {
+        strips: root.querySelectorAll(".orbit-columns-strip").length, fits: root.scrollWidth <= root.clientWidth && [...root.querySelectorAll(".orbit-columns-strip")].every(s => s.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1),
+        ends: !band || root.querySelector(".orbit-columns-band")!.getBoundingClientRect().right <= root.querySelector(".orbit-columns-band-cell")!.getBoundingClientRect().right + 1,
+        clear: !band || band.getBoundingClientRect().bottom <= first.top && root.scrollTop === 0,
+        dots: root.querySelectorAll(".orbit-columns-line .orbit-unfolding-action").length,
+        facts: [...root.querySelectorAll<HTMLElement>(".orbit-columns-main")].map(line => {
+          const cells = [...line.querySelectorAll<HTMLElement>(".orbit-columns-fact")], who = cells[0]!, day = cells[2]!, progress = cells[3]!;
+          const range = document.createRange();
+          range.selectNodeContents(day.querySelector(".orbit-editable-word")!);
+          const painted = range.getBoundingClientRect(), box = day.getBoundingClientRect();
+          return { progress: progress.scrollWidth <= progress.clientWidth && progress.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: painted.left >= box.left - 1 && painted.right <= box.right + 1 && day.scrollWidth <= day.clientWidth && box.right <= line.getBoundingClientRect().right + 1 };
+        }),
+      };
+    };
+    const seen = [];
+    for (const [width, swim] of [[590, false], [590, true], [334, true]] as const) {
+      await screen.size(width + 56, 800, width === 334);
+      await screen.run(show, width, swim);
+      await screen.rest(80);
+      seen.push(await screen.run(read));
+    }
+    const at = await screen.run(middle, '[data-id="0"] .orbit-columns-name');
+    await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(40);
+    assert.deepEqual(await screen.run(log), ["0"]);
+    await screen.touch("touchStart", at); await screen.rest(450); await screen.touch("touchEnd"); await screen.rest(50);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")?.textContent?.includes("移到…")));
+    await screen.key("Escape");
+    assert.deepEqual(await screen.run(log), ["0"]);
+    assert.deepEqual(seen.map(one => one.strips), [5, 5, 0]);
+    assert.ok(seen[2]!.dots === 0 && seen.every(one => one.clear && one.fits && one.ends && one.facts.length === 2 && one.facts.every(f => f.progress && f.height < 28 && f.ellipsis && f.day)), JSON.stringify(seen));
   } },
   { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
     await start(screen, rows);
@@ -309,7 +384,7 @@ export const columns: readonly Proof[] = [
     await screen.run(() => {
       const names = ["校对", "Recalculate the autumn body-condition index for five affected shorebird species", "核对二零二六年秋季环志数据里缺少环号的记录，能从照片认出的补上"], widths = orbit.state<Readonly<Record<string, number>>>({});
       const list = Array.from({ length: 24 }, (_, index) => ({ id: `t${index}`, title: names[index % 3]!, lane: "abc"[index % 3]! }));
-      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }), more: ["逾期 3", "3 overdue"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:910px;overflow:auto");
+      orbit.stand("board", () => orbit.columns({ label: ["看板", "Board"], place: "wide", empty: ["空", "Empty"], rows: list, id: r => r.id, name: r => r.title, facts: [], lane: r => r.lane, widths, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "Awaiting acknowledgement"], sign: orbit.h(orbit.StateMark, { state: "in-review", words: "none" }) }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }] }), "height:500px;width:910px;overflow:auto");
       Object.assign(window, { held: { widths } });
     });
     await screen.rest(90);

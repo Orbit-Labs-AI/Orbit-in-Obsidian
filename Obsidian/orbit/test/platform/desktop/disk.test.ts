@@ -119,21 +119,14 @@ test("a staged save rechecks the destination after waiting for the workspace", {
   const { root } = await vault(t), file = join(root, "first.jsonl");
   await writeFile(file, "before");
   let staged = false, waited = false;
-  const confirm = Object.assign(() => {}, {
-    pending() {
+  await assert.rejects(replaceFile(file, Uint8Array.of(42), fs, {
+    async beforeCommit() { staged = true; },
+    confirm() {
       if (!staged || waited) return;
       waited = true;
-      return writeFile(file, "another writer");
+      return { wait: writeFile(file, "another writer") };
     },
-  });
-  await assert.rejects(replaceFile(file, Uint8Array.of(42), {
-    ...fs,
-    async open(target, flags, mode) {
-      const handle = await fs.open(target, flags, mode);
-      staged = true;
-      return handle;
-    },
-  }, { confirm }), /file changed during the save/);
+  }), { code: "destination-changed" });
   assert.equal(await readFile(file, "utf8"), "another writer");
   assert.deepEqual(await readdir(root), ["first.jsonl"]);
 });

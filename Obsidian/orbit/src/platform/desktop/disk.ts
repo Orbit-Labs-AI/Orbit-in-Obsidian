@@ -1,7 +1,8 @@
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { rootMigration, sameBytes } from "../host/migrate-root.ts";
-import { listing, partial, parts, type Storage, type WriteCheck } from "../host/disk.ts";
+import { listing, partial, parts, type Storage } from "../host/disk.ts";
+import { confirmed, type Confirm } from "../host/location.ts";
 import type { Retry } from "./busy.ts";
 import { removeFile, replaceFile } from "./replace-file.ts";
 
@@ -58,7 +59,7 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
     }
   }
 
-  async function physical(names: string[], create = false): Promise<string> {
+  async function physical(names: string[], create = false, confirm?: Confirm): Promise<string> {
     let file = root;
     for (const [index, name] of names.entries()) {
       const parent = file;
@@ -66,8 +67,10 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
       const stat = await inspect(file);
       if (index === names.length - 1) break;
       if (!stat && create) {
-        try { await mkdir(file); }
-        catch (error) { if (!(await inspect(file))?.isDirectory()) throw error; }
+        await confirmed(confirm, async () => {
+          try { await mkdir(file); }
+          catch (error) { if (!(await inspect(file))?.isDirectory()) throw error; }
+        });
         await flush(parent);
       }
     }
@@ -79,28 +82,26 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
     catch (error) { if (absent(error)) return []; throw error; }
   }
 
-  async function create(path: string, data: Uint8Array, confirm: () => void) {
-    const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-    const handle = await open(tmp, "wx");
+  async function create(path: string, data: Uint8Array, confirm: Confirm) {
+    const file = await physical(parts(path), true, confirm), dir = dirname(file), tmp = join(dir, partial());
+    const handle = await confirmed(confirm, () => open(tmp, "wx"));
     try {
       try {
-        confirm();
-        await handle.writeFile(data);
+        await confirmed(confirm, () => handle.writeFile(data));
         await handle.sync();
       } finally { await handle.close(); }
       if (!sameBytes(await readFile(tmp), data)) throw new Error("Orbit could not verify the staged file");
-      confirm();
-      try { await link(tmp, file); }
+      try { await confirmed(confirm, () => link(tmp, file)); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
     } finally { await rm(tmp, { force: true }); }
     await flush(dir);
     return true;
   }
 
-  function checks(confirm?: WriteCheck) {
+  function checks(confirm?: Confirm) {
     return {
       ...retry, ...(confirm && { confirm }), flush,
-      async check(name: string, create = false) { await physical(relative(root, name).split(sep), create); },
+      async check(name: string, create = false) { await physical(relative(root, name).split(sep), create, confirm); },
     };
   }
 
