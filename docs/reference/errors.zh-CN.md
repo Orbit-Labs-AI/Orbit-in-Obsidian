@@ -1109,6 +1109,15 @@
 | `save-failed` | [`layout.apply-team-layout`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.open-device-tabs`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
+| `seat-empty` | [`review.reopen`](review.zh-CN.md) | 每个席位都要指定成员、小组或维护者来担任。 |
+| `seat-empty` | [`review.submit`](review.zh-CN.md) | 每个席位都要指定成员、小组或维护者来担任。 |
+| `seat-empty` | [`review.update`](review.zh-CN.md) | 每个席位都要指定成员、小组或维护者来担任。 |
+| `seat-role` | [`review.reopen`](review.zh-CN.md) | 每个席位都要写名称。 |
+| `seat-role` | [`review.submit`](review.zh-CN.md) | 每个席位都要写名称。 |
+| `seat-role` | [`review.update`](review.zh-CN.md) | 每个席位都要写名称。 |
+| `seats-solo` | [`review.reopen`](review.zh-CN.md) | 个人工作区不用席位。 |
+| `seats-solo` | [`review.submit`](review.zh-CN.md) | 个人工作区不用席位。 |
+| `seats-solo` | [`review.update`](review.zh-CN.md) | 个人工作区不用席位。 |
 | `secret` | [`agent.start-part`](agent.zh-CN.md) | 这段文字里可能有密钥或登录凭据，不能交给 Swarm 子任务。 |
 | `secret` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 回答中可能包含密钥或登录凭据，未写入团队对话。 |
 | `secret` | [`memory.confirm`](memory.zh-CN.md) | 这像是密码或密钥。记忆会随提问发给模型，所以没有记下 |
@@ -1290,6 +1299,9 @@
 | `unknown-author` | [`comment.restore`](comment.zh-CN.md) | 作者不明的评论目前还不能删除或恢复 |
 | `unknown-author` | [`comment.update`](comment.zh-CN.md) | 作者不明的评论不能修改，可以回复它 |
 | `unknown-candidate` | [`guard.pin-signers`](guard.zh-CN.md) | 找不到对应的密钥候选版本，请刷新后重试。 |
+| `unknown-group` | [`review.reopen`](review.zh-CN.md) | 找不到这个小组。 |
+| `unknown-group` | [`review.submit`](review.zh-CN.md) | 找不到这个小组。 |
+| `unknown-group` | [`review.update`](review.zh-CN.md) | 找不到这个小组。 |
 | `unknown-kind` | [`search.find`](search.zh-CN.md) | 没有这种类型，或者它的模块没有启用 |
 | `unknown-person` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 名单中包含未识别的成员，请先确认其身份。 |
 | `unknown-person` | [`project.set-people`](project.zh-CN.md) | 找不到这个人，请选择一位成员 |
