@@ -137,7 +137,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 - 仓库为私有时：上述全部验证通过后，名为 `Require GitHub artifact attestations` 的步骤会因 `github.event.repository.private` 为真而执行，打印错误 `Private repositories on the free plan cannot attest artifacts. No draft was created.` 并以状态码 `1` 退出。因此任务在完成包验证后在 attest 步骤以失败结束，上传产物步骤被跳过，随后的 `draft` 任务不会运行。它不会生成草稿发布，也不会创建任何标签。（这是有意设计的非零退出，不是安静变绿的通过。）看到私有仓库上的 `draft-release.yml` 失败时，不要直接认定是打包验证失败，要看具体失败步骤的日志。
 - 仓库为公开（或具备证明能力的计划）时：构建产物上传后，第二个任务 `draft` 在拥有 `contents: write`、`id-token: write` 和 `attestations: write` 权限下，以 `digest-mismatch: error` 下载产物。它通过 GitHub API 核对标签仍解析到 `$GITHUB_SHA`，用 `actions/attest` 为 `release/*` 生成证明（不写存储记录），第二次核对标签 SHA，然后运行 `gh release create`（带 `--draft`、`--verify-tag` 和 `--latest=false`；含 `-dev.` 的标签再加 `--prerelease`）。生成的草稿标题为 `$TAG`，正文只是简短的双语占位文字。维护者必须将正文补全为审阅过的完整双语发布说明，并人工确认发布。
 
-在免费套餐私有仓库下，无法把 GitHub 构建证明与这个草稿工作流用作发布通道。私有期间的内部测试应在 Git 之外的目录本地打包，经验证后仅通过 Swarm 内部私有渠道分发；不要把未验证的本地构建附加到公开发布上。
+在免费套餐私有仓库下，无法把 GitHub 构建证明与这个草稿工作流用作发布通道。私有期间的内部测试应在 Git 之外的目录本地打包，核对文件后只交给参与测试的人；不要把未验证的本地构建附加到公开发布上。
 
 ## 手动发布步骤
 
