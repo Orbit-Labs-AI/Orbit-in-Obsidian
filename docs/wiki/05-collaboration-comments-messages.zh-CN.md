@@ -4,7 +4,13 @@
 
 评论、提及、消息、收件箱、通知和动态把笔记旁边的交流串起来，正文始终不变。读完本章，你可以在句子旁发起讨论，向成员或 Agent 提问并看清每一步发生了什么。你也可以在一个列表里找到所有等你处理的事，决定 Orbit 什么时候可以打断你，并回看离开期间发生的事。评论借助锚点跟着原文走，提及把名字变成请求，消息把话送到笔记之外，只有你点选的 Agent 才会随之开始工作。收件箱汇集等你处理的事，通知决定要不要打断你，动态把发生过的事记下来。
 
-<!-- PLATE: inbox-messages -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: inbox-messages -->
+<p align="center">
+  <img src="../assets/readme/plate-inbox-messages-zh.png" alt="左上是林青的收件箱，有七件事等待处理：一项验收、一次投票、一次审阅和四条消息。右上是消息板，同样的四条消息按今天和昨天分组。下方是秋季报告，页边正在写一条新评论；输入 @ 后，列表里有 AlphainO、三位成员、三个小组和所有人。" width="100%"><br>
+  <em>消息会进入相关成员的收件箱；用 @ 可以提到成员、小组或 Agent。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 本章的模块
 
@@ -53,7 +59,13 @@ sequenceDiagram
 
 ## 评论（`comment`）
 
-<!-- PLATE: discuss -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: discuss -->
+<p align="center">
+  <img src="../assets/readme/plate-discuss-zh.png" alt="左侧是一篇笔记，顶部写着“沈以宁请你审阅”，旁边是“通过”按钮；正文有两处标记，页边是沈以宁和周沐的评论。右侧是一次投票：要不要设永久样方，三个选项各有利弊，已有两票。" width="100%"><br>
+  <em>评论停在所指的段落旁，审阅请求显示在笔记上方，投票附有各选项的利弊。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 评论写在笔记旁边，正文保持原样。一段讨论可以指向一处或几处原文、一个完整的块，或者整篇笔记。任务、决策和审阅的弹窗里用的是同一套讨论，所以写法、草稿和提醒处处相同。
 

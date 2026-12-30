@@ -4,7 +4,13 @@ English | [简体中文](07-ui-design-layout-onboarding.zh-CN.md)
 
 Five modules decide what a person sees in Orbit and how the first hour goes. The interface kit draws every view and handles the language and the look of the window. Window layout arranges the width of the text, the ribbon, the status bar and the tabs. The split view lists the files of the vault, those of people and those of agents apart. Settings hold every option with its layers and its search. Diagnostics and maintenance carry the guide, the first steps and the checks. After this chapter you can change the language and the look, arrange the window and keep human and agent files apart. You can also find any setting by typing what you want, switch modules off and find your way through the guides.
 
-<!-- PLATE: everywhere -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: everywhere -->
+<p align="center">
+  <img src="../assets/readme/plate-everywhere-en.png" alt="Three windows. Top left: the settings search with “Link cards don’t appear”; it says that this device stays offline for link cards and offers the button “Go online”. Bottom left: the page Today with the guide card “New task”, step 1 of 2, which points at the button of the same name. Right: the same tasks on a phone." width="100%"><br>
+  <em>Settings are found with everyday words, a small card explains a place the first time you open it, and the phone runs the same Orbit.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -85,7 +91,13 @@ In a personal workspace the pickers for members are not shown, and no wording ab
 
 Window layout decides how wide the text of a note is, which icons stand in the ribbon, which entries stand in the status bar, what opens at every start and which tabs wait for you on another device. It has one dialog of its own, **Window layout and tabs**, in the advanced settings of **General**. The status bar carries its text width sign, and in a personal workspace an entry that opens that dialog.
 
-<!-- PLATE: layout -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: layout -->
+<p align="center">
+  <img src="../assets/readme/plate-layout-en.png" alt="Three windows. Left: the file list in two parts; the upper one shows the folders “Agent files” and “Autumn survey” with their notes, the lower one, Agent, is folded. Top right: “Notes open on Station desktop” with the 3 notes that were left open there and the buttons “Open alongside” and “Replace open tabs”. Bottom right: two settings, the look of the window, set to Orbit, and the default text width." width="100%"><br>
+  <em>The file list has a part of its own for agents, and what was open on one computer can be opened on another.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 **Default text width** sets the widest line of a note on this device, from 700 to 1700 px; a narrower window narrows the text with it. A quiet sign in the status bar opens a small panel with the slider, the number and the way back to the default, and the open note follows your hand. The commands **Make text wider**, **Make text narrower** and **Reset text width** change it in steps. A note with its own `editor-width` property keeps its width, and a reset that arrives while the slider is still saving takes effect last.
 
@@ -188,7 +200,13 @@ In a personal workspace the team pages and their search words are not there, and
 
 This module handles two kinds of work. One is the guide: the pages you read inside Orbit, the first steps above its first page, the tour of the interface and the card that shows the controls of a module the first time it opens. The other is the check: what needs your attention, the log of this device, updates and clean-up. You meet the first in the **Guide** view and on the first page, the second in the status bar and under **Maintenance**.
 
-<!-- PLATE: first-steps -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: first-steps -->
+<p align="center">
+  <img src="../assets/readme/plate-first-steps-en.png" alt="Two windows of Orbit. Left: the Guide page. One of the four first steps is done, the next one is “Comment on a note” with the button “Write a comment”, and the chapters of the guide stand below. Right: the task list with the guide card “Search and filter”, step 2 of 5, which points at the search button and offers a back arrow and “Next”." width="100%"><br>
+  <em>The guide works offline, and the module guides explain each place on your own tasks, as often as you like.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ### The guide, the first steps and the tour
 
