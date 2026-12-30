@@ -275,7 +275,9 @@ export const syncStatus = operation({
     phase: one(phases), apart: maybe(flag()), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER), conflicts: maybe(whole(0, Number.MAX_SAFE_INTEGER)),
-    rightsPending: maybe(whole(1, Number.MAX_SAFE_INTEGER)),
+    rightsPending: maybe(whole(1, Number.MAX_SAFE_INTEGER, {
+      en: "Arriving changes waiting for Orbit to verify the team’s edit rules", zh: "正在等待 Orbit 核实团队编辑规则的到达修改数量",
+    })),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
   replaces: ["team/orbit-sync/operation/sync.status"],

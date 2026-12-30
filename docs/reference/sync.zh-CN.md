@@ -808,6 +808,7 @@
 | `held` | `integer (>= 0)` | 是 | — |
 | `asks` | `integer (>= 0)` | 是 | — |
 | `conflicts` | `integer (>= 0)` | 否 | — |
+| `rightsPending` | `integer (>= 1)` | 否 | 正在等待 Orbit 核实团队编辑规则的到达修改数量 |
 
 #### 拒绝情况
 
