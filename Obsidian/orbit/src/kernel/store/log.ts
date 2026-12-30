@@ -502,12 +502,9 @@ export class Log {
 
   async ownUnsignedGroups(person: string, allowUnowned = false): Promise<readonly string[]> {
     const sums = new Set<string>();
-    const hasOrigins = [...this.origins.runs()].length > 0;
     for (const name of [...this.files.keys()]) {
       if (!name.startsWith(`${this.shared.folder}/`)) continue;
-      const fileDevice = NAME.exec(name)?.[1];
-      if (!fileDevice) continue;
-      if (!hasOrigins && (!allowUnowned || fileDevice !== this.#device)) continue;
+      if (!NAME.exec(name)?.[1]) continue;
       let raw: string | undefined;
       try { raw = await this.#host.disk.read(name); } catch { continue; }
       if (raw === undefined) continue;
@@ -524,8 +521,7 @@ export class Log {
         const owned = groupActs.every(act => {
           const byMe = act.by.person === person || anonymous(act.by.person);
           if (!byMe) return false;
-          if (this.owns(act)) return true;
-          return !hasOrigins && allowUnowned && fileDevice === this.#device && act.device === this.#device;
+          return allowUnowned || this.owns(act);
         });
         if (owned) sums.add(seal.sum);
       }

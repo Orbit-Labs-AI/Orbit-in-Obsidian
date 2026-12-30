@@ -5,7 +5,7 @@ import { undo } from "../../../src/kernel/index.ts";
 import { meet, Seat } from "./seats.ts";
 
 async function open(t: TestContext, name: string) {
-  const seat = await Seat.at(name, { team: true });
+  const seat = await Seat.at(name, { team: true, unsignedLog: true });
   t.after(async () => {
     assert.deepEqual(seat.orbit.problems.map(p => p.where), []);
     await seat.orbit.close();
