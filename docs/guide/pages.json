@@ -4676,8 +4676,8 @@
         },
         {
           "id": "look",
-          "en": "Share the look, the plugins and Obsidian's settings",
-          "zh": "分享外观、插件和 Obsidian 的设置",
+          "en": "Approve plugin versions for the team",
+          "zh": "批准团队使用的插件版本",
           "for": "maintainer",
           "from": [
             "guard"

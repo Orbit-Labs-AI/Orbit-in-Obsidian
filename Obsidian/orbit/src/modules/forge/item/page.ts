@@ -10,6 +10,7 @@ import {
   AlertBar, Button, ItemLink, LoadingState, Picker, Time,
   asWritten, fill, h, mount, screens, sentence, state, type Child, type Life, type Surface, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
+import { localDay, stampWords } from "../../../shared/day.ts";
 import { empty, lifetime, withoutItem } from "../client.ts";
 import { address, bound, copyItemLink, folderPath, foreign, linked, openWeb, noteReferencesItem, urlOf } from "../display.ts";
 import { getFileRegister } from "../publish/records.ts";
@@ -127,7 +128,7 @@ export function status(reading: Reading, now: number, refresh: () => Promise<voi
   if (source === "copy") parts.push(ageOf(reading, now));
   if (partial) parts.push(words.partial, fill(words.count, { n: reading.items[0]?.body !== undefined ? reading.conversation.length : reading.items.length }));
   if (problem) parts.push(reasons[problem]);
-  if (until && until > now) parts.push(fill(words.waitUntil, { at: new Date(until).toLocaleString() }));
+  if (until && until > now) parts.push(fill(words.waitUntil, { at: stampWords(until, localDay(now)) }));
   if (!parts.length) return null;
   const text: Words = [parts.map(one => one[0]).join("　"), parts.map(one => one[1]).join(" ")];
   return h(AlertBar, { text, tone: problem || partial ? "warn" : "ink",

@@ -81,12 +81,17 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
   };
   const shows = {
     label: W.title, place: "identity.members", id: (row: Member) => row.key, name: (row: Member) => row.name, empty: W.nobody,
-    title: (row: Member) => h(PersonMark, { name: row.name, kind: row.me ? "me" : "person", seal: true, hue: row.hue, left: row.left }),
+    sign: (row: Member) => h(PersonMark, { name: row.name, kind: row.me ? "me" : "person", words: "none", hue: row.hue }),
+    title: (row: Member) => row.left ? h(PersonMark, { name: row.name, left: true }) : row.name,
     more: clash,
     facts: [
-      { id: "role", name: W.role, width: 120, draw: (row: Member) => { const r = ways.role(row); return r === "administrator" ? W.administrator : r === "maintainer" ? W.maintains : null; } },
       { id: "username", name: W.who, width: 130, draw: (row: Member) => { const login = usernameOf(row.key); return login && login !== row.name.toLowerCase() ? `@${login}` : null; } },
-      { id: "stands", name: W.stands, width: 170, draw: standing },
+      { id: "stands", name: W.stands, width: 184, draw: (row: Member) => {
+        const status = standing(row), role = ways.role(row);
+        if (!role) return status;
+        const title = role === "administrator" ? W.administrator : W.maintains;
+        return status ? fill(W.withRole, { status, role: title }) : title;
+      } },
     ],
     done: (row: Member) => row.left && W.gone,
     actions,

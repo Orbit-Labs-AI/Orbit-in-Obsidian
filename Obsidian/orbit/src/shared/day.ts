@@ -102,7 +102,11 @@ export function clockText(at: string | Date): string {
   return date.toTimeString().slice(0, 5)
 }
 
-export function stampText(at: string, lang: Language, base = localDay(Date.now())): string {
+export function stampText(at: string | number, lang: Language, base = localDay(Date.now())): string {
   const date = new Date(at)
-  return Number.isFinite(date.getTime()) ? `${dateText(localDay(date.getTime()), lang, { base })} ${clockText(date)}` : at
+  return Number.isFinite(date.getTime()) ? `${dateText(localDay(date.getTime()), lang, { base })} ${clockText(date)}` : String(at)
+}
+
+export function stampWords(at: string | number, base = localDay(Date.now())): readonly [string, string] {
+  return [stampText(at, "zh", base), stampText(at, "en", base)]
 }

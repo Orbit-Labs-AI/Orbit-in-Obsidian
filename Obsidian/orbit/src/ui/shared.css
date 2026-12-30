@@ -1221,6 +1221,7 @@
   }
 
   @supports (text-wrap: pretty) {
+    .orbit-empty-state,
     .orbit-sentence-pattern,
     .orbit-setting-intro[data-lead] {
       text-wrap: pretty;

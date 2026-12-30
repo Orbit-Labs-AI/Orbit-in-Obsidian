@@ -2,10 +2,11 @@ import {
   eraseDialogCopy, eraseLimits, eraseRefusals, pendingErases, previewErase, scheduleErase, type TargetRef,
 } from "../contracts/erase.ts";
 import { Refusal, type Gesture, type Of, type Stay } from "../kernel/index.ts";
+import { stampWords as eraseTime } from "../shared/day.ts";
 import { confirm } from "./parts/confirm/confirm.ts";
 import { toast } from "./parts/toast/toast.ts";
 import type { From } from "./press.ts";
-import { counted, type Language, type Words } from "./words.ts";
+import { counted, type Language } from "./words.ts";
 
 type ErasePreview = Of<typeof previewErase.output>;
 
@@ -22,10 +23,7 @@ export function itemNames(preview: ErasePreview, language: Language): ErasePrevi
   }) };
 }
 
-export function eraseTime(at: string | number): Words {
-  const date = new Date(at);
-  return [date.toLocaleString("zh-CN"), date.toLocaleString("en")];
-}
+export { eraseTime };
 
 export function reviewedTargets(preview: ErasePreview) {
   return preview.items.map(({ of, key, revision }) => ({ of, key, revision }));

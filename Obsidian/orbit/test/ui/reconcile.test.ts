@@ -17,6 +17,7 @@ import { formatRepeat, parseRepeat } from "../../src/ui/parts/date-field/calenda
 import { openDialog } from "../../src/ui/parts/dialog/matter.ts";
 import { LoadingState } from "../../src/ui/parts/loading-state/loading-state.ts";
 import { PickerList, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
+import { toast } from "../../src/ui/parts/toast/toast.ts";
 import { styles } from "./kit/serve.ts";
 import { presses } from "../../src/ui/shell/press.ts";
 import { refusals } from "../../src/ui/shell/refusal.ts";
@@ -291,6 +292,7 @@ test("picker list caps large option lists at 150 rows with type-to-filter and re
     const options: PickerOption[] = Array.from({ length: 200 }, (_, i) => ({
       id: `item-${i}`,
       label: [`条目 ${i}`, `Item ${i}`],
+      ...(i < 150 && { refused: ["只读", "Read only"] as const }),
     }));
     const query = signal("");
     const selected: string[] = [];
@@ -319,6 +321,7 @@ test("picker list caps large option lists at 150 rows with type-to-filter and re
       const rows = place.querySelectorAll('[role="option"]');
       assert.ok(rows.length > 0 && rows.length <= 150, `virtualized within 150-row cap, got ${rows.length}`);
       assert.ok(place.textContent?.includes("Showing 150 of 200"), "shows 150 of 200 cap notice");
+      assert.equal(rows[0]?.getAttribute("data-opt"), "item-150", "a page of refusals does not hide possible choices");
       query.value = "Item 199";
       await new Promise(resolve => setTimeout(resolve, 0));
       env.flushFrames();
@@ -382,7 +385,7 @@ test("loading state paints skeleton on open, reports slow progress, and transiti
   }
 });
 
-test("a native migration hook follows the root once and releases it without registering a permanent constructor", { tags: ["ui.move-window"] }, () => {
+test("a notice follows a silently moved root and a later migration hook fires effects only once, without a permanent constructor", { tags: ["ui.move-window"] }, () => {
   const first = domHost(), second = domHost();
   const proto = first.win.HTMLElement.prototype;
   const old = Object.getOwnPropertyDescriptor(proto, "onWindowMigrated");
@@ -401,15 +404,23 @@ test("a native migration hook follows the root once and releases it without regi
       ground = ui.ground;
       return () => null;
     });
-    const mounted = mount(first.host, first.dom.document.body, () => h(Probe, {}));
+    const row = first.dom.document.body.createDiv();
+    const mounted = mount(first.host, row, () => h(Probe, {}));
     try {
       assert.ok(first.win.customElements.get("orbit-root") === before);
       assert.equal(listeners.size, 1);
-      second.dom.document.body.appendChild(mounted.element);
-      mounted.element.dispatchEvent(new second.win.Event("orbit-moved"));
-      assert.ok(ground.win.peek() === first.win, "legacy notifications cannot also drive the native hook");
-      for (const notify of listeners) notify(second.win);
+      const visits: boolean[] = [];
+      mounted.life.effect(() => { visits.push(ground.win.value === second.win); });
+      second.dom.document.body.appendChild(row);
+      toast(ground, { text: ["已移动", "Moved"] });
+      assert.equal(second.dom.document.querySelector(".orbit-toast-text")?.textContent, "Moved");
+      assert.ok(!first.dom.document.querySelector(".orbit-toast-text"));
       assert.ok(ground.win.peek() === second.win);
+      for (const notify of listeners) notify(second.win);
+      assert.deepEqual(visits, [false, true]);
+      first.dom.document.body.appendChild(row);
+      for (const notify of listeners) notify(first.win);
+      assert.deepEqual(visits, [false, true, false]);
     } finally { mounted.end(); }
     assert.equal(listeners.size, 0);
   } finally {
@@ -420,10 +431,11 @@ test("a native migration hook follows the root once and releases it without regi
   }
 });
 
-test("mounted orbit-root survives window adoption without remounting its component state", { tags: ["ui.move-window"] }, () => {
-  const env = domHost();
+test("a moved root keeps its component state and the last window for late frames and cleanup after close", { tags: ["ui.move-window"] }, () => {
+  const env = domHost(), other = domHost();
   try {
     let setupRuns = 0;
+    let ground!: Ground;
     const Probe = component({
       id: "move-probe",
       name: ["探针", "Probe"],
@@ -433,24 +445,37 @@ test("mounted orbit-root survives window adoption without remounting its compone
       role: "group",
       keys: [],
       states: { rest: ["平时", "At rest"] },
-    }, () => {
+    }, ui => {
+      ground = ui.ground;
       setupRuns += 1;
       return () => createElement("span", { class: "orbit" }, `runs:${setupRuns}`);
     });
     const place = env.dom.document.createElement("div");
     env.dom.document.body.appendChild(place);
     const mounted = mount(env.host, place, () => h(Probe, {}));
+    const late: boolean[] = [];
     try {
       env.flushFrames();
       assert.equal(setupRuns, 1);
-      mounted.element.dispatchEvent(new env.win.Event("orbit-moved"));
+      other.dom.document.body.appendChild(place);
+      assert.ok(ground.win.value === other.win);
       env.flushFrames();
       assert.equal(setupRuns, 1, "adoption keeps component instance alive");
       assert.equal(mounted.element.textContent, "runs:1");
+
+      mounted.life.frame(() => { late.push(ground.win.peek() === other.win); });
+      mounted.life.own(() => { late.push(ground.win.value === other.win); });
+      other.win.dispatchEvent(new other.win.Event("pagehide"));
+      Object.defineProperty(other.dom.document, "defaultView", { configurable: true, value: null });
+      other.flushFrames();
     } finally {
       mounted.end();
     }
+    assert.deepEqual(env.errors.map(String), []);
+    assert.deepEqual(late, [true, true]);
   } finally {
+    Reflect.deleteProperty(other.dom.document, "defaultView");
+    other.dispose();
     env.dispose();
   }
 });

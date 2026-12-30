@@ -256,7 +256,10 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         draw: one => {
           if (one.is === "update") return words.orbit;
           const mark = one.proof && proofNeedsSign(one.proof) ? h(ProofMark, { key: "proof", proof: one.proof, mode: "icon" }) : null;
-          if (one.concern === "from-me") return sentence(words.toOnly, { to: one.toWords, proof: mark });
+          if (one.concern === "from-me") {
+            const [zh, en] = one.toWords;
+            return zh === words.me[0] && en === words.me[1] ? sentence(words.toSelf, { proof: mark }) : sentence(words.toOnly, { to: one.toWords, proof: mark });
+          }
           if (one.concern === "to-my-agents") return sentence(words.senderTo, { who: one.fromWords, proof: mark, to: one.toWords });
           return sentence(words.senderOnly, { who: one.fromWords, proof: mark });
         },
@@ -492,7 +495,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
             group: groupOf,
             groups,
             unread: unreadOf,
-            more: moreOf,
+            more: moreOf, preview: true,
             facts,
             actions,
             empty: words.none,

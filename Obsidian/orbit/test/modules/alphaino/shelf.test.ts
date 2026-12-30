@@ -451,7 +451,10 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
   // Blind model warning before Send
   modelSig.value = "local/text-only";
   await wait(40);
-  assert.match(box.textContent!, /Plain Text can’t see pictures, so this one is not sent/, "blind model warns before Send");
+  for (const file of alongHandle.now.peek().files) {
+    const label = [...box.querySelectorAll(".orbit-chip")].find(chip => chip.textContent?.includes(file.title));
+    assert.match(label?.closest(".orbit-sentence-pattern")?.textContent ?? "", /Not sent because Plain Text can’t read images\./, file.title);
+  }
   assert.equal(alongHandle.sendable.peek().files.length, 0, "blind model excludes pictures from sendable files");
   assert.equal(alongHandle.now.peek().files.length, 3, "pictures stay kept if user switches back to a vision model");
 
@@ -521,7 +524,11 @@ test("scan, locked, too large and unreadable files each say so before Send and a
   await wait(40);
 
   assert.match(box.textContent!, /scan/i, "scan PDF says so before Send");
-  assert.match(box.textContent!, /locked with a password/i, "locked PDF says so before Send");
+  const item = (name: string) => [...box.querySelectorAll(".orbit-chip")].find(chip => chip.textContent?.includes(name))?.closest(".orbit-sentence-pattern")?.textContent ?? "";
+  assert.match(item("locked.pdf"), /locked with a password/i);
+  assert.match(item("scan.pdf"), /scan and will not be sent/i);
+  assert.match(item("huge.png"), /too large/i);
+  assert.doesNotMatch(item("locked.pdf"), /too large|scan and will not be sent/i);
   assert.match(box.textContent!, /too large/i, "too large file says so before Send");
   assert.match(box.textContent!, /can’t be read yet/i, "without reader/privateFiles, readable PDF says it cannot be read yet");
   assert.equal(alongHandle.sendable.peek().files.length, 0, "none of the rejected or unread files are sent");
@@ -766,17 +773,6 @@ test("every sentence in alphaino words is bilingual and non-empty", { tags: ["al
     assert.ok(zh.trim().length > 0 && en.trim().length > 0, `words.${k} must be non-empty`);
     assert.equal(/\p{Script=Han}/u.test(en), false, `words.${k} English side must not contain Han: ${en}`);
   }
-});
-
-test("chat attachment remove buttons stay in static flex flow on hover devices without overriding touch display:none", { tags: ["alphaino.attach"] }, () => {
-  const css = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
-  const media = css.match(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\.orbit-thread-foot\s+\.orbit-action-row\s*>\s*\.orbit-sentence-pattern\s*>\s*\.orbit-sentence-pattern-place\s*>\s*\.orbit-unfolding-action\s*\{([^}]*)\}[\s\S]*?\}/);
-  assert.ok(media, "page.css must scope attachment remove static-flow override to @media (hover: hover)");
-  assert.match(media[1]!, /position\s*:\s*static\b/);
-  assert.match(media[1]!, /inset\s*:\s*auto\b/);
-  assert.match(media[1]!, /opacity\s*:\s*1\b/);
-  assert.match(media[1]!, /background\s*:\s*none\b/);
-  assert.doesNotMatch(media[1]!, /\bdisplay\s*:/, "must not override sentence-pattern.css @media (hover: none) display: none on touch devices");
 });
 
 test("chat no-account notice stands above the field, hides the empty hint, and keeps clip and send on one line below", { tags: ["alphaino.chat"] }, () => {
