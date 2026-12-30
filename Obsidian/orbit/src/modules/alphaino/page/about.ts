@@ -1,13 +1,14 @@
-import { anchorModule, anchors } from "../../../contracts/anchor.ts";
-import { limits, type AskedPassage } from "../../../contracts/alphaino.ts";
+import { anchorModule } from "../../../contracts/anchor.ts";
+import type { AskedPassage } from "../../../contracts/alphaino.ts";
 import { openItem } from "../../../contracts/detail.ts";
-import { ensureFile, fileRegister, type FileKey, type FileState } from "../../../contracts/document.ts";
+import { fileRegister, type FileKey, type FileState } from "../../../contracts/document.ts";
 import type { Handle } from "../../../contracts/mention.ts";
 import { Refusal, type Context, type Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { find, spanOf, type Place } from "../../../shared/markdown/place.ts";
 import { fileOfPlace } from "../../../shared/passage/index.ts";
 import { given } from "../../../ui/given.ts";
+import { noteSubjects } from "../../../ui/selection.ts";
 import { asWritten, fill, pair, state, type Screens, type Words } from "../../../ui/index.ts";
 import { words } from "./words.ts";
 
@@ -60,7 +61,7 @@ export interface Subjects {
 }
 
 export function subjectsOf(context: Context, screens: () => Screens): Subjects {
-  const register = given(context, fileRegister), engine = given(context, anchors), moved = state(0), checked = state(0);
+  const register = given(context, fileRegister), moved = state(0), checked = state(0);
   const noteTexts = new Map<string, string | null>(), reading = new Set<string>();
   let stop: (() => void) | undefined;
   context.defer(register.now.subscribe(now => {
@@ -81,10 +82,6 @@ export function subjectsOf(context: Context, screens: () => Screens): Subjects {
   const pathOf = (handle: Handle): string | null => {
     const about = stateOf(handle);
     return about && about.is === "here" ? about.path : null;
-  };
-  const keyOf = async (path: string, stay: Stay): Promise<FileKey> => {
-    await register.ready;
-    return register.now.peek()?.keyOf(path, stay) ?? (await stay.call(ensureFile, { path })).out.file;
   };
   const ensureText = (path: string): string | null | undefined => {
     void checked.value;
@@ -107,16 +104,7 @@ export function subjectsOf(context: Context, screens: () => Screens): Subjects {
     async here(stay, path) {
       const { note, notes } = screens(), open = path ?? note.peek()?.path;
       if (!open?.toLowerCase().endsWith(".md")) return [];
-      const picked = notes.picked(), file = await keyOf(open, stay), whole: Handle = { on: { to: "file", file }, seen: null, words: null, why: "here" };
-      if (picked?.path !== open) return [whole];
-      await engine.ready;
-      const reader = engine.now.peek(), spans = picked.spans.filter(({ from, to }) => picked.text.slice(from, to).trim()).slice(0, limits.along);
-      if (!reader || !spans.length) return [whole];
-      const { version } = reader.see(file, picked.text);
-      return Promise.all(spans.map(async (span): Promise<Handle> => {
-        const { read } = await reader.read(file, version, span);
-        return { on: { to: "place", place: read.place }, seen: read.version, words: picked.text.slice(span.from, span.to), why: "here" };
-      }));
+      return noteSubjects(stay, open, notes.picked());
     },
     nameOf(handle, stay) {
       if (handle.words?.trim()) return fill(words.quoted, { words: plain(handle.words) });
