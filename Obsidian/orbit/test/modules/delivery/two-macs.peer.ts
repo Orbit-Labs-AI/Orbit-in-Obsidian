@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -693,6 +693,7 @@ async function onTask() {
   if (!noteThread) throw new Error("No original thread to return to");
   await closeDialogs();
   const before = providers.answers.length;
+  const beforeNotices = await readNotices();
   let item: string;
   const atTask = async (comment?: string) => {
     await mustOp("detail.open", { item, at: comment ? "comments/" + comment : "comments" });
@@ -752,14 +753,38 @@ async function onTask() {
   }
   await capture("s2-3-" + order.role + "-reverse");
   await trace("task answers");
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await see("s2 kept private sources locally", async () => {
+    const files = await listPrivateFiles(vault);
+    const list = await listPrivateReadings();
+    return files.some(f => f.startsWith("Orbit-Ob/private/")) && list.some(r => r.private && r.sources > 0);
+  }, { tries: 20, waitMs: 300 });
   const privateFiles = await listPrivateFiles(vault);
   const readings = await listPrivateReadings();
-  if (privateFiles.length) throw new Error(`s2 wrote private files before gitignore update: ${JSON.stringify(privateFiles)}`);
-  if (readings.length) throw new Error(`s2 wrote private readings before gitignore update: ${JSON.stringify(readings)}`);
+  const gitAudit = await gitPrivateAudit(vault);
+  const excludeCounts = countPrivateRules(await readGitInfoExclude());
+  const remoteAudit = !order.seed ? await gitPrivateAudit(remote, true) : null;
+  const newNotices = (await readNotices()).slice(beforeNotices.length);
+  const unexpectedNotice = findSourcesNotice(newNotices, "");
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s2 (${order.role}): .gitignore unexpectedly changed to include Orbit private rules`);
+  }
+  if (excludeCounts.current !== 1 || excludeCounts.legacy !== 1) {
+    throw new Error(`s2 (${order.role}): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeCounts)}`);
+  }
+  if (gitAudit.status.length || gitAudit.tracked.length || gitAudit.history.length) {
+    throw new Error(`s2 (${order.role}): private files entered git state: ${JSON.stringify(gitAudit)}`);
+  }
+  if (remoteAudit && (remoteAudit.history.length || remoteAudit.tree.length)) {
+    throw new Error(`s2: private files entered shared remote repo: ${JSON.stringify(remoteAudit)}`);
+  }
+  if (unexpectedNotice) {
+    issues.push(`s2 (${order.role}): unexpected unkept-sources notice after auto-exclude: ${unexpectedNotice}`);
+  }
   const entries = await readDialogEntries();
   await closeDialogs();
   await openThreadDialog(noteThread);
-  return { item, entries, modelCalls: providers.answers.length - before, privateFiles, readings };
+  return { item, entries, modelCalls: providers.answers.length - before, privateFiles, readings, excludeCounts, gitAudit, remoteAudit };
 }
 
 async function observeAnswer(label: string, question: string) {
@@ -849,7 +874,73 @@ async function readGitignore(): Promise<string> {
 }
 
 function hasPrivateGitignoreRules(text: string): boolean {
-  return /(?:^|\r?\n)\/Orbit-Ob\/private\/(?:\r?\n|$)/.test(text) && /(?:^|\r?\n)\/Orbit\/private\/(?:\r?\n|$)/.test(text);
+  const { current, legacy } = countPrivateRules(text);
+  return current > 0 || legacy > 0;
+}
+
+async function gitInfoExcludePath(repoDir: string): Promise<string> {
+  const rel = (await git(repoDir, ["rev-parse", "--git-path", "info/exclude"], home)).trim();
+  return resolve(repoDir, rel || ".git/info/exclude");
+}
+
+async function readGitInfoExclude(): Promise<string> {
+  return readFile(await gitInfoExcludePath(vault), "utf8").catch(() => "");
+}
+
+function countPrivateRules(text: string): { current: number; legacy: number } {
+  const lines = text.split(/\r?\n/).map(line => line.trim());
+  const current = lines.filter(line => line === "/Orbit-Ob/private/" || line === "Orbit-Ob/private/").length;
+  const legacy = lines.filter(line => line === "/Orbit/private/" || line === "Orbit/private/").length;
+  return { current, legacy };
+}
+
+function hasPrivateExcludeRules(text: string): boolean {
+  const { current, legacy } = countPrivateRules(text);
+  return current > 0 && legacy > 0;
+}
+
+async function gitCheckIgnorePrivate(repoDir: string): Promise<{ current: string; legacy: string }> {
+  const check = async (folder: string) => {
+    try {
+      return (await git(repoDir, ["check-ignore", "--verbose", "--no-index", "--", folder], home)).trim();
+    } catch {
+      return "";
+    }
+  };
+  return {
+    current: await check("Orbit-Ob/private/"),
+    legacy: await check("Orbit/private/"),
+  };
+}
+
+async function gitDryRunAddPrivate(repoDir: string): Promise<string[]> {
+  const out = await git(repoDir, ["add", "-n", "-A"], home);
+  return out
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(line => /(?:Orbit-Ob|Orbit)\/private(?:\/|$)/i.test(line));
+}
+
+async function searchVaultForNeedles(rootDir: string, needles: readonly string[]): Promise<{ file: string; needle: string }[]> {
+  const hits: { file: string; needle: string }[] = [];
+  const walk = async (rel: string) => {
+    const abs = rel ? join(rootDir, rel) : rootDir;
+    const entries = await readdir(abs, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (child === ".git" || child === ".obsidian/plugins") continue;
+        await walk(child);
+      } else if (entry.isFile()) {
+        const raw = await readFile(join(rootDir, child), "utf8").catch(() => "");
+        for (const needle of needles) {
+          if (raw.includes(needle)) hits.push({ file: child, needle });
+        }
+      }
+    }
+  };
+  await walk("");
+  return hits;
 }
 
 async function listPrivateReadings(): Promise<{ id: string; sources: number; private: boolean }[]> {
@@ -862,14 +953,6 @@ async function listPrivateReadings(): Promise<{ id: string; sources: number; pri
       sources: Array.isArray(row.sources) ? row.sources.length : 0,
       private: Boolean(row.$?.private),
     }));
-  });
-}
-
-async function listAgentRequestIds(): Promise<string[]> {
-  return hand.run(() => {
-    const orbit = (window as any).app?.plugins?.plugins?.orbit?.running?.orbit;
-    const col = orbit?.part("agent")?.of?.collections?.find((c: { id: string }) => c.id === "agent.requests");
-    return col ? [...orbit.store.lookUp.all(col)].map((row: any) => String(row.request ?? "")).filter(Boolean) : [];
   });
 }
 
@@ -891,207 +974,253 @@ function findSourcesNotice(notices: readonly string[], dialogText: string): stri
   return null;
 }
 
-async function afterGitignoreUpdate() {
-  const noteThread = (await listThreadsForNote()).at(0)?.thread;
-  if (!noteThread) throw new Error("s8: no original note thread to return to");
+async function privateChatAsMember(ranEarlier: boolean) {
+  await closeDialogs();
+  await syncSettled(12);
 
-  const beforeGitignore = await readGitignore();
-  if (hasPrivateGitignoreRules(beforeGitignore)) {
-    throw new Error("s8: .gitignore already contained Orbit private rules before pressing the button");
+  const teamStatus = await mustOp<{ maintains: boolean | null; maintainers: string[] }>("guard.team-status", {});
+  const expectedMaintainer = order.role === "alice";
+  if (teamStatus.maintains !== expectedMaintainer) {
+    throw new Error(`s8 (${order.role}): expected maintains=${expectedMaintainer}, got ${JSON.stringify(teamStatus.maintains)}`);
   }
-  const beforePrivate = await listPrivateFiles(vault);
-  const beforeReadings = await listPrivateReadings();
-  const beforeAudit = await gitPrivateAudit(vault);
-  const beforeRemoteAudit = !order.seed ? await gitPrivateAudit(remote, true) : null;
-  if (beforePrivate.length) throw new Error(`s8 before: unexpected private files on ${order.role}: ${JSON.stringify(beforePrivate)}`);
-  if (beforeReadings.length) throw new Error(`s8 before: unexpected private readings on ${order.role}: ${JSON.stringify(beforeReadings)}`);
-  if (beforeAudit.tracked.length || beforeAudit.history.length) {
-    throw new Error(`s8 before: unexpected git private entries on ${order.role}: ${JSON.stringify(beforeAudit)}`);
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s8 before (${order.role}): .gitignore unexpectedly contained Orbit private rules`);
   }
-  if (beforeRemoteAudit && (beforeRemoteAudit.history.length || beforeRemoteAudit.tree.length)) {
-    throw new Error(`s8 before: unexpected remote private entries: ${JSON.stringify(beforeRemoteAudit)}`);
+  const excludeBefore = await readGitInfoExclude();
+  const excludeBeforeCounts = countPrivateRules(excludeBefore);
+  if (!ranEarlier && (excludeBeforeCounts.current > 0 || excludeBeforeCounts.legacy > 0)) {
+    throw new Error(`s8 before (${order.role}): .git/info/exclude already had Orbit private rules before any private write: ${JSON.stringify(excludeBeforeCounts)}`);
   }
 
   if (order.role === "alice") {
-    await syncSettled(12);
     say("s8-ready");
     await hear("s8-ready");
-    await closeDialogs();
-    await hand.run(() => (window as any).app.commands.executeCommandById("orbit:git.open-backups"));
-    await hand.until("Git backups page open", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("Git backups") ?? false);
-    const reviewVisible = await hand.run(() => Boolean(document.querySelector<HTMLElement>('.orbit-page [data-orbit-action="review"]')?.getClientRects().length));
-    if (reviewVisible) {
-      await hand.reach("Check Git setup", () => document.querySelector<HTMLElement>('.orbit-page [data-orbit-action="review"]'));
-    } else {
-      await hand.reach("Git backups More menu", () => document.querySelector<HTMLElement>(".orbit-page .orbit-page-more button"));
-      await hand.press("Check Git setup menu item", "Check Git setup");
+    const synced = await hear("s8-bob-synced");
+    const chatId = String(synced.chatId ?? "");
+    const qCanary = String(synced.qCanary ?? "");
+    const aCanary = String(synced.aCanary ?? "");
+    const sharedMarker = String(synced.sharedMarker ?? "");
+    if (!chatId || !qCanary || !aCanary || !sharedMarker) {
+      throw new Error(`s8 (alice): incomplete sync payload from Bob: ${JSON.stringify(synced)}`);
     }
-    await hand.until("Git review finished", () => {
-      const page = document.querySelector<HTMLElement>(".orbit-page");
-      if (!page) return false;
-      const text = page.innerText;
-      const hasBtn = [...page.querySelectorAll<HTMLElement>("button")].some(
-        b => b.getClientRects().length && b.innerText.trim() === "Update Orbit .gitignore rules",
-      );
-      return hasBtn || text.includes("No Git setup changes need confirmation.") || Boolean(page.querySelector('.orbit-alert-bar[data-tone="crit"]'));
-    });
-    await capture("s8-1-alice-git-review");
-    const hasUpdateBtn = await hand.run(() =>
-      [...document.querySelectorAll<HTMLElement>(".orbit-page button")].some(
-        b => b.getClientRects().length && b.innerText.trim() === "Update Orbit .gitignore rules",
-      ),
-    );
-    if (!hasUpdateBtn) {
-      const pageText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
-      throw new Error(`Maintainer could not reach "Update Orbit .gitignore rules" on Git backups page: ${pageText.slice(0, 600)}`);
-    }
-    const lockBefore = existsSync(join(vault, ".git", "orbit-sync.lock"));
-    const syncBefore = await callOp("sync.status", {});
-    log(`s8: before pressing Update Orbit .gitignore rules: lock=${lockBefore} sync=${JSON.stringify(syncBefore)}`);
-    const beforeRefs = await remoteRefsDigest();
-    await hand.press("Update Orbit .gitignore rules", "Update Orbit .gitignore rules");
-    await hand.until("gitignore update result", () => {
-      const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
-      return text.includes("Confirmed and applied.") || text.includes("Setup changed before confirmation. Check again.") || Boolean(document.querySelector('.orbit-page .orbit-alert-bar[data-tone="crit"]'));
-    });
-    const resultText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
-    if (!resultText.includes("Confirmed and applied.")) {
-      const lockAfter = existsSync(join(vault, ".git", "orbit-sync.lock"));
-      const syncAfter = await callOp("sync.status", {});
-      const reviewAfter = await callOp("git.review", {});
-      log(`s8: Update Orbit .gitignore rules did not confirm! lockAfter=${lockAfter} syncAfter=${JSON.stringify(syncAfter)} reviewAfter=${JSON.stringify(reviewAfter)}`);
-      throw new Error(`s8: Update Orbit .gitignore rules failed after press (lockBefore=${lockBefore}, lockAfter=${lockAfter}): ${resultText.slice(0, 600)}`);
-    }
-    await capture("s8-2-alice-git-applied");
-    const afterGitignore = await readGitignore();
-    if (!hasPrivateGitignoreRules(afterGitignore)) {
-      throw new Error("s8: Alice's .gitignore lacks /Orbit-Ob/private/ or /Orbit/private/ after pressing Update Orbit .gitignore rules");
-    }
-    const pushRes = await waitAnyRemoteChange(beforeRefs, 12_000);
+
+    await see("Alice pulled Bob's post-private shared edit", async () => {
+      await callOp("sync.now", {});
+      const noteText = await readFile(join(vault, NOTE), "utf8").catch(() => "");
+      return noteText.includes(sharedMarker);
+    }, { tries: 25, waitMs: 400 });
     await syncSettled(12);
-    if (pushRes.next === beforeRefs) {
-      await see("Alice pushed updated .gitignore to remote", async () => {
-        await callOp("sync.now", {});
-        const now = await remoteRefsDigest();
-        return Boolean(now && now !== beforeRefs);
-      }, { tries: 20, waitMs: 500 });
-      await syncSettled(12);
+
+    if (hasPrivateGitignoreRules(await readGitignore())) {
+      throw new Error("s8 (alice): .gitignore unexpectedly changed to include Orbit private rules");
+    }
+    const aliceChats = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+    if (aliceChats.chats.some(c => c.chat === chatId || c.title.includes(qCanary))) {
+      throw new Error(`s8 (alice): Bob's private chat leaked into Alice's alphaino.list-chats: ${JSON.stringify(aliceChats.chats)}`);
+    }
+    const directRead = await callOp("alphaino.get-chat", { chat: chatId });
+    if (directRead.ok) {
+      throw new Error(`s8 (alice): Alice could read Bob's private chat ${chatId}`);
+    }
+    const leakHits = await searchVaultForNeedles(vault, [qCanary, aCanary, chatId]);
+    if (leakHits.length) {
+      throw new Error(`s8 (alice): Bob's private chat leaked into Alice's vault: ${JSON.stringify(leakHits)}`);
+    }
+    const aliceAudit = await gitPrivateAudit(vault);
+    if (aliceAudit.status.length || aliceAudit.tracked.length || aliceAudit.history.length) {
+      throw new Error(`s8 (alice): private files entered Alice's git state: ${JSON.stringify(aliceAudit)}`);
+    }
+    const excludeAfterCounts = countPrivateRules(await readGitInfoExclude());
+    if (!ranEarlier && (excludeAfterCounts.current > 0 || excludeAfterCounts.legacy > 0)) {
+      throw new Error(`s8 (alice): Alice's .git/info/exclude was written without a local private write: ${JSON.stringify(excludeAfterCounts)}`);
     }
     await hand.run(async (notePath: string) => {
       const { app } = window as any;
       await app.workspace.openLinkText(notePath, "", false);
       await new Promise(r => setTimeout(r, 250));
+      app.commands.executeCommandById("orbit:alphaino.open");
     }, NOTE);
-    await openThreadDialog(noteThread);
-    say("s8-gitignore-updated");
-    await hear("s8-bob-synced-gitignore");
-  } else {
-    await hear("s8-ready");
-    say("s8-ready");
-    await hear("s8-gitignore-updated");
-    await see("Bob synced updated .gitignore", async () => {
-      await callOp("sync.now", {});
-      return hasPrivateGitignoreRules(await readGitignore());
-    }, { tries: 25, waitMs: 400 });
-    const midPrivate = await listPrivateFiles(vault);
-    if (midPrivate.length) throw new Error(`s8 mid: unexpected private files on Bob: ${JSON.stringify(midPrivate)}`);
-    say("s8-bob-synced-gitignore");
-  }
-
-  const beforeCalls = providers.answers.length;
-  const beforeNotices = await readNotices();
-  const beforeReqIds = new Set(await listAgentRequestIds());
-  const question = "After gitignore update, please check both paragraphs again.";
-  const answer = "Alice’s helper checked both paragraphs after the gitignore update: sources kept.";
-
-  if (order.role === "bob") {
-    await sendReply(question);
-    say("s8-asked");
-    await hear("s8-answered");
-    await checkAnswer(question, answer, beforeCalls);
-    await observeAnswer("after gitignore on Bob", question);
-    await capture("s8-3-bob-answered");
-    await syncSettled(12);
-    say("s8-bob-verified");
-    await hear("s8-alice-checked");
-    await syncSettled(12);
-    const afterPrivate = await listPrivateFiles(vault);
-    const afterReadings = await listPrivateReadings();
-    const afterAudit = await gitPrivateAudit(vault);
-    const remoteAudit = await gitPrivateAudit(remote, true);
-    if (afterPrivate.length) throw new Error(`s8 after: private files leaked to Bob: ${JSON.stringify(afterPrivate)}`);
-    if (afterReadings.length) throw new Error(`s8 after: private readings leaked to Bob: ${JSON.stringify(afterReadings)}`);
-    if (afterAudit.status.length || afterAudit.tracked.length || afterAudit.history.length) {
-      throw new Error(`s8 after: private files entered Bob git state: ${JSON.stringify(afterAudit)}`);
-    }
-    if (remoteAudit.history.length || remoteAudit.tree.length) {
-      throw new Error(`s8 after: private files entered shared remote git repo: ${JSON.stringify(remoteAudit)}`);
-    }
-    say("s8-bob-checked");
-    await trace("after gitignore update");
+    await hand.until("Alice AlphainO open", () => Boolean(document.querySelector(".orbit-chat-writing .cm-content")?.getClientRects().length));
+    await capture("s8-3-alice-no-leak");
+    say("s8-alice-checked");
+    await hear("s8-bob-checked");
+    await trace("after member private chat");
     return {
-      gitignoreUpdated: true,
-      modelCalls: providers.answers.length - beforeCalls,
-      privateFiles: afterPrivate,
-      readings: afterReadings,
-      gitAudit: afterAudit,
-      remoteAudit,
+      maintains: teamStatus.maintains,
+      pulledSharedMarker: sharedMarker,
+      aliceChatsCount: aliceChats.chats.length,
+      directReadRefused: !directRead.ok,
+      leakHits,
+      gitAudit: aliceAudit,
+      excludeCounts: excludeAfterCounts,
     };
   }
 
-  await hear("s8-asked");
-  const asking = await questionOnAlice(question);
-  if (!asking.body.includes(NOTE_QUOTE)) throw new Error("s8: the model did not receive the note passage");
-  asking.say(answer);
-  asking.end();
-  await checkAnswer(question, answer, beforeCalls + 1);
-  await observeAnswer("after gitignore on Alice", question);
-  await capture("s8-3-alice-answered");
-  await syncSettled(12);
-  say("s8-answered");
-  await hear("s8-bob-verified");
+  await hear("s8-ready");
+  say("s8-ready");
 
-  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
-  await see("Alice wrote private sources under Orbit-Ob/private/", async () => {
-    const files = await listPrivateFiles(vault);
-    const readings = await listPrivateReadings();
-    return files.some(f => f.startsWith("Orbit-Ob/private/")) && readings.some(r => r.private && r.sources > 0);
-  }, { tries: 25, waitMs: 300 });
-  const afterPrivate = await listPrivateFiles(vault);
-  const afterReadings = await listPrivateReadings();
-  let readingFileHit: string | null = null;
-  for (const rel of afterPrivate) {
-    if (!rel.startsWith("Orbit-Ob/private/")) continue;
-    const raw = await readFile(join(vault, rel), "utf8").catch(() => "");
-    if (raw.includes("alphaino.readings")) { readingFileHit = rel; break; }
+  const beforeCalls = providers.answers.length;
+  const beforeNotices = await readNotices();
+  const tag = order.run.replace(/[^a-z0-9]/gi, "").slice(0, 8);
+  const qCanary = `amber lantern harbor ${tag}`;
+  const aCanary = `velvet compass ${tag}`;
+  const question = `Bob private note ${qCanary}: check both paragraphs quietly.`;
+  const answer = `Private reply for Bob only (${aCanary}): both paragraphs stay on this device.`;
+
+  await hand.run(async (notePath: string) => {
+    const { app } = window as any;
+    await app.workspace.openLinkText(notePath, "", false);
+    await new Promise(r => setTimeout(r, 250));
+    app.workspace.activeEditor?.editor?.focus();
+    await new Promise(r => setTimeout(r, 100));
+    app.commands.executeCommandById("orbit:alphaino.open-new");
+  }, NOTE);
+  await hand.until(
+    "Bob private chat composer open",
+    () => Boolean(document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content")?.getClientRects().length),
+  );
+  await hand.until(
+    "Bob private chat device-only notice",
+    () => Boolean(document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]')?.innerText.includes("This private chat stays on this device")),
+  );
+  await capture("s8-1-bob-private-open");
+
+  await hand.reach(
+    "Bob private chat box",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content"),
+  );
+  for (const ch of question) await hand.type(ch);
+
+  const askingP = waitAsking(20_000);
+  await hand.reach(
+    "Bob send private chat",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .orbit-composer-foot button.mod-cta"),
+  );
+  const asking = await askingP;
+  if (!asking.body.includes(qCanary) || !asking.body.includes(NOTE_QUOTE)) {
+    throw new Error(`s8 (bob): private chat model request missed question or note passage: ${asking.body.slice(0, 600)}`);
   }
-  if (!readingFileHit) throw new Error(`s8 after: no file under Orbit-Ob/private/ contains alphaino.readings (${JSON.stringify(afterPrivate)})`);
-  const afterReqIds = await listAgentRequestIds();
-  const s8Request = afterReqIds.find(id => !beforeReqIds.has(id)) ?? afterReqIds.at(-1) ?? "";
-  if (!s8Request) throw new Error("s8 after: could not locate new request ID on Alice");
-  const gotSources = await mustOp<{ sources: unknown[]; left: number; earlier: number }>("alphaino.get-sources", { request: s8Request });
-  if (!gotSources.sources.length) throw new Error(`s8 after: alphaino.get-sources returned 0 sources for ${s8Request}`);
+  asking.say(`Private reply for Bob only (${aCanary}): `);
+  await sleep(150);
+  asking.say("both paragraphs stay on this device.");
+  asking.end();
+
+  await hand.until(
+    "Bob private chat answered",
+    (q: string, a: string) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const entries = [...thread.querySelectorAll<HTMLElement>("[data-entry]")];
+      const text = thread.innerText;
+      return entries.length >= 2 && text.includes(q) && text.includes(a) && !text.includes("Working");
+    },
+    qCanary,
+    aCanary,
+  );
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await capture("s8-2-bob-private-answered");
+
+  const listed = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+  const bobChat = listed.chats.find(c => !c.member && c.title.includes(qCanary));
+  if (!bobChat) {
+    throw new Error(`s8 (bob): private chat not found in alphaino.list-chats: ${JSON.stringify(listed.chats)}`);
+  }
+  const chatDetail = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
+  if (!chatDetail.turns.some(t => t.words.includes(qCanary)) || !chatDetail.turns.some(t => t.words.includes(aCanary))) {
+    throw new Error(`s8 (bob): alphaino.get-chat missing question or answer: ${JSON.stringify(chatDetail)}`);
+  }
+
+  let privateChatHits: { file: string; needle: string }[] = [];
+  await see("Bob persisted private chat under Orbit-Ob/private/", async () => {
+    const files = await listPrivateFiles(vault);
+    const hits: { file: string; needle: string }[] = [];
+    for (const rel of files) {
+      if (!rel.startsWith("Orbit-Ob/private/")) continue;
+      const raw = await readFile(join(vault, rel), "utf8").catch(() => "");
+      if (raw.includes(qCanary)) hits.push({ file: rel, needle: qCanary });
+      if (raw.includes(aCanary)) hits.push({ file: rel, needle: aCanary });
+    }
+    privateChatHits = hits;
+    return hits.some(h => h.needle === qCanary) && hits.some(h => h.needle === aCanary);
+  }, { tries: 25, waitMs: 300 });
+
+  const afterPrivate = await listPrivateFiles(vault);
+  const afterGitignore = await readGitignore();
+  if (hasPrivateGitignoreRules(afterGitignore)) {
+    throw new Error("s8 (bob): .gitignore unexpectedly changed to include Orbit private rules");
+  }
+  const excludeAfter = await readGitInfoExclude();
+  const excludeAfterCounts = countPrivateRules(excludeAfter);
+  if (excludeAfterCounts.current !== 1 || excludeAfterCounts.legacy !== 1) {
+    throw new Error(`s8 (bob): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeAfterCounts)}`);
+  }
+  const checkIgnore = await gitCheckIgnorePrivate(vault);
+  if (!checkIgnore.current.includes("info/exclude") || !checkIgnore.legacy.includes("info/exclude")) {
+    throw new Error(`s8 (bob): git check-ignore did not resolve through info/exclude: ${JSON.stringify(checkIgnore)}`);
+  }
+  const bobAudit = await gitPrivateAudit(vault);
+  const dryAdd = await gitDryRunAddPrivate(vault);
+  if (bobAudit.status.length || bobAudit.tracked.length || bobAudit.history.length || dryAdd.length) {
+    throw new Error(`s8 (bob): private files entered git or dry-run git add -A: ${JSON.stringify({ bobAudit, dryAdd })}`);
+  }
   const newNotices = (await readNotices()).slice(beforeNotices.length);
   const unexpectedNotice = findSourcesNotice(newNotices, "");
-  if (unexpectedNotice) issues.push(`s8 after: unexpected sources-not-kept notice after gitignore update: ${unexpectedNotice}`);
-  await syncSettled(12);
-  const afterAudit = await gitPrivateAudit(vault);
-  if (afterAudit.status.length || afterAudit.tracked.length || afterAudit.history.length) {
-    throw new Error(`s8 after: private files entered Alice git state: ${JSON.stringify(afterAudit)}`);
+  if (unexpectedNotice) {
+    issues.push(`s8 (bob): unexpected private/sources notice during member private chat: ${unexpectedNotice}`);
   }
-  say("s8-alice-checked");
-  await hear("s8-bob-checked");
-  await trace("after gitignore update");
+
+  const sharedMarker = `Shared sync check after Bob private chat (${tag}).`;
+  const beforeRefs = await remoteRefsDigest();
+  await hand.run(async (path: string, line: string) => {
+    const v = (window as any).app.vault;
+    await v.process(v.getAbstractFileByPath(path), (old: string) => old + "\n" + line + "\n");
+  }, NOTE, sharedMarker);
+  const pushed = await waitAnyRemoteChange(beforeRefs, 12_000);
+  if (pushed.next === beforeRefs) {
+    await see("Bob pushed post-private shared edit to remote", async () => {
+      await callOp("sync.now", {});
+      const now = await remoteRefsDigest();
+      return Boolean(now && now !== beforeRefs);
+    }, { tries: 20, waitMs: 500 });
+  }
+  await syncSettled(12);
+  say("s8-bob-synced", { chatId: bobChat.chat, qCanary, aCanary, sharedMarker });
+  await hear("s8-alice-checked");
+
+  const linesOf = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const remoteAudit = await gitPrivateAudit(remote, true);
+  const remoteQHits = linesOf(await git(remote, ["log", "--all", "-S", qCanary, "--oneline"], home));
+  const remoteAHits = linesOf(await git(remote, ["log", "--all", "-S", aCanary, "--oneline"], home));
+  const remoteGitignore = await git(remote, ["show", "collab:.gitignore"], home);
+  if (remoteAudit.history.length || remoteAudit.tree.length || remoteQHits.length || remoteAHits.length) {
+    throw new Error(`s8 (bob): private content leaked into shared remote repo: ${JSON.stringify({ remoteAudit, remoteQHits, remoteAHits })}`);
+  }
+  if (hasPrivateGitignoreRules(remoteGitignore)) {
+    throw new Error("s8 (bob): remote collab:.gitignore unexpectedly contains Orbit private rules");
+  }
+  const bobAuditFinal = await gitPrivateAudit(vault);
+  const dryAddFinal = await gitDryRunAddPrivate(vault);
+  if (bobAuditFinal.status.length || bobAuditFinal.tracked.length || bobAuditFinal.history.length || dryAddFinal.length) {
+    throw new Error(`s8 (bob): private files entered Bob git state after sync: ${JSON.stringify({ bobAuditFinal, dryAddFinal })}`);
+  }
+  say("s8-bob-checked");
+  await trace("after member private chat");
   return {
-    gitignoreUpdated: true,
+    maintains: teamStatus.maintains,
+    chatId: bobChat.chat,
+    turns: chatDetail.turns.length,
     modelCalls: providers.answers.length - beforeCalls,
     privateFiles: afterPrivate,
-    readingFileHit,
-    readings: afterReadings,
-    request: s8Request,
-    sourcesCount: gotSources.sources.length,
+    privateChatHits,
+    excludeBeforeCounts,
+    excludeAfterCounts,
+    checkIgnore,
+    dryAdd: dryAddFinal,
+    gitAudit: bobAuditFinal,
+    remoteAudit,
+    remoteQHits,
+    remoteAHits,
     newNotices,
-    gitAudit: afterAudit,
   };
 }
 
@@ -1100,6 +1229,7 @@ async function runStory1() {
   if (hasPrivateGitignoreRules(await readGitignore())) {
     throw new Error("s1: kit .gitignore unexpectedly already includes Orbit private rules");
   }
+  const beforeNotices = await readNotices();
   const timings: {
     trial: number;
     sendToAtWorkMs: number;
@@ -1383,22 +1513,46 @@ async function runStory1() {
   }
 
   await trace("after trials");
+  await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
+  await see("s1 kept private sources under Orbit-Ob/private/", async () => {
+    const files = await listPrivateFiles(vault);
+    const list = await listPrivateReadings();
+    return files.some(f => f.startsWith("Orbit-Ob/private/")) && list.some(r => r.private && r.sources > 0);
+  }, { tries: 25, waitMs: 300 });
   const privateFiles = await listPrivateFiles(vault);
   const readings = await listPrivateReadings();
   const gitAudit = await gitPrivateAudit(vault);
-  const notices = await readNotices();
+  const remoteAudit = !order.seed ? await gitPrivateAudit(remote, true) : null;
+  const excludeCounts = countPrivateRules(await readGitInfoExclude());
+  const checkIgnore = await gitCheckIgnorePrivate(vault);
+  const dryAdd = await gitDryRunAddPrivate(vault);
+  const notices = (await readNotices()).slice(beforeNotices.length);
   const sourcesNotice = findSourcesNotice(notices, await readDialogText());
-  if (privateFiles.length) throw new Error(`s1 wrote private files without gitignore rules: ${JSON.stringify(privateFiles)}`);
-  if (readings.length) throw new Error(`s1 wrote private readings without gitignore rules: ${JSON.stringify(readings)}`);
-  if (gitAudit.tracked.length || gitAudit.history.length) {
-    throw new Error(`s1 leaked private files into git: ${JSON.stringify(gitAudit)}`);
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`s1 (${order.role}): .gitignore unexpectedly changed to include Orbit private rules`);
   }
-  if (!sourcesNotice) {
-    issues.push(`s1 (${order.role}): person was not told that sources could not be kept (notices=${JSON.stringify(notices)})`);
+  if (excludeCounts.current !== 1 || excludeCounts.legacy !== 1) {
+    throw new Error(`s1 (${order.role}): expected one Orbit private exclude block in .git/info/exclude, got ${JSON.stringify(excludeCounts)}`);
+  }
+  if (!checkIgnore.current.includes("info/exclude") || !checkIgnore.legacy.includes("info/exclude")) {
+    throw new Error(`s1 (${order.role}): git check-ignore did not match info/exclude: ${JSON.stringify(checkIgnore)}`);
+  }
+  if (gitAudit.status.length || gitAudit.tracked.length || gitAudit.history.length || dryAdd.length) {
+    throw new Error(`s1 (${order.role}): private files entered git or dry-run add: ${JSON.stringify({ gitAudit, dryAdd })}`);
+  }
+  if (remoteAudit && (remoteAudit.history.length || remoteAudit.tree.length)) {
+    throw new Error(`s1: private files entered shared remote repo: ${JSON.stringify(remoteAudit)}`);
+  }
+  if (sourcesNotice) {
+    issues.push(`s1 (${order.role}): unexpected unkept-sources notice after auto-exclude: ${sourcesNotice}`);
   }
   details.privateFiles = privateFiles;
   details.readings = readings;
   details.gitAudit = gitAudit;
+  details.remoteAudit = remoteAudit;
+  details.excludeCounts = excludeCounts;
+  details.checkIgnore = checkIgnore;
+  details.dryAdd = dryAdd;
   details.notices = notices;
   details.sourcesNotice = sourcesNotice;
   return details;
@@ -1447,6 +1601,12 @@ try {
     await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: false });
     await syncSettled(12);
   }
+  if (hasPrivateGitignoreRules(await readGitignore())) {
+    throw new Error(`init (${order.role}): .gitignore unexpectedly contains Orbit private rules at startup`);
+  }
+  if (hasPrivateExcludeRules(await readGitInfoExclude())) {
+    throw new Error(`init (${order.role}): .git/info/exclude unexpectedly contains Orbit private rules before any private write`);
+  }
   const storyOut: Record<string, unknown> = {};
   report.stories = storyOut;
   for (const story of order.stories) {
@@ -1456,7 +1616,7 @@ try {
     else if (story === "s4" && storyOut.s1) storyOut.s4 = await withdrawalAndStop();
     else if (story === "s5" && storyOut.s1) storyOut.s5 = storyOut.s7 = await whileWorking();
     else if (story === "s6" && storyOut.s1) storyOut.s6 = await permissions();
-    else if (story === "s8" && storyOut.s1) storyOut.s8 = await afterGitignoreUpdate();
+    else if (story === "s8") storyOut.s8 = await privateChatAsMember(Boolean(storyOut.s1));
     else throw new Error(`unknown story: ${story}`);
   }
   report.consoleErrors = getHost()?.consoleErrors ?? [];
