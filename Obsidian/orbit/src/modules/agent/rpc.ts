@@ -17,8 +17,10 @@ function calledIn({ method, title, placeholder }: Fields): Fields {
   if (method !== "input" || title !== calls) return {};
   try { return fieldsOf(JSON.parse(textOf(placeholder))); } catch { return {}; }
 }
+const DIALOGS = new Set(["select", "confirm", "input", "editor"]);
 /** What isn't one of its tools is a question for a person at Pi, and nobody sits there. */
 async function reply(line: Line, asked: Fields, tools: PiTools | null, signal: AbortSignal): Promise<void> {
+  if (!DIALOGS.has(textOf(asked.method))) return;
   const { name, input } = calledIn(asked), tool = tools?.offered.find(one => one.name === name), to = { type: "extension_ui_response", id: asked.id };
   if (!tools || !tool) return line.tell({ ...to, cancelled: true });
   const said = await tools.invoke({ name: tool.name, input: fieldsOf(input) }, signal)
@@ -27,7 +29,7 @@ async function reply(line: Line, asked: Fields, tools: PiTools | null, signal: A
 }
 
 /** Pi goes on by itself after a failed attempt, so only `agent_settled` says that its last message is the answer. */
-async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools: PiTools | null, signal: AbortSignal): AsyncGenerator<Said, void> {
+async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools: PiTools | null, isPlan: boolean, signal: AbortSignal): AsyncGenerator<Said, void> {
   const used = { read: 0, written: 0, reread: 0, dollars: 0 };
   let text = "", last: Fields = {};
   for await (const said of records) {
@@ -47,8 +49,8 @@ async function* answer(line: Line, records: AsyncGenerator<Fields, void>, tools:
       used.dollars += Number(total ?? 0);
     } else if (said.type === "agent_settled") {
       line.farewell = [];
-      // Pi counts nothing for a model whose price it doesn't know.
-      yield costOf({ ...used, dollars: used.dollars || null });
+      // Pi counts nothing for a model whose price it doesn't know, nor for a subscription plan.
+      yield costOf({ ...used, dollars: isPlan ? null : used.dollars || null });
       const stop = textOf(last.stopReason);
       if (stop === "error") return yield { kind: "failed", why: whyOf(textOf(last.errorMessage)) };
       return yield ends[stop] ? { kind: "failed", why: ends[stop] } : lastWord(wordsOf(last));
@@ -91,7 +93,7 @@ export const rpc: Harness = {
     const images = asked.pictures?.map(({ data, mimeType }) => ({ type: "image", data, mimeType })), over = new AbortController();
     try {
       await line.tell({ id: "ask", type: "prompt", message: asked.text, ...images?.length && { images } });
-      yield* answer(line, records, voice?.tools ?? null, over.signal);
+      yield* answer(line, records, voice?.tools ?? null, Boolean(voice), over.signal);
     } finally { over.abort(); }
   },
 };

@@ -29,6 +29,23 @@ note({ pid: process.pid, args, cwd: process.cwd(), beside: files, modes: files.m
 const own = new Map();
 if (after("--extension")) await (await import(pathToFileURL(join(process.cwd(), after("--extension"))).href)).default({ registerTool: tool => { own.set(tool.name, tool); } });
 
+const pending = new Map();
+let uiCalls = 0;
+const ctx = {
+  ui: {
+    input(title, placeholder, opts) {
+      const id = `ui-${++uiCalls}`;
+      return new Promise(resolve => {
+        const done = value => { pending.delete(id); opts?.signal?.removeEventListener("abort", onAbort); resolve(value); };
+        const onAbort = () => done(undefined);
+        opts?.signal?.addEventListener("abort", onAbort, { once: true });
+        pending.set(id, response => done(response.cancelled ? undefined : response.value));
+        say({ type: "extension_ui_request", id, method: "input", title, placeholder });
+      });
+    },
+  },
+};
+
 const usage = (input, output) => ({ input, output, cacheRead: 2, cacheWrite: 0, cost: { total: 0.002 } });
 function message(words, stopReason, more = {}) {
   say({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
@@ -41,8 +58,14 @@ async function work() {
   if (act === "breaks") process.exit(3);
   if (own.size) {
     message("Let me look.", "toolUse");
-    const tool = own.get("orbit_read");
-    note({ tools: [...own.keys()], told: await tool.execute("t1", { operation: "task.list", input: {} }, undefined) });
+    const wanted = read("tool") ? JSON.parse(read("tool")) : { name: "orbit_read", input: { operation: "task.list", input: {} } };
+    const tool = own.get(wanted.name);
+    try {
+      const told = await tool.execute("t1", wanted.input, undefined, undefined, ctx);
+      note({ tools: [...own.keys()], told });
+    } catch (error) {
+      note({ tools: [...own.keys()], toolError: error instanceof Error ? error.message : String(error) });
+    }
   }
   if (act === "retries") { message("", "error", { errorMessage: "529: overloaded" }); say({ type: "agent_end", messages: [], willRetry: true }); }
   if (act === "busy") message("", "error", { errorMessage: "429: {\"message\":\"slow down\"}" });
@@ -52,10 +75,16 @@ async function work() {
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, type, message } = JSON.parse(line), answer = more => say({ id, type: "response", command: type, success: true, ...more });
+  const parsed = JSON.parse(line), { id, type, message: promptText, images } = parsed;
+  if (type === "extension_ui_response") {
+    const settle = pending.get(id);
+    if (settle) settle(parsed);
+    continue;
+  }
+  const answer = more => say({ id, type: "response", command: type, success: true, ...more });
   if (type === "get_state") { const [provider, model] = (act === "another" ? "local/small" : after("--model") ?? "local/small").split("/"); answer({ data: { model: { provider, id: model }, thinkingLevel: after("--thinking") ?? "off" } }); }
   else if (type === "prompt") {
-    note({ input: message });
+    note({ input: promptText, ...images && { images: images.map(one => ({ mimeType: one.mimeType, bytes: one.data.length })) } });
     if (act === "signed-out") { answer({ success: false, error: "No API key found for the selected model.\n\nUse /login to log into a provider." }); continue; }
     answer({ data: { disposition: act === "handled" ? "handled" : "started" } });
     if (act !== "handled") void work();

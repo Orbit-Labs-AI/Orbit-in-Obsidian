@@ -204,6 +204,7 @@ test("while Orbit has a door, Pi gets the tools of Orbit and no others, as the r
   const [{ run, signal }] = door.opened as [(typeof door.opened)[number]];
   assert.equal(run.by.agent!.id, "pi");
   assert.equal(signal.aborted, true);
+  for (const end = Date.now() + 3_000; existsSync(start.cwd!) && Date.now() < end;) await new Promise(next => setTimeout(next, 10));
   assert.equal(existsSync(start.cwd!), false);
   assert.match(at.note, /Nine boats pay\./);
   assert.doesNotMatch(at.note, /Let me look/);
