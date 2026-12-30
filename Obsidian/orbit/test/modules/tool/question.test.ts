@@ -16,7 +16,7 @@ import { modules } from "../../../src/modules/index.ts";
 import { nameOfField, questionTitle, readChange, type Operations } from "../../../src/modules/tool/view/fields.ts";
 import {
   agentLabel, canAllowNow, collectReasons, directDependencies, GUARD_MS,
-  questionFingerprint, reasonsLine, rewriteMark,
+  questionFingerprint, reasonsAbove, reasonsLine, rewriteMark,
   targetOfStep, toggleSelection,
 } from "../../../src/modules/tool/view/words.ts";
 import { drawAskSteps, operationsMap } from "../../../src/modules/tool/view/shared.ts";
@@ -207,11 +207,12 @@ test("what stands inside a field is told in words too: which records, what happe
     "Shown as: trend; Metric: task.done; Metric version: 1; Days: 30; Column: 1; Row: 0; Width (columns): 6", "a number that is no place and no version of a note stands there as it is");
   assert.equal(read("decision.request", { path: "Notes/Harbour study.md", since: "9f86", at: 20, paragraph: "Which rope do we buy?" })["paragraph"], "Which rope do we buy?", "words that the agent sends are shown");
   const from = (at: string) => read("memory.create", { text: "Rope is short", since: "2027-01-04", sources: [{ at, title: "Harbour study" }] })["sources"];
-  assert.deepEqual(["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "file:h8n3r0ye5qh8n3r0ye5q", "task:k7m2q9xd4pk7m2q9xd4p", "file:h8n3r0ye5qh8n3r0ye5q/k3f9x2ab~2.3abcd12efgh34", "comment:72a294ccff2e740bb22a", "the harbour office"].map(from),
-    ["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "Notes/Harbour study.md", "Check the tide table", "The chosen place in “Notes/Harbour study.md”", "Comment without a name", "the harbour office"].map(place => `Place: ${place}; Title: Harbour study`), "where something comes from is said, whatever the field is called");
+  assert.deepEqual(["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "file:h8n3r0ye5qh8n3r0ye5q", "task:k7m2q9xd4pk7m2q9xd4p", "file:h8n3r0ye5qh8n3r0ye5q/k3f9x2ab~2.3abcd12efgh34", "comment:72a294ccff2e740bb22a", "the harbour office", "Sprint2027/Delta"].map(from),
+    ["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "Notes/Harbour study.md", "Check the tide table", "The chosen place in “Notes/Harbour study.md”", "Comment without a name", "the harbour office", "Sprint2027/Delta"].map(place => `Place: ${place}; Title: Harbour study`), "where something comes from is said, whatever the field is called");
   assert.equal(from("/k3f9x2ab"), "Title: Harbour study; Place: The chosen place", "the mark of a block says nothing by itself, and stands behind what a person can judge");
   assert.deepEqual(["first draft of the fee note", "harbour-fee-2027", "k3f9x2ab01cd"].map(key => read("document.create", { path: "Notes/Fee.md", text: "x", key })["key"]), ["first draft of the fee note", "harbour-fee-2027", "Checked by Orbit"], "words that an agent writes are shown in every field");
   assert.equal(read("detail.copy-link", { item: "task:k7m2q9xd4pk7m2q9xd4p", at: "comments" })["at"], "comments");
+  assert.equal(read("task.update-checkbox", { file: "file:h8n3r0ye5qh8n3r0ye5q", at: "abcdef12gh", ticked: true })["at"], "The chosen place", "the fingerprint of a line is a sign also where its digits stand together");
   const revision = JSON.stringify(["decision.decisions", "decision:p2m2q9xd4pk7m2q9xd4p", { state: 3 }, "k3f9x2ab01cdk3f9x2ab"]);
   assert.deepEqual([read("decision.start", { decision: "decision:p2m2q9xd4pk7m2q9xd4p", review: revision })["review"], read("template.insert", { file: "Notes/Harbour study.md", template: "Fees", since: "qwertzuiop" })["since"]], ["The version that was read", "The version that was read"]);
   assert.equal(read("access.approve-incoming", { entries: [{ commit: "9f86d081884c7d65", path: "Notes/A.md", after: "9f86d081884c7d659a2f", target: "Notes" }] })["entries"], "Path: Notes/A.md; Target: Notes; Internal reference: Checked by Orbit; Based on: The version that was read");
@@ -398,7 +399,7 @@ function drawn(steps: readonly Step[], options: { readonly all?: boolean } = {})
   const dom = domHost(), place = dom.win.document.createElement("div");
   dom.win.document.body.append(place);
   mount(dom.host, place, () => drawAskSteps({
-    ground: dom.ground, plan: makePlan({ steps, chosen: steps.map((_, index) => index + 1) }), said: reasonsLine(collectReasons(steps)), operations: allDeclaredOperations(),
+    ground: dom.ground, plan: makePlan({ steps, chosen: steps.map((_, index) => index + 1) }), said: reasonsLine(reasonsAbove(steps)), operations: allDeclaredOperations(),
     checkboxFor: () => state(true), onToggle() {}, ...options,
   }));
   dom.flushFrames();
@@ -416,7 +417,8 @@ test("a change that deletes, leaves Orbit or moves a limit says so itself, unles
   for (const danger of ["deletes", "leaves", "limits"] as const) {
     const says = reasonsLine([danger])![1], tells = (...because: Step["because"][]) => drawn(because.map(one => makeStep({ because: one }))).words.map(line => line.includes(says));
     assert.deepEqual(tells([danger], []), [true, false], danger);
-    assert.deepEqual(tells([danger], [danger]), [false, false], "what all share stands above them");
+    assert.deepEqual([tells([danger], [danger]), tells(["kind", danger], [danger, "kind"])], [[false, false], [false, false]], "what all share stands above them, in whatever order it was found");
+    assert.deepEqual([[["kind", danger], ["kind"]], [["kind", danger], [danger, "kind"]], [[danger], []]].map(all => reasonsAbove(all.map(because => makeStep({ because: because as Step["because"] })))), [["kind"], [danger, "kind"], []], "above them stands nothing that only one of them has, so nothing is said twice");
     assert.equal(drawn([makeStep({ because: [danger, "kind"] }), makeStep({ because: ["kind"] })]).words[1]!.includes(reasonsLine(["kind"])![1]), false, "the usual reason stands above once");
   }
 });

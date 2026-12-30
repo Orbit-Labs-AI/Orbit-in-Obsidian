@@ -93,6 +93,12 @@ export function collectReasons(steps: readonly Step[]): readonly Reason[] {
   return REASON_ORDER.filter(reason => present.has(reason));
 }
 
+/** The reasons that stand once above all changes: those that every change has, or else only the usual one, because each change says its own. */
+export function reasonsAbove(steps: readonly Step[]): readonly Reason[] {
+  const all = collectReasons(steps);
+  return steps.every(step => collectReasons([step]).length === all.length) ? all : all.filter(reason => reason === "kind");
+}
+
 const trimStop = (text: string): string => text.replace(/[。.!！]+$/u, "").trim();
 
 export const isForGood = (reason: Reason): boolean => FOR_GOOD.has(reason);

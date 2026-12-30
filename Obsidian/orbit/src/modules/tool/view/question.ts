@@ -13,8 +13,8 @@ import { questionTitle, type Operations, type Reader } from "./fields.ts";
 import { liveReports } from "./history.ts";
 import { aside, drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, readerFor, textNode, undoFeedback } from "./shared.ts";
 import {
-  agentLabel, both, canAllowNow, collectReasons, GUARD_MS,
-  hasDestructiveReason, isForGood, questionFingerprint, reasonsLine,
+  agentLabel, both, canAllowNow, GUARD_MS,
+  hasDestructiveReason, isForGood, questionFingerprint, reasonsAbove, reasonsLine,
   toggleSelection, words,
 } from "./words.ts";
 
@@ -224,7 +224,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
     ];
 
     const waiting = next(plan), chosen = waiting.filter(step => plan.chosen.includes(plan.steps.indexOf(step) + 1));
-    const reasons = collectReasons(waiting), mild = reasonsLine(reasons.filter(reason => !isForGood(reason))), grave = reasonsLine(reasons.filter(isForGood));
+    const reasons = reasonsAbove(waiting), mild = reasonsLine(reasons.filter(reason => !isForGood(reason))), grave = reasonsLine(reasons.filter(isForGood));
     const allowCheck = canAllowNow(plan, clock.now(), readyAt);
     const allowBlocked = allowCheck.ok || allowCheck.reason === "guard" || allowCheck.reason === "over"
       ? undefined
@@ -234,7 +234,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
       !options.titled && textNode(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
       Boolean(plan.why) && aside(fill(words.agentReason, { why: [plan.why!, plan.why!] })),
       mild && aside(mild),
-      grave && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonsLine(collectReasons(next(options.plan.value ?? plan)).filter(isForGood))),
+      grave && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonsLine(reasonsAbove(next(options.plan.value ?? plan)).filter(isForGood))),
       drawAskSteps({
         plan,
         ground,

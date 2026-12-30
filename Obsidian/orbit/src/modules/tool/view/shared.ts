@@ -151,7 +151,7 @@ export interface AskListOptions {
 export function drawAskSteps({ plan, ground, said, operations, reader = {}, all = true, onAll, checkboxFor, onToggle }: AskListOptions): Child {
   const doneBefore = plan.steps.filter(step => step.state === "done").length;
   const waiting = plan.steps.flatMap((step, index) => step.state === "next" ? [{ step, number: index + 1 }] : []);
-  const isShared = waiting.every(({ step }) => reasonsLine(step.because)?.[1] === said?.[1]), alone = waiting.length === 1;
+  const isShared = waiting.every(({ step }) => reasonsLine(collectReasons([step]))?.[1] === said?.[1]), alone = waiting.length === 1;
   const known: Reader = { ...reader, change: number => { const step = plan.steps[number - 1]; return step && readChange(step, operations, reader).head; } };
   const shown = all || waiting.length <= LISTED + 1 ? waiting : waiting.filter(({ step }, index) => index < LISTED || step.because.some(isForGood));
   const rows: Child[] = [];

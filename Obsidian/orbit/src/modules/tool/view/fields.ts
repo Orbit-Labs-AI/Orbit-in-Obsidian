@@ -152,13 +152,14 @@ function fieldsOf(type: Type<unknown> | undefined, input: Readonly<Record<string
 }
 
 const isKey = (value: string): boolean => /^[a-z-]+:[0-9a-z]{16,}$/.test(value);
+/** Letters and digits mixed as in a digest. Words with one number in them, such as "Sprint2027", are none. */
+const isCode = (part: string): boolean => /^(\d{10,}|[0-9a-f]{16,})$/.test(part) || part.length > 5 && /\d/.test(part) && /[a-z]/i.test(part) && (part.length > 15 || !/^[a-z]*\d+[a-z]*$/i.test(part));
 /** A number, a digest, the mark of a block or another sign that only a program reads. Words, a path, an address and the key of a record that has a name are none. */
 function isSign(value: unknown, key = ""): boolean {
   if (typeof value === "number") return true;
   if (typeof value !== "string") { const inside = Array.isArray(value) || isPlain(value) ? Object.values(value) : []; return inside.length > 0 && inside.every(one => isSign(one, key)); }
   if (/[^\x21-\x7e]|:\/\/|\.[a-z]{2,6}$/i.test(value) || isKey(value) && kindOf(value)) return false;
-  return key === "rank" || versions.has(key) && /^[0-9a-z]{10}$/.test(value) || /^\/|^\d+$/.test(value)
-    || value.split(/[^0-9a-z]+/i).some(part => part.length > 5 && /\d/.test(part) && /[a-z]/i.test(part) || /^(\d{10,}|[0-9a-f]{16,})$/.test(part));
+  return key === "rank" || /^\/|^\d+$|^(?=.*\d)[0-9a-z]{8,12}$/.test(value) || versions.has(key) && /^[0-9a-z]{10}$/.test(value) || value.split(/[^0-9a-z]+/i).some(isCode);
 }
 /** A place in a note, with the name of the note where its key stands before the mark. */
 const placeOf = (value: unknown, reader: Reader): Words => {
