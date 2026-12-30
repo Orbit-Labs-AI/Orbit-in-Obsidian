@@ -9,7 +9,7 @@
 <p align="center">
   <a href="Obsidian/orbit/manifest.json"><img alt="版本 0.1.0-dev.24" src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a?style=flat-square"></a>
   <a href="https://obsidian.md"><img alt="Obsidian 1.15.0 或更新版本" src="https://img.shields.io/badge/Obsidian-1.15%2B-6c5a9c?style=flat-square"></a>
-  <a href="SUPPORT.zh-CN.md#平台支持状态"><img alt="支持 macOS、Windows、Linux 与 iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
+  <a href="SUPPORT.zh-CN.md#平台支持状态"><img alt="面向 macOS、Windows、Linux 与 iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-4a5560?style=flat-square"></a>
 </p>
 <!-- markdownlint-enable MD033 MD041 -->
@@ -35,7 +35,7 @@ Orbit in Obsidian 是一个 Obsidian 插件，一个人能用，一个团队也�
 
 ### 在原文旁边讨论和审阅
 
-选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自上次通过以来改了什么，通过之后又有修改，标题下面也会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
+选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自己上次答复以来，或者上次通过以来改了什么；通过之后又有修改，笔记顶部会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: discuss -->
@@ -63,7 +63,7 @@ Orbit in Obsidian 是一个 Obsidian 插件，一个人能用，一个团队也�
 
 ### 让 AlphainO 在笔记里帮忙
 
-AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以在正文、评论和任务里用 @ 叫它。它先在这台设备上查找有关的笔记、任务和记忆，再请你选的模型回答。内容第一次发往某个服务之前，Orbit 会写明发什么、发给谁、用哪个账号、参考费用是多少，你同意以后才发送。回答附上出处，点一下就回到原文；它修改笔记以后，撤销一次就恢复原样。
+AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以在正文、评论和任务里用 @ 叫它。它先在这台设备上查找有关的笔记、任务和记忆，再请你选的模型回答。内容第一次发往某个服务之前，Orbit 会写明发什么、发给谁、用哪个账号、参考费用是多少，你同意以后才发送。回答附上出处，点一下就回到原文；它修改笔记以后，撤销一次就能收回所有还没有被别人改过的内容。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: assistant -->
@@ -73,7 +73,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段，用到的模型在你的电脑上运行。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，由电脑自带的文字识别读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)）。这些内容都不上传。
+搜索既看字面，也看意思，换一种说法也能找到那一段，用到的模型在你同意下载以后在电脑上运行；手机和平板按字词和名称搜索。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，由电脑自带的文字识别读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)）。除非你自己为搜索选用一项服务，这些内容都不上传。
 
 回答问题的模型，可以用十家服务商之一的 API 密钥，例如 Anthropic、OpenAI、Google 和 DeepSeek，也可以用自己的模型服务器，例如 Ollama。在电脑上，用 Pi 登录过的 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅也能用。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
@@ -193,7 +193,7 @@ flowchart LR
 
 ## 平台
 
-Orbit 在 macOS 上开发，全部测试都在这里的真实 Obsidian 中运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，还没有人动手试过这个版本。在 Linux 上，构建和自动测试运行过，还没有在 Obsidian 里运行过。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
+Orbit 在 macOS 上开发，真实 Obsidian 里的整轮检查也在这里运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，还没有人动手试过这个版本。在 Linux 上，构建和自动测试运行过，还没有在 Obsidian 里运行过。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
 
 详细情况见[平台支持状态](SUPPORT.zh-CN.md#平台支持状态)，各平台的功能差异见[各平台支持情况](docs/reference/platforms.zh-CN.md)。
 

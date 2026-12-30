@@ -9,7 +9,7 @@
 <p align="center">
   <a href="Obsidian/orbit/manifest.json"><img alt="Version 0.1.0-dev.24" src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a?style=flat-square"></a>
   <a href="https://obsidian.md"><img alt="Obsidian 1.15.0 or later" src="https://img.shields.io/badge/Obsidian-1.15%2B-6c5a9c?style=flat-square"></a>
-  <a href="SUPPORT.md#platform-status"><img alt="Runs on macOS, Windows, Linux and iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
+  <a href="SUPPORT.md#platform-status"><img alt="For macOS, Windows, Linux and iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-4a5560?style=flat-square"></a>
 </p>
 <!-- markdownlint-enable MD033 MD041 -->
@@ -35,7 +35,7 @@ Orbit in Obsidian is one plugin for a single person or a whole team. You go on w
 
 ### Discuss and review beside the text
 
-Select a sentence and comment on it; the text stays as it is. When the note is renamed, moved or edited later, the comment still finds its sentence. If two places look alike, Orbit lists them and asks you instead of guessing. A finished note can be submitted for review: the reviewer sees what changed since the last approval, and an edit after the approval is announced below the title. A question that needs weighing becomes a decision that keeps its options, reasons and votes. Once it is settled, the tasks that waited for it can start.
+Select a sentence and comment on it; the text stays as it is. When the note is renamed, moved or edited later, the comment still finds its sentence. If two places look alike, Orbit lists them and asks you instead of guessing. A finished note can be submitted for review: the reviewer sees what has changed since their own last answer, or since the last approval, and an edit after the approval is announced at the top of the note. A question that needs weighing becomes a decision that keeps its options, reasons and votes. Once it is settled, the tasks that waited for it can start.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: discuss -->
@@ -63,7 +63,7 @@ For the steps, see [Keep track of tasks](docs/guide/tasks.md) and [Arrange the b
 
 ### Let AlphainO help inside the note
 
-AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar or call it with @ in a text, a comment or a task. It first looks for related notes, tasks and memories on this device and then asks the model of your choice. Before anything goes to a service for the first time, Orbit shows what will be sent, to whom, from which account and at what price, and sends it only after you agree. Answers name their sources, and one click leads back to the passage. When it changes a note, one undo restores it.
+AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar or call it with @ in a text, a comment or a task. It first looks for related notes, tasks and memories on this device and then asks the model of your choice. Before anything goes to a service for the first time, Orbit shows what will be sent, to whom, from which account and at what price, and sends it only after you agree. Answers name their sources, and one click leads back to the passage. When it has changed a note, one undo takes back everything that nobody has edited since.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: assistant -->
@@ -73,7 +73,7 @@ AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar o
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model for this runs on your computer. On macOS and Windows, search also reads the words in pictures and on scanned PDF pages with the text recognition of the computer ([what Windows needs for it](docs/guide/find.md)). None of this is uploaded.
+Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model for this runs on your computer, once you have agreed to download it; phones and tablets search by words and names. On macOS and Windows, search also reads the words in pictures and on scanned PDF pages with the text recognition of the computer ([what Windows needs for it](docs/guide/find.md)). None of this is uploaded unless you choose a service for the search yourself.
 
 For answers you use an API key of one of ten providers, among them Anthropic, OpenAI, Google and DeepSeek, or a model server of your own such as Ollama. On a computer, a ChatGPT (Codex), GitHub Copilot or Google AI Ultra subscription that you are signed in to with Pi works as well. Keys are kept in Obsidian's secret storage and never written into the vault.
 
@@ -193,7 +193,7 @@ flowchart LR
 
 ## Platforms
 
-Orbit is developed on macOS, and all tests run there in the real Obsidian. On Windows, the installer and part of the checks in Obsidian have run on GitHub's hosted machines, but nobody has tried this version by hand. On Linux, the build and the automated tests have run, but not Obsidian itself. The layouts for iPhone and iPad have been checked in Obsidian's own phone and tablet mode on a computer only. Work on Android is paused.
+Orbit is developed on macOS, and the full round of checks in the real Obsidian runs there. On Windows, the installer and part of the checks in Obsidian have run on GitHub's hosted machines, but nobody has tried this version by hand. On Linux, the build and the automated tests have run, but not Obsidian itself. The layouts for iPhone and iPad have been checked in Obsidian's own phone and tablet mode on a computer only. Work on Android is paused.
 
 [Platform status](SUPPORT.md#platform-status) has the details, and [What works where](docs/reference/platforms.md) lists the features that differ.
 

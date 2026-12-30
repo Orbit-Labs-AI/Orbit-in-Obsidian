@@ -148,4 +148,4 @@ These pages were written with the help of agents and checked against the current
 
 <!-- markdownlint-enable MD033 -->
 
-Pages about the earlier plugins are kept in `docs/archive/README.md`, each with its date and the page that replaced it. They describe the state of that time. If an older link brought you here, you will find the contracts under [Architecture](architecture.md), diagrams under [Draw diagrams and maps](guide/diagrams.md), and the local checks under [Checks and CI](contributing-checks.md).
+Pages about the earlier plugins are kept unchanged; `docs/archive/README.md` lists them and says what to read instead. They describe the state of that time. If an older link brought you here, you will find the contracts under [Architecture](architecture.md), diagrams under [Draw diagrams and maps](guide/diagrams.md), and the local checks under [Checks and CI](contributing-checks.md).

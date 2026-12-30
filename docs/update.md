@@ -27,18 +27,19 @@ Without the installer, replace the same three files by hand while Obsidian is cl
 
 The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.23`) and the eight Personal plugins (up to `0.0.12`). As long as one of them is on, Orbit sleeps, so that old and new plugins never write at the same time. The old plugins, their settings and their records stay as they are, and you can go back to them. The switch is made on a computer; a phone or tablet cannot change the list of plugins.
 
-1. Disconnect the copy of the vault from shared remotes, and write down which plugins are on. In Obsidian Sync, turn off “Active community plugins”, so that each computer keeps its own list.
-2. Leave the old plugins on and run the installer as for an update. It adds `orbit` and changes nothing in the old plugins. If a team shares its list of plugins through the old Orbit Sync, the installer leaves that list alone and says so; stop sharing the list first, or let a maintainer bring Orbit to everybody.
-3. Open the vault and click **Orbit is asleep. Check the switch** in the status bar. The window **Switch Orbit plugins** says what is still missing. When nothing is, press **Switch and reload**. The old plugins are then off on this computer, and Orbit starts.
-4. Run **Review legacy plugins** from the command palette and choose **Check only**. Look through **Needs review**, then press **Import records** and, for drafts that were never sent, **Import old drafts on this device**. Orbit does not follow what an old plugin writes after that.
+1. Disconnect the copy of the vault from shared remotes, and write down which plugins are on. Each computer needs a list of plugins of its own: in Obsidian Sync, turn off “Active community plugin list”. As long as the list is shared, Orbit does not switch.
+2. Leave the old plugins on and run the installer as for an update. It adds `orbit` and changes nothing in the old plugins. If a team shares `.obsidian/community-plugins.json` through Git, the installer leaves this list alone and says so; stop sharing it first, or let a maintainer bring Orbit to everybody, and then switch on `orbit`.
+3. Open the vault and click **Orbit is asleep. Check the switch** in the status bar. The window **Switch Orbit plugins** says what is still missing; in a team, a maintainer may have to switch first. When nothing is missing, press **Switch and reload**. The old plugins and Obsidian Git are then off on this computer, and Orbit starts.
+4. If Git carried the vault before, turn on **Git sync** under **Sync and backup** on each computer. It is off after the switch, so nothing is sent or fetched until then.
+5. Run **Review legacy plugins** from the command palette and choose **Check only**. Look through **Needs review**, then press **Import records** and, for drafts that were never sent, **Import old drafts on this device**. In a team only a maintainer can import the records, once for everybody. Orbit does not follow what an old plugin writes after that.
 
-[Come from an earlier Orbit](guide/earlier.md) explains what comes along and what each message means. The release notes list [what is not taken over](release-notes/0.1.0-dev.24.md#coming-from-dev23-or-personal-0012), such as old votes, and what a team has to watch.
+Old decisions and their votes are not taken over; their files stay where they are and can still be read. The release notes list [what else needs your attention](release-notes/0.1.0-dev.24.md#coming-from-dev23-or-personal-0012), and [Come from an earlier Orbit](guide/earlier.md) explains what comes along and what each message means.
 
-In the vault of a team the installer stops, even on a dry run. Only a maintainer should go on, with `--team-vault` or `-TeamVault` on the dry run and on the installation.
+If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only after `y`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
 
 ### What happens to records
 
-The installer does not touch `Orbit/` or `Orbit-Ob/`. When Orbit starts for the first time on a device, it copies what it recognizes as its own records from `Orbit/` to `Orbit-Ob/` once and leaves the originals as a backup. Notes of yours in `Orbit/` stay where they are, so don't rename the folder.
+The installer does not touch `Orbit/` or `Orbit-Ob/`. When Orbit starts for the first time on a device, it copies what it recognizes as its own records from `Orbit/` to `Orbit-Ob/` and leaves the originals as a backup. This happens once; what could not be read is tried again at the next start. Notes of yours in `Orbit/` stay where they are, so don't rename the folder.
 
 If a file with other content already lies at the new place, Orbit keeps both and names the two paths; compare them before you share the vault. If a record can't be read, put back a readable copy and reload Orbit. If private files were left behind, make sure that Git and shared sync leave out both `Orbit/private/` and `Orbit-Ob/private/`, and reload Orbit on a computer.
 
@@ -80,6 +81,7 @@ Check the list, then run it again without `--dry-run` or `-DryRun`. It deletes t
 
 Uninstalling leaves the API keys in Obsidian's secret storage, and the device identity and private work that Orbit keeps outside the vault. To delete these as well:
 
-1. Before you uninstall, open **Agents** → **Model and accounts** and press **Remove** on every account. If the key can't be deleted, the row stays at **Being removed**; press **Try removing again** until it is gone. If you used the key elsewhere too, revoke it on the website of the provider.
-2. After uninstalling, delete `Orbit-Ob/` if you don't need the tasks, comments and decisions any more, or the whole vault if it was only for testing.
-3. Device identity and private work lie in the local storage of Obsidian (`orbit:profile` in IndexedDB). They go only when you clear that storage, which affects every vault you open with this Obsidian.
+1. Before you uninstall, open **Agents** → **Model and accounts**, press **Remove** on every account and confirm. If a key can't be deleted, press **Try removing again** until the account is gone. In the same way, press **Disconnect** for GitHub and for every program under **Other programs**. If you used a key elsewhere too, revoke it on the website of the provider.
+2. If you signed in to a subscription with Pi, run the logout command that Orbit shows for the profile. The sign-in lies in your home folder, in a folder whose name begins with `.orbit-pi-`.
+3. After uninstalling, delete `.obsidian/plugins/orbit/` with the settings, and `Orbit-Ob/` if you don't need the tasks, comments and decisions any more. If the vault was only for testing, delete it as a whole.
+4. Device identity, drafts and private work outside the vault lie in the database `orbit:profile` (IndexedDB) of Obsidian. Deleting it removes them for every vault that you open with this Obsidian.
