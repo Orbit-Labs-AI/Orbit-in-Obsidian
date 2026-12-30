@@ -1,7 +1,8 @@
 import { folderTemplates, openTemplates, templateRuns } from "../../contracts/template.ts";
 import { files, filesChanged, type Context } from "../../kernel/index.ts";
 import { asWritten, fill, screens, toast } from "../../ui/index.ts";
-import { cleanPath, getTemplateHost } from "./list.ts";
+import { normalizeVaultPath } from "../../shared/path.ts";
+import { getTemplateHost } from "./list.ts";
 
 function folderOf(path: string): string {
   const idx = path.lastIndexOf("/");
@@ -20,8 +21,9 @@ export function startFolderTemplates(context: Context): void {
         text: fill(["“{path}”在上次中断后还有任务没有创建。", "After the last interruption, some tasks for “{path}” were not created."], { path: asWritten(row.path) }),
         action: {
           label: ["打开模板", "Open template"],
-          onPress: () => {
-            void Promise.resolve(context.own.call(openTemplates, { as: row.isNew ? "note" : "insert", path: row.path, template: row.template })).catch(() => {});
+          onPress: async from => {
+            const caller = ui.stay(AbortSignal.any([context.signal, from.life.signal]));
+            await caller.call(openTemplates, { as: row.isNew ? "note" : "insert", path: row.path, template: row.template }, { press: ui.pressed(from.event) });
           },
         },
         lasting: true,
@@ -31,13 +33,13 @@ export function startFolderTemplates(context: Context): void {
 
   offerInterrupted();
 
-  context.hear(filesChanged, change => {
+  context.hear(filesChanged, async (change, from) => {
     const map = context.setting(folderTemplates);
     if (!map || !Object.keys(map).length) return;
     if (!context.has(files)) return;
     const store = context.use(files);
     const host = getTemplateHost(context);
-    const templaterFolders = new Set(Object.keys(host.ofFolders).map(cleanPath));
+    const templaterFolders = new Set(Object.keys(host.ofFolders).map(normalizeVaultPath));
 
     for (const entry of change.files) {
       if (entry.is !== "created") continue;
@@ -45,13 +47,13 @@ export function startFolderTemplates(context: Context): void {
       if (!entry.path.endsWith(".md")) continue;
       const info = store.get(entry.path);
       if (!info || info.folder || info.bytes > 4) continue;
-      const dir = cleanPath(folderOf(entry.path));
+      const dir = normalizeVaultPath(folderOf(entry.path));
       if (!dir || templaterFolders.has(dir)) continue;
 
       let matchedTemplate: string | undefined;
       let bestLen = -1;
       for (const [folder, tpl] of Object.entries(map)) {
-        const cleanFolder = cleanPath(folder);
+        const cleanFolder = normalizeVaultPath(folder);
         if (!cleanFolder || templaterFolders.has(cleanFolder)) continue;
         if (dir === cleanFolder || dir.startsWith(cleanFolder + "/")) {
           if (cleanFolder.length > bestLen) {
@@ -61,11 +63,7 @@ export function startFolderTemplates(context: Context): void {
         }
       }
       if (!matchedTemplate) continue;
-      void Promise.resolve(context.own.call(openTemplates, {
-        as: "insert",
-        path: entry.path,
-        template: matchedTemplate,
-      })).catch(() => {});
+      await from.call(openTemplates, { as: "insert", path: entry.path, template: normalizeVaultPath(matchedTemplate) });
     }
   });
 }

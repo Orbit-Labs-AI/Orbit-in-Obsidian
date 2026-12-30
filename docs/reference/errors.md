@@ -736,7 +736,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-template` | [`template.create-note`](template.md) | There is no such template. |
 | `no-template` | [`template.get`](template.md) | There is no such template. |
 | `no-template` | [`template.insert`](template.md) | There is no such template. |
-| `no-text` | [`search.list-excerpts`](search.md) | This file holds pictures only, no words; it may be a scan |
+| `no-text` | [`search.list-excerpts`](search.md) | No searchable text was found in this file. |
 | `no-time` | [`memory.create`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
@@ -879,8 +879,8 @@ Refusal codes declared by the kernel and by module operations.
 | `not-trusted` | [`agent.stop-part`](agent.md) | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 | `not-trusted` | [`agent.stop-request`](agent.md) | Only the person of this device can stop a request |
 | `not-trusted` | [`agent.undo-proposal`](agent.md) | Only the person can undo a proposed change |
-| `not-trusted` | [`flow.disable-rule`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
-| `not-trusted` | [`flow.record-notice`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
+| `not-trusted` | [`flow.disable-rule`](flow.md) | Only the rule itself can record its messages and why it switched off |
+| `not-trusted` | [`flow.record-notice`](flow.md) | Only the rule itself can record its messages and why it switched off |
 | `not-voting` | [`decision.apply`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.create`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.object`](decision.md) | It isn't open for votes |

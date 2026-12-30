@@ -14,6 +14,7 @@ import type {
   When,
   Workspace,
 } from "../../../src/contracts/config.ts";
+import { folderTemplates } from "../../../src/contracts/template.ts";
 import { flag, list, one, setting, text, whole } from "../../../src/contracts/config.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
 
@@ -24,7 +25,7 @@ export interface RawRegisterRow {
   readonly agent: "may" | "asks";
   readonly level: "main" | "advanced";
   readonly type: {
-    readonly kind: "flag" | "whole" | "text" | "one" | "list";
+    readonly kind: "flag" | "whole" | "text" | "one" | "list" | "folder-templates";
     readonly min?: number;
     readonly max?: number;
     readonly step?: number;
@@ -85,6 +86,10 @@ export function buildSettingsFromRows(rawRows: readonly RawRegisterRow[], ids?: 
   for (const row of rawRows) {
     if (wanted && !wanted.has(row.id)) continue;
     const t = row.type;
+    if (t.kind === "folder-templates") {
+      settings.push(folderTemplates);
+      continue;
+    }
     const type = t.kind === "flag" ? flag()
       : t.kind === "whole" ? whole(t.min ?? 0, t.max ?? 100, { ...(t.step ? { step: t.step } : {}), ...(t.unit ? { unit: t.unit } : {}) })
       : t.kind === "text" ? text(t.max ?? 200, { ...(t.placeholder ? { placeholder: t.placeholder } : {}), ...(t.multiline ? { multiline: t.multiline } : {}) })
@@ -441,8 +446,6 @@ export function renderTabPageInto(
     if (group.heading) {
       const heading = doc.createElement("div");
       heading.className = "setting-item setting-item-heading";
-      const info = doc.createElement("div");
-      info.className = "setting-item-info";
       const nameEl = doc.createElement("div");
       nameEl.className = "setting-item-name";
       if (group.says || group.scope) {
@@ -456,8 +459,7 @@ export function renderTabPageInto(
       } else {
         nameEl.textContent = group.heading;
       }
-      info.append(nameEl);
-      heading.append(info);
+      heading.append(nameEl);
       groupEl.append(heading);
     }
     const itemsEl = doc.createElement("div");

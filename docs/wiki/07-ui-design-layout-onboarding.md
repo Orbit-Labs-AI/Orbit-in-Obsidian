@@ -2,13 +2,13 @@
 
 English | [简体中文](07-ui-design-layout-onboarding.zh-CN.md)
 
-Five modules decide what a person sees in Orbit and how the first hour goes. The interface kit draws every view and handles the language and the look of the window. Window layout arranges the width of the text, the ribbon, the status bar and the tabs. The split view lists the files of the vault, those of people and those of agents apart. Settings hold every option with its layers and its search. Diagnostics and maintenance carry the guide, the first steps and the checks. After this chapter you can change the language and the look, arrange the window and keep human and agent files apart. You can also find any setting by typing what you want, switch modules off and find your way through the guides.
+Run **Open the guide** from the command palette to learn your way around Orbit. To change the language, text width or file list, use **Find in settings**. You can enter the problem you see, even if you don’t know the setting’s name.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->
 <p align="center">
   <img src="../assets/readme/plate-everywhere-en.png" alt="Three windows. Top left: the settings search with “Link cards don’t appear”; it says that this device stays offline for link cards and offers the button “Go online”. Bottom left: the page Today with the guide card “New task”, step 1 of 2, which points at the button of the same name. Right: the same tasks on a phone." width="100%"><br>
-  <em>Settings are found with everyday words, a small card explains a place the first time you open it, and the phone runs the same Orbit.</em>
+  <em>Here the link card feature is on, but this device is offline for cards. Searching for the symptom reveals the setting to check.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -16,65 +16,57 @@ Five modules decide what a person sees in Orbit and how the first hour goes. The
 
 | Module | What it does | Can it be switched off | Read more |
 | --- | --- | --- | --- |
-| [UI kit (`ui`)](#ui-kit-ui) | Supplies the controls that every view is drawn with, and sets the language and the look of the window. | No; every view needs it | [Make Orbit fit you](../guide/settings.md#language-look-and-text-width) |
-| [Window layout (`layout`)](#window-layout-layout) | Sets the width of note text and arranges the ribbon, the status bar, the start-up views and the tabs. | Yes | [Make Orbit fit you](../guide/settings.md#what-opens-at-the-start-and-what-stands-around) |
-| [Split view (`split`)](#split-view-split) | Lists the files of the vault in panes, with the files of people and of agents in separate sections. | Yes | [Arrange the file list](../guide/panes.md) |
-| [Settings (`config`)](#settings-config) | Holds every setting with its layers, explains each one in a sentence and finds it by what you type. | No; every module keeps its settings here | [Make Orbit fit you](../guide/settings.md) |
-| [Diagnostics and maintenance (`system`)](#diagnostics-and-maintenance-system) | Shows what needs attention, keeps the guide with its first steps and its cards, and looks after updates and clean-up. | Yes | [Start with Orbit](../guide/start.md) |
+| [UI kit (`ui`)](#ui-kit-ui) | Provides shared controls, language and appearance. | No; every view needs it | [Make Orbit fit you](../guide/settings.md#language-look-and-text-width) |
+| [Window layout (`layout`)](#window-layout-layout) | Controls text width, the ribbon, status bar, startup views and tabs. | Yes | [Make Orbit fit you](../guide/settings.md#what-opens-at-the-start-and-what-stands-around) |
+| [Split view (`split`)](#split-view-split) | Separates your files from agents’ files without moving them. | Yes | [Arrange the file list](../guide/panes.md) |
+| [Settings (`config`)](#settings-config) | Finds settings and explains whose choices apply. | No; every module keeps its settings here | [Make Orbit fit you](../guide/settings.md) |
+| [Diagnostics and maintenance (`system`)](#diagnostics-and-maintenance-system) | Provides guides, checks for problems and manages updates and cleanup. | Yes | [Start with Orbit](../guide/start.md) |
 
 ## How they work together
 
-He Yu keeps the quadrat records of the intertidal station on a laptop of her own and has never used Orbit. After installation Orbit starts at once, leaves her theme alone and opens no welcome dialog. A quiet prompt in the corner offers Orbit's own look; **Try it** puts it on, and **Undo** would bring her theme back. She runs **Open the guide** from the command palette, and the guide opens with **First steps** at its top.
+He Yu keeps the station’s survey notes on a laptop. From the Orbit control at the bottom right she can open the board, Inbox or settings. On a tablet, the board and Inbox are in the left sidebar. On a phone, they’re in the bottom-right menu.
 
-She reads the list, then opens the board from the Orbit sign. The board has not been open on this device before, so a floating card points at the row of layouts under its title and explains the controls of the board one after another. She is in a hurry and skips the rest of the card. The card closes, and the board counts as seen on this device. In the afternoon she opens the guide again, expands **Module guides** and starts the guide of the board once more. The same card returns at its first step.
+On her first visit to the board, a guide card highlights the layout controls. She skips it to finish the report. Later, in **Module guides**, she can replay the board guide from the beginning without resetting any other guide.
 
-Later she types "status bar too crowded" into the search box at the top of the settings. The result is **Status bar items**, which she changes in place: the entry she does not need leaves the bar and stays in the command palette. On the **Features** page she switches off GitHub and the split view, because she has no repository and prefers Obsidian's own file list. Their views and commands disappear, and her notes and records stay. Before she closes the laptop she drags the text width sign in the status bar and sets a wider text. That width belongs to this device, so her phone keeps the default.
+The report is hard to read in a narrow column. She clicks the text width control in the status bar and drags the slider in the panel. The note widens on her laptop. The setting stays on that device, so nothing changes on her phone.
 
 ```mermaid
 sequenceDiagram
-    participant P as He Yu
-    participant G as Guide
-    participant B as Board
-    participant C as Guide card
-    participant S as Settings
-    participant L as Window layout
-
-    P->>G: Run Open the guide
-    G-->>P: The list of first steps
-    P->>B: Open the board
-    B->>C: First time on this device
-    C-->>P: One control after another
-    P->>C: Skips the rest of the card
-    C-->>G: The board counts as seen
-    P->>G: Start the guide of the board again
-    G->>C: The card returns at its first step
-    P->>S: Search in her own words
-    S-->>P: The setting, changed in the result
-    P->>S: Switch two modules off
-    S-->>P: Views and commands go, records stay
-    P->>L: Drag the text width sign
-    L-->>P: The width stays on this device
+    participant Yu as He Yu
+    participant Board as Board
+    participant Guide as Guide
+    participant Layout as Window layout
+    Yu->>Board: Open the board on the laptop
+    Board->>Guide: Show the layout controls on first entry
+    Yu->>Guide: Skip the card
+    Guide-->>Board: Remember this guide as seen here
+    Yu->>Guide: Replay the board guide
+    Guide-->>Board: Highlight the first control again
+    Yu->>Layout: Open the width panel and drag the slider
+    Layout-->>Yu: Adjust the report on this device only
 ```
 
 ## UI kit (`ui`)
 
-The interface kit is the stock of controls that every Orbit view is drawn with: buttons, segmented controls, menus, dialogs, tables, timelines, and pickers for dates, people and tasks. It also handles two settings for the whole window: the language of the interface and the look of the window. It has no page of its own; you meet it in every view and on the **General** page of the settings.
+Orbit views share buttons, menus, dialogs, tables, timelines, segmented controls and pickers for dates, people and tasks. The UI kit has no page of its own. Its language and appearance settings are under **General**.
 
-**Interface language** follows Obsidian by default, and **Simplified Chinese** and **English** are the other choices. The window changes at once. Open views, dialogs and drafts stay as they are, and notes and exported files are never translated. **Look of the window** switches between Orbit's own look, light and dark, and the theme you had before. Orbit keeps your theme when it is installed or updated and offers its own look once, in a quiet prompt that goes away by itself. The commands **Use Orbit's own look** and **Go back to my own theme** do the same at any time, and files of the look that you have changed are never overwritten.
+**Interface language** follows Obsidian by default. Choose **Simplified Chinese** or **English** to switch Orbit immediately, including the guide. Open views, dialogs and drafts stay in place. Orbit does not translate notes or existing exports.
 
-### What every view inherits
+Orbit keeps your theme on installation and update. A one-time prompt offers **Try it** and **Undo**. Later, use **Look of the window**, **Use Orbit's own look** or **Go back to my own theme**. Orbit’s light and dark styles follow Obsidian. Orbit leaves theme files you’ve edited intact.
 
-A view paints its shell at once and replaces it with live content; if loading fails or takes too long, it says so and offers **Retry**. Where one item fails to render, an error note stands in its place and the rows around it stay. A save that was refused is not lost with its window: the view closes, the prompt stays, and it offers the unsent text again.
+### Loading, drafts and keyboard controls
 
-Moving a tab to another window, reopening it or changing the language keeps the filter, the unfinished search, the open details and the unsaved draft. Escape closes the topmost overlay, and a sheet on a phone closes when it is pulled down. Markdown in comments and quotes is drawn with inline HTML escaped and remote images and unsafe addresses blocked. The shared date picker takes a date in plain words, a quick choice or a day in the calendar, and takes it only when you choose it.
+Orbit views can display their controls while content loads. If loading fails or times out, use **Retry**. An error in a single row can appear in place without hiding its neighbors. If a save is refused, look for the prompt offering to recover the unsent text after the window closes.
 
-### Places under the page title
+Orbit’s shared views retain filters, searches, open details and drafts when you move or reopen a tab or switch languages. Escape closes the top overlay. On a phone, pull a sheet down to close it. Comments and quotes display Markdown, escape inline HTML and block remote images and unsafe addresses. The date picker accepts plain words, shortcuts or a calendar selection and waits for you to confirm.
 
-Under the title of a page stand the places you can go to in the same tab: its views, its search and its tools. Going back restores the page and its filter, and a pinned tab and a note stay open. A page keeps at most two lines above its content, one on a phone, and what has no room there waits under **More**. The status bar of a computer holds the same places.
+### Navigate in the same tab
+
+The page header groups views, search and tools. Going back restores the page and filter without replacing notes or pinned tabs. Controls normally fit in two lines, one on a phone. Look under **More** for actions that don’t fit. Computers also provide shortcuts in the status bar.
 
 ### What an agent can do
 
-Nobody's window changes unasked, so an agent may ask for a new look and a person presses. **Go to the newest message** moves the keyboard focus to the newest message in the window, so that its action can be used from the keyboard; only a person can call it.
+An agent can suggest a change of appearance. You confirm it. Only a person can use **Go to the newest message** to focus the latest message and act on it with the keyboard.
 
 | Purpose | Operations |
 | --- | --- |
@@ -85,33 +77,37 @@ Input, results and refusals are in the [UI kit reference](../reference/ui.md).
 
 ### Alone and on a phone
 
-In a personal workspace the pickers for members are not shown, and no wording about colleagues, rosters, assigning or signing in appears in settings, commands or dialogs. A phone has one window, so there is nothing to move a tab to; a restart and a change of language keep the page as well.
+A personal workspace has no team roster, assignment controls or team sign-in prompts. Optional services and agent programs may require their own accounts. A phone has one window, so tabs can’t move between windows. Pages can still reopen after a restart or language change.
 
 ## Window layout (`layout`)
 
-Window layout decides how wide the text of a note is, which icons stand in the ribbon, which entries stand in the status bar, what opens at every start and which tabs wait for you on another device. It has one dialog of its own, **Window layout and tabs**, in the advanced settings of **General**. The status bar carries its text width sign, and in a personal workspace an entry that opens that dialog.
+Find **Window layout and tabs** under **General** in **Advanced settings**. On a computer, the status bar also provides a text width control and, in a personal workspace, a shortcut to this dialog.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: layout -->
 <p align="center">
   <img src="../assets/readme/plate-layout-en.png" alt="Three windows. Left: the file list in two parts; the upper one shows the folder “Autumn survey” with its notes, the lower one, Agent, shows the folder “Agent files” with 7 notes. Top right: “Notes open on Station desktop” with the 3 notes that were left open there and the buttons “Open alongside” and “Replace open tabs”. Bottom right: three settings, the look of the window, set to Orbit, the default text width set to 700 px, and the default due date of new tasks set to 7 days." width="100%"><br>
-  <em>The file list has a part of its own for agents, and what was open on one computer can be opened on another.</em>
+  <em>A personal workspace can offer eligible notes from another device. Opening them alongside your current tabs keeps your work in view.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-**Default text width** sets the widest line of a note on this device, from 700 to 1700 px; a narrower window narrows the text with it. A quiet sign in the status bar opens a small panel with the slider, the number and the way back to the default, and the open note follows your hand. The commands **Make text wider**, **Make text narrower** and **Reset text width** change it in steps. A note with its own `editor-width` property keeps its width, and a reset that arrives while the slider is still saving takes effect last.
+**Default text width** sets a maximum of 700 to 1700 px on this device. Narrow windows still constrain the text. A note with `editor-width` keeps its own width. The status bar panel previews changes and shows the current value. You can also use **Make text wider**, **Make text narrower** and **Reset text width**. A reset takes effect even if the slider is still saving.
 
-### The bar, the ribbon and the start
+### Status bar, ribbon and startup
 
-The status bar shows entries from the modules that are on, in their declared order: as many as fit, and the rest under **More**. **Status bar items** in the advanced settings of **General** keeps chosen entries out of the bar on this device; a hidden entry is still in the command palette. The ribbon shows the actions of the modules that are on and adds no icons of its own, so a module that is switched off leaves no icon behind. The window keeps one bar that can be used from the keyboard even when this module is off.
+The status bar lists enabled modules’ actions in order and puts overflow under **More**. In **General**, use the advanced **Status bar items** setting to hide entries on this device. Their commands remain available in the command palette. Disabling a module removes its ribbon icons. The status bar still works with a keyboard if Window layout is off.
 
-In **General**, expand **Advanced settings** and find **Window**. Under **My startup views and notes** you can choose the order and placement of items that open each time. In a team vault your list stays on this device. Only maintainers can edit the separate **Team startup recommendation**. It opens automatically only on first use without a saved layout. On a computer, **Default right sidebar tabs** lets you review and reset the default tabs. You can undo this reset without applying a previous layout.
+In **General**, expand **Advanced settings** and find **Window**. Under **My startup views and notes**, choose which notes and views open at startup, in what order and where. In a team workspace, your list stays on this device.
 
-### Offers from a team, tabs from your devices
+Only maintainers can edit **Team startup recommendation**. Your personal startup list still opens independently. The team list opens automatically only on first use if Obsidian has not saved a layout for the vault. Otherwise, open the team list in **Window**, alongside **Window layout and tabs**.
 
-In a team workspace a published sidebar layout arrives as an offer and never as a change: one quiet prompt, the newest first, and the same offers in **Window layout and tabs** and in the command palette. Applying one saves the editors, keeps the sizes of this device and what you had collapsed, and can be undone; **Keep current personal sidebar layout** dismisses it. Publishing, applying and deleting take effect at once, and a deletion still checks that the offer is what it was.
+On a computer without a saved layout, Orbit also adds right sidebar views that need no input once. **Default right sidebar tabs** lets you review and reset the default tabs. You can undo this reset without applying a previous layout.
 
-In a personal workspace **Window layout and tabs** shows the notes you left open on another device and offers to open them here. They are added to the open tabs, and **Undo** takes that back. **Replace open tabs** is refused while you drag something or have an unsaved draft. In a team vault nothing is handed on yet, because the record would reach every member.
+### Team layouts and personal tabs
+
+A team maintainer can publish or delete a sidebar layout. A new suggestion appears in a single prompt, **Window layout and tabs** and the command palette. Nothing changes unless you accept. Applying a layout saves open editors, preserves local sizes and collapsed sections, and can be undone. **Keep current personal sidebar layout** dismisses the offer. Before deleting a layout, Orbit checks that it hasn’t changed.
+
+When a personal workspace syncs private records, **Window layout and tabs** can offer up to 40 Markdown tabs from another device. It skips private notes, notes of unknown sharing status and notes missing here. **Open alongside** adds tabs; **Undo** removes the additions. **Replace open tabs** first checks for active drags and unsaved drafts and refuses if either is present. Team workspaces don’t hand off tabs, since the record could expose your open notes to other members.
 
 ### What an agent can do
 
@@ -120,15 +116,15 @@ In a personal workspace **Window layout and tabs** shows the notes you left open
 | Text width | `layout.set-text-width`, `layout.reset-text-width` |
 | Start-up views and notes | `layout.set-startup-views`, `layout.open-startup-views` |
 | Ribbon, status bar and the state of the window | `layout.set-ribbon-prefs`, `layout.status`, `layout.save-device-state` |
-| Team layouts | `layout.publish-team-layout`, `layout.list-team-layouts`, `layout.apply-team-layout`, `layout.dismiss-team-layout`, `layout.restore-previous-sidebars`, `layout.delete-team-layout` |
+| Share and apply team layouts | `layout.publish-team-layout`, `layout.list-team-layouts`, `layout.apply-team-layout` |
 | Tabs from another device | `layout.save-tab-handoff`, `layout.list-device-tabs`, `layout.open-device-tabs` |
 | Default side tabs and the dialog | `layout.reset-sidebar-defaults`, `layout.open-offers` |
 
 Input, results and refusals are in the [window layout reference](../reference/layout.md).
 
-### Alone and on a phone
+### On a phone or tablet
 
-A personal workspace has no team layouts, and tabs are handed on only among your own devices. A phone or tablet gets no default sidebar tabs, no team layouts and no status bar; there the text width is changed from the command palette or the settings.
+Phones and tablets have no default sidebar tabs, team layouts or status bar. Adjust text width in settings or the command palette.
 
 ## Split view (`split`)
 
@@ -138,13 +134,17 @@ The split view is the file list of Orbit. It stacks Obsidian's own file lists in
 
 Every file belongs to one of two sections, **Human section** or **Agent section**, and the panes and the sidebar use the same assignment. The commands **Put this file into the Agent file section** and **Put this file into the Human file section** change it without moving the file. Several selected items change in one step, which can be undone. Agent logs and Agent notes stay collapsed in the Human panes until **Show or hide Agent logs** or **Show or hide Agent notes** reveals them, for a pane or for a folder.
 
-Rules decide the rest. **Device section rules** sends what matches to the Agent section, or with `!` in front to the Human section, and `AGENTS.md` is the rule a new device starts with. **Where file section moves save** decides whether a change becomes a vault rule that every device follows or stays on this device; a path that is not confirmed as shareable stays on this device in any case. Files that begin with a dot go to the Agent section at first, because programs write most of them, and they are listed only on request and only on a computer.
+Rules decide the rest. **Device section rules** sends matching paths to the Agent section; a leading `!` sends them to the Human section. `AGENTS.md` is the rule a new device starts with. Rules only control where a path is listed; they do not move files. **Where file section moves save** decides whether a change becomes a vault rule that every device follows or stays on this device. A path that is not confirmed as shareable stays on this device in any case.
+
+Files that begin with a dot start in the Agent section because programs write most of them. They appear only when you ask, and only on a computer. Even then, protected folders such as `.git`, `.obsidian` and `.trash` stay hidden.
 
 ### Panes, moves and history
 
 A pane can be created, renamed, reordered or hidden in **Manage panes**, and top-level folders can be assigned to it; a folder that is reassigned takes its contents along. Folder icons beside the name of a pane limit it to one folder. A pane collapses to one row, and dragging a divider saves both heights on this device. With a keyboard the dividers can be focused and resized, and a screen reader is told what changed.
 
-When files are moved, Orbit checks the rights of everything inside before it starts and at every step, updates the links that point to the moved files, and never replaces a file. If a move is interrupted, Orbit does not decide by itself what to do after a restart: it asks whether to move the rest, to take back what was moved or to leave it as it is. Dragging between panes does the same; on a phone you hold an item and choose **Move to a folder…**. **Undo the last action in Files** takes back the last step in the file list, whatever it was, and the history of this device keeps named snapshots that can be restored.
+When files are moved, Orbit checks rights for the destination and every item inside before starting and at each step. It updates links to the moved files and never overwrites an existing file. If a move is interrupted, Orbit does not decide on its own after a restart: it asks whether to finish the remaining moves, undo those already made or leave things as they are. Dragging between panes behaves the same way. On a phone, hold an item and choose **Move to a folder…**.
+
+**Undo the last action in Files** reverses an eligible move, section change, mark or device-rule edit. It leaves files in place if moving them back would overwrite another file. The history of this device keeps named snapshots that can be restored.
 
 ### What an agent can do
 
@@ -162,7 +162,7 @@ Input, results and refusals are in the [split view reference](../reference/split
 
 ### Alone and in a team
 
-In a team workspace a path that is confirmed as shared is written to shared records, and a private or unconfirmed path stays on this device; the folder of the signed-in member opens by itself. In a personal workspace the same rules apply without the member folders. On a phone the dividers are dragged with a finger, and files are put into the vault folder with the Files app instead of being dropped into the list.
+In a team workspace, a maintainer can save a section change for paths confirmed as shareable to the vault so every device uses it. Device-only changes stay here, as do private or unclassified paths. The signed-in member’s folder opens automatically. A personal workspace applies the same rules without member folders. On a phone, drag dividers with a finger. Put files into the vault folder with the Files app instead of dragging between panes.
 
 ## Settings (`config`)
 
@@ -170,15 +170,19 @@ Orbit has one entry in Obsidian's settings. Its pages are **General**, **Feature
 
 ### Find a setting, or say what is wrong
 
-**Find in settings** in the command palette opens the settings with the cursor in **Find**. The box takes a name or a phrase in either language, pinyin, a former name or a typo, and it lists settings, pages, features and the actions that are available now. A setting in the result shows what it is set to and where it stands, and can be changed there. The same words lead to the same place from the search of Obsidian's own settings.
+**Find in settings** in the command palette opens settings with the cursor in **Find**. It accepts a name or phrase in either language, pinyin, a former name or a typo, and lists settings, pages, features and the actions available now. An available, unlocked setting shows its value and scope and can be changed there. A result that belongs to another device explains where to use it. Obsidian’s own settings search finds setting names and aliases, but not every Orbit action.
 
-When no name matches, the sentence is read as a complaint, such as **I can't see the comments** or **A file is missing from the file list**. Orbit checks the declared causes in their order, names the first one that holds and offers its fix. A name that matches still comes first, and its settings stay available. The complaints and their causes are declared in one place.
+Describe the problem in **Find**, such as **I can't see the comments** or **A file is missing from the file list**. Orbit checks the declared causes in order, names the first one that holds and offers its fix. A matching setting name still comes first and its settings remain available. Complaints and their causes are declared in one place.
 
 ### Layers, locks and the first page
 
-A setting can carry a value for the team, for you and for this device. Its row says which of them is in force, who wrote it and when, and who has locked it, and it offers to take your own value back. A maintainer sees read-only marks on team settings and two lock signs, open and closed. When two maintainers change settings at the same time, both changes are merged key by key, and only the keys where they contradict each other are reported. A setting whose name denotes a secret or an executable, and a setting whose value is a path on this device, are never shared.
+A setting can have a team, personal and device value. Its row names which value applies, who set it and when, who locked it, and offers to restore your own value. A locked team value overrides device and personal choices. Otherwise, where allowed, the order is device, personal, team, then default. Members see team-only settings as read-only; maintainers can change them and lock or unlock supported settings. When two maintainers change settings together, Orbit merges key by key and reports only conflicting keys. Settings whose names refer to secrets or executables, and settings holding a device path, are never shared.
 
-Orbit opens one window by itself, and only on the very first start on a device: it says where to find Orbit and leads to the first steps. After that, only a setting that has no good default and is marked for the first page brings this page back, once; if Obsidian ends before the page is closed, it comes once more. Usage data is sent only after that page has been shown. If the settings of this device cannot be read, Orbit recovers them from the backup copy, says so, and blocks edits until the workspace is opened again. A damaged entry is set aside, and the last valid value of each layer is kept until you reset it.
+On a new device, Orbit can show a first-start page that says where to find Orbit and links to the guide. It does not show the welcome page after an upgrade from an earlier Orbit or when module guides are off. Later, settings marked for the first page can bring it back once, or once more if Obsidian ends before you close it.
+
+In builds with usage reporting, reporting is off by default. Orbit records that you have closed the page that explains it, and sends data only if you turn reporting on.
+
+If device settings are damaged, Orbit tries a verified backup. If a read fails or no usable copy remains, reopen the workspace before changing those settings. A damaged entry is set aside; the last valid value in each layer stays until you reset it.
 
 ### What an agent can do
 
@@ -194,7 +198,7 @@ Input, results and refusals are in the [settings reference](../reference/config.
 
 ### Alone and on a phone
 
-In a personal workspace the team pages and their search words are not there, and the settings of a person follow the synced workspace to the other devices. On a phone the actions of an account stand under **More**, and the choice of how this device stays in step is kept on the device itself.
+In a personal workspace the team pages and their search words are not there. Personal settings can follow the synced workspace to your other devices. On a phone, the actions of an account stand under **More**, and the choice of how this device stays in step is kept on the device itself.
 
 ## Diagnostics and maintenance (`system`)
 
@@ -210,26 +214,26 @@ This module handles two kinds of work. One is the guide: the pages you read insi
 
 ### The guide, the first steps and the tour
 
-**Guide** opens the built-in guide inside Orbit, offline and in the language of Obsidian. **Search the guide** looks through titles, questions, headings and text. A link in a page leads to another page or back. In a personal workspace the team pages are not shown, and a link to one leads to the common page it adds to. In a team workspace **Team guide** opens the team's own guide note when a maintainer has set **Guide note**.
+Run **Open the guide** to read the built-in guide offline in Orbit’s interface language, which follows Obsidian by default. **Search the guide** looks through titles, questions, headings and text. Links lead to another page or back. In a personal workspace team pages are not shown, and a link to one leads to the common page it adds to. In a team workspace **Team guide** opens the team’s own guide note when a maintainer has set **Guide note**.
 
-**First steps** stands above the first page of the guide: write down a task, comment on a note, find a setting, look around. In a team workspace your name and keeping in step with the team come first. Only the next step explains itself and carries its button, and **Read how** opens the page that explains it. A step is done when the records say so, not when it is ticked, and the list folds once you have begun.
+**First steps** stands at the top of the guide home: write down a task, comment on a note, find a setting and look around. In a team workspace, entering your name and keeping in step with the team come first. Only the next step explains itself and has its button; **Read how** appears only where a related guide is available. A step counts as done from your records, not from a tick. The list stays expanded until the available task and comment steps are complete.
 
-**Look around** starts the tour. Its card points at **The board**, **The inbox**, **Comments** and **Decisions**, one after another, and stays open while you try the place. Whatever cannot be opened here is passed over: a module that is off, or a place that belongs to a team. Close the card and the tour stops; it goes on from there when you start it again, on this device, also after a restart.
+Under **Look around**, choose **Start the tour**. Its card points at **The board**, **The inbox**, **Comments** and **Decisions** one after another, and stays open while you try the place. It skips what cannot be opened here: a module that is off or a team-only place. Closing the card stops the tour; start it again to continue where you stopped. Progress stays on this device and survives restarts.
 
 ### The card on first entry
 
-The first time a module opens on this device, a floating card points at its main controls, one at a time, and explains each one. You move through the steps one by one and can go back to an earlier one. Skipping closes the card at once. A button on the card opens the guide page that explains the step. The cards can be turned off on this device in one step, and the setting **Module guides on first entry** on the **General** page under **Advanced settings** turns them on and off at any time.
+On supported screens, the first time a module opens on this device, a floating card points at its main controls one at a time and explains each one. You can move through the steps and go back to an earlier one. Skipping closes the card at once. A button on the card opens the guide page that explains the step. You can turn module guide cards off on this device in one step; **Module guides on first entry** under **General** → **Advanced settings** turns them on and off at any time.
 
-A step whose control is not on the screen is passed over, and so is a step that only applies to a team. When the card closes, the module counts as seen on this device. **Module guides** on the guide page starts any of them again, and **Reset all guides** clears the record, so that each card comes back the next time its module opens. The card does not start while the tour runs or a dialog is open.
+A step whose control is not on the screen is passed over, and so is a step that only applies to a team. Finishing or skipping the guide marks the module as seen on this device; closing the window may not. Some dialogs have guides of their own. **Module guides** on the guide page replays any of them, and **Reset all guides** clears the record, so each card comes back the next time its module opens. A running tour or another blocking overlay can delay a card.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: onboarding-trigger-flow -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/onboarding-trigger-flow-en-dark.svg">
-    <img src="../assets/readme/onboarding-trigger-flow-en-light.svg" alt="The first time the board is opened, a frame marks the layout buttons and a small card below explains the controls of the board step by step; it can be skipped, and every later time only the tasks are shown. The card can be started again from the guide." width="100%">
+    <img src="../assets/readme/onboarding-trigger-flow-en-light.svg" alt="The first time the board is opened, a frame marks the layout buttons and a card explains the board controls step by step. After you finish or skip it, the card does not return on that device; start it again from the guide." width="100%">
   </picture><br>
-  <em>A guide card appears only the first time you enter a place, and you can skip it at any time.</em>
+  <em>A guide card appears on its own only the first time you enter a place, and you can finish or skip it at any time.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -252,24 +256,26 @@ A step whose control is not on the screen is passed over, and so is a step that 
 
 ### What needs attention
 
-When records cannot be read or an update is needed, a sign in the status bar of a computer and a mark under **Maintenance** stay until the problem is gone; on a phone the same problems are under **Maintenance**. **Device log** keeps the latest events of this device, each with a known step, a kind, counts, durations and the device time, and nothing else. **Copy for a report** copies recent entries with the version of Orbit and the exact times, without note content or personal details.
+When records cannot be read or an update is needed, a mark in the status bar of a computer and under **Maintenance** stays until the problem is gone; on a phone the same problems appear under **Maintenance**. **Device log** keeps up to 500 validated events of this device, each with a known step, a kind, counts, durations and the device time, and nothing else. **Copy for a report** copies recent entries with the version of Orbit and the exact times, without note content or personal details.
 
-A new version is offered only when the release is verified, and an offline check is kept apart from a confirmed build that has no newer release. A restart waits for running work and unsaved drafts, can be cancelled, pauses after a minute and checks the files again once the tabs are saved. If Orbit fails to start twice, it offers the build that ran for 30 seconds on this device, and later edits are not replaced.
+A new version is offered only when the release is verified. An offline check is kept separate from a confirmed build that has no newer release. A restart waits for running work and unsaved drafts, can be cancelled, pauses after a minute and checks files again once tabs are saved. After two failed starts, Orbit can offer a previously saved, verified older build when one is available; it does not overwrite later changes to the installation files.
 
-**Rebuild device caches** rebuilds the record indexes of this device in one step and reports how many entries it took and how long; notes, drafts, settings and unsynced work stay as they are. In a team workspace a maintainer previews obsolete shared files with their sizes and removes the approved set in one commit, and Orbit refuses while the branches are apart.
+**Rebuild device caches** rebuilds the record indexes of this device in one step and reports how many entries it handled and how long it took; notes, drafts, settings and unsynced work stay as they are. In a team workspace that uses Git, a maintainer can preview obsolete shared files with their sizes, then remove the approved set in one commit. The preview covers only retired indexes and silent device markers, and Git history keeps a copy. Orbit refuses while the branches are apart or sync is not settled. Notes, records, settings and unsynced changes are not removed; local copies may remain.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Open the guide | `system.open-guide` |
-| Start the tour and note what was seen | `system.start-tour`, `system.note-seen` |
-| Start a module guide, or reset them all | `system.start-module-guide`, `system.reset-module-guides` |
+| Look up the target page or section in the guide | `system.open-guide` |
+| Check tour progress | `system.start-tour` |
+| Check a module guide’s status | `system.start-module-guide` |
+| Mark a tour stop as seen on this device | `system.note-seen` |
+| Reset module guide records on this device | `system.reset-module-guides` |
 | Read and save the device log | `system.recent`, `system.stats`, `system.flush` |
 | Check for updates, open the release notes and the update guide | `system.check-build`, `system.release-notes`, `system.update-guide` |
 | Rebuild device caches | `system.clean-device` |
 
-Copying a report and restarting are for a person: `system.copy-report` and `system.restart` refuse an agent. Previewing and removing obsolete shared files is a maintainer's work on a computer, and an agent cannot call it. Input, results and refusals are in the [diagnostics and maintenance reference](../reference/system.md).
+Only a person can open the guide or start the on-screen tour or a module guide. Copying a report and restarting are for a person: `system.copy-report` and `system.restart` refuse an agent. Previewing and removing obsolete shared files is a maintainer’s work on a computer, and an agent cannot call it. Input, results and refusals are in the [diagnostics and maintenance reference](../reference/system.md).
 
 ## Related pages
 

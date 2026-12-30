@@ -1,4 +1,4 @@
-import { because, flag, list, one, setting, shown, text, whole } from "../../../src/contracts/config.ts";
+import { because, flag, list, one, setting, shown, text, whole, type Setting } from "../../../src/contracts/config.ts";
 
 const words = { zh: "一", en: "One" } as const;
 const common = { feature: "config.search" as const, for: "device" as const, agent: "may" as const, level: "main" as const, name: words, what: words };
@@ -55,7 +55,11 @@ export const right = [
   because(method, ["none"], null, words, words),
 ];
 
+const unspecified: Setting = width;
+
 export const wrong = [
+  // @ts-expect-error the default of an unspecified setting is not a known sync method
+  because(method, ["git"], unspecified.normal, words, words),
   // @ts-expect-error an option without a sentence in setting()
   setting({ ...common, id: "sync.method", type: one({ git: words, none: words }), normal: "git", at: "sync/method", says: { git: words } }),
   // @ts-expect-error a group that no page has in setting()

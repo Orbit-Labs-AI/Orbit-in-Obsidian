@@ -106,6 +106,31 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
         : ["outside", "orbit-board", "orbit", "other-1", ...race === "two writes" ? ["other-2"] : []]);
     });
   }
+  it("a short write on a full disk is not a plugin list change and never retries", async t => {
+    const { root, write } = await lab(t), d = setup(["orbit-board"]), original = d.files.get(plugins)!;
+    await write(plugins, original);
+    const open = fs.open;
+    let writes = 0;
+    t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (args[1] === "wx") handle.writeFile = async () => {
+        writes++;
+        await handle.write("[");
+        throw Object.assign(new Error("out of space"), { code: "ENOSPC" });
+      };
+      return handle;
+    });
+    const gate = new Switch({
+      ...d.machine,
+      replace: (path, before, after, check) => replaceVaultFile(root, path, before, after, check),
+      async wait() { assert.fail("no retry for a failed staged save"); },
+    });
+    await assert.rejects(gate.take(), { code: "ENOSPC" });
+    assert.equal(writes, 1);
+    assert.deepEqual(d.puts, []);
+    assert.equal(await readFile(join(root, plugins), "utf8"), original);
+    assert.deepEqual(await fs.readdir(join(root, conf)), ["community-plugins.json"]);
+  });
   for (const proof of ["carrierReady", "recordsReady", "allSent", "listIsLocal"] as const) {
     it("without " + proof + " not even a backup is written", async () => {
       const d = setup();

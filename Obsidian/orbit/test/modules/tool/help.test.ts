@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { emptyPackedGuide, packBytes, packGuide } from "../../../scripts/guide-pack.ts";
 import { drivers } from "../../../src/contracts/agent.ts";
+import { config } from "../../../src/contracts/config.ts";
 import { propertyModule } from "../../../src/contracts/property.ts";
 import { getHelp, isSideEffectFreeRead, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
@@ -135,6 +136,20 @@ test("the vault care skill submits the exact property preview and waits for appr
       ? /property\.list-changes.*choice.*property\.tidy-all.*wait.*(?:confirm|approv).*Orbit/i
       : /property\.list-changes.*choice.*原样.*property\.tidy-all.*等.*Orbit.*确认/);
   }
+});
+
+test("tool.help diagnoses configuration problems before any explicitly requested setting change", { tags: ["tool.help", "config.complaints"] }, async t => {
+  const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
+  const { world, device, orbit, me } = await start([
+    ...modules.filter(({ of }) => of === toolModule || of === config),
+    drive(host, () => ({})),
+  ]);
+  t.after(() => device.close());
+  await world.finish(orbit.part("agent").start());
+  await world.finish(orbit.part("tool").start());
+  const note = async (language: "zh" | "en") => (await world.finish(me.call(getHelp, { about: "config", language }))).out.text;
+  assert.match(await note("en"), /diagnose.*where to find it.*explicitly asks.*config\.update.*other settings unchanged/i);
+  assert.match(await note("zh"), /排查.*名称和位置.*明确要求.*config\.update.*其他设置保持原样/);
 });
 
 test("tool.help and tool.skills serve active catalogue, permissions, filtering, skills and pagination", { tags: ["tool.help", "tool.skills"] }, async () => {
