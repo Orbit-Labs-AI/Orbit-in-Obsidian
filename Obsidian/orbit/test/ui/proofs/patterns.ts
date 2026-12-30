@@ -543,6 +543,32 @@ export const patterns: readonly Proof[] = [
       assert.deepEqual(sib, { boxH: 385, thrFits: true, backCompact: true });
     },
   },
+  {
+    name: "the last line of a wrapped comment proof clears the sticky thread heading and its shadow",
+    tags: ["comment.side-view"],
+    async run({ screen }) {
+      await screen.run(() => {
+        orbit.settings.language.value = "zh";
+        orbit.stand("proof-thread", () => orbit.h(orbit.Page, { title: ["春季预算", "Spring budget"] }, [
+          orbit.h(orbit.ProofMark, { mode: "line", proof: { state: "unproven", why: "unsigned", device: "d", deviceName: null, signer: null, person: null } }),
+          orbit.h(orbit.Native, { mount(el) { el.hidden = true; el.parentElement!.classList.add("orbit-comment-drawer"); } }),
+          orbit.h(orbit.Thread, {
+            label: ["评论", "Comments"], says: orbit.sentence(["1 条评论", "1 comment"], {}),
+            entries: [{ id: "first", body: { key: "fee", draw(el) { el.textContent = "请核对预算。"; } } }],
+          }),
+        ]), "width:280px;height:520px;display:grid");
+      });
+      await screen.rest();
+      const { lines, bottom, paintTop } = await screen.run(() => {
+        const text = document.createRange(), head = document.querySelector<HTMLElement>("#proof-thread .orbit-thread-head")!;
+        text.selectNodeContents(document.querySelector("#proof-thread .orbit-proof-mark .orbit-chip > span:last-child")!);
+        const shadowY = getComputedStyle(head).boxShadow.match(/-?[\d.]+px/g)?.[1];
+        return { lines: text.getClientRects().length, bottom: text.getBoundingClientRect().bottom, paintTop: head.getBoundingClientRect().top + parseFloat(shadowY ?? "0") };
+      });
+      assert.ok(lines > 1);
+      assert.ok(bottom <= paintTop, `heading starts painting at ${paintTop}, before the text ends at ${bottom}`);
+    },
+  },
   ...late("talk"), ...late("exchange"),
   {
     name: "thread opens at firstUnread without jumping on new replies, keeps wheel scrolling steady over 200 entries, and announces every finished answer",
