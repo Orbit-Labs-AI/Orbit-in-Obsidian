@@ -37,7 +37,7 @@ test("a view that stands in for another ends both of its subscriptions when its 
   const listeners = new Map<string, () => void>();
   const extra = {
     getRoot: () => root,
-    get parent(): { currentTab: number; children: readonly unknown[] } { return { currentTab: selected, children: [leaf, extra] }; },
+    get parent(): { currentTab: number; children: unknown[] } { return { currentTab: selected, children: [leaf, extra] }; },
     detach: () => { duplicate = false; },
   };
   const leaf = {

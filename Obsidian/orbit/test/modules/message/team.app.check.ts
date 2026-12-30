@@ -42,6 +42,8 @@ const read = async (words: string) => {
   return call("message.get", { message: messages[0].message });
 };
 
+let colleagues: readonly string[] = [];
+
 await walk(session, hand, "message-team", ready, [["Requests and invitations are separate from delivery and mentions; reopening restores the draft, not the invitations", async () => {
   await hand.run(async () => {
     const { app } = window as any;
@@ -53,7 +55,8 @@ await walk(session, hand, "message-team", ready, [["Requests and invitations are
   });
   if (!(await call("guard.team-status")).verified) await call("guard.begin-team", { folder: "" });
   await call("identity.join", { name: "Ada" });
-  const { added: [lin, marta] } = await call("identity.create-member", { members: [{ name: "Lin" }, { name: "Marta" }, { name: "Nora" }] });
+  colleagues = (await call("identity.create-member", { members: [{ name: "Lin" }, { name: "Marta" }, { name: "Nora" }] })).added;
+  const [lin, marta] = colleagues;
   const size = (width: number) => send("Emulation.setDeviceMetricsOverride", { width, height: width === 390 ? 844 : 800, deviceScaleFactor: 1, mobile: width === 390 });
   const body = "Check the tide table with @Nora.";
   for (const language of ["en", "zh"] as const) {
@@ -139,4 +142,55 @@ await walk(session, hand, "message-team", ready, [["Requests and invitations are
   }
   await hand.until("the item shows the pending request", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Waiting for reply:"));
   assert.deepEqual((await call("message.get", { message })).waitingPeople, [{ person: lin, status: "waiting" }]);
+}], ["the request for a reply and the list of what one follows fit both languages at 1100 and 390 px, also with nobody left to ask", async () => {
+  const size = (width: number) => send("Emulation.setDeviceMetricsOverride", { width, height: width === 390 ? 844 : 800, deviceScaleFactor: 1, mobile: width === 390 });
+  const long = "把观测塔上的旧雷达拆下来，登记编号后运到新址 · Move the old radar from the observation tower to the new site before the April migration";
+  const { tasks: [task] } = await call("task.create", { title: long });
+  await call("notify.subscribe", { item: task, mode: "follow" });
+  await hand.run(async path => { const { vault } = (window as any).app; await vault.createFolder("Fieldwork"); await vault.create(path, "# 潮汐\n"); }, "Fieldwork/潮汐观测记录与候鸟迁徙核对表.md");
+  await call("document.ensure-key", { path: "Fieldwork/潮汐观测记录与候鸟迁徙核对表.md" });
+  await call("notify.subscribe", { path: "Fieldwork/潮汐观测记录与候鸟迁徙核对表.md", mode: "mute" });
+  const { messages: [{ message }] } = await call("message.list", { words: "Plain message" });
+  const shut = async () => {
+    for (let turn = 0; turn < 4 && await hand.run(() => !!document.querySelector(".orbit-dialog")); turn += 1) { await escape(); await new Promise(done => setTimeout(done, 150)); }
+    await closed();
+  };
+  const look = async (name: string, words: readonly string[]) => {
+    await hand.until(name + " says what it should", words => words.every(one => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].at(-1)?.innerText.includes(one)), words);
+    await hand.picture(name);
+    assert.deepEqual(await hand.run(() => {
+      const dialog = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].at(-1)!, box = dialog.getBoundingClientRect();
+      const out = [...dialog.querySelectorAll<HTMLElement>("button, input, p, a")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).filter(one => {
+        const { left, right } = one.getBoundingClientRect();
+        return left < box.left - 1 || right > box.right + 1;
+      }).map(one => one.innerText || one.className);
+      return { left: box.left >= -1, right: box.right <= innerWidth + 1, out };
+    }), { left: true, right: true, out: [] }, name);
+  };
+  const request = async (zh: boolean) => {
+    await call("detail.open", { item: message });
+    await press(zh ? "更多" : "More");
+    await press(zh ? "请人回复" : "Ask for a reply");
+  };
+  const everywhere = async (work: (zh: boolean, name: string) => Promise<void>) => {
+    for (const language of ["en", "zh"] as const) {
+      await call("config.update", { for: "person", set: { "ui.language": language === "zh" ? "zh-CN" : "en" } });
+      for (const width of [1100, 390]) { await size(width); await work(language === "zh", language + "-" + width); await shut(); }
+    }
+  };
+  await everywhere(async (zh, name) => {
+    await request(zh);
+    await look("ask-" + name, [zh ? "请谁回复" : "Who should reply?"]);
+    await shut();
+    await hand.run(async () => {
+      const plugin = (window as any).app.plugins.plugins.orbit;
+      await plugin.shell.open(plugin.running.orbit.part("notify").of.gives.find((one: { id: string }) => one.id === "notify.followed"), {});
+    });
+    await look("followed-" + name, [long, "潮汐观测记录", ...zh ? ["取消关注", "取消静音"] : ["Unfollow", "Unmute"]]);
+  });
+  await call("message.ask-people", { message, people: colleagues.slice(1) });
+  await everywhere(async (zh, name) => {
+    await request(zh);
+    await look("ask-nobody-" + name, [zh ? "没有其他成员可以请" : "There is nobody else to ask"]);
+  });
 }]]);

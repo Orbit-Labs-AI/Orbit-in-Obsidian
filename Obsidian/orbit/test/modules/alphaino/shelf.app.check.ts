@@ -173,7 +173,7 @@ await walk(session, hand, "chat shelf", async () => {
     await rest(250);
     await hand.press("Switch to blind model", "Claude Opus 5.6 · medium");
     await said("Plain Text · medium");
-    await said("Plain Text can’t see pictures, so this one is not sent.");
+    await said("Not sent because Plain Text can’t read images.");
 
     await hand.run(() => {
       const composer = document.querySelector<HTMLElement>(".orbit-chat-writing")!;

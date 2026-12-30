@@ -23,7 +23,7 @@ Choosing a tool doesn’t run it. If it will send text outside Orbit, check the 
 
 ## See beforehand what it reads and what it costs
 
-Check **Who is asked** below the paragraph or **Who is asked when you send** above the send button. Look for the agent, model, thinking level, paying account and destination. In a comment, open the arrow beside an agent and choose **Don’t ask it, keep only the name** to mention it without making a request.
+Check **Who is asked** below the paragraph or **Who is asked when you send** above the send button. Look for the agent, model, thinking level, paying account and destination. In a comment, open the arrow beside an agent and choose **Don’t ask for an answer** to mention it without making a request.
 
 To change **Model** or **Thinking level** for this request, select the value there or above **Ask** in the dialog. **Model default** resets the choice.
 

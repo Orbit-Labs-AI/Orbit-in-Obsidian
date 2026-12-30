@@ -152,6 +152,7 @@ export const Dialog = component({
   };
   /** How high everything around the content is. */
   const around = state(0);
+  let wrote = false;
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
@@ -165,7 +166,7 @@ export const Dialog = component({
     }
     rise();
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
-    if (ownHeight.value > box.peek().height + 24 && !writes()) look();
+    if (ownHeight.value > box.peek().height + 24 && !wrote) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";
@@ -202,10 +203,9 @@ export const Dialog = component({
 
   let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
   const topFor = (own: number) => { const { top, height: high } = room.peek(); return top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)); };
-  const writes = () => { const at = frame.current!.ownerDocument.activeElement; return Boolean(at?.matches(FIELD) && frame.current!.contains(at) && ((at as HTMLInputElement).value ?? at.textContent)); };
   /** What fills only after it has opened gets its room above; nothing goes down while somebody reads, and nothing moves while he writes. */
   const rise = () => {
-    if (!begun || moved || page.peek() || lent.peek() || layer.paired || writes()) return;
+    if (!begun || moved || page.peek() || lent.peek() || layer.paired || wrote) return;
     const top = topFor(ownHeight.peek()), at = box.peek();
     if (top < at.top) box.value = { ...at, top };
   };
@@ -256,6 +256,10 @@ export const Dialog = component({
       measure();
       if (inside.current?.contains(layer.element.ownerDocument.activeElement)) layer.keepSight();
     });
+    for (const type of ["input", "paste", "compositionstart"] as const) life.on(frame.current, type, event => {
+      const field = event.target as Element;
+      if (field.matches(FIELD) && !field.matches('select, [type="range"], [type="color"]')) wrote = true;
+    }, { capture: true });
     sizes.add(frame.current);
     sizes.add(head.current);
     sizes.add(inside.current!);

@@ -2,7 +2,7 @@ import { scores } from "../../../../src/contracts/metrics.ts";
 import { scoreOf, scoreSeries, type Amounts } from "../../../../src/modules/metrics/score.ts";
 import type { Answer, Asked, History, MetricId } from "../../../../src/contracts/metrics.ts";
 import type { Day } from "../../../../src/kernel/index.ts";
-import { addDays, daysBetween } from "../../../../src/shared/day.ts";
+import { addDays, dateWords, daysBetween } from "../../../../src/shared/day.ts";
 
 /** What a vault is like whose numbers are made by a rule: the same day always has the same. */
 export interface Vault {
@@ -35,6 +35,7 @@ const sum = (values: readonly (number | null)[]) => { const known = values.filte
 
 export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }: Asked, today: Day, vault: Vault): Answer {
   const last = to ?? today, from = addDays(last, 1 - days) as Day, list = Array.from({ length: days }, (_, at) => addDays(from, at) as Day), beforeFrom = addDays(from, -days) as Day;
+  const [startZh, startEn] = dateWords(vault.since, { base: to ?? today });
   const covered = beforeFrom >= vault.since && !vault.missing?.some(day => day >= beforeFrom && day < from), missing = list.filter(day => day < vault.since || vault.missing?.includes(day)), estimated = list.filter(day => vault.estimated?.includes(day));
   const headline = "f".repeat(60);
   const work = list.map(day => Object.fromEntries(metrics.filter(id => !id.startsWith("metrics.vault")).map(id => [id, on(id, day, vault) ?? 0])) as Amounts);
@@ -58,7 +59,7 @@ export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }:
     coverage: {
       from: vault.since, missing, estimated, history: vault.history ?? "none", here: [], people: null,
       says: [
-        ...missing.length && missing.length < days ? [{ zh: `写作从 ${vault.since} 开始统计。`, en: `Writing has been counted since ${vault.since}.` }] : missing.length ? [{ zh: "这段时间还没有统计写作。", en: "Writing wasn’t counted in this time." }] : [],
+        ...missing.length && missing.length < days ? [{ zh: `写作从 ${startZh} 开始统计。`, en: `Writing has been counted since ${startEn}.` }] : missing.length ? [{ zh: "这段时间还没有统计写作。", en: "Writing wasn’t counted in this time." }] : [],
         ...estimated.length ? [{ zh: `有 ${estimated.length} 天按文件时间估算，没有字数。`, en: `${estimated.length} days are estimated from the times of files, without words.` }] : [],
         ...vault.history === "failed" ? [{ zh: "暂时无法读取 Git 历史，已有统计数据保持不变。", en: "Git history cannot be read right now. The existing figures stay unchanged." }] : [],
       ],

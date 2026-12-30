@@ -207,20 +207,33 @@ export const PickerList = component({
     const byId = new Map(opts.map(o => [o.id, o]));
     const recentIds = readRecent(ui.host.keep, recentKey);
     const res = matcher.value.searchDetailed(q, { limit: MAX_ROWS + 1, recentIds });
-    const rows: PickerOption[] = [], folded = foldText(q).trim();
-    for (const hit of res.hits) {
-      if (!similar && hit.reason !== "reading" && !foldText(hit.matchedText).includes(folded)) continue;
-      const opt = hit.entry.data ?? byId.get(hit.id);
-      if (opt) rows.push(opt);
-    }
+    const folded = foldText(q).trim();
+    const optionsFor = (hits: typeof res.hits) => {
+      const rows: PickerOption[] = [];
+      for (const hit of hits) {
+        if (!similar && hit.reason !== "reading" && !foldText(hit.matchedText).includes(folded)) continue;
+        const opt = hit.entry.data ?? byId.get(hit.id);
+        if (opt) rows.push(opt);
+      }
+      return rows;
+    };
+    let rows = optionsFor(res.hits);
     const capped = rows.length > MAX_ROWS;
+    if (capped && rows.some(effectiveRefused)) {
+      // A page of unavailable matches must not hide a choice just beyond the cap.
+      const eligible = matcher.value.search(q, { limit: MAX_ROWS, recentIds, filter: entry => {
+        const option = entry.data ?? byId.get(entry.id);
+        return !!option && !effectiveRefused(option);
+      } });
+      rows = optionsFor(eligible).concat(rows.filter(effectiveRefused));
+    }
     return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: similar ? res.total : rows.length, capped };
   });
 
   const effectiveRefused = (option: PickerOption): Words | undefined => {
     if (option.refused) return option.refused;
     if (option.person?.kind === "agent" && option.person.unresolved) return ui.words("unresolved");
-    return undefined;
+    return draft?.limit(option.id);
   };
 
   const canCreate = derived(() => {
@@ -229,6 +242,20 @@ export const PickerList = component({
     if (!onCreate || !q) return false;
     const folded = foldText(q).trim();
     return !allOptions.value.some(o => foldText(o.label[0]).trim() === folded || foldText(o.label[1]).trim() === folded || foldText(o.id).trim() === folded);
+  });
+
+  const choices = derived(() => {
+    const { rows, total, capped } = matched.value;
+    const ready: PickerOption[] = [], refused: PickerOption[] = [];
+    for (const row of rows) (effectiveRefused(row) ? refused : ready).push(row);
+    if (canCreate.value) ready.push({ id: CREATE_OPTION, label: fill(ui.words("create"), { query: ui.props.value.spec.query.value.trim() }) });
+    return { rows: ready.concat(refused), count: ready.length, total, capped };
+  });
+  const active = derived(() => {
+    const { rows, count } = choices.value;
+    if (!count) return -1;
+    const id = activeId.value, at = rows.findIndex(row => row.id === id);
+    return at >= 0 && at < count ? at : 0;
   });
 
   const pickOption = (option: PickerOption, event: Event) => {
@@ -274,29 +301,19 @@ export const PickerList = component({
   };
 
   const moveActive = (delta: number) => {
-    const rows = matched.peek().rows;
-    const createAllowed = canCreate.peek();
-    const ids = [...rows.map(r => r.id), ...(createAllowed ? [CREATE_OPTION] : [])];
-    if (!ids.length) return;
-    const cur = activeId.peek() ?? ids[0] ?? null;
-    const idx = cur ? ids.indexOf(cur) : -1;
-    const nextIdx = idx < 0 ? (delta > 0 ? 0 : ids.length - 1) : (idx + delta + ids.length) % ids.length;
-    const next = ids[nextIdx]!;
+    const { rows, count } = choices.peek();
+    if (!count) return;
+    const nextIdx = (active.peek() + delta + count) % count;
+    const next = rows[nextIdx]!.id;
     activeId.value = next;
     const box = listRef.current;
     if (box && rows.length > 40) {
-      if (next === CREATE_OPTION) {
-        const target = Math.max(0, box.scrollHeight - box.clientHeight);
+      const estTop = nextIdx * ROW_ESTIMATE_PX;
+      const viewH = viewHeight.peek();
+      if (estTop < box.scrollTop || estTop + ROW_ESTIMATE_PX > box.scrollTop + viewH) {
+        const target = Math.max(0, estTop - Math.floor(viewH / 2));
         box.scrollTop = target;
         scrollTop.value = target;
-      } else {
-        const estTop = nextIdx * ROW_ESTIMATE_PX;
-        const viewH = viewHeight.peek();
-        if (estTop < box.scrollTop || estTop + ROW_ESTIMATE_PX > box.scrollTop + viewH) {
-          const target = Math.max(0, estTop - Math.floor(viewH / 2));
-          box.scrollTop = target;
-          scrollTop.value = target;
-        }
       }
     }
     ui.life.frame(() => {
@@ -327,19 +344,11 @@ export const PickerList = component({
       return;
     }
     if (key === "Enter" || (inline && key === "Tab")) {
-      const rows = matched.peek().rows;
-      const cur = activeId.peek() ?? rows[0]?.id ?? (canCreate.peek() ? CREATE_OPTION : null);
-      if (!cur) return;
-      if (cur === CREATE_OPTION) {
-        event.preventDefault();
-        triggerCreate(event);
-        return;
-      }
-      const opt = rows.find(r => r.id === cur);
-      if (opt) {
-        event.preventDefault();
-        pickOption(opt, event);
-      }
+      const { rows } = choices.peek();
+      if (rows.length) event.preventDefault();
+      const opt = rows[active.peek()];
+      if (opt?.id === CREATE_OPTION) triggerCreate(event);
+      else if (opt) pickOption(opt, event);
     }
   };
 
@@ -358,16 +367,13 @@ export const PickerList = component({
 
   return ({ spec }) => {
     const { label, multiple, selectedIds, query, showSearch, inline, thinking, onClose } = spec;
-    const { rows, total, capped } = matched.value;
+    const { rows, total, capped } = choices.value;
     const selected = selectedIds ? new Set(selectedIds()) : undefined;
     const chosen = (id: string) => draft?.chosen(id) ?? selected!.has(id);
     const showBox = !inline && (showSearch || allOptions.value.length > SEARCH_ABOVE);
-    const createAllowed = canCreate.value;
-    const curId = activeId.value && (activeId.value === CREATE_OPTION ? createAllowed : rows.some(r => r.id === activeId.value))
-      ? activeId.value
-      : (rows[0]?.id ?? (createAllowed ? CREATE_OPTION : null));
+    const curId = rows[active.value]?.id;
     const optIdOf = (id: string) => id === CREATE_OPTION ? ui.id("opt-create") : ui.id(`opt-v-${encodeOptId(id)}`);
-    const activeDomId = curId ? optIdOf(curId) : undefined;
+    const activeDomId = curId !== undefined ? optIdOf(curId) : undefined;
     const searching = query.value.trim().length > 0;
 
     const virtual = rows.length > 40;
@@ -378,10 +384,10 @@ export const PickerList = component({
     const spacer = (count: number) => virtual && count > 0 && createElement("div", {
       class: "orbit", style: { blockSize: `${count * ROW_ESTIMATE_PX}px` }, "aria-hidden": "true",
     });
-    const optionAttrs = (id: string) => ({
+    const optionAttrs = (id: string, disabled: boolean) => ({
       key: id, id: optIdOf(id), "data-opt": id, role: "option",
       onPointerMove: (event: PointerEvent) => {
-        if (event.pointerType === "mouse" && activeId.peek() !== id) activeId.value = id;
+        if (!disabled && event.pointerType === "mouse" && activeId.peek() !== id) activeId.value = id;
       },
     });
 
@@ -434,12 +440,15 @@ export const PickerList = component({
       spacer(startIdx),
       slice.map(option => {
         const refused = effectiveRefused(option);
-        const isChosen = chosen(option.id), blocked = refused ?? draft?.limit(option.id);
-        const isActive = curId === option.id;
-        const attrs = optionAttrs(option.id);
+        const isChosen = chosen(option.id), isActive = curId === option.id;
+        const attrs = optionAttrs(option.id, !!refused);
+        if (option.id === CREATE_OPTION) return createElement("div", {
+          ...ui.at("option", { on: isActive, create: true }), ...attrs, "aria-selected": false, onClick: triggerCreate,
+        }, createElement("span", ui.at("tick"), createElement(Icon, { name: "plus" })),
+        createElement("span", ui.at("body"), createElement("span", ui.at("title"), ui.say(option.label))));
         const grp = option.group ? ui.say(option.group) : null;
         const showGrp = !searching && grp !== null && grp !== lastGroup;
-        if (grp !== null) lastGroup = grp;
+        lastGroup = grp;
         const p = option.person, name = p?.name ?? ui.say(option.label);
         const detail = [
           refused && ui.say(refused),
@@ -450,15 +459,15 @@ export const PickerList = component({
           option.note && ui.say(option.note),
         ].filter(Boolean).join(" · ");
         return [
-          showGrp && createElement("div", { ...ui.at("group"), key: `g:${grp}`, role: "presentation" }, grp),
+          showGrp && createElement("div", { ...ui.at("group"), key: `g:${option.id}`, role: "presentation" }, grp),
           createElement("div", {
-            ...ui.at("option", { on: isActive, chosen: isChosen, refused: Boolean(blocked) }),
+            ...ui.at("option", { on: isActive, chosen: isChosen, refused: Boolean(refused) }),
             ...attrs,
             "aria-selected": isChosen,
-            "aria-disabled": blocked ? true : undefined,
+            "aria-disabled": refused ? true : undefined,
             "aria-describedby": refused ? `${attrs.id}-why` : undefined,
             onMouseDown: inline ? (event: MouseEvent) => { event.preventDefault(); } : undefined,
-            onClick: (event: Event) => { if (!blocked) pickOption(option, event); },
+            onClick: (event: Event) => pickOption(option, event),
           },
           createElement("span", ui.at("tick"), isChosen ? createElement(Icon, { name: "check" }) : null),
           createElement("span", ui.at("body"),
@@ -469,15 +478,7 @@ export const PickerList = component({
         ];
       }),
       spacer(rows.length - endIdx),
-      createAllowed && createElement("div", {
-        ...ui.at("option", { on: curId === CREATE_OPTION, create: true }),
-        ...optionAttrs(CREATE_OPTION),
-        "aria-selected": false,
-        onClick: triggerCreate,
-      },
-      createElement("span", ui.at("tick"), createElement(Icon, { name: "plus" })),
-      createElement("span", ui.at("body"), createElement("span", ui.at("title"), ui.say(fill(ui.words("create"), { query: query.value.trim() }))))),
-      rows.length === 0 && !createAllowed && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say(spec.empty ?? "empty"))),
+      rows.length === 0 && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say(spec.empty ?? "empty"))),
       capped && createElement("p", ui.at("more"), ui.say(fill(ui.words("more"), { shown: rows.length, total }))),
       thinking && thinkingLevels && thinkingLevels.length > 0 && createElement("div", ui.at("thinking"),
         createElement(Segmented, { label: ui.words("thinking"), options: thinkingLevels, value: thinking })),

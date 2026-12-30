@@ -27,6 +27,26 @@ const group = (which: Group) => {
 const groups: readonly Group[] = ["row at the right edge", "row at the left edge", "column at the right edge", "column beside a control", "row of a table", "head of a dialog", "alone at the right edge"];
 
 export const actions: readonly Proof[] = [
+  { name: "a field takes the space beside its action and both share the writing line", async run({ screen }) {
+    for (const width of [920, 350]) {
+      await screen.size(width + 40, 800, width === 350);
+      await screen.run(width => {
+        orbit.clear();
+        const label = ["快照名称", "Snapshot name"] as const, value = orbit.state("");
+        orbit.stand("snapshot", () => [
+          orbit.h(orbit.PlainField, { label, value, kind: "words" }),
+          orbit.h(orbit.TextField, { label, value }),
+        ].map(field => orbit.h(orbit.ActionRow, { label }, field, orbit.h(orbit.Button, { label: ["保存当前快照", "Save snapshot"], onPress() {} }))), `width:${width}px`);
+      }, width);
+      await screen.rest(50);
+      const rows = await screen.run(() => [...document.querySelectorAll("#snapshot .orbit-action-row")].map(row => {
+        const field = row.querySelector("input")!.getBoundingClientRect(), button = row.querySelector("button")!.getBoundingClientRect();
+        return { offset: field.top + field.height / 2 - button.top - button.height / 2, end: row.getBoundingClientRect().right - button.right, gap: button.left - field.right };
+      }));
+      assert.equal(rows.length, 2);
+      for (const row of rows) assert.ok(Math.abs(row.offset) <= 1 && Math.abs(row.end) <= 1 && row.gap >= 0 && row.gap < 32, JSON.stringify({ width, row }));
+    }
+  } },
   {
     name: "a thread's entry toolbar fits its row and keeps Home and End within the middle entry",
     async run({ screen }) {
