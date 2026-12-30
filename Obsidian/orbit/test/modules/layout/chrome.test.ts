@@ -51,17 +51,23 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
       await go(undefined);
     });
     const shown: { label: string; click(): void }[] = [], hide: (() => void)[] = [];
-    const menu = {
+    const makeMenu = (sink: typeof shown): object => ({
+      sections: ["open", "change", "danger"],
+      addSections() { return this; },
       addItem(draw: (item: unknown) => void) {
+        const childSink: typeof shown = [];
         const item = {
           label: "", click: () => {}, setSection() { return this; }, setTitle(label: string) { this.label = label; },
-          setWarning() {}, setIcon() {}, onClick(click: () => void) { this.click = click; },
+          setWarning() { return this; }, setIcon() { return this; }, onClick(click: () => void) { this.click = click; return this; },
+          setSubmenu() { return makeMenu(childSink); },
         };
         draw(item);
-        shown.push(item);
+        sink.push(item);
+        return this;
       },
       onHide(stop: () => void) { hide.push(stop); },
-    };
+    });
+    const menu = makeMenu(shown);
     let pressed: unknown;
     const add = (parts: ReturnType<typeof arrange>, paths: string[]) => intoMenu(menu as never, parts, state<"en">("en"), line => {
       pressed = line.onPress({ event: new Event("click") } as never);
@@ -71,7 +77,8 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
     add(arrange(lines("files-multi", { paths: [path] })), [path]);
     const names = shown.map(item => item.label);
     assert.deepEqual(names.slice(0, 2), ["Lock", "Keep agents out"]);
-    for (const label of ["Archive", "Delete with its tasks…", "Restore"]) assert.equal(names.filter(name => name === label).length, 1, label);
+    for (const label of ["Archive", "Delete with its tasks…"]) assert.equal(names.filter(name => name === label).length, 1, label);
+    assert.equal(names.filter(name => name === "Restore").length, 0, "Restore is not offered on a folder outside the archive with no move to undo");
     const first = shown.find(item => item.label === "Delete with its tasks…")!;
     first.click();
     await world.finish(Promise.resolve(pressed));

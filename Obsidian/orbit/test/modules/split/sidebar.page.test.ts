@@ -115,7 +115,7 @@ test("split panes hide away and folded native bodies and give each open pane its
         "html, body { margin: 0; height: 100%; }",
         ".host { display: flex; flex-direction: column; width: 260px; height: 420px; }",
         ".workspace-leaf-content { display: flex; flex-direction: column; }",
-        ".nav-files-container { flex: 1 1 0; }",
+        ".nav-files-container { flex: 1 1 0; padding: 4px 12px 24px 12px; }",
         ".tree-item-self { height: 24px; line-height: 24px; }",
       ].join("\n");
       document.head.append(style);

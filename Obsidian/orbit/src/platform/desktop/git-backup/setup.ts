@@ -61,11 +61,20 @@ function describe(where: Awaited<ReturnType<typeof destination>>, pause: boolean
   };
 }
 
+const syncWait = [50, 100, 200, 400, 800, 1_450] as const;
+const syncRunning = { zh: "这个仓库正在同步，请等同步结束后再试。", en: "This vault is syncing. Try again when the sync finishes." };
+
 async function locked<T>(folder: string, options: GitCarrierOptions, signal: AbortSignal,
-  run: (verify: () => Promise<void>) => Promise<T>, name?: string,
+  run: (verify: () => Promise<void>) => Promise<T>, name?: string, patience: readonly number[] = [],
 ) {
-  const unlock = await takeLock(folder, options.clock, signal, name);
-  if (!unlock) throw new Trouble("locked");
+  let unlock = await takeLock(folder, options.clock, signal, name);
+  for (const step of patience) {
+    if (unlock) break;
+    await options.clock.wait(step, signal);
+    signal.throwIfAborted();
+    unlock = await takeLock(folder, options.clock, signal, name);
+  }
+  if (!unlock) throw patience.length ? new Refusal("busy", syncRunning) : new Trouble("locked");
   try { return await run(unlock.verify); }
   finally { await unlock(); }
 }
@@ -209,7 +218,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
             };
             await timers.pause(valid, () => local.storage.write(local.approval, where.binding, valid));
             return true;
-          });
+          }, undefined, syncWait);
         } finally { await repo.dispose(); }
       }, "orbit-git-" + fingerprint(local.key) + ".lock");
     } catch (error) {

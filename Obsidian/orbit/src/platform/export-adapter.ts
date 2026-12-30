@@ -172,6 +172,7 @@ export interface PdfRenderHost {
   shared?(path: string): boolean;
   sharedTarget?(path: string): boolean;
   privateNote?(path: string): boolean;
+  rootRefusalWords?(path: string): { readonly zh: string; readonly en: string } | undefined;
   readonly isMacOS: boolean;
   desktop(): Promise<PdfDesktopBackend | null>;
   mobilePdf?(): Promise<MobilePdfBackend | null>;

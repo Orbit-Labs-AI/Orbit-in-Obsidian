@@ -91,7 +91,7 @@ export const stepRowsProofs: readonly Proof[] = [
       assert.equal(narrow.step, "第 2 步");
       assert.equal(narrow.stacked, true);
       assert.ok(narrow.u15Lines >= 2, `expected >= 2 wrapped lines at 360px/20px, got ${narrow.u15Lines}`);
-      assert.equal(narrow.clipped, false);
+      assert.equal(narrow.clipped, false, JSON.stringify(narrow));
     },
   },
   {
@@ -480,4 +480,29 @@ export const stepRowsProofs: readonly Proof[] = [
       assert.deepEqual(leaked, []);
     },
   },
+  { name: "on a finger a step row with its day is one line of 60 px, the day beside the name and still a 44 px target", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.run(() => {
+      orbit.clear();
+      const tasks: Task[] = [{ id: "t1", title: "向印厂要纸样", status: "todo" }], chosen = orbit.state<string | null>("t1");
+      orbit.stand("day", () => orbit.stepRows<Task>({
+        ...orbit.uglyEntries("sr-day", tasks),
+        chosen, other: id => ({ name: id }), onOpen: () => {},
+        steps: [{ step: 1, tasks: ["t1"], side: "here", meets: false }],
+        facts: [{ id: "due", name: ["截止", "Due"], width: 90, draw: () => orbit.h(orbit.EditableWord, { name: ["截止", "Due"], value: ["今天", "Today"], change: { turn() {} } }) }],
+      }), "width:358px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const stand = document.querySelector<HTMLElement>("#day"), item = stand?.querySelector<HTMLElement>(".orbit-step-rows-item");
+      if (!stand || !item) return { missing: (stand ?? document.body).innerHTML.slice(0, 500) };
+      const box = item.getBoundingClientRect();
+      const name = item.querySelector<HTMLElement>(".orbit-step-rows-open")!.getBoundingClientRect();
+      const fact = item.querySelector<HTMLElement>(".orbit-step-rows-fact .orbit-editable-word")!.getBoundingClientRect();
+      return { high: Math.round(box.height), sameLine: Math.abs((name.top + name.height / 2) - (fact.top + fact.height / 2)) < 8 && fact.left >= name.right - 1, target: fact.width >= 44 && fact.height >= 44 };
+    });
+    if ("missing" in seen) throw new Error(seen.missing);
+    assert.ok(Math.abs(seen.high - 60) <= 4, JSON.stringify(seen));
+    assert.deepEqual({ sameLine: seen.sameLine, target: seen.target }, { sameLine: true, target: true }, JSON.stringify(seen));
+  } },
 ];

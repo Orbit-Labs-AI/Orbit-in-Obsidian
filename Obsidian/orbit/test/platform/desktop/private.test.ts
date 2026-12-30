@@ -288,4 +288,22 @@ test("info/exclude handles subfolders, metacharacters, linked worktrees, missing
   assert.deepEqual([a, b], ["excluded", "excluded"]);
   const raceText = await readFile(join(raceRoot, ".git", "info", "exclude"), "utf8");
   assert.equal(raceText.match(/# BEGIN Orbit private folders/g)?.length, 1);
+
+  const hookRoot = await mkdtemp(join(tmpdir(), "orbit-exclude-hooks-"));
+  t.after(() => rm(hookRoot, { recursive: true, force: true }));
+  const hookGit = await initTeamRepo(hookRoot);
+  const hookExclude = join(hookRoot, ".git", "info", "exclude");
+  const hookBefore = await readFile(hookExclude);
+  const events: string[] = [];
+  let writtenBefore: Buffer | null | undefined, writtenAfter: Buffer | undefined;
+  assert.equal(await ensurePrivateFolder(async () => {
+    events.push("open");
+    return gitPrivateSession(hookGit);
+  }, signal, {
+    onWritten(write) { events.push("written"); writtenBefore = write.before; writtenAfter = write.after; },
+    onProven() { events.push("proven"); },
+  }), "excluded");
+  assert.deepEqual(events, ["open", "written", "open", "proven"]);
+  assert.ok(writtenBefore && writtenBefore.equals(hookBefore));
+  assert.ok(writtenAfter && writtenAfter.equals(await readFile(hookExclude)));
 });

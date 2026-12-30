@@ -18,7 +18,7 @@ const EDITION_WORDS: Record<LegacyEdition, Words> = {
 };
 const says = {
   title: ["切换 Orbit 插件", "Switch Orbit plugins"], act: ["切换并重新加载", "Switch and reload"],
-  reload: ["重新加载 Obsidian", "Reload Obsidian"], close: ["关闭", "Close"],
+  reload: ["重新加载 Obsidian", "Reload Obsidian"],
 } as const satisfies Record<string, Words>;
 const words = {
   details: ["详细信息", "Details"], shortcuts: ["{count}需要重新设置", "{count} to set again"],
@@ -313,11 +313,9 @@ export function openSwitch(
         deviceRows(),
         folds.value.length > 0 && h(Disclosure, { label: words.details, place: "transfer.details", folds: folds.value }),
         h(ActionRow, { label: says.title, end: [
-          h(Button, { key: "refresh", label: ["刷新", "Refresh"], onPress: reload }),
-          h(Button, { key: "close", label: says.close, onPress: () => form.layer.close("done") }),
           sleeping && offered.value && !needsReload.value && h(Button, { key: "act", label: says.act, tone: "main", onPress: run }),
           sleeping && needsReload.value && h(Button, { key: "reload", label: says.reload, tone: "main", onPress: () => d.reload() }),
-        ] }),
+        ] }, h(Button, { key: "refresh", label: ["刷新", "Refresh"], onPress: reload })),
       ];
     },
   });
