@@ -88,40 +88,47 @@ const open = (path: string, marks: Probe["marks"][string], late = 0) => hand.run
 }, path, marks, late);
 const ready = () => hand.until("the probe watches", () => "readingProbe" in window);
 
-/** The longest time the window stands still, in ms: the better of two, because others work on this machine too. */
 const measure = async (path: string, marks: Probe["marks"][string]) => {
-  const got = { opens: Infinity, changes: Infinity };
-  for (let turn = 0; turn < 2; turn++) {
-    const now = await hand.run(async (path: string, marks: Probe["marks"][string]) => {
-      const { app } = window as any, leaf = app.workspace.getLeaf(false), file = app.vault.getAbstractFileByPath(path), text = await app.vault.read(file);
-      await leaf.openFile(app.vault.getAbstractFileByPath("Other.md"), { state: { mode: "preview" } });
-      await new Promise(done => setTimeout(done, 200));
-      Object.assign(readingProbe, { marks: { [path]: marks }, late: 0 });
-      const until = async (wanted: string) => {
-        let before = performance.now(), longest = 0, still = 0;
-        for (const end = before + 9000; before < end && still < 40;) {
-          await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
-          const now = performance.now(), renderer = leaf.view.previewMode?.renderer;
-          longest = Math.max(longest, now - before);
-          still = leaf.view.file === file && renderer?.lastText === wanted && renderer.sections.every((one: any) => one.rendered) ? still + now - before : 0;
-          before = now;
-        }
-        return Math.round(longest);
-      };
-      void leaf.openFile(file, { state: { mode: "preview" } });
-      const opens = await until(text);
-      const next = "new words\n\n" + text, shifted = marks.map(one => ({ ...one, from: one.from! + 11, to: one.to! + 11 }));
-      readingProbe.marks[path] = shifted;
-      void app.vault.modify(file, next);
-      const changes = await until(next), drawn = document.querySelectorAll(".markdown-preview-view .orbit-note-mark").length;
-      await app.vault.modify(file, text);
-      return { opens, changes, drawn };
-    }, path, marks);
-    assert.equal(now.drawn > 0, marks.length > 0, path + " drew " + now.drawn);
-    got.opens = Math.min(got.opens, now.opens);
-    got.changes = Math.min(got.changes, now.changes);
+  const now = await hand.run(async (path: string, marks: Probe["marks"][string]) => {
+    const { app } = window as any, leaf = app.workspace.getLeaf(false), file = app.vault.getAbstractFileByPath(path), text = await app.vault.read(file);
+    await leaf.openFile(app.vault.getAbstractFileByPath("Other.md"), { state: { mode: "preview" } });
+    await new Promise(done => setTimeout(done, 200));
+    Object.assign(readingProbe, { marks: { [path]: marks }, late: 0 });
+    const until = async (wanted: string) => {
+      let before = performance.now(), longest = 0, still = 0;
+      for (const end = before + 9000; before < end && still < 40;) {
+        await new Promise(done => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0); });
+        const now = performance.now(), renderer = leaf.view.previewMode?.renderer;
+        longest = Math.max(longest, now - before);
+        still = leaf.view.file === file && renderer?.lastText === wanted && renderer.sections.every((one: any) => one.rendered) ? still + now - before : 0;
+        before = now;
+      }
+      if (still < 40) throw new Error(path + " did not finish rendering");
+      return Math.round(longest);
+    };
+    void leaf.openFile(file, { state: { mode: "preview" } });
+    const opens = await until(text);
+    const next = "new words\n\n" + text, shifted = marks.map(one => ({ ...one, from: one.from! + 11, to: one.to! + 11 }));
+    readingProbe.marks[path] = shifted;
+    void app.vault.modify(file, next);
+    const changes = await until(next), drawn = document.querySelectorAll(".markdown-preview-view .orbit-note-mark").length;
+    await app.vault.modify(file, text);
+    return { opens, changes, drawn };
+  }, path, marks);
+  if (path === "List.md") assert.equal(now.drawn, marks.length, "each list mark was drawn");
+  else assert.equal(now.drawn > 0, marks.length > 0, path + " drew " + now.drawn);
+  return now;
+};
+
+const pairedCost = async (path: string, marks: Probe["marks"][string]) => {
+  const opens: number[] = [], changes: number[] = [];
+  for (let pair = 0; pair < 5; pair++) {
+    const bare = await measure(path, []), marked = await measure(path, marks);
+    opens.push(marked.opens - bare.opens);
+    changes.push(marked.changes - bare.changes);
   }
-  return got;
+  const median = (times: number[]) => times.sort((a, b) => a - b)[Math.floor(times.length / 2)]!;
+  return { opens: median(opens), changes: median(changes) };
 };
 
 const steps: readonly (readonly [string, () => Promise<void>])[] = [
@@ -217,9 +224,9 @@ const steps: readonly (readonly [string, () => Promise<void>])[] = [
   ["in 1 MB a change costs what it costs without marks, and a list of 100 kB with 200 marks opens at once", async () => {
     const far = Array.from({ length: 200 }, (_, at) => ({ id: String(at), from: 7 + at * 5000, to: 30 + at * 5000 }));
     const items = Array.from({ length: 200 }, (_, at) => { const from = LIST.indexOf(line(at * 10)) + line(at * 10).indexOf("plan"); return { id: String(at), from, to: from + 4 }; });
-    const none = { big: await measure("Big.md", []), list: await measure("List.md", []) }, many = { big: await measure("Big.md", far), list: await measure("List.md", items) };
-    console.log("ms the window stands still:", JSON.stringify({ none, many }));
-    assert.ok(many.big.changes <= none.big.changes + 30 && many.list.opens <= none.list.opens + 200 && many.list.changes <= none.list.changes + 50, JSON.stringify({ none, many }));
+    const big = await pairedCost("Big.md", far), list = await pairedCost("List.md", items);
+    console.log("Median extra stall in ms across alternating unmarked/marked pairs to limit machine load noise:", JSON.stringify({ big, list }));
+    assert.ok(big.changes <= 30 && list.opens <= 200 && list.changes <= 50, JSON.stringify({ big, list }));
   }],
   ["at phone width an icon badge fits on the line and a doubtful block has a dotted outline", async () => {
     await hand.run(() => {
