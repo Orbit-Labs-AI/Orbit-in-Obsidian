@@ -19,7 +19,7 @@ needs: [agent, context]
 <!-- with: mention -->
 <!-- note: mention -->
 
-用 `mention.list` 查看本人或这个 Agent 在哪里被提到，回复前用 `mention.show-place` 读那一处的原文。
+用 `mention.list` 查看本人或这个 Agent 在哪里被提到，回复前先读那一处的原文。
 <!-- end -->
 
 <!-- with: docmodel -->
