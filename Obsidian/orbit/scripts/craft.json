@@ -11,10 +11,7 @@
     "src/modules/task/wire.ts": 1,
     "src/platform/services/links.ts": 4
   },
-  "circles": {
-    "src/kernel/gate.ts": 1,
-    "src/kernel/own.ts": 1
-  },
+  "circles": {},
   "ends": {
     "src/main.ts": 1,
     "src/modules/export/pdf/engine.ts": 1,
@@ -29,8 +26,9 @@
     "src/contracts/detail.ts": 7,
     "src/kernel/answers.ts": 1,
     "src/kernel/declare.ts": 30,
+    "src/kernel/doing.ts": 1,
     "src/kernel/follow.ts": 2,
-    "src/kernel/gate.ts": 27,
+    "src/kernel/gate.ts": 21,
     "src/kernel/orbit.ts": 13,
     "src/kernel/own.ts": 2,
     "src/kernel/part.ts": 3,
