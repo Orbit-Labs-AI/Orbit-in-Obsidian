@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { dialogs, offer, Refusal, settingsParts, updateSettings, type Draw, type Line, type Lines, type Of, type Setup, type Stay } from "../../../src/kernel/index.ts";
-import { beginTeam, beginTeamDialog, copyInvite, foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
+import { approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
 import { keptVersions, type KeptVersions, type Version } from "../../../src/contracts/guard.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../../src/contracts/sync.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -222,6 +222,84 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   assert.deepEqual(founders.acts?.[0]?.input, { folder: "", yieldTo: "bob" });
   assert.equal(founders.acts?.[0]?.name?.en, "Leave administration to Bob");
   two.end?.();
+});
+
+test("a verified maintainer reviews the exact team plugin build before approving or removing it", { tags: ["guard.unapproved-plugins"] }, async t => {
+  const { stay, parts, windows, orbit, world } = await open(t);
+  const dom = domHost(), doc = dom.win.document;
+  t.after(() => dom.dispose());
+  const id = "guard.plugin-build-dialog", pluginId = "harbour-log";
+  const assets = { "main.js": "a".repeat(64), "manifest.json": "b".repeat(64), "styles.css": "c".repeat(64) };
+  const writes: unknown[] = [];
+  let snapshot = status;
+  let current: string | undefined;
+  const local: Stay = {
+    ...stay,
+    setting: ((of: { id: string }) => of.id === gitCarries.id ? true : stay.setting(of as never)) as Stay["setting"],
+    answer(_op, _input, receive) { receive(snapshot as never, stay); return () => {}; },
+    get(of, key) {
+      if (of.id === approvedBuilds.id) return (key === "plugin:" + pluginId && current ? { pluginId, assets, $: { revision: current } } : undefined) as never;
+      return stay.get(of, key);
+    },
+    call(op, input, options) {
+      if (op.id === teamGuardStatus.id) return Promise.resolve({ out: snapshot }) as never;
+      writes.push([op.id, input, !!options?.press, options?.expect]);
+      return Promise.resolve({ out: { pluginId, approved: !current } }) as never;
+    },
+  };
+  const offered = (s: Status) => {
+    snapshot = s;
+    let lines: readonly Line[] = [];
+    const stop = parts.get(teamProtectionPart.id)!(local, next => { lines = next; });
+    stop?.();
+    return lines.flatMap(pressesOf).map(pressedId).includes(id);
+  };
+  assert.equal(offered({ ...status, maintains: false }), false);
+  assert.equal(offered({ ...status, verified: null }), false);
+  assert.ok(offered({ ...status, administrator: "bob" }), "the verified maintainer has a Team settings entry");
+  const draw = windows.get(id);
+  assert.ok(draw);
+  const settle = async () => { await world.run(); dom.flushFrames(); };
+  const click = async (label: string) => {
+    const button = [...doc.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith(label));
+    assert.ok(button, label + ": " + doc.body.textContent);
+    button.click();
+    await settle();
+  };
+  for (const remove of [false, true]) {
+    current = remove ? "approved-revision" : undefined;
+    const el = doc.createElement("div");
+    doc.body.append(el);
+    await draw({ el, host: dom.host, signal: stay.signal, input: {}, title() {}, close: () => el.remove(),
+      pressed: event => event ? orbit.press() : undefined }, local);
+    await settle();
+    const enter = async (at: number, value: string) => {
+      const field = el.querySelectorAll("input")[at]!;
+      field.value = value;
+      field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+      await settle();
+    };
+    await enter(0, pluginId);
+    if (!remove) {
+      await enter(1, "invalid");
+      await click("Review approval");
+      assert.ok(!doc.querySelector('[role="alertdialog"]'), "an invalid digest cannot be approved");
+      let at = 1;
+      for (const digest of Object.values(assets)) await enter(at++, digest);
+    }
+    const review = remove ? "Review removal" : "Review approval";
+    await click(review);
+    const text = doc.querySelector('[role="alertdialog"]')?.textContent ?? "";
+    assert.ok(text.includes(pluginId), text);
+    for (const [file, digest] of Object.entries(assets)) assert.ok(text.includes(file) && text.includes(digest), text);
+    await click("Cancel");
+    assert.equal(writes.length, Number(remove), "preview and cancellation do not write");
+    await click(review);
+    await click(remove ? "Remove approval" : "Approve build");
+    assert.deepEqual(writes.at(-1), [approvePluginBuild.id, remove ? { pluginId, remove: true } : { pluginId, assets }, true, current]);
+  }
+  assert.equal(writes.length, 2);
+  assert.deepEqual(dom.errors.map(String), []);
 });
 
 test("paths use a personal press, handover denies peers, and signing keys come only from the offered list", { tags: ["guard.top-level-folders", "guard.maintainer-signatures", "guard.hand-over-maintainers"] }, async t => {
