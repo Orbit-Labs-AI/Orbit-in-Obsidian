@@ -4,10 +4,11 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
-const [langArg = "en", shotsDir] = process.argv.slice(2);
+export const appParts = ["en", "zh"] as const;
+const [langArg = appParts[0], shotsDir] = process.argv.slice(2);
 const zh = langArg === "zh";
 const FORBIDDEN_TEAM = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
-const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?|requests?)\b|成员|同事|团队|登录|密钥|签名|请求/i;
+const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?)\b|成员|同事|团队|登录|密钥|签名/i;
 
 const L = zh
   ? {

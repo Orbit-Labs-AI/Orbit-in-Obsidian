@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [shots, scenario] = process.argv.slice(2);
+export const appParts = ["default", "acts", "long", "looks", "agent"] as const;
+const [scenario = appParts[0], shots] = process.argv.slice(2);
 const session = await openOrbitApp({ name: "task-discussion", deadlineMs: 120_000 });
 if (scenario === "agent") await installWith(session.pluginDir, resolve(import.meta.dirname, "../agent/stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "task-"));
@@ -49,9 +50,17 @@ const visuals = async () => {
       await frame();
       const name = [width, lang, dark ? "dark" : "light"].join("-");
       await hand.picture(name);
-      assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-thread, .orbit-thread *")].filter(el =>
-        el.clientWidth && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "visible"
-      ).map(el => el.className)), [], name);
+      const sideways = await hand.run(() => {
+        const box = document.querySelector<HTMLElement>(".orbit-dialog")!, body = box.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        const rect = box.getBoundingClientRect(), issues: string[] = [];
+        if (body.scrollWidth > body.clientWidth + 1) issues.push(`discussion body scrolls sideways: ${body.scrollWidth} > ${body.clientWidth}`);
+        for (const el of box.querySelectorAll<HTMLElement>(".orbit-thread, .orbit-thread *")) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.right > rect.right + 2) issues.push(`${el.className} overflows the dialog by ${Math.round(r.right - rect.right)}px`);
+        }
+        return issues.slice(0, 6);
+      });
+      assert.deepEqual(sideways, [], name);
     }
   }
 };
@@ -81,9 +90,12 @@ if (scenario === "acts") steps.push(
       return { x: rect.left + 20, y: rect.top + 12 };
     });
     await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-    await hand.reach("comment menu", () => [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(btn => btn.textContent?.trim() === "More actions"));
-    await hand.until("copy comment link", shows, "Copy link");
-    await hand.press("task from comment", "Make a task of it");
+    await hand.reach("task from comment", () => {
+      const entry = document.querySelector<HTMLElement>(".orbit-dialog [data-entry]")!;
+      return [...entry.querySelectorAll<HTMLElement>("button")].find(btn =>
+        btn.getClientRects().length && getComputedStyle(btn).visibility === "visible"
+        && [btn.getAttribute("aria-label"), btn.textContent?.trim(), btn.innerText.trim()].includes("Make a task of it"));
+    });
     await hand.until("task title and a link to this comment", () => {
       const fields = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content")];
       return fields.some(field => field.textContent === "Which boats?") && fields.some(field => field.textContent?.includes("Original comment"));
@@ -139,7 +151,11 @@ else if (scenario === "agent") steps.push(
     await hand.until("AlphainO in the picker", () => document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
     await hand.key("Enter", "Enter", 13);
     await hand.type(" which boats pay?");
-    await hand.until("the mention is active", shows, ", on ");
+    await hand.until("the mention is active", () => {
+      const text = document.body.innerText;
+      return text.includes("AlphainO") && text.includes("stand-in") && text.includes("Model default")
+        && text.includes("on the account nobody") && text.includes("The words go to nowhere.example.");
+    });
     await hand.picture("mention");
     await hand.press("ask", "Comment");
     await hand.until("a request", () => (window as any).standIn?.asked.length === 1);
@@ -155,6 +171,9 @@ else if (scenario === "agent") steps.push(
       const rows = document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]");
       return rows.length === 2 && rows[0]?.innerText.includes("which boats pay?") && rows[1]?.innerText.includes("Nine boats pay the harbour fee.");
     });
+    const answer = await hand.run(() => document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")[1]!.innerText);
+    assert.match(answer, /AlphainO/, "the answer names the agent: " + answer);
+    assert.match(answer, /stand[- ]?in/i, "the answer names the model: " + answer);
     await hand.picture("answer");
   }],
 );
