@@ -37,7 +37,7 @@ export function createTaskModule(options: TaskOptions = {}) {
       gives: {
         "task.block": taskKindCode,
         "task.block-tags": taskTagNamesSource(context),
-        "task.counted": countedTasks,
+        "task.counted": countedTasks(work),
         "task.dated": datedTasks(work),
         "task.erase-staying": createTaskEraseStaying(context),
         "task.follow-move": moving.follow,
