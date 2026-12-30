@@ -146,6 +146,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - Move, Close and the other dialog tools now line up at different text sizes, with one button’s width between icon centers.
 - When task details wrap on a phone, Add stays beside the last detail.
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
+- Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 
 ### Removed
 
