@@ -33,7 +33,7 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 
 ## Diagrams
 
-The diagrams are SVGs 1200 px wide. Each name has four files: one for each language and one for each colour scheme, with -en-light.svg, -en-dark.svg, -zh-light.svg and -zh-dark.svg at the end of the name. A light page shows the light file and a dark page shows the dark one.
+The diagrams are 1200 px wide. Each SVG has four versions, ending in -en-light.svg, -en-dark.svg, -zh-light.svg and -zh-dark.svg. The page selects the reader’s colour scheme and falls back to the light version. Each diagram has its own opaque background so that labels and lines stay visible even on a black page or when opened separately.
 
 | Diagram | What it shows |
 | --- | --- |
@@ -47,13 +47,13 @@ The diagrams are SVGs 1200 px wide. Each name has four files: one for each langu
 | search-pipeline | search by words and by meaning, running on this device |
 | onboarding-trigger-flow | a guide card appears the first time a place is opened |
 
-## Banner, golden O and marks
+## Front page marks
 
-The opening banner of each front page is hero-banner-en-light.svg, hero-banner-en-dark.svg, hero-banner-zh-light.svg or hero-banner-zh-dark.svg. It carries the golden O, the name, the one-line description and the marks of AlphainO and Obsidian on a transparent ground, without a ring, halo or card. The golden O alone is orbit-o-gold.svg on a light ground and orbit-o-gold-dark.svg on a dark ground. It keeps the exact path of the app icon in Orbit Brand, with the tile removed and the viewBox cropped so the ground and the centre stay transparent.
+Orbit, AlphainO and Obsidian appear side by side above the title. The title and description are page text, so they follow the page colours and wrap on narrow screens.
 
-- Orbit Labs supplied the Orbit marks: orbit-o-icon.svg and orbit-o-icon-night.svg from the app icon set in Orbit Brand, orbit-mark-ink.svg and orbit-mark-paper.svg from its mark set, and orbit-mark-product.svg from the Orbit in Obsidian product icon. The O keeps slate fill on a light ground and the champagne gradient on a dark one.
+- Orbit Labs supplied the 2026-10-31 app icon kit in Orbit Brand. The front pages and guides use orbit-o-icon.svg for light mode and orbit-o-icon-night.svg for dark mode, with the original background, spacing and colours intact.
 - Alphainfix, a founding member of Orbit, created the red panda Meimei for [AlphainO](https://github.com/Alphainfix/AlphainO). The mark alphaino-mark.svg comes from alphaino-panda-color in the icon source of AlphainO. Written consent for public redistribution remains on the release checklist.
-- The Obsidian mark obsidian-logo-gradient.svg is the original file from [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg), unmodified, shown on its own next to a link to [Obsidian](https://obsidian.md/) as the [brand guidelines](https://obsidian.md/brand) ask. Orbit Labs develops Orbit independently of Obsidian, and Obsidian does not endorse it.
+- The artwork in obsidian-logo-gradient.svg comes from [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg). Only line endings were normalised. The mark stands on its own and links to [Obsidian](https://obsidian.md/) as the [brand guidelines](https://obsidian.md/brand) ask. Orbit Labs develops Orbit independently of Obsidian, and Obsidian does not endorse it.
 
 ## Demonstration content
 
@@ -61,7 +61,7 @@ The vault, the people, the notes, the tasks, the comments, the answers and the f
 
 ## How the pictures are made again
 
-The diagrams come from small Python drawing scripts, with one layout for all four files of a name. They are checked on GitHub’s light and dark grounds at 1200 px for overlap, clipping and contrast before they go in. The banner and the golden O are drawn from the Orbit Brand path with the letters turned into shapes, so every system shows the same shapes.
+Python scripts draw each diagram in four versions from one layout. Fill the entire canvas with the background for that colour scheme before drawing any shapes or text. Check for overlap, clipping and contrast on black and white backgrounds at 1200 px and at phone width.
 
 The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data. One command takes all of them again in about ten minutes: `node Obsidian/orbit/test/pictures/take.ts`, followed by `zh` or `en` and the names of single plates if only those are wanted. It needs a Mac with Obsidian, Google Chrome and about 5 GB of free memory, and puts the finished plates into `pictures-taken/plates`.
 

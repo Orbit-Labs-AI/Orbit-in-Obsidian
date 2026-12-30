@@ -8,9 +8,11 @@ import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 export const appParts = ["solo", "team"] as const;
 const { part, shots: pictures } = appCheckArgs(appParts), team = part === "team";
 const note = process.platform === "win32" ? "Notes/Keep.md" : "Notes/Why?.md";
+const original = "Tide log\n\nNorth pier · 07:45\nWaves reached the first step. The marker by the stairs is visible again.\n\nNext reading: noon.\n";
 const changed = "---\r\nstatus: ready\r\n---\r\nstart\r\n";
 const session = await openOrbitApp({ name: team ? "guard-versions-team" : "guard-versions", deadlineMs: 155_000, seedFiles: {
   ...(team && { "Collaboration/team/marker.json": "{}" }),
+  "Notes/Tide log.md": original, "Research/访谈记录.md": "摘要\n", "Travel/Checklist.md": "Maps\n",
   [note]: "start\r\n", "Archive/X.md": "unchanged", "Notes/Excluded.md": "mine",
 } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures && join(pictures, team ? "versions-team-" : "versions-"));
@@ -36,6 +38,7 @@ try {
     await orbit.still();
     const write = (path: string) => plugin.pages.service.turn(path, { is: "orbit", module: "property", by: { person: orbit.person } },
       ({ raw }: { raw: string }) => ({ write: "---\r\nstatus: ready\r\n---\r\n" + raw, then: (ok: boolean) => ok }), new AbortController().signal);
+    for (const file of ["Research/访谈记录.md", "Travel/Checklist.md", "Notes/Tide log.md"]) await write(file);
     const kept = await write(note);
     const { file } = (await orbit.me.call(orbit.named("document.ensure-key"), { path: note })).out;
     if (!team) await orbit.me.call(orbit.named("comment.create"), { on: { item: file }, text: "A reason" });
@@ -63,6 +66,41 @@ try {
         return [text, await app.vault.adapter.read(note), (await call("show-version", { id: current.id })).text];
       }, note), ["start\r\n", "start\r\n", changed]);
     }
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
+    });
+    await hand.pressRow(zh ? "本机文件副本" : "Local file copies");
+    await hand.press("request the local list", zh ? "显示副本" : "Show copies");
+    const listReady = () => hand.until("the retained tide log", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")]
+      .some(row => row.getClientRects().length && row.innerText.includes("Tide log.md")));
+    const language = zh ? "zh" : "en";
+    const sizes = async (step: string) => {
+      for (const width of [1080, 360]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
+        await hand.picture(`copies-${language}-${step}-${width}`);
+      }
+    };
+    await listReady();
+    await sizes("list");
+    await hand.reach("open a retained copy", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")]
+      .find(row => row.getClientRects().length && row.innerText.includes("Tide log.md")));
+    await hand.until("saved text, not the current file", () => [...document.querySelectorAll("pre")]
+      .some(node => node.innerText.includes("North pier") && !node.innerText.includes("status: ready")));
+    await sizes("preview");
+    await hand.press("review restoration", zh ? "恢复" : "Restore");
+    await hand.until("confirm the exact path", () => document.querySelector('[role="alertdialog"]')?.textContent?.includes("Notes/Tide log.md"));
+    const tide = () => hand.run(() => (window as any).app.vault.adapter.read("Notes/Tide log.md"));
+    assert.ok((await tide()).includes("status: ready"));
+    if (zh) {
+      await hand.press("restore the whole file", "恢复文件");
+      await hand.until("the saved version has returned", async original => (await (window as any).app.vault.adapter.read("Notes/Tide log.md")) === original, original);
+    } else {
+      await hand.press("leave it untouched", "Cancel");
+      await hand.key("Escape", "Escape", 27);
+      assert.ok((await tide()).includes("status: ready"));
+    }
+    await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" });

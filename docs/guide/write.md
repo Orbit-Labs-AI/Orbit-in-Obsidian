@@ -2,57 +2,62 @@
 
 English | [简体中文](write.zh-CN.md)
 
-Wherever you write sentences, from task descriptions and comments to review notes, questions for an agent, memories, issues and forms inside a note, Orbit uses Obsidian's own editor, so writing there works much like writing in a note. Names, numbers, paths and searches stay plain fields. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
+Type `/` for formatting or paste a picture while writing. Orbit uses Obsidian’s editor for task descriptions, comments, reviews, questions for agents, memories, issues and forms in notes. Names, numbers, paths and searches use plain fields. If Live Preview is unavailable, Orbit explains why and opens a plain Markdown editor.
 
 ## Insert something with /
 
-Use `/` when you want to insert headings, lists, links, tables, code blocks, math, callouts, attachments or formatting without typing Markdown symbols by hand.
+In a note or an Orbit text field, type `/` at the start of a line, after a space or after an opening bracket. Type a few letters, then press Enter to insert the match or tap a row. A space or Escape closes the menu.
 
-Type `/` at the start of a line, after a space, or after an opening bracket, inside a note body or an Orbit text field. Type a few letters to narrow the list; spaces close the menu. Press Enter to choose the match for what you typed, click a row to choose what you see, or press Escape to close the menu without inserting anything.
+Insert headings, lists, links, tables, code blocks, formulas, callouts, attachments and text formats. Only the note body also offers templates, citations, decisions and interactive blocks. Single-line fields such as titles and decision options offer only inline formatting and links. The menu stays closed in properties, code, math and Markdown comments, and immediately after `[[`.
 
-Single-line fields (such as titles and decision options) show only inline formatting and link commands, not headings, lists or tables. The menu stays closed inside note properties, code blocks, inline code, math, comments, and right after `[[`.
-
-Inside a field, opening the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) shows only text commands that are safe for that field. Picked names that wait to be sent work in the note body itself, not inside a table cell or a canvas card.
+In a field, the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) lists only text commands that work there.
 
 ## Paste pictures and text
 
-Paste pictures or web text directly into an Orbit field or dialog when you want them kept as Markdown and attachments beside the note, without saving files manually first.
-
-A pasted or dropped picture is saved using the note's attachment location and inserted as an embed. Web text is converted to Markdown as you paste. A pasted `@` name stays plain text and asks nobody.
+Paste or drop a picture into an Orbit field or dialog. Orbit saves it in the note’s attachment location and embeds it in the text. Pasted web text becomes Markdown. See [link cards](cards.md) for web addresses. Pasting an `@` name leaves it as text and sends no request.
 
 ## Write in a task or comment as in a note
 
-Multi-line fields behave like a note, so you can read links, tick checkboxes and edit text without leaving the task, comment or decision. Single-line fields take links, mentions and formulas while staying on one line with no blocks.
+Follow links, open tags and tick checkboxes directly in a title or description. To edit, click the text or focus it and press Enter. Leave the field to save. A single line can include links, mentions and formulas.
 
-Rendered titles and descriptions stay interactive where they stand: follow a link, click a tag, or tick a checkbox directly. To edit the text, click it (or press Enter when it is focused), then leave the field to save.
+Use the form’s button, such as **Send** or **Save**. On a computer, Cmd+Enter (Ctrl+Enter on Windows and Linux) submits the field. In a note it sends [pending requests](ask-agent.md) in the current paragraph. You can queue them in the body, but not in a table cell or Canvas card.
 
-- Use the form's button (such as **Send** or **Save**) to submit with a mouse or finger. On a computer, Cmd+Enter (Ctrl+Enter on Windows and Linux) sends in a field, or asks waiting names in the current paragraph of a note.
-- In a multi-line field, Enter starts a new line (and continues lists, tables or code blocks); in a single-line field, Enter saves or sends.
-- Outside lists and code blocks, Tab moves to the next control. Inside a list, Tab indents; press Control+Shift+M on macOS (Control+M on Windows and Linux) and then Tab to leave the list.
-- In a multi-line composer (such as a new comment or reply), Escape leaves the field and keeps your unsent draft; in an in-place multi-line field (such as an existing task description), Escape leaves and saves unless a conflict, failed save, or restored draft still needs your choice; in a single-line field, Escape restores the saved text. None of these keys interrupt a word being composed in an input method.
+- Enter saves or submits a single line. In a multi-line field it starts a new line and continues lists, tables and code blocks.
+- Tab moves to the next control outside lists and code blocks. In a list it indents. To leave the list, press Control+Shift+M on macOS (Control+M on Windows and Linux), then Tab.
+- Escape restores the saved text in a single line. It keeps an unsent comment or reply as a draft. In an existing multi-line field, such as a task description, it saves and exits unless a conflict, failed save or restored draft needs your attention.
 
-Unsent words stay on this device until you send or discard them, so closing a window or restarting Obsidian keeps them. When you return to an unsaved field, Orbit shows **Save** and **Throw away**. Only confirmed drafts count as kept; if this device cannot store drafts, Orbit warns you to send before closing Obsidian.
+These keys wait until you finish composing a word with an input method.
+
+Orbit saves drafts as you type. Only confirmed saves survive a restart. If Orbit can’t save a draft, send it before closing Obsidian. When you return to a field, choose **Save** or **Throw away**.
+
+Run **Open unsent drafts** to continue or delete a draft on this device. You can undo deletion. Agents can list drafts but must ask before deleting them. At 200 drafts, a successful new save replaces the oldest closed draft. Orbit removes dated, closed drafts after 90 days of use without a change.
 
 ## Move, split and reuse blocks
 
-Select a passage and choose **Move to another note…**. Search for a note or heading, then press Enter. Your last destination appears first. To make a new note, type a title and choose the option to create a note. On a computer you can also drag the selection handle in the note header to a block in another open note. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
+Select a passage and choose **Move to another note…** in the editor menu or **Move the selection to another note…** in the command palette. Search for a note or heading and press Enter. The last destination comes first. To create a note, type its title and choose the new note option. On a computer, you can also drag the selection handle in the note header onto a block in another open note.
 
-Orbit copies the passage before removing it. If another editor changes the source in between, look in both notes: Orbit keeps the copy and leaves the changed source alone. Press **Undo** in the short notice to take the move back. Orbit will not erase the copy if it cannot first restore the original.
+Footnotes and link definitions move with the passage. If a reference can’t be updated, a link stays behind even if you normally leave nothing. A thread follows only if both notes are shared and all its passages move together. Tasks follow their checkboxes by ID or, without an ID, by unique position. Private threads and tasks stay put. Moving and undoing never post replies or wake agents.
 
-Split at a heading level to make a note for each section. Orbit checks all the names before writing. Links between sections follow them. Join all the untouched sections back into the original note in order to restore its text. Join notes in the order you want, with the destination first. Orbit keeps its properties, combines tags and alternative note names, and moves the other notes to the trash only after saving the combined note. Undo restores those notes before removing the copy. If a name is taken, the new note and the combined text both stay. If a note has unfinished Markdown, such as an unclosed code block, fix it before joining. Orbit checks each source before moving any of them to the trash.
+Orbit copies the text first. If another editor changes the source before removal, check both notes: Orbit keeps the copy and leaves the changed source intact. Press **Undo** in the notice to reverse a move. Orbit restores the original before removing the copy.
 
-A discussion moves only when all its selected words move together and both notes are shared. A task follows its checkbox by ID, or by its unique position if it has no ID. A move or undo does not post a reply or wake an agent. Private discussions and tasks stay in place.
+Run **Split at headings…** and choose a heading level. Orbit checks all section names before creating a note for each section and updating links between them. To restore the original text, rejoin all unedited sections in order.
 
-Choose **Show in another note…** and **Live embed** to keep one editable original. Orbit adds a block ID if needed. In the other note, put the cursor in the standalone embed and choose **Edit original…** from the editor menu. Check the source path and block ID above the text before you press **Save original**. If either note changes or you cannot edit the source, the dialog keeps your words so you can copy them. A **Dated copy** has a source link but no option to edit the original.
+Choose **Join notes…** in the command palette or file menu. Put the destination first, then add the other notes in reading order. Fix unfinished Markdown such as unclosed code blocks first. Orbit keeps the destination’s properties, combines tags and other names, saves the result and checks each source before moving it to the trash. Undo restores the sources first. If a name is taken, both the new note and the combined text remain.
+
+Select a passage and choose **Show in another note…** in the editor menu. A **Live embed** lets anyone with edit access change the same original. Orbit adds a block ID if needed. A **Dated copy** links back to the source, but editing it leaves the original untouched.
+
+To edit the original, put the cursor in a standalone live embed and choose **Edit original…** from the editor menu. Check the source path and block ID above the text before you press **Save original**. If either note changes or you can’t edit the source, the dialog keeps your words so you can copy them.
 
 ## Show a task, decision or message in the text
 
-A task, decision, thread or other item in a note appears as a link that shows its present title and state, or as a card with its title, state, one sentence and the next step when the link stands alone with `card` after its address. A task or decision on its own line can become a live block: tick it or answer it there, while its title and ID stay in the note. Paste an item's address to get its title at once and a strip for link, card or live block; change the form from its menu, which offers only what fits the place and kind.
+Paste an item’s address to insert its title. Use the toolbar or item menu to choose a format available at that position:
 
-A card's button runs the next step with the same rights and Undo as on its own page. Opening a note never changes it; after a rename, an old title in a note changes only when the note check, an agent or you ask. A message in a note has its own block, described in [Show messages in a note](messages.md#show-messages-in-a-note).
+- A link shows the current title and state of a task, decision, thread or other item.
+- For a card, put the link on its own line and add a quoted title, as in `[Title](obsidian://orbit?task=… "card")`. The card adds a summary and the next action. The button has the same permissions and undo options as the item itself.
+- A task or decision on its own line can become a live block. Tick the task or answer the question there. The note keeps the title and ID. [Messages use their own block](messages.md#show-messages-in-a-note).
+
+Opening the note doesn’t rewrite a saved title after an item is renamed. You, an agent or a [note check](check-note.md) can request an update.
 
 ## When the note changes while you write
 
-When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit joins non-overlapping edits automatically and stops before overwriting conflicting changes so you never lose your words silently.
-
-On a conflict, Orbit shows the other version below the field and offers **Keep mine** and **Take theirs**. Choose which version to continue with, then save or send. If you are composing a word in an input method when the change arrives, Orbit waits until you finish composing before asking.
+If another device or program changes a field as you type, Orbit merges edits to different parts. If they overlap, it shows the other version below the field after you finish composing the current word. Choose **Keep mine** or **Take theirs**, then save or send. For conflicting files, see [two versions](two-versions.md).

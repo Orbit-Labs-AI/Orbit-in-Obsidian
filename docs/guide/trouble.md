@@ -2,38 +2,42 @@
 
 English | [简体中文](trouble.zh-CN.md)
 
-Open **Maintenance** in Orbit settings, or click the Orbit notice in the desktop status bar when one appears, to see what needs attention, take back a recent change, or copy a safe device report.
+Open **Maintenance** in Orbit settings to check a warning or [copy a diagnostic report](#report-a-problem). On a computer, you can also select the Orbit warning in the status bar.
 
 ## Let Orbit look for it
 
-When Orbit cannot read some records or finds records from a newer version, it marks **Maintenance** in settings on computers and phones and shows a notice in the desktop status bar. Press **Review problem** (or open **Diagnostics and maintenance** from the status bar) to see what is affected and whether an update is needed. Your work stays intact, and the warning clears once the records can be read again.
+When Orbit can’t read records, including records in a newer format, it flags **Maintenance** on both computers and phones. Choose **Review problem** to open **Diagnostics and maintenance**. Check which records are affected and whether to update Orbit. The records stay intact. The warning clears when Orbit can read them again.
 
-Orbit watches for moved, missing and returning files and checks once at startup. Under **Archive, trash and attachments** in Orbit settings, press **Review** to see items whose note is archived or gone, stopped moves, duplicate notes, unused attachments and expired archived files. Choose **Archive** or **Keep** for an item without a note, or **Try again** on a stopped move. Beside **Archived and deleted**, press **Show** to see past moves, press **Try again** if one stopped, or **Restore**.
+Orbit checks for missing, moved and returning files at startup and as you work. In **Archive, trash and attachments**, choose **Review** to find items whose note is archived or gone, interrupted moves, duplicate notes, unused attachments and expired archives.
 
-If a setting or feature seems missing or switched off, see [Say what is wrong, or find a setting](settings.md#say-what-is-wrong-or-find-a-setting). If two devices changed the same note, see [Choose between two versions](two-versions.md#choose-between-two-versions).
+For an item without a note, choose **Archive**, **Keep** or, when available, **Delete**. For a stopped move, choose **Try again** here or in [the archive and deletion history](files.md#bring-something-back).
+
+For a missing feature, [search settings](settings.md#say-what-is-wrong-or-find-a-setting). If two devices edited the same note, [compare the versions](two-versions.md#choose-between-two-versions).
 
 ## Take a change back
 
-Press **Undo** in the notice right after an action, or use undo in the note or view where offered. You can take back what you or your agent did; an agent can undo only its own changes.
+Choose **Undo** in the notice just after an action, or in the note or view if offered. You can undo your changes and your agent’s. An agent can undo only its own.
 
-Before reversing a change, Orbit checks the target and current rules again. If a field has changed since, Orbit leaves that newer value untouched instead of overwriting it. Erased records cannot be restored, and if the earlier state had competing versions, Orbit asks you to choose again. Erasing a comment for good also erases the passage of the note that it quoted once nothing else points at it, together with this device's cached inbox excerpt; a passage another item still points at, or a shared one you may not erase, stays.
+Orbit rechecks permissions and keeps newer edits to the same field. If the previous state had competing versions, Orbit asks you to choose again.
+
+A deleted record may be recoverable. Permanent erasure cannot be undone. Erasing a comment leaves the note text intact and clears the cached inbox excerpt on this device. Orbit removes its stored quotation and position only when nothing else points to them and you have permission to erase them.
 
 ## When a change is held back
 
-If a note is locked, the bar at the top explains why it is read-only and offers **Unlock** when you may open it again.
+For a read-only note, check the bar at the top. It explains the lock and offers **Unlock** if you can lift it.
 
-On a computer using Git sync, a file that cannot be sent or received yet stays untouched on this device and appears under sync status (see [Choose between two versions](two-versions.md#choose-between-two-versions)). Read the reason shown beside the file; nothing is lost while it waits. Depending on the reason, you can send your local version or take the other version. Taking the other version saves a copy of your local file on this device for 30 days. If the file changes while you decide, Orbit stops and asks you to look again. Phones and tablets use Obsidian Sync, which sends files without holding them back, though locked notes remain read-only there.
+For a file held by Git sync, check the reason in sync status on your computer. The local file stays in place while you [decide which copy to use](two-versions.md#choose-between-two-versions). Phones and tablets have no Git hold list. Notes can still be locked there when you use Obsidian Sync.
 
 ## What you can always do
 
-You can safely restart Obsidian, switch a feature off and back on in Orbit settings, press **Rebuild caches** under **Maintenance** to rebuild local indexes without touching notes, drafts, settings or unsynced changes, or replace only `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/orbit/` while keeping `data.json`.
+Restart Obsidian, [switch a feature off and back on](settings.md#switch-a-feature-off) or [replace the plugin files](start.md#update-orbit). To rebuild local indexes, open **Maintenance** → **Advanced settings** and choose **Rebuild** beside **Rebuild device caches**. This leaves notes, drafts, settings and unsynced changes alone.
 
-Never edit, rename or delete the `Orbit-Ob/` folder where Orbit stores its records.
+Never edit, rename or delete `Orbit-Ob/`. It contains Orbit’s records.
 
 ## Report a problem
 
-Orbit keeps up to 500 recent diagnostic entries on this device: the Orbit version, known steps, entry kind (error, warning, refused, slow, information or resolved), counts, durations and times. No note text, file paths, addresses, tokens or personal details are recorded.
+In **Maintenance** → **Advanced settings**, choose **Show** beside **Device log**. Use **Search the device log** to filter the list.
 
-Open **Maintenance** in Orbit settings, expand the advanced tools, and choose **Open log** beside **Device log**. Use **Search the device log** to read and filter entries before sharing.
+Orbit keeps up to 500 entries on this device. Each records a known step, time and type (error, warning, refused, slow, information or resolved), sometimes a count or duration in milliseconds. Entries exclude note text, file paths, addresses, tokens and personal details.
 
-Press **Copy for a report** (also available inside **Review problem**) to copy the Orbit version and all recent entries with exact UTC times to your clipboard. Orbit sends nothing on its own; paste the copied report where you are reporting the issue.
+**Copy for a report** copies all retained entries, even those hidden by a filter, with exact UTC times and the Orbit version. You can also copy from **Review problem**. Nothing is sent by copying. Check the text before pasting it into a report.
