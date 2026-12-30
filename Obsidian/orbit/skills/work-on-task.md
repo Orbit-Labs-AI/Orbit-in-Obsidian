@@ -1,6 +1,6 @@
 ---
 name: work-on-task
-description: Do a task of this vault that was given to you, split one as somebody asks, or say what comes next. Not for a comment or a note that belongs to no task.
+description: Suggest a next action, split a task, or do assigned work. For a standalone note or question, use the relevant skill instead.
 needs: [task]
 ---
 
@@ -10,25 +10,21 @@ English | [简体中文](work-on-task.zh-CN.md)
 
 <!-- note: task -->
 
-1. Do what was asked and nothing else. These are three different requests:
-   - *What comes next?* List the ready items with `task.list` and `{"filters":{"next":[true]}}`, answer, and stop. A question writes nothing.
-   - *Split this task.* Read it as in step 2, split it with `task.split`, and do not start the parts.
-   - *Do this task.* Go on with step 2.
-
-   With a title and no key, look for it with `task.list` and `{"search":"…"}`. If several fit, ask which one is meant.
-2. Read all of it before you write. In the answer of `task.get`, `step` names the step that is open to you, `mayNot` lists the refused operations with their reasons, `waiting` shows the prerequisites that are not met, and `partial` marks what was left out. When the description is longer than 4,000 characters, `descriptionPreview` gives only its start and its length: read the whole text with `task.get-description`. Read the notes in `files`. If context you need is missing, or `clashes` holds two versions, say so and stop. If you cannot tell what would count as done, ask one question.
-3. Begin only what is yours to begin. `step` must be `start` and `waiting` must be empty; then call `task.update` with `"status":"in-progress"` and `expect` set to `revision`. If the task waits, name what it waits for and write nothing. Never remove a prerequisite to get past it.
-4. Change the description without losing a word. Add or tick steps with `task.edit-description`. To replace the whole text with `task.update`, keep the person's wording, pass `revision` as `expect`, and pass the `digest` of `task.get-description` as `descriptionDigest`. On `changed`, read again, compare, and apply your steps to the new text.
-5. Stay with the task. Put what you notice on the way into your report instead of creating another task.
-6. Check, then submit. Compare the result with the description, sentence by sentence. Call `task.submit` with a `report` that says what was done, where it is, how to verify it and what is missing. Say that the task awaits acceptance, never that it is done.
-7. If you cannot finish, report what is done, what is missing and what you need. Leave the status as it is: do not take back submitted work and do not change the state of somebody else's work.
+1. Match the request before you act.
+   - For suggestions, use `task.list` `{"filters":{"next":[true]}}`. To find work ready to start, use `task.list` `{"filters":{"ready":[true]}}`. Suggestions can include work in progress or awaiting acceptance. Answer and stop.
+   - To split a task, read it, then follow step 3 only. To do it, read it and continue at step 4.
+2. If you have only a title, use `task.list` `{"search":"…"}`. Results can match tags or descriptions too. Pass `more` as `after` and ask if several match. Read `task.get` `{"task":"task:1"}`. Keep this full answer: `revision`, the action in `step` and the refusals in `mayNot`. For more rows, repeat the read with the section name in `part` and its cursor in `after`. Read the notes in `files` by their keys.
+   `partial` warns of missing information. A description over 4,000 characters appears as `descriptionPreview`. Even for short text, check `task.get-description` `{"task":"task:1"}` for `clashes`. Stop if versions conflict or necessary context is missing. If success is unclear, ask how to verify it.
+3. Split only separate deliverables with `task.split` `{"task":"task:1","into":[{"title":"…"},{"title":"…"}]}`. A child’s `step` removes the matching checklist line from its parent. On `step-changed`, reread it. Do not start the children. Use checkboxes for your own steps.
+4. Start only if `step` is `start` and `waiting` has no `rows` and its `more` is null. Name any blocker and stop; never remove a prerequisite to proceed. To start, use `task.update` `{"tasks":["task:1"],"status":"in-progress"}` with the revision in the step’s `expect` array. If the next step is `submit`, do not start again; check what work remains yours.
+5. For a checklist use `task.edit-description` `{"task":"task:1","edits":[{"do":"tick-step","step":"…","done":true}]}`. Set `done` explicitly. To add a step use `add-step` with `text`. For an agreed full replacement, preserve the person’s wording. Use `task.update` `{"tasks":["task:1"],"set":{"description":"…"},"descriptionDigest":"…"}` with the latest `digest` as `descriptionDigest`. If a passage or step no longer matches, reread and compare before changing it.
+6. Verify each requirement. Reread the task and check that submission is allowed. Submit `task.submit` `{"tasks":["task:1"],"report":"…"}` with the result, location, how to check it and gaps in `report`. Report unrelated findings instead of creating tasks. A proposal is not a submission; `already-submitted` does not prove the report was saved. After submission say “awaiting acceptance.” Only a person can accept the work.
+7. If blocked, say what is done, what is missing and what you need. Leave the status alone. Do not withdraw submitted work or change somebody else’s progress.
 
 <!-- with: comment -->
-<!-- note: comment -->
-
-If the task has `threads`, read them in step 2: later agreements are often there. Reply there only if the request came from there.
+At step 2, follow the keys in `threads` and read all replies as in `discuss`. Reply there only if asked there.
 <!-- end -->
 
 <!-- with: team -->
-In a team, when you split a task leave `status`, the editing rights and the acceptor as they are. Never call `task.set-acceptor`, and get approval in Orbit before you call `task.set-permission`.
+When splitting, leave `status`, editing rights and the acceptor unchanged. Only a person selects the acceptor. A separate request to change editing rights needs proper authority and approval in Orbit; for example, `task.set-permission` `{"tasks":["task:1"],"editing":"participants"}`.
 <!-- end -->
