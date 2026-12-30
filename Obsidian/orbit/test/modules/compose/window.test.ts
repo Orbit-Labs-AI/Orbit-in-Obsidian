@@ -61,7 +61,16 @@ test("the join dialog keeps the chosen order above the picker, removes by its ve
     assert.deepEqual([...el.querySelectorAll(".orbit-action-row > .orbit-sentence-pattern")].map(one => one.textContent), five);
     const inOrder = [...el.querySelectorAll(".orbit-setting-sheet button, .orbit-setting-sheet input")].map(one => one.tagName + ":" + named(one));
     assert.ok(inOrder.lastIndexOf("BUTTON:" + remove) < inOrder.findIndex(name => name.startsWith("INPUT")), "every chosen note stands above the search of the picker");
+    const atEnd = [...el.querySelectorAll<HTMLElement>(".orbit-action-row-end > button")].filter(one => named(one) === remove);
+    assert.equal(atEnd.length, 5, "every remove act stands at the right end of its row");
   }
+});
+
+test("the join picker leaves out the notes already in the join order", { tags: ["compose.choose"] }, async t => {
+  const { el } = await open(t, { as: "join", paths: ["Notes/One.md"] }, "en");
+  const offered = () => [...el.querySelectorAll<HTMLElement>(".orbit-picker-list-option")].map(one => one.textContent ?? "");
+  assert.ok(offered().some(one => one.includes("Two")), "other notes are offered");
+  assert.ok(!offered().some(one => one.includes("One")), "a note already in the join order is not offered");
 });
 
 test("the show dialog asks in which note a block is shown and offers a live embed", { tags: ["compose.choose"] }, async t => {

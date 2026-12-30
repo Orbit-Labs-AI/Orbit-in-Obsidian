@@ -18,6 +18,8 @@ Open **Filter and sort**. Under **Changed**, choose the period when you last edi
 
 By default, name matches come before headings, then body text. If you remember editing the fare today, set **Sort** to **Last changed first**. To start in one folder, choose **Search in this folder** from its menu.
 
+To find notes that use other words but are bound to what was found, set **Go on from the finds** to one or two steps. The notes reached stand behind the others and say how they were reached, such as “Linked from Ferry”.
+
 You can also type conditions into the search field:
 
 - `heading:Fare` looks for “Fare” in headings.
