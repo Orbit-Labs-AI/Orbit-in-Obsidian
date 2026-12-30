@@ -29,7 +29,7 @@ const groupKey = recordKey("group", { zh: "哪个小组", en: "Which group" });
 /** Who the people behind the names are. It only names them: whom a device lets in stands in `known`, and nothing leads from here to there. */
 export const people = collection({
   id: "identity.people",
-  feature: "identity.members",
+  feature: "identity.members", proven: true,
   name: { zh: "成员名单", en: "List of members" },
   key: { person: who },
   shownAs: "name",

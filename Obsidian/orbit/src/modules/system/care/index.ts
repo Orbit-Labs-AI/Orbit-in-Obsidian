@@ -35,14 +35,14 @@ export function careHandlers(context: Context, _caller: Speaker): Implementation
         const host = context.workspace.kind === "team" && context.has(sharedFiles) ? context.use(sharedFiles) : null;
         const draw = () => show([
           ...context.has(deviceIndexes) ? [{
-            kind: "item" as const, id: "system.rebuild", icon: carePart.icon, name: carePart.name,
-            acts: [{ by: cleanDevice, input: {}, icon: "refresh-cw", name: { zh: "重建缓存", en: "Rebuild caches" } }],
+            kind: "row" as const, id: "system.rebuild", name: carePart.name, what: cleanDevice.what,
+            control: { words: { zh: "重建", en: "Rebuild" }, act: { by: cleanDevice, input: {}, name: { zh: "重建缓存", en: "Rebuild caches" } } },
           }] : [],
           ...host?.ready() && stay.role() === "maintainer" && stay.may(inspectShared, {}).yes &&
             stay.may(transferStatus).yes && stay.may(listDevices).yes && stay.may(syncStatus).yes &&
             stay.may(syncHold).yes && stay.may(syncRelease).yes ? [{
-            kind: "item" as const, id: "system.obsolete", icon: "brush", name: inspectShared.name, beside: inspectShared.what,
-            acts: [{ by: inspectShared, input: {}, name: { zh: "预览文件", en: "Review files" } }],
+            kind: "row" as const, id: "system.obsolete", name: inspectShared.name, what: inspectShared.what,
+            control: { words: { zh: "预览文件", en: "Review files" }, act: { by: inspectShared, input: {}, name: { zh: "预览文件", en: "Review files" } } },
           }] : [],
         ]);
         draw();

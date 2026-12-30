@@ -1,7 +1,9 @@
 import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import type { Surroundings } from "../../contracts/services.ts";
-import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import { moduleGuides } from "../../contracts/system-guide.ts";
+import { inspect as inspectTransfer, transferStatus } from "../../contracts/transfer.ts";
+import { Button, component, h, isCovered, openDialog, s, SettingIntro, SettingSheet, type Child, type From, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
 import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
@@ -12,19 +14,22 @@ const words = {
   computer: ["以后从右下角的 Orbit 打开看板、收件箱和设置。", "Orbit at the bottom right opens the board, your inbox and the settings."],
   tablet: ["以后从左侧边栏打开看板和收件箱。", "The left sidebar has the board and your inbox."],
   phone: ["以后从右下角的菜单打开看板和收件箱。", "The menu at the bottom right has the board and your inbox."],
-  found: ["它按这台设备的情况设成这样，带下划线的词可以改。", "This is how it is set for this device. Any underlined word can be changed."],
+  found: ["下面的设置已按这台设备的情况选好，可以直接修改。", "The settings below fit this device and can be changed right here."],
   updated: ["Orbit 更新了", "Orbit was updated"],
-  brought: ["更新带来了下面的设置，带下划线的词可以改。", "This is new. Any underlined word can be changed."],
+  brought: ["更新带来了下面的设置，可以直接修改。", "The update brings these settings, which can be changed right here."],
   choice: ["更新带来了下面的选择。", "The update brings this choice."],
   go: ["开始使用", "Start"],
   on: ["继续", "Continue"],
 } satisfies Record<string, Words>;
 
+type BeginInput = { readonly settings: readonly string[]; readonly welcome?: boolean | undefined };
 type Settings = { readonly settings: readonly string[] };
 /** What is new to this device is shown twice at most: once, and once more if Obsidian ended while the page stood there. */
-export function begun(tx: Tx, { settings }: Settings) {
+export function begun(tx: Tx, { settings, welcome }: BeginInput) {
   const row = tx.get(start, "here"), untold = settings.filter(id => !row?.told.includes(id)), again = Boolean(row?.seen);
-  const same = untold.every(id => row?.on.includes(id)), show = !untold.length ? false : !same || (row?.shown ?? 0) < 2;
+  const firstOnly = Boolean(welcome && !row?.seen && !(row?.told.length) && untold.length === 0);
+  const same = firstOnly ? (row !== undefined && row.on.length === 0) : untold.every(id => row?.on.includes(id));
+  const show = untold.length > 0 ? (!same || (row?.shown ?? 0) < 2) : firstOnly && (!same || (row?.shown ?? 0) < 2);
   if (!show) return { show, again, settings: [] };
   const shown = same && row ? row.shown + 1 : 1;
   if (row) tx.change(start, "here", { on: untold, shown }); else tx.create(start, { told: [], on: untold, shown }, { key: "here" });
@@ -46,11 +51,11 @@ export function finished(tx: Tx, { settings }: Settings): void {
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
 
-/** Where Orbit is found on this device, and what stands below. Only a setting has underlined words; a choice in pictures says itself what a press does. */
+/** Where Orbit is found on this device, and what stands below. Only a setting is set already; what is marked in a picture waits for the button that ends the page. */
 export function introWords(again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] {
-  const underlined = lines.some(line => "setting" in line);
-  if (again) return [underlined ? words.brought : words.choice];
-  return [words[form], ...underlined ? [words.found] : []];
+  const isSet = lines.some(line => "setting" in line);
+  if (again) return [isSet ? words.brought : words.choice];
+  return [words[form], ...isSet ? [words.found] : []];
 }
 
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
@@ -111,12 +116,50 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
   try { return await promise; } finally { stop(); }
 }
 
-/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window: the one in which Orbit was switched on may be the settings, which close. */
+async function cameFromEarlier(me: Stay): Promise<boolean> {
+  if (me.may(inspectTransfer, {}).yes && (await me.call(inspectTransfer, {})).out.installed.length > 0) return true;
+  if (me.may(transferStatus, {}).yes) {
+    const { store, first, later } = (await me.call(transferStatus, {})).out;
+    if (store !== null || first !== null || later.length > 0) return true;
+  }
+  return false;
+}
+
+const dismissedByPerson = (reason: string) =>
+  reason === "done" || reason === "closed" || reason === "escape" || reason === "back" || reason === "outside";
+
+const covered = (ui: Screens) => Boolean(ui.host?.home && typeof ui.host.front === "function" && isCovered(ui.host.home));
+const HOST_MODAL = ".modal, .prompt";
+
+async function waitForHostModal(ui: Screens, signal: AbortSignal): Promise<boolean> {
+  if (!covered(ui)) return true;
+  const doc = ui.host.home.win.peek()?.document;
+  if (!doc?.body || !doc.querySelector(HOST_MODAL)) return false;
+  const watch = ui.host.life.child();
+  return await new Promise<boolean>(resolve => {
+    let settled = false;
+    const done = (ok: boolean) => { if (settled) return; settled = true; watch.end(); resolve(ok); };
+    watch.on(signal as EventTarget, "abort", () => done(false));
+    watch.own(() => done(false));
+    watch.observe(doc.body, { childList: true, subtree: true }, () => {
+      if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+    });
+    if (!doc.querySelector(HOST_MODAL)) done(!covered(ui));
+  });
+}
+
+/** Everything runs already; the page only tells, and waits for nobody. It stands in the first window once any Obsidian modal from enabling it has closed, and never over another open dialog. */
 export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form: Surroundings["form"]) {
   if (me.me === "unclaimed") return;
-  const lines = firstLines(stay, await firstOf(stay.modules), await firstOf(stay.parts));
-  const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
-  if (!show || stay.signal.aborted) return;
+  const allModules = await firstOf(stay.modules);
+  const lines = firstLines(stay, allModules, await firstOf(stay.parts));
+  if (stay.signal.aborted || !(await waitForHostModal(ui, stay.signal))) return;
+  const guideSetting = allModules.filter(({ state }) => state !== "off").flatMap(({ settings = [] }) => settings).find(({ id }) => id === moduleGuides.id);
+  const guideOn = Boolean(guideSetting && stay.setting(guideSetting));
+  const welcome = lines.length === 0 && guideOn && !(await cameFromEarlier(me));
+  if (stay.signal.aborted || covered(ui)) return;
+  const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id), ...(welcome ? { welcome: true } : {}) })).out;
+  if (!show || stay.signal.aborted || covered(ui)) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
   let rendered = false;
   const own = ui.host.life.child();
@@ -130,7 +173,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay, form
     },
     onClose: reason => {
       own.end();
-      if (rendered && reason === "done" && !stay.signal.aborted) {
+      if (rendered && dismissedByPerson(reason) && !stay.signal.aborted) {
         void Promise.resolve(me.call(finishStart, { settings })).catch((error: unknown) => {
           if (!stay.signal.aborted && !(error instanceof Refusal && error.reason === "over")) ui.host.report(error);
         });

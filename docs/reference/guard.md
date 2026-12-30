@@ -97,6 +97,33 @@ Maintainers record or remove approved build digests for team plugins; pulled bui
 | `invalid-digest` | Build digests must be 64-character lowercase hex digests. |
 | `unverified` | This device has not verified maintainer authority yet. |
 
+### Start team setup (`guard.begin-team`)
+
+I will become this team's first super administrator, able to appoint maintainers, and confirm the additional private folder below.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; uses `host.team-origin` |
+| Feature | `guard.hand-over-maintainers` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `folder` | `string (<= 201)` | Yes | Additional private folder, blank for none |
+| `yieldTo` | `string (<= 120)` | No | Person ID or confirmed GitHub login |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `existing` | A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history. |
+
 ### Confirm deletions or restore files (`guard.deletions`)
 
 Applies only to the versions you checked. If the files change, check them again.
@@ -725,7 +752,7 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `obsidianSync` | `object` | Yes | — |
 | `none` | `object` | Yes | — |
 | `held` | `array<object> (<= 200)` | Yes | — |
-| `counts` | `array<object> (<= 14)` | Yes | — |
+| `counts` | `array<object> (<= 15)` | Yes | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 
@@ -757,6 +784,8 @@ No input.
 | --- | --- | --- | --- |
 | `verified` | `boolean \| null` | Yes | — |
 | `administrator` | `string (<= 120) \| null` | Yes | Person ID or confirmed GitHub login |
+| `canBegin` | `boolean` | No | — |
+| `founders` | `array<string (<= 120)> (<= 100)` | No | — |
 | `maintains` | `boolean \| null` | Yes | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | Yes | — |
 | `diverged` | `boolean` | Yes | — |
@@ -764,6 +793,7 @@ No input.
 | `protection` | `object` | Yes | — |
 | `signerState` | `enum: off \| pinned \| ambiguous \| unmatched \| missing \| untrusted` | Yes | — |
 | `signingUnavailable` | `boolean` | Yes | — |
+| `refusedWrites` | `array<object> (<= 20)` | No | — |
 | `heldConfigCount` | `integer (>= 0)` | Yes | — |
 | `heldConfig` | `array<object> (<= 100)` | Yes | — |
 | `hookStatus` | `enum: installed \| removed \| skipped \| off \| unavailable` | Yes | — |

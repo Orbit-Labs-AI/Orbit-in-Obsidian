@@ -1,7 +1,9 @@
 import type { Touch, TouchStep } from "../../e2e/touch.ts";
 
-const field = ".orbit-dialog .orbit-composer .cm-content";
-const send = ".orbit-dialog .orbit-composer button:last-of-type";
+const place = ':is(.orbit-dialog, .orbit-margin-card[data-card="new"][data-open])';
+const field = place + " .orbit-composer .cm-content";
+const send = place + " .orbit-composer button:last-of-type";
+const posted = ":is(.orbit-dialog, .orbit-margin-card[data-open]) [data-entry]";
 const hasWords = (selector: string, words: string) => document.querySelector(selector)?.textContent === words;
 
 async function open(hand: Touch) {
@@ -19,10 +21,16 @@ export const comment: TouchStep = ["a finger sends one comment from the note", a
   await hand.write(field, words);
   await hand.until("the words are in the composer", hasWords, field, words);
   await hand.visible("comment field above the keyboard", field);
-  await hand.action(send, "Comment posts once above the keyboard", text => {
-    const entries = document.querySelectorAll(".orbit-dialog [data-entry]");
+  await hand.action(send, "Comment posts once above the keyboard", (selector, text) => {
+    const entries = document.querySelectorAll(selector);
     return entries.length === 1 && !!entries[0]!.textContent?.includes(text);
-  }, words);
+  }, posted, words);
   await hand.keyboard(0);
-  await hand.dismiss(".orbit-dialog");
+  if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
+    await hand.dismiss(".orbit-dialog");
+  } else {
+    await hand.tap(".orbit-margin-card[data-open] .orbit-composer .cm-content");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the margin comment closes", () => !document.querySelector(".orbit-margin-card[data-open]"));
+  }
 }];

@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { HeldConfigTracker, nextHeldStep, type HeldConfigEntry } from "../../../src/modules/guard/held-config.ts";
 import {
   classifyConfigPath,
-  quarantineUnapprovedPluginBuild,
   validateApprovedBuildInput,
   verifyTeamPluginBuild,
   type ApprovedBuildSpec,
@@ -68,9 +67,9 @@ test("held config retains the prior working version for untrusted, manifest-mism
   equal(failClosed.held[0]!.reason, "unverified");
 });
 
-test("team plugin builds require maintainer authority and approved SHA-256 digests, quarantine unapproved files via beforeWrite, and leave personal plugins untouched", {
+test("team plugin builds require maintainer authority and approved SHA-256 digests, hold tampered builds via HeldConfigTracker, and leave personal plugins untouched", {
   tags: ["guard.unapproved-plugins"],
-}, async () => {
+}, () => {
   deepStrictEqual(classifyConfigPath(".obsidian/plugins/my-tool/main.js"), {
     kind: "plugin-build",
     pluginId: "my-tool",
@@ -126,19 +125,33 @@ test("team plugin builds require maintainer authority and approved SHA-256 diges
   equal(tampered.ok, false);
   if (!tampered.ok) equal(tampered.reason, "manifest");
 
-  const kept: string[] = [];
-  const removed: string[] = [];
-  const res = await quarantineUnapprovedPluginBuild({
-    pluginId: "team-tool",
-    files: [
-      { path: ".obsidian/plugins/team-tool/main.js", bytes: new Uint8Array([1, 2]) },
-      { path: ".obsidian/plugins/team-tool/manifest.json", bytes: new Uint8Array([3, 4]) },
+  const tracker = new HeldConfigTracker(500);
+  tracker.markRan(".obsidian/plugins/team-tool/main.js", H1);
+  const pulled = tracker.verifyPulledObsidian(
+    [
+      {
+        path: ".obsidian/plugins/team-tool/main.js",
+        head: H2,
+        disk: H1,
+        build: true,
+        verdict: { passes: false, reason: tampered.ok ? "manifest" : tampered.reason },
+      },
+      {
+        path: ".obsidian/plugins/team-tool/manifest.json",
+        head: H2,
+        disk: "",
+        build: true,
+        verdict: { passes: false, reason: tampered.ok ? "manifest" : tampered.reason },
+      },
     ],
-    verdict: tampered,
-    beforeWrite: async path => { kept.push(path); },
-    removeFile: async path => { removed.push(path); },
-  });
-  deepStrictEqual(res.quarantined, kept);
-  deepStrictEqual(removed, kept);
-  ok(kept.length === 2);
+    { now: 1000, app: "1.15.0" },
+  );
+  equal(pulled.accepted.length, 0);
+  equal(pulled.held.length, 2);
+  equal(pulled.held[0]!.reason, "manifest");
+  deepStrictEqual(pulled.restorePrevious, [
+    { path: ".obsidian/plugins/team-tool/main.js", previousOid: H1 },
+    { path: ".obsidian/plugins/team-tool/manifest.json", previousOid: null },
+  ]);
+  ok(tracker.get(".obsidian/plugins/team-tool/main.js")?.reason === "manifest");
 });

@@ -15,7 +15,7 @@ Sums up errors and use on this device and sends the sums in the background, neve
 
 ### Send usage data (`telemetry.send`)
 
-Helps us find what fails and what is slow; switching it off stops it at once.
+Orbit sends its makers how often each operation is used and what failed, with its version, your system, whether the vault is solo or a team, how it is kept in sync and a coarse class for the number of notes; never note text, titles, paths or names. Off by default: turn it on or off here, and switching it off stops counting and sending at once.
 
 | Property | Value |
 | --- | --- |

@@ -42,6 +42,7 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
   export interface CdpClient {
     closed: boolean;
     on(method: string, receive: (message: Record<string, unknown>) => void): void;
+    off(method: string, receive: (message: Record<string, unknown>) => void): void;
     send(method: string, params?: Record<string, unknown>, timeout?: number): Promise<Record<string, unknown>>;
     close(): void;
   }
@@ -73,9 +74,18 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
   }
 
   export function profileProcesses(userdata: string): Promise<ProcessRow[]>;
+  export function ownsProcess(command: string, userdata: string, platform?: NodeJS.Platform): boolean;
+  export function ownsProfile(command: string, profile: string, platform?: NodeJS.Platform): boolean;
   export function onInterrupt(handler: (signal: string) => void): () => void;
-  export function stopProcessSync(pid: number, options?: { force?: boolean; tree?: boolean }): void;
-  export function stopProcess(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform }): Promise<void>;
+  export function stopProcessSync(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform; timeoutMs?: number }): void;
+  export function stopProcess(pid: number, options?: {
+    force?: boolean;
+    tree?: boolean;
+    platform?: NodeJS.Platform;
+    timeoutMs?: number;
+    exec?: (command: string, args: readonly string[], options?: { windowsHide?: boolean; timeout?: number }) => Promise<unknown>;
+    kill?: (pid: number, signal?: NodeJS.Signals | number) => void;
+  }): Promise<void>;
 }
 
 declare module "*orbit-collab-core/plugins.mjs" {
@@ -86,7 +96,10 @@ declare module "*windows-app.mjs" {
   export const OBSIDIAN_VERSION: string;
   export const OBSIDIAN_WINDOWS_URL: string;
   export const OBSIDIAN_WINDOWS_SHA256: string;
+  export const OBSIDIAN_LINUX_ARM64_URL: string;
+  export const OBSIDIAN_LINUX_ARM64_SHA256: string;
   export function desktopInstaller(platform: NodeJS.Platform, arch: string): { url: string; sha256: string };
+  export function unpackLinuxInstaller(installer: string, dir: string): Promise<string>;
   export function verifySha256(filePath: string, expectedHex: string): Promise<string>;
   export function downloadVerifiedInstaller(options: { url?: string; sha256?: string; destFile: string }): Promise<{ file: string; sha256: string; bytes: number; cached: boolean; ms: number }>;
   export function selectWindowsArchive(listing: string, arch?: string): string | null;

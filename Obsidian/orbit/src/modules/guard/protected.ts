@@ -171,35 +171,3 @@ export function isObsidianInternalPath(vaultPath: string, configDir = ".obsidian
   const cfg = foldVaultPath(configDir).replace(/\/+$/, "");
   return folded === cfg || folded.startsWith(`${cfg}/`);
 }
-
-export class ProtectedLoopGuard {
-  readonly #limit: number;
-  readonly #windowMs: number;
-  readonly #attempts = new Map<string, number[]>();
-
-  constructor(limit = 3, windowMs = 10 * 60_000) {
-    this.#limit = limit;
-    this.#windowMs = windowMs;
-  }
-
-  record(vaultPath: string, now: number): { readonly count: number; readonly held: boolean } {
-    const key = foldVaultPath(vaultPath);
-    const recent = (this.#attempts.get(key) ?? []).filter(ts => now - ts < this.#windowMs);
-    recent.push(now);
-    this.#attempts.set(key, recent);
-    return { count: recent.length, held: recent.length >= this.#limit };
-  }
-
-  isHeld(vaultPath: string, now: number): boolean {
-    const key = foldVaultPath(vaultPath);
-    const recent = (this.#attempts.get(key) ?? []).filter(ts => now - ts < this.#windowMs);
-    if (recent.length === 0) this.#attempts.delete(key);
-    else this.#attempts.set(key, recent);
-    return recent.length >= this.#limit;
-  }
-
-  clear(vaultPath?: string): void {
-    if (vaultPath === undefined) this.#attempts.clear();
-    else this.#attempts.delete(foldVaultPath(vaultPath));
-  }
-}

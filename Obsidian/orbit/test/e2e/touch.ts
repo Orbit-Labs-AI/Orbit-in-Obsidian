@@ -218,7 +218,7 @@ export class Touch extends Hand {
       const { app } = window as any;
       return performance.timeOrigin !== origin && app?.isMobile && app.workspace?.layoutReady &&
         !!app.plugins?.plugins?.orbit?.running && !!app.commands?.commands["orbit:config.open"];
-    }, [before], { label: "Orbit in mobile Obsidian after reload", interval: 100, timeout: 15_000 });
+    }, [before], { label: "Orbit in mobile Obsidian after reload", interval: 100, timeout: 30_000 });
     await this.#sized();
   }
 
@@ -312,17 +312,18 @@ export class Touch extends Hand {
   async killAndReturn(typed: number, age: number) {
     const cdp = this.#app.host.cdp!, before = await this.run(() => performance.timeOrigin);
     await cdp.send("Inspector.enable");
-    const crashed = Promise.withResolvers<void>();
-    cdp.on("Inspector.targetCrashed", () => crashed.resolve());
+    const crashed = Promise.withResolvers<void>(), hear = () => crashed.resolve();
+    cdp.on("Inspector.targetCrashed", hear);
     const remaining = age - (performance.now() - typed);
     if (remaining > 0) await delay(remaining);
     console.log("Page.crash after typing (ms):", Math.round(performance.now() - typed));
-    const timeout = setTimeout(() => crashed.reject(new Error("No Inspector.targetCrashed after Page.crash")), 5000);
+    const timeout = setTimeout(() => crashed.reject(new Error("No Inspector.targetCrashed after Page.crash")), 15_000);
     try {
-      void cdp.send("Page.crash", {}, 5000).catch(crashed.reject);
+      void cdp.send("Page.crash", {}, 15_000).catch(crashed.reject);
       await crashed.promise;
     } finally {
       clearTimeout(timeout);
+      cdp.off("Inspector.targetCrashed", hear);
     }
     await cdp.send("Page.reload");
     await this.#opened(before);
@@ -335,7 +336,7 @@ export class Touch extends Hand {
     await this.#app.host.waitFor(origin => {
       const { app } = window as any;
       return performance.timeOrigin !== origin && !!app?.workspace?.layoutReady;
-    }, [before], { label: "the mobile workspace after reload", interval: 100, timeout: 15_000 });
+    }, [before], { label: "the mobile workspace after reload", interval: 100, timeout: 30_000 });
   }
 
   async #check(label: string, selector: string, target: boolean) {

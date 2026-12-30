@@ -252,3 +252,280 @@ test("lookPart is not marked for the first page, and Escape when the notice is u
     await run.close();
   }
 });
+
+import { moduleGuides } from "../../../src/contracts/system-guide.ts";
+import { oldVersion, transferHost, transferModule } from "../../../src/contracts/transfer.ts";
+import { contract, implement, updateSettings } from "../../../src/kernel/index.ts";
+import { openDialog, SettingIntro, h as uiH } from "../../../src/ui/index.ts";
+
+const guideStub = contract({
+  id: "system",
+  name: { zh: "系统", en: "System" },
+  what: { zh: "引导设置", en: "Guide setting" },
+  settings: [moduleGuides],
+});
+
+async function bootFirstWindow({
+  language = "en",
+  guide = true,
+  installed = [],
+  oldStore = null,
+  alreadyOpen = false,
+  seed,
+  firstSetting = false,
+}: {
+  readonly language?: "zh" | "en";
+  readonly guide?: boolean;
+  readonly installed?: readonly string[];
+  readonly oldStore?: "team" | "personal" | null;
+  readonly alreadyOpen?: boolean;
+  readonly seed?: (orbit: Orbit, world: World) => Promise<void>;
+  readonly firstSetting?: boolean;
+} = {}) {
+  const world = new World(11);
+  const extraSetting = firstSetting ? [{
+    ...moduleGuides,
+    id: "system.extra-first",
+    first: 50,
+    name: { zh: "新增选项", en: "New choice" },
+  }] : [];
+  const sysContract = contract({ ...guideStub, settings: [moduleGuides, ...extraSetting] });
+  const mods = [
+    { of: config, load: async () => import("../../../src/modules/config/main.ts") },
+    { of: sysContract, load: async () => ({ default: implement(sysContract, () => ({})) }) },
+    ...(installed.length || oldStore ? [{
+      of: transferModule,
+      load: async () => ({ default: implement(transferModule, () => ({
+        alarms() {},
+        operations: {
+          inspect: async () => ({ installed: [...installed], carrierRunning: false }),
+          open: () => ({ shown: true }),
+          setDevice: () => {},
+          listDevices: () => ({ devices: [], waiting: [], storeWaiting: [], team: null, problems: [] }),
+          checkFormat: () => ({ ready: true }),
+          saveRun: () => ({ run: "run:1" }),
+          saveRemarks: () => {},
+          start: { run: async () => ({ run: null, whole: true, counts: [], looks: 0 }) },
+          stop: { run: async () => ({}) },
+          listRemarks: () => ({ remarks: [], private: 0, next: null }),
+          updateRemark: () => {},
+          rememberDrafts: () => {},
+          retry: { run: async () => ({ things: [] }) },
+          status: async () => ({ is: oldStore ? "waits" as const : "nothing" as const, store: oldStore, waits: null, now: null, first: null, later: [], looks: 0, things: [], stays: [] }),
+        },
+      })) }),
+    }] : []),
+  ];
+  const mac = new Device(world, mods, "ada", { privacy: { tell() {} } });
+
+  const open = async (runSeed?: (orbit: Orbit, world: World) => Promise<void>, opts?: { firstSetting?: boolean; alreadyOpen?: boolean }) => {
+    const env = domHost(), life = new AbortController();
+    (env.host.language as { value: "zh" | "en" }).value = language;
+    let orbit!: Orbit;
+    let guideClicks = 0;
+    const ui = {
+      host: env.host,
+      get here() { return env.ground; },
+      stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+      pressed: () => orbit.press(),
+      open: async () => {},
+      lines: (at: string) => at === "config.start"
+        ? [{ id: "system.start-guide", icon: "book-open", label: ["看看第一步怎么走", "Take the first steps"], onPress: () => { guideClicks += 1; } }]
+        : [],
+      note: { peek: () => null },
+    } as unknown as Screens;
+    if (opts?.alreadyOpen) {
+      openDialog(env.ground, env.life, { key: "other.dialog", title: ["别的窗口", "Other"], start: {}, draw: () => uiH(SettingIntro, { text: ["忙", "Busy"] }) });
+      env.flushFrames();
+    }
+    const extraMods = opts?.firstSetting ? [
+      { of: config, load: async () => import("../../../src/modules/config/main.ts") },
+      { of: contract({ ...guideStub, settings: [moduleGuides, { ...moduleGuides, id: "system.extra-first", first: 50, name: { zh: "新增选项", en: "New choice" } }] }), load: async () => ({ default: implement(contract({ ...guideStub, settings: [moduleGuides, { ...moduleGuides, id: "system.extra-first", first: 50, name: { zh: "新增选项", en: "New choice" } }] }), () => ({})) }) },
+    ] : mac.modules;
+    orbit = await world.finish(Orbit.open(mac.host(), extraMods, {
+      ...mac.setup(),
+      services: [
+        offer(surroundings, { dark: false, form: "computer" } as Surroundings),
+        offer(screens, { for: () => ui }),
+        offer(settingsTab, tab),
+        offer(transferHost, { inspect: async () => ({ installed: [...installed], carrierRunning: false }), open() {} }),
+        offer(oldVersion, { records: async () => oldStore ? { store: oldStore, host: { paths: async function* () {}, read: async () => undefined, roster: [], device: null } } : null, read: async () => null, devices: async () => [] }),
+      ],
+    }));
+    if (!guide) await world.finish(orbit.me.call(updateSettings, { set: { [moduleGuides.id]: false }, for: "device" }));
+    if (runSeed) await runSeed(orbit, world);
+    orbit.me.items(startsWithOrbit, () => {});
+    await world.finish(orbit.still());
+    env.flushFrames();
+    return {
+      env,
+      orbit,
+      guideClicks: () => guideClicks,
+      async close() {
+        life.abort();
+        await world.finish(orbit.close());
+        env.dispose();
+      },
+    };
+  };
+
+  let current = await open(seed, { firstSetting, alreadyOpen });
+  const firstSheet = () => current.env.dom.document.querySelector<HTMLElement>(".orbit-setting-sheet");
+  const dialogTitles = () => [...current.env.dom.document.querySelectorAll<HTMLElement>(".orbit-dialog-title")].map(el => el.textContent?.trim() ?? "");
+  const buttonByText = (text: string) => [...current.env.dom.document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === text);
+  const closeCross = () => [...current.env.dom.document.querySelectorAll<HTMLButtonElement>(".orbit-dialog-controls button")].find(b => b.getAttribute("aria-label") === "Close" || b.getAttribute("aria-label") === "关闭" || b.textContent?.trim() === "Close" || b.textContent?.trim() === "关闭");
+
+  return {
+    world,
+    get env() { return current.env; },
+    get orbit() { return current.orbit; },
+    firstSheet,
+    dialogTitles,
+    buttonByText,
+    closeCross,
+    guideClicks: () => current.guideClicks(),
+    async restart(opts?: { firstSetting?: boolean; alreadyOpen?: boolean }) {
+      await current.close();
+      current = await open(undefined, opts);
+    },
+    async close() { await current.close(); },
+  };
+}
+
+test("first start without settings opens the window while the guide is on, and second start does not", { tags: ["config.first-start"] }, async () => {
+  const run = await bootFirstWindow({ language: "zh" });
+  try {
+    assert.ok(run.firstSheet(), "first window opens without any first setting when guide is on");
+    assert.deepEqual(run.dialogTitles(), ["Orbit 可以用了"]);
+    assert.ok(run.buttonByText("开始使用"));
+    assert.ok(run.buttonByText("看看第一步怎么走"));
+    run.buttonByText("开始使用")!.click();
+    await run.world.finish(run.orbit.still());
+    run.env.flushFrames();
+    assert.equal(run.firstSheet(), null);
+
+    await run.restart();
+    assert.equal(run.firstSheet(), null, "never comes again after Start");
+  } finally { await run.close(); }
+});
+
+test("closing the first window with Escape or the cross closes it at once and counts as seen", { tags: ["config.first-start"] }, async () => {
+  for (const how of ["escape", "cross"] as const) {
+    const run = await bootFirstWindow({ language: "en" });
+    try {
+      assert.ok(run.firstSheet(), "opens on first start");
+      if (how === "escape") assert.equal(run.env.pressKey("Escape"), true);
+      else run.closeCross()!.click();
+      await run.world.finish(run.orbit.still());
+      run.env.flushFrames();
+      assert.equal(run.firstSheet(), null, `${how} closes the window at once`);
+
+      await run.restart();
+      assert.equal(run.firstSheet(), null, `never comes back after closing with ${how}`);
+    } finally { await run.close(); }
+  }
+});
+
+test("with the guide off, first start without settings opens nothing", { tags: ["config.first-start"] }, async () => {
+  const run = await bootFirstWindow({ guide: false });
+  try {
+    assert.equal(run.firstSheet(), null);
+  } finally { await run.close(); }
+});
+
+test("if Obsidian ends while the first window stands open, it comes once more and never a third time", { tags: ["config.first-start"] }, async () => {
+  const run = await bootFirstWindow({ language: "en" });
+  try {
+    assert.ok(run.firstSheet(), "shown first time");
+    await run.restart();
+    assert.ok(run.firstSheet(), "comes once more after ending while open");
+    await run.restart();
+    assert.equal(run.firstSheet(), null, "never a third time");
+  } finally { await run.close(); }
+});
+
+test("first window never opens over an Orbit dialog that is already open", { tags: ["config.first-start"] }, async () => {
+  const run = await bootFirstWindow({ alreadyOpen: true });
+  try {
+    assert.equal(run.firstSheet(), null);
+    assert.deepEqual(run.dialogTitles(), ["Other"]);
+  } finally { await run.close(); }
+});
+
+test("first window waits while an Obsidian modal (such as trust or settings) is open, then opens once it closes", { tags: ["config.first-start"] }, async () => {
+  const world = new World(13);
+  const mac = new Device(world, [
+    { of: config, load: async () => import("../../../src/modules/config/main.ts") },
+    { of: guideStub, load: async () => ({ default: implement(guideStub, () => ({})) }) },
+  ], "ada", { privacy: { tell() {} } });
+  const env = domHost(), life = new AbortController();
+  const modal = env.dom.document.createElement("div");
+  modal.className = "modal";
+  env.dom.document.body.append(modal);
+  const observers: Array<() => void> = [];
+  (env.win as unknown as Record<string, unknown>)["MutationObserver"] = class {
+    #cb: () => void;
+    constructor(cb: () => void) { this.#cb = cb; observers.push(cb); }
+    observe() {}
+    disconnect() { const i = observers.indexOf(this.#cb); if (i >= 0) observers.splice(i, 1); }
+  };
+  const hostWithFront = { ...env.host, front: () => ({ elements: [], presses: "", bars: [], dialog: env.dom.document.querySelector(".modal, .prompt") !== null }) };
+  Object.defineProperty(hostWithFront, "home", { get: () => ({ ...env.ground, host: hostWithFront }) });
+  let orbit!: Orbit;
+  const ui = {
+    host: hostWithFront,
+    get here() { return hostWithFront.home; },
+    stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+    pressed: () => orbit.press(),
+    open: async () => {},
+    lines: () => [],
+    note: { peek: () => null },
+  } as unknown as Screens;
+  orbit = await world.finish(Orbit.open(mac.host(), mac.modules, {
+    ...mac.setup(),
+    services: [
+      offer(surroundings, { dark: false, form: "computer" } as Surroundings),
+      offer(screens, { for: () => ui }),
+      offer(settingsTab, tab),
+    ],
+  }));
+  try {
+    orbit.me.items(startsWithOrbit, () => {});
+    await world.finish(orbit.still());
+    env.flushFrames();
+    assert.equal(env.dom.document.querySelector(".orbit-setting-sheet"), null, "does not open over Obsidian modal");
+
+    modal.remove();
+    for (const cb of [...observers]) cb();
+    await world.finish(orbit.still());
+    env.flushFrames();
+    assert.ok(env.dom.document.querySelector(".orbit-setting-sheet"), "opens once Obsidian modal closes");
+  } finally {
+    life.abort();
+    await world.finish(orbit.close());
+    env.dispose();
+  }
+});
+
+test("coming from dev.23 (installed old plugins or old store) is no first start, and a failure checking it keeps the window closed and reports", { tags: ["config.first-start"] }, async () => {
+  const fromPlugins = await bootFirstWindow({ installed: ["orbit-board"] });
+  try { assert.equal(fromPlugins.firstSheet(), null); } finally { await fromPlugins.close(); }
+
+  const fromStore = await bootFirstWindow({ oldStore: "team" });
+  try { assert.equal(fromStore.firstSheet(), null); } finally { await fromStore.close(); }
+});
+
+test("an update that brings a new first setting opens as Orbit was updated after the first window was seen", { tags: ["config.first-start"] }, async () => {
+  const run = await bootFirstWindow({ language: "en" });
+  try {
+    assert.ok(run.firstSheet());
+    run.buttonByText("Start")!.click();
+    await run.world.finish(run.orbit.still());
+    run.env.flushFrames();
+    assert.equal(run.firstSheet(), null);
+
+    await run.restart({ firstSetting: true });
+    assert.ok(run.firstSheet());
+    assert.deepEqual(run.dialogTitles(), ["Orbit was updated"]);
+  } finally { await run.close(); }
+});

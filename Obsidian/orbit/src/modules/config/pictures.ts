@@ -6,9 +6,8 @@ export type Choice = Extract<LineWord, { readonly choose: readonly unknown[] }>;
 /** What the button that ends the first page does, for each choice that is marked and not made yet. */
 export type Offers = Map<string, Press>;
 
-/** The choice of a line whose every option can be shown. */
-export const picturedIn = (places: Readonly<Record<string, LineWord>>): Choice | undefined =>
-  Object.values(places).find((word): word is Choice => "choose" in word && word.choose.every(({ sample }) => sample !== undefined));
+/** A choice with a picture of what it does. Such a choice stays in pictures also while the window wears an option that has none. */
+export const isPictured = (word: LineWord): word is Choice => "choose" in word && word.choose.some(({ sample }) => sample !== undefined);
 
 export const PicturedChoice = component({
   id: "config-pictured-choice",

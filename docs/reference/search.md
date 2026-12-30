@@ -22,14 +22,14 @@ Finds things in notes, attachments, tasks and comments. You and your agents use 
 
 ### Folders left out of search (`search.closed-folders`)
 
-Neither you nor your agents can search these folders or the files Obsidian excludes.
+Leaves these folders out of every search by you or your agents. Files that Obsidian excludes are left out as well.
 
 | Property | Value |
 | --- | --- |
 | Normal | `[]` |
 | Type and limits | `array<string> (<= 200)` |
 | Who may set it | Person (all devices) |
-| Level | Main |
+| Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
@@ -39,7 +39,7 @@ Neither you nor your agents can search these folders or the files Obsidian exclu
 
 ### Remember recent searches (`search.keep-recent`)
 
-They stay on this device and can be cleared at any time.
+Keeps recent searches so that you can use them again. They stay on this device and can be cleared at any time.
 
 | Property | Value |
 | --- | --- |
@@ -53,9 +53,9 @@ They stay on this device and can be cleared at any time.
 | `true` | This device remembers recent searches. |
 | `false` | This device doesn't remember recent searches. |
 
-### Use Orbit for the magnifier (`search.replace-magnifier`)
+### Orbit search in the magnifier (`search.replace-magnifier`)
 
-The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
+The magnifier opens Orbit's search, which finds tasks and comments besides notes; when off, it opens Obsidian's own. To change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
 
 | Property | Value |
 | --- | --- |

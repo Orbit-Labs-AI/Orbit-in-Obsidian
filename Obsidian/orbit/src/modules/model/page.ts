@@ -22,7 +22,6 @@ export interface Known {
 }
 type Payer = Known["payers"]["accounts"][number];
 
-const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>>): Line => ({ kind: "says", id, says: { zh, en }, places });
 const called = (name: string): Words => ({ zh: name, en: name });
 const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
@@ -120,7 +119,7 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
   const { account, state, blocked } = one, input = { account }, leaving = state === "leaving", stuck = leaving && blocked?.why !== "leaving";
   const standing = payer?.inUse && state === "ready" ? { zh: "使用中", en: "In use" } : accountStates[state];
   return {
-    kind: "item", id: account, icon: "key-round", name: called(one.label),
+    kind: "item", id: account, name: called(one.label),
     beside: blocked && !payer?.inUse ? blocked.says : one.label === one.providerName ? standing : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
     ...(state !== "ready" && { waits: true }),
     acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Try removing again" }, icon: "trash-2" }] : [] : [
@@ -142,7 +141,11 @@ export function linesOf(known: Known): readonly Line[] {
     ...accounts.length ? [{ kind: "section", id: "model.accounts", name: { zh: "账号", en: "Accounts" }, scope: "device", says: {
       zh: "密钥只保存在这台设备的钥匙串中，不写入仓库，也不会同步到其他设备。", en: "The keys stay in the keychain of this device. They are never written into the vault and are not synced.",
     } } as const, ...accounts.map(one => rowOf(one, payers.get(one.account)))] : [],
-    ...isOffered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
+    ...isOffered ? [] : [{
+      kind: "row", id: "model.connect", name: { zh: "添加账号", en: "Add an account" },
+      what: { zh: "连接另一个模型服务商，或同一服务商的另一个账号。提问只使用所选的付费账号。", en: "Connects another model provider, or another account at the same one. Questions use only the account chosen to pay." },
+      control: { words: { zh: "连接", en: "Connect" }, act: connect() },
+    } as const],
   ];
 }
 
@@ -151,44 +154,53 @@ export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<t
   const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
   const input = { work }, id = "model." + work;
   const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
-  if (!choice) return { kind: "act", id, act: select };
-  const model = { words: called(choice.name), act: select };
-  const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
-  if (!terms || blocked && blocked.why !== "consent") {
-    const limit = blocked?.why === "month-limit" ? settingOf(monthLimit) : null, exit = limit ? "{limit} · {off}" : "{off}";
-    return say(id, `${zh}：{model}。{reason} ${exit}`, `${en}: {model}. {reason} ${exit}`, {
-      model, reason: { words: blocked!.says }, ...limit && { limit: { words: limit.name!, act: limit } }, off,
-    });
-  }
-  const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
-    : terms.here ? { zh: "本机处理", en: "On this device" } : { zh: "查看发送范围", en: "Review data sharing" };
-  return say(id, `${zh}：{model} · {review} · {off}`, `${en}: {model} · {review} · {off}`, {
-    model, review: { words: review, act: { opens: reading, input, name: review } }, off,
-  });
+  if (!choice) return {
+    kind: "row", id, name: { zh, en }, control: { words: { zh: "选择模型", en: "Choose a model" }, act: select },
+    what: work === "vectors"
+      ? { zh: "使用服务商的模型，让搜索也能找到措辞不同、意思相近的内容。", en: "Uses a model of a provider, so that search also finds passages that say the same in other words." }
+      : { zh: "使用服务商的模型，按与搜索内容的相关程度重新排列结果。", en: "Uses a model of a provider to put the results in the order of how well they match what you look for." },
+  };
+  const name = { zh: `${zh}：${choice.name}`, en: `${en}: ${choice.name}` }, change: Press = { ...select, name: { zh: "更换模型", en: "Change model" } };
+  const off: Press = { by: choose, input: { work, model: null }, name: { zh: "停用", en: "Turn off" } };
+  if (!terms || blocked && blocked.why !== "consent") return {
+    kind: "state", id, tone: "warn", name, says: blocked!.says, act: blocked?.why === "month-limit" ? settingOf(monthLimit) : change, or: blocked?.why === "month-limit" ? [change, off] : [off],
+  };
+  const asks = blocked?.why === "consent", read: Press = { opens: reading, input, name: asks ? { zh: "查看并决定", en: "Read and decide" } : { zh: "查看发送范围", en: "Review data sharing" } };
+  return {
+    kind: "state", id, tone: asks ? "warn" : "good", name,
+    says: asks ? { zh: "等待你同意发送后开始使用。", en: "It is used once you agree to what is sent." }
+      : terms.here ? { zh: "由这台设备处理。", en: "This device processes it." }
+      : { zh: `内容发送给 ${terms.providerName}。`, en: `What is needed for it goes to ${terms.providerName}.` },
+    act: read, or: [change, off],
+  };
 }
 
 export const localRemoveName = (bytes: number, usedByOthers: boolean): Words => usedByOthers
   ? { zh: "只移除我的选择（模型文件留给其他成员）", en: "Remove only my choice (model file kept for another member)" }
   : { zh: `移除本机模型（释放 ${modelSize(bytes)}）`, en: `Remove local model (free ${modelSize(bytes)})` };
 
+const offer = (size: string): Words => ({
+  zh: `下载约 ${size} 的模型后，搜索还能找到措辞不同、意思相近的内容，全部在这台设备上处理。`,
+  en: `After a download of about ${size}, search also finds passages that say the same in other words, all on this device.`,
+});
+
 function localLine(panel: LocalPanel): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
-  const beside = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
+  const says = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
-    : info && !info.supported ? { zh: "需要 llama.cpp", en: "Needs llama.cpp" }
-    : total ? { zh: `下载 ${modelSize(total)}`, en: `Download ${modelSize(total)}` }
-    : { zh: "下载约 310 MB", en: "Download about 310 MB" };
-  const acts: Press[] = [{
-    opens: localSearch, input: {}, icon: "chevron-right",
+    : info && !info.supported ? { zh: "这台设备没有可用的 llama.cpp，搜索只按文字查找。安装 llama.cpp 后，还能找到措辞不同、意思相近的内容。", en: "This device has no llama.cpp that Orbit can use, so search goes by words. Once llama.cpp is installed, it also finds passages that say the same in other words." }
+    : total ? offer(modelSize(total))
+    : offer("310 MB");
+  const act: Press = {
+    opens: localSearch, input: {},
     name: progress ? { zh: "查看下载进度", en: "View download progress" } : { zh: "查看本地搜索模型", en: "Check the local search model" },
-  }];
-  if (info?.sha && !progress) acts.push({
-    by: manageLocal, input: { action: "remove", ticket: info.sha }, icon: "trash-2",
-    name: localRemoveName(info.bytes, info.usedByOthers),
-  });
-  return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
+  };
+  return {
+    kind: "state", id: "model.local-search", tone: progress ? "busy" : info?.sha ? "good" : "off", name, says, act,
+    ...info?.sha && !progress && { or: [{ by: manageLocal, input: { action: "remove", ticket: info.sha }, name: localRemoveName(info.bytes, info.usedByOthers) }] },
+  };
 }
 
 export const drawAccounts = (ownServers: (look: Look) => readonly Server[], panel?: LocalPanel): Lines => (stay: Stay, show) => {
@@ -202,7 +214,6 @@ export const drawAccounts = (ownServers: (look: Look) => readonly Server[], pane
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
       if (!now || now.blocked?.why === "not-on-phone") return [];
-      if (now.blocked?.why === "local-only" && !now.choice) return [];
       const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
       const option = now.choice?.model === localId ? { ...now, choice: null } : now;
       return google || own || option.choice ? [searchAction(work, option)] : [];

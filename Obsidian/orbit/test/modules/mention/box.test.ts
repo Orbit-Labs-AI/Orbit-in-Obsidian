@@ -6,7 +6,7 @@ import { commentOf } from "../../../src/contracts/comment.ts";
 import type { PickedItem } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type AskingField, type Recipient } from "../../../src/contracts/mention.ts";
-import { listAccounts, listModels, modelModule } from "../../../src/contracts/model.ts";
+import { listAccounts, listModels, modelModule, settingUp } from "../../../src/contracts/model.ts";
 import { surroundings, workers } from "../../../src/contracts/services.ts";
 import { contract, implement, offer, switchModule, type Look } from "../../../src/kernel/index.ts";
 import { chatHandlers } from "../../../src/modules/alphaino/chats.ts";
@@ -633,4 +633,72 @@ test("a comment that can't be saved says what failed instead of blaming the agen
     await bench.soon(direct("A plain comment", { key: "save-fails", picks: [], lapsed: [], action: "send", base: undefined, question: "none" })),
     { failed: me.say({ zh: unconfirmed, en: unconfirmed }) },
   );
+});
+
+test("box.line offers Connect an account when no model account exists, keeps the chooser once an account exists, and lets typed words send after connecting", { tags: ["mention.wish", "model.why-not"] }, async t => {
+  const noModel = { zh: "还没有选择模型。", en: "No model has been chosen yet." };
+  const account = { account: "account:personal" as const, provider: "openai", label: "Personal", state: "ready" as const, inUse: true, blocked: null, usedUp: false };
+  const model = {
+    model: "openai/gpt-5", name: "GPT-5", provider: "openai", providerName: "OpenAI",
+    levels: ["low", "medium", "high"], seesPictures: true, window: 200_000, longest: 16_000,
+    price: { read: 1, written: 2 }, dearest: { read: 1, written: 2 }, chosen: true, blocked: null,
+  };
+  let accounts: typeof account[] = [];
+  const { bench, box, me, host, life, line, write, press } = await chatBox(t, here, {
+    models: () => ({ models: [model], accounts }),
+  });
+  let setupCalls = 0;
+  const listenEnd = new AbortController();
+  t.after(() => listenEnd.abort());
+  bench.orbit.stay(me, listenEnd.signal).on(settingUp, () => { setupCalls += 1; });
+  bench.program.terms = async () => { throw cannot("unavailable", noModel); };
+  life.own(box.line(here, line, () => {}));
+  await bench.pass(50);
+
+  const connectEn = [...line.querySelectorAll("button")].find(b => b.textContent?.trim() === "Connect an account");
+  assert.ok(connectEn, `expected Connect an account button, got: ${line.innerHTML}`);
+  assert.equal(connectEn.dataset.tone, "main", "Connect an account in chat stands as the main act");
+  const rowEn = line.querySelector(".orbit-action-row");
+  const sentenceEn = line.querySelector<HTMLElement>(".orbit-sentence-pattern");
+  assert.ok(rowEn && sentenceEn, `expected sentence and action row, got: ${line.innerHTML}`);
+  assert.equal(rowEn.contains(sentenceEn), false, "no-account sentence keeps a line of its own outside ActionRow");
+  assert.equal(sentenceEn.dataset.size, "text", "chat no-account sentence uses body text size above the field");
+  assert.match(sentenceEn.textContent!, /No model account is connected yet, so AlphainO can’t answer\./);
+  (host.language as { value: "zh" | "en" }).value = "zh";
+  await bench.pass(50);
+  const connectZh = [...line.querySelectorAll("button")].find(b => b.textContent?.trim() === "连接账号");
+  assert.ok(connectZh, `expected 连接账号 button, got: ${line.innerHTML}`);
+  assert.equal(connectZh.dataset.tone, "main");
+  assert.match(line.textContent!, /还没有连接模型账号，所以 AlphainO 还不能回答。/);
+  const other = line.ownerDocument.createElement("div");
+  line.ownerDocument.body.append(other);
+  life.own(box.lines!([here], other, undefined, () => {}));
+  await bench.pass(50);
+  const otherRow = other.querySelector(".orbit-action-row");
+  const otherSentence = other.querySelector<HTMLElement>(".orbit-sentence-pattern");
+  const otherBtn = [...other.querySelectorAll("button")].find(b => b.textContent?.trim() === "连接账号");
+  assert.ok(otherRow && otherSentence && otherBtn, `expected shared strip layout, got: ${other.innerHTML}`);
+  assert.equal(otherRow.contains(otherSentence), false, "shared strip sentence keeps a line of its own outside ActionRow");
+  assert.equal(otherSentence.dataset.size, "side");
+  assert.equal(otherBtn.dataset.tone, "quiet");
+  connectZh.click();
+  await bench.pass(50);
+  assert.equal(setupCalls, 1, "clicking Connect an account opens the setup flow");
+
+  const withAccount = await chatBox(t, here, { models: () => ({ models: [model], accounts: [account] }) });
+  withAccount.bench.program.terms = async () => { throw cannot("unavailable", noModel); };
+  withAccount.life.own(withAccount.box.line(here, withAccount.line, () => {}));
+  await withAccount.bench.pass(50);
+  assert.equal([...withAccount.line.querySelectorAll("button")].some(b => b.textContent?.trim() === "Connect an account" || b.textContent?.trim() === "Set up"), false, `account present without model should keep chooser: ${withAccount.line.innerHTML}`);
+  assert.match(withAccount.line.textContent!, /AlphainO.*No model has been chosen yet\./);
+
+  accounts = [account];
+  bench.program.terms = async () => ({ model: "openai/gpt-5", thinking: "high", account: "account:personal", destination: "api.openai.com", seal: "seal-gpt5" });
+  await bench.soon(bench.orbit.part(modelModule.id).stop());
+  await bench.soon(bench.orbit.part(modelModule.id).start());
+  (host.language as { value: "zh" | "en" }).value = "en";
+  await bench.pass(50);
+  assert.match(line.textContent!, /AlphainO.*GPT-5.*High.*OpenAI.*api\.openai\.com/);
+  press();
+  assert.deepEqual(await write("What should I do next?"), { done: true, made: source });
 });

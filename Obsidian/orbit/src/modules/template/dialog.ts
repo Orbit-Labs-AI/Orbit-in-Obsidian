@@ -7,7 +7,7 @@ import {
 } from "../../contracts/template.ts";
 import { Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, screens, sentence, state, TextField, toast,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, EmptyState, fill, h, list, mount, pair, Picker, PlainField, screens, sentence, state, TextField, toast,
   WritingField, DateField, type Child, type PickerOption, type State, type Words,
 } from "../../ui/index.ts";
 import { isDay } from "../../shared/day.ts";
@@ -18,6 +18,7 @@ type Mode = Of<typeof openTemplates["input"]>["as"];
 type ListedTemplate = Of<typeof listTemplates["output"]>["templates"][number];
 type TemplateDetail = Of<typeof getTemplate["output"]>;
 
+const EASY_TO_SEE = 7;
 const EXAMPLE_KEYS: readonly ExampleTemplate[] = ["meeting", "design", "decision", "weekly", "log"];
 
 export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => {
@@ -307,8 +308,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           }),
           h(ActionRow, {
             label: ["放入 5 个现成模板", "Add 5 ready-made templates"],
-            end: h(Button, { tone: "main", label: ["放入 5 个现成模板", "Add 5 ready-made templates"], blocked: busy.value ? ["正在放入", "Adding"] : undefined, onPress: from => installExamples(from.event) }),
-          }),
+          }, h(Button, { tone: "main", label: ["放入 5 个现成模板", "Add 5 ready-made templates"], blocked: busy.value ? ["正在放入", "Adding"] : undefined, onPress: from => installExamples(from.event) })),
         ];
       }
 
@@ -325,7 +325,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
             : ["新建笔记", "New note"]);
 
       return [
-        h(TextField, { label: ["查找模板", "Find a template"], value: query, first: true }),
+        (rows.length > EASY_TO_SEE || query.value.trim() !== "") && h(TextField, { label: ["查找模板", "Find a template"], value: query, first: true }),
         list<ListedTemplate>({
           label: ["模板", "Templates"],
           place: "template.use",
@@ -346,8 +346,8 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
             trouble.value = null;
           },
         }),
-        info && mode === "note" ? h(TextField, { label: ["新笔记标题", "Title of new note"], value: noteTitle, placeholder: info.title ? asWritten(info.title) : undefined }) : null,
-        info && mode === "note" ? h(TextField, { label: ["文件夹", "Folder"], value: noteFolder, placeholder: info.folder ? asWritten(info.folder) : undefined }) : null,
+        info && mode === "note" ? h(PlainField, { label: ["新笔记标题", "Title of new note"], value: noteTitle, kind: "words", first: true, placeholder: info.title ? asWritten(info.title) : undefined }) : null,
+        info && mode === "note" ? h(PlainField, { label: ["文件夹", "Folder"], value: noteFolder, kind: "words", placeholder: info.folder ? asWritten(info.folder) : undefined }) : null,
         ...(info ? info.blanks.map(renderBlank) : []),
         ...(info && info.tasks.length && !taskOn
           ? [h(AlertBar, { tone: "ink", text: ["任务模块已停用，本次只写入笔记，不创建任务。", "The Tasks module is switched off; only the note will be written, and no tasks will be created."] })]
@@ -374,15 +374,14 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         tooLarge && h(AlertBar, { tone: "warn", text: pair(TOO_LARGE) }),
         info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(info.text.slice(0, 400)) }, "side") : null,
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
-        h(ActionRow, {
+        (info || !chosenTemplate) && h(ActionRow, {
           label: actionLabel,
-          end: h(Button, {
-            tone: "main",
-            label: actionLabel,
-            blocked: busy.value ? ["正在处理", "Working"] : !info ? ["请选择一个模板", "Choose a template"] : tooLarge ? pair(TOO_LARGE) : undefined,
-            onPress: from => submitUse(from.event),
-          }),
-        }),
+        }, h(Button, {
+          tone: "main",
+          label: actionLabel,
+          blocked: busy.value ? ["正在处理", "Working"] : !info ? ["请选择一个模板", "Choose a template"] : tooLarge ? pair(TOO_LARGE) : undefined,
+          onPress: from => submitUse(from.event),
+        })),
       ];
     };
   });

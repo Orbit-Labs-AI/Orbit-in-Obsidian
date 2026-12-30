@@ -253,7 +253,8 @@ export function checkEntries(
           if (
             /(?:^|\/)team(?:\.zh-CN)?\.md(?:[#?]|$)/.test(href)
             || /(?:^|\/)maintainers(?:\.zh-CN)?\.md(?:[#?]|$)/.test(href)
-            || /(?:^|\/)human\//.test(href)
+            || /(?:^|\/)human(?:-orbit-collab)?\//.test(href)
+            || /(?:^|\/)archive\/legacy-dev23\//.test(href)
           ) {
             faults.push({
               file,

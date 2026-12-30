@@ -1,4 +1,5 @@
-import { BUILT_IN, cannot, type Terms, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, type Terms } from "../../contracts/agent.ts";
+import { without } from "../../contracts/agent-state.ts";
 import type { Wish } from "../../contracts/ask.ts";
 import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
@@ -14,8 +15,6 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
-/** What ends a part without an answer although the person did nothing wrong: his own settings, not the provider. */
-const RULES = new Set<Why>(["rule", "changed", "unavailable", "limit", "tools"]);
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -102,17 +101,21 @@ export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWo
  * It waits outside the reach, which may take a minute at most, and asks the guards again before it takes a worker.
  */
 async function workerFor(context: Context, gate: PartGate, part: PartWork, life: AbortSignal, over: AbortSignal): Promise<WorkerChannel> {
-  const key = `slot:${part.request}`;
-  for (;;) {
-    life.throwIfAborted();
-    if (!(await gate.may(part))) throw cannot("rule");
-    try { return context.use(workers).start("alphaino", over); }
-    catch (error) {
-      if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
-      await part.progress("Waiting for a free worker");
-      await new Promise<void>(resolve => { context.work.after(SLOT_WAIT, key, () => resolve()); });
-      context.work.forget(key);
+  const key = `slot:${part.request}`, waited = AbortSignal.any([life, context.signal]);
+  try {
+    for (;;) {
+      waited.throwIfAborted();
+      if (!(await gate.may(part))) throw cannot("rule");
+      try { return context.use(workers).start("alphaino", over); }
+      catch (error) {
+        if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
+        await part.progress("Waiting for a free worker");
+        await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve()); });
+      }
     }
+  } finally {
+    waited.onabort = null;
+    context.work.forget(key);
   }
 }
 
@@ -169,13 +172,14 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
     const ended = await now!.ended;
     signal.throwIfAborted();
     if (forbidden) throw cannot("rule");
-    if ("why" in ended) throw RULES.has(ended.why) ? cannot("rule") : new Error(`The part ended as ${ended.why}`);
+    if ("why" in ended) throw without(ended.why);
     signal.throwIfAborted();
     return cost ? { text: unmarked(ended.text), cost } : { text: unmarked(ended.text) };
   } finally {
     signal.onabort = null;
     now?.close();
-    context.work.after(LEAVES, close, () => over.abort());
+    if (context.signal.aborted) over.abort();
+    else context.work.after(LEAVES, close, () => over.abort());
     await closed;
     context.work.forget(close);
     over.abort();

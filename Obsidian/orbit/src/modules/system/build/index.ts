@@ -137,11 +137,11 @@ export function buildHandlers(context: Context): Implementation<{ id: "system" }
       "system.build": (_, draw) => {
         if (!host) return draw([]);
         return watch(status => draw([{
-          kind: "item", id: "system.running-build", icon: buildDialog.icon,
+          kind: "state", id: "system.running-build", tone: status.phase === "failed" ? "warn" : status.version || status.phase === "waiting" ? "busy" : "good",
           name: { zh: "Orbit " + host.version, en: "Orbit " + host.version },
-          ...(status.version ? { beside: { zh: "新版本 " + status.version, en: "Update " + status.version } }
-            : status.phase === "waiting" || status.phase === "failed" ? { beside: buildStatus.fields.phase.options[status.phase] } : {}),
-          acts: [{ opens: buildDialog, name: buildDialog.name }],
+          ...(status.version ? { says: { zh: "新版本 " + status.version, en: "Update " + status.version } }
+            : status.phase === "waiting" || status.phase === "failed" ? { says: buildStatus.fields.phase.options[status.phase] } : {}),
+          act: { opens: buildDialog, name: buildDialog.name },
         }]));
       },
       "system.version": async (screen, stay) => {

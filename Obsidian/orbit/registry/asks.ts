@@ -63,6 +63,7 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "access.approve-incoming", gate: "asks", zone: "talk", rule: "rights", why: "Keeping a held incoming change lets all devices accept an edit that went against the edit rules." },
   { kind: "operation", id: "access.clear-crossings", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently erases the local audit entries a maintainer has reviewed; there is no Undo." },
   { kind: "operation", id: "access.confirm-people", gate: "never", zone: "talk", rule: "rights", why: "A maintainer confirms inherited names before they can grant editing rights." },
   { kind: "operation", id: "access.delete-rule", gate: "asks", zone: "talk", rule: "rights", why: "Removing a restriction can let everyone covered by the parent folder edit." },
@@ -180,6 +181,7 @@ export const stays = [
   { kind: "operation", id: "graph.import-places", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import the team's earlier card positions with their previous authors." },
   { kind: "operation", id: "graph.import-places-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can bring over personal card positions from an earlier version." },
   { kind: "operation", id: "guard.approve-build", gate: "never", zone: "core", rule: "rights", why: "Approves executable plugin files for other team devices." },
+  { kind: "operation", id: "guard.begin-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can accept the first administrator role and confirm the team's private folder." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "guard.forget-held-config", gate: "never", zone: "core", rule: "internal", why: "Removes this device’s resolved holds only after verification or replacement." },
   { kind: "operation", id: "guard.hand-over-maintainers", gate: "never", zone: "core", rule: "rights", why: "Changes who can administer the team." },

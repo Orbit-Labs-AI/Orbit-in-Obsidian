@@ -135,7 +135,7 @@ export const list = <Item = string>(of: SettingType<Item>, max: number): ListTyp
 });
 
 export const places = {
-  general: ["basics", "window", "work"],
+  general: ["basics", "help", "window", "work"],
   features: [],
   sync: ["method", "protection", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
@@ -289,25 +289,22 @@ export type LineWord =
 export type Word = LineWord;
 
 export type Line =
-  | { readonly kind: "says"; readonly id: string; readonly says: Name; readonly places: Readonly<Record<string, LineWord>> }
+  /** One of several of a kind: an account, a device, an automation. */
   | {
       readonly kind: "item";
       readonly id: string;
-      readonly icon?: string;
       readonly name: Name;
       readonly beside?: Name;
       readonly waits?: true;
-      readonly opens?: Press;
       readonly acts?: readonly Press[];
     }
   | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press }
   /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
   | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Name; readonly says?: Name; readonly act?: Press; readonly or?: readonly Press[] }
   /** A heading; what follows stands in its box. */
   | { readonly kind: "section"; readonly id: string; readonly name: Name; readonly says?: Name; readonly scope?: "device" | "person" | "team" }
-  /** As a setting stands: its name, the full explanation, and its control at the right. */
-  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control: LineWord; readonly note?: Name };
+  /** As a setting stands: its name, the full explanation, and at the right its control, or the button of what it does. A rule that nobody can change has none. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control?: LineWord; readonly note?: Name };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
 
@@ -567,13 +564,14 @@ export const start = collection({
   fields: { told: ids, on: ids, shown: count(0, 2), seen: maybe(moment()) },
 });
 
-const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
 
 export const beginStart = operation({
   ...starts,
   id: "config.begin-start",
   name: { zh: "开始首次启动", en: "Begin the first start" },
-  what: { zh: "判断这台设备还有哪些设置没在首页上说过；没关掉就退出时，只再显示一次。", en: "Says which settings this device has not yet been told of on the first page; if Obsidian ended before it was closed, it comes once more." },
+  what: { zh: "判断这台设备是首次启动还是还有未在首页说过的设置；没关掉就退出时，只再显示一次。", en: "Says whether this device is starting for the first time or has settings not yet told of on the first page; if Obsidian ended before it was closed, it comes once more." },
+  input: shape({ settings: ids, welcome: maybe(yesNo()) }),
   output: shape({ show: yesNo(), again: yesNo(), settings: ids }),
 });
 
@@ -582,10 +580,12 @@ export const finishStart = operation({
   id: "config.finish-start",
   name: { zh: "完成首次启动", en: "Finish the first start" },
   what: { zh: "记下关闭首页时上面有哪些设置；说过使用数据之后才会发送。", en: "Notes which settings stood on the first page when it was closed; usage data is sent only after it was told of." },
+  input: shape({ settings: ids }),
 });
 
 export const sharedObsidian = collection({
   id: "config.obsidian-shared",
+  teamRight: "maintainer",
   feature: "config.obsidian-shared",
   name: { zh: "团队共享的 Obsidian 设置", en: "Shared Obsidian settings" },
   key: { path: line(240) },
@@ -655,16 +655,6 @@ export const sharedPart = settingsPart({
   when: { workspace: "team" },
 });
 
-export const revertAppearancePart = settingsPart({
-  id: "config.revert-appearance",
-  feature: "config.own-appearance",
-  name: { zh: "恢复团队外观", en: "Revert to team appearance" },
-  icon: "rotate-ccw",
-  at: "general/window",
-  order: 25,
-  when: { workspace: "team" },
-});
-
 export const mayChangeSharedObsidian: MayChange<typeof sharedObsidian> = (_, by) => by.maintains && !by.solo ? { yes: true } : {
   yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
 };
@@ -683,7 +673,6 @@ export const config = declare({
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
-    revertAppearancePart,
     give(settingRows, { id: "config.setting-rows", feature: "config.unified-settings", data: {} }),
     sharedPart,
   ],

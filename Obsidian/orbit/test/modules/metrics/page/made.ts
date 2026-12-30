@@ -60,7 +60,7 @@ export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }:
       says: [
         ...missing.length && missing.length < days ? [{ zh: `写作从 ${vault.since} 开始统计。`, en: `Writing has been counted since ${vault.since}.` }] : missing.length ? [{ zh: "这段时间还没有统计写作。", en: "Writing wasn’t counted in this time." }] : [],
         ...estimated.length ? [{ zh: `有 ${estimated.length} 天按文件时间估算，没有字数。`, en: `${estimated.length} days are estimated from the times of files, without words.` }] : [],
-        ...vault.history === "failed" ? [{ zh: "暂时读不了 Git 历史，已有的数字保持不变。", en: "Git’s history can’t be read right now. The numbers stay as they are." }] : [],
+        ...vault.history === "failed" ? [{ zh: "暂时无法读取 Git 历史，已有统计数据保持不变。", en: "Git history cannot be read right now. The existing figures stay unchanged." }] : [],
       ],
     },
   };
