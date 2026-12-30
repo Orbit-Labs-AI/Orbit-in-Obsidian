@@ -321,7 +321,7 @@ export class Program implements Driver {
   }
 
   /** Whether what was read is private, as the packer judges it: a classifier may restrict, never grant, and an unknown team note counts as private. */
-  async #hidden(address: string, path?: string): Promise<boolean> {
+  async #hidden(address: Key, path?: string): Promise<boolean> {
     const teamNote = !!path && this.#context.workspace.kind === "team";
     if (teamNote && !this.#classifiers.length) return true;
     for (const item of this.#classifiers) {
@@ -342,7 +342,7 @@ export class Program implements Driver {
     const version = (out as { readonly version?: unknown } | null)?.version, revision = typeof version === "string" ? version : "";
     for (const one of named) {
       const row = NOTE.test(one) ? undefined : [...this.#context.all(registeredFiles)].find(known => known.path === one);
-      const address = NOTE.test(one) ? one : row?.file;
+      const address = NOTE.test(one) ? one as Key : row?.file;
       if (!address || into.has(address)) continue;
       into.set(address, { revision, private: await this.#hidden(address, row?.path ?? (NOTE.test(one) ? undefined : one)) });
     }
