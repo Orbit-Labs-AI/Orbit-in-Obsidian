@@ -178,7 +178,7 @@ await walk(session, hand, "export-dialog", ready, [
     await gone();
   }],
   ["on a phone without printing, Word saves in the vault", async () => {
-    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await new Promise(done => setTimeout(done, 2500));
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
@@ -188,6 +188,22 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
+    const geometry = await hand.run(() => {
+      const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), wrong: string[] = [];
+      const bar = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row:has(.orbit-picker-trigger)");
+      if (!bar) wrong.push("no narrow format bar");
+      else {
+        if (bar.scrollWidth > bar.clientWidth + 1) wrong.push("bar overflows horizontally");
+        for (const el of [bar, ...bar.querySelectorAll<HTMLElement>(".orbit-segmented-option, .orbit-picker-trigger, .orbit-picker-val")]) {
+          const rect = el.getBoundingClientRect(), range = document.createRange();
+          range.selectNodeContents(el);
+          if (!rect.width || rect.left < frame.left - 1 || rect.right > frame.right + 1 || rect.left < -1 || rect.right > innerWidth + 1) wrong.push("outside dialog/viewport: " + el.className);
+          if (el.scrollWidth > el.clientWidth + 1 || range.getBoundingClientRect().right > rect.right + 1) wrong.push("text clipped: " + el.className + " " + el.textContent);
+        }
+      }
+      return wrong;
+    });
+    assert.deepEqual(geometry, [], "format controls fit at 390x844 in real Obsidian");
     await hand.press("options", "选项");
     await says("保存在这个仓库里");
     if (!await hand.run(() => (window as any).app.plugins.plugins.orbit.exportModule.canPrint)) await says("1.16");
