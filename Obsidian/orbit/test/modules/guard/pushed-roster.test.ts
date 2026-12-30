@@ -12,7 +12,7 @@ import { stubIdentityModule } from "./team-fixtures.ts";
 const base = "a".repeat(40), pushed = "b".repeat(40);
 /** The history of a vault in which a member has pushed a first list of maintainers that names himself, without a signature. */
 const history: Parameters<TeamChecks["inspect"]>[0] = {
-  head: pushed,
+  head: pushed, foundings: [base],
   order: [{ id: pushed, parents: [base], at: "2026-12-29T11:00:00.000Z", email: "mallory@users.noreply.github.com" }, { id: base, parents: [], at: "2026-12-29T10:00:00.000Z", email: "alice@users.noreply.github.com" }],
   signers: new Map(), rosters: new Map([[pushed, JSON.stringify({ schema: 1, maintainers: ["mallory"] })]]), verify: async () => new Map(),
 };
@@ -77,6 +77,7 @@ for (const [name, order] of [["identity first", usual], ["identity late", late]]
 
 test("core-214: a list that a member pushes gives way when the roster of the team arrives after the start", { tags: ["guard.hand-over-maintainers"] }, async t => {
   const { world, hub, alice } = await founded(t, 8302), bob = await open(t, world, new TeamDevice(world, "bob", gitWith(history)), usual);
+  assert.deepEqual(bob.says(), [null, []]);
   await world.finish(hub.meet(alice.dev, "sync"));
   await world.finish(hub.meet(bob.dev, "sync"));
   await world.finish(bob.orbit.still());
