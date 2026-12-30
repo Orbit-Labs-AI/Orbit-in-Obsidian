@@ -354,7 +354,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
     asker: () => boxAsker,
     fileOf,
     wishLine,
-    look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
   });
   context.defer(ui.host.language.subscribe(() => waiting.again()));
   return { around, names, directory, places, sources, front: {

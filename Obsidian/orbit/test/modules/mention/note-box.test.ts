@@ -85,8 +85,7 @@ test("drawAskBox submits a deliberate question with chosen answer place without 
     now: () => Date.UTC(2026, 11, 29, 10, 0, 0),
     asker: () => fakeAsker,
     fileOf: async () => "file:harbour",
-    wishLine: () => null,
-    look: () => undefined,
+    wishLine: () => ({ body: null, setup: false }),
   });
 
   const el = win.document.createElement("div");
@@ -174,7 +173,6 @@ test("note ask box lays out passage, question field, answer place, model line an
     ui: fakeScreens, ...screensFor,
     now: () => Date.UTC(2026, 11, 30, 1, 0, 0),
     wishLine: strip.wishLine,
-    look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
   });
 
   const el = win.document.createElement("div");
@@ -209,6 +207,7 @@ test("note ask box lays out passage, question field, answer place, model line an
   assert.match(root.children[0]!.textContent ?? "", /Twelve boats lie here/, "passage names what is asked");
   assert.equal(root.children[1]?.classList.contains("orbit-writing-field"), true, "question field second");
   assert.equal(root.querySelector<HTMLTextAreaElement>("textarea")?.placeholder, "Ask a question");
+  assert.equal(root.querySelector(".orbit-writing-field .orbit-field-frame-head")?.hasAttribute("data-unseen"), true, "screen readers still have the question label");
   assert.equal(root.children[2]?.classList.contains("orbit-segmented"), true, "answer place third");
   assert.equal(line3().classList.contains("orbit-action-row"), true, "line 3 holds the chooser and what is read along");
   assert.equal(el.querySelectorAll(".orbit-alert-bar").length, 0, "no coloured box at the foot");
@@ -307,7 +306,6 @@ test("without an account the sentence and its act replace all of line 3, once, a
     asker: () => asker,
     fileOf: async () => "file:harbour",
     wishLine: strip.wishLine,
-    look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
   });
   const el = win.document.createElement("div");
   win.document.body.append(el);

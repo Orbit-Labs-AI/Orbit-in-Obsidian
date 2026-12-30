@@ -241,12 +241,17 @@
     flex-direction: column;
     min-width: 0;
   }
-  .orbit-composer-frame {
+  .orbit-composer-frame,
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control {
     border: 1px solid var(--orbit-edge, var(--background-modifier-border-hover));
     border-radius: calc(var(--orbit-round, var(--radius-m)) + 3px);
     background: var(--background-modifier-form-field);
   }
-  .orbit-composer-frame:has(.orbit-field:focus-within) {
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control {
+    padding-inline: 12px;
+  }
+  .orbit-composer-frame:has(.orbit-field:focus-within),
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control:focus-within {
     border-color: var(--background-modifier-border-focus);
   }
   .orbit-composer .orbit-field {
