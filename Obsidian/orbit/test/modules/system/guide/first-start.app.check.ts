@@ -238,7 +238,8 @@ try {
     assert.ok(page.buttons.includes("开始使用"), "first window offers Start: " + JSON.stringify(page.buttons));
     await pressNamed(hand, "Start on the first window", ".orbit-dialog", "开始使用");
     await hand.until("the first window closes", () => !document.querySelector(".orbit-dialog"));
-    await hand.reach("the active view header", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-header") ?? document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body);
+    await hand.key("Escape", "Escape", 27);
+    await hand.reach("the active tab header", () => document.querySelector<HTMLElement>(".workspace-tab-header.is-active") ?? [...document.querySelectorAll<HTMLElement>(".workspace-tab-header")].find(one => one.getClientRects().length > 0) ?? null);
     await hand.key("Escape", "Escape", 27);
 
     await openModuleFold();
