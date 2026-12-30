@@ -298,10 +298,10 @@ const sideEffectingReadServices: readonly string[] = [
   "localDoor", "settingsTab", "config.obsidian-files", "host.note-lock",
 ];
 
-export type Opens = "page" | "setting";
+type Opens = "page" | "note" | "setting";
 
-export function isSideEffectFreeRead(operation: AnyOperation & { readonly opens?: Opens }): boolean {
-  return operation.does === "read" && operation.opens === undefined && !(operation.uses ?? []).some(service => sideEffectingReadServices.includes(service.id));
+export function isSideEffectFreeRead(operation: AnyOperation): boolean {
+  return operation.does === "read" && (operation as AnyOperation & { readonly opens?: Opens }).opens === undefined && !(operation.uses ?? []).some(service => sideEffectingReadServices.includes(service.id));
 }
 
 export const outsideRefusals = {

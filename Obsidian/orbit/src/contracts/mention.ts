@@ -682,7 +682,7 @@ export const openMention = operation({
 export const mentionLink = way("link", openMention, { id: "mention.link" });
 
 export const showPlace = operation({
-  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may", opens: "page",
+  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may", opens: "note",
   name: { zh: "打开引用的段落或句子", en: "Open a referenced paragraph or sentence" },
   what: { zh: "按笔记中的原文定位，不会修改笔记。", en: "Find the quoted words without changing the note." },
   input: shape({ block: text(1024) }),

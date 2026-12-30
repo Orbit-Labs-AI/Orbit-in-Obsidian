@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, drivers, type Driver, type DriverData } from "../../../src/contracts/agent.ts";
-import { alphainoModule, getSources, readingOf, readings, sendQuestion } from "../../../src/contracts/alphaino.ts";
+import { alphainoModule, createQuestion, getSources, readingOf, readings, sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { comments } from "../../../src/contracts/comment.ts";
 import { privacy } from "../../../src/contracts/context.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
@@ -9,7 +9,7 @@ import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
-import type { RequestKey } from "../../../src/contracts/mention.ts";
+import type { Handle, RequestKey } from "../../../src/contracts/mention.ts";
 import type { WorkerChannel } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { talk } from "../../../src/modules/alphaino/talk.ts";
@@ -537,26 +537,14 @@ test("a private note that AlphainO read for a shared answer stands in no line, n
       ]));
       return sent.end();
     }
-    assert.match(sent.event.body, /launch code is 42/, "the model received the text of the private note");
-    assert.match(sent.event.body, /Seven buoys/, "and the text of the shared note");
-    sent.say("The code is 42.");
+    sent.say("SHOULD_NOT_SEND");
     sent.end();
   };
   const sent = await lab.ask();
   await lab.ends(sent, 15_000);
-  assert.deepEqual(lab.state(sent), ["answered", null]);
-  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request));
-  assert.ok(row, "the answer records what it rests on");
-  assert.ok(row.sources.some(one => one.address === open), JSON.stringify({ sources: row.sources.map(one => [one.address, one.private]), open, secret }));
-  for (const one of row.sources) {
-    assert.notEqual(one.address, secret, "the private note stands in no source of the log");
-    assert.doesNotMatch(one.title, /Secret/);
-  }
-  const { out } = await lab.soon(lab.orbit.me.call(getSources, { request: sent.ask.request }));
-  for (const one of out.sources) {
-    assert.notEqual(one.address, secret, "the line below the answer names no private note");
-    assert.doesNotMatch(one.title ?? "", /Secret/);
-  }
+  assert.equal(lab.state(sent)[0], "failed", "a shared answer stops after a private tool read");
+  assert.equal(turns, 1, "no second turn is sent");
+  assert.equal(lab.orbit.me.get(readings, readingOf(sent.ask.request)), undefined, "no source line is kept for a shared answer that stopped");
 });
 
 test("what AlphainO read through its tools stands among the sources once each; a refusal and a list of hits stand nowhere", { tags: ["alphaino.answer-sources"] }, async t => {
@@ -614,4 +602,69 @@ test("the read of AlphainO calls no operation with a side effect", { tags: ["alp
   await lab.ends(sent, 15_000);
   assert.deepEqual(lab.state(sent), ["answered", null]);
   assert.equal(pageOpened, 0, "the page opener never ran");
+});
+
+test("only note text reads become sources: checks and lists do not, and paths and file keys count once with the version", { tags: ["alphaino.answer-sources"] }, async t => {
+  const lab = await openLab(t, [docPart, dmPart, sampleRest], { notes: words });
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  const { file: other } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OTHER }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "document.check", input: { path: OPEN } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: "Notes/Harbour" } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: open } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: other } } } },
+        { functionCall: { name: "read", args: { operation: "samplerest.find", input: { words: "hits" } } } },
+      ]));
+      return sent.end();
+    }
+    assert.match(sent.event.body, /Seven buoys/);
+    sent.say("Seven buoys and nine rings.");
+    sent.end();
+  };
+  const sent = await lab.ask();
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request))!;
+  const fileSources = row.sources.filter(one => one.address.startsWith("file:"));
+  const addresses = fileSources.map(one => one.address);
+  assert.deepEqual([...addresses].sort(), [open, other].sort(), JSON.stringify({ addresses, open, other }));
+  for (const one of fileSources) {
+    assert.ok(one.revision.length > 0, "the version the read returned stands by the note");
+    assert.ok(one.title.length > 0, "the note has its title");
+  }
+});
+
+test("notes read before a cut stay in the source line after Go on", { tags: ["alphaino.answer-sources"] }, async t => {
+  const lab = await openLab(t, [docPart, dmPart], { notes: words });
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  const words0 = "Read the harbour";
+  const { turn } = (await lab.soon(lab.orbit.me.call(createQuestion, { words: words0 }))).out;
+  const about: [Handle, ...Handle[]] = [{ on: { to: "item", item: turn }, seen: null, words: null, why: "here" }];
+  let step = 0;
+  lab.door.play = sent => {
+    if (++step === 1) {
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: open } } } }]));
+      return sent.end();
+    }
+    if (step === 2) {
+      assert.match(sent.event.body, /Seven buoys/);
+      sent.say("Partial answer. ");
+      return sent.end("MAX_TOKENS");
+    }
+    sent.say("Done.");
+    sent.end();
+  };
+  const cut = await lab.send(lab.request({ key: turn, words: words0, about }));
+  await lab.ends(cut, 15_000);
+  assert.equal(lab.state(cut)[1], "cut");
+  const cutRow = lab.orbit.me.get(readings, readingOf(cut.ask.request));
+  assert.ok(cutRow?.sources.some(one => one.address === open && one.revision.length > 0), JSON.stringify(cutRow?.sources));
+  const goOn = await lab.send(lab.request({ key: "again:go-on", words: words0, about: [...about, { on: { to: "item", item: cut.ask.request as Key }, seen: null, words: null, why: "chosen" }] }));
+  await lab.ends(goOn, 15_000);
+  assert.deepEqual(lab.state(goOn), ["answered", null]);
+  const row = lab.orbit.me.get(readings, readingOf(goOn.ask.request));
+  assert.ok(row?.sources.some(one => one.address === open && one.revision.length > 0), JSON.stringify(row?.sources));
 });

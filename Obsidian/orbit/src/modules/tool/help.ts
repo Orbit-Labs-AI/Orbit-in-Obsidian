@@ -133,6 +133,12 @@ export function createHelpHandler(context: Context, catalogue: Catalogue) {
           : `${exact.operation.id} (${exact.operation.name.en}) can only be done by the person directly; agents cannot call it.`;
         return paginate(msg, part);
       }
+      if (exact.hidden === "not-readable") {
+        const msg = language === "zh"
+          ? `${exact.operation.id}（${exact.operation.name.zh}）会打开页面、笔记或设置，Agent 不能通过 read 调用它。`
+          : `${exact.operation.id} (${exact.operation.name.en}) opens a page, note or setting, so an agent cannot call it through read.`;
+        return paginate(msg, part);
+      }
       const perm = catalogue.permissionOf(exact.entry.operation, eye, language);
       return paginate(formatOperationDetail(exact.entry.operation, perm, language), part);
     }

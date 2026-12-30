@@ -678,7 +678,7 @@ export const config = declare({
     sharedPart,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，先用 config.open 查看设置，再用 config.update 修改。",
-    en: "When somebody says that a setting is wrong or something doesn't work, use config.open to inspect settings and config.update to change them.",
+    zh: "用户说设置不对或某个功能不工作时，用 config.update 修改。",
+    en: "When somebody says that a setting is wrong or something doesn't work, use config.update to change it.",
   },
 });
