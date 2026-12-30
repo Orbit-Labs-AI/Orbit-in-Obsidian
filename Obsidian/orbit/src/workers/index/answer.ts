@@ -105,6 +105,8 @@ export class Results {
   readonly #path: string;
   readonly #kinds: Set<string> | undefined;
   readonly #best: { at: Position; found: Found }[] = [];
+  readonly #keys = new Set<string>();
+  readonly #far: Found[] = [];
   readonly #limit: number;
   readonly #places: number;
   #more = false;
@@ -153,6 +155,7 @@ export class Results {
 
   #offer(sheet: Sheet, { fit, nearness, meant }: Match, key: string, changed: number, created: number | null, make: (matches: number) => Found) {
     const { order, reverse } = this.#ask.input;
+    if (this.#ask.input.hops) this.#keys.add(key);
     const first = order === "name" ? fold(sheet.title) : order === "created" ? -(created ?? 0)
       : order === "changed" ? -changed : -withNearness(meant ? 0 : this.#engine.scoreOf(sheet, fit), nearness);
     const at: Position = [first, order === "name" ? 0 : -changed, key];
@@ -201,7 +204,7 @@ export class Results {
       return {
         kind: note ? "note" : "file", file: file.path, item: null,
         title: sheet.title.slice(0, this.#ask.limits.title), where: file.path.slice(0, file.path.lastIndexOf("/") + 1) || null,
-        state: null, version: why ? null : version, changed: new Date(file.changed).toISOString(), matches, places,
+        state: null, version: why ? null : version, changed: new Date(file.changed).toISOString(), matches, places, reached: null,
       };
     });
   }
@@ -234,14 +237,25 @@ export class Results {
         if (places.length === this.#places) break;
       }
       return { kind: item.kind, file: null, item: item.item, title: item.title.slice(0, limits.title), where: item.where?.slice(0, limits.path) ?? null,
-        state: item.state ?? null, version: null, changed: item.changed ?? null, matches, places };
+        state: item.state ?? null, version: null, changed: item.changed ?? null, matches, places, reached: null };
     });
   }
+
+  /** Whether the question itself found this note or item. */
+  holds(key: string) { return this.#keys.has(key); }
+
+  /** The notes that stand first in the answer, for a walk to go on from. */
+  seeds(most: number) {
+    return this.#best.filter(({ found }) => found.file && isNote(found.file)).slice(0, most).map(({ found }) => found.file!);
+  }
+
+  /** What a walk reached; it stands behind what the question found. */
+  far(finds: readonly Found[]) { this.#far.push(...finds); }
 
   snapshot(complete: boolean, of: number, unmeant = 0): Answer {
     const left: Answer["left"][number][] = [...this.#left.values()].slice(0, 30);
     if (unmeant) left.push({ why: "meaning-partly", what: null, count: unmeant });
-    return { found: this.#best.map(entry => entry.found), all: { found: this.#found, matches: this.#matches },
+    return { found: [...this.#best.map(entry => entry.found), ...this.#far], all: { found: this.#found, matches: this.#matches },
       looked: { notes: this.#notes, of }, complete, left,
       next: this.#more ? this.#cursors.save(this.#best[this.#best.length - 1]!.at) : null };
   }

@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const plan = (body: string) => `---\ntitle: Plan\n---\n# Plan\n${body}\n`;
 const session = await openOrbitApp({ name: "walk-review", deadlineMs: 90_000, seedFiles: { "Notes/Plan.md": plan("First draft of the rollout."), "Notes/Other.md": "# Other\nAn unread note.\n" } });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);

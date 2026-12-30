@@ -1,3 +1,5 @@
+// Apple mobile touch geometry in the real Obsidian: node test/ui/apple/mobile.app.check.ts [all|phone|ipad] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { comment } from "../../modules/comment/touch.ts";
 import { settings } from "../../modules/config/touch.ts";
@@ -71,7 +73,8 @@ async function assertIosGuardsClean(hand: Touch, label: string) {
   assert.deepEqual(badWorkers, [], label + " started non-Blob worker(s)");
 }
 
-const mode = process.argv[2] ?? "all";
+export const appParts = ["all", "phone", "ipad"] as const;
+const { part: mode } = appCheckArgs(appParts);
 console.log("Apple mobile app check (" + mode + "): Obsidian phone + iPad + Split View emulation with iOS runtime guards and safe-area override. Not physical iOS WebKit or OS jetsam.");
 
 if (mode === "all" || mode === "phone") {

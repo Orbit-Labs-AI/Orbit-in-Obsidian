@@ -859,7 +859,7 @@
   }
 
   .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) > .orbit-list-name,
-  .orbit-chat-writing > .orbit-composer > * {
+  .orbit-chat-writing :is(.orbit-composer, .orbit-composer-frame) > * {
     grid-column: 1 / -1;
   }
 
