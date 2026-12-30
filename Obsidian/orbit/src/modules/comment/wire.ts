@@ -344,11 +344,15 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     };
   };
   const draw: Draw = (screen, stay) => drawWindow(around(screen, stay))(screen, stay);
+  const keyOf = (path: string) => { void registerTick.value; return register.now?.keyOf(path, context); };
   const side: Draw = (screen, stay) => {
     const ui = getScreens();
     return drawSide({
       around: around(screen, stay), note: ui.note, enter,
-      keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
+      noteAt(path) {
+        const key = keyOf(path) ?? null;
+        return { path, key, unidentified: !key && register.now?.privacy(path, context) === "unknown" };
+      },
       isHere: element => element.ownerDocument.defaultView === ui.here.win.peek(),
     })(screen, stay);
   };
@@ -359,7 +363,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!ui.noteMargin) return null;
     const made = new Margins({
       ui, stay: getStay(ui), around: host => around({ host }, getStay(ui)),
-      keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
+      keyOf,
       watch: passages.watch,
       listed: derived(() => { void sideTick.value; return [...sides].some(side => side.seen.value); }),
       enter: place => { marginPlaces.add(place); return () => { marginPlaces.delete(place); }; },

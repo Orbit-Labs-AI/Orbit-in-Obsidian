@@ -16,6 +16,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ### Fixed
 
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
+- When Orbit cannot identify a note yet, the sidebar explains why its comments are not listed and offers **Show the devices** instead of reporting no comments.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

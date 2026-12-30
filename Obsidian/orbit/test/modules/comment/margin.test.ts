@@ -8,6 +8,7 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { drafts, setDraft } from "../../../src/contracts/editor.ts";
+import { listDevices, openIdentity, type DeviceRow } from "../../../src/contracts/identity.ts";
 import { mentionReads } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
 import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
@@ -19,7 +20,7 @@ import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../.
 import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
-import { A, side, TEAM, TEXTS } from "./side-stand.ts";
+import { A, C, side, TEAM, TEXTS } from "./side-stand.ts";
 
 const located = (from: number, to: number): Shown => ({
   standing: { is: "here", proven: true, words: "same", at: { words: "same" } },
@@ -194,6 +195,41 @@ test("a brief card puts the first author's own time beside their name and the la
   const fresh = cardOf(talkWith(1), 0, undefined, options);
   assert.equal(fresh.brief.at, firstAt, "without replies the time is still the first comment's own");
   assert.deepEqual(fresh.brief.facts, [], "no reply count without replies");
+});
+
+test("an unidentified note hides counts and writing, leads to the former device and recovers its comments in place", { tags: ["comment.side-view", "comment.margin"] }, async t => {
+  const visits: string[] = [];
+  const device = (source: string, former: boolean): DeviceRow => ({
+    source, former, name: source, form: "computer", code: "123456", is: "waiting", whose: null, person: former ? "me" : "lin",
+    stoppedBy: [], knowsMe: false, removedMe: false, removedBefore: false, elsewhere: [], lastSeen: null,
+  });
+  const of = contract({ id: "identity", operations: { listDevices, openIdentity } });
+  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
+    of, load: async () => ({ default: implement(of, () => ({ operations: {
+      listDevices: () => [device("other", false), device("former", true)],
+      openIdentity: ({ source }) => { visits.push(source ?? ""); },
+    } })) }),
+  }] });
+  await h.share("");
+  const thread = await h.sayOn(A, null, "Existing comment");
+  const view = await h.open();
+  assert.deepEqual(view.rows(), [thread]);
+  await h.share(null);
+  assert.match(view.text(), /Orbit can't tell yet which note this is, so its comments aren't listed\./);
+  assert.doesNotMatch(view.text(), /No comments|Write a comment|Existing comment|\b0\b/);
+  assert.ok(!h.content());
+  const filtered = await h.open({ typed: "Existing" });
+  assert.doesNotMatch(filtered.text(), /Existing|Write a comment|No comments/);
+  assert.equal(filtered.all("input").length, 0);
+  await filtered.close();
+  await view.press("Show the devices");
+  assert.deepEqual(visits, ["former"]);
+  await h.share("");
+  assert.deepEqual(view.rows(), [thread]);
+  assert.equal(h.content()?.cards[0]?.id, thread);
+  await h.go(C);
+  assert.match(view.text(), /No comments on this note yet/);
+  await view.close();
 });
 
 test("deleted and hidden threads never appear in the margin", { tags: ["comment.margin"] }, async t => {
