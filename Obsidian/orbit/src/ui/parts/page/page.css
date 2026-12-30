@@ -316,6 +316,10 @@
     margin-block: 12px;
   }
 
+  .orbit-page-main > .orbit-alert-bar + .orbit-alert-bar {
+    margin-block-start: 8px;
+  }
+
   /* As wide as the line above, also where a scroll bar takes room beside it. */
   .orbit-page-main {
     inline-size: calc(100cqi - 2 * var(--orbit-page-side));
