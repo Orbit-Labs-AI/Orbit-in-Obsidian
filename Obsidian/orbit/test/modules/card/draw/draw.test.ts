@@ -139,7 +139,9 @@ describe("card draw helpers, pictures, language and refusal words", () => {
     assert.notEqual(dtEn, dayEn);
     assert.notEqual(dtZh, dayZh);
     assert.notEqual(dayZh, dayEn);
-    assert.match(dayZh, /年/);
+    assert.equal(formatDate("2024-02-13", "date", "zh"), "2024年2月13日");
+    assert.match(dayZh, /10月[45]日$/);
+    assert.equal(formatDate("2024-02-13", "date", "en"), "13 Feb 2024");
     assert.match(formatDate("2024-02-13", "datetime", "en"), /2024/);
     assert.equal(formatDate("not-a-date", "datetime", "en"), "");
 

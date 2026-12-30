@@ -1,3 +1,4 @@
+import { clockText } from "../../../shared/day.ts";
 import { reasons, type Why } from "../../../contracts/agent.ts";
 import { openNote } from "../../../contracts/detail.ts";
 import { getRun, type RunChangedRef, type RunKey, type RunOutcome, type RunReadRef } from "../../../contracts/logs.ts";
@@ -45,7 +46,7 @@ export function runDetail(here: Here, run: State<RunKey | null>, onClose: () => 
     if (key) return stay.answer(getRun, { run: key }, next => { found.value = next; }, error => { failed.value = why(error); });
   });
   const facts = (one: Run): Words => fill(said[one.outcome], {
-    who: who(one), time: new Intl.DateTimeFormat(here.zh() ? "zh-CN" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(one.started)),
+    who: who(one), time: clockText(one.started),
     took: one.durationMs === null ? nothing : fill(words.took, { span: span(one.durationMs) }), model: one.model ? fill(words.model, { model: one.model }) : nothing, cost: costOf(one),
   });
   const reason = ({ why }: Run) => why && Object.hasOwn(reasons, why) ? pair(reasons[why as Why]) : null;
