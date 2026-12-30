@@ -360,9 +360,17 @@ export const table: readonly Proof[] = [
     await screen.rest(120);
     const finger = await screen.run(() => {
       const view = document.querySelector(".orbit-table-view")!.getBoundingClientRect(), due = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="due"]')!, person = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="who"]')!, word = person.querySelector<HTMLElement>(".orbit-editable-word")!;
-      return { day: due.getBoundingClientRect().right <= view.right + 1 && due.scrollWidth <= due.clientWidth, status: document.querySelector('.orbit-table-cell[data-fact="status"]')!.getBoundingClientRect().width, ellipsis: word.scrollWidth > word.clientWidth && getComputedStyle(word).textOverflow === "ellipsis" && getComputedStyle(word).overflowX !== "visible", person: word.getBoundingClientRect().height, target: document.querySelector('.orbit-table-cell[data-fact="status"] .orbit-editable-word')!.getBoundingClientRect().width };
+      const row = person.closest(".orbit-table-line")!, bounds = row.getBoundingClientRect(), title = row.querySelector(".orbit-table-title")!.getBoundingClientRect();
+      return {
+        day: due.getBoundingClientRect().right <= view.right + 1 && due.scrollWidth <= due.clientWidth,
+        status: document.querySelector('.orbit-table-cell[data-fact="status"]')!.getBoundingClientRect().width,
+        ellipsis: word.scrollWidth > word.clientWidth && getComputedStyle(word).textOverflow === "ellipsis" && getComputedStyle(word).overflowX !== "visible",
+        person: word.getBoundingClientRect().height,
+        target: document.querySelector('.orbit-table-cell[data-fact="status"] .orbit-editable-word')!.getBoundingClientRect().width,
+        over: Math.max(title.bottom, word.getBoundingClientRect().bottom) - bounds.bottom,
+      };
     });
-    assert.ok(margin.gap >= 0 && margin.gap <= 4 && margin.pick && finger.day && finger.status < 100 && finger.ellipsis && finger.person >= 44 && finger.target >= 44, JSON.stringify({ margin, finger }));
+    assert.ok(margin.gap >= 0 && margin.gap <= 4 && margin.pick && finger.day && finger.status < 100 && finger.ellipsis && finger.person >= 44 && finger.target >= 44 && finger.over <= 1, JSON.stringify({ margin, finger }));
   } },
   { name: "on a tablet a finger sees no acts column at rest, a row is one line high, and a held row opens its acts", async run({ screen }) {
     await screen.size(768, 1000, true);

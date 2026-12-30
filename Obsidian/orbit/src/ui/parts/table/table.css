@@ -131,7 +131,7 @@
   }
 
   .orbit-table-cell {
-    padding: 3px 8px;
+    padding-inline: 8px;
   }
 
   .orbit-table-counts,
