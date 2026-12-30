@@ -142,7 +142,7 @@ Agent 可停止请求和子任务、读取 Swarm 与保留回答，并拆分本�
 | 断开外部程序并停下它正在进行的回答 | `agent.disconnect-program` |
 | 判断修改由谁完成，或生成更新条目的作者信息 | `agent.credit-activity`、`agent.describe-attribution` |
 
-个人空间里只有你和你的设备能提问，也不显示他人名字。团队空间里，**Agent 可以做什么**允许信任某台设备回复共享评论（撤回许可会停下运行），按成员细分规则暂未提供。手机上 AlphainO 本机运行，电脑上的程序经[异地请求](#异地请求delivery)列出，Swarm 在本机跑 AlphainO 或请求电脑。仅限本次运行的操作和拒绝码见[Agent 参考](../reference/agent.zh-CN.md)。
+个人空间里只有你和你的设备能提问，也不显示他人名字。**Agent 可以做什么**说明本机 Agent 何时可以直接使用工具。在团队空间中，队友可从获准的设备请求 Agent 回复共享评论。撤回许可会停止运行。手机上 AlphainO 本机运行，电脑上的程序经[异地请求](#异地请求delivery)列出，Swarm 在本机跑 AlphainO 或请求电脑。仅限本次运行的操作和拒绝码见[Agent 参考](../reference/agent.zh-CN.md)。
 
 ## 模型（`model`）
 

@@ -22,7 +22,7 @@ Open **Find in settings** from the command palette, go to **Agents**, and look u
 
 Orbit enforces these boundaries for every request on this device:
 
-- **AlphainO** writes an answer only where you asked and changes nothing else. Choices, approvals, and conclusions stay with you.
+- With tools enabled, **AlphainO** can make reversible changes right away on this device. It asks before deleting anything, making changes that can’t be undone, sending data off the device or editing shared content after reading private notes. Only people can vote, approve or draw conclusions.
 - Only one request runs at a time on this device; up to 5 more of your own requests wait in line and start automatically in turn, and further requests are refused until space opens.
 - By default, a single run may take at most 60 minutes before Orbit stops it (you can set **Longest run** from 1 to 240 minutes in **Agents** settings). If Obsidian closes during a run, it does not restart automatically; any saved preview stays on this device as described in [Ask an agent from a note](ask-agent.md).
 - Every request leaves only after you see the terms and press to send it. Set your monthly spending estimate and reply length limit under **Agents** in [Choose models and limit the cost](models.md).

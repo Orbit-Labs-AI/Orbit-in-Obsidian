@@ -127,7 +127,7 @@ test("a broken signature is counted in Advanced, never attributed to the author 
   assert.equal((await bob.state(request)).state, "unheard");
 });
 
-test("the team notice explains the remote device, daily limit and account before approval", { tags: ["agent.rules"] }, async t => {
+test("agent permissions distinguish local tool changes from remote replies and decisions only people can make", { tags: ["agent.rules"] }, async t => {
   const { alice } = await pair(t);
   const stay = alice.orbit.stay(alice.orbit.me, alice.orbit.me.signal);
   let lines: readonly Line[] = [];
@@ -135,6 +135,12 @@ test("the team notice explains the remote device, daily limit and account before
     parts.find(part => part.id === "agent.rules")?.code?.(stay, visible => { lines = visible; });
   });
   await alice.rest();
+  const local = lines.find(line => line.kind === "row" && line.id === "agent.only-answers");
+  assert.ok(local?.kind === "row");
+  assert.match(local.what.en, /tools.*reversible.*ask.*delet.*undone.*device.*shared.*private/i);
+  assert.match(local.what.zh, /工具.*可撤销.*删除.*无法撤销.*设备.*私密.*共享.*确认/);
+  assert.match(local.what.en, /votes, approvals and conclusions.*people/i);
+  assert.match(local.what.zh, /投票、批准和结论.*人/);
   const notice = lines.find(line => line.kind === "row" && line.what.en.includes("AlphainO"));
   assert.ok(notice?.kind === "row");
   assert.match(notice.what.en, /allow.*device.*shared comments.*daily limit.*my account/i);

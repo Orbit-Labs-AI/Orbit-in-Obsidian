@@ -142,7 +142,7 @@ Agents stop runs and parts, read Swarm and kept answers, and split active own re
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-Alone, only you and your devices ask your agents, without other names. In a team, **What agents may do** trusts a device for shared comment replies (withdrawal stops runs); finer per-member rules are not yet offered. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm runs AlphainO locally or asks your computer. Run-only operations and refusal codes are in the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents, without other names. **What agents may do** explains when local agents can use tools without asking. In a team, remote requests can ask for replies in shared comments. Withdrawing permission stops the run. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm runs AlphainO locally or asks your computer. Run-only operations and refusal codes are in the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 

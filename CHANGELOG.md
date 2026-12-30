@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
 - With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
