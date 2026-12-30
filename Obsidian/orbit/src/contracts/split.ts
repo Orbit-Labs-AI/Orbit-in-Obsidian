@@ -325,7 +325,7 @@ export const createSnapshot = operation({
   writes: [writes(snapshots, { create: true })],
 });
 
-export const whySection = { en: "Why this section?", zh: "为什么在这个分区？" };
+export const whySection = { en: "Why this file section?", zh: "为什么在这个分区？" };
 export const inspectPath = operation({
   id: "split.inspect-path", feature: "split.inspect-path", does: "read", agent: "may", opens: "page",
   name: { zh: "检查路径分区归属", en: "Inspect path file section" },
@@ -1066,11 +1066,11 @@ export const splitModule = contract({
     splitHistoryPart,
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
+    kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
     way("menu", inspectPath, {
       id: "split.menu-inspect", at: ["file", "folder"], group: "open", menuGroup: 1, order: 24,
       icon: "circle-help", name: whySection, input: { show: true },
     }),
-    kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     way("menu", openFolderPicker, {

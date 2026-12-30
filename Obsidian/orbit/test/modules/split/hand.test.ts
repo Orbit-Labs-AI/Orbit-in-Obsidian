@@ -176,7 +176,7 @@ async function setupHand(t: TestContext, options: {
   };
 }
 
-it("Why this section? reads the selected file or folder, names its active rule and leaves both in place", { tags: ["split.inspect-path"] }, async t => {
+it("Why this file section? reads the selected file or folder, names its active rule and leaves both in place", { tags: ["split.inspect-path"] }, async t => {
   const { orbit, dom, fs, world } = await setupHand(t);
   await world.finish(orbit.me.call(updateRules, { scope: "device", patterns: [
     { pattern: "/Desk/*.md", target: "agent", negated: false, foldersOnly: false },
@@ -192,7 +192,7 @@ it("Why this section? reads the selected file or folder, names its active rule a
   });
   const path = "Desk/plan.md", inspect = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
   const before = await inspect(), file = lines("file", { path }), folder = lines("folder", { path: "Desk" });
-  const why = file.find(line => line.label[1] === "Why this section?");
+  const why = file.find(line => line.label[1] === "Why this file section?");
   assert.ok(why, "the file menu must explain the current section without switching it");
   assert.ok(!why.direct && folder.some(line => line.id === why.id && !line.direct));
   assert.ok(!lines("files-multi", { paths: [path, "Desk/two.md"] }).some(line => line.id === why.id));

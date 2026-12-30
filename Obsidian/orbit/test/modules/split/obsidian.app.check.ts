@@ -900,7 +900,7 @@ if (scenario === "solo-private") {
     });
   });
 } else {
-  step("Why this section? shows the reason for the selected file and folder without changing either", async () => {
+  step("Why this file section? shows the reason for the selected file and folder without changing either", async () => {
     await sidebar();
     for (const zh of [true, false]) {
       const path = zh ? "Notes" : longName;
@@ -919,7 +919,7 @@ if (scenario === "solo-private") {
       }, path);
       await hand.click(point.x, point.y, "right");
       await openOrbitMenu(hand);
-      await hand.press("explain section", zh ? "为什么在这个分区？" : "Why this section?");
+      await hand.press("explain section", zh ? "为什么在这个分区？" : "Why this file section?");
       await hand.until("explanation visible", () => document.querySelector(".orbit-dialog"));
       await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: zh ? 1280 : 390, height: 820, deviceScaleFactor: 1, mobile: !zh });
       await settle();
