@@ -581,6 +581,7 @@ async function sessionMove(x: number, y: number) {
   await stand.app.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
 }
 async function shoot(name: string) {
+  await hand.run(() => { (document.activeElement as HTMLElement | null)?.blur() })
   await sessionMove(2, 2)
   await wait(80)
   await hand.picture(name)
