@@ -202,6 +202,10 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     const selfDrop = handlers.over!("middle", { folder: "Desk", at: "row" }, { from: "here", paths: ["Desk"] });
     assert.equal(selfDrop?.takes, false);
 
+    const sameDrop = handlers.over!("middle", { folder: "Desk", at: "row" }, { from: "here", paths: ["Desk/plan.md"] });
+    assert.equal(sameDrop?.takes, false);
+    assert.equal(sameDrop?.says?.zh, "已经在这个文件夹中。");
+
     const extForbidden = handlers.over!("middle", { folder: "Locked", at: "row" }, { from: "outside", names: ["photo.png"] });
     assert.equal(extForbidden?.takes, false);
 
@@ -254,6 +258,7 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.equal(choices.length, manyFolders.length + 1, "must not cap folders at 400");
     assert.ok(choices.find(c => c.id === "Locked")?.refused, "forbidden folder must stay listed with its refusal reason");
     assert.ok(choices.find(c => c.id === "Desk")?.refused, "current parent folder must explain it is already there");
+    assert.equal(choices.find(c => c.id === "Desk")?.refused?.[0], "已经在这个文件夹中。");
     assert.equal(choices.find(c => c.id === "Harbour")?.refused, undefined);
 
     const dialogAbort = new AbortController();
