@@ -1,4 +1,4 @@
-// Apple mobile touch geometry in the real Obsidian: node test/ui/apple/mobile.app.check.ts [all|phone|ipad] [folder for pictures]
+// Apple mobile touch geometry in the real Obsidian: node test/ui/apple/mobile.app.check.ts [iphone|ipad] [folder for pictures]
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { comment } from "../../modules/comment/touch.ts";
@@ -73,16 +73,15 @@ async function assertIosGuardsClean(hand: Touch, label: string) {
   assert.deepEqual(badWorkers, [], label + " started non-Blob worker(s)");
 }
 
-export const appParts = ["all", "phone", "ipad"] as const;
-const { part: mode } = appCheckArgs(appParts);
-console.log("Apple mobile app check (" + mode + "): Obsidian phone + iPad + Split View emulation with iOS runtime guards and safe-area override. Not physical iOS WebKit or OS jetsam.");
+export const appParts = ["iphone", "ipad"] as const;
+const { part } = appCheckArgs(appParts);
+console.log(`Apple mobile app check (${part}): Obsidian emulation with iOS runtime guards and safe-area override. Not physical iOS WebKit or OS jetsam.`);
 
-if (mode === "all" || mode === "phone") {
-const phoneSession = await openOrbitApp({ name: "apple-phone", seedFiles: { "Forms.md": "# Forms\n" } });
-const phone = new Touch(phoneSession);
-const phoneSteps: TouchStep[] = [
+const session = await openOrbitApp({ name: "apple-" + part, seedFiles: { "Forms.md": "# Forms\n" } });
+const touch = new Touch(session);
+const steps: TouchStep[] = part === "iphone" ? [
   ["iPhone safe-area override and iOS runtime guards stand", async hand => {
-    const cdp = await setSafeArea(phoneSession, { top: 59, bottom: 34, left: 0, right: 0 });
+    const cdp = await setSafeArea(session, { top: 59, bottom: 34, left: 0, right: 0 });
     const metrics = await installIosGuards(hand);
     console.log("iPhone safe-area:", JSON.stringify({ cdp, metrics }));
     assert.equal(metrics.isMobile, true, "Obsidian mobile mode must be active");
@@ -120,7 +119,7 @@ const phoneSteps: TouchStep[] = [
       try { sessionStorage.clear(); } catch {}
     });
     await hand.killAndReturn(typed, 0);
-    await setSafeArea(phoneSession, { top: 59, bottom: 34, left: 0, right: 0 });
+    await setSafeArea(session, { top: 59, bottom: 34, left: 0, right: 0 });
     await installIosGuards(hand);
     const after = await hand.run(async (id: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -139,17 +138,9 @@ const phoneSteps: TouchStep[] = [
     await assertIosGuardsClean(hand, "iPhone");
     await hand.verify();
   }],
-];
-await walk(phoneSession, phone, "apple phone", () => phone.emulate("phone"),
-  phoneSteps.map(([name, run]) => [name, () => run(phone)]));
-}
-
-if (mode === "all" || mode === "ipad") {
-const ipadSession = await openOrbitApp({ name: "apple-ipad", seedFiles: { "Forms.md": "# Forms\n" } });
-const ipad = new Touch(ipadSession);
-const ipadSteps: TouchStep[] = [
+] : [
   ["iPad safe-area override and iOS runtime guards stand", async hand => {
-    const cdp = await setSafeArea(ipadSession, { top: 24, bottom: 20, left: 0, right: 0 });
+    const cdp = await setSafeArea(session, { top: 24, bottom: 20, left: 0, right: 0 });
     const metrics = await installIosGuards(hand);
     console.log("iPad safe-area:", JSON.stringify({ cdp, metrics }));
     assert.equal(metrics.isMobile, true, "Obsidian mobile mode must be active on iPad");
@@ -163,8 +154,8 @@ const ipadSteps: TouchStep[] = [
       const rect = document.querySelector('.orbit-list-line[data-kind="row"] .orbit-list-words')!.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
-    await ipadSession.host.cdp!.send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
-    await ipadSession.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
     await hand.until("pointer click opens task dialog", () => document.querySelector(".orbit-dialog"));
     await hand.dismiss(".orbit-dialog");
     const penOk = await hand.run(() => {
@@ -182,11 +173,11 @@ const ipadSteps: TouchStep[] = [
     await hand.dismiss(".orbit-dialog");
   }],
   ["iPad Split View (507x1180) keeps board and task dialog clear", async hand => {
-    await ipadSession.host.cdp!.send("Emulation.setDeviceMetricsOverride", {
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", {
       width: 507, height: 1180, deviceScaleFactor: 2, mobile: true,
       screenOrientation: { type: "portraitPrimary", angle: 0 },
     });
-    await setSafeArea(ipadSession, { top: 24, bottom: 20, left: 0, right: 0 });
+    await setSafeArea(session, { top: 24, bottom: 20, left: 0, right: 0 });
     await hand.until("Split View width", () => innerWidth === 507 && innerHeight === 1180);
     await hand.geometry("iPad Split View board");
     await hand.tap('.orbit-list-line[data-kind="row"] .orbit-list-words');
@@ -200,6 +191,5 @@ const ipadSteps: TouchStep[] = [
     await hand.verify();
   }],
 ];
-await walk(ipadSession, ipad, "apple ipad", () => ipad.emulate("tablet"),
-  ipadSteps.map(([name, run]) => [name, () => run(ipad)]));
-}
+await walk(session, touch, "apple " + part, () => touch.emulate(part === "iphone" ? "phone" : "tablet"),
+  steps.map(([name, run]) => [name, () => run(touch)]));
