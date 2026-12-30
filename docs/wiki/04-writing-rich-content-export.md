@@ -428,7 +428,7 @@ Note checks behave the same in personal and team workspaces and across desktop, 
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault.</em>
+  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault; for PDF, a line below the preview names what it leaves out.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -449,7 +449,7 @@ For Word, Orbit writes portable `.docx` files and reports any differences before
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
     <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for Word, the differences stand under Options.</em>
+  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for PDF, a line below the preview names what it leaves out; for Word, the differences stand under Options.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
