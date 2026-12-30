@@ -71,7 +71,7 @@ function reserveRoom(stack: HTMLElement, card: HTMLElement | null, shown: boolea
 /** Orbit's first window and an Obsidian notice that asks a question stand alone; what arrives by itself waits for them. */
 const held = (view: Document) =>
   !!view.querySelector(".orbit-dialog .orbit-setting-sheet")
-  || [...view.querySelectorAll(".notice")].some(notice => !notice.hidden && !!notice.querySelector("button, [role='button']"));
+  || [...view.querySelectorAll<HTMLElement>(".notice")].some(notice => !notice.hidden && !!notice.querySelector("button, [role='button']"));
 
 /** Whoever insists may lie over a dialog, where nothing can be pressed; everybody else waits for ground beside it. */
 export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, arrives = false }: { readonly banner: boolean; readonly insists: boolean; readonly arrives?: boolean }) {

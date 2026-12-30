@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,8 @@ import { Hand, walk } from "../../e2e/hand.ts";
 
 const session = await openOrbitApp({ name: "calendar-reminders", deadlineMs: 55_000 });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
-const hand = new Hand(send, process.argv[2] && join(process.argv[2], "calendar-"));
+const { shots } = appCheckArgs();
+const hand = new Hand(send, shots && join(shots, "calendar-"));
 const out = join(session.vault, "..", "exported");
 const answerSave = (file: string) => hand.run(file => {
   (window as any).require("@electron/remote").require("vm").runInThisContext(`(() => {

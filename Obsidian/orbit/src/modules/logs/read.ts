@@ -1,4 +1,4 @@
-import { commentModule, comments } from "../../contracts/comment.ts";
+import { commentModule, comments, threads } from "../../contracts/comment.ts";
 import { decisionModule, decisions } from "../../contracts/decision.ts";
 import { documentModule, registeredFiles } from "../../contracts/document.ts";
 import { entries, memoryModule } from "../../contracts/memory.ts";
@@ -8,10 +8,14 @@ import {
   getRun, incidentDays, incidentKinds, listEntries, logLimits, runOutcomes, runs, runSources,
   type LogEntry, type Past, type RunSource, type RunTrace,
 } from "../../contracts/logs.ts";
-import { Refusal, undo, type Context, type Day, type Eye, type Item, type Key, type Moment, type Of } from "../../kernel/index.ts";
+import { Refusal, undo, type Act, type Context, type Day, type Eye, type Item, type Key, type Moment, type Of, type Words } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { fileOfPlace } from "../../shared/passage/rules.ts";
+import { shortLine } from "../../shared/whole-text.ts";
 import { clip } from "./sanitize.ts";
+
+const otherAction: Words = { zh: "其他操作", en: "Another action" };
+const noteTitle = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 type Filter = Of<typeof listEntries.input>;
 type Page = Of<typeof listEntries.output>;
@@ -27,6 +31,32 @@ export function journal(context: Context) {
   let enrichers: readonly Item<unknown, RunSource>[] = [];
   context.defer(() => ready.resolve());
   context.defer(context.items(runSources, items => { enrichers = items; ready.resolve(); }));
+  let declared = new Map<string, Words>();
+  context.defer(context.modules(all => { declared = new Map(all.flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one.name] as const))); }));
+
+  function itemTitle(eye: Eye, change: { readonly in: string; readonly id: string }): string | null {
+    const { id } = change;
+    if (id.startsWith("file:")) {
+      if (!context.isOn(documentModule)) return null;
+      const file = eye.get(registeredFiles, id as Key<"file">);
+      return file && !file.gone ? shortLine(noteTitle(file.path), logLimits.title) || null : null;
+    }
+    if (change.in === comments.id && context.isOn(commentModule)) {
+      const row = eye.get(comments, id as Key<"comment">), thread = row?.thread ? eye.get(threads, row.thread) : undefined, on = thread?.on;
+      return typeof on === "string" ? itemTitle(eye, { in: "", id: on }) : null;
+    }
+    const name = eye.nameOf(id);
+    return name && name !== id ? shortLine(name, logLimits.title) || null : null;
+  }
+
+  function titled(eye: Eye, act: Act, base: Words, item: Key | null): Words {
+    const changes = [...new Map(act.do.map(change => [change.id, change] as const)).values()];
+    for (const change of [...changes.filter(one => one.id === item), ...changes.filter(one => one.id !== item)]) {
+      const name = itemTitle(eye, change);
+      if (name) return { zh: `${base.zh} · ${name}`, en: `${base.en} · ${name}` };
+    }
+    return base;
+  }
 
   const today = () => new Date(context.now()).toISOString().slice(0, 10) as Day;
   function accessible(eye: Eye, at: string): boolean {
@@ -106,11 +136,12 @@ export function journal(context: Context) {
           for (const { act, happened } of part.acts) {
             const owner = act.by.person === context.me;
             const kind = owner && act.by.agent ? "agent" : owner && act.device === context.device ? "mine" : "incoming";
-            const op = clip(act.op, logLimits.op);
+            const op = clip(act.op, logLimits.op), key = item ?? (act.do[0]?.id as Key | undefined) ?? null;
+            const said = happened[0]?.event.name ?? declared.get(act.op) ?? otherAction;
             const line: LogEntry = {
               id: "act:" + act.act, at: act.at as Moment, kind, source: "act", by: { person: act.by.person, agent: act.by.agent?.id ?? null },
-              op, where: op.split(".")[0]!, title: happened[0]?.event.name ?? { zh: op, en: op }, reason: null,
-              item: item ?? (act.do[0]?.id as Key | undefined) ?? null, act: act.act, canUndo: owner && !act.undoes && eye.may(undo).yes,
+              op, where: op.split(".")[0]!, title: titled(eye, act, said, key), reason: null,
+              item: key, act: act.act, canUndo: owner && !act.undoes && eye.may(undo).yes,
               run: null, private: !!act.solo,
             };
             if (matches(line, filter)) { found.push(line); count++; days.add(day); }

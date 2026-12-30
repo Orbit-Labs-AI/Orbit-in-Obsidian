@@ -60,7 +60,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`property`](property.md) | 12 | 11 | 1 | 0 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
-| [`search`](search.md) | 21 | 15 | 6 | 0 |
+| [`search`](search.md) | 22 | 16 | 6 | 0 |
 | [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1065 | 879 | 186 | 0 |
+| Total | 1066 | 880 | 186 | 0 |
 
 ## Differences by module
 
@@ -413,7 +413,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `split.drag-drop` | Cross-pane drag-and-drop with link updates and crash recovery | Tablet, Phone | Another way | hold an item, then choose Move to a folder…; with a mouse on a tablet it is dragged |
-| `split.hidden-items` | Show hidden dot-items in split view | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
+| `split.hidden-items` | Show hidden items and the records folder | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
 | `split.keyboard-resize` | Keyboard pane resizing and overlay focus handling | Tablet, Phone | Another way | drag a pane divider with a finger; on a device with a keyboard the arrow keys resize it |
 | `split.paste-and-import` | Check clipboard paste, file copy, and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
 
