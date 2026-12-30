@@ -261,7 +261,7 @@ In `mermaid` blocks, five built-in semantic node classes (accent, positive, warn
 
 An `orbit-folders` block draws a live folder tree with configurable root, depth, title and agent visibility. Files, hidden dot-folders, top-level archive folders and private folders are always left out.
 
-Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. Under settings you can toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (hidden when Pele handles sizing) and **Diagram full-size button**.
+Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. Under settings you can toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (hidden when Pele handles sizing) and **Diagram full-size button**. Press **Redraw** in the same section to refresh all open diagrams without changing the settings.
 
 ### What an agent can do
 

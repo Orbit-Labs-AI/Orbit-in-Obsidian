@@ -14,7 +14,7 @@ flowchart LR
   B --> D[Blocked]:::crit --> E[Later]:::muted
 ```
 
-Classes color nodes by meaning: `accent` uses the theme accent, `ok` is green, `warn` is yellow, `crit` is red, and `muted` is grey dashed; series use an eight-color palette. In Settings under **Writing and export**, expand **Advanced settings** and **Diagrams** to toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width**, and **Diagram full-size button**, or bring back the default with the arrow beside the name. Diagrams redraw on their own when themes or settings change.
+Classes color nodes by meaning: `accent` uses the theme accent, `ok` is green, `warn` is yellow, `crit` is red, and `muted` is grey dashed; series use an eight-color palette. In Settings under **Writing and export**, expand **Advanced settings** and **Diagrams** to toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width**, and **Diagram full-size button**, or bring back the default with the arrow beside the name. Diagrams redraw on their own when themes or settings change. To refresh all open diagrams without changing these settings, press **Redraw**.
 
 ## Draw a heatmap
 

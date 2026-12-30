@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { signal } from "@preact/signals";
+import type { ModuleState, SettingsPartItem } from "../../../src/contracts/config.ts";
+import { settingsStay } from "../../../src/modules/config/stay.ts";
+import { buildTabGroups } from "../../../src/modules/config/tab.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { renderTabPageInto } from "../config/harness.ts";
 import {
   checkDiagrams,
   diagramFitWidth,
@@ -145,7 +150,7 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
     assert.match(cancelled.results[0]?.error ?? "", /unloaded/i);
   });
 
-  test("diagram kernel module exposes check/redraw operations and inherits Team & Personal settings", { tags: ["diagram.check", "diagram.settings", "diagram.team-settings", "diagram.theme", "diagram.fit"] }, async () => {
+  test("diagram kernel module exposes check/redraw operations, inherits settings and redraws once from Writing without changing preferences", { tags: ["diagram.check", "diagram.settings", "diagram.team-settings", "diagram.theme", "diagram.fit"] }, async () => {
     const mod: Module = { of: diagramModule, load: async () => ({ default: diagramImpl }) };
     const world = new World(42);
     const noteStore = new Map<string, string>([
@@ -203,7 +208,35 @@ describe("diagram block extraction, syntax checker, and kernel module contract",
     const redrawn = await world.finish(orbit2.me.call(redrawDiagrams, { all: true }));
     assert.equal(redrawn.out.ok, true);
     assert.deepEqual(calls, ["redraw:true"]);
-    await world.finish(orbit2.close());
+    const ui = domHost(), box = ui.dom.document.body;
+    const stay = settingsStay(orbit2.me, { device: { form: "computer", carrier: null }, pressed: () => orbit2.press(), open: async () => {}, note: () => null });
+    let modules: readonly ModuleState[] = [], parts: readonly SettingsPartItem[] = [];
+    const stopModules = stay.modules(current => { modules = current; });
+    const stopParts = stay.parts(current => { parts = current; });
+    const writing = buildTabGroups({ host: ui.host, stay, modules, parts }).flatMap(group => group.rows).find(row => row.id === "writing");
+    assert.ok(writing && "groups" in writing);
+    assert.equal(writing.groups.find(group => group.id === "writing/diagrams")?.rows.filter(row => row.id === "part:diagram.redraw-open").length, 1);
+    const stop = renderTabPageInto(box, writing);
+    try {
+      await world.run();
+      ui.flushFrames();
+      const buttons = [...box.querySelectorAll("button")].filter(button => button.textContent === "Redraw");
+      assert.equal(buttons.length, 1);
+      const preferences = () => [diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton].map(setting => [orbit2.me.setting(setting), orbit2.me.explain(setting).from]);
+      const before = preferences();
+      buttons[0]!.click();
+      await world.run();
+      ui.flushFrames();
+      assert.deepEqual(calls, ["redraw:true", "redraw:false"]);
+      assert.deepEqual(preferences(), before);
+      assert.deepEqual(ui.errors, []);
+    } finally {
+      stop();
+      stopParts();
+      stopModules();
+      ui.dispose();
+      await world.finish(orbit2.close());
+    }
     assert.equal(diagramModule.id, "diagram");
   });
 

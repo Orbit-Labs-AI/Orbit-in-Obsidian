@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
