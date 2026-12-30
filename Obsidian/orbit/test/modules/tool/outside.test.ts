@@ -39,8 +39,13 @@ function rawHttp(
 test("tool.programs secures LocalDoor, serves MCP tools, enforces link/program boundaries, and supports Outside.open", { tags: ["tool.programs"] }, async () => {
   const door = createLocalDoor();
   const guardStop = new AbortController();
-  const { port: guardPort } = await door.listen(null, async () => ({ status: 200, body: JSON.stringify({ ok: true }) }), guardStop.signal);
+  const { port: guardPort } = await door.listen(null, async (_, signal) => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    return { status: 200, body: JSON.stringify({ aborted: signal.aborted }) };
+  }, guardStop.signal);
   try {
+    const complete = await rawHttp(guardPort, { body: "{}" });
+    assert.equal(JSON.parse(complete.body).aborted, false, "finishing an MCP upload must not cancel the pending decision");
     const withOrigin = await rawHttp(guardPort, { headers: { origin: "https://evil.example" }, body: "{}" });
     assert.equal(withOrigin.status, 403);
 

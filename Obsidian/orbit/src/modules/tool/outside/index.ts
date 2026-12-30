@@ -12,7 +12,7 @@ import type { Catalogue } from "../catalogue.ts";
 import {
   constantTimeEqual, createAccessOperations, secretProof, type AccessKey, type AccessRow,
 } from "./access.ts";
-import { handleMcpBody } from "./mcp.ts";
+import { handleMcpBody, type McpChange } from "./mcp.ts";
 
 interface EphemeralSession {
   readonly id: string;
@@ -191,41 +191,26 @@ export class OutsideHub implements Outside {
         : [signal, reqCtrl.signal, this.#context.signal],
     );
 
-    if (auth.kind === "access") {
-      const accessKey = auth.row.access as AccessKey;
-      let set = this.#inflightByAccess.get(accessKey);
-      if (!set) { set = new Set(); this.#inflightByAccess.set(accessKey, set); }
-      set.add(reqCtrl);
-      void this.#accessOps.recordUse(accessKey);
-      try {
-        return await handleMcpBody(request.body, {
-          instructions: () => this.#instructions(),
-          wait: (ms, waitSig) => this.#wait(ms, waitSig),
-          call: (toolName, args, callSig) => this.#dispatchMcpTool(
-            { way: "program", agent: auth.row.agent, session: auth.row.access },
-            null,
-            toolName,
-            args,
-            callSig,
-          ),
-        }, combined);
-      } finally {
-        set.delete(reqCtrl);
-        if (set.size === 0) this.#inflightByAccess.delete(accessKey);
-      }
-    }
-
-    return await handleMcpBody(request.body, {
+    const serve = (who: Outsider, run: Speaker | null) => handleMcpBody(request.body, {
       instructions: () => this.#instructions(),
       wait: (ms, waitSig) => this.#wait(ms, waitSig),
-      call: (toolName, args, callSig) => this.#dispatchMcpTool(
-        { way: "program", agent: auth.session.run.by.agent?.id ?? "program", session: auth.session.id },
-        auth.session.run,
-        toolName,
-        args,
-        callSig,
-      ),
+      call: (name, args, callSig, change) => this.#dispatchMcpTool(who, run, name, args, callSig, change),
     }, combined);
+    if (auth.kind === "ephemeral") {
+      const { run, id } = auth.session;
+      return serve({ way: "program", agent: run.by.agent?.id ?? "program", session: id }, run);
+    }
+    const accessKey = auth.row.access as AccessKey;
+    let set = this.#inflightByAccess.get(accessKey);
+    if (!set) { set = new Set(); this.#inflightByAccess.set(accessKey, set); }
+    set.add(reqCtrl);
+    void this.#accessOps.recordUse(accessKey);
+    try {
+      return await serve({ way: "program", agent: auth.row.agent, session: accessKey }, null);
+    } finally {
+      set.delete(reqCtrl);
+      if (set.size === 0) this.#inflightByAccess.delete(accessKey);
+    }
   }
 
   async #dispatchMcpTool(
@@ -234,6 +219,7 @@ export class OutsideHub implements Outside {
     toolName: "help" | "read" | "change",
     args: Record<string, Json>,
     signal: AbortSignal,
+    change?: McpChange,
   ): Promise<OutsideReply> {
     if (toolName === "help") {
       return this.#execute(who, boundRun, { operation: getHelp.id, input: args }, signal);
@@ -251,7 +237,8 @@ export class OutsideHub implements Outside {
       }
       return this.#execute(who, boundRun, { operation: target.id, input: (args["input"] ?? {}) as Json }, signal);
     }
-    return this.#execute(who, boundRun, { operation: runSteps.id, input: args }, signal);
+    const key = change && `mcp:${who.session}:${change.key}`;
+    return this.#execute(who, boundRun, { operation: runSteps.id, input: args, key }, signal, change);
   }
 
   async take(who: Outsider, request: OutsideRequest, signal: AbortSignal): Promise<OutsideReply> {
@@ -296,6 +283,7 @@ export class OutsideHub implements Outside {
     boundRun: Speaker | null,
     request: OutsideRequest,
     signal: AbortSignal,
+    progress?: McpChange,
   ): Promise<OutsideReply> {
     const operation = this.#operations.get(request.operation);
     if (!operation) {
@@ -360,7 +348,7 @@ export class OutsideHub implements Outside {
             steps: checked.steps,
             ...(checked.why !== undefined ? { why: checked.why } : {}),
           },
-          combined,
+          combined, progress,
         );
         return { ok: true, result: change.fields.input.check(became, "out") };
       }

@@ -1,10 +1,15 @@
 import { getHelp, runSteps, tools, type OutsideReply } from "../../../contracts/tool.ts";
-import type { Json } from "../../../kernel/index.ts";
+import { digest, type Json } from "../../../kernel/index.ts";
+import type { PlanProgress } from "../steps.ts";
+
+export interface McpChange extends PlanProgress {
+  readonly key: string;
+}
 
 export interface McpBridge {
   instructions(): string;
   wait(ms: number, signal: AbortSignal): Promise<void>;
-  call(toolName: "help" | "read" | "change", args: Record<string, Json>, signal: AbortSignal): Promise<OutsideReply>;
+  call(toolName: "help" | "read" | "change", args: Record<string, Json>, signal: AbortSignal, change?: McpChange): Promise<OutsideReply>;
 }
 
 const PROTOCOL_VERSION = "2025-03-26";
@@ -93,25 +98,24 @@ export async function handleMcpBody(
       return rpcError(req.id, -32602, `Unknown tool: ${String(name)}`);
     }
 
-    const work = bridge.call(name, args, signal);
     let reply: OutsideReply;
     if (name === "change") {
-      void work.catch(() => undefined);
+      const change: McpChange = { key: digest(JSON.stringify([req.id, args])) };
+      const work = bridge.call(name, args, signal, change);
       const waitStop = new AbortController();
-      const timeout = bridge.wait(waitMs, AbortSignal.any([signal, waitStop.signal])).then((): OutsideReply => ({
-        ok: true,
-        result: {
-          state: "waits",
-          note: "Waiting for the person in Orbit. Check tool.get-steps before calling again.",
-        },
-      }));
+      const timeout = bridge.wait(waitMs, AbortSignal.any([signal, waitStop.signal])).then((): OutsideReply => {
+        const plan = change.current?.();
+        return { ok: true, result: plan
+          ? { state: "waits", plan, note: "Use read with tool.get-steps and this plan in the same session. Do not send the change again." }
+          : { state: "waits", note: "No plan is available yet. Ask the person to check Orbit. Do not send the change again." } };
+      });
       try {
         reply = await Promise.race([work, timeout]);
       } finally {
         waitStop.abort();
       }
     } else {
-      reply = await work;
+      reply = await bridge.call(name, args, signal);
     }
 
     if (!reply.ok) {
