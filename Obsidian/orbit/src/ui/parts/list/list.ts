@@ -14,7 +14,7 @@ import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
-const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, WIDE_PX = 600, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
+const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, WIDE_PX = 600, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2, DAY_PX = 180;
 /** What gives way in a narrow place shows itself in full to whoever points at it. */
 const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
@@ -51,9 +51,9 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   /** One line stands below the name: what ends a row elsewhere, such as a day, comes first and whole, then the quiet words. */
   const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
   const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
-  /** A day alone needs no line of its own: it ends the first one. */
-  const under = second.length && end ? [shown(end, true), ...second] : second;
-  return [name(!under.length), !second.length && end && cell("end", shown(end, true)), under.length > 0 && cell("under", under), acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
+  /** A day alone needs no line of its own: it ends the first one. What is longer, such as who wrote and when, would take the words of the name. */
+  const under = end && (second.length || end.fact.width > DAY_PX) ? [shown(end, true), ...second] : second;
+  return [name(!under.length), !under.length && end && cell("end", shown(end, true)), under.length > 0 && cell("under", under), acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 export const List = component({
