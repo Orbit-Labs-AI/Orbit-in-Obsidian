@@ -10,7 +10,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
-import { EmbeddingPrograms, entry } from "./program.ts";
+import { EmbeddingPrograms, entry, OcrPrograms } from "./program.ts";
 import { jobFailureReason, jobsAvailable, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
@@ -344,8 +344,9 @@ export function createDesktopProcesses(options: {
   readonly home?: string;
   readonly state?: string;
   readonly told?: (words: Words) => void;
-}): ProcessesController & { programs: EmbeddingPrograms; reap(): Promise<void> } {
+}): ProcessesController & { programs: EmbeddingPrograms; reap(): Promise<void>; ocrCommand: OcrPrograms["command"]; ocrBinary: string } {
   const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
+  const ocr = new OcrPrograms(AbortSignal.any([options.signal, end.signal]));
   const record = process.platform === "win32" ? undefined
     : options.state !== undefined ? join(options.state, "processes.json")
     : options.vault !== undefined ? join(homedir(), ".cache", "orbit", "processes", createHash("sha256").update(options.vault).digest("hex").slice(0, 16) + ".json")
@@ -356,7 +357,7 @@ export function createDesktopProcesses(options: {
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault, mode, options.home, embeddings);
+      const start = await entry(command, options.vault, mode, options.home, embeddings, ocr);
       at = start.at;
       start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));
@@ -478,6 +479,8 @@ export function createDesktopProcesses(options: {
   return Object.assign(controller, {
     programs: embeddings,
     reap() { return reaping ??= record ? reapAll(running, options.told).catch(() => undefined) : Promise.resolve(); },
+    ocrCommand: ocr.command,
+    ocrBinary: ocr.binary,
     dispose() { end.abort(); return dispose(); },
   });
 }

@@ -131,6 +131,7 @@ export class GitCarrier implements Carrier, Transport {
     let flight = this.#privateExclude;
     if (!flight) {
       const cancel = new AbortController();
+      let accepted: { readonly exchange: Exchange; readonly epoch: number | null } | undefined;
       const run = ensurePrivateFolder(async runSignal => {
         const repo = await this.#openPrivateRepo(runSignal ?? cancel.signal);
         return {
@@ -140,7 +141,17 @@ export class GitCarrier implements Carrier, Transport {
           prefix: async () => "",
           close: () => repo.dispose(),
         };
-      }, cancel.signal, () => this.#opened?.exchange.invalidateRules());
+      }, cancel.signal, {
+        onWritten: async write => {
+          const exchange = this.#opened?.exchange;
+          if (!exchange) return;
+          accepted = { exchange, epoch: await exchange.acceptOwnExclude(write) };
+        },
+        onProven: async write => {
+          if (!accepted || this.#opened?.exchange !== accepted.exchange) return;
+          await accepted.exchange.confirmOwnExclude(write, accepted.epoch);
+        },
+      });
       const entry = { cancel, waiters: 0, promise: run.finally(() => { if (this.#privateExclude === entry) this.#privateExclude = undefined; }) };
       entry.promise.catch(() => {});
       this.#privateExclude = flight = entry;
@@ -638,12 +649,14 @@ export class GitCarrier implements Carrier, Transport {
       const settings = await copy.bind(this.#wasOff, signal, this.#choice?.branch ?? this.#is.branch);
       this.#wasOff = false;
       const owner = this;
+      const folder = new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes);
+      await folder.initExclude();
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
         prepare: signal => owner.prepare(signal),
         get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
+        now: () => clock.now(), folder,
       });
       for (const path of this.#touched) exchange.touch(path);
       for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);
