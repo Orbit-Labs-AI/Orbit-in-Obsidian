@@ -537,9 +537,7 @@ export const citeModule = contract({
   settings: [askRegisters, referenceFiles, folderStyles, headingSetting, styleSetting, zoteroSetting],
   gives: [
     checking, citeDialog,
-    touching(exportReferences, ({ path, replace }) => replace
-      ? [{ does: "edit", path }]
-      : [{ does: "create", path: path.slice(0, Math.max(0, path.lastIndexOf("/"))) }]),
+    touching(exportReferences, ({ path, replace }) => [{ does: replace ? "edit" : "create", path }]),
     citeInsert, citeMarks, citing,
     command(openReferences, { icon: "library" }),
     command(openCite, { icon: "quote", needs: "note" }),
