@@ -234,13 +234,14 @@ const pictures = async (name: string) => {
         const inside = panel.hasAttribute("data-beside") ? () => true : (box: DOMRect) => box.right <= bounds.right + 1 && box.left >= bounds.left - 1;
         const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (!node.textContent?.trim() || getComputedStyle(node.parentElement!).visibility === "hidden") continue;
+          const parent = node.parentElement;
+          if (!node.textContent?.trim() || !parent || parent.closest("[data-unseen], [hidden], [aria-hidden=true]") || getComputedStyle(parent).visibility === "hidden") continue;
           range.selectNodeContents(node);
           for (const box of range.getClientRects()) if (box.width > 1 && box.height > 1 && (!inside(box) || box.right > innerWidth + 1 || box.left < -1)) over.push("text " + node.textContent.trim().slice(0, 24));
         }
         for (const el of panel.querySelectorAll<HTMLElement>(".orbit-icon svg, .orbit-icon, svg, img")) {
           const style = getComputedStyle(el), box = el.getBoundingClientRect();
-          if (style.visibility !== "hidden" && style.display !== "none" && box.width > 1 && box.height > 1 && (!inside(box) || box.right > innerWidth + 1 || box.left < -1)) over.push("icon " + el.className);
+          if (!el.closest("[data-unseen], [hidden], [aria-hidden=true]") && style.visibility !== "hidden" && style.display !== "none" && box.width > 1 && box.height > 1 && (!inside(box) || box.right > innerWidth + 1 || box.left < -1)) over.push("icon " + el.className);
         }
         return over.length ? [over.slice(0, 4)] : [];
       });
