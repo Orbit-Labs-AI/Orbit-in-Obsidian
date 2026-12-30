@@ -56,9 +56,10 @@ export function writes(work: Work): Writes {
   const { context } = work, solo = context.workspace.kind === "solo", register = watchPoint(context, fileRegister);
   const whoFor = (secret = false) => proofWho(context.workspace.kind, context.me, context.device, work.identity, { old: true, private: secret });
 
-  function check(tx: Tx, row: Task, action: TaskAction) {
+  function check(tx: Tx, row: Task, action: TaskAction, repeats?: Repeating) {
+    if (repeats?.has(row.key) && !work.knowsPeople(row)) throw changed();
     const { may, refusal } = rights(context, tx, tx.by, row, action === "restore", work.identity);
-    if (!may(action)) throw work.knowsPeople(row) ? refusal(action) : changed();
+    if (!may(action)) throw refusal(action);
   }
 
   function visible(tx: Tx, key: TaskKey): Task | undefined {
@@ -243,12 +244,12 @@ export function writes(work: Work): Writes {
     }
     tx.change(tasks, row.key, patch);
   }
-  function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
+  function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string, repeats?: Repeating) {
     unique(keys);
     for (const key of keys) {
       const row = needVisible(tx, key);
       if ((action === "submit" || action === "cancel" || action === "repeat") && closed(row)) refuse("closed");
-      check(tx, row, action);
+      check(tx, row, action, repeats);
       changeLine(tx, row, typeof set === "function" ? set(row) : set);
     }
     if (words) tx.say(words);
@@ -527,7 +528,7 @@ export function writes(work: Work): Writes {
         for (const key of keys) {
           const row = needVisible(tx, key);
           if (row.status === "canceled") refuse("closed");
-          check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
+          check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish", repeats);
           const next = row.status !== "done" && row.repeat && follow(work, tx, row, repeats);
           if (next) made.push(next);
           changeLine(tx, row, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
@@ -549,7 +550,7 @@ export function writes(work: Work): Writes {
           const next = follow(work, tx, row, repeats);
           if (next) made.push(next);
           return { status: "canceled", accepted: null };
-        }, input.reason);
+        }, input.reason, repeats);
         return { tasks: [...made, ...input.tasks] };
       },
     },
