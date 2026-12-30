@@ -92,6 +92,7 @@ export interface Host {
   readonly carrier?: Carrier;
   readonly privacy?: {
     readonly git?: (() => Promise<"excluded" | "tracked" | "history" | "missing">) | undefined;
+    readonly ensureGit?: (() => Promise<"excluded" | "tracked" | "history" | "missing">) | undefined;
     readonly privateHistory?: (() => Promise<"excluded" | "tracked" | "history" | "missing" | "none" | "unknown">) | undefined;
     readonly gitBackup?: boolean | (() => boolean) | undefined;
     readonly includeInBackup?: boolean;

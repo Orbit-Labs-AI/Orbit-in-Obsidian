@@ -242,7 +242,12 @@ export const page: Draw = (screen, stay) => {
       const { out } = await stay.call(op, { version }, press ? { press } : {});
       review.value = null;
       notice.value = out.accepted
-        ? ["已确认并应用设置。", "Confirmed and applied."]
+        ? op === updateIgnoreBlock
+          ? [
+              "已更新 .gitignore 规则，现已在这台电脑上生效。其他电脑上使用普通 Git 的成员需在提交并推送 .gitignore 后才会生效。",
+              "Updated .gitignore rules on this computer. Others who work with plain Git get them once .gitignore is committed and pushed.",
+            ]
+          : ["已确认并应用设置。", "Confirmed and applied."]
         : ["设置已修改，请重新核对。", "Setup changed before confirmation. Check again."];
     });
 

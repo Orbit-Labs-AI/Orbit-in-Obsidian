@@ -7,6 +7,7 @@ import { automation, preferredGit, type RunningGit } from "../git-backup/automat
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { ensurePrivateFolder, type PrivateFolderState } from "../git/private.ts";
 import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
 import type { DeviceSummary } from "../../../contracts/transfer.ts";
@@ -105,6 +106,7 @@ export class GitCarrier implements Carrier, Transport {
   #decision: Decision | undefined;
   #backup: BackupLoop | undefined;
   #recording = false;
+  #privateExclude: { readonly promise: Promise<PrivateFolderState>; readonly cancel: AbortController; waiters: number } | undefined;
 
   readonly team: DesktopGuard;
 
@@ -114,10 +116,57 @@ export class GitCarrier implements Carrier, Transport {
     this.#state = this.#says(new Trouble("off"));
   }
 
+  async #openPrivateRepo(signal: AbortSignal) {
+    return openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program), historyOnly: true });
+  }
+
   async privateFolderProof(signal: AbortSignal) {
-    const repo = await openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program) });
+    const repo = await this.#openPrivateRepo(signal);
     try { return await repo.privateFolderProof(signal); }
     finally { await repo.dispose(); }
+  }
+
+  ensurePrivateFolderExcluded(signal: AbortSignal): Promise<PrivateFolderState> {
+    if (signal.aborted) return Promise.reject(signal.reason ?? new GitError("cancelled"));
+    let flight = this.#privateExclude;
+    if (!flight) {
+      const cancel = new AbortController();
+      const run = ensurePrivateFolder(async runSignal => {
+        const repo = await this.#openPrivateRepo(runSignal ?? cancel.signal);
+        return {
+          prove: sig => repo.privateFolderProof(sig),
+          history: sig => repo.privateFolderHistory(sig),
+          common: async () => repo.common,
+          prefix: async () => "",
+          close: () => repo.dispose(),
+        };
+      }, cancel.signal, () => this.#opened?.exchange.invalidateRules());
+      const entry = { cancel, waiters: 0, promise: run.finally(() => { if (this.#privateExclude === entry) this.#privateExclude = undefined; }) };
+      entry.promise.catch(() => {});
+      this.#privateExclude = flight = entry;
+    }
+    const active = flight;
+    active.waiters++;
+    return new Promise<PrivateFolderState>((resolve, reject) => {
+      let settled = false;
+      const release = () => {
+        if (settled) return false;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        active.waiters--;
+        return true;
+      };
+      const onAbort = () => {
+        if (!release()) return;
+        if (active.waiters === 0) active.cancel.abort();
+        reject(signal.reason ?? new GitError("cancelled"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      active.promise.then(
+        value => { if (release()) resolve(value); },
+        error => { if (release()) reject(error); },
+      );
+    });
   }
 
   async ignored(path: string, signal?: AbortSignal): Promise<boolean | null> {
