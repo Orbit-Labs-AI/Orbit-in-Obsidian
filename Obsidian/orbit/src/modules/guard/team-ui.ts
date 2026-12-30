@@ -1,11 +1,11 @@
 import { openSettings } from "../../contracts/config.ts";
 import { policyChanged, privateFolder } from "../../contracts/guard.ts";
 import {
-  approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, earlierTeamNotice, handOverDialog, handOverMaintainers, heldConfigChanged,
+  approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, checkDevices, checkFounder, copyInvite, earlierTeamNotice, handOverDialog, handOverMaintainers, heldConfigChanged,
   pinSignersOp, pluginBuildDialog, protectedPathsDialog, protectionLimits, type ApprovedBuild,
   signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
-import { listDevices } from "../../contracts/identity.ts";
+import { listDevices, openIdentity as showIdentity } from "../../contracts/identity.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../contracts/sync.ts";
 import { Refusal, undo, updateSettings, type Context, type Draw, type Line, type Lines, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
@@ -36,7 +36,6 @@ const inviteWhat: Name = {
   zh: "把 Git 仓库的地址和这个链接发给对方。对方克隆仓库、用 Obsidian 打开并选择“新使用者”，然后在设置的“身份与设备”里用“核对设备”确认他的设备。",
   en: "Send the address of the Git repository and this link. The other person clones it, opens it in Obsidian and chooses “Somebody new”; then confirm their device with “Check devices” in Settings > Identity and devices.",
 };
-const checkDevices: Name = { zh: "核对设备", en: "Check devices" };
 const checkDevicesWhat: Name = {
   zh: "对方加入后，在设置的“身份与设备”里核对并确认他的设备。",
   en: "After they join, check and confirm their device in Settings > Identity and devices.",
@@ -69,6 +68,9 @@ const teamLines = (names: PersonNames): Lines => (stay, show) => {
             lines.push({ kind: "state", id: "begin", tone: "warn", name: oneStep,
               act: { opens: beginTeamDialog, name: confirmStart } });
           }
+        } else if (s.founderDevice) {
+          lines.push({ kind: "state", id: "check-founder", tone: "warn", name: checkFounder(s.founderDevice),
+            act: { by: showIdentity, input: s.founderDevice, name: checkDevices } });
         } else if (s.earlierMaintainers?.length) {
           lines.push({ kind: "todo", id: "earlier-team", says: earlierTeamNotice(s.earlierMaintainers) });
         } else if (!s.verified && !s.diverged) {

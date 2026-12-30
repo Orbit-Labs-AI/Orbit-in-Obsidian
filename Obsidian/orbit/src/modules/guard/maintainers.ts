@@ -1,11 +1,12 @@
 import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamAct, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
-  beginTeam, earlierTeamNotice, guardGit, handOverMaintainers, importMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged, teamOrigin,
+  beginTeam, earlierTeamNotice, founderDevice, guardGit, handOverMaintainers, importMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { privateFolder } from "../../contracts/guard.ts";
 import { emptyLegacyRoster } from "../../shared/old-roster.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { saidName } from "../../shared/author.ts";
+import { identityChanged, identityReads, join, type IdentityReads } from "../../contracts/identity.ts";
 import { gitCarries, syncChanged } from "../../contracts/sync.ts";
 import {
   TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, legacyRoster, normalizeLogin, normalizePerson, resolveRoster,
@@ -21,6 +22,7 @@ export interface MaintainersPart {
   readonly maintainers: Maintainers;
   readonly snapshot: () => ResolvedRoster;
   readonly refused: () => readonly TeamWrite[];
+  readonly founderDevice: () => Of<typeof founderDevice> | undefined;
   readonly handOver: ReturnType<typeof looking<Of<typeof handOverMaintainers.input>, Of<typeof handOverMaintainers.output>, never, readonly TeamAct[]>>;
   readonly keepErases: {
     readonly look: () => Promise<readonly { act: string; sum: string }[] | undefined>;
@@ -338,6 +340,21 @@ export function createMaintainersPart(
     }
     return maintained(wrote, write) === true;
   };
+  const waitingDevice = (): Of<typeof founderDevice> | undefined => {
+    if (currentRecord || !mayFound || !identity?.proof) return;
+    for (const write of review?.refused() ?? []) {
+      const { role, operation, wrote, signedBy, change } = write;
+      if (role !== "roster" || operation !== beginTeam.id || !change.made || !signedBy || !wrote.by || !allowed(write)) continue;
+      const proof = identity.proof(wrote);
+      if (proof.why !== "device" || proof.signer !== signedBy) continue;
+      const claim = identity.unconfirmed?.().findLast(({ act, signer, reason }) =>
+        reason === "device" && signer === signedBy && act.op === join.id && act.by.person === wrote.by?.person);
+      const name = claim && saidName(claim.act);
+      const invitedBy = name || proof.deviceName;
+      if (invitedBy) return { source: signedBy, invitedBy };
+    }
+  };
+
   if (!solo) {
     review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
     currentRecord = context.get(maintainerRoster, TEAM_ROSTER_KEY);
@@ -542,6 +559,7 @@ export function createMaintainersPart(
     maintainers: api,
     snapshot: () => state,
     refused: () => review?.refused() ?? [],
+    founderDevice: waitingDevice,
     begin, canBegin,
     handOver,
     keepErases,

@@ -2,6 +2,8 @@ import { askToEdit, clearCrossings, listCrossings } from "../../contracts/access
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
+import { checkDevices, checkFounder, maintainersChanged } from "../../contracts/guard-team.ts";
+import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncCompareHeld, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
@@ -48,7 +50,15 @@ export const page: Draw = (screen, stay) => {
     const nothing = () => { held.value = null; };
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
-    follow(stay, guardStatus, () => ({}), next => { waiting.value = next.waiting; }, () => { waiting.value = []; });
+    const founder = state<Of<typeof guardStatus.output>["founderDevice"]>(undefined);
+    const protection = follow(stay, guardStatus, () => ({}), next => {
+      waiting.value = next.waiting;
+      founder.value = next.founderDevice;
+    }, () => { waiting.value = []; founder.value = undefined; });
+    if (stay.workspace.kind === "team") {
+      stay.on(maintainersChanged, protection);
+      stay.on(identityChanged, protection);
+    }
     const checks = state<Of<typeof listCrossings.output>["rows"]>([]);
     let scheduled = false, asked = 0;
     const maintains = () => stay.workspace.kind === "team" && stay.role() === "maintainer";
@@ -246,7 +256,8 @@ export const page: Draw = (screen, stay) => {
       const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !status.apart && !waiting.value.length && own?.kept !== false;
       const deciding = through && held.value ? yours(held.value).filter(row => row.actions.length > 0) : [];
-      const tone = waiting.value.length || own?.kept === false || arrived(deciding).length ? "quiet" : "main";
+      const device = founder.value;
+      const tone = device || waiting.value.length || own?.kept === false || arrived(deciding).length ? "quiet" : "main";
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       const syncing = { label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress };
       return h(Page, {
@@ -293,7 +304,9 @@ export const page: Draw = (screen, stay) => {
       }),
       !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
-      !!status.rightsPending && h(StateMark, { key: "rules", state: "waiting", label: fill([
+      device && h(AlertBar, { key: "check-founder", tone: "warn", text: pair(checkFounder(device)),
+        exits: [{ label: pair(checkDevices), onPress: attempt(() => stay.call(openIdentity, device)) }] }),
+      !device && !!status.rightsPending && h(StateMark, { key: "rules", state: "waiting", label: fill([
         "{n} 处到达的修改正在等待：Orbit 还不能确认团队的维护者名单。本地内容未被替换。",
         status.rightsPending === 1 ? "One arriving change is waiting: Orbit can't confirm the team maintainer list yet. Nothing here was replaced." : "{n} arriving changes are waiting: Orbit can't confirm the team maintainer list yet. Nothing here was replaced.",
       ], { n: status.rightsPending }) }),

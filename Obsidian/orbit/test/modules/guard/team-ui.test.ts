@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { dialogs, offer, Refusal, settingsParts, updateSettings, type Draw, type Line, type Lines, type Of, type Setup, type Stay } from "../../../src/kernel/index.ts";
 import { approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
 import { keptVersions, type KeptVersions, type Version } from "../../../src/contracts/guard.ts";
+import { openIdentity } from "../../../src/contracts/identity.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../../src/contracts/sync.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { localDay, stampText } from "../../../src/shared/day.ts";
@@ -197,6 +198,17 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   assert.deepEqual(pressesOf(readyLine).map(pressedId), [beginTeamDialog.id]);
   assert.equal(pressesOf(readyLine)[0]?.name?.en, "Confirm and start");
   settled.end?.();
+
+  const founderDevice = { source: "alice-key", invitedBy: "林青" };
+  const pending = run({ ...empty, canBegin: false, waitingForRoster: "team", founderDevice });
+  const action = pending.lines[0]!;
+  assert.ok(action.kind === "state");
+  assert.match(action.name.en, /Nothing is sent yet.*gives the name “林青”/);
+  assert.match(action.name.zh, /暂不发送.*自称“林青”/);
+  assert.deepEqual(pressesOf(action).map(pressedId), [openIdentity.id]);
+  assert.deepEqual(pressesOf(action)[0]?.input, founderDevice);
+  assert.equal(pressesOf(action)[0]?.name?.zh, "核对设备");
+  pending.end?.();
 
   const earlier = run({ ...empty, canBegin: false, earlierMaintainers: ["alice", "carol"] });
   const refused = earlier.lines[0]!;

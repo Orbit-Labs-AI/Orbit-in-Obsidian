@@ -1,4 +1,5 @@
 import type { IdentityReads } from "../contracts/identity.ts";
+import type { Unconfirmed } from "../kernel/index.ts";
 
 export interface Author {
   readonly person: string;
@@ -109,6 +110,12 @@ export function isOpaqueId(
 }
 
 const ME_WORDS: AuthorWords = ["我", "Me"];
+/** The name that an act which doesn't count gives to its own author: his word, and nobody's proof. */
+export const saidName = ({ do: changes }: Unconfirmed["act"]): string | undefined => {
+  const name = changes.map(({ set }) => set["name"]).find(value => typeof value === "string")?.trim();
+  return name && !isOpaqueId(name) ? name : undefined;
+};
+
 export const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
 const UNKNOWN_TEAM_WORDS: AuthorWords = ["尚未识别的人", "Somebody not known yet"];
 const UNKNOWN_SOLO_WORDS: AuthorWords = ["作者未知", "Author unknown"];

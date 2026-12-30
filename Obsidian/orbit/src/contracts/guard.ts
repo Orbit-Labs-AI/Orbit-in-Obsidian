@@ -10,7 +10,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, copyInvite, forgetHeldConfig, foundTeam, foundTeamStatus, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
-  foundTeamDialog, handOverDialog, pluginBuildDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
+  founderDevice, foundTeamDialog, handOverDialog, pluginBuildDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -244,6 +244,7 @@ export const guardStatus = operation({
   output: shape({
     limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
     counts: list(shape({ why: one(guardReasons), count }), Object.keys(guardReasons).length),
+    founderDevice: maybe(founderDevice),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
       batch, direction, since: moment(), count, earlier: maybe(count), says: words, decided: orNull(action),
