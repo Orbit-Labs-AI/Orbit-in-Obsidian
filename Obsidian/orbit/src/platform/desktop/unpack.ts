@@ -64,7 +64,7 @@ export function unpack(archive: Uint8Array): readonly Entry[] {
   const all = archive[0] === 0x1f && archive[1] === 0x8b ? tar(gunzipSync(archive)) : zip(archive);
   const first = all[0]?.name.split("/")[0];
   const top = first && all.every(one => one.name.startsWith(`${first}/`)) ? first.length + 1 : 0;
-  const flat = all.map(one => ({ ...one, name: one.name.slice(top) })).filter(one => !one.name.includes("/") && kept.test(one.name));
+  const flat = all.map(one => ({ ...one, name: one.name.slice(top) })).filter(one => /^[\w.+-]+$/.test(one.name) && kept.test(one.name));
   const byName = new Map(flat.map(one => [one.name, one]));
   const reaches = (one: Entry, seen: Set<string>): boolean => {
     if (!one.link) return true;

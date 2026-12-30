@@ -417,8 +417,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (desktop && processesCtrl && vault) {
-    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
-    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.programs)));
+    const [{ desktopEmbeddings }, { buildFor }] = await Promise.all([import("../desktop/local-embeddings.ts"), import("../desktop/llama-builds.ts")]);
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.programs, buildFor())));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

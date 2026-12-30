@@ -88,9 +88,10 @@ function fixture() {
     }
     return { status: offset ? 206 : 200, headers: { "content-range": `bytes ${offset}-${bytes.length - 1}/${bytes.length}` }, out: receive() };
   }, {
-    build: { ...program, sha256: state.programSha },
+    get build() { return { ...program, sha256: state.programSha }; },
     async fetch(url) { state.order.push("fetch"); equal(url, program.url); return programBytes; },
     async install() { state.order.push("install"); },
+    async remove() { state.order.push("remove-program"); },
   });
   const pressed = (signal = new AbortController().signal) => {
     let fresh = true;
@@ -135,6 +136,7 @@ test("the desktop Model and accounts row opens the consent sheet by a real butto
 
 test("Stop in the local search dialog aborts the pending download and discards it without reporting a problem", tags, async t => {
   const { local, state } = fixture(), dom = domHost(), life = new AbortController(), { signal } = life;
+  state.present = false;
   const world = new World(), device = new Device(world, modules.filter(part => part.of === modelModule));
   const fake = createFakeWorkers({ signal }), refused: unknown[] = [];
   const ui = { host: dom.host, here: dom.ground, stay: (until: AbortSignal) => device.orbit.stay(device.orbit.me, until) } as Screens;
@@ -160,6 +162,11 @@ test("Stop in the local search dialog aborts the pending download and discards i
   };
   await settle();
   await click("Check size on Hugging Face");
+  match(el.textContent ?? "", /llama\.cpp b13805/);
+  match(el.textContent ?? "", /github\.com/);
+  match(el.textContent ?? "", /outside the vault/);
+  match(el.textContent ?? "", /MIT/);
+  deepEqual(state.requests, ["details"]);
   state.pauseDownload = true;
   await click("Agree and download");
   equal(state.partial.length, 4);
@@ -332,7 +339,7 @@ test("the program is fetched with the model after the same press: no space refus
   const work = pressed().install((await pressed().review()).ticket);
   equal((await work.next()).value, bytes.length);
   await rejects(work.next(), { code: "checksum" });
-  deepEqual([state.order, state.staged, state.installed], [["fetch"], false, ""]);
+  deepEqual([state.order, state.staged, state.installed], [["fetch", "release", "discard"], false, ""]);
   state.programSha = program.sha256;
   state.order.length = 0;
   const again = pressed().install((await pressed().review()).ticket);

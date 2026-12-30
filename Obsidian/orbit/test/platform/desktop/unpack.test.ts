@@ -9,7 +9,7 @@ test("a build in a tar.gz keeps the two programs, the libraries with their links
     { name: "llama-b1/llama-server", data: bytes("server"), mode: 0o755 }, { name: "llama-b1/llama-embedding", data: bytes("cli"), mode: 0o755 },
     { name: "llama-b1/libllama.so.1.2.0", data: bytes("library") }, { name: "llama-b1/libllama.so.1", link: "libllama.so.1.2.0" }, { name: "llama-b1/libllama.so", link: "libllama.so.1" },
     { name: "llama-b1/LICENSE", data: bytes("MIT") }, { name: "llama-b1/llama-cli", data: bytes("other") }, { name: "llama-b1/sub/libx.so", data: bytes("nested") },
-    { name: "llama-b1/../evil", data: bytes("outside") }, { name: "llama-b1/libbad.so", link: "../../etc/passwd" },
+    { name: "llama-b1/../evil", data: bytes("outside") }, { name: "llama-b1/lib..\\evil", data: bytes("backslash") }, { name: "llama-b1/libbad.so", link: "../../etc/passwd" },
     { name: "llama-b1/libloop.so", link: "libloop2.so" }, { name: "llama-b1/libloop2.so", link: "libloop.so" },
   ])));
   deepStrictEqual(kept.map(one => [one.name, one.link ?? null, one.mode]), [

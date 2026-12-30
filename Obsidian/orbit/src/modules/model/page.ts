@@ -190,7 +190,7 @@ function localLine(panel: LocalPanel): Line {
   const says = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
-    : info && !info.supported ? { zh: "这台设备没有可用的 llama.cpp，搜索只按文字查找。安装 llama.cpp 后，还能找到措辞不同、意思相近的内容。", en: "This device has no llama.cpp that Orbit can use, so search goes by words. Once llama.cpp is installed, it also finds passages that say the same in other words." }
+    : info && !info.supported ? { zh: "这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建，搜索只按文字查找。", en: "This device has no llama.cpp and Orbit has no official build for this system, so search goes by words." }
     : total ? offer(modelSize(total))
     : offer("310 MB");
   const act: Press = {

@@ -58,7 +58,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
       return { status: 404, headers: {}, body: bytes("not here") };
     },
   });
-  const programs = new EmbeddingPrograms(life.signal, [home], () => fetchedBuilds(vault));
+  const programs = new EmbeddingPrograms(life.signal, [home], () => fetchedBuilds(vault, build));
   const processes = createFakeProcesses({
     signal: life.signal,
     open: (command, signal): ProcessHandle => {
@@ -102,7 +102,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
   const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs, build).for({
     module: "model", by: { person: "me" }, signal: life.signal, pressed, operation: "model.manage-local", takePress: () => true,
   });
-  return { dir, home, life, processes, programs, started, use, vault };
+  return { dir, home, life, net, processes, programs, started, use, vault };
 }
 
 /** On the test's clock: lets what waits for a moment go by until the work is done. */
@@ -218,6 +218,32 @@ test("with no llama.cpp on the computer the official build is fetched with the m
   equal(started.length, 2);
   equal(started[1]!.path, join(dir, "llama.cpp", build.sha256, "llama-server"));
   deepEqual(started[1]!.batches.map(({ input }) => input), [["one"]]);
+  await here.remove(sha);
+  deepEqual([started[1]!.ended, await readdir(dir), await readdir(join(dir, "llama.cpp")).catch(() => [])], [true, [], []]);
+});
+
+test("only the pinned build folder in the cache is a llama.cpp that Orbit will start", desktop, async t => {
+  const { dir, vault } = await computer(t), builds = join(dir, "llama.cpp"), other = "a".repeat(64);
+  await mkdir(join(builds, build.sha256), { recursive: true });
+  await mkdir(join(builds, other), { recursive: true });
+  await writeFile(join(builds, other, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
+  deepEqual(await fetchedBuilds(vault, build), [join(builds, build.sha256)]);
+});
+
+test("a program fetched with the model is removed again when the trial run fails", desktop, async t => {
+  const { dir, use } = await computer(t, { installed: false, build, dies: true }), here = use(true);
+  const work = here.install((await here.review()).ticket);
+  equal((await work.next()).value, weights.length);
+  equal((await work.next()).value, weights.length + build.bytes);
+  await rejects(work.next(), { code: "broken" });
+  deepEqual([await readdir(dir), (await here.inspect()).sha], [[], ""]);
+});
+
+test("a system without an official build reports the local model unsupported and downloads nothing", desktop, async t => {
+  const { net, started, use } = await computer(t, { installed: false, build: undefined });
+  const here = use(true);
+  deepEqual([(await here.inspect()).supported, await here.review().then(() => "ok", (error: Refusal) => error.code)], [false, "changed"]);
+  deepEqual([net.requests.length, started.length], [0, 0]);
 });
 
 test("a wrong SHA-256 of the program refuses it and leaves nothing behind", desktop, async t => {

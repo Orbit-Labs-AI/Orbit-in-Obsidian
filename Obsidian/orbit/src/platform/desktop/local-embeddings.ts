@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, rm, statfs, symlink, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, rmdir, statfs, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Processes } from "../../contracts/services.ts";
@@ -29,7 +29,7 @@ function abandoned(name: string) {
 }
 
 /** The model and the builds of llama.cpp, in one cache outside the vault. */
-function store(vault: string) {
+function store(vault: string, build: LlamaBuild | undefined) {
   let swept = false;
   const id = createHash("sha256").update(vault).digest("hex");
   const directory = join(homedir(), ".cache", "orbit", "embeddinggemma-2", id), builds = join(directory, "llama.cpp");
@@ -94,14 +94,22 @@ function store(vault: string) {
     async *read(path) { for await (const chunk of createReadStream(path)) yield chunk as Uint8Array; },
     remove: sha => unlink(name(sha)),
   };
-  /** The builds that were fetched, each in a folder named by its SHA-256. What an interrupted download left behind goes. */
+  /** The pinned build, in a folder named by its SHA-256. What an interrupted download left behind goes. */
   async function fetched(): Promise<readonly string[]> {
     if (await root(builds) !== builds) return [];
     const entries = await readdir(builds, { withFileTypes: true });
     for (const item of entries) {
       if (item.isDirectory() && partial.test(item.name) && abandoned(item.name)) await rm(join(builds, item.name), { recursive: true, force: true });
     }
-    return entries.filter(item => item.isDirectory() && /^[0-9a-f]{64}$/.test(item.name)).map(item => join(builds, item.name));
+    const sha = build?.sha256;
+    return sha && entries.some(item => item.isDirectory() && item.name === sha) ? [join(builds, sha)] : [];
+  }
+  async function removeBuild() {
+    if (!build || await root(builds) !== builds) return;
+    await rm(join(builds, build.sha256), { recursive: true, force: true });
+    await rmdir(builds).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+    });
   }
   async function stage() {
     await root(builds, true);
@@ -121,10 +129,10 @@ function store(vault: string) {
       async discard() { if (!published) await rm(path, { recursive: true, force: true }); },
     };
   }
-  return { files, fetched, stage };
+  return { files, fetched, stage, removeBuild };
 }
 
-export const fetchedBuilds = (vault: string) => store(vault).fetched();
+export const fetchedBuilds = (vault: string, build: LlamaBuild | undefined = buildFor()) => store(vault, build).fetched();
 
 /** Writes what a build holds for Orbit into its folder. */
 async function fill(directory: string, archive: Uint8Array) {
@@ -134,8 +142,8 @@ async function fill(directory: string, archive: Uint8Array) {
   }
 }
 
-export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, programs: EmbeddingPrograms, build: LlamaBuild | undefined = buildFor()) {
-  const { files, stage } = store(vault);
+export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, programs: EmbeddingPrograms, build: LlamaBuild | undefined) {
+  const { files, stage, removeBuild } = store(vault, build);
   const program: GemmaProgram = {
     build,
     fetch: (url, signal) => release(net.service, url, signal),
@@ -144,6 +152,7 @@ export function desktopEmbeddings(vault: string, processes: Processes, net: NetC
       try { await fill(staged.path, archive); await staged.publish(sha); }
       finally { await staged.discard(); }
     },
+    remove: removeBuild,
   };
   return gemma(files, llamaRuntime(vault, processes, programs, build), net.downloadModel, program);
 }

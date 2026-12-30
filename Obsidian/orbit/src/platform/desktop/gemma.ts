@@ -51,6 +51,7 @@ export interface GemmaProgram {
   readonly build: LlamaBuild | undefined;
   fetch(url: string, signal: AbortSignal): Promise<Uint8Array>;
   install(archive: Uint8Array, sha: string): Promise<void>;
+  remove(): Promise<void>;
 }
 
 interface Offer extends LocalOffer { readonly sha: string; readonly url: string; readonly build?: LlamaBuild }
@@ -148,10 +149,11 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         if (!item || item.ticket !== ticket) throw changed();
         const end = begin(signal);
         offer = undefined;
+        let brought = false;
         try {
           const { free, supported, sha } = await inspect();
           if (sha || !supported) throw changed();
-          if (free < item.bytes + reserve) throw space();
+          if (free < item.bytes + item.reserve) throw space();
           signal.throwIfAborted();
           const stage = await files.stage();
           try {
@@ -176,7 +178,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
                   if (got > item.bytes) throw broken();
                   await stage.append(next.value);
                   if (got === item.bytes || got - reported >= 1_048_576) {
-                    if (await files.free() < item.bytes - got + reserve) throw space();
+                    if (await files.free() < item.bytes - got + item.reserve) throw space();
                     yield reported = got;
                   }
                 }
@@ -186,8 +188,11 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             await stage.finish();
             await verify(files, stage.path, item.sha, signal);
             signal.throwIfAborted();
-            if (item.build) yield item.bytes + await bring(program, item.build, signal);
-            const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted });
+            if (item.build) { const bytes = await bring(program, item.build, signal); brought = true; yield item.bytes + bytes; }
+            let vectors: readonly (readonly number[])[] | undefined;
+            try { vectors = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted }); }
+            catch (error) { signal.throwIfAborted(); if (error instanceof Refusal && error.code === "changed") throw error; throw broken(); }
+            const [a, b] = vectors;
             if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
             signal.throwIfAborted();
             await runtime.release();
@@ -195,7 +200,8 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             if (await files.current()) throw changed();
             signal.throwIfAborted();
             await stage.publish(item.sha);
-          } finally { await runtime.release(); await stage.discard(); }
+            brought = false;
+          } finally { await runtime.release(); await stage.discard(); if (brought && program) await program.remove(); }
         } finally { end(); }
       },
       async remove(sha) {
@@ -211,6 +217,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
           offer = undefined;
           await runtime.release();
           await files.remove(sha);
+          await program?.remove();
         } finally { end(); }
       },
       async embed(sha, texts, asking) {

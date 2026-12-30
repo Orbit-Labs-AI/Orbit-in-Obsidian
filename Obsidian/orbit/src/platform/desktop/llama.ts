@@ -169,14 +169,14 @@ export function loadedServer(processes: Processes, serve: EmbeddingPrograms["ser
 /** What runs the model here: the loaded server where there is one, otherwise a process of llama-embedding for each batch. */
 export function llamaRuntime(vault: string, processes: Processes, programs: EmbeddingPrograms, build?: LlamaBuild): GemmaRuntime {
   const server = loadedServer(processes, programs.serve);
-  const find = async (folders: readonly string[]) => await serverProgram(vault, folders) ?? await embeddingProgram(vault, folders);
-  /** A llama.cpp that is already on this computer comes first, then a build that was fetched: llama-server before llama-embedding in each. */
-  const present = async () => !!(await find(programs.own) ?? await find(await programs.fetched()));
+  /** llama-server before llama-embedding, where a program already on the computer comes before a fetched build. */
+  const present = async () => !!(await serverProgram(vault, await programs.folders()) ?? await embeddingProgram(vault, await programs.folders()));
+  const serverHere = async () => !!(await serverProgram(vault, await programs.folders()));
   return {
     available: async () => (await present()) || !!build,
     installed: present,
     async run(file, texts, asking) {
-      if (await present()) return server.ask(file, texts, asking);
+      if (await serverHere()) return server.ask(file, texts, asking);
       if (asking.signal.aborted || !asking.leaves()) throw changed();
       const child = processes.open(programs.command(file, texts, asking.leaves), asking.signal);
       const read = async () => {
