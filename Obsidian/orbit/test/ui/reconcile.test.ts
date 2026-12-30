@@ -430,9 +430,10 @@ test("a notice follows a silently moved root and a later migration hook fires ef
 });
 
 test("mounted orbit-root survives window adoption without remounting its component state", { tags: ["ui.move-window"] }, () => {
-  const env = domHost();
+  const env = domHost(), other = domHost();
   try {
     let setupRuns = 0;
+    let ground!: Ground;
     const Probe = component({
       id: "move-probe",
       name: ["探针", "Probe"],
@@ -442,7 +443,8 @@ test("mounted orbit-root survives window adoption without remounting its compone
       role: "group",
       keys: [],
       states: { rest: ["平时", "At rest"] },
-    }, () => {
+    }, ui => {
+      ground = ui.ground;
       setupRuns += 1;
       return () => createElement("span", { class: "orbit" }, `runs:${setupRuns}`);
     });
@@ -452,7 +454,8 @@ test("mounted orbit-root survives window adoption without remounting its compone
     try {
       env.flushFrames();
       assert.equal(setupRuns, 1);
-      env.dom.openWindow().document.body.appendChild(place);
+      other.dom.document.body.appendChild(place);
+      assert.ok(ground.win.value === other.win);
       env.flushFrames();
       assert.equal(setupRuns, 1, "adoption keeps component instance alive");
       assert.equal(mounted.element.textContent, "runs:1");
@@ -460,6 +463,7 @@ test("mounted orbit-root survives window adoption without remounting its compone
       mounted.end();
     }
   } finally {
+    other.dispose();
     env.dispose();
   }
 });
