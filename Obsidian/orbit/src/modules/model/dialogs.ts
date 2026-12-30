@@ -5,6 +5,7 @@ import {
   AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, PlainField, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, Switch, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
+import { openai } from "../../shared/model/routes.ts";
 import { onlyPayer } from "./next.ts";
 import { localId, storageBlocked } from "./local.ts";
 import type { Server } from "./own.ts";
@@ -246,7 +247,7 @@ const ServerForm = component({
     h(PlainField, { key: "address", label: ["服务地址", "Server address"], kind: "url", value: address, first: true,
       placeholder: asWritten("http://localhost:11434"), note: row
         ? ["更改地址后，需要重新同意才能发送内容。原密钥不能用于新地址。", "Changing the address requires new consent to send content. The old key stays tied to the original address."]
-        : ["请填写兼容 OpenAI 的服务地址，不要填写密钥。", "Use an OpenAI-compatible server address without an API key."],
+        : fill(["请填写兼容 {provider} 的服务地址，不要填写密钥。", "Use an {provider}-compatible server address without an API key."], { provider: openai.name }),
     }),
     h(PlainField, { key: "name", label: ["名称（可选）", "Name (optional)"], kind: "words", value: name }),
     h(Switch, { key: "keyed", label: ["需要 API 密钥", "Requires an API key"], on: keyed,
