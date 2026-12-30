@@ -31,7 +31,7 @@ When Orbit is awake in a vault with earlier records, run **Review legacy plugins
 
 Choose **Import old drafts on this device** to see which settings, sidebars, tabs and unsent items still need attention in the old version. Orbit does not send anything from a queue.
 
-Open **Details** inside **Switch Orbit plugins** to inspect shortcut entries that cannot be moved automatically. Each row names the earlier command and explains where its action lives now or warns when two commands share the same shortcut. After checking or importing earlier records, open **Needs review** in the same window to inspect unreadable or conflicting items by path and line, and press **Reviewed, leave unchanged** once you have checked one without changing the old file.
+Open **Details** inside **Switch Orbit plugins** to check shortcuts that cannot be moved automatically. A row shows the old command’s ID and where its action lives now, or, when shortcuts clash, the name of the Orbit command affected and what will happen to the shortcut. After checking or importing earlier records, open **Needs review** in the same window to inspect unreadable or conflicting items by path and line, and press **Reviewed, leave unchanged** once you have checked one without changing the old file.
 
 When earlier records only carry a local placeholder author or predate a reset on this device, run **Open identity and devices** from the command palette. The prompt at the top offers **I wrote that** or **Not me**; under **Advanced**, **Records from the earlier Personal version** and **Records from before this device was treated as a new one** offer **I wrote that** or **Take it back**. That choice changes the display name only and grants no rights.
 

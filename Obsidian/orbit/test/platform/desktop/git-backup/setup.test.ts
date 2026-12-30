@@ -10,7 +10,9 @@ import { importGitTimers } from "../../../../src/platform/desktop/git-backup/aut
 import type { GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
 import { lab, openLocalGit } from "../git/lab.ts";
 import { simpleGuard } from "../git-carrier/simple-guard.ts";
-import { clock } from "../git-carrier/two.ts";
+import { clock, handClock } from "../git-carrier/two.ts";
+import { takeLock } from "../../../../src/platform/desktop/git-carrier/lock.ts";
+import { Refusal } from "../../../../src/kernel/index.ts";
 
 const signal = new AbortController().signal;
 const destination = "https://example.invalid/team/vault.git";
@@ -18,7 +20,7 @@ const path = ".obsidian/plugins/obsidian-git/data.json";
 const timers = { autoSaveInterval: 17, autoPullInterval: 3, autoPushInterval: 9, autoPullOnBoot: true, autoBackupAfterFileChange: true };
 const paused = { autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false };
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, timer = clock()) {
   const files = await lab(t);
   const { root, home, git, write, commit } = files;
   await write("note.md", "mine");
@@ -31,7 +33,7 @@ async function fixture(t: TestContext) {
   t.after(() => repo.dispose());
   const choice: GitChoice = { backup: true, sync: false, interval: 10, runner: "orbit", program: "", branch: "", probe: null };
   const guard = { ...simpleGuard };
-  const options: GitCarrierOptions = { root, configDir: ".obsidian", clock: clock(), deviceDir: async () => home };
+  const options: GitCarrierOptions = { root, configDir: ".obsidian", clock: timer, deviceDir: async () => home };
   const state = { choice, mixed: false, guard: true };
   const fresh = () => setup({ ...options, obsidianSync: () => state.mixed }, () => state.choice, () => state.guard ? guard : null);
   const read = (file: string) => readFile(join(root, file), "utf8");
@@ -238,6 +240,40 @@ test("a guarded ignore update preserves surrounding rules, refuses a race, and n
   await symlink(file, join(root, ".obsidian", "plugins"));
   await assert.rejects(desk.review(signal, true));
   assert.equal(await readFile(file, "utf8"), "private");
+});
+
+test("an ignore update waits for a running sync and then says a sync is running", { tags: ["git.gitignore-block"] }, async t => {
+  const timer = handClock();
+  const { desk, repo, options, write } = await fixture(t, timer.clock);
+  await write(".obsidian/community-plugins.json", '["orbit"]');
+  const step = async (ms: number) => { await timer.pass(ms); await new Promise(done => setTimeout(done, 4)); };
+  const settle = async (outcome: { value?: unknown; error?: unknown }) => {
+    for (let i = 0; i < 160 && outcome.value === undefined && outcome.error === undefined; i++) await step(50);
+    return outcome;
+  };
+  const held = await takeLock(repo.folder, options.clock, signal);
+  assert.ok(held);
+  const review = (await desk.review(signal, true)).ignore!;
+  const first: { value?: unknown; error?: unknown } = {};
+  const pending = desk.confirm("ignore", review.version, signal).then(value => { first.value = value; }, error => { first.error = error; });
+  await settle(first);
+  assert.ok(first.error instanceof Refusal, "the held sync lock ends in a refusal");
+  assert.equal((first.error as Refusal).reason, "busy");
+  assert.match((first.error as Refusal).says.en, /sync/i);
+  await held();
+  const next = (await desk.review(signal, true)).ignore!;
+  const second = await takeLock(repo.folder, options.clock, signal);
+  assert.ok(second);
+  const before: { value?: unknown; error?: unknown } = {};
+  const waiting = desk.confirm("ignore", next.version, signal).then(value => { before.value = value; }, error => { before.error = error; });
+  for (let i = 0; i < 4; i++) await step(50);
+  assert.equal(before.value, undefined, "it waits while the sync holds the lock");
+  assert.equal(before.error, undefined);
+  await second();
+  await settle(before);
+  assert.equal(before.value, true);
+  await waiting;
+  await pending;
 });
 
 test("a displaced desk cannot approve an in-flight read or revoke its successor", { tags: ["git.live-backup", "history.git-source"] }, async t => {

@@ -80,7 +80,7 @@ test("the erase entry is contributed to a task and a conversation, last apart fr
   const onTask = linesOf(offers, ways, "item", { item: taskId }, press);
   const entry = onTask.find(line => line.id === eraseMenu.id);
   ok(entry, "task detail menu carries the store entry");
-  deepStrictEqual(entry!.label, ["彻底删除…", "Erase for good…"]);
+  deepStrictEqual(entry!.label, ["彻底抹除…", "Erase for good…"]);
   ok(linesOf(offers, ways, "alphaino.chat", { item: chatId }, press).some(line => line.id === eraseMenu.id), "conversation row carries the store entry");
   const arranged = arrange([
     { id: "detail.copy-link-menu", label: ["复制链接", "Copy link"] as [string, string], section: "share", onPress: () => {} },
