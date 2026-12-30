@@ -76,6 +76,7 @@
     {
       "id": "start",
       "group": "begin",
+      "walked": "1c926de25036",
       "en": "Start with Orbit",
       "zh": "开始使用 Orbit",
       "question": {
