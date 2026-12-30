@@ -119,7 +119,7 @@ test("a joining device can check the founder before the team rules take effect",
   await guard.going([{ path: "Notes/Todo.md", tracked: false, ignored: false, gone: false }], t.signal);
   const waiting = await team(), held = await sync();
   assert.equal(held.held[0]?.role, "person");
-  assert.match(held.held[0]!.says.en, /gives the name “林青”/);
+  assert.match(held.held[0]!.says.en, /another device.*“林青”\. Confirm that device first/);
   assert.equal(waiting.administrator, null);
   const device = { source: alice.host.key, invitedBy: "林青" };
   assert.deepEqual(waiting.founderDevice, device);

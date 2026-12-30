@@ -323,7 +323,7 @@ test("the sync panel opens the device check for the unconfirmed founder", { tags
   };
   await page(screen, { ...base, call });
   await settle(world, dom);
-  match(el.textContent ?? "", /Nothing is sent yet.*gives the name “林青”/);
+  match(el.textContent ?? "", /Nothing is sent yet.*another device.*“林青”\. Confirm that device first/);
   const check = [...el.querySelectorAll("button")].find(one => one.textContent === "Check devices");
   ok(check);
   check.click();

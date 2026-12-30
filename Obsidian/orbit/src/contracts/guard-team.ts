@@ -394,8 +394,8 @@ export const founderDevice = shape({
 });
 export const checkDevices: Words = { en: "Check devices", zh: "核对设备" };
 export const checkFounder = ({ invitedBy }: Of<typeof founderDevice>): Words => ({
-  en: `Nothing is sent yet. The device owner gives the name “${invitedBy}”. Confirm this device first so Orbit can read the team’s rules.`,
-  zh: `暂不发送。设备主人自称“${invitedBy}”。请先核对并确认这台设备，Orbit 才能读取团队的规则。`,
+  en: `Nothing is sent yet. This team was started on another device, which gives its name as “${invitedBy}”. Confirm that device first, so Orbit can read the team’s rules.`,
+  zh: `暂不发送。这个团队是在另一台设备上创建的，对方自称“${invitedBy}”。请先核对并确认那台设备，Orbit 才能读取团队的规则。`,
 });
 
 export const earlierTeamNotice = (names: readonly string[]): Words => ({

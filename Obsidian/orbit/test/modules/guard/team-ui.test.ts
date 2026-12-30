@@ -203,8 +203,9 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   const pending = run({ ...empty, canBegin: false, waitingForRoster: "team", founderDevice });
   const action = pending.lines[0]!;
   assert.ok(action.kind === "state");
-  assert.match(action.name.en, /Nothing is sent yet.*gives the name “林青”/);
-  assert.match(action.name.zh, /暂不发送.*自称“林青”/);
+  assert.deepEqual(action.name, { en: "Confirm a device first", zh: "先确认一台设备" });
+  assert.match(action.says!.en, /Nothing is sent yet.*another device.*“林青”\. Confirm that device first/);
+  assert.match(action.says!.zh, /暂不发送.*另一台设备.*自称“林青”.*确认那台设备/);
   assert.deepEqual(pressesOf(action).map(pressedId), [openIdentity.id]);
   assert.deepEqual(pressesOf(action)[0]?.input, founderDevice);
   assert.equal(pressesOf(action)[0]?.name?.zh, "核对设备");

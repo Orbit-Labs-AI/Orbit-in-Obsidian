@@ -69,7 +69,8 @@ const teamLines = (names: PersonNames): Lines => (stay, show) => {
               act: { opens: beginTeamDialog, name: confirmStart } });
           }
         } else if (s.founderDevice) {
-          lines.push({ kind: "state", id: "check-founder", tone: "warn", name: checkFounder(s.founderDevice),
+          lines.push({ kind: "state", id: "check-founder", tone: "warn",
+            name: { en: "Confirm a device first", zh: "先确认一台设备" }, says: checkFounder(s.founderDevice),
             act: { by: showIdentity, input: s.founderDevice, name: checkDevices } });
         } else if (s.earlierMaintainers?.length) {
           lines.push({ kind: "todo", id: "earlier-team", says: earlierTeamNotice(s.earlierMaintainers) });
