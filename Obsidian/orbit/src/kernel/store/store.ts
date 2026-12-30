@@ -107,7 +107,7 @@ export class Store {
     const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
     const acts = [...selected].flatMap(id => {
       const act = found.get(id);
-      return act ? [{ act, fresh: !!known && !known.has(id) }] : [];
+      return act ? [{ act, fresh: !!known && !known.has(id), stamp: this.#stampOf(act) }] : [];
     });
     const held = this.#held();
     partial ||= found.size !== selected.size || arrived.gaps().length > 0

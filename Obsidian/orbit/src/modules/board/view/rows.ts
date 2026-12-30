@@ -2,7 +2,7 @@ import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
 import { privateBadge } from "../../../shared/private.ts"
-import { asWritten, Button, Chip, DEEPEST, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, Chip, DEEPEST, needsUnprovenSign, ProofMark, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import { isProject, loadsOf, type Load } from "../belongs.ts"
 import type { Item } from "../tasks.ts"
@@ -53,12 +53,15 @@ export class Rows {
     const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
     const { all, done } = item.subtasks, told = fill(all === 1 ? words.child : words.children, item.subtasks)
     const progress = all > 0 && h(Tooltip, { key: "subtasks", says: told }, h(Chip, { icon: "list-checks", label: told, count: done, of: all, words: "hidden" }))
-    const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
-    const waits = (layout === "list" || layout === "today") && !this.board.fields.value.includes("waits") && about(this.board, item, false)
+    const layout = this.board.layout.value, fields = this.board.fields.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
+    const askedShown = fields.includes("askedBy") && (layout === "list" || this.board.asked.value.group !== "askedBy") && !this.board.alone
+    const proof = this.board.proofOf(item), sign = !askedShown && needsUnprovenSign(proof) ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null
+    const waits = (layout === "list" || layout === "today") && !fields.includes("waits") && about(this.board, item, false)
     const holds = this.#holds(item)
-    if (!repeat && !waits && !comments && !priv && !holds) return progress
+    if (!repeat && !waits && !comments && !priv && !holds && !sign) return progress
     const parts: Child[] = []
     if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
+    if (sign) parts.push(sign)
     if (progress) parts.push(progress)
     if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
     if (repeat) {

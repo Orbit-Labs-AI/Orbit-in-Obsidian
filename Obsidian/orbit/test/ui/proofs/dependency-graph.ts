@@ -8,16 +8,16 @@ import type { Screen } from "../kit/screen.ts";
 declare const orbit: Bench & { readonly settings: { readonly size: State<string>; readonly language: State<Language> } };
 type Held = ReturnType<Bench["causes"]["causes"]>;
 declare const stand: Held;
-type Given = Omit<Stand, "map" | "ties" | "calls" | "goals"> & { readonly map?: "looped" | "none"; readonly crowd?: number; readonly ties?: boolean; readonly manyGoals?: boolean };
+type Given = Omit<Stand, "map" | "ties" | "calls" | "goals"> & { readonly map?: "looped" | "none"; readonly crowd?: number; readonly steps?: number; readonly ties?: boolean; readonly manyGoals?: boolean };
 const root = ".orbit-dependency-graph", card = (id: string) => `[data-map] [data-id="${id}"]`, name = (id: string) => `${card(id)} ${root}-name`, sign = (id: string) => `${card(id)} ${root}-sign`, leads = (to: string) => `[data-leads="${to}"]`;
 
 /** Puts the way to a goal into a place of this size, with a caller that notes what it is asked for. */
 const open = async (screen: Screen, width: number, given: Given = {}, height = 800) => {
   await screen.size(Math.max(width, 400), height);
   await screen.run((given: Given, width: number) => {
-    const { causes: build, crowd, tied, looped, uglyGoals } = orbit.causes, { map, ties, crowd: many, manyGoals, ...rest } = given, calls: unknown[][] = [];
+    const { causes: build, crowd, tied, looped, uglyGoals } = orbit.causes, { map, ties, crowd: many, manyGoals, steps: chain, ...rest } = given, calls: unknown[][] = [];
     const goals = manyGoals && [...uglyGoals, ...orbit.ugly().tasks.slice(1, 9).map(({ id }) => ({ ...uglyGoals[0]!, task: id, due: null }))];
-    const held = build("proof", { ...rest, calls, ...map && { map: map === "none" ? null : looped }, ...goals && { goals }, ...many && crowd(many), ...ties && { ties: tied(calls) } });
+    const held = build("proof", { ...rest, calls, ...map && { map: map === "none" ? null : looped }, ...goals && { goals }, ...many && crowd(many), ...chain && crowd(chain, chain), ...ties && { ties: tied(calls) } });
     orbit.clear();
     held.language.value = orbit.settings.language.peek() === "en" ? 1 : 0;
     Object.assign(window, { stand: held });
@@ -442,5 +442,17 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "with no goal there are words and a way out, and neither title nor picture", async run({ screen }) {
     await open(screen, 900, { map: "none", rows: [] });
     assert.deepEqual(await screen.run(root => [document.querySelector(root)!.textContent!.includes("还没有任务。"), document.querySelector(`${root}-heading, [data-map]`)], root), [true, null]);
+  } },
+  { name: "终点 stands over the left edge of its card in a chain of two steps and of five, and it is as large as what can be done now", async run({ screen }) {
+    for (const chain of [2, 5]) {
+      await open(screen, 1440, { steps: chain });
+      const seen = await screen.run((root: string, goal: string) => {
+        const label = document.querySelector<HTMLElement>(`${root}-ends ${root}-goal-head`)!, card = document.querySelector<HTMLElement>(`[data-map] [data-id="${goal}"]`)!, now = document.querySelector<HTMLElement>(`${root}-ends ${root}-now`)!;
+        const size = (at: Element) => Math.round(parseFloat(getComputedStyle(at).fontSize) * 100) / 100;
+        return { left: Math.round(label.getBoundingClientRect().left * 10) / 10, card: Math.round(card.getBoundingClientRect().left * 10) / 10, label: size(label), now: size(now), nowText: now.textContent };
+      }, root, `C-${chain}`);
+      assert.ok(Math.abs(seen.left - seen.card) <= 1, `${chain} steps: 终点 at ${seen.left}, its card at ${seen.card}`);
+      assert.equal(seen.label, seen.now, `${chain} steps: 终点 at ${seen.label} px, "${seen.nowText}" at ${seen.now} px`);
+    }
   } },
 ];

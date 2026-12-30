@@ -1,6 +1,6 @@
-import { limits, statuses, type InTrash } from "../../../contracts/task.ts"
+import { limits, statuses, tasks as taskRecords, type InTrash } from "../../../contracts/task.ts"
 import { localDay } from "../../../shared/day.ts"
-import { asWritten, Button, component, dayWords, fill, FootLine, h, list, LoadingState, s, sentence, state, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, component, dayWords, fill, FootLine, h, list, LoadingState, needsUnprovenSign, ProofMark, s, sentence, state, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
 import { pair, type Board } from "./board.ts"
 
 export const words = {
@@ -20,7 +20,13 @@ export const Trash = component({
   const { board } = ui.props.peek()
   const facts: readonly Fact<InTrash>[] = [
     { id: "state", name: words.state, width: 120, draw: row => pair(statuses[row.status]) },
-    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? board.authorWords(by.agent ? { person: by.person, agent: by.agent } : { person: by.person }) : board.alone ? null : words.unknown },
+    { id: "who", name: words.who, width: 140, draw: row => {
+      const { by } = row, label: Words | null = by ? board.authorWords(by.agent ? { person: by.person, agent: by.agent } : { person: by.person }) : board.alone ? null : words.unknown;
+      const secret = Boolean(board.stay.deleted(taskRecords, row.key)?.$.private);
+      const proof = board.stampProof(board.stay.wrote(taskRecords, row.key, "$gone" as never), secret);
+      if (!needsUnprovenSign(proof)) return label;
+      return sentence(["{value}{sign}", "{value}{sign}"], { value: label ?? words.unknown, sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) });
+    } },
     { id: "day", name: words.day, width: 124, end: true, draw: row => row.at ? dayWords(localDay(row.at), board.today.value) : words.unknown },
   ]
   const own = {

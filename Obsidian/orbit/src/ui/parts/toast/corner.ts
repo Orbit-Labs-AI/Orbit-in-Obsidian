@@ -63,7 +63,8 @@ function lift(stack: HTMLElement, ground: Ground, room: Box, bars: readonly Elem
 /** Room at the bottom of every page as high as a standing notice reaches up from there. */
 function reserveRoom(stack: HTMLElement, card: HTMLElement | null, shown: boolean, view: number) {
   const root = stack.ownerDocument.documentElement;
-  const high = card && shown && stack.dataset.corner?.startsWith("below") ? Math.max(0, Math.round(view - card.getBoundingClientRect().top)) : 0;
+  const box = card && shown && stack.dataset.corner?.startsWith("below") ? card.getBoundingClientRect() : null;
+  const high = box?.height ? Math.max(0, Math.round(view - box.top)) : 0;
   if (high > 0) root.style.setProperty("--orbit-toast-room", px(high));
   else root.style.removeProperty("--orbit-toast-room");
 }
