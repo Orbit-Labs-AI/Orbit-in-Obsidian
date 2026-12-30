@@ -239,7 +239,6 @@ export const stays = [
   { kind: "operation", id: "mention.convert", gate: "asks", zone: "talk", rule: "private-to-shared", why: "An agent turns a mention into a shared task or links it, so the person confirms first." },
   { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Discards unsent requests on this device without an Undo receipt." },
   { kind: "operation", id: "mention.resend", gate: "asks", zone: "talk", rule: "irreversible", why: "Posts a whole-note comment that notifies the named people in the team; it cannot be taken back." },
-  { kind: "operation", id: "mention.scrub-links", gate: "never", zone: "talk", rule: "irreversible", why: "Clears mention excerpts and pointers after their task or passage is erased for good; only Orbit itself scrubs them." },
   { kind: "operation", id: "mention.unlink", gate: "asks", zone: "talk", rule: "private-to-shared", why: "An agent removes a mention's link to its task in the team, so the person confirms first." },
   { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
   { kind: "operation", id: "message.got-it", gate: "never", zone: "talk", rule: "rights", why: "Telling a sender that you have taken note is a personal confirmation; an agent never sends Got it on its person’s behalf." },

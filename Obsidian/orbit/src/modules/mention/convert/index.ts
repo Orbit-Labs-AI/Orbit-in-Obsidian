@@ -79,7 +79,7 @@ export function conversion(context: Context, places?: Places): Ops {
     unlinkMention(tx, { link }) {
       const row = tx.visible.get(mentionLinks, link);
       if (!row || row.person !== tx.by.person) refuse("other-person");
-      if (row.task || row.anchor || row.words) tx.change(mentionLinks, link, { task: null, anchor: null, words: "" });
+      if (row.task) tx.change(mentionLinks, link, { task: null });
     },
   };
 }

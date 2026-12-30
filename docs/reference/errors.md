@@ -22,7 +22,7 @@ Refusal codes declared by the kernel and by module operations.
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 42 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
-| `not-allowed` | This setting is locked by the team. | 27 |
+| `not-allowed` | This setting is locked by the team. | 26 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -751,7 +751,6 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`logs.scrub-runs`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`memory.set-look`](memory.md) | Only this device can record source checks |
 | `not-allowed` | [`mention.resend`](mention.md) | You don’t have permission to send mentions on this note again |
-| `not-allowed` | [`mention.scrub-links`](mention.md) | Only Orbit itself clears mention links. |
 | `not-allowed` | [`model.record-server-check`](model.md) | Only Orbit can save a check result. |
 | `not-allowed` | [`model.reserve-request`](model.md) | Only Orbit itself records use, when it sends a request. |
 | `not-allowed` | [`model.settle-request`](model.md) | Only Orbit itself records use, when it sends a request. |

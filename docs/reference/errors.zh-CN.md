@@ -22,7 +22,7 @@
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
 | `missing` | 找不到这条记录。 | 42 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
-| `not-allowed` | 这项设置已由团队锁定。 | 27 |
+| `not-allowed` | 这项设置已由团队锁定。 | 26 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
 | `on-its-way` | 这条记录或其中的部分内容尚未同步到这台设备。 | 5 |
 | `over` | 本次操作已结束。 | 25 |
@@ -751,7 +751,6 @@
 | `not-allowed` | [`logs.scrub-runs`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`memory.set-look`](memory.zh-CN.md) | 只能由本机核对来源 |
 | `not-allowed` | [`mention.resend`](mention.zh-CN.md) | 你没有权限重新发送本页提及 |
-| `not-allowed` | [`mention.scrub-links`](mention.zh-CN.md) | 只有 Orbit 程序本身可以清理提及对应记录。 |
 | `not-allowed` | [`model.record-server-check`](model.zh-CN.md) | 只有 Orbit 能保存检查结果。 |
 | `not-allowed` | [`model.reserve-request`](model.zh-CN.md) | 只有 Orbit 自己在发送请求时记录用量。 |
 | `not-allowed` | [`model.settle-request`](model.zh-CN.md) | 只有 Orbit 自己在发送请求时记录用量。 |

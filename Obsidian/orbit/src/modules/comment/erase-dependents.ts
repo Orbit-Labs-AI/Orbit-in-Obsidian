@@ -156,6 +156,12 @@ export function createCommentEraseDependents(
 
       const erasing = eraseClosure(threadMap, commentMap, keySet);
       const links = allMentionLinks(context);
+      for (const link of links.values()) {
+        if (link.person === context.me && ((!!link.task && erasing.has(link.task)) || (!!link.anchor && erasing.has(link.anchor)))) {
+          add(mentionLinks.id, link.link);
+          erasing.add(link.link);
+        }
+      }
       const candidates = referencedAnchors(erasing, threadMap, commentMap, taskMap, links);
       if (candidates.size > 0) {
         for (const anchor of candidates) {
