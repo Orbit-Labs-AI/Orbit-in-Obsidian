@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
 const { part: language, shots } = appCheckArgs(appParts);
@@ -84,7 +84,7 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, set 
   await hand.until("the reply box has the focus", view => !!document.activeElement?.closest(view + " .orbit-composer"), view);
   await hand.type(words.answer);
   await hand.picture("reply");
-  await hand.key("Enter", "Enter", 13, process.platform === "darwin" ? 4 : 2);
+  await hand.key("Enter", "Enter", 13, MOD);
   await rows(3);
   await hand.until("the focus is back in the list", view => !!document.activeElement?.closest(view + " [role=row]"), view);
 

@@ -3,7 +3,8 @@ import { appCheckArgs } from "../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeAnyModal, fileDigest, markdownDigests, MOD, openLegacyVault, pressNamed, trustVault, visibleText, waitAwake, waitFor } from "./walk-kit.ts";
+import { MOD } from "./hand.ts";
+import { closeAnyModal, fileDigest, markdownDigests, openLegacyVault, pressNamed, trustVault, visibleText, waitAwake, waitFor } from "./walk-kit.ts";
 
 export const appParts = ["solo", "stopped"] as const;
 const { part, shots } = appCheckArgs(appParts);
