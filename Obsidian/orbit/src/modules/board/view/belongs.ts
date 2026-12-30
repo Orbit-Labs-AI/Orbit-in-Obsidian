@@ -1,7 +1,7 @@
 import { taskKind } from "../../../contracts/board.ts"
 import { openItem } from "../../../contracts/detail.ts"
 import type { ProjectKey } from "../../../contracts/project.ts"
-import { asWritten, fill, menu, pair, type Line, type Words } from "../../../ui/index.ts"
+import { asWritten, choiceMenu, fill, pair, type Line, type Words } from "../../../ui/index.ts"
 import { loadsOf, placeOf, pressed, type Load, type Place } from "../belongs.ts"
 import type { Item } from "../tasks.ts"
 import type { Board } from "./board.ts"
@@ -74,6 +74,6 @@ export function belongsLines(board: Board): Line[] {
   for (const one of board.projects.value) if (!one.archived || one.key === place.project) project(one.key, asWritten(one.name))
   if (loads.has(null) && board.projects.value.length || place.project === null) project(null, pair(taskKind.fields.project.none))
   const away = board.projects.value.filter(one => one.archived && one.key !== place.project)
-  if (away.length) add("archived", words.archived, { icon: "archive", onPress: menu(() => away.map(one => ({ id: `board.at.project.${one.key}`, label: asWritten(one.name), ...projectLine(one.key) })), { label: words.archived }) })
+  if (away.length) add("archived", words.archived, { icon: "archive", onPress: choiceMenu(words.archived, away, one => ({ id: `board.at.project.${one.key}`, label: asWritten(one.name), ...projectLine(one.key) })) })
   return lines
 }
