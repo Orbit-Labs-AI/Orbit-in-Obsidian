@@ -35,10 +35,6 @@ export interface WordHostAdapter {
   saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void, privateCopy?: boolean): Promise<string>;
 }
 
-interface AppInternals {
-  isMobile?: boolean;
-}
-
 async function drawAsPng(
   source: Blob,
   sizeOf: (image: HTMLImageElement) => { readonly width: number; readonly height: number; readonly scale: number },
@@ -107,7 +103,7 @@ async function drawDiagramInObsidian(app: App, language: string, source: string,
     await MarkdownRenderer.render(app, "```" + language + "\n" + source + "\n```", paper, sourcePath, life);
     const found = () => paper.querySelector<SVGSVGElement>("svg.pele, .mermaid > svg");
     const isComing = () => !found() && !paper.querySelector(".pele-error") && paper.querySelector(".mermaid, code.language-mermaid, .block-language-heatmap");
-    for (let turn = 0; turn < PATIENCE && isComing(); turn++) await new Promise(done => setTimeout(done, 50));
+    for (let turn = 0; turn < PATIENCE && isComing(); turn++) await sleep(50);
     const svg = found();
     if (!svg) return null;
     const { width, height } = svg.getBoundingClientRect();
@@ -171,8 +167,7 @@ function renderWordInWorker(
 export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
   let nextWordJob = 0;
   const app = plugin.app;
-  const appInternals = app as unknown as AppInternals;
-  const isMobile = Boolean(Platform.isMobile || appInternals.isMobile);
+  const isMobile = Boolean(Platform.isMobile || ("isMobile" in app && app.isMobile));
 
   return {
     isMobile,

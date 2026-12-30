@@ -63,7 +63,7 @@ function guard(context: Context, touched: (asked: Asked) => May, isAttesting: ()
   function check(by: By, changes: readonly Change[], operation: Asked["operation"], beginning: boolean, visible?: Look): May {
     const restores = operation === undo || operation === resolveConflict;
     const proposes = !!by.agent && localRights(context, { person: by.person }).maintains;
-    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning, proposes };
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning, proposes, imports: "imports" in operation && !!operation.imports };
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
     for (const change of changes) {
