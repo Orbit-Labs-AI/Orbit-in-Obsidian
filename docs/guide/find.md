@@ -14,7 +14,7 @@ Try another name for the note, pinyin or Chinese initials. A small typo can stil
 
 ## Narrow and order the results
 
-Open **Filter and sort**. Under **Changed**, choose when you last edited the note. You can also select a **Kind**, specify a **Folder or file** turn on **Match case** or choose **Reverse order**. Choose **Apply**. Remove any filter beside the search field without retyping.
+Open **Filter and sort**. Under **Changed**, choose when you last edited the note. You can also select a **Kind**, specify a **Folder or file**, turn on **Match case** or choose **Reverse order**. Choose **Apply**. Remove any filter beside the search field without retyping.
 
 By default, names rank above headings, then body text. For recent edits, set **Sort** to **Last changed first**. To start in a folder, use **Search in this folder** from its menu.
 
@@ -30,7 +30,7 @@ You can also type conditions:
 
 If you remember the idea but not the wording, [set up a search model](models.md#choose-model-and-thinking-level) on a computer. With your approval, the default local model, EmbeddingGemma 2, compares your query with eligible passages from notes and attachments on this device. Without a model, Orbit still searches by words, names and pinyin.
 
-On a supported computer, type a few words and use the link below the results to set up local search by meaning. Review the licence, download size and free space before you agree. Downloading and indexing start only after you confirm. If you cancel, your query and word matches stay in place.
+On a supported computer, type a few words and use the link below the results to set up local search by meaning. Review the license, download size and free space before you agree. Downloading and indexing start only after you confirm. If you cancel, your query and word matches stay in place.
 
 Remote search can send queries and passages to a provider. Ranking results needs separate permission: even with local search, the ranking service can receive your query and up to 20 candidate excerpts.
 
@@ -40,9 +40,9 @@ Before typing, choose **What can I find in attachments?** at the bottom of the s
 
 To find a photo of the timetable, try a stop name printed on it. On macOS and Windows, Orbit reads text in PNG, JPEG, WebP, HEIC and BMP images and on up to 40 scanned pages per PDF. Recognition runs locally without uploading the image. macOS supports Chinese and English; Windows needs the matching recognition language packs and codecs for WebP or HEIC. Orbit does not match images by appearance. For pictures without readable words or unsupported attachments, search by filename.
 
-On phones and tablets, Orbit searches only attachment names, not their contents; to search inside attachments, use a computer. On Linux, pictures and scanned pages are found by file name only, and the same applies on Windows when a required language pack or codec is missing. Orbit tells you what it couldn’t read.
+On Linux, pictures and scanned pages are found by file name only, and the same applies on Windows when a required language pack or codec is missing. Orbit tells you what it couldn’t read.
 
-On phones and tablets, a request for excerpts can still read embedded text in a PDF up to 20 MB. You can also request excerpts from a Word document, Canvas or text file within the same limit. Reading one file does not add its contents to the search index.
+On phones and tablets, search covers only the names of attachments; to search inside them, use a computer. If you ask for an excerpt there, Orbit can still read the text of a PDF, Word document, Canvas or text file up to 20 MB. This does not add its contents to the search index.
 
 ## Open the place
 

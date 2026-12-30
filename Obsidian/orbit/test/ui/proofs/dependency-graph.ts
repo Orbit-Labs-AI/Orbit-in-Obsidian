@@ -147,6 +147,19 @@ export const dependencyGraph: readonly Proof[] = [
       };
     }, root);
     assert.ok(seen.whole && seen.ellipsis && seen.day && seen.aligned && seen.joined && seen.words === "normal", JSON.stringify(seen));
+    const person = root + "-facts > :first-child", at = await screen.at(person);
+    const revealed = () => screen.run(() => document.querySelector('.orbit-layer[data-kind="hint"]')?.textContent?.includes("Alexander Hoffmann-Lindqvist"));
+    await screen.key("Tab");
+    await screen.run(sel => document.querySelector(sel)!.closest<HTMLElement>('[role="row"]')!.focus(), person);
+    assert.ok(await revealed(), "focus on the row reveals the whole person");
+    await screen.run(() => (document.activeElement as HTMLElement).blur());
+    await screen.move(at);
+    await screen.rest(530);
+    assert.ok(await revealed(), "pointing at the name reveals it");
+    await screen.touch("touchStart", at);
+    await screen.rest(530);
+    assert.ok(await revealed(), "holding the name reveals it");
+    await screen.touch("touchEnd");
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);

@@ -5,7 +5,7 @@
 
   /* The signs to collapse hang in the margin as in a list, inside of what scrolls. */
   .orbit-table-view {
-    margin-inline-start: calc(-1 * min(var(--orbit-gutter), var(--orbit-page-edge, var(--orbit-gutter))));
+    margin-inline-start: calc(-1 * min(var(--orbit-gutter), var(--orbit-page-edge, 0px)));
     overflow: auto;
     overflow-anchor: none;
   }
