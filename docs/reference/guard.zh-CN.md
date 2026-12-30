@@ -815,6 +815,7 @@
 | `verified` | `boolean \| null` | 是 | — |
 | `administrator` | `string (<= 120) \| null` | 是 | 成员编号或已确认的 GitHub 登录名 |
 | `canBegin` | `boolean` | 否 | — |
+| `earlierMaintainers` | `array<string (<= 80)> (<= 100)` | 否 | — |
 | `waitingForRoster` | `enum: team \| takeover` | 否 | — |
 | `founders` | `array<string (<= 120)> (<= 100)` | 否 | — |
 | `maintains` | `boolean \| null` | 是 | — |
