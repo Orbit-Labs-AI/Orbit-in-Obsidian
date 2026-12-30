@@ -1001,8 +1001,10 @@ async function privateChatAsMember(ranEarlier: boolean) {
     const chatId = String(synced.chatId ?? "");
     const qCanary = String(synced.qCanary ?? "");
     const aCanary = String(synced.aCanary ?? "");
+    const q2Canary = String(synced.q2Canary ?? "");
+    const a2Canary = String(synced.a2Canary ?? "");
     const sharedMarker = String(synced.sharedMarker ?? "");
-    if (!chatId || !qCanary || !aCanary || !sharedMarker) {
+    if (!chatId || !qCanary || !aCanary || !q2Canary || !a2Canary || !sharedMarker) {
       throw new Error(`s8 (alice): incomplete sync payload from Bob: ${JSON.stringify(synced)}`);
     }
 
@@ -1017,14 +1019,14 @@ async function privateChatAsMember(ranEarlier: boolean) {
       throw new Error("s8 (alice): .gitignore unexpectedly changed to include Orbit private rules");
     }
     const aliceChats = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
-    if (aliceChats.chats.some(c => c.chat === chatId || c.title.includes(qCanary))) {
+    if (aliceChats.chats.some(c => c.chat === chatId || c.title.includes(qCanary) || c.title.includes(q2Canary))) {
       throw new Error(`s8 (alice): Bob's private chat leaked into Alice's alphaino.list-chats: ${JSON.stringify(aliceChats.chats)}`);
     }
     const directRead = await callOp("alphaino.get-chat", { chat: chatId });
     if (directRead.ok) {
       throw new Error(`s8 (alice): Alice could read Bob's private chat ${chatId}`);
     }
-    const leakHits = await searchVaultForNeedles(vault, [qCanary, aCanary, chatId]);
+    const leakHits = await searchVaultForNeedles(vault, [qCanary, aCanary, q2Canary, a2Canary, chatId]);
     if (leakHits.length) {
       throw new Error(`s8 (alice): Bob's private chat leaked into Alice's vault: ${JSON.stringify(leakHits)}`);
     }
@@ -1067,8 +1069,10 @@ async function privateChatAsMember(ranEarlier: boolean) {
   const tag = order.run.replace(/[^a-z0-9]/gi, "").slice(0, 8);
   const qCanary = `amber lantern harbor ${tag}`;
   const aCanary = `velvet compass ${tag}`;
+  const q2Canary = `silver lighthouse ${tag}`;
+  const a2Canary = `copper sextant ${tag}`;
   const question = `Bob private note ${qCanary}: check both paragraphs quietly.`;
-  const answer = `Private reply for Bob only (${aCanary}): both paragraphs stay on this device.`;
+  const question2 = `Follow-up ${q2Canary}: confirm the private history stayed local.`;
 
   await hand.run(async (notePath: string) => {
     const { app } = window as any;
@@ -1109,7 +1113,7 @@ async function privateChatAsMember(ranEarlier: boolean) {
   asking.end();
 
   await hand.until(
-    "Bob private chat answered",
+    "Bob private chat answered (1st)",
     (q: string, a: string) => {
       const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
       if (!thread) return false;
@@ -1120,31 +1124,68 @@ async function privateChatAsMember(ranEarlier: boolean) {
     qCanary,
     aCanary,
   );
+
+  // Send a second follow-up question in the same private chat (#25156).
+  await hand.reach(
+    "Bob private chat box (2nd)",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .cm-content"),
+  );
+  for (const ch of question2) await hand.type(ch);
+  const asking2P = waitAsking(20_000);
+  await hand.reach(
+    "Bob send 2nd private chat",
+    () => document.querySelector<HTMLElement>(".orbit-chat-writing .orbit-composer-foot button.mod-cta"),
+  );
+  const asking2 = await asking2P;
+  if (!asking2.body.includes(q2Canary) || !asking2.body.includes(qCanary) || !asking2.body.includes(aCanary)) {
+    throw new Error(`s8 (bob): 2nd private chat request missed follow-up or prior exchange: ${asking2.body.slice(0, 600)}`);
+  }
+  asking2.say(`Second private reply for Bob only (${a2Canary}): `);
+  await sleep(150);
+  asking2.say("history stayed private on this device.");
+  asking2.end();
+
+  await hand.until(
+    "Bob private chat answered (2nd)",
+    (q2: string, a2: string) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const entries = [...thread.querySelectorAll<HTMLElement>("[data-entry]")];
+      const text = thread.innerText;
+      return entries.length >= 4 && text.includes(q2) && text.includes(a2) && !text.includes("Working");
+    },
+    q2Canary,
+    a2Canary,
+  );
   await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
   await capture("s8-2-bob-private-answered");
 
+  const allCanaries = [qCanary, aCanary, q2Canary, a2Canary] as const;
   const listed = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
   const bobChat = listed.chats.find(c => !c.member && c.title.includes(qCanary));
   if (!bobChat) {
     throw new Error(`s8 (bob): private chat not found in alphaino.list-chats: ${JSON.stringify(listed.chats)}`);
   }
   const chatDetail = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
-  if (!chatDetail.turns.some(t => t.words.includes(qCanary)) || !chatDetail.turns.some(t => t.words.includes(aCanary))) {
-    throw new Error(`s8 (bob): alphaino.get-chat missing question or answer: ${JSON.stringify(chatDetail)}`);
+  for (const needle of allCanaries) {
+    if (!chatDetail.turns.some(t => t.words.includes(needle))) {
+      throw new Error(`s8 (bob): alphaino.get-chat missing "${needle}": ${JSON.stringify(chatDetail)}`);
+    }
   }
 
   let privateChatHits: { file: string; needle: string }[] = [];
-  await see("Bob persisted private chat under Orbit-Ob/private/", async () => {
+  await see("Bob persisted both private exchanges under Orbit-Ob/private/", async () => {
     const files = await listPrivateFiles(vault);
     const hits: { file: string; needle: string }[] = [];
     for (const rel of files) {
       if (!rel.startsWith("Orbit-Ob/private/")) continue;
       const raw = await readFile(join(vault, rel), "utf8").catch(() => "");
-      if (raw.includes(qCanary)) hits.push({ file: rel, needle: qCanary });
-      if (raw.includes(aCanary)) hits.push({ file: rel, needle: aCanary });
+      for (const needle of allCanaries) {
+        if (raw.includes(needle)) hits.push({ file: rel, needle });
+      }
     }
     privateChatHits = hits;
-    return hits.some(h => h.needle === qCanary) && hits.some(h => h.needle === aCanary);
+    return allCanaries.every(needle => hits.some(h => h.needle === needle));
   }, { tries: 25, waitMs: 300 });
 
   const afterPrivate = await listPrivateFiles(vault);
@@ -1188,20 +1229,21 @@ async function privateChatAsMember(ranEarlier: boolean) {
     throw new Error(`s8 (bob): private chat ${bobChat.chat} missing after restart: ${JSON.stringify(listedAfterRestart.chats)}`);
   }
   const chatAfterRestart = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
-  if (!chatAfterRestart.turns.some(t => t.words.includes(qCanary)) || !chatAfterRestart.turns.some(t => t.words.includes(aCanary))) {
-    throw new Error(`s8 (bob): private chat turns missing after restart: ${JSON.stringify(chatAfterRestart)}`);
+  for (const needle of allCanaries) {
+    if (!chatAfterRestart.turns.some(t => t.words.includes(needle))) {
+      throw new Error(`s8 (bob): private chat turn missing "${needle}" after restart: ${JSON.stringify(chatAfterRestart)}`);
+    }
   }
   await mustOp("alphaino.open", { chat: bobChat.chat });
   await hand.until(
     "Bob private chat visible after restart",
-    (q: string, a: string) => {
+    (needles: readonly string[]) => {
       const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
       if (!thread) return false;
       const text = thread.innerText;
-      return text.includes(q) && text.includes(a);
+      return needles.every(n => text.includes(n));
     },
-    qCanary,
-    aCanary,
+    allCanaries,
   );
   await capture("s8-2b-bob-after-restart");
 
@@ -1220,16 +1262,21 @@ async function privateChatAsMember(ranEarlier: boolean) {
     }, { tries: 20, waitMs: 500 });
   }
   await syncSettled(12);
-  say("s8-bob-synced", { chatId: bobChat.chat, qCanary, aCanary, sharedMarker });
+  say("s8-bob-synced", { chatId: bobChat.chat, qCanary, aCanary, q2Canary, a2Canary, sharedMarker });
   await hear("s8-alice-checked");
 
   const linesOf = (text: string) => text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const remoteAudit = await gitPrivateAudit(remote, true);
-  const remoteQHits = linesOf(await git(remote, ["log", "--all", "-S", qCanary, "--oneline"], home));
-  const remoteAHits = linesOf(await git(remote, ["log", "--all", "-S", aCanary, "--oneline"], home));
+  const remoteCanaryHits: Record<string, string[]> = {};
+  for (const needle of allCanaries) {
+    const hits = linesOf(await git(remote, ["log", "--all", "-S", needle, "--oneline"], home));
+    if (hits.length) remoteCanaryHits[needle] = hits;
+  }
+  const remoteQHits = remoteCanaryHits[qCanary] ?? [];
+  const remoteAHits = remoteCanaryHits[aCanary] ?? [];
   const remoteGitignore = await git(remote, ["show", "collab:.gitignore"], home);
-  if (remoteAudit.history.length || remoteAudit.tree.length || remoteQHits.length || remoteAHits.length) {
-    throw new Error(`s8 (bob): private content leaked into shared remote repo: ${JSON.stringify({ remoteAudit, remoteQHits, remoteAHits })}`);
+  if (remoteAudit.history.length || remoteAudit.tree.length || Object.keys(remoteCanaryHits).length) {
+    throw new Error(`s8 (bob): private content leaked into shared remote repo: ${JSON.stringify({ remoteAudit, remoteCanaryHits })}`);
   }
   if (hasPrivateGitignoreRules(remoteGitignore)) {
     throw new Error("s8 (bob): remote collab:.gitignore unexpectedly contains Orbit private rules");
