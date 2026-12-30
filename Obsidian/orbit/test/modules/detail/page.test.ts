@@ -1,4 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { TaskKey } from "../../../src/contracts/task.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
@@ -52,6 +54,51 @@ async function outsideSlip(screen: Screen) {
 }
 
 describe("the page in a real window", { concurrency: 3 }, () => {
+  for (const [language, title, next, action, cancel] of [
+    ["en", "Check the proofs", "Send the proofs to print", "Stop waiting", "Cancel"],
+    ["zh", "核对校样", "将校样交付印刷", "不再等待", "取消"],
+  ] as const) test(`stop waiting for a lost change requires confirmation on the affected item (${language})`, { tags: ["store.stop-waiting"] }, t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title });
+    await screen.run(async (item: TaskKey, title: string) => {
+      const { me, orbit, tasks } = detail, missing = "lostdev00001.2", last = me.get(tasks, item)!.$.last.act;
+      await orbit.store.commit({ by: me.by, via: "window", op: "task.update", do: [
+        { in: tasks.id, id: item, seen: [last, missing], over: { title: [last, missing] }, set: { title } },
+      ] });
+    }, key!, next);
+    await open(key!);
+    const waiting = () => screen.run((item: TaskKey) => detail.me.get(detail.tasks, item)?.$.open.find(one => one.is === "incomplete")?.waiting, key!);
+    const offered = (action: string) => [...document.querySelectorAll("button")].some(one => one.textContent!.trim() === action);
+    strictEqual(await waiting(), 1);
+    ok(await screen.run(offered, action), "the missing change has an action on the item");
+    const out = process.env["ORBIT_GATE_OUT"];
+    if (out) writeFileSync(join(out, `waiting-${language}.png`), await screen.picture());
+    await press(action);
+    await until(() => Boolean(document.querySelector("[role=alertdialog]")));
+    const question = await screen.run(() => document.querySelector("[role=alertdialog]")!.textContent!);
+    ok(question.includes(language === "en" ? "device" : "设备"));
+    ok(question.includes(language === "en" ? "incomplete" : "不完整"));
+    if (out) writeFileSync(join(out, `confirm-waiting-${language}.png`), await screen.picture());
+    await press(cancel);
+    await until(() => !document.querySelector("[role=alertdialog]"));
+    strictEqual(await waiting(), 1);
+    strictEqual(await screen.run((item: TaskKey) => detail.get(item)?.title, key!), title);
+    if (language === "en") {
+      await press(action);
+      await until(() => Boolean(document.querySelector("[role=alertdialog]")));
+      await screen.run((item: TaskKey) => detail.change(item, { estimate: 50 }), key!);
+      await until(() => Boolean(document.querySelector('[role=alertdialog] button[aria-disabled="true"]')));
+      await press(cancel);
+      await until(() => !document.querySelector("[role=alertdialog]"));
+      strictEqual(await waiting(), 1);
+    }
+    await press(action);
+    await until(() => Boolean(document.querySelector("[role=alertdialog]")));
+    await press(action);
+    await until((item: TaskKey, title: string) => !document.querySelector("[role=alertdialog]") && detail.get(item)?.title === title, key!, next);
+    strictEqual(await waiting(), 0);
+    strictEqual(await screen.run(offered, action), false);
+  }, { width: 1000, height: 740, language }));
+
   test("history waits for the disclosure, follows Read all and restores only the value that was chosen", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Early edition" });
     await screen.run(async (key: TaskKey) => {
