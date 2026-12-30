@@ -189,7 +189,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
       ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /被识别为新设备之前|before this device was treated as a new one/],
     ],
     remembered: [
-      ["14-remembered", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /笔记的评论也会重新列出|the comments of your notes are listed again/],
+      ["14-remembered", async () => { const kept = identity.kept(); await identity.press("Mac", "agent", { agent: "alphaino", answers: true }); await identity.again(kept, true); }, /笔记的评论也会重新列出|the comments of your notes are listed again/],
       ["15-confirmed", async () => { const former = (await identity.rows("Mac")).find(row => row.remembered)!; await identity.press("Mac", "trust", { key: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].find(one => /^(高级|Advanced)/.test(one.innerText))?.click(); }, /已确认。这些记录算作你写的|Confirmed\. These records count as yours/],
     ],
   };

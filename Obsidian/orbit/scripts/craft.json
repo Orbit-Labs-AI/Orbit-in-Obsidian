@@ -16,10 +16,7 @@
     "src/shared/diagram/svg.ts": 1,
     "src/shared/markdown/place.ts": 2,
     "src/shared/markdown/yaml-errors.ts": 4,
-    "src/ui/charts.ts": 1,
-    "src/ui/guide-pack.ts": 2,
-    "src/ui/parts/columns/bands.ts": 2,
-    "src/ui/parts/schedule/schedule.ts": 2
+    "src/ui/charts.ts": 1
   },
   "circles": {
     "src/kernel/gate.ts": 1,
@@ -27,9 +24,7 @@
   },
   "ends": {
     "src/main.ts": 1,
-    "src/modules/detail/desk.ts": 2,
     "src/modules/export/pdf/engine.ts": 1,
-    "src/modules/git/runtime.ts": 2,
     "src/modules/mention/convert/index.ts": 1,
     "src/modules/mention/index.ts": 5,
     "src/ui/editor-fields.ts": 2,

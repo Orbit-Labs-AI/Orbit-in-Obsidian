@@ -52,6 +52,7 @@ function profile(t: TestContext) {
     },
   };
   const db = {
+    onclose: undefined as (() => void) | undefined,
     close() {},
     transaction() {
       const tx: { oncomplete?: () => void; objectStore: () => typeof store } = { objectStore: () => store };
@@ -61,7 +62,7 @@ function profile(t: TestContext) {
   };
   Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
-  return { rows, store };
+  return { rows, store, disconnect: () => db.onclose?.() };
 }
 
 function place(root: string) {
@@ -246,11 +247,10 @@ test("team records or team-only settings count even when only a directory entry 
 test("only grouped store paths distinguish a team from an empty or personal Collaboration folder", { tags: ["store.locate-folder"] }, async () => {
   const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes");
   let restarts = 0;
-  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  const state = location.monitor(vault, ".obsidian", "Notes", new Time(), () => { restarts++; });
   assert.equal((await state.open()).kind, "solo");
   await vault.mkdir("Collaboration");
-  state.arrived("Collaboration");
-  await new Promise(r => setTimeout(r, 20));
+  await state.arrived("Collaboration");
   assert.equal((await open()).kind, "solo");
   await vault.write("Collaboration/Meeting.md", "# Note");
   assert.equal((await open()).kind, "solo");
@@ -296,7 +296,7 @@ test("an old Sync installation counts only with team evidence or an unreadable s
 
 test("on wake a team that arrived without an event pauses writes before checking its files", async () => {
   const vault = obsidian(), joined = Promise.withResolvers<void>();
-  const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+  const state = location.monitor(vault, ".obsidian", "Work", new Time(), joined.resolve);
   assert.equal((await state.open()).kind, "solo");
   await vault.mkdir("Collaboration");
   await vault.write("Collaboration/store.json", "{}");
@@ -307,7 +307,7 @@ test("on wake a team that arrived without an event pauses writes before checking
 
 test("a sign arriving during the initial scan changes the answer before recovery", async () => {
   const vault = obsidian(), stat = vault.stat;
-  const state = location.monitor(vault, ".obsidian", "Work", () => assert.fail("not open yet"));
+  const state = location.monitor(vault, ".obsidian", "Work", new Time(), () => assert.fail("not open yet"));
   let arrived = false;
   vault.stat = async path => {
     if (!arrived && path.endsWith("orbit-sync")) {
@@ -325,7 +325,7 @@ test("a sign arriving during the initial scan changes the answer before recovery
 test("a team sign and a Sync update while open stop writes without waiting for a second event", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   for (const path of ["Collaboration/store.json", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
     const vault = obsidian(), joined = Promise.withResolvers<void>();
-    const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+    const state = location.monitor(vault, ".obsidian", "Work", new Time(), joined.resolve);
     assert.equal((await state.open()).kind, "solo");
     state.arrived("Collaboration/Documents/Notes.md");
     assert.equal(state.paused(), false);
@@ -347,7 +347,7 @@ test("a team sign and a Sync update while open stop writes without waiting for a
 
 test("a desktop write staged before the first sign cannot publish after it", async t => {
   const root = await folder(t), vault = obsidian(), open = fs.open;
-  const state = location.monitor(vault, ".obsidian", "Work", () => {});
+  const state = location.monitor(vault, ".obsidian", "Work", new Time(), () => {});
   await state.open();
   fs.open = async (path, flags, mode) => {
     const handle = await open(path, flags, mode);
@@ -372,7 +372,7 @@ test("a desktop write staged before the first sign cannot publish after it", asy
 test("a team sign immediately blocks both logs and a staged comment, never device drafts", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian(), local = projection(), restarted = Promise.withResolvers<void>();
   let starts = 0;
-  const state = location.monitor(vault, ".obsidian", "Work", () => { starts++; restarted.resolve(); });
+  const state = location.monitor(vault, ".obsidian", "Work", new Time(), () => { starts++; restarted.resolve(); });
   const workspace = await state.open();
   assert.equal(workspace.kind, "solo");
   const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
@@ -386,7 +386,7 @@ test("a team sign immediately blocks both logs and a staged comment, never devic
     await write(path, text);
     await vault.mkdir("Collaboration");
     state.arrived("Collaboration");
-    assert.equal(state.paused(), true);
+    assert.ok(state.paused());
     await vault.mkdir("Collaboration/team");
     state.arrived("Collaboration/team");
   };
@@ -533,17 +533,18 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     },
   });
   const rawListeners: ((path: string) => void)[] = [];
+  const creates = new Set<(file: { path: string }) => void>();
   const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const metadataCache = { resolvedLinks: {}, unresolvedLinks: {}, getFirstLinkpathDest() { return null; }, on() {}, offref() {} };
   const storage = new Map<string, unknown>();
-  const app = { isMobile, registrations, plugins, appId: "vault", keymap: { pushScope() { return this; }, popScope() { return this; } }, loadLocalStorage: (key: string) => storage.get(key) ?? null, saveLocalStorage: (key: string, value: unknown) => { if (value === null) storage.delete(key); else storage.set(key, value); }, internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
+  const app = { isMobile, registrations, plugins, appId: "vault", keymap: { pushScope() { return this; }, popScope() { return this; } }, loadLocalStorage: (key: string) => storage.get(key) ?? null, saveLocalStorage: (key: string, value: unknown) => { if (value === null) storage.delete(key); else storage.set(key, value); }, internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); if (event === "create") creates.add(fn as unknown as (file: { path: string }) => void); return fn; }, offref(ref: unknown) { creates.delete(ref as (file: { path: string }) => void); const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: import("../../../src/platform/host/start.ts").Running; pages?: import("../../../src/platform/pages/obsidian.ts").PagesRuntime })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
     await Promise.all(tasks);
   };
-  return { app: app as unknown as import("obsidian").App, orbit, registrations, asked: asked.promise, quit, notices, messages, raw: (path: string) => { for (const fn of [...rawListeners]) fn(path); }, choices: choices.choices, openPage: () => { for (const hear of opened) hear(); } };
+  return { app: app as unknown as import("obsidian").App, orbit, registrations, asked: asked.promise, quit, notices, messages, created: (path: string) => { for (const fn of creates) fn({ path }); }, raw: (path: string) => { for (const fn of [...rawListeners]) fn(path); }, choices: choices.choices, openPage: () => { for (const hear of opened) hear(); } };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -605,26 +606,122 @@ test("a destination created while staging wins and a private copy waits for perm
 });
 
 async function rootFixture(t: TestContext, initial: Record<string, string>) {
-  profile(t);
+  const { disconnect } = profile(t);
   const files = new Map(Object.entries(initial)), dirs = new Set<string>();
   for (const path of files.keys()) {
     for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) dirs.add(path.slice(0, at));
   }
-  const adapter = obsidian(files, dirs), { app } = await plugin(t, adapter);
+  const adapter = obsidian(files, dirs), { app, created } = await plugin(t, adapter);
   const { start } = await import("../../../src/platform/host/start.ts");
   const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
   const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
   const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock }), notices: string[] = [];
   t.after(() => sync.dispose());
-  async function open() {
+  async function open(restart: () => void = () => assert.fail("unexpected restart")) {
     const session = start(app, [], {}, words => notices.push(words.en), {
       version: "0.1.0-dev.24", language: () => "en", sync, clock, device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
-      restart: () => assert.fail("unexpected restart"),
+      restart,
     });
     try { await session.ready; } finally { await session.close(); }
   }
-  return { adapter, files, notices, open };
+  return { adapter, files, notices, open, created, disconnect, clock };
 }
+
+for (const outcome of ["solo", "team", "lost"] as const) {
+  test("creating the new root during a private migration rechecks the workspace: " + outcome, { tags: ["store.locate-folder"] }, async t => {
+    const { path, log } = await previousLog(), source = "Orbit/private/" + path;
+    const { adapter, files, notices, open, created, disconnect } = await rootFixture(t, { [source]: log });
+    const { mkdir, write } = adapter;
+    let events = 0, restarts = 0, staged = false;
+    adapter.write = async (file, text) => {
+      if (text === log && file.startsWith("Orbit-Ob/")) staged = true;
+      await write(file, text);
+    };
+    adapter.mkdir = async dir => {
+      await mkdir(dir);
+      if (dir !== "Orbit-Ob") return;
+      events++;
+      created(dir);
+      if (outcome === "team") {
+        await mkdir("Collaboration");
+        await adapter.write("Collaboration/store.json", "{}");
+        created("Collaboration/store.json");
+      }
+      if (outcome === "lost") disconnect();
+    };
+    const ready = open(() => { restarts++; });
+    if (outcome === "solo") await ready;
+    else await assert.rejects(ready, { code: "read-only", message: outcome === "lost" ? /lost access to device storage/ : /team data/i });
+    assert.equal(staged, outcome === "solo");
+    assert.equal(events, 1);
+    assert.equal(restarts, outcome === "team" ? 1 : 0);
+    assert.equal(files.get(source), log);
+    assert.equal(files.get("Orbit-Ob/private/" + path), outcome === "solo" ? log : undefined);
+    assert.equal(notices.some(line => line.includes("lost access to device storage")), outcome === "lost");
+  });
+}
+
+test("sleep during the first folder scan never prevents a personal workspace from opening", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian(), clock = new Time(), resume = Promise.withResolvers<void>();
+  const state = location.monitor(vault, ".obsidian", "Notes", clock, () => assert.fail("unexpected restart"));
+  const list = vault.list;
+  vault.list = async path => { await resume.promise; return list(path); };
+  const opening = state.open();
+  clock.advance(60_000);
+  resume.resolve();
+  assert.equal((await opening).kind, "solo");
+});
+
+test("after sleep a late folder check resumes personal saves without a reload", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian(), clock = new Time(), resume = Promise.withResolvers<void>();
+  const state = location.monitor(vault, ".obsidian", "Notes", clock, () => assert.fail("unexpected restart"));
+  await state.open();
+  const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+  const list = vault.list, checking = Promise.withResolvers<void>(), path = "private/log/me/one.jsonl";
+  vault.list = async folder => { checking.resolve(); await resume.promise; return list(folder); };
+  const scan = state.arrived("Orbit-Ob");
+  const refused = assert.rejects(storage.write(path, "first edit"), /timed out.*team data/i);
+  await checking.promise;
+  clock.advance(60_000);
+  await refused;
+  assert.equal(await storage.read(path), undefined);
+  resume.resolve();
+  await scan;
+  await storage.write(path, "next edit");
+  assert.equal(await storage.read(path), "next edit");
+});
+
+test("a stalled folder check stops migration with its own explanation", { tags: ["store.locate-folder"] }, async t => {
+  const { path, log } = await previousLog(), source = "Orbit/private/" + path;
+  const { adapter, files, open, created, clock } = await rootFixture(t, { [source]: log });
+  const { mkdir, list } = adapter, checking = Promise.withResolvers<void>();
+  adapter.mkdir = async dir => {
+    await mkdir(dir);
+    if (dir !== "Orbit-Ob") return;
+    adapter.list = folder => {
+      if (folder !== "") return list(folder);
+      checking.resolve();
+      return new Promise(() => {});
+    };
+    created(dir);
+  };
+  const refused = assert.rejects(open(), { code: "read-only", message: /timed out.*team data/i });
+  await checking.promise;
+  await clock.advance(10_000);
+  await refused;
+  assert.deepEqual([...files], [[source, log]]);
+});
+
+test("a save during a folder check continues when the workspace is still personal", { tags: ["runtime.solo-workspace-mode"] }, async () => {
+  const vault = obsidian(), state = location.monitor(vault, ".obsidian", "Notes", new Time(), () => assert.fail("unexpected restart"));
+  await state.open();
+  const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+  const path = "private/log/me/one.jsonl";
+  state.arrived("Orbit-Ob");
+  assert.ok(state.paused());
+  await storage.write(path, "my edit");
+  assert.equal(await storage.read(path), "my edit");
+});
 
 test("a team with Sync off never migrates private files without proof from Git", { tags: ["store.locate-folder"] }, async t => {
   const { path, log } = await previousLog(), source = "Orbit/private/" + path;
@@ -1330,12 +1427,11 @@ test("a team marker left in the earlier root counts, and an unwritable new root 
 test("a team marker arriving in a solo vault pauses writes and restarts Orbit", { tags: ["store.locate-folder"] }, async () => {
   const vault = obsidian();
   let restarts = 0;
-  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  const state = location.monitor(vault, ".obsidian", "Notes", new Time(), () => { restarts++; });
   assert.equal((await state.open()).kind, "solo");
   await vault.mkdir("Orbit-Ob");
   await vault.write("Orbit-Ob/team.json", '{"schema":1}\n');
-  state.arrived("Orbit-Ob/team.json");
-  await new Promise(done => setTimeout(done, 20));
+  await state.arrived("Orbit-Ob/team.json");
   assert.equal(restarts, 1);
   assert.equal(state.paused(), true);
 });
