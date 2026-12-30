@@ -2,150 +2,126 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Use this wiki to understand what each Orbit module does, how modules work together, where privacy and edit limits sit, and how agents call Orbit. Orbit in Obsidian runs as one plugin on a small kernel: your notes stay plain Markdown files while adding tasks, comments, reviews, decisions, sync, clean export and agent support in personal and team workspaces.
+Orbit adds tasks, comments, reviews and the built-in agent AlphainO to your Obsidian vault. Your notes remain Markdown files. Personal and team workspaces use the same plugin.
+
+- New to Orbit? [Install it](../install.md), try the [practical tutorials](tutorials.md) or follow a [step-by-step guide](../guide/start.md). In a personal workspace you can use Obsidian Sync with one-way Git backup.
+- Setting up a team? You need Git on a computer. Start with the [team guide](../team.md), then see [maintainer responsibilities](../maintainers.md) and [try a review and vote](tutorials.md#5-review-a-note-and-hold-a-vote).
+- Connecting an agent or writing a script? [Use MCP or the command line](api-operations-index.md) on a computer. See [code architecture](../architecture.md) for the boundaries between modules and the kernel.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: overview -->
 <p align="center">
-  <img src="../assets/readme/plate-overview-en.png" alt="Three windows of Orbit. Left: the note “Autumn report 2026” in Obsidian with one marked sentence, and AlphainO in the sidebar, which names the gale of 26–27 October as the likely cause of the mussel loss, links the two field logs it rests on and says what is not proven yet. Right: the tasks of the report with their dates, and the comment thread on the marked sentence with a question and AlphainO’s reply." width="100%"><br>
-  <em>Notes, tasks, comments and AlphainO work on the same text in one Obsidian vault.</em>
+  <img src="../assets/readme/plate-overview-en.png" alt="An autumn survey report beside AlphainO's answer, with links to two field logs. The board lists follow-up tasks, and a comment asks which plots have bare patches." width="100%"><br>
+  <em>The comment refers to the marked passage. The reader can check the proposed explanation against the field logs and follow the recount on the board.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-## Three ways in
+## Find a module
 
-### I use Orbit
+Choose a module name to read how it works. Its identifier opens the generated [reference](../reference/README.md). Entries marked “index” have no separate reference page.
 
-Install the plugin by following [Install](../install.md), then walk through [Tutorials](tutorials.md) to set up a note, a task, the board, AlphainO, multi-device sync and clean exports. Read [Chapter 7: Interface, settings and first steps](07-ui-design-layout-onboarding.md) to find settings quickly and revisit first-entry guides, and open the [step-by-step guides](../guide/start.md) whenever you need the exact clicks for one screen.
+[Kernel and store](#chapter-1-how-orbit-is-built) · [Sync and access](#chapter-2-devices-history-and-access) · [Tasks and decisions](#chapter-3-tasks-decisions-and-review) · [Writing and export](#chapter-4-writing-rich-content-and-export) · [Comments and messages](#chapter-5-comments-and-messages) · [AlphainO](#chapter-6-alphaino-search-and-memory) · [Interface and settings](#chapter-7-interface-settings-and-first-steps)
 
-### I look after a team space
+### [Chapter 1: How Orbit is built](01-architecture-kernel-store.md)
 
-Read [Chapter 2: Devices, history and access](02-sync-history-security.md) for Git team sync, private-folder protection, device confirmation and folder edit rules. Follow the team-space walkthrough in [Tutorials](tutorials.md), then keep [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md), [Chapter 5: Comments and messages](05-collaboration-comments-messages.md), the [Team guide](../team.md) and the [Maintainers guide](../maintainers.md) close by.
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [Runtime](01-architecture-kernel-store.md#runtime-runtime) | Starts and stops modules in dependency order for your workspace, platform and settings. | [`runtime`](../reference/runtime.md) |
+| [Operations](01-architecture-kernel-store.md#operations-ops) | Checks and runs the same declared actions for people and agents. | [`ops`](../reference/ops.md) |
+| [Event stream](01-architecture-kernel-store.md#event-stream-events) | Delivers committed changes in device order and lets subscribers resume where they stopped. | [`events`](../reference/README.md) (index) |
+| [Scheduler](01-architecture-kernel-store.md#scheduler-jobs) | Schedules background work on events, deadlines or requests and limits concurrent work. | [`jobs`](../reference/README.md) (index) |
+| [Host adapter](01-architecture-kernel-store.md#host-adapter-host) | Connects Orbit to Obsidian, files, processes, network and device services. | [`host`](../reference/README.md) (index) |
+| [Store and records](01-architecture-kernel-store.md#store-and-records-store) | Defines where records live, who owns them and how they merge or expire. | [`store`](../reference/store.md) |
+| [Archive and delete](01-architecture-kernel-store.md#archive-and-delete-lifecycle) | Archives, trashes and restores notes with their related records. | [`lifecycle`](../reference/lifecycle.md) |
+| [Migration](01-architecture-kernel-store.md#migration-transfer) | Imports recognized settings and records from earlier plugins once. Do not keep editing with the old plugins. | [`transfer`](../reference/transfer.md) |
+| [Usage data](01-architecture-kernel-store.md#usage-data-telemetry) | When included and enabled, sends usage and error totals with basic environment data, excluding note text, titles, paths and names. | [`telemetry`](../reference/telemetry.md) |
 
-### I write code or an agent
+### [Chapter 2: Devices, history and access](02-sync-history-security.md)
 
-Start with [Chapter 1: How Orbit is built](01-architecture-kernel-store.md) and [Code architecture](../architecture.md) to understand the kernel, record store and module boundaries. Use [Calling Orbit from agents and scripts](api-operations-index.md) for MCP, the command line, skills, permission rules, dry runs, revisions and refusals, and look up exact schemas and refusal codes in the [Reference](../reference/README.md).
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [Sync and backup](02-sync-history-security.md#sync-and-backup-sync) | Shows which changes have arrived, what is waiting and which conflicts need a decision. | [`sync`](../reference/sync.md) |
+| [Obsidian Sync](02-sync-history-security.md#obsidian-sync-obsidian-sync) | Checks whether Sync carries Orbit records and helps review conflict copies. | [`obsidian-sync`](../reference/obsidian-sync.md) |
+| [Git](02-sync-history-security.md#git-git) | On computers, exchanges changes both ways or backs up without pulling remote edits. Also supports worktrees. | [`git`](../reference/git.md) |
+| [Edit history](02-sync-history-security.md#edit-history-history) | Compares and restores available versions. Git can identify authors of committed lines. | [`history`](../reference/history.md) |
+| [Accounts](02-sync-history-security.md#accounts-auth) | Connects model accounts and keeps API keys in Obsidian Secret Storage. GitHub and other programs connect separately. | [`auth`](../reference/auth.md) |
+| [Identity](02-sync-history-security.md#identity-identity) | Identifies you, your devices and agents, plus members and groups in a team. | [`identity`](../reference/identity.md) |
+| [Permissions](02-sync-history-security.md#permissions-access) | Checks who may edit folders, notes and records, including changes by agents. | [`access`](../reference/access.md) |
+| [Protection](02-sync-history-security.md#protection-guard) | Checks private files and unexpected deletions in Git sync and backup. Exclude folders separately in Obsidian Sync. | [`guard`](../reference/guard.md) |
 
-## Chapters and companion pages
+### [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md)
 
-| Page | What it covers |
-| --- | --- |
-| [Chapter 1: How Orbit is built](01-architecture-kernel-store.md) | Modules, the kernel, where records live on disk, archiving, migration from earlier Orbit plugins and optional usage data. |
-| [Chapter 2: Devices, history and access](02-sync-history-security.md) | Obsidian Sync, Git sync and live backup, edit history, keychain accounts, member and device identity, permissions and privacy guards. |
-| [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md) | Tasks, item dialogs, board layouts, dependency graphs, decisions and voting, note reviews, calendar reminders, projects, GitHub links, flows and statistics. |
-| [Chapter 4: Writing, rich content and export](04-writing-rich-content-export.md) | Lossless note editing, file identities, block reuse, interactive blocks, diagrams, link cards, citations, templates, properties, note checks and clean export. |
-| [Chapter 5: Comments and messages](05-collaboration-comments-messages.md) | Margin comment threads, passage anchors that survive edits, mentions, the message board, inbox, notifications and activity history. |
-| [Chapter 6: AlphainO, search and memory](06-alphaino-agent-search-memory.md) | Built-in AlphainO chats, agent delegation, model accounts and cost limits, keyword and meaning search, sourced memory, context packets, logs, external tools and cross-device delivery. |
-| [Chapter 7: Interface, settings and first steps](07-ui-design-layout-onboarding.md) | Shared interface controls, window layout, split file explorer, searchable settings, diagnostics and first-entry guides. |
-| [Tutorials](tutorials.md) | Step-by-step walkthroughs from a fresh vault to tasks, AlphainO, two-device sync, clean export, a team space and an external agent. |
-| [Calling Orbit from agents and scripts](api-operations-index.md) | How operations, MCP, the command line, skills, approvals, dry runs, revisions, idempotency keys, refusals and events work from outside Orbit. |
-| [Step-by-step guides](../guide/start.md) | Short task-focused guides that also open inside Orbit for individual screens and actions. |
-| [Reference](../reference/README.md) | Generated module contracts, platform differences, error codes, renamed names and shared vocabulary. |
-| [Code architecture](../architecture.md) | Source layers, automatic import boundary checks, privacy-checked vault readers and desktop isolation. |
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [Tasks](03-tasks-board-workflow.md#tasks-task) | Tracks status, dates, priority, assignees, subtasks, dependencies and links to passages. | [`task`](../reference/task.md) |
+| [Item details](03-tasks-board-workflow.md#the-page-of-an-item-detail) | Opens a task, decision or review in the same dialog wherever you select it. | [`detail`](../reference/detail.md) |
+| [Board](03-tasks-board-workflow.md#the-board-board) | Shows tasks, decisions and reviews as lists, tables or columns and saves views. Tasks also have Today and a dependency graph. Messages have their own board. | [`board`](../reference/board.md) |
+| [Relations](03-tasks-board-workflow.md#relations-graph) | Maps parent items and shows which work must finish first. | [`graph`](../reference/graph.md) |
+| [Decisions](03-tasks-board-workflow.md#decisions-decision) | Records a question, options, votes, outcome, reasons and a date to reconsider. | [`decision`](../reference/decision.md) |
+| [Reviews](03-tasks-board-workflow.md#review-review) | Tracks requests for changes and human approval of a specific version. Comparison requires both texts. | [`review`](../reference/review.md) |
+| [Calendar and reminders](03-tasks-board-workflow.md#calendar-calendar) | Shows tasks and decisions by month or week. Select a day or set reminders. The `.ics` export excludes private entries and starts 30 days before export. | [`calendar`](../reference/calendar.md) |
+| [Projects](03-tasks-board-workflow.md#projects-project) | Groups notes, folders, tasks, repositories and people working toward one goal. | [`project`](../reference/project.md) |
+| [GitHub](03-tasks-board-workflow.md#github-forge) | Links a project's GitHub issues and pull requests to tasks and can publish notes to GitHub. | [`forge`](../reference/forge.md) |
+| [Flows and automations](03-tasks-board-workflow.md#automations-flow) | Runs project approval steps or asks your agent to act when an event occurs on this device. | [`flow`](../reference/flow.md) |
+| [Project gate guard](03-tasks-board-workflow.md#automations-flow) | Checks template rules before task completion, project closure or note publication, even when flows are off. | [`flow-gate`](../reference/flow-gate.md) |
+| [Statistics](03-tasks-board-workflow.md#statistics-metrics) | Summarizes writing, tasks, decisions, reviews and activity with counting rules. | [`metrics`](../reference/metrics.md) |
 
-## All modules by chapter
+### [Chapter 4: Writing, rich content and export](04-writing-rich-content-export.md)
 
-### Chapter 1: How Orbit is built
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [Document model](04-writing-rich-content-export.md#document-model-docmodel) | Reads Markdown as blocks and checks the original text before applying edits. | [`docmodel`](../reference/docmodel.md) |
+| [Notes and files](04-writing-rich-content-export.md#notes-and-files-document) | Registers files with known sharing scope and tracks recognized moves and renames. Copies may have different keys. | [`document`](../reference/document.md) |
+| [Editor](04-writing-rich-content-export.md#editor-editor) | Provides rich text, local drafts, slash menus and mentions in notes, dialogs and conversations. | [`editor`](../reference/editor.md) |
+| [Block reuse](04-writing-rich-content-export.md#block-reuse-compose) | Moves, splits, joins and reuses blocks with their footnotes, links, comments and tasks. | [`compose`](../reference/compose.md) |
+| [Component framework](04-writing-rich-content-export.md#component-framework-component) | Defines how note components appear in editing, reading, exports and agent text. | [`component`](../reference/component.md) |
+| [Interactive blocks](04-writing-rich-content-export.md#interactive-blocks-genui) | Adds buttons, forms, charts, numbers and a table of contents to Markdown. | [`genui`](../reference/genui.md) |
+| [Embedded items](04-writing-rich-content-export.md#embedded-items-embed) | Shows linked tasks, decisions, messages or discussions inside a note. | [`embed`](../reference/embed.md) |
+| [Diagrams](04-writing-rich-content-export.md#diagrams-diagram) | Checks and draws Mermaid diagrams, heatmaps and folder maps. | [`diagram`](../reference/diagram.md) |
+| [Link cards](04-writing-rich-content-export.md#link-cards-card) | Turns standalone links into cards and back. Fetching previews can reveal your IP address to the site. | [`card`](../reference/card.md) |
+| [Citations](04-writing-rich-content-export.md#citations-cite) | Connects Zotero or BibTeX references with footnotes and bibliographies. | [`cite`](../reference/cite.md) |
+| [Templates](04-writing-rich-content-export.md#templates-template) | Fills in notes or sections and creates related tasks from a form. | [`template`](../reference/template.md) |
+| [Properties](04-writing-rich-content-export.md#properties-property) | Reads, edits and tidies note properties according to workspace rules. | [`property`](../reference/property.md) |
+| [Note checks](04-writing-rich-content-export.md#note-checks-lint) | Finds broken links, incomplete blocks and citation errors and offers repairs where available. | [`lint`](../reference/lint.md) |
+| [Export](04-writing-rich-content-export.md#export-export) | Creates PDF, Word and Markdown files with live content fixed at export time. Check links and private content before sharing. | [`export`](../reference/export.md) |
 
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| Runtime (`runtime`) | Reads module declarations and starts or stops modules in dependency order by workspace kind, platform and settings. | [Runtime](01-architecture-kernel-store.md#runtime-runtime) | [Reference](../reference/runtime.md) |
-| Operations (`ops`) | Declares each operation once and checks, runs and records every call regardless of who starts it. | [Operations](01-architecture-kernel-store.md#operations-ops) | [Reference](../reference/ops.md) |
-| Event stream (`events`) | Delivers committed changes in per-device order and lets readers resume from their last position. | [Event stream](01-architecture-kernel-store.md#event-stream-events) | [Reference index](../reference/README.md) |
-| Scheduler (`jobs`) | Runs background work on events, deadlines or requests within limits for Git, network, disk and models. | [Scheduler](01-architecture-kernel-store.md#scheduler-jobs) | [Reference index](../reference/README.md) |
-| Host adapter (`host`) | Serves as the sole doorway to Obsidian, files, processes, network calls, the keychain and platform services. | [Host adapter](01-architecture-kernel-store.md#host-adapter-host) | [Reference index](../reference/README.md) |
-| Store and records (`store`) | Keeps every record collection behind one interface with declared ownership, placement, merge rules and retention. | [Store and records](01-architecture-kernel-store.md#store-and-records-store) | [Reference](../reference/store.md) |
-| Archive and delete (`lifecycle`) | Archives, trashes and restores notes together with the records that belong to them. | [Archive and delete](01-architecture-kernel-store.md#archive-and-delete-lifecycle) | [Reference](../reference/lifecycle.md) |
-| Migration (`transfer`) | Brings settings, device keys and recognized records over once from earlier Orbit plugins without altering originals. | [Migration](01-architecture-kernel-store.md#migration-transfer) | [Reference](../reference/transfer.md) |
-| Usage data (`telemetry`) | Aggregates anonymous error and usage counts on this device and sends only content-free totals when turned on. | [Usage data](01-architecture-kernel-store.md#usage-data-telemetry) | [Reference](../reference/telemetry.md) |
+### [Chapter 5: Comments and messages](05-collaboration-comments-messages.md)
 
-### Chapter 2: Devices, history and access
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [Comments](05-collaboration-comments-messages.md#comments-comment) | Keeps discussions beside notes, blocks or passages without changing the text. | [`comment`](../reference/comment.md) |
+| [Anchors](05-collaboration-comments-messages.md#anchors-anchor) | Tries to find a passage after edits and asks for help if several matches fit. | [`anchor`](../reference/anchor.md) |
+| [Mention](05-collaboration-comments-messages.md#mention-mention) | Selects a person, agent, note, block, item or tool with `@`. Sending a request is a separate step. | [`mention`](../reference/mention.md) |
+| [Message board](05-collaboration-comments-messages.md#message-board-message) | Organizes conversations between people and agents by topic. | [`message`](../reference/message.md) |
+| [Inbox](05-collaboration-comments-messages.md#inbox-inbox) | Collects requests, approvals, mentions and activity. You can fold the list or snooze items. | [`inbox`](../reference/inbox.md) |
+| [Notifications](05-collaboration-comments-messages.md#notifications-notify) | Decides when to request a system notification. Sound depends on system settings. | [`notify`](../reference/notify.md) |
+| [Activity](05-collaboration-comments-messages.md#activity-activity) | Shows what people and agents changed in the vault and when. | [`activity`](../reference/activity.md) |
 
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| Sync and backup (`sync`) | Shows and steers workspace sync across every active transport and helps settle conflicts. | [Sync and backup](02-sync-history-security.md#sync-and-backup-sync) | [Reference](../reference/sync.md) |
-| Obsidian Sync (`obsidian-sync`) | Checks Obsidian Sync status, warns when Orbit records are left out and handles conflict copies. | [Obsidian Sync](02-sync-history-security.md#obsidian-sync-obsidian-sync) | [Reference](../reference/obsidian-sync.md) |
-| Git (`git`) | Commits, pulls, merges and pushes as team sync or live backup, with worktree support on computers. | [Git](02-sync-history-security.md#git-git) | [Reference](../reference/git.md) |
-| Edit history (`history`) | Shows earlier versions, differences, moves and authors of a note from whichever history sources exist. | [Edit history](02-sync-history-security.md#edit-history-history) | [Reference](../reference/history.md) |
-| Accounts (`auth`) | Connects GitHub, model providers and external tools while keeping secrets strictly in the device keychain. | [Accounts](02-sync-history-security.md#accounts-auth) | [Reference](../reference/auth.md) |
-| Identity (`identity`) | Tracks who works in the vault: yourself, your agents, and in a team space the members, groups and confirmed devices. | [Identity](02-sync-history-security.md#identity-identity) | [Reference](../reference/identity.md) |
-| Permissions (`access`) | Enforces who may change each folder, note or project and what an agent may do on your behalf. | [Permissions](02-sync-history-security.md#permissions-access) | [Reference](../reference/access.md) |
-| Protection (`guard`) | Blocks private folders, secrets, mass deletions and protected files from leaving this device or disappearing unseen. | [Protection](02-sync-history-security.md#protection-guard) | [Reference](../reference/guard.md) |
+### [Chapter 6: AlphainO, search and memory](06-alphaino-agent-search-memory.md)
 
-### Chapter 3: Tasks, decisions and review
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [AlphainO](06-alphaino-agent-search-memory.md#alphaino-alphaino) | Answers questions about notes and lets you check available sources. | [`alphaino`](../reference/alphaino.md) |
+| [Agents](06-alphaino-agent-search-memory.md#agent-agent) | Delegates confirmed requests to agents and tracks progress and replies. | [`agent`](../reference/agent.md) |
+| [Models](06-alphaino-agent-search-memory.md#models-model) | Lets you choose a model and account, check who receives data and limit estimated monthly spending on this device. | [`model`](../reference/model.md) |
+| [Search](06-alphaino-agent-search-memory.md#search-search) | Finds notes, attachments, tasks and comments by words or meaning. | [`search`](../reference/search.md) |
+| [Memory](06-alphaino-agent-search-memory.md#memory-memory) | Keeps facts about people, projects, dates and topics. You can add your own. Agents must cite and quote the source. | [`memory`](../reference/memory.md) |
+| [Context](06-alphaino-agent-search-memory.md#context-context) | Selects passages, tasks and threads for a question within the caller's permissions. | [`context`](../reference/context.md) |
+| [Logs and state](06-alphaino-agent-search-memory.md#logs-and-state-logs) | Shows progress, costs and failures for agent and module runs. | [`logs`](../reference/logs.md) |
+| [Tools](06-alphaino-agent-search-memory.md#tools-tool) | Lets agents look up operations, propose changes, request approval and undo eligible changes. | [`tool`](../reference/tool.md) |
+| [Remote requests](06-alphaino-agent-search-memory.md#remote-requests-delivery) | Delivers signed requests from shared comments or messages to another device and tracks receipts. | [`delivery`](../reference/delivery.md) |
 
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| Tasks (`task`) | Stores tasks with their status, dates, priority, assignees, subtasks and links to note passages. | [Tasks](03-tasks-board-workflow.md#tasks-task) | [Reference](../reference/task.md) |
-| The page of an item (`detail`) | Opens any task, decision or review in one consistent dialog regardless of where you clicked it. | [The page of an item](03-tasks-board-workflow.md#the-page-of-an-item-detail) | [Reference](../reference/detail.md) |
-| The board (`board`) | Displays tasks, decisions, reviews and messages as Today, list, table, columns or dependency graph with saved views. | [The board](03-tasks-board-workflow.md#the-board-board) | [Reference](../reference/board.md) |
-| Relations (`graph`) | Tracks parent links and prerequisites across items and draws the full dependency graph. | [Relations](03-tasks-board-workflow.md#relations-graph) | [Reference](../reference/graph.md) |
-| Decisions (`decision`) | Records questions, options, arguments, votes, reasons and outcomes, with optional revisit dates. | [Decisions](03-tasks-board-workflow.md#decisions-decision) | [Reference](../reference/decision.md) |
-| Review (`review`) | Guides a specific note version through human approval or requested changes and preserves the approved text. | [Review](03-tasks-board-workflow.md#review-review) | [Reference](../reference/review.md) |
-| Calendar (`calendar`) | Places dated tasks and decisions on month, week and day views, sends daily reminders and exports `.ics` schedules. | [Calendar](03-tasks-board-workflow.md#calendar-calendar) | [Reference](../reference/calendar.md) |
-| Projects (`project`) | Groups related folders, notes, tasks, repositories and members under one goal. | [Projects](03-tasks-board-workflow.md#projects-project) | [Reference](../reference/project.md) |
-| GitHub (`forge`) | Connects GitHub issues and pull requests beside the notes they belong to and publishes clean notes back. | [GitHub](03-tasks-board-workflow.md#github-forge) | [Reference](../reference/forge.md) |
-| Automations (`flow`) | Runs event-driven rules that ask your agent to act on this device once you turn them on. | [Automations](03-tasks-board-workflow.md#automations-flow) | [Reference](../reference/flow.md) |
-| Statistics (`metrics`) | Summarizes writing, tasks, reviews and agent activity with the exact counting rule beside each number. | [Statistics](03-tasks-board-workflow.md#statistics-metrics) | [Reference](../reference/metrics.md) |
+### [Chapter 7: Interface, settings and first steps](07-ui-design-layout-onboarding.md)
 
-### Chapter 4: Writing, rich content and export
+| Module | What it does | Reference |
+| --- | --- | --- |
+| [UI kit](07-ui-design-layout-onboarding.md#ui-kit-ui) | Supplies shared controls, dialogs, icons, language and appearance. | [`ui`](../reference/ui.md) |
+| [Window layout](07-ui-design-layout-onboarding.md#window-layout-layout) | Sets line width, startup tabs, ribbon, status bar and team window layouts. | [`layout`](../reference/layout.md) |
+| [Split view](07-ui-design-layout-onboarding.md#split-view-split) | Separates files for people and agents into collapsible panes without moving files. | [`split`](../reference/split.md) |
+| [Settings](07-ui-design-layout-onboarding.md#settings-config) | Lets you search settings and check defaults and where each value applies. | [`config`](../reference/config.md) |
+| [Diagnostics and maintenance](07-ui-design-layout-onboarding.md#diagnostics-and-maintenance-system) | Provides guided tours, diagnostics, cleanup and recovery options. | [`system`](../reference/system.md) |
 
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| Document model (`docmodel`) | Parses a note into a lossless tree of addressed blocks and verifies original text before writing patches back. | [Document model](04-writing-rich-content-export.md#document-model-docmodel) | [Reference](../reference/docmodel.md) |
-| Notes and files (`document`) | Gives every vault file a lasting key that survives renames, moves and copies. | [Notes and files](04-writing-rich-content-export.md#notes-and-files-document) | [Reference](../reference/document.md) |
-| Editor (`editor`) | Provides one rich text editor across notes, dialogs, comments, tasks and chats, with slash menus, `@` and block handles. | [Editor](04-writing-rich-content-export.md#editor-editor) | [Reference](../reference/editor.md) |
-| Block reuse (`compose`) | Moves, splits, joins and reuses blocks across notes while carrying their footnotes, links and comments along. | [Block reuse](04-writing-rich-content-export.md#block-reuse-compose) | [Reference](../reference/compose.md) |
-| Component framework (`component`) | Gives blocks inside a note one set of rules for live editing, reading, export and plain text for agents. | [Component framework](04-writing-rich-content-export.md#component-framework-component) | [Reference](../reference/component.md) |
-| Interactive blocks (`genui`) | Lets people and agents place buttons, forms, charts and panels inside Markdown using one declared vocabulary. | [Interactive blocks](04-writing-rich-content-export.md#interactive-blocks-genui) | [Reference](../reference/genui.md) |
-| Diagrams (`diagram`) | Renders Mermaid diagrams and heatmaps in workspace colors and checks diagram syntax before display. | [Diagrams](04-writing-rich-content-export.md#diagrams-diagram) | [Reference](../reference/diagram.md) |
-| Link cards (`card`) | Turns standalone web links into reversible cards with title, preview picture and key details. | [Link cards](04-writing-rich-content-export.md#link-cards-card) | [Reference](../reference/card.md) |
-| Citations (`cite`) | Stores and verifies references, connects to Zotero or BibTeX files, and formats footnotes and bibliographies. | [Citations](04-writing-rich-content-export.md#citations-cite) | [Reference](../reference/cite.md) |
-| Embedded items (`embed`) | Shows a task, decision, message or comment thread inside note text as a link, card or live block. | [Embedded items](04-writing-rich-content-export.md#embedded-items-embed) | [Reference](../reference/embed.md) |
-| Templates (`template`) | Provides note templates and fill-in forms that create structured text and linked tasks in one step. | [Templates](04-writing-rich-content-export.md#templates-template) | [Reference](../reference/template.md) |
-| Properties (`property`) | Reads, edits and tidies note properties according to workspace schemes and records authorship. | [Properties](04-writing-rich-content-export.md#properties-property) | [Reference](../reference/property.md) |
-| Note checks (`lint`) | Finds broken links, unclosed blocks, citation issues and conflicts in a note and repairs them on request. | [Note checks](04-writing-rich-content-export.md#note-checks-lint) | [Reference](../reference/lint.md) |
-| Export (`export`) | Produces clean PDF, Word and Markdown files with live parts frozen and private material screened out before saving. | [Export](04-writing-rich-content-export.md#export-export) | [Reference](../reference/export.md) |
+## Help and reference
 
-### Chapter 5: Comments and messages
-
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| Comments (`comment`) | Attaches margin and sidebar threads to passages, blocks or whole notes without altering note text. | [Comments](05-collaboration-comments-messages.md#comments-comment) | [Reference](../reference/comment.md) |
-| Anchors (`anchor`) | Tracks where a commented or referenced passage moved after edits and asks a person when matches are ambiguous. | [Anchors](05-collaboration-comments-messages.md#anchors-anchor) | [Reference](../reference/anchor.md) |
-| Mention (`mention`) | Turns `@` into a person, agent, note, block, item or tool and routes each request to its target. | [Mention](05-collaboration-comments-messages.md#mention-mention) | [Reference](../reference/mention.md) |
-| Message board (`message`) | Keeps shared topics and messages between people and agents, showing each reader what concerns them. | [Message board](05-collaboration-comments-messages.md#message-board-message) | [Reference](../reference/message.md) |
-| Inbox (`inbox`) | Gathers pending requests, approvals, mentions and recent activity into one collapsed list for each person and agent. | [Inbox](05-collaboration-comments-messages.md#inbox-inbox) | [Reference](../reference/inbox.md) |
-| Notifications (`notify`) | Decides whether, when and why an event should interrupt you with a system banner or sound. | [Notifications](05-collaboration-comments-messages.md#notifications-notify) | [Reference](../reference/notify.md) |
-| Activity (`activity`) | Lists chronologically what people and agents changed across the vault and when each change happened. | [Activity](05-collaboration-comments-messages.md#activity-activity) | [Reference](../reference/activity.md) |
-
-### Chapter 6: AlphainO, search and memory
-
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| AlphainO (`alphaino`) | Runs the built-in agent inside Orbit for chats, note questions, tool calls through operations and sourced answers. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/alphaino.md) |
-| Agents (`agent`) | Delegates work to your own, another member's or an external agent and tracks each run to completion. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/agent.md) |
-| Models (`model`) | Chooses which model and paying account handle each job, enforces spending caps and shows what leaves the device. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/model.md) |
-| Search (`search`) | Finds notes, blocks and items by words, meaning, links and dates in one search view and one agent operation. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/search.md) |
-| Memory (`memory`) | Stores lasting facts about people, projects, dates and topics, each linked to its source for verification. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/memory.md) |
-| Context (`context`) | Gathers the notes, passages, tasks and threads an agent needs for a question while filtering out private material when required. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/context.md) |
-| Logs and state (`logs`) | Records structured runs of agents and modules so you can inspect progress, costs and failures. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/logs.md) |
-| Tools (`tool`) | Exposes Orbit operations to agents over MCP, the command line and skills, and manages confirmations and Undo. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/tool.md) |
-| Delivery (`delivery`) | Carries agent requests and messages between confirmed devices and tracks each receipt step. | [Chapter 6](06-alphaino-agent-search-memory.md) | [Reference](../reference/delivery.md) |
-
-### Chapter 7: Interface, settings and first steps
-
-| Module | What it does | Wiki section | Reference |
-| --- | --- | --- | --- |
-| UI kit (`ui`) | Supplies the shared controls, dialogs, icons, bilingual wording and motion used across every Orbit view. | [UI kit](07-ui-design-layout-onboarding.md#ui-kit-ui) | [Reference](../reference/ui.md) |
-| Window layout (`layout`) | Controls note line width, startup tabs and shared window arrangements for a team. | [Window layout](07-ui-design-layout-onboarding.md#window-layout-layout) | [Reference](../reference/layout.md) |
-| Split view (`split`) | Arranges vault files in separate explorer panes for people and for agents. | [Split view](07-ui-design-layout-onboarding.md#split-view-split) | [Reference](../reference/split.md) |
-| Settings (`config`) | Stores every setting with its layer, default value and explanation so settings pages render from one declaration. | [Settings](07-ui-design-layout-onboarding.md#settings-config) | [Reference](../reference/config.md) |
-| Diagnostics and maintenance (`system`) | Surfaces health checks, the interface tour, contextual guides, cleanup tools and rollback to a working build. | [Diagnostics and maintenance](07-ui-design-layout-onboarding.md#diagnostics-and-maintenance-system) | [Reference](../reference/system.md) |
-
-## Further reading
-
-- [Install](../install.md) and [Update](../update.md) for installing Orbit in a vault and migrating from earlier builds.
-- [Privacy and data](../privacy.md) for what stays on your device, what syncs and what leaves for a model provider.
-- [Troubleshooting](../troubleshooting.md) and [FAQ](../faq.md) for diagnosing sync, export, model or startup issues.
-- [Platform matrix](../reference/platforms.md), [Error codes](../reference/errors.md), [Renamed names](../reference/renamed.md) and [Words](../reference/words.md) for generated technical lookups.
+- [Update or migrate](../update.md) · [Privacy and data](../privacy.md) · [Troubleshooting](../troubleshooting.md) · [FAQ](../faq.md)
+- [Platform differences](../reference/platforms.md) · [Error codes](../reference/errors.md) · [Previous names and replacements](../reference/renamed.md) · [Glossary](../reference/words.md)
