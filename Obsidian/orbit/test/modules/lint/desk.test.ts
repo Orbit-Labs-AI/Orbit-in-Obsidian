@@ -295,6 +295,12 @@ test("the note-checks page comes back in the scope of its tab and keeps the scop
   assert.equal(scope(), "This note");
   assert.deepEqual(kept.at(-1), { mode: "note", path: null });
   end();
+  const requested = findingsView.input.check({ path: "" });
+  assert.ok(requested.ok);
+  pages.open(el, lintModule, findingsView, { input: requested.value, look: kept.at(-1) });
+  await settle();
+  assert.equal(scope(), "Vault", "the whole-vault command overrides the previous note scope");
+  assert.equal(el.querySelectorAll("[role=row][data-id], [role=listitem][data-id]").length, 2);
   pages.end();
   ui.dispose();
   await dev.close();

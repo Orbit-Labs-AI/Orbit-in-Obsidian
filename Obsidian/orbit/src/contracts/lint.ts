@@ -175,7 +175,7 @@ export const quietRules = setting({
 });
 
 const icon = "clipboard-check";
-export const findingsView = view({ id: "lint.findings", feature: "lint.list", name: { zh: "笔记检查", en: "Note checks" }, icon, place: "side" });
+export const findingsView = view({ id: "lint.findings", feature: "lint.list", name: { zh: "笔记检查", en: "Note checks" }, icon, place: "side", input: openChecks.input });
 
 export const lintModule = contract({
   id: "lint",
