@@ -26,19 +26,19 @@
     align-items: baseline;
     padding-block-end: 8px;
     color: var(--orbit-soft);
-    font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-ends > span,
-  .orbit-dependency-graph-goal-head {
-    font-size: inherit;
-    white-space: nowrap;
   }
 
   .orbit-dependency-graph-goal-head {
     justify-self: start;
     display: inline-flex;
     align-items: baseline;
+    font-size: inherit;
+    white-space: nowrap;
+  }
+
+  /* The columns are measured in the letters of the plane below: the smaller type belongs to the words, not to their grid. */
+  .orbit-dependency-graph-ends > .orbit-dependency-graph-goal-head {
+    font-size: 0.875em;
   }
 
   .orbit-dependency-graph-ends .orbit-dependency-graph-now,
