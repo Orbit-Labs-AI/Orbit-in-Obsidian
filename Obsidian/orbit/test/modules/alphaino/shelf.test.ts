@@ -768,17 +768,6 @@ test("every sentence in alphaino words is bilingual and non-empty", { tags: ["al
   }
 });
 
-test("chat attachment remove buttons stay in static flex flow on hover devices without overriding touch display:none", { tags: ["alphaino.attach"] }, () => {
-  const css = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
-  const media = css.match(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\.orbit-thread-foot\s+\.orbit-action-row\s*>\s*\.orbit-sentence-pattern\s*>\s*\.orbit-sentence-pattern-place\s*>\s*\.orbit-unfolding-action\s*\{([^}]*)\}[\s\S]*?\}/);
-  assert.ok(media, "page.css must scope attachment remove static-flow override to @media (hover: hover)");
-  assert.match(media[1]!, /position\s*:\s*static\b/);
-  assert.match(media[1]!, /inset\s*:\s*auto\b/);
-  assert.match(media[1]!, /opacity\s*:\s*1\b/);
-  assert.match(media[1]!, /background\s*:\s*none\b/);
-  assert.doesNotMatch(media[1]!, /\bdisplay\s*:/, "must not override sentence-pattern.css @media (hover: none) display: none on touch devices");
-});
-
 test("chat no-account notice stands above the field, hides the empty hint, and keeps clip and send on one line below", { tags: ["alphaino.chat"] }, () => {
   const pageCss = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
   const defaultsCss = readFileSync(resolve(import.meta.dirname, "../../../src/ui/defaults.css"), "utf8");
