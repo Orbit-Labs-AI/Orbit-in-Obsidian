@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { identityModule, identityReads, trustDevice, type IdentityReads } from "../../../src/contracts/identity.ts";
 import type { Act, Change, Module, Operation, Options } from "../../../src/kernel/index.ts";
@@ -33,6 +32,12 @@ class SignedDevice extends Device {
   }
 }
 
+export function identityOf(device: Device): Promise<IdentityReads> {
+  const reads = Promise.withResolvers<IdentityReads>();
+  const stop = device.orbit.me.items(identityReads, ([item]) => { if (item?.code) reads.resolve(item.code); });
+  return device.world.finish(reads.promise).finally(stop);
+}
+
 /** Somebody at a computer with keys of its own: the real identity and a signed log. */
 export class SignedSeat {
   readonly world: SigningWorld;
@@ -52,10 +57,9 @@ export class SignedSeat {
     return new SignedSeat(world, modules, { name, secrets, host, person }, team).#open();
   }
   async #open(): Promise<this> {
-    const orbit = await this.device.open();
-    orbit.me.items(identityReads, ([one]) => { if (one?.code) this.identity = one.code; });
+    await this.device.open();
+    this.identity = await identityOf(this.device);
     await this.still();
-    assert.ok(this.identity, `identity answers for ${this.pocket.name}`);
     return this;
   }
   /** The same computer after its vault has become a team. What was written there alone is unsigned and says "me", as before the keys. */
