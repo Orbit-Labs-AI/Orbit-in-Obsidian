@@ -344,13 +344,17 @@ export function readChange(step: Step, operations: Operations, reader: Reader = 
     } catch { return false; }
   };
   /** Clauses at its end that only repeat a field go, the last one first; the field itself then stands below. */
-  if (says) for (const key of Object.keys(input).reverse()) {
+  const cut = (say: Says): boolean => Object.keys(said).some(key => {
     const { [key]: _, ...rest } = said, called = (id: string) => reader.nameOf?.(id as Key) ?? id;
     try {
-      const short = { zh: says(rest, "zh", called), en: says(rest, "en", called) };
-      if (languages.every(language => short[language] && shown[language].startsWith(short[language] + BREAK[language]))) { shown = short; said = rest; }
-    } catch { continue; }
-  }
+      const short = { zh: say(rest, "zh", called), en: say(rest, "en", called) };
+      if (!languages.every(language => short[language] && shown[language].startsWith(short[language] + BREAK[language]))) return false;
+      shown = short;
+      said = rest;
+      return true;
+    } catch { return false; }
+  });
+  if (says) while (cut(says));
   const hidden = step.texts ? new Set(["edits", "dryRun", "file", "key", "since"]) : new Set<string>();
   const fields = Object.entries(input).flatMap(([key, value]): readonly StepField[] => {
     if (hidden.has(key) || told(key, value)) return [];

@@ -171,6 +171,8 @@ test("a person reads names and days, never an id, a description for programs or 
   const lost = read("cite.delete-reference", { reference: "reference:aaaaaaaaaaaaaaaaaaaa" });
   assert.deepEqual(lost.fields.map(({ label, value }) => [label[0], value]), [["文献", ["已删除或不在这台设备上的文献", "Reference, deleted or not on this device"]]]);
 
+  const lamps = read("task.create", { title: "Order two spare lamps", due: "2027-03-01", priority: "high" });
+  assert.deepEqual([lamps.head[1], lamps.fields.map(({ label }) => label[1])], ["Make a task: Order two spare lamps", ["Due date", "Priority"]], "all that the sentence only lists at its end stands below it, in whatever order it was sent");
   const task = read("task.create", { title: "Check the tide table of 2027", due: "2027-05-01", priority: "high", assignees: [{ to: "agent", person: "me", agent: "alphaino" }] });
   assert.equal(task.head[1], "Make a task: Check the tide table of 2027");
   assert.deepEqual(task.fields.map(({ label, value }) => [label[1], value[1]]), [["Due date", dateText("2027-05-01", "en")], ["Priority", "High"], ["Agent", "AlphainO"]]);
