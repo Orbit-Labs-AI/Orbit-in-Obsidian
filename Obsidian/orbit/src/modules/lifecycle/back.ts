@@ -28,15 +28,20 @@ export function canBringBack(
   for (const row of rows) {
     const outcome = outcomeOf(row.ticket);
     if (outcome?.state === "returned") continue;
-    const back = outcome?.back ?? [], dest = outcome?.destination ?? row.destination;
+    const loose = !outcome || outcome.state === "pending" || outcome.state === "retrying";
+    const dest = outcome?.destination ?? row.destination, back = outcome?.back ?? [];
     if (!row.folder) {
-      if (!back.includes(row.path) && (pathKey(row.path) === key || (dest && pathKey(dest) === key))) return true;
+      if (dest && pathKey(dest) === key) return true;
+      if (loose && !back.includes(row.path) && pathKey(row.path) === key) return true;
       continue;
     }
     const members = resolvedMembers(row, outcome);
-    if ((pathKey(row.path) === key || (dest && pathKey(dest) === key)) && (!outcome || members.some(item => !back.includes(item.path)))) return true;
+    if (dest && pathKey(dest) === key) return true;
+    if (loose && pathKey(row.path) === key && (outcome?.returning?.length !== undefined && outcome.returning.length > 0
+      ? members.some(item => !back.includes(item.path)) : true)) return true;
     for (const item of members) {
-      if (!back.includes(item.path) && (pathKey(item.path) === key || (item.to && pathKey(item.to) === key))) return true;
+      if (item.to && pathKey(item.to) === key) return true;
+      if (loose && !back.includes(item.path) && pathKey(item.path) === key) return true;
     }
   }
   return false;
