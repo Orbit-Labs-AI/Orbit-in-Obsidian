@@ -58,6 +58,7 @@ export class Folder {
   readonly #marks = new Map<string, string>();
   readonly #blobs = new Map<string, string>();
   #excludeToken: string | null | undefined;
+  #excludeRevision = 0;
   #ownPolicy: { readonly from: string; readonly to: string } | undefined;
   policy = "";
   readonly #frozen = new Map<string, Buffer>();
@@ -260,6 +261,7 @@ export class Folder {
 
   async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""], rules = [...this.#rules];
+    const excludeRevision = this.#excludeRevision;
     this.blocked.clear();
     this.copies.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
@@ -278,20 +280,34 @@ export class Folder {
         else found.add(path);
       }
     }
-    const marks: string[] = [];
-    this.#marks.clear();
-    this.#blobs.clear();
+    const nextMarks = new Map<string, string>(), nextBlobs = new Map<string, string>();
     for (const file of rules) {
       const { mark, status } = await this.#ruleMark(file);
-      if (file === this.#exclude) this.#excludeToken = mark;
       if (!mark) continue;
-      this.#marks.set(file, mark);
-      marks.push(file, mark);
+      nextMarks.set(file, mark);
       if (status && file.endsWith(".gitignore") && status.isFile() && status.size < 1_048_576) {
         const bytes = await readFile(file).catch(error => { fileIssue(error); return null; });
-        if (bytes) this.#blobs.set(file, blobId(this.#format, bytes));
+        if (bytes) nextBlobs.set(file, blobId(this.#format, bytes));
       }
     }
+    if (this.#excludeRevision !== excludeRevision) {
+      let seen: number;
+      do {
+        seen = this.#excludeRevision;
+        const mark = await this.#excludeDigest();
+        if (mark === null) nextMarks.delete(this.#exclude); else nextMarks.set(this.#exclude, mark);
+      } while (seen !== this.#excludeRevision);
+    }
+    const marks: string[] = [];
+    for (const file of rules) {
+      const mark = nextMarks.get(file);
+      if (mark !== undefined) marks.push(file, mark);
+    }
+    this.#marks.clear();
+    for (const [file, mark] of nextMarks) this.#marks.set(file, mark);
+    this.#blobs.clear();
+    for (const [file, oid] of nextBlobs) this.#blobs.set(file, oid);
+    this.#excludeToken = nextMarks.get(this.#exclude) ?? null;
     this.policy = JSON.stringify(marks);
     return found;
   }
@@ -337,6 +353,7 @@ export class Folder {
     if (await this.#excludeDigest() !== afterMark) return false;
     if (this.#excludeToken !== beforeMark) return false;
     this.#excludeToken = afterMark;
+    this.#excludeRevision++;
     this.#marks.set(this.#exclude, afterMark);
     if (this.policy) {
       const previous = this.policy;

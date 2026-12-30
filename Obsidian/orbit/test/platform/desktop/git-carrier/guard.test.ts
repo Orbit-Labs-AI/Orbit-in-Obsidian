@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathPrivacy, type Guard, type GuardReason, type Moving } from "../../../../src/contracts/guard.ts";
@@ -568,6 +569,67 @@ test("Orbit's own private-folder exclude write keeps known shared notes shared a
     assert.equal(calls, beforeCalls);
     assert.equal(generation, beforeGen);
     assert.equal(lookup?.("Orbit-Ob/private/x"), true);
+  }
+});
+
+test("an in-flight look that opened the old info/exclude inode across Orbit's own exclude write never regresses policy or invalidates the guard", { tags: ["guard.private-folder", "sync.skipped-files"], timeout: 30_000 }, async t => {
+  const teamHubIgnore = [".obsidian/*", ".trash/", ".DS_Store", "私有/", ""].join("\n");
+  const seen: (boolean | null)[] = [];
+  let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0, armed = false;
+  const guard: Guard = {
+    ...simpleGuard,
+    get generation() { return generation; },
+    ignoresChanged(read) {
+      lookup = read;
+      calls++;
+      generation++;
+      if (armed) seen.push(read ? read("Plan.md") : null);
+    },
+    privacy(path) { return pathPrivacy(path, { folder: "", ignored: lookup?.(path) ?? null }); },
+  };
+  const s = await shared(t, { "Plan.md": "shared\n", ".gitignore": teamHubIgnore });
+  const bob = await s.add("Bob", { guard });
+  await bob.now();
+  assert.equal(lookup?.("Plan.md"), false);
+
+  const originalOpen = fs.open;
+  let holdExcludeOpen = false, markOpened!: () => void, releaseHandle!: () => void;
+  const excludeOpened = new Promise<void>(resolve => { markOpened = resolve; });
+  const handleGate = new Promise<void>(resolve => { releaseHandle = resolve; });
+  fs.open = async (path, ...args) => {
+    const handle = await originalOpen(path, ...args);
+    if (holdExcludeOpen && String(path).endsWith(".git/info/exclude")) {
+      holdExcludeOpen = false;
+      markOpened();
+      await handleGate;
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+
+  holdExcludeOpen = true;
+  armed = true;
+  const round = bob.now();
+  try {
+    await excludeOpened;
+    const beforeCalls = calls, beforeGen = generation;
+    assert.equal(await bob.carrier.ensurePrivateFolderExcluded(AbortSignal.timeout(15_000)), "excluded");
+    releaseHandle();
+    assert.equal((await round).phase, "settled");
+    assert.equal((await bob.now()).phase, "settled");
+    assert.equal((await bob.now()).phase, "settled");
+    assert.equal(calls, beforeCalls, "an overlapping own exclude write must not invalidate the guard");
+    assert.equal(generation, beforeGen);
+    assert.equal(seen.length, 0, "the guard must not see Plan.md become unknown during or after the own write");
+    assert.equal(lookup?.("Plan.md"), false);
+    assert.equal(guard.privacy("Plan.md"), "shared");
+    assert.equal(await bob.carrier.ignored("Orbit-Ob/private/x"), true);
+  } finally {
+    releaseHandle();
+    holdExcludeOpen = false;
+    fs.open = originalOpen;
+    syncBuiltinESMExports();
+    await round.catch(() => {});
   }
 });
 
