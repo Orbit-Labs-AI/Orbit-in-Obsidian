@@ -18,6 +18,7 @@ import { contract, files, give, implement, offer, type Module, type Of, type Ope
 import { boardView } from "../../../src/modules/message/board.ts";
 import { messageProofPart } from "../../../src/modules/message/item.ts";
 import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "../../../src/modules/message/proof.ts";
+import { discoverTeamRecipients } from "../../../src/modules/message/recipients.ts";
 import { mayWithdrawBy, senderWords } from "../../../src/modules/message/words.ts";
 import {
   BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, proofStandIn, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE,
@@ -231,6 +232,27 @@ test("message proof: proven silent, unsigned neutral with icon in board and line
     dom.dispose();
     await device.close();
   }
+});
+
+test("recipient history offers a writer and their agent only while the record credits them", { tags: ["message.recipients"] }, async t => {
+  const states = new Map<string, ProofStandInAnswer>([["bob", "unknown"]]);
+  const { device, call, reads, row } = await setup(states);
+  t.after(() => device.close());
+  const { out } = await call.agent("bob", "pi")(createMessage, { to: [{ to: "person", person: "ada" }], text: "Take a look." });
+  const history = [row(out.message)];
+  const choices = () => discoverTeamRecipients({ me: "ada", identity: reads, history }).map(one => one.id).sort();
+  const base = ["everyone", "person:ada"];
+  assert.deepEqual(choices(), base);
+  states.set("bob", "proven");
+  assert.deepEqual(choices(), ["agent:bob:pi", ...base, "person:bob"]);
+  states.set("bob", { state: "proven", person: "gh-bob" });
+  const listed = discoverTeamRecipients({
+    me: "ada", identity: reads, history,
+    members: [{ key: "gh-bob", name: "Bob", stands: "confirmed", ids: ["bob"], left: false }],
+  });
+  assert.deepEqual(listed.map(one => one.id).sort(), ["agent:bob:pi", ...base, "person:bob"]);
+  states.set("bob", "unproven");
+  assert.deepEqual(choices(), base);
 });
 
 test("message secondary records: unsigned coSenderConfirms, acknowledgements and replyWaits never count for the colleague", async () => {

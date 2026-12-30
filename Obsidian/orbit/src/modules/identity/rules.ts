@@ -58,6 +58,46 @@ export type List = ReadonlyMap<Source, Row>;
 export type Found = ReadonlyMap<KeyText, Proven>;
 export type AdminCheck = PersonId | ((person: PersonId) => boolean) | null;
 
+const rowKeys = {
+  device: ({ card }: Row) => [card?.device],
+  person: ({ card, whose }: Row) => [card?.person, whose],
+  group: ({ card }: Row) => card?.brought ?? [],
+  gone: ({ card }: Row) => card?.gone ?? [],
+};
+type Lookup = keyof typeof rowKeys;
+
+// Only a display snapshot can reuse candidates. A transaction may change its map in place.
+class DisplayList extends Map<Source, Row> {
+  readonly #indexes = new Map<Lookup, Map<string, Row[]>>();
+
+  matching(kind: Lookup, key: string): readonly Row[] {
+    let index = this.#indexes.get(kind);
+    if (!index) {
+      index = new Map<string, Row[]>();
+      for (const row of this.values()) for (const id of rowKeys[kind](row)) {
+        if (id == null) continue;
+        const bucket = index.get(id);
+        if (!bucket) index.set(id, [row]);
+        else if (bucket.at(-1) !== row) bucket.push(row);
+      }
+      this.#indexes.set(kind, index);
+    }
+    return index.get(key) ?? [];
+  }
+}
+
+export function displayList(now: () => List): () => List {
+  let cached: { source: List; rows: DisplayList } | undefined;
+  return () => {
+    const source = now();
+    if (cached?.source !== source) cached = { source, rows: new DisplayList(source) };
+    return cached.rows;
+  };
+}
+
+const candidates = (list: List, kind: Lookup, key: string): Iterable<Row> =>
+  list instanceof DisplayList ? list.matching(kind, key) : list.values();
+
 const matchesAdmin = (admin: AdminCheck, person: PersonId | null): boolean =>
   admin !== null && person !== null && (typeof admin === "function" ? admin(person) : person === admin);
 
@@ -196,7 +236,7 @@ const directAdminCard = (row: Row, key: KeyText): boolean =>
 
 const adminStopped = (list: List, me: Me, key: KeyText, admin: AdminCheck = null): boolean => {
   if (key === me.key || admin === null) return false;
-  for (const speaker of list.values()) {
+  for (const speaker of candidates(list, "gone", key)) {
     if (speaker.gone || !matchesAdmin(admin, speaker.whose)) continue;
     if (aliveRow(list, me, speaker) && directAdminCard(speaker, key)) return true;
   }
@@ -212,7 +252,7 @@ export const isGone = (list: List, me: Me, key: KeyText, admin: AdminCheck = nul
  */
 function removals(list: List, me: Me, key: KeyText, person: PersonId | null, admin: AdminCheck = null): readonly SeenActs[] {
   const row = list.get(key), found: SeenActs[] = [], kept = row?.kept ?? [];
-  for (const candidate of list.values()) {
+  for (const candidate of candidates(list, "gone", key)) {
     const { source, answer, whose, card } = candidate;
     if (source === key || answer !== "yes" || !card || !card.gone.includes(key)) continue;
     const isOwner = card.person === person;
@@ -480,7 +520,7 @@ export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean, t
     : { ...own, answer: "no", whose: targetPerson ?? null, conflict: false };
 
 const rowsOfDevice = (list: List, device: DeviceId | null): readonly Row[] =>
-  device === null ? [] : [...list.values()].filter(row => !isOld(row.source) && row.card?.device === device && row.whose !== null);
+  device === null ? [] : [...candidates(list, "device", device)].filter(row => !isOld(row.source) && row.card?.device === device && row.whose !== null);
 
 const firstWriter = (rows: readonly Row[]): Row | undefined => rows.find(row => row.answer === "yes") ?? rows[0];
 
@@ -504,7 +544,7 @@ export function who(
   if (written.device !== me.device && writer?.answer !== "yes") return null;
   if (id === ME) return written.device === me.device ? me.person : writer!.whose;
   if (id === me.person) return id;
-  const named = [...list.values()].filter(row => row.answer === "yes" && (row.card?.person === id || row.whose === id));
+  const named = [...candidates(list, "person", id)].filter(row => row.answer === "yes" && (row.card?.person === id || row.whose === id));
   return (named.find(row => !isGone(list, me, row.source, admin)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
@@ -527,7 +567,7 @@ const broughtBy = (
   admin: AdminCheck,
 ): { readonly person: PersonId; readonly key: KeyText; readonly deviceName: string | null } | null => {
   if (!group) return null;
-  for (const row of list.values()) {
+  for (const row of candidates(list, "group", group)) {
     const card = row.card;
     if (!card?.brought || !broughtSet(card.brought).has(group)) continue;
     const isSelf = row.source === me.key;
@@ -672,7 +712,7 @@ const agentCredit = (
 
 const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
   let fallback: Row | undefined;
-  for (const row of list.values()) {
+  for (const row of candidates(list, "person", person)) {
     if (row.self || isOld(row.source) || row.whose === null) continue;
     if (row.answer !== "yes" && row.answer !== "words") continue;
     if (row.whose !== person && row.card?.person !== person) continue;
@@ -843,7 +883,7 @@ export function proves(
   if (!current) return "wait";
   if (key === me.key) return device === me.device && (person === me.person || person === ME) ? "yes" : "no";
   if (device === me.device) return "no";
-  for (const other of list.values()) {
+  for (const other of candidates(list, "device", device)) {
     if (other.source === key || other.answer !== "yes" || !other.card || isGone(list, me, other.source, admin)) continue;
     if (other.card.device === device && other.card.key !== key) return "no";
   }
