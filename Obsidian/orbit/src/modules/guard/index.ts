@@ -45,18 +45,19 @@ function policy(context: Context, founding = false) {
   const choice = base?.values[privateFolder.id];
   const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+  const cleanArchive = (path: string) => path.trim().replaceAll("\\", "/").replace(/\/+$/, "");
   const limits = context.explain(deletionLimit), skips = context.explain(excludedFolders), archive = context.explain(archiveFolder);
   if (!skips.locked && context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
   let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
   let limit = limits.value;
   if (skips.locked) for (const folder of skips.value) excluded.add(normalize(folder));
-  if (archive.locked && archive.value) archives.add(normalize(archive.value));
+  if (archive.locked && archive.value) { const folder = cleanArchive(archive.value); if (folder) archives.add(normalize(folder)); }
   function add(key: string, value: unknown) {
     if (value == null || key === deletionLimit.id && limits.locked || key === excludedFolders.id && skips.locked || key === archiveFolder.id && archive.locked) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
       for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
-    } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) archives.add(normalize(value));
+    } else if (key === archiveFolder.id && typeof value === "string") { const folder = cleanArchive(value); if (folder) archives.add(normalize(folder)); }
     else if (key === privateFolder.id) {
       const name = oldFolder(value);
       if (name === undefined) known = false;
