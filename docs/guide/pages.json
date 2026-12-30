@@ -2671,7 +2671,8 @@
           "owns": [
             "search.filters",
             "search.operators",
-            "search.order"
+            "search.order",
+            "search.hops"
           ]
         },
         {

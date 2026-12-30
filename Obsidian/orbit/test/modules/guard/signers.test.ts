@@ -12,7 +12,7 @@ import { guardModule } from "../../../src/contracts/guard.ts";
 import { inspectTeam, type TrustInput } from "../../../src/modules/guard/signers.ts";
 import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-git.ts";
 import { GitError } from "../../../src/platform/desktop/git/index.ts";
-import { guardGit, handOverMaintainers, importMaintainers, importSignerPin, signerPin, signerStatusOp, pinSignersOp, type TeamChecks, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
+import { guardGit, handOverMaintainers, importMaintainers, signerPin, signerStatusOp, pinSignersOp, type TeamChecks, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 
 const signal = new AbortController().signal;
@@ -655,16 +655,13 @@ test("DesktopGuard preserves a pinned pre-demotion intermediate rotation while r
 
   const secondDevice = await realGitDevice(225, root, repo, "gh-alice");
   try {
-    await secondDevice.world.finish(secondDevice.orbit.me.call(importSignerPin.team, {
-      key: "pin:device",
-      record: {
-        from: "orbit-sync", edition: "team", place: ".git/orbit-sync/signers-pin.json",
-        values: {
-          root: advancedPin.root, commit: advancedPin.commit, fingerprints: [...advancedPin.fingerprints],
-          how: "advanced", at: new Date(secondDevice.world.now).toISOString(),
-        },
-      },
-    }, { press: secondDevice.orbit.press() }));
+    const pin = secondDevice.orbit.store.table(signerPin).change("pin:device", {
+      root: advancedPin.root, commit: advancedPin.commit, fingerprints: [...advancedPin.fingerprints],
+      how: "advanced", at: new Date(secondDevice.world.now).toISOString(),
+    }, true);
+    await secondDevice.world.finish(secondDevice.orbit.store.commit({
+      by: { person: secondDevice.orbit.person }, via: "window", op: "guard.remember-git", do: [pin],
+    }));
     await secondDevice.world.finish(secondDevice.orbit.me.call(handOverMaintainers, { add: ["gh-bob"] }, { press: secondDevice.orbit.press() }));
     await secondDevice.world.finish(secondDevice.orbit.me.call(handOverMaintainers, { remove: ["gh-bob"] }, { press: secondDevice.orbit.press() }));
     await secondDevice.world.finish(secondDevice.orbit.still());

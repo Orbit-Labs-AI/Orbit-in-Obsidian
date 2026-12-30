@@ -1,6 +1,6 @@
 import {
   dialogPaneManager, expandAll, KIND_ICONS, scopePane, setSort, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions,
-  settingHiddenSection, settingLayout, settingNewestFirst, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
+  settingHiddenSection, settingLayout, settingNewestFirst, settingSectionProperty, settingShowHidden, settingShowRecords, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
   type AgentItemKind, type NativeLists, type PaneConfig, type PaneId, type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import type { Stay } from "../../kernel/index.ts";
@@ -148,7 +148,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
     refresh?.(reason !== "unified" && (paths === "all" || reason !== "place" && reason !== "kind"),
       paths === "all" || reason === "unified" ? [] : paths, reason === "kind"));
   context.defer(context.settings([settingLayout, settingHiddenExtensions, settingHiddenExceptions, settingHiddenSection,
-    settingDeviceRules, settingNewestFirst, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
+    settingDeviceRules, settingNewestFirst, settingSectionProperty, settingShowHidden, settingShowRecords], () => refresh?.(true)));
   const hears = hearsOf(engine, person, ui), unfolding = new Map<PaneId, object>();
   let active: ReturnType<typeof controls> | undefined;
   let flushDraw: (() => Promise<void>) | undefined;
