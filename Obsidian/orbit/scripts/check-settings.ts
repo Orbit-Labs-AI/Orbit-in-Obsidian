@@ -533,8 +533,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         checkForbidden(s[field].en, `${ctx} ${field}.en`);
       }
     }
-    const nameLength = s.name?.zh ? [...s.name.zh.replace(/\s+/g, "")].length : 0;
-    if (s.name?.zh && nameLength > 14) fail(`${ctx}: name.zh exceeds 14 chars (${nameLength}): ${s.name.zh}`);
+    if (s.name?.zh && [...s.name.zh].length > 14) fail(`${ctx}: name.zh exceeds 14 chars (${[...s.name.zh].length}): ${s.name.zh}`);
     if (s.name?.en && [...s.name.en].length > 32) fail(`${ctx}: name.en exceeds 32 chars (${[...s.name.en].length}): ${s.name.en}`);
     checkSentences(s, ctx);
 
