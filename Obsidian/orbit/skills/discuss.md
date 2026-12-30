@@ -17,7 +17,7 @@ English | [简体中文](discuss.zh-CN.md)
 <!-- with: decision -->
 <!-- note: decision -->
 
-For a new question, collect the options and arguments, then use `decision.create` `{"question":"…","options":[{"words":"…"},{"words":"…"}]}`. For an existing one, read `decision.get` `{"decision":"decision:1"}` first. For an agreed edit use `decision.update` `{"decision":"decision:1","set":{"background":"…"}}`. Stop on duplicate choices, competing versions or a settled question.
+For a new question, collect the options and arguments, then use `decision.create` `{"question":"…","options":[{"words":"A"},{"words":"B"}]}`. For an existing one, read `decision.get` `{"decision":"decision:1"}` first. For an agreed edit use `decision.update` `{"decision":"decision:1","set":{"background":"…"}}`. Stop on duplicate choices, competing versions or a settled question.
 For a private suggestion use `decision.propose` `{"decision":"decision:1","wording":"…","review":"…","words":"…","reason":"…"}`. Copy `wording` and put `revision` in `review`. For listed choices use their IDs in `outcome` instead of free text. On `reworded` or `changed` read again. A proposal neither settles the question nor changes tasks. Only a person may vote or decide.
 <!-- end -->
 

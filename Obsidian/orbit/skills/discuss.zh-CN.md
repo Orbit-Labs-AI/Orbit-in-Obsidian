@@ -17,7 +17,7 @@ needs: [comment]
 <!-- with: decision -->
 <!-- note: decision -->
 
-新问题先整理选项和各方理由，再用 `decision.create` `{"question":"…","options":[{"words":"…"},{"words":"…"}]}`。已有决策先读 `decision.get` `{"decision":"decision:1"}`。按要求修改时用 `decision.update` `{"decision":"decision:1","set":{"background":"…"}}`。有重复选项、版本冲突或已有定论时就停下。
+新问题先整理选项和各方理由，再用 `decision.create` `{"question":"…","options":[{"words":"A"},{"words":"B"}]}`。已有决策先读 `decision.get` `{"decision":"decision:1"}`。按要求修改时用 `decision.update` `{"decision":"decision:1","set":{"background":"…"}}`。有重复选项、版本冲突或已有定论时就停下。
 私下建议用 `decision.propose` `{"decision":"decision:1","wording":"…","review":"…","words":"…","reason":"…"}`。照填 `wording`，把 `revision` 填入 `review`。建议选已有选项时，改用 `outcome` 传入选项编号，不填自由文本。遇到 `reworded` 或 `changed` 就重读。建议不会形成决定或修改任务。投票和最终决定留给本人。
 <!-- end -->
 

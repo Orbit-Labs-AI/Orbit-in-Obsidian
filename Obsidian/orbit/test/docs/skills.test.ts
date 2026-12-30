@@ -68,11 +68,12 @@ const driverCalls = new Set(wiredContracts.flatMap(of => (of.gives ?? []).flatMa
 
 function checkCalls(body: string): string[] {
   const faults: string[] = [];
-  for (const [, id, example] of body.matchAll(/`([a-z][a-z-]*\.[a-z][a-z-]*)`(?: `(\{[^`]*\})`)?/g)) {
+  for (const [, id, example] of body.matchAll(/`([a-z][a-z0-9-]*\.[a-z][a-z0-9-]*)`(?: `(\{[^`]*\})`)?/g)) {
     const op = operations.get(id!);
     if (!op) faults.push(`${id}: not an operation`);
     else if (op.agent === "never" || driverCalls.has(op) || op.does === "write" && op.silent
-      || op.does === "read" && !isSideEffectFreeRead(op)) faults.push(`${id}: not callable by an agent`);
+      || op.does === "read" && !isSideEffectFreeRead(op)
+      || op.does !== "read" && /^(tool|ops)\./.test(op.id)) faults.push(`${id}: not callable by an agent`);
     else if (!example) faults.push(`${id}: missing input example`);
     else {
       const input = JSON.parse(example);
@@ -269,6 +270,12 @@ test("served() toggles required and optional modules cleanly in both languages",
     assert.doesNotMatch(served(remember, id => id !== "team", language)!, /`lent`/);
     assert.match(served(remember, () => true, language)!, /`lent`/);
   }
+});
+
+test("skill examples reject silent changes, invalid fields and caller-controlled patch previews", () => {
+  assert.match(checkCalls('`agent.stop-part` `{"part":"part:1"}`').join(), /not callable/);
+  assert.match(checkCalls('`task.update` `{"tasks":["task:1"],"set":{"status":"in-progress"}}`').join(), /status/);
+  assert.match(checkCalls('`docmodel.patch` `{"file":"Plan.md","edits":[],"dryRun":true}`').join(), /preview/);
 });
 
 test("work-on-task matches live task contract field names", () => {

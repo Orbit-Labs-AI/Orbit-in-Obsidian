@@ -12,7 +12,7 @@ English | [简体中文](answer-call.zh-CN.md)
 
 1. Check the caller, target, destination and wording in the request. Read the supplied context and its omissions. For a task or comment, read `context.discussion` `{"on":"task:1"}` with the relevant key. If the target changed, read it again. If the intent or an essential fact is unclear, ask one specific question.
 2. Before quoting or linking, read `context.record-privacy` `{"keys":["task:1"]}` for up to 100 task, project or file keys. Results follow the input order. Treat `null` as unknown: the record may be missing or hidden. In a shared reply do not identify private or unverified sources, even by a link.
-3. Answer once at the original destination, in the request’s language. Link only results the audience may see. After an interruption, check there first. If permitted, read `agent.view-answer` `{"request":"request:1"}` for an answer retained on this device. Check whether it is complete and why it was kept. If delivery is uncertain, do not post again or change the key.
+3. Answer once at the original destination, in the request’s language. Link only results the audience may see. After an interruption, check there first. If permitted, read `agent.view-answer` `{"request":"request:1"}` for an answer retained on this device. Check whether it is complete and why it was kept. On `no-answer`, it may already be posted. If delivery is uncertain, do not post again or change the key.
 4. Only if asked to stop an eligible local request, submit `agent.stop-request` `{"request":"request:1"}`. On `late` publication has begun; on `not-trusted` leave it to the owner. Do not claim a remote request was withdrawn.
 
 <!-- with: mention -->
