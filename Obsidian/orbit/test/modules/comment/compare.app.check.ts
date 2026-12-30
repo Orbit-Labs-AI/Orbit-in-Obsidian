@@ -144,6 +144,10 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   ["and on a phone", async () => {
     await mobile("phone");
     await note(FEES);
+    await until("the note stands open on the phone", path => {
+      const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0];
+      return leaf?.view?.file?.path === path && leaf.view.contentEl.getClientRects().length > 0 && leaf.view.getViewState?.()?.state?.file === path;
+    }, FEES);
     await command("comment.open-list");
     await row("Which b?");
     await pressed("what it was", "Same words, but the paragraph around them changed");

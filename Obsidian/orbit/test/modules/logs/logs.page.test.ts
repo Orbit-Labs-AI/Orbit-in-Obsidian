@@ -91,6 +91,11 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     for (const width of [1100, 390]) {
       const page = await Page.open(t, language, "", width), { screen, say } = page;
       await page.shows(say("没有同步", "Did not sync"));
+      await page.until("the failed row in a list that knows its width", slim => {
+        const list = document.querySelector(".orbit-logs-beside-list [role=treegrid]");
+        return !!list && list.hasAttribute("data-slim") === slim
+          && document.querySelectorAll(".orbit-logs-beside-list .orbit-state-mark[data-state='failed']").length === 1;
+      }, width < 600);
       const look = () => {
         const titleLeft = document.querySelector(".orbit-page-title")!.getBoundingClientRect().left;
         const rows = [...document.querySelectorAll<HTMLElement>(".orbit-logs-beside-list [data-id]")].filter(one => one.getClientRects().length);
