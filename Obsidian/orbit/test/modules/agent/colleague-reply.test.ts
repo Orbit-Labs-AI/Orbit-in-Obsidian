@@ -158,7 +158,7 @@ test("a chosen note that becomes private at dispatch is left out of a shared ans
   match(pane.text, /Nine pay\./);
 });
 
-test("a private destination cannot send, and making it shared retires the packet that included a private choice", {
+test("a private destination made shared at dispatch refuses to send and retires the packet that included a private choice", {
   tags: ["agent.answer-in-note", "context.privacy", "context.freshness", "alphaino.program"],
 }, async t => {
   const { lab, me, pane, request, scope, secret } = await withSelection(t, "Notes");
@@ -167,13 +167,15 @@ test("a private destination cannot send, and making it shared retires the packet
   const pack = await teamPacker(lab);
   const before = await lab.soon(pack.pack(me, request.ask, 60_000));
   equal(before.sources.some(s => s.why === "chosen" && s.private), true);
+  equal(pack.isCurrent(before), true);
+  lab.door.between = () => scope("Diary");
   await lab.send(request);
   await lab.ends(request);
-  equal(lab.state(request)[1], "rule");
+  equal(lab.door.asked > 0, true);
+  equal(lab.state(request)[0], "failed");
+  equal(lab.state(request)[1], "changed");
   equal(lab.door.sent.length, 0);
   doesNotMatch(pane.text, /mooring code|secret\.md/);
-  equal(pack.isCurrent(before), true);
-  await scope("Diary");
   equal(register?.privacy(NOTE, me), "shared");
   equal(register?.privacy(secret, me), "private");
   equal(pack.isCurrent(before), false);

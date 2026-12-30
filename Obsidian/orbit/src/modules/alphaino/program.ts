@@ -2,7 +2,7 @@ import {
   BUILT_IN, cannot, codeOnly, drivers, requests,
   type AgentChangeOutcome, type AgentStepChange, type Driver, type DriverData, type Handoff, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
-import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
+import { answerLength, chats, instructions, isTeamTurn, sendQuestion, turns, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import type { PartWork, PartWorker } from "../../contracts/crew.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
@@ -197,16 +197,16 @@ export class Program implements Driver {
         || (on.to === "item" && ownChanged.has(on.item))
         || (on.to === "place" && isOwnTouched(on.place, ownChanged)));
       if (!isConfirmed(ask, reading) && !ownEditedTarget) return { why: "changed" };
-      if (!this.#may(me, handoff)) return { why: "rule" };
       const { packet, chat } = reading;
+      const readingShared = chat ? chat.shared : packet.sources.find(({ why }) => why === "here")?.private === false;
+      if (!this.#may(me, handoff, readingShared)) return { why: "rule" };
       if (turn && (!chat || !this.#matchesConfirmed(ask, reading, ownChanged))) return { why: "changed" };
       const sent = sentOf(packet, chat);
-      const reader = remote || chat?.shared ? undefined : this.#context.look(as.speaker ?? as);
-      const personal = reader && !reader.sharedAnswer && reader.readPrivate() ? this.#context.setting(instructions) : "";
+      const personal = !this.#sharedAnswer(handoff, readingShared) && this.#context.look(as.speaker ?? as).readPrivate() ? this.#context.setting(instructions) : "";
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
         leaves: () => {
-          if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
+          if (!this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;
           if (!remote && sent.hasPrivate) shared = undefined;
           if (shared) for (const source of sent.sources) shared.add(source.address);
           sources = sent.sources.map(({ address, title, revision, private: hidden }, i) => ({ n: i + 1, title, address, revision, private: hidden, cited: false }));
@@ -241,20 +241,43 @@ export class Program implements Driver {
     }
   }
 
+  /** Whether the answer of this run may reach others, or was asked by or for someone else. */
+  #sharedAnswer({ request, ask, by, as }: Handoff, destinationShared = false, soloAsPrivate = false): boolean {
+    if (ask.asker !== this.#context.me || ask.to.person !== this.#context.me || by.person !== this.#context.me) return true;
+    const active = this.#context.get(requests, request);
+    if (!active || active.from) return true;
+    const speaker = as.speaker ?? as;
+    if (this.#context.signal.aborted || speaker.signal.aborted) return true;
+    const reader = this.#context.look(speaker);
+    if (reader.by.person !== this.#context.me) return true;
+    if (soloAsPrivate && this.#context.workspace.kind === "solo") return false;
+    if (destinationShared) return true;
+    const turn = turnIn(ask);
+    if (turn) {
+      const row = this.#context.get(turns, turn);
+      if (!row?.$.private || !row.chat || !this.#context.get(chats, row.chat)?.$.private) return true;
+    }
+    return reader.sharedAnswer;
+  }
+
   /** Whether the person and the agent of the run at work may still send this part at this moment. */
   async #partMay(part: PartWork): Promise<boolean> {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
-    if (!handoff) return false;
-    return this.#context.work.run({ lane: "now", signal: part.signal }, async me =>
-      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input, this.#context.workspace.kind === "solo" ? "permission" : undefined).yes).catch(() => false);
+    if (!handoff || part.root !== handoff.request) return false;
+    return this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
+      const check = this.#sharedAnswer(handoff, part.place.shared, true) ? undefined : "permission";
+      return this.#may(me, handoff, part.place.shared)
+        && me.may(sendQuestion, input).yes
+        && handoff.as.may(sendQuestion, input, check).yes;
+    }).catch(() => false);
   }
 
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
   async #partLeaves(part: PartWork, begin: () => Promise<unknown>): Promise<void> {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
-    if (!handoff) throw cannot("rule");
+    if (!handoff || part.root !== handoff.request) throw cannot("rule");
     await this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
-      if (!this.#may(me, handoff)) throw cannot("rule");
+      if (!this.#may(me, handoff, part.place.shared)) throw cannot("rule");
       this.#starts.set(run, { by: me.by, request: part.request, begin });
       try { await me.call(sendQuestion, { request: part.request, run }, { key: run, signal: part.signal }); }
       finally { this.#starts.delete(run); }
@@ -269,11 +292,11 @@ export class Program implements Driver {
   }
 
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
-  #may(me: Speaker, { request, run, as }: Handoff): boolean {
-    const active = this.#context.get(requests, request);
-    if (active?.state !== "working") return false;
-    const solo = this.#context.workspace.kind === "solo" && !active.from;
-    return me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, solo ? "permission" : undefined).yes;
+  #may(me: Speaker, handoff: Handoff, shared = false): boolean {
+    const { request, run, as } = handoff;
+    if (this.#context.get(requests, request)?.state !== "working") return false;
+    const check = this.#sharedAnswer(handoff, shared, true) ? undefined : "permission";
+    return me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, check).yes;
   }
 
   #stamp({ packet, chat }: Reading): { readonly base: string; readonly sources: ReadonlyMap<string, string> } {

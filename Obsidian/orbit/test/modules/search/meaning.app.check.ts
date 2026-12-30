@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { StandInServer } from "../../kit/model-server.ts";
 
-const shotsDir = process.argv[2] || process.env.ORBIT_GATE_OUT || process.env.ORBIT_APP_PICTURES;
+const shotsDir = appCheckArgs().shots;
 const server = new StandInServer();
 const running = await server.serve();
 
