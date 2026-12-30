@@ -2,8 +2,8 @@ import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { sheetIn } from "../../frame.ts";
-import { FIELD, focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
+import { hasReadingRoom, sheetIn } from "../../frame.ts";
+import { FIELD, focusDialog, keyboardRaised, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import type { From } from "../../press.ts";
@@ -17,7 +17,7 @@ const WIDTH_PX = { small: 420, medium: 640, large: 920, wide: 1120, full: 9999 }
 /** Below this width a second dialog cannot stand beside the first. */
 export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
-const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16, HEAD_FLOOR_PX = 44;
+const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16;
 const EDGES: readonly Edge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
 /** Without a width or a height where nobody has set one: moving a window doesn't size it. */
 type Kept = { readonly dx: number; readonly top: number; readonly width: number | null; readonly height: number | null };
@@ -155,13 +155,10 @@ export const Dialog = component({
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
-    const headHigh = Math.ceil(head.current?.getBoundingClientRect().height ?? 0), insideHigh = inside.current?.clientHeight ?? 0;
-    const keepsHead = headHigh > 0 && insideHigh - headHigh >= HEAD_FLOOR_PX;
-    if (headHigh !== headPx || keepsHead !== keptHead) {
-      if (headHigh !== headPx) { headPx = headHigh; frame.current.style.setProperty("--orbit-head-height", px(headHigh)); }
-      if (keepsHead !== keptHead) { keptHead = keepsHead; frame.current.toggleAttribute("data-keeps-head", keepsHead); }
-      if (inside.current?.contains(frame.current.ownerDocument.activeElement)) layer.keepSight();
-    }
+    const area = inside.current!;
+    const style = win.peek().getComputedStyle(area);
+    frame.current.toggleAttribute("data-shallow", short && !hasReadingRoom(area.clientHeight, style));
+    trackTitle();
     if (page.peek()) {
       grown.value = Math.max(grown.peek(), Math.ceil(frame.current.getBoundingClientRect().height));
       if (ui.props.peek().pages.length > 1 || frame.current.querySelector(FIELD)) whole.value = true;
@@ -171,7 +168,9 @@ export const Dialog = component({
     if (ownHeight.value > box.peek().height + 24 && !writes()) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
-  let short = false, carried: number | null = null, reason = 0, about = "", headPx = -1, keptHead = false;
+  let short = false, carried: number | null = null, reason = 0, about = "";
+  const scrolled = state(false);
+  const trackTitle = () => { scrolled.value = short && inside.current!.scrollTop > 0; };
   const scroller = () => short ? inside.current! : shownPage();
   const isFree = (event: Event) => { const held = (event.target as Element).closest(HELD_BY_OTHERS); return !held || !head.current!.contains(held); };
   const isHandle = (event: Event) => isFree(event) || (event.target as Element).closest(".orbit-dialog-move") !== null;
@@ -252,9 +251,15 @@ export const Dialog = component({
     begun = true;
     stood = !page.peek();
     stand();
-    const { left, width: wide } = room.peek(), across = frame.current.offsetWidth, sizes = life.sizes(measure);
+    const { left, width: wide } = room.peek(), across = frame.current.offsetWidth;
+    const sizes = life.sizes(() => {
+      measure();
+      if (inside.current?.contains(layer.element.ownerDocument.activeElement)) layer.keepSight();
+    });
     sizes.add(frame.current);
     sizes.add(head.current);
+    sizes.add(inside.current!);
+    life.on(inside.current!, "scroll", trackTitle, { passive: true });
     const { partner } = layer, beside = partner && !layer.first ? frames.get(partner) : null;
     if (beside) {
       const pair = sideBySide(beside.at(), box.peek().width, room.peek()), { top: line } = beside.at();
@@ -276,7 +281,8 @@ export const Dialog = component({
     const most = sheet?.height ?? high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
     const now = JSON.stringify([wide, title, pages.at(-1)!.key, news.map(({ key }) => key)]);
     if (now !== about) { about = now; reason = 0; }
-    const scarce = most - Math.max(around.value, reason) < CONTENT_EM * letter.value;
+    const typing = page.value && keyboardRaised(win.value);
+    const scarce = typing || most - Math.max(around.value, reason) < CONTENT_EM * letter.value;
     if (scarce !== short) {
       if (frame.current) carried = scroller().scrollTop;
       if (scarce) reason = around.value;
@@ -284,7 +290,10 @@ export const Dialog = component({
     }
     layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    const stack = page.value && (drawn != null || tools.length > 2);
+    const compact = short && scrolled.value, besideClose = compact || typing;
+    const stack = page.value && !besideClose && (drawn != null || tools.length > 2);
+    const toolbar = tools.length > 0 && createElement("div", ui.at("tools"),
+      createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: stack ? "start" : "end" }));
     const style = { "--orbit-tools": !tools.length ? 0 : sheet ? tools.length + 0.5 : undefined, left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
@@ -293,8 +302,10 @@ export const Dialog = component({
           createElement("header", { ...ui.at("head", { leads, stack }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
-            tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: stack ? "start" : "end" })),
+            !besideClose && toolbar,
             createElement("div", ui.at("controls"),
+              compact && h(Button, { label: title, onPress: () => { inside.current!.scrollTop = 0; } }),
+              besideClose && toolbar,
               !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), words: room.value.width < 480 ? "icon" : "unfold", toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
