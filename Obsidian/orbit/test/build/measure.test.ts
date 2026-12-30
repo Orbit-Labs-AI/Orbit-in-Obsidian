@@ -7,7 +7,7 @@ import { measured, type TraceEntry } from "../../scripts/measure/trace.ts";
 import { taskPage, titles } from "../../scripts/measure/tasks.ts";
 import { compileBundle } from "../../scripts/build.ts";
 import { fixture } from "./fixture.ts";
-import { productSource, sourceLines } from "../../scripts/measure/size.ts";
+import { largestInputs, productSource, sourceLines } from "../../scripts/measure/size.ts";
 import { range, Quiet } from "../../scripts/measure/sample.ts";
 import { Background, BusySample, untilBusy } from "../../scripts/measure/machine.ts";
 
@@ -93,11 +93,18 @@ test("budgets compare the worst paired increase, not the difference of medians, 
 });
 
 test("bundle byte attribution describes exactly the production file, not unreachable source", async t => {
-  const root = fixture(t, { "manifest.json": "{}", "src/main.ts": "export const key = 'visible'", "src/other.ts": "export const key = 'absent'" });
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": "export const key = 'visible'",
+    "src/other.ts": "export const key = 'absent'",
+    "src/workers/offline.ts": "postMessage('raw worker code')",
+  });
   const { files, metafiles } = await compileBundle(root);
   const output = metafiles[0]!.outputs["dist/main.js"]!;
   assert.equal(files.get("main.js")!.length, output.bytes);
   assert.deepEqual(Object.keys(output.inputs), ["src/main.ts"]);
+  assert.ok(metafiles[1]!.outputs["workers/offline.js"]!.bytes > 0);
+  assert.deepEqual(largestInputs(metafiles), [{ path: "src/main.ts", bytes: output.inputs["src/main.ts"]!.bytesInOutput }]);
 });
 
 test("idle counters ignore setup, catch a previously scheduled callback, and count programs and reads without logging paths", () => {
