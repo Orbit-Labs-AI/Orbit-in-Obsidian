@@ -2,15 +2,19 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { drivers, requests, type RequestRow } from "../../../src/contracts/agent.ts";
 import { alphainoModule, chatView, createQuestion, draftOf, listChats, NEW, nextOf, nexts, openChat, openNew, setNext, type Turn } from "../../../src/contracts/alphaino.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { answers, type KeptAnswer } from "../../../src/contracts/answer.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { drafts, fields, type BoundFields } from "../../../src/contracts/editor.ts";
 import type { Handle, RequestKey } from "../../../src/contracts/mention.ts";
 import { privateFiles } from "../../../src/contracts/services.ts";
-import { contract, implement, offer, operation, Orbit, shape, text, writes, type Draw, type Given, type Json } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, operation, Orbit, Refusal, shape, text, ways, writes, type Draw, type Given, type Json } from "../../../src/kernel/index.ts";
 import { askedOf, exchangesOf } from "../../../src/modules/alphaino/page/exchange.ts";
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
+import type { Picked } from "../../../src/ui/host.ts";
+import { goes, type AnyWay } from "../../../src/ui/shell/ways.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
+import { Disk, hash, random, Time, turn } from "../../kernel/store/disk.ts";
 
 const HERE = "this-device";
 let count = 0;
@@ -67,17 +71,23 @@ const boundFields: BoundFields = {
     };
   },
 };
-async function open(t: TestContext) {
+async function open(t: TestContext, cold?: { load(): Promise<void>; picked(): Picked; text(path: string): Promise<string | null> }) {
   const opened: string[] = [], pick = random(3), disk = new Disk(), dom = domHost();
   let orbit!: Orbit, page!: Draw;
+  const note = state(cold ? { path: cold.picked().path, selected: true } : null);
   const ui = {
-    host: dom.host, here: dom.ground, note: state(null), notes: { picked: () => null },
+    host: dom.host, here: dom.ground, note, notes: cold ?? { picked: () => null },
     stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), async open(what: Given, input?: unknown) { opened.push(`${what.id} ${JSON.stringify(input) ?? "without an input"}`); },
   } as unknown as Screens;
   orbit = await Orbit.open({ disk, local: new Disk(), clock: new Time(), hash: async s => hash(s), random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""), privacy: { tell() {} } }, [
     { of: agent, load: async () => ({ default: implement(agent, () => ({})) }) },
     { of: editor, load: async () => ({ default: implement(editor, () => ({ operations: { write(tx, { key, words }) { tx.create(drafts, { module: "alphaino", parts: JSON.parse(key), preview: words, text: words, picks: [] }, { key }); } } })) }) },
+    ...cold ? [
+      { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+      { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
+    ] : [],
     { of: alphainoModule, load: async () => {
+      if (cold) await cold.load();
       const real = (await import("../../../src/modules/alphaino/index.ts")).default as unknown as (context: unknown, caller: unknown) => Promise<{ readonly gives: Record<string, unknown> }>;
       return { default: implement(alphainoModule, async (context, caller) => {
         const handlers = await real(context, caller);
@@ -88,10 +98,73 @@ async function open(t: TestContext) {
   ], { person: "ann", workspace: { kind: "solo", name: "" }, services: [offer(screens, ui), offer(fields, () => boundFields)] });
   t.after(() => { orbit.close(); dom.dispose(); });
   await orbit.caughtUp();
-  await orbit.part("alphaino").start();
-  return { orbit, me: orbit.me, disk, opened, dom, page: () => page };
+  if (!cold) await orbit.part("alphaino").start();
+  const kept: Json[] = [];
+  const show = (look?: unknown) => {
+    const stop = new AbortController(), place = dom.win.document.createElement("div");
+    t.after(() => stop.abort());
+    dom.win.document.body.append(place);
+    const screen = { el: place, signal: stop.signal, input: undefined, title() {}, close() {}, pressed: () => undefined, look, keep: (value: Json) => { kept.push(value); } };
+    page(screen as never, orbit.stay(orbit.me, stop.signal) as never);
+    return { stop, place, above: () => place.querySelectorAll(".orbit-page-top input").length };
+  };
+  return { orbit, me: orbit.me, disk, opened, dom, note, show, kept };
 }
 const on = (item: string): Handle => ({ on: { to: "item", item: `task:${item}` }, seen: null, words: item, why: "here" });
+
+for (const during of ["same note", "another note", "new selection", "closed workspace"]) {
+  test("one cold Ask keeps the selected words: " + during, { tags: ["alphaino.chat", "alphaino.attach"] }, async t => {
+    const loading = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const first = { path: "Harbour.md", text: "A tide rises here.", spans: [{ from: 2, to: 12 }] };
+    const other = { path: "Tides.md", text: "Other passage", spans: [{ from: 0, to: 5 }] };
+    let current = first;
+    const { orbit, me, dom, opened, note, show } = await open(t, {
+      load() { loading.resolve(); return release.promise; }, picked: () => current,
+      async text(path) { return [first, other].find(note => note.path === path)?.text ?? null; },
+    });
+    let commands: readonly AnyWay[] = [];
+    const stop = me.items(ways, items => { commands = items; });
+    await orbit.still();
+    const command = commands.find(one => one.id === openNew.id && one.data.kind === "command");
+    assert.ok(command);
+    stop();
+    const ask = goes({ orbit, note: first.path, dialogs: [], async open() { assert.fail("no dialog"); } }, command);
+    assert.ok(!(ask instanceof Refusal));
+    const result = ask(undefined, dom.ground);
+    await loading.promise;
+    dom.clock.pass(500);
+    await turn();
+    const busy = () => dom.win.document.querySelector(".orbit-way-progress")?.textContent ?? "";
+    const loadingText = busy();
+    if (during === "closed workspace") {
+      const refused = assert.rejects(result);
+      dom.life.end();
+      const closed = orbit.close();
+      await turn();
+      release.resolve();
+      await Promise.all([closed, refused]);
+      assert.match(loadingText, /Ask AlphainO about this/);
+      assert.equal(busy(), "");
+      assert.deepEqual(opened, []);
+      return;
+    }
+    if (during === "another note") current = other;
+    if (during === "new selection") current = { ...first, spans: [{ from: 13, to: 17 }] };
+    note.value = { path: current.path, selected: true };
+    release.resolve();
+    await result;
+    assert.equal(busy(), "");
+    assert.deepEqual(opened, ["alphaino.chat without an input"]);
+    assert.equal([...me.all(requests)].length, 0);
+    const { place } = show();
+    await orbit.still();
+    await turn();
+    dom.flushFrames();
+    assert.equal(place.querySelectorAll(".orbit-chat-writing").length, 1);
+    assert.deepEqual(me.get(nexts, nextOf(NEW))?.about.map(({ on, words }) => [on.to, words]), [["place", "tide rises"]]);
+    assert.match(loadingText, /Ask AlphainO about this/);
+  });
+}
 
 test("a new chat on something keeps it on this device and opens the page without a word for the layout of the vault", { tags: ["alphaino.chat", "alphaino.attach"] }, async t => {
   const { me, opened, disk } = await open(t), kept = () => me.get(nexts, nextOf(NEW))?.about.map(({ words }) => words);
@@ -133,20 +206,9 @@ test("a module that names a guarded service in its contract finds it outside an 
 });
 
 test("a tab keeps the chat it shows and which of the two views stands, and a copy of it begins there", { tags: ["alphaino.chat"] }, async t => {
-  const { orbit, me, dom, page } = await open(t);
-  const stops: AbortController[] = [];
-  t.after(() => { for (const stop of stops) stop.abort(); });
-  const kept: Json[] = [];
+  const { orbit, dom, show, kept } = await open(t);
   const turn = async () => { await orbit.still(); await Promise.resolve(); dom.flushFrames(); };
   const until = async (done: () => boolean) => { for (let i = 0; i < 40 && !done(); i += 1) await turn(); assert.ok(done(), "the page never came"); };
-  const show = (look?: unknown) => {
-    const stop = new AbortController(), place = dom.win.document.createElement("div");
-    stops.push(stop);
-    dom.win.document.body.append(place);
-    const screen = { el: place, signal: stop.signal, input: undefined, title() {}, close() {}, pressed: () => undefined, look, keep: (value: Json) => { kept.push(value); } };
-    page()(screen as never, orbit.stay(me, stop.signal) as never);
-    return { stop, place, above: () => place.querySelectorAll(".orbit-page-top input").length };
-  };
   const first = show();
   await until(() => !!first.place.querySelector(".orbit-page-top"));
   assert.equal(first.above(), 0, "the chat itself has no field above it");
