@@ -3153,6 +3153,7 @@
     {
       "id": "panes",
       "group": "keep",
+      "walked": "15be72077311",
       "en": "Arrange the file list",
       "zh": "整理文件列表",
       "question": {
