@@ -1,4 +1,5 @@
 import { isActive, requests, startRequest, type Agreed } from "../../contracts/agent.ts";
+import { piModelOf } from "../../contracts/crew.ts";
 import {
   agreementOf, automations, changeAutomation, flowModule, forgetRun, isOn, PER_DAY, recordRun, requestOf, runs, startOf, turnOn, untilOf, type Run, type Skip,
 } from "../../contracts/flow.ts";
@@ -9,6 +10,10 @@ import { drawAutomation } from "./dialog.ts";
 import { drawPage } from "./page.ts";
 
 const KEPT = 200, DAY = 86_400_000;
+const PI_NOT_FOR_FLOW = {
+  zh: "自动化不能使用 Pi 中的订阅；请为 AlphainO 改选 API 模型后再开启。",
+  en: "Automations can’t use a subscription in Pi. Choose an API model for AlphainO before turning it on.",
+} as const;
 
 /** Null: it waits until the agent has room. The request that is there already, or was stopped, is the one of this run. */
 function skipOf(error: unknown): Skip | "asked" | null {
@@ -86,10 +91,12 @@ export default implement(flowModule, context => {
         return { automation: tx.create(automations, { when, ask }) };
       },
       changeAutomation(tx, { automation, when, ask, agreed }) {
+        if (agreed && piModelOf(agreed.model)) throw new Refusal("not-allowed", PI_NOT_FOR_FLOW);
         tx.change(automations, automation, { when, ask, agreed });
       },
       turnOn(tx, { automation, when, ask, agreed }) {
         proper(when, ask);
+        if (piModelOf(agreed.model)) throw new Refusal("not-allowed", PI_NOT_FOR_FLOW);
         if (automation === null) return { automation: tx.create(automations, { when, ask, agreed }) };
         tx.do(changeAutomation, { automation, when, ask, agreed });
         return { automation };

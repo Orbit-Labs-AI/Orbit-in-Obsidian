@@ -13,6 +13,8 @@ import type { Programs } from "./programs.ts";
 import type { Starts } from "./starts.ts";
 
 const MOST_READ = 60_000;
+const ANSWERING = { zh: "正在回答", en: "Answering" } as const;
+const ANSWERING_WITH = { zh: "正在使用 {model} 回答", en: "Answering with {model}" } as const;
 const ownModel = (program: ProgramSummary): string | undefined => program.models.find(one => one.model === OWN_MODEL)?.model ?? program.models[0]?.model;
 
 export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
@@ -142,7 +144,8 @@ export class ProgramDriver implements Driver {
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
     if (folder === null) throw without("signed-out");
     const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
-    const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
+    const modelName = program.models.find(one => one.model === terms.model)?.name ?? terms.model;
+    const activity = (terms.model === OWN_MODEL ? this.#context.say(ANSWERING) : this.#context.say(ANSWERING_WITH, { model: modelName })).slice(0, crewLimits.maxActivity);
     await part.progress(activity);
     const launch: Launch = { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking };
     const heard = await converse(this.#context, {

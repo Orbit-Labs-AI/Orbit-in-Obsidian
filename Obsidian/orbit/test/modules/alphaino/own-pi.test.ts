@@ -10,6 +10,7 @@ import { disconnectProgram, ownPi, piModel, programs, scanPrograms, type OwnPi, 
 import { createTask } from "../../../src/contracts/task.ts";
 import { toolModule } from "../../../src/contracts/tool.ts";
 import { privateFiles, type PrivateFiles } from "../../../src/contracts/services.ts";
+import { modelHost } from "../../kit/models.ts";
 import { contract, give, implement, offer, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
 import { folderFor, piAccount, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { begun, desk, gone, type Desk } from "../agent/program-lab.ts";
@@ -283,6 +284,12 @@ test("end-to-end with real model and auth modules: choose Pi model, answer via P
   const realModel: Module = { of: modelModule, load: () => import("../../../src/modules/model/index.ts") };
   const realAuth: Module = { of: authModule, load: () => import("../../../src/modules/auth/index.ts") };
   const at = await desk(t, { more: [toolPart] });
+  const baseSetup = at.device.setup, hostLife = new AbortController();
+  t.after(() => hostLife.abort());
+  at.device.setup = () => {
+    const s = baseSetup.call(at.device);
+    return { ...s, services: [...s.services!, modelHost(hostLife.signal, "computer")] };
+  };
   at.device.modules = [...at.device.modules.filter(({ of }) => of.id !== "standindoor"), realAuth, realModel];
   await at.again();
   at.orbit.me.live(exchanges, {}, () => undefined);
