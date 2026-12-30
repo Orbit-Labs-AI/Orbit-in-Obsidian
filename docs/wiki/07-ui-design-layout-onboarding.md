@@ -88,7 +88,7 @@ Find **Window layout and tabs** under **General** in **Advanced settings**. On a
 <!-- markdownlint-disable MD033 -->
 <!-- picture: layout -->
 <p align="center">
-  <img src="../assets/readme/plate-layout-en.png" alt="Three windows. Left: the file list in two parts; the upper one shows the folder “Autumn survey” with its notes, the lower one, Agent, shows the folder “Agent files” with 7 notes. Top right: “Notes open on Station desktop” with the 3 notes that were left open there and the buttons “Open alongside” and “Replace open tabs”. Bottom right: three settings, the look of the window, set to Orbit, the default text width set to 700 px, and the default due date of new tasks set to 7 days." width="100%"><br>
+  <img src="../assets/readme/plate-layout-en.png" alt="Three windows. Left: the file list in two parts; the upper one shows the folder “Autumn survey” with its notes, the lower one, Agent, shows the folder “Agent files” with 7 notes. Top right: “Notes open on Station desktop” with the 3 notes that were left open there and the buttons “Open alongside” and “Replace open tabs”. Bottom right: the General settings with the personal workspace, the interface language, the look of the window, set to Orbit, and the default text width of 700 px." width="100%"><br>
   <em>A personal workspace can offer eligible notes from another device. Opening them alongside your current tabs keeps your work in view.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

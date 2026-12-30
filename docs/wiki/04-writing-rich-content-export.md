@@ -534,7 +534,7 @@ Note checks work the same way in personal and team workspaces and on computers, 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: export -->
 <p align="center">
-  <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
+  <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them; a notice says that the links contain the vault name and note paths and offers “Preview linked notes” and “Keep the text only”. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
   <em>In the PDF preview, check the page breaks. In the Markdown preview, check which properties and links will stay in the vault.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
