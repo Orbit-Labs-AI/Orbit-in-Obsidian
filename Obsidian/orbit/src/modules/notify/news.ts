@@ -1,6 +1,7 @@
 import { activityModule, happened, limits, listActivity, type Listed } from "../../contracts/activity.ts";
 import { reminded } from "../../contracts/calendar.ts";
 import { turned } from "../../contracts/decision.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import { decisions, edits, tasks, type Matter } from "../../contracts/notify.ts";
 import { digest, type Context, type Setting, type Stop, type Watch } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
@@ -56,6 +57,7 @@ export function followNews(context: Context, changed: () => void) {
   context.defer(context.modules(() => { if (context.isOn(activityModule) !== !!stop) read(); }));
   context.hear(turned, read);
   context.hear(reminded, read);
+  context.hear(identityChanged, read);
   return () => ({
     sources: seen,
     matters: rows.flatMap(row => {

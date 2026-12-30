@@ -6,11 +6,15 @@ import { comments as notice, decisions, edits, notifyModule, tasks } from "../..
 import { banners, type Banner } from "../../../src/contracts/services.ts";
 import { waitingDecisions } from "../../../src/modules/decision/waiting.ts";
 import { createTask, tasks as work } from "../../../src/contracts/task.ts";
+import { trustDevice } from "../../../src/contracts/identity.ts";
 import { authorOf } from "../../../src/shared/author.ts";
 import { contract, give, implement, offer, type Module, type Setup, type Stay } from "../../../src/kernel/index.ts";
-import { news } from "../../../src/modules/notify/news.ts";
+import { followNews, news } from "../../../src/modules/notify/news.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { World } from "../../kit/world/world.ts";
+import { activity as realActivity } from "../activity/fixture.ts";
+import { SignedSeat, sync } from "../identity/signed-seats.ts";
 import { Device, taskModules } from "../task/fixture.ts";
 import { desk } from "../decision/fixture.ts";
 
@@ -34,6 +38,20 @@ test("activity.edit-notifications: only eligible news, never another copy of a c
   assert.equal(read({ source: "activity.notes", path: "Article.md", event: "document.edited" })?.kind.id, edits.id);
   assert.equal(read({ private: true })?.private, true);
   assert.notEqual(read()?.matter, read({ line: "second" })?.matter);
+});
+
+test("notify.news: what somebody did before his computer was confirmed is news once it is", { tags: ["notify.news"] }, async t => {
+  const of = contract({ id: "listener", name: { zh: "收听", en: "Listener" } }), heard = new Map<string, ReturnType<typeof followNews>>();
+  const listener: Module = { of, load: async () => ({ default: implement(of, context => { heard.set(context.me, followNews(context, () => {})); return {}; }) }) };
+  const world = new SigningWorld(4135), ann = await SignedSeat.at(world, "Ann", [...taskModules, realActivity, listener]), bob = await SignedSeat.at(world, "Bob", taskModules);
+  t.after(async () => { await ann.close(); await bob.close(); });
+  await world.finish(ann.device.orbit.part("listener").start());
+  await bob.call(createTask, { title: "Read the proof", assignees: [{ to: "person", person: ann.person }] });
+  await sync(ann, bob);
+  const titles = () => heard.get(ann.person)!().matters.map(one => one.title);
+  assert.deepEqual(titles(), []);
+  await ann.call(trustDevice, { key: bob.pocket.host.key!, person: bob.person });
+  assert.deepEqual(titles(), ["Read the proof"]);
 });
 
 test("notify.news: each of two people hears the other once, never their own acts or those already there", { tags: ["notify.news"] }, async () => {

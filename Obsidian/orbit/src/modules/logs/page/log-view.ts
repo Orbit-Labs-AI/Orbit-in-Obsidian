@@ -1,6 +1,7 @@
 import {
   clearIncidents, clearRuns, exportReport, listEntries, logKinds, type LogEntry, type LogKind, type openLogs, type RunKey,
 } from "../../../contracts/logs.ts";
+import { identityChanged } from "../../../contracts/identity.ts";
 import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts";
 import { localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
@@ -41,6 +42,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const filter = state<Filter>(askedFilter), run = state<RunKey | null>(askedRun ?? null);
   let opener: string | null = null;
   const again = () => { turn.value++; };
+  stay.on(identityChanged, again);
   const found = surface.answer<Answer>(listEntries, () => {
     void turn.value;
     return { limit: PAGE, ...filter.value, ...day.value && { day: day.value }, ...before.value && { before: before.value } };
