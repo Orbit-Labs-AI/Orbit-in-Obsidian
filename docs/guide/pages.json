@@ -3341,6 +3341,7 @@
     {
       "id": "devices",
       "group": "keep",
+      "walked": "53de1aa81bcd",
       "en": "Keep your computers in step",
       "zh": "让几台设备保持同步",
       "question": {
