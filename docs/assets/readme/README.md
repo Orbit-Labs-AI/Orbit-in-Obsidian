@@ -63,6 +63,6 @@ The vault, the people, the notes, the tasks, the comments, the answers and the f
 
 The diagrams come from small Python drawing scripts, with one layout for all four files of a name. They are checked on GitHub’s light and dark grounds at 1200 px for overlap, clipping and contrast before they go in. The banner and the golden O are drawn from the Orbit Brand path with the letters turned into shapes, so every system shows the same shapes.
 
-The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data.
+The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data. One command takes all of them again in about ten minutes: `node Obsidian/orbit/test/pictures/take.ts`, followed by `zh` or `en` and the names of single plates if only those are wanted. It needs a Mac with Obsidian, Google Chrome and about 5 GB of free memory, and puts the finished plates into `pictures-taken/plates`.
 
 To change a picture, change its text or layout in the script, render the English and Chinese files in both colour schemes, and check them again at the width at which the page shows them.

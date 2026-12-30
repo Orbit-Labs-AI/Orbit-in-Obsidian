@@ -104,6 +104,24 @@
     flex: 1 1 auto;
   }
 
+  .orbit-plane-card[data-far] {
+    align-content: center;
+    padding-block: 4px;
+  }
+
+  .orbit-plane-card[data-far] .orbit-plane-card-head,
+  .orbit-plane-card[data-far] .orbit-plane-card-title {
+    min-inline-size: 0;
+  }
+
+  .orbit-plane-card[data-far] .orbit-plane-card-title {
+    display: block;
+    flex: 0 1 auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .orbit-plane-card-facts {
     gap: 8px;
     font-size: 12.5px;

@@ -4,336 +4,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { signal } from "@preact/signals";
-import { docmodelModule, noteMoments } from "../../../src/contracts/docmodel.ts";
-import { documentModule, fileRegister, pagePrivacy } from "../../../src/contracts/document.ts";
-import { exportHost, exportModule, getMarkdown } from "../../../src/contracts/export.ts";
-import { pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
-import { contract, files as filesService, give, implement, offer, Orbit, pages, Refusal, type Context, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { noteMoments } from "../../../src/contracts/docmodel.ts";
+import { fileRegister, pagePrivacy } from "../../../src/contracts/document.ts";
+import { getMarkdown } from "../../../src/contracts/export.ts";
+import { pathPrivacy } from "../../../src/contracts/guard.ts";
+import { noteLinks } from "../../../src/contracts/lifecycle.ts";
+import { files as filesService, Orbit, Refusal } from "../../../src/kernel/index.ts";
 import { modules as all } from "../../../src/modules/index.ts";
-import type { ExportModule } from "../../../src/modules/export/module.ts";
-import type { MarkdownChoices } from "../../../src/modules/export/markdown/parts.ts";
 import { makeBundle } from "../../../src/modules/export/markdown/bundle.ts";
 import { markdownFor } from "../../../src/modules/export/markdown/copy.ts";
 import { archive } from "../../../src/modules/export/markdown/archive.ts";
-import { desktopExportFiles } from "../../../src/platform/desktop/export-files.ts";
 import { saveVaultExport } from "../../../src/platform/export-files.ts";
 import { createMarkdownPlace } from "../../../src/platform/markdown-place.ts";
 import { ExportSession, pdfOmissionsText } from "../../../src/modules/export/session.ts";
 import { outgo } from "../../../src/shared/outgoing.ts";
 import { join as joinText, slugs, travel } from "../../../src/shared/travel.ts";
-import { Life, screens, type Screens } from "../../../src/ui/index.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { MemoryPages } from "../docmodel/pages.ts";
-import { createMockPdfWorld, type MockPdfWorld } from "./helpers/pdf-host.ts";
+import { Life } from "../../../src/ui/index.ts";
 import { createDom } from "../../../../orbit-testkit/dom.mjs";
 import * as pdfLinks from "../../../src/modules/export/pdf/links.ts";
 import { ExportSources } from "../../../src/modules/export/prepare-word.ts";
 import { OmissionLog } from "../../../src/modules/export/note/omissions.ts";
-import { createMockWordAdapter, tinyPng } from "./helpers/word-host.ts";
-import { collectText, readZipEntries, validateDocxPackage } from "./word/ooxml-validator.ts";
-
-const IMAGE_RE = /\.(?:png|jpe?g|gif|bmp|webp|svg)$/i;
-const png = tinyPng();
-const choices: MarkdownChoices = { reader: "github", as: "folder", several: "separate", properties: [] };
-
-function docxParts(bytes: Uint8Array) {
-  const entries = readZipEntries(bytes);
-  const xmlText = [...entries.entries()]
-    .filter(([name]) => name.endsWith(".xml") || name.endsWith(".rels"))
-    .map(([, data]) => new TextDecoder().decode(data))
-    .join("\n");
-  const validated = validateDocxPackage(bytes);
-  assert.deepEqual(validated.errors, []);
-  return {
-    text: collectText(validated.xml.get("word/document.xml")!),
-    xmlText,
-    media: [...entries.keys()].filter(name => name.startsWith("word/media/")),
-  };
-}
-
-function makeRenderer(notes: Readonly<Record<string, string>>, assets: Readonly<Record<string, Uint8Array>>) {
-  const allPaths = new Set([...Object.keys(notes), ...Object.keys(assets)]);
-  const resolveLocal = (target: string, from: string): string | null => {
-    const clean = target.replace(/\\/g, "/");
-    const dir = from.includes("/") ? from.slice(0, from.lastIndexOf("/") + 1) : "";
-    for (const candidate of [clean, clean + ".md", dir + clean, dir + clean + ".md"]) {
-      if (allPaths.has(candidate)) return candidate;
-    }
-    return null;
-  };
-  const renderMarkdown = async (markdown: string, container: HTMLElement, sourcePath: string) => {
-    const doc = container.ownerDocument;
-    const draw = (text: string): Node => {
-      const frag = doc.createElement("span");
-      const re = /<a\s+href="(?<ahref>[^"]+)">(?<alabel>[^<]*)<\/a>|!\[\[(?<wembed>[^\]]+)\]\]|!\[(?<imgalt>[^\]]*)\]\((?<imgsrc>[^)]+)\)|\[\[(?<wiki>[^\]]+)\]\]|\[(?<label>[^\]]*)\]\((?<address>[^)]+)\)/g;
-      let last = 0, m: RegExpExecArray | null;
-      while ((m = re.exec(text))) {
-        if (m.index > last) frag.append(doc.createTextNode(text.slice(last, m.index)));
-        const g = m.groups ?? {};
-        if (g.ahref !== undefined) {
-          const a = doc.createElement("a");
-          a.setAttribute("href", g.ahref);
-          a.textContent = g.alabel ?? "";
-          frag.append(a);
-        } else if (g.wembed !== undefined) {
-          const [rawTarget, alias] = g.wembed.split("|");
-          const target = rawTarget!.split("#")[0]!.trim();
-          const resolved = resolveLocal(target, sourcePath);
-          const div = doc.createElement("div");
-          div.className = "markdown-embed is-loaded";
-          div.setAttribute("src", resolved ?? target);
-          if (IMAGE_RE.test(target)) {
-            const img = doc.createElement("img");
-            img.setAttribute("src", "app://local/" + (resolved ?? target));
-            img.setAttribute("alt", alias ?? "");
-            div.append(img);
-          } else {
-            const body = doc.createElement("div");
-            body.className = "markdown-embed-content";
-            body.textContent = resolved && notes[resolved] !== undefined ? notes[resolved]! : "Missing embed " + target;
-            div.append(body);
-          }
-          frag.append(div);
-        } else if (g.imgsrc !== undefined) {
-          const img = doc.createElement("img");
-          img.setAttribute("src", g.imgsrc);
-          img.setAttribute("alt", g.imgalt ?? "");
-          frag.append(img);
-        } else if (g.wiki !== undefined) {
-          const raw = g.wiki;
-          const pipe = raw.indexOf("|");
-          const target = (pipe < 0 ? raw : raw.slice(0, pipe)).split("#")[0]!.trim();
-          const a = doc.createElement("a");
-          a.className = "internal-link";
-          a.setAttribute("data-href", target);
-          a.textContent = pipe < 0 ? target.split("/").at(-1)!.replace(/.md$/i, "") : raw.slice(pipe + 1);
-          frag.append(a);
-        } else {
-          const address = g.address ?? "";
-          const a = doc.createElement("a");
-          a.className = address.startsWith("http") ? "external-link" : "internal-link";
-          a.setAttribute("data-href", address);
-          a.textContent = g.label ?? "";
-          frag.append(a);
-        }
-        last = m.index + m[0].length;
-      }
-      if (last < text.length) frag.append(doc.createTextNode(text.slice(last)));
-      return frag;
-    };
-    for (const line of markdown.split("\n")) {
-      const p = doc.createElement("p");
-      p.append(draw(line));
-      container.append(p);
-    }
-  };
-  return { renderMarkdown, resolveLocal };
-}
-
-interface Harness {
-  readonly pdf: MockPdfWorld;
-  readonly world: World;
-  readonly orbit: Orbit;
-  readonly module: ExportModule;
-  readonly guardPrivate: Set<string>;
-  readonly context: () => Context;
-  readonly wordWritten: Map<string, Uint8Array>;
-  readonly vaultBinary: Map<string, Uint8Array>;
-  readonly setBeforePrint: (fn: (() => void) | null) => void;
-  close(): Promise<void>;
-}
-
-async function openHarness(opts: {
-  kind: "solo" | "team";
-  files: Record<string, string>;
-  assets?: Record<string, Uint8Array>;
-  mobile?: boolean;
-  vaultRoot?: string;
-  saveDialog?: () => Promise<string | null>;
-  folderDialog?: () => Promise<string | null>;
-  workspaceRef?: { kind: "solo" | "team"; name: string };
-  onRender?: (sourcePath: string) => void;
-}): Promise<Harness> {
-  const files = opts.files, assets = opts.assets ?? {};
-  const { renderMarkdown, resolveLocal } = makeRenderer(files, assets);
-  let beforePrint: (() => void) | null = null;
-  const pdf = await createMockPdfWorld({
-    files,
-    language: "en",
-    useRealEngine: true,
-    word: { assets, isMobile: Boolean(opts.mobile) },
-    ...(opts.mobile ? { available: { available: false, reason: { zh: "手机", en: "phone" } } } : {}),
-    ...(opts.saveDialog ? { saveDialog: opts.saveDialog } : {}),
-    ...(opts.folderDialog ? { folderDialog: opts.folderDialog } : {}),
-    renderMarkdown: async (md, container, sourcePath) => {
-      await renderMarkdown(md, container, sourcePath);
-      opts.onRender?.(sourcePath);
-    },
-  });
-  const baseDesktop = await pdf.adapter.desktop();
-  const realFiles = opts.vaultRoot
-    ? desktopExportFiles(
-      async () => ({
-        shell: { openPath() {} },
-        remote: {
-          getCurrentWindow: () => ({}),
-          dialog: {
-            showSaveDialog: async () => {
-              const filePath = await opts.saveDialog?.();
-              return filePath ? { canceled: false, filePath } : { canceled: true };
-            },
-            showOpenDialog: async () => {
-              const dir = await opts.folderDialog?.();
-              return dir ? { canceled: false, filePaths: [dir] } : { canceled: true, filePaths: [] };
-            },
-          },
-        },
-      }) as unknown as typeof import("electron"),
-      opts.vaultRoot,
-    )
-    : null;
-  const desktop = {
-    ...baseDesktop!,
-    ...(realFiles ?? {}),
-    openPrintWindow: async (options: { width: number; height: number }) => {
-      const handle = await baseDesktop!.openPrintWindow(options);
-      return {
-        ...handle,
-        printToBytes: async () => {
-          beforePrint?.();
-          return new TextEncoder().encode(handle.doc.getElementById("p")?.innerHTML ?? "");
-        },
-      };
-    },
-  };
-  pdf.adapter.desktop = async () => (opts.mobile ? null : desktop);
-  pdf.adapter.resolveLink = (target, from) => resolveLocal(target, from);
-  const vaultBinary = new Map<string, Uint8Array>(), vaultFolders = new Set<string>();
-  const binaryVault = {
-    adapter: {
-      list: async (dir: string) => {
-        const prefix = !dir || dir === "/" ? "" : dir.replace(/\/+$/, "") + "/";
-        return {
-          files: [...vaultBinary.keys()].filter(p => p.startsWith(prefix)),
-          folders: [...vaultFolders].map(p => prefix + p).filter(p => p.startsWith(prefix)),
-        };
-      },
-      exists: async (path: string) => vaultBinary.has(path) || vaultFolders.has(path),
-    },
-    createBinary: async (path: string, data: ArrayBuffer) => { vaultBinary.set(path, new Uint8Array(data)); },
-    createFolder: async (path: string) => { vaultFolders.add(path); },
-  };
-  pdf.adapter.markdownPlace = pack => createMarkdownPlace(async () => pdf.adapter.desktop(), binaryVault, pack);
-  if (opts.mobile) {
-    pdf.adapter.availability = () => ({ available: true, mode: "mobile" }) as never;
-  }
-
-  const allPaths = new Set([...Object.keys(files), ...Object.keys(assets)]);
-  const guardPrivate = new Set<string>();
-  const workspaceRef = opts.workspaceRef ?? { kind: opts.kind, name: "Vault" };
-  let ctx: Context | undefined;
-  const guardContract = contract({
-    id: "guard",
-    points: [transferGuard],
-    gives: [give(transferGuard, { id: "guard.test-guard", feature: "guard.private-folder", data: null })],
-  });
-  const never = (): never => { throw new Error("no transfer"); };
-  const guardCode: Guard = {
-    generation: 1, limit: 0,
-    privacy: (path, ignored) => guardPrivate.has(path) ? "private" : pathPrivacy(path, { folder: "", ignored: ignored ?? false }),
-    excluded: () => false,
-    beforeWrite: async () => {},
-    ignoresChanged: () => {},
-    delivered: () => {},
-    going: never as unknown as Guard["going"],
-    coming: never as unknown as Guard["coming"],
-  };
-  const guardMod: Module = {
-    of: guardContract,
-    load: async () => ({
-      default: implement(guardContract, context => {
-        ctx = context;
-        return { gives: { "guard.test-guard": guardCode } };
-      }),
-    }),
-  };
-  const needed = new Set<string>([exportModule.id, documentModule.id, docmodelModule.id]);
-  const mods = [...all.filter(({ of }) => needed.has(of.id)), guardMod];
-
-  const memPages = new MemoryPages();
-  for (const [path, text] of Object.entries(files)) memPages.files.set(path, text);
-  const info = (path: string): FileInfo => ({ path, bytes: path in files ? files[path]!.length : assets[path]!.byteLength, changed: 1, folder: false });
-  const vault: Files = {
-    all: () => [...Object.keys(files), ...Object.keys(assets)].map(info),
-    get: path => (Object.hasOwn(files, path) || Object.hasOwn(assets, path) ? info(path) : undefined),
-    read: async path => files[path]!,
-    bytes: async path => (path in assets ? Uint8Array.from(assets[path]!) : new TextEncoder().encode(files[path]!)),
-    write: async () => false,
-    move: async () => false,
-    trash: async () => {},
-  };
-  const links: NoteLinks = {
-    complete: true, usedBy: () => [], uses: () => [], leads: () => null,
-    follow(link, from, mayRead) {
-      const raw = link.split("|", 1)[0]!.split("#")[0]!.trim();
-      const path = resolveLocal(raw, from);
-      return path && allPaths.has(path) && mayRead(path) ? { path, found: true } : null;
-    },
-    write: path => path,
-    watch: () => () => {},
-  };
-
-  const wordHost = createMockWordAdapter({ assets, isMobile: Boolean(opts.mobile) });
-  const world = new World(5);
-  const mac = new Device(world, mods, "ada");
-  const base = mac.setup();
-  let module: ExportModule | undefined;
-  const { host } = pdf.exports.ui;
-  const orbit = await world.finish(Orbit.open(mac.host(), mac.modules, {
-    ...base,
-    workspace: workspaceRef,
-    services: [
-      ...base.services!,
-      offer(filesService, { for: () => vault }),
-      offer(noteLinks, links),
-      offer(pages, memPages),
-      offer(screens, { for: () => ({ host, here: pdf.exports.ui.here, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
-      offer(exportHost, { for: () => ({ open: async () => ({ adapter: pdf.adapter, word: wordHost.adapter }), runs: found => { module = found as ExportModule | undefined; } }) }),
-    ],
-  }));
-  await world.finish(orbit.caughtUp());
-  for (const id of ["guard", "document", "docmodel", "export"]) await world.finish(orbit.part(id as never).start());
-  await world.finish(orbit.still());
-  assert.ok(module, "export module started");
-  module.say = said => { pdf.messages.push(module!.inLanguage(said)); };
-  return {
-    pdf, world, orbit, module, guardPrivate,
-    context: () => ctx!,
-    wordWritten: wordHost.vaultWritten,
-    vaultBinary,
-    setBeforePrint: fn => { beforePrint = fn; },
-    async close() {
-      await world.finish(orbit.close());
-      pdf.dispose();
-    },
-  };
-}
-
-async function pdfRun(h: Harness, input: Parameters<ExportModule["run"]>[0]) {
-  const work = h.module.run(input);
-  let done = false;
-  work.then(() => { done = true; }, () => { done = true; });
-  const deadline = Date.now() + 15_000;
-  while (!done && Date.now() < deadline) {
-    await h.world.run(h.world.now + 50);
-    await h.pdf.clock.advance(50);
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  if (!done) throw new Error("export did not settle within 15s");
-  return work;
-}
-
+import { choices, docxParts, openHarness, pdfRun, png, settleWith } from "./helpers/export-harness.ts";
+import { inWords } from "../../../src/modules/export/pdf/i18n.ts";
 test("alone a person exports Private and 私有 notes with their text to Markdown, Word and PDF; team refuses them and agents do not read them alone", async t => {
   const files = {
     "Private/Note.md": "# Note\n\nPRIVATE_ALONE_BODY_77\n",
@@ -1014,4 +706,99 @@ test("desktop private export refuses shared vault folders and symlinks into them
   const pubPdf = join(sharedDir, "pub.pdf");
   await pdfRun(h, { files: ["Notes/Public.md"], format: "pdf", destination: pubPdf });
   assert.ok((await readFile(pubPdf, "utf8")).includes("ORDINARY_DESKTOP_BODY_22"));
+});
+
+test("team own-private export explains refusal plainly in both languages across preview, save, run and getMarkdown without leaking private text or titles", async t => {
+  const zh = "团队空间中的私有笔记暂不支持在此导出。";
+  const en = "Private notes in a team workspace cannot be exported here yet.";
+  const canary = "TEAM_OWN_PRIVATE_BODY_9917";
+  const h = await openHarness({
+    kind: "team",
+    files: {
+      "Private/秘密账本.md": `# 秘密账本\n\n${canary}\n`,
+      "私有/账本乙.md": `# 账本乙\n\n${canary}_B\n`,
+      "Notes/Public.md": "# Public\n\nPUBLIC_WORDS_STAY\n",
+    },
+  });
+  t.after(() => h.close());
+  const leakRe = /秘密账本|账本乙|TEAM_OWN_PRIVATE_BODY_9917|Private\/|私有\//i;
+  const rawRe = /没有这篇笔记|There is no such note|列表中存在找不到的笔记/i;
+  const assertPair = (value: unknown) => {
+    assert.deepEqual(value, [zh, en]);
+    assert.ok(!leakRe.test(JSON.stringify(value)) && !rawRe.test(JSON.stringify(value)));
+  };
+  const expectPlainRefusal = (error: unknown) => {
+    assert.equal((error as { code?: unknown } | null)?.code, "no-note");
+    assertPair(inWords(error));
+    return true;
+  };
+
+  const hostLanguage = h.module.ui.host.language as { value: string };
+  for (const file of ["Private/秘密账本.md", "私有/账本乙.md"]) {
+    for (const format of ["markdown", "docx", "pdf"] as const) {
+      await assert.rejects(pdfRun(h, { files: [file], format, destination: `/out/refused.${format}` }), expectPlainRefusal);
+    }
+    await assert.rejects(h.world.finish(h.orbit.me.call(getMarkdown, { file })), (error: unknown) => {
+      assert.ok(error instanceof Refusal);
+      assert.equal(error.code, "no-note");
+      assert.deepEqual({ zh: error.says.zh, en: error.says.en }, { zh, en });
+      assertPair(inWords(error));
+      return true;
+    });
+    const ref = h.module.notesIn([file])[0]!;
+    for (const format of ["pdf", "docx", "md"] as const) {
+      const life = new Life({
+        win: h.pdf.exports.ui.here.win,
+        report: () => {},
+        clock: { now: () => h.pdf.clock.now(), after: (ms, fn) => { const id = h.pdf.clock.setTimeout(fn, ms); return () => { h.pdf.clock.clearTimeout(id); }; } },
+      });
+      t.after(() => life.end());
+      const session = new ExportSession(h.module, life, [ref], ref.basename, format);
+      for (let i = 0; i < 80 && (!session.failed.peek() || session.drawing.peek()); i++) {
+        await h.world.run(h.world.now + 50);
+        await h.pdf.clock.advance(50);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.ok(session.failed.peek(), `preview refuses ${file} as ${format}`);
+      assertPair(session.failed.peek());
+      assert.equal(session.printed.peek(), null);
+      assert.equal(session.mdBundle.peek(), null);
+      assert.equal(session.look.peek(), null);
+      for (const [lang, message] of [["zh", zh], ["en", en]] as const) {
+        hostLanguage.value = lang;
+        await assert.rejects(settleWith(h, () => session.save(), `session save ${format}`), (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message, message.replace(/[。.]$/, ""));
+          return true;
+        });
+      }
+      life.end();
+    }
+    assert.equal(h.pdf.writtenFiles.size, 0, "nothing written for refused team private note");
+  }
+  hostLanguage.value = "zh";
+
+  const agent = h.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool");
+  await assert.rejects(h.world.finish(agent.call(getMarkdown, { file: "Private/秘密账本.md" })), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "no-note");
+    assert.deepEqual(error.says, { zh: "没有这篇笔记。", en: "There is no such note." });
+    return true;
+  });
+
+  await assert.rejects(h.world.finish(h.orbit.me.call(getMarkdown, { file: "Notes/NoSuchNote.md" })), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "no-note");
+    assert.equal(error.says.en, "There is no such note.");
+    return true;
+  });
+  await assert.rejects(pdfRun(h, { files: ["Notes/NoSuchNote.md"], format: "docx", destination: "/out/missing.docx" }), (error: unknown) => {
+    assert.equal((error as { code?: unknown }).code, "no-note");
+    assert.match(inWords(error)[1], /do not exist|no such note/i);
+    return true;
+  });
+
+  const pub = await pdfRun(h, { files: ["Notes/Public.md"], format: "docx", destination: "/out/public.docx" });
+  assert.deepEqual(pub.written, ["/out/public.docx"]);
+  assert.ok(docxParts(h.pdf.writtenFiles.get("/out/public.docx")!).text.includes("PUBLIC_WORDS_STAY"));
 });

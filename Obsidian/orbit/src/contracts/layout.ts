@@ -1,7 +1,7 @@
 import {
   collection, command, contract, dialog, event, flag, give, json, list, maybe, moment, named, one,
   operation, orNull, property, service, setting, settingsPart, shape, signal, statusItems, text, way, whole, writes,
-  type Given, type Json, type Of, type Rec, type Service,
+  type Given, type Json, type Of, type Rec, type Service, type StatusData,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 
@@ -63,6 +63,10 @@ export const teamOfferShape = shape({
   publishedBy: orNull(idText), publishedAt: orNull(moment()), hasSidebars: flag(), startupCount: whole(0, 20),
 });
 export type TeamOffer = Of<typeof teamOfferShape>;
+
+/** A status item whose icon alone stands in the bar; its words are said to a pointer and a screen reader. */
+export interface SignStatusData extends StatusData { readonly sign: true }
+export const statusSign = (data: StatusData): data is SignStatusData => (data as { readonly sign?: unknown }).sign === true;
 
 export interface RenderedStatusEntry {
   readonly id: string;

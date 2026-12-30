@@ -701,8 +701,8 @@ test("question card never offers unavailable remembered rules for rights or limi
     await desk.pass();
     desk.dom.flushFrames();
 
-    const moreBtn = findButton(view.el, "More options");
-    assert.ok(moreBtn, "More options button present");
+    const moreBtn = findButton(view.el, "More");
+    assert.ok(moreBtn, "More button present");
     moreBtn.click();
     await settle(desk.dom.flushFrames);
 

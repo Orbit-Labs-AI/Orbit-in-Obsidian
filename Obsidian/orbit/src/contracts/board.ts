@@ -563,8 +563,8 @@ export const boardModule = contract({
   points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
-    way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
-    way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),
+    way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban", direct: true, menuOrder: 10 }),
+    way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban", direct: true, menuOrder: 10 }),
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
     touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,

@@ -357,7 +357,7 @@ export const takeOver = operation({
 const openOptions = shape({ history: maybe(flag({ zh: "从最近一次整理开始", en: "Start with the most recent run" })) });
 export const tidySettingsName = { zh: "整理笔记属性…", en: "Tidy the properties of notes…" };
 export const openTidy = operation({
-  id: "property.open", feature: "property.normalize-all", does: "read", agent: "may",
+  id: "property.open", feature: "property.normalize-all", does: "read", agent: "may", opens: "page",
   name: { zh: "撤销笔记属性整理…", en: "Undo property tidying…" }, what: { zh: "打开整理窗口。将 history 设为 true 可查看之前的整理并选择撤销。", en: "Opens the tidying window. Set history to true to review past runs and choose one to undo." },
   input: openOptions,
 });

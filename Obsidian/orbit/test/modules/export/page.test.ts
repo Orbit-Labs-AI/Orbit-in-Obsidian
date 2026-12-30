@@ -255,6 +255,81 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     }, [width, height, touch]));
   }
 
+  test("at 390 by 844 the phone format choices and view tabs never clip or overflow in English or Chinese", { tags: ["export.pdf-dialog"] }, async t => {
+    const FORMAT_LABELS = [["pdf", "PDF"], ["docx", "Word"], ["md", "Markdown"]] as const;
+    const barGeometry = (viewLabels: string[], formatLabel: string) => {
+      const wrong: string[] = [], frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
+      const bar = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row:has(.orbit-picker-trigger)");
+      if (!bar) return ["narrow bar missing"];
+      if (bar.scrollWidth > bar.clientWidth + 1) wrong.push(`bar scroll ${bar.scrollWidth} > ${bar.clientWidth}`);
+      const inside = (el: HTMLElement, name: string) => {
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || rect.left < frame.left - 1 || rect.right > frame.right + 1 || rect.left < -1 || rect.right > innerWidth + 1) wrong.push(`${name} rect ${JSON.stringify([rect.left, rect.right])} outside dialog ${JSON.stringify([frame.left, frame.right])}`);
+      };
+      const noTextClip = (el: HTMLElement, name: string) => {
+        const rect = el.getBoundingClientRect(), range = document.createRange();
+        range.selectNodeContents(el);
+        const textRight = range.getBoundingClientRect().right;
+        if (el.scrollWidth > el.clientWidth + 1) wrong.push(`${name} scrollWidth ${el.scrollWidth} > clientWidth ${el.clientWidth}`);
+        if (textRight > rect.right + 1) wrong.push(`${name} text right ${textRight} > box right ${rect.right}`);
+      };
+      const tabs = [...bar.querySelectorAll<HTMLElement>(".orbit-segmented-option")];
+      if (tabs.map(one => one.innerText.trim()).join("|") !== viewLabels.join("|")) wrong.push(`view tabs ${tabs.map(one => one.innerText.trim()).join("|")}`);
+      for (const tab of tabs) { inside(tab, "view tab"); noTextClip(tab, "view tab " + tab.innerText); }
+      const trigger = bar.querySelector<HTMLElement>(".orbit-picker-trigger"), val = trigger?.querySelector<HTMLElement>(".orbit-picker-val");
+      if (!trigger || !val) wrong.push("format trigger missing");
+      else {
+        inside(trigger, "format trigger");
+        if (val.textContent.trim() !== formatLabel) wrong.push(`format value "${val.textContent.trim()}" != "${formatLabel}"`);
+        noTextClip(val, "format value " + formatLabel);
+        const { left, top, width, height } = trigger.getBoundingClientRect(), hit = document.elementFromPoint(left + width / 2, top + height / 2);
+        if (!hit || !(trigger.contains(hit) || hit.contains(trigger))) wrong.push("format trigger covered");
+      }
+      return wrong;
+    };
+    const optionGeometry = (expected: readonly (readonly [string, string])[]) => {
+      const wrong: string[] = [];
+      const options = [...document.querySelectorAll<HTMLElement>('[role="option"][data-opt]')].filter(one => one.getClientRects().length && ["pdf", "docx", "md"].includes(one.dataset.opt!));
+      for (const [id, label] of expected) {
+        const found = options.filter(one => one.dataset.opt === id);
+        if (found.length !== 1) { wrong.push(`option ${id} count ${found.length}`); continue; }
+        const option = found[0]!, rect = option.getBoundingClientRect(), title = option.querySelector<HTMLElement>(".orbit-picker-list-title");
+        if (!rect.width || rect.left < -1 || rect.right > innerWidth + 1 || rect.left < 0 || rect.right > document.documentElement.clientWidth + 1) wrong.push(`option ${id} outside viewport ${JSON.stringify([rect.left, rect.right])}`);
+        if (!title || title.textContent.trim() !== label) { wrong.push(`option ${id} title ${title?.textContent}`); continue; }
+        const tr = title.getBoundingClientRect(), range = document.createRange();
+        range.selectNodeContents(title);
+        if (title.scrollWidth > title.clientWidth + 1 || range.getBoundingClientRect().right > tr.right + 1 || range.getBoundingClientRect().right > rect.right + 1) {
+          wrong.push(`option ${label} clipped: scroll ${title.scrollWidth} client ${title.clientWidth} textRight ${range.getBoundingClientRect().right} right ${tr.right}`);
+        }
+      }
+      return wrong;
+    };
+    const optionPoint = (id: string) => {
+      const el = document.querySelector<HTMLElement>(`[role="option"][data-opt="${id}"]`);
+      if (!el) return null;
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    };
+    for (const lang of ["zh", "en"] as const) {
+      await t.test(`390x844 phone format controls in ${lang}`, sub => use(sub, "&format=pdf" + (lang === "zh" ? "&lang=zh" : ""), async ({ screen, until }) => {
+        const viewLabels = lang === "zh" ? ["预览", "选项"] : ["Preview", "Options"];
+        await until(() => document.querySelector(".orbit-action-row .orbit-picker-trigger") !== null && document.querySelectorAll(".orbit-action-row .orbit-segmented-option").length === 2);
+        for (const [id, label] of FORMAT_LABELS) {
+          await screen.click(await screen.at(".orbit-action-row .orbit-picker-trigger"));
+          await until(() => [...document.querySelectorAll('[role="option"][data-opt]')].filter(one => one.getClientRects().length).length === 3);
+          await screen.rest(120);
+          deepStrictEqual(await screen.run(optionGeometry, FORMAT_LABELS), [], `${lang} picker options clipped`);
+          const point = await screen.run(optionPoint, id);
+          ok(point, "option point found for " + id);
+          await screen.click(point!);
+          await until((want: string) => document.querySelector(".orbit-action-row .orbit-picker-val")?.textContent.trim() === want && !document.querySelector('.orbit-layer [role="listbox"]'), label);
+          await screen.rest(150);
+          deepStrictEqual(await screen.run(barGeometry, viewLabels, label), [], `${lang} bar clipped at ${label}`);
+        }
+      }, [390, 844, true]));
+    }
+  });
+
   test("below 860 px, Preview and Options switch as tabs while format sits on the right", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until, press }) => {
     const bar = await screen.run(() => {
       const tabs = [...document.querySelectorAll<HTMLElement>(".orbit-action-row .orbit-segmented-option")].map(el => el.innerText.trim());

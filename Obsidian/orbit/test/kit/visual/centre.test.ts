@@ -75,7 +75,7 @@ describe("one-centre baseline ratchet and formatting", () => {
       { page: "settings/general", size: "1100x800", owner: "ui", measure: fakeMeasure({ levels: 2, bars: 1, actions: 0, lineKinds: 4, columns: 1, accent: 2 }) },
     ];
     const baseline: BaselineEntry[] = [
-      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2 },
+      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2, why: "user's word 2026-12-30 09:00" },
     ];
     const diff = checkBaseline(measured, baseline);
     assert.deepEqual(diff.regressions, []);
@@ -90,10 +90,10 @@ describe("one-centre baseline ratchet and formatting", () => {
       { page: "inbox", size: "1100x800", owner: "talk", measure: fakeMeasure({ levels: 1, bars: 1, actions: 2, lineKinds: 4, columns: 1, accent: 1 }) },
     ];
     const baseline: BaselineEntry[] = [
-      { page: "board/list", size: "1100x800", owner: "work", metric: "bars", count: 3, limit: 2 },
-      { page: "board/list", size: "1100x800", owner: "work", metric: "accent", count: 14, limit: 2 },
-      { page: "decisions", size: "1100x800", owner: "work", metric: "bars", count: 4, limit: 2 },
-      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2 },
+      { page: "board/list", size: "1100x800", owner: "work", metric: "bars", count: 3, limit: 2, why: "user's word 2026-12-30 09:00" },
+      { page: "board/list", size: "1100x800", owner: "work", metric: "accent", count: 14, limit: 2, why: "user's word 2026-12-30 09:00" },
+      { page: "decisions", size: "1100x800", owner: "work", metric: "bars", count: 4, limit: 2, why: "user's word 2026-12-30 09:00" },
+      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2, why: "user's word 2026-12-30 09:00" },
       { page: "gallery/removed#0", size: "1100x800", owner: "ui", metric: "bars", count: 3, limit: 2 },
     ];
     const diff = checkBaseline(measured, baseline);
@@ -111,6 +111,23 @@ describe("one-centre baseline ratchet and formatting", () => {
     const excessText = formatExcesses("board/list", "1100x800", measured[0]!.measure);
     assert.ok(excessText.includes('board/list (1100x800): bars = 4 > limit 2 — "bars-1"'));
   });
+});
+
+
+test("an app baseline entry without the user's word is red while gallery entries carry none", () => {
+  const measured: MeasuredSurface[] = [
+    { page: "board/columns", size: "1100x800", owner: "work", measure: fakeMeasure({ levels: 1, bars: 1, actions: 2, lineKinds: 2, columns: 3, accent: 1 }) },
+  ];
+  const bare: BaselineEntry[] = [
+    { page: "board/columns", size: "1100x800", owner: "work", metric: "columns", count: 3, limit: 1 },
+  ];
+  const unreasonedDiff = checkBaseline(measured, bare);
+  assert.equal(unreasonedDiff.unreasoned.length, 1, "app baseline entry without why is flagged");
+  assert.match(formatBaselineDiff(unreasonedDiff), /UNREASONED/);
+  const reasoned = checkBaseline(measured, [{ ...bare[0]!, why: '2026-12-29 17:07 "挺好的"' }]);
+  assert.equal(reasoned.unreasoned.length, 0);
+  const galleryBare = checkBaseline(measured, [{ ...bare[0]!, page: "gallery/columns#0" }]);
+  assert.equal(galleryBare.unreasoned.length, 0, "gallery baseline entries need no why");
 });
 
 describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
@@ -610,6 +627,47 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         "#root", { kind: "page" });
       assert.equal(nested.metrics.levels.count, 3);
       assert.ok(nested.excesses.some(e => e.metric === "levels"), "a panel inside a panel still fails");
+    } finally {
+      await chrome.close();
+    }
+  });
+test("dialogs of one thing allow five line kinds and document sheet preview lines are content, not dialog lines", async () => {
+    const chrome = await openChrome();
+    try {
+      const screen = await chrome.page("about:blank");
+      await screen.size(1100, 800, false);
+      const fiveHtml = '<div id="root" role="dialog" aria-modal="true"><h2>Title</h2><p class="a">Alpha words</p><p class="b">Beta words</p><p class="c">Gamma words</p><p class="d">Delta words</p></div>';
+      const fiveCss = "#root{padding:16px}h2{font-size:22px;font-weight:700;margin:4px 0}.a{font-size:14px;color:#656d76;margin:4px 0}.b{font-size:16px;color:#1f2328;margin:4px 0}.c{font-size:12px;color:#1f2328;margin:4px 0}.d{font-size:18px;color:#1f2328;margin:4px 0}";
+      for (const [page, vw] of [["dialog/task", 1100], ["dialog/decision", 390], ["dialog/comment", 390]] as const) {
+        const m = await evalCentre(screen, fiveHtml, fiveCss, "#root", { kind: "dialog", page, viewportWidth: vw, viewportHeight: 800 });
+        assert.equal(m.metrics.lineKinds.limit, 5, page + " lineKinds limit");
+        assert.equal(m.metrics.lineKinds.count, 5, page + " five kinds counted: " + JSON.stringify(m.metrics.lineKinds.items));
+        assert.equal(m.excesses.some(e => e.metric === "lineKinds"), false);
+      }
+      const twoControlRows = '<div id="root" role="dialog" aria-modal="true"><div class="tabs"><button style="font-weight:600">Subtasks</button><button>Comments</button></div><div class="acts"><button class="main">Done</button><button>All actions</button></div></div>';
+      const twoCss = "#root{padding:16px}.tabs,.acts{display:flex;gap:8px;margin:12px 0}button{font-size:14px;padding:4px 8px;background:transparent;border:none;color:#1f2328}.main{background:#7c3aed;color:#ffffff}";
+      const merged = await evalCentre(screen, twoControlRows, twoCss, "#root", { kind: "dialog", page: "dialog/task" });
+      assert.equal(merged.metrics.lineKinds.count, 1, "in a dialog of one thing tabs and its row of acts are one kind of control line: " + JSON.stringify(merged.metrics.lineKinds.items));
+      const otherDialog = await evalCentre(screen, twoControlRows, twoCss, "#root", { kind: "dialog", page: "dialog/other" });
+      assert.ok(otherDialog.metrics.lineKinds.count >= 1 && otherDialog.metrics.lineKinds.limit === 4, "other dialogs keep limit 4");
+
+      for (const page of ["dialog/export-word", undefined] as const) {
+        const m = await evalCentre(screen, fiveHtml, fiveCss, "#root", { kind: "dialog", ...(page && { page }) });
+        assert.equal(m.metrics.lineKinds.limit, 4, String(page) + " lineKinds limit stays 4");
+        assert.equal(m.excesses.some(e => e.metric === "lineKinds"), true);
+      }
+
+      const withSheet = '<div id="root" role="dialog" aria-modal="true"><h2>Export title</h2><p class="own">Dialog own summary line</p><div class="orbit-export-sheet"><h3 class="ph">Preview doc heading</h3><ul><li>Preview item alpha</li><li>Preview item beta</li></ul></div></div>';
+      const sheetCss = "#root{padding:16px}h2{font-size:22px;font-weight:700;margin:0 0 8px}.own{font-size:13px;color:#555555;margin:0 0 8px}.ph{font-size:28px;font-weight:700;color:#123456;margin:8px 0}li{font-size:15px;color:#234567;margin:4px 0}";
+      const excluded = await evalCentre(screen, withSheet, sheetCss, "#root", { kind: "dialog", page: "dialog/export-word" });
+      const exWords = excluded.metrics.lineKinds.items.map(i => i.words).join(" | ");
+      assert.ok(exWords.includes("Export title") && exWords.includes("Dialog own summary line"), "dialog's own heading and line still counted: " + exWords);
+      assert.ok(!exWords.includes("Preview doc heading") && !exWords.includes("Preview item"), "preview headings and lists not counted as dialog lines: " + exWords);
+
+      const outsideSheet = '<div id="root" role="dialog" aria-modal="true"><h2>Export title</h2><h3 class="ph">Preview doc heading</h3><ul><li>Preview item alpha</li></ul></div>';
+      const counted = await evalCentre(screen, outsideSheet, sheetCss, "#root", { kind: "dialog", page: "dialog/export-word" });
+      const cWords = counted.metrics.lineKinds.items.map(i => i.words).join(" | ");
+      assert.ok(cWords.includes("Preview doc heading") && cWords.includes("Preview item alpha"), "outside the sheet preview such lines still count: " + cWords);
     } finally {
       await chrome.close();
     }

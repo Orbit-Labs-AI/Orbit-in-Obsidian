@@ -272,7 +272,7 @@ export const enforceRules = setting({
 });
 
 const protectWay = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "open", input, name, icon, order });
+  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "open", input, name, icon, order, menuGroup: 3 });
 
 export const editRequests = collection({
   id: "access.requests", feature: "access.ask", name: { zh: "修改申请", en: "Requests to edit" },
@@ -445,10 +445,10 @@ export const accessModule = contract({
     protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", -2),
     give(oldKinds, { id: "access.old", feature: "access.read-recovery", data: { feature: oldPlaceWriter.team.feature } }),
     command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" }, menuGroup: 3 }),
     give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     { ...recordRule(places, "owner"), id: "access.places" as const },
-    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" }, menuGroup: 3 }),
     recordRule(pushAttestations, (change, by) => recordAccess(!by.agent && change.is === "create")),
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person

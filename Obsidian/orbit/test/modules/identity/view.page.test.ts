@@ -58,8 +58,8 @@ class Page {
   }
 }
 const W = {
-  zh: { mine: "是我的", rename: "改名", failed: "未能保存", advanced: "高级" },
-  en: { mine: "It’s mine", rename: "Rename", failed: "Could not save", advanced: "Advanced" },
+  zh: { mine: "是我的", rename: "改名", failed: "未能保存", advanced: "高级设置" },
+  en: { mine: "It’s mine", rename: "Rename", failed: "Could not save", advanced: "Advanced settings" },
 } as const;
 
 describe("the page Identity and devices in a window, on real kernels with real signatures", { concurrency: 3 }, () => {
@@ -68,7 +68,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     await screen.run(() => identity.bring("iPad", "iPhone"));
     await page.until("both ask", () => document.querySelectorAll(".orbit-setting-item[data-waits]").length === 2);
     assert.equal(await screen.run(() => document.querySelectorAll("#view button:is([data-tone=main], [data-tone=danger])").length), 1, "one filled button, although two devices wait");
-    const more = language === "en" ? "More actions" : "更多操作", remove = language === "en" ? "Remove" : "移除";
+    const more = language === "en" ? "More" : "更多", remove = language === "en" ? "Remove" : "移除";
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-setting-item[data-waits] button")].slice(0, 3).map(one => one.textContent?.trim())), [mine, language === "en" ? "Not mine" : "不是我的", more]);
     await page.press("iPad", more);
     await page.until("removal stays in More", (label: string) => [...document.querySelectorAll('[role=menuitem]')].some(one => one.textContent?.trim() === label), remove);
@@ -179,7 +179,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     stopped: [
       ["9-stopped", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); await identity.press("iPad", "remove", {}, "Mac"); await identity.meet(); }, /已在“iPad”上移除|was removed on iPad/],
-      ["10-kept", async () => { const pad = (await identity.rows("iPad")).find(row => row.is === "this")!; await identity.press("Mac", "confirm", { seen: [pad.source] }); }, /只能在“高级”里重新开始|only if you start this device anew/],
+      ["10-kept", async () => { const pad = (await identity.rows("iPad")).find(row => row.is === "this")!; await identity.press("Mac", "confirm", { seen: [pad.source] }); }, /只能在“高级设置”里重新开始|only if you start this device anew/],
     ],
     restored: [
       ["11-restored", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); await identity.press("Mac", "agent", { agent: "alphaino", answers: true }); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.press("Mac", "agent", { agent: "alphaino", answers: false }); await identity.again(kept); }, /保持关闭，直到你重新允许|stay off until you allow them again/],

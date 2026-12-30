@@ -20,6 +20,7 @@ type SettingManager = {
   openPagePath?(tabId: string, path: readonly string[], keepTab?: boolean): unknown;
   scrollToDefinition?(tab: PluginSettingTab, def: unknown): void;
   removeSettingTab?(tab: PluginSettingTab): void;
+  readonly containerEl?: HTMLElement;
   pageStack?: readonly { readonly page?: {
     title: string;
     readonly tab: PluginSettingTab;
@@ -80,6 +81,8 @@ export function createObsidianSettingsTab(
     readonly device: SettingsTab["device"];
     readonly guide?: GuideHelp | undefined;
     readonly language?: (() => "zh" | "en") | undefined;
+    /** The interface's own unfolding hint for a control that stands outside its tree; its stop is called when the tab is drawn again. */
+    readonly hint?: ((element: HTMLElement, text: () => string) => () => void) | undefined;
     readonly whenShown?: ((open: boolean) => void) | undefined;
   },
 ): SettingsTabController {
@@ -93,13 +96,19 @@ export function createObsidianSettingsTab(
     options.whenShown?.(next);
   };
   type Standing = { readonly draw: TabRow["draw"]; readonly nodes: readonly Node[]; readonly stop: () => void };
-  const active = new Map<HTMLElement, Standing>();
+  const active = new Map<HTMLElement, Standing>(), hints = new Set<() => void>();
+  let signNumber = 0;
   /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
   let left: Map<HTMLElement, Standing> | null = null;
   const defsById = new Map<string, ExtendedPageDef | ExtendedRenderDef>();
 
   const end = (stop: () => void) => {
     try { stop(); } catch (error) { console.error(error); }
+  };
+
+  const dropHints = () => {
+    for (const stop of hints) end(stop);
+    hints.clear();
   };
 
   const drainActive = () => {
@@ -110,6 +119,7 @@ export function createObsidianSettingsTab(
 
   const update = () => {
     if (left) return;
+    dropHints();
     const doc = tab.containerEl.ownerDocument, focused = doc.activeElement;
     const open = (manager()?.pageStack ?? []).flatMap(({ page }) => page?.tab === tab ? [page] : []);
     const positions = [tab.containerEl, ...open.map(page => page.containerEl)].map(el => ({ el, top: el.scrollTop }));
@@ -232,12 +242,19 @@ export function createObsidianSettingsTab(
             btn.extraSettingsEl.remove();
             return;
           }
-          const button = btn.extraSettingsEl.ownerDocument.createElement("button");
+          const view = btn.extraSettingsEl.ownerDocument, button = view.createElement("button");
           button.type = "button";
           button.className = "clickable-icon orbit-guide-help";
-          button.setAttribute("aria-label", (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works");
           setIcon(button, "circle-help");
+          const word = view.createElement("span"), id = `orbit-guide-help-${++signNumber}`;
+          word.id = id;
+          word.className = "orbit";
+          word.hidden = true;
+          word.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.setAttribute("aria-labelledby", id);
+          button.append(word);
           btn.extraSettingsEl.replaceWith(button);
+          if (options.hint) hints.add(options.hint(button, () => (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works"));
           button.addEventListener("click", event => {
             event.preventDefault();
             event.stopPropagation();
@@ -275,6 +292,7 @@ export function createObsidianSettingsTab(
     }
 
     renderTab(): void {
+      dropHints();
       const proto = Object.getPrototypeOf(OrbitSettingsTab.prototype) as { renderTab?: () => void };
       if (typeof proto.renderTab === "function") proto.renderTab.call(this);
       else super.display();
@@ -283,6 +301,7 @@ export function createObsidianSettingsTab(
     }
 
     override display(): void {
+      dropHints();
       super.display();
       paintIcons();
       tellShown(true);
@@ -290,6 +309,7 @@ export function createObsidianSettingsTab(
 
     override hide(): void {
       tellShown(false);
+      dropHints();
       drainActive();
       super.hide();
     }
@@ -301,6 +321,32 @@ export function createObsidianSettingsTab(
 
   const manager = (): SettingManager | undefined =>
     (app as unknown as { setting?: SettingManager }).setting;
+
+  /** Obsidian's Settings in a window of its own has no layout yet: a page opened then slides in at 64 px until the window lays out. */
+  const laidOut = (setting: SettingManager): Promise<void> => new Promise(done => {
+    const modalOf = (doc?: Document) => doc?.querySelector<HTMLElement>(".modal.mod-settings") ?? null;
+    const own: HTMLElement | undefined = tab.containerEl;
+    const box = modalOf((globalThis as { activeDocument?: Document }).activeDocument) ?? modalOf(own?.ownerDocument)
+      ?? (typeof own?.closest === "function" ? own.closest<HTMLElement>(".modal.mod-settings") : null)
+      ?? setting.containerEl ?? own;
+    const win = box?.ownerDocument?.defaultView as (Window & typeof globalThis) | null | undefined;
+    const wide = () => (box?.getBoundingClientRect?.().width ?? 0) > 0 || (box?.clientWidth ?? 0) > 0;
+    if (!box || !win || wide() || typeof win.requestAnimationFrame !== "function") { done(); return; }
+    let ended = false, frame = 0, left = 8, timer: number | undefined;
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      win.cancelAnimationFrame(frame);
+      if (timer !== undefined) win.clearTimeout(timer);
+      sizes?.disconnect();
+      done();
+    };
+    const sizes = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(() => { if (wide()) finish(); }) : null;
+    sizes?.observe(box);
+    const look = () => { if (wide() || --left <= 0) finish(); else if (!ended) frame = win.requestAnimationFrame(look); };
+    frame = win.requestAnimationFrame(look);
+    if (typeof win.setTimeout === "function") timer = win.setTimeout(finish, 250);
+  });
 
   return {
     tab,
@@ -343,6 +389,8 @@ export function createObsidianSettingsTab(
         }
         targetPath = valid;
       }
+      await laidOut(setting);
+      if (disposed) return;
       if (targetPath.length > 0 && setting.openPagePath) {
         setting.openPagePath(tabId, [...targetPath], true);
       } else {
@@ -362,6 +410,7 @@ export function createObsidianSettingsTab(
       if (disposed) return;
       disposed = true;
       tellShown(false);
+      dropHints();
       drainActive();
       if (registered) {
         registered = false;

@@ -1,6 +1,6 @@
 import { walk } from "../../e2e/hand.ts";
 import { sideWalk, VIEW } from "./side-walk.ts";
-import { pressCommentAction } from "./surfaces.ts";
+import { pressCommentAction, pressThreadBack } from "./surfaces.ts";
 
 const FEES = "Notes/Fees.md";
 const BODY = [
@@ -36,7 +36,7 @@ const change = async (old: string, now: string) => {
   await hand.run(async () => { await (window as any).app.workspace.getLeavesOfType("markdown")[0].view.save(); });
 };
 const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
-const back = async () => { await pressed("the way back", "All threads"); await shows("the list", "Is 40 right?"); };
+const back = async () => { await pressThreadBack(session, VIEW); await shows("the list", "Is 40 right?"); };
 /** What the comparison marks in the words of then and in those of now, as far as a person sees it. */
 const marked = (side: "before" | "after") => hand.run((view, side) => [...document.querySelectorAll<HTMLElement>(view + " .orbit-diff-line[data-side='" + side + "'] .orbit-diff-mark")].filter(one => {
   const { left, top, width, height } = one.getClientRects()[0]!;

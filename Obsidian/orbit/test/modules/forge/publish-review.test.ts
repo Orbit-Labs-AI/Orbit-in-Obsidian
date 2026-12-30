@@ -17,7 +17,7 @@ const reviewStatus = (over: Partial<ReviewCheckOutput>): ReviewCheckOutput => ({
   exists: true, approved: false, review: "review:1", file: "file:guide" as FileKey, path: "Notes/guide.md", title: "Guide",
   fileState: "here", state: "waiting", round: 1, currentVersion: "v1", approvedVersion: null, reason: "", note: "",
   waiting: true, since: null, holding: null, others: [], answered: null,
-  askedBy: { person: "bob", agent: null }, people: [], turn: ["bob"], enough: "one", due: null, can: [],
+  askedBy: { person: "bob", agent: null }, people: [], turn: ["bob"], enough: "one", due: null, rule: "legacy-single-verdict", seats: [], can: [],
   revision: "rev-1" as ReviewCheckOutput["revision"],
   ...over,
 });

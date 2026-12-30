@@ -23,6 +23,17 @@ export const refusals = {
   trust: { zh: "这台设备不再接受该设备的请求", en: "This device no longer accepts requests from that device" },
   off: { zh: "这个 Agent 不再接受异地请求", en: "This agent no longer answers remote requests" },
   declined: { zh: "对方没有同意这次请求", en: "The owner declined this request" },
+  payment: { zh: "对方的 Agent 现在无法完成回答，请稍后再问", en: "The other agent can’t finish this now; ask again later" },
+  "key-refused": { zh: "对方的 Agent 现在无法使用所选模型，请稍后再问", en: "The other agent can’t use the chosen model now; ask again later" },
+  account: { zh: "对方的 Agent 现在无法使用所选模型，请稍后再问", en: "The other agent can’t use the chosen model now; ask again later" },
+  denied: { zh: "对方的 Agent 现在无法使用所选模型，请稍后再问", en: "The other agent can’t use the chosen model now; ask again later" },
+  offline: { zh: "对方的设备现在不在线，请稍后再问", en: "The other device is offline now; ask again later" },
+  "net-off": { zh: "对方的设备现在无法联网，请稍后再问", en: "The other device can’t reach the network now; ask again later" },
+  unreachable: { zh: "对方设备暂时连不上模型服务，请稍后再问", en: "The model service can’t be reached from the other device now; ask again later" },
+  "no-choice": { zh: "对方的设备尚未选好模型，这次请求未能回答", en: "No model is chosen on the other device, so this request wasn’t answered" },
+  longest: { zh: "对方的回答长度设置不适合这个模型，这次回答未完成", en: "The answer-length setting on the other device doesn’t fit this model, so the answer wasn’t finished" },
+  "signed-out": { zh: "对方设备上的程序尚未登录，这次请求未能回答", en: "A program on the other device isn’t signed in, so this request wasn’t answered" },
+  program: { zh: "对方设备上的程序没能启动或中途出错退出", en: "The program on the other device didn’t start or stopped with an error" },
 };
 const why = orNull(one(refusals));
 export const states = ["sent", "arrived", "stop-requested", "started", "refused", "answered"] as const;

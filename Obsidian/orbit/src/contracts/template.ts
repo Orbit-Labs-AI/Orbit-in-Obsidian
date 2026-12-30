@@ -275,7 +275,7 @@ export const templateModule = contract({
   operations: { createTemplate, createNote, getTemplate, insertTemplate, keepRun, listTemplates, openTemplates, undoTemplate },
   settings: [folderSetting, folderTemplates],
   gives: [
-    way("menu", openTemplates, { id: "template.in-folder", at: "file", input: { as: "note" }, name: { zh: "从模板新建笔记…", en: "New note from a template…" }, icon: "layout-template", group: "open" }),
+    way("menu", openTemplates, { id: "template.in-folder", at: "file", input: { as: "note" }, name: { zh: "从模板新建笔记…", en: "New note from a template…" }, icon: "layout-template", group: "open", menuGroup: 2, menuOrder: 10 }),
     command(openTemplates, { id: "template.insert-here", name: { zh: "插入模板…", en: "Insert a template…" }, input: { as: "insert" }, icon: "layout-template", needs: "note" }),
     command(openTemplates, { id: "template.new-note", name: { zh: "从模板新建笔记…", en: "New note from a template…" }, input: { as: "note" }, icon: "layout-template" }),
     give(managedNotes, { id: "template.notes", feature: "template.insert", data: {} }),

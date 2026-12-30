@@ -13,6 +13,7 @@ import {
   service,
   settingsPart,
   shape,
+  signal,
   text,
   whole,
   type Health,
@@ -281,12 +282,18 @@ export const storeStatePart = settingsPart({
   icon: "hard-drive",
 });
 
+export const storeHealthChanged = signal<null>({
+  id: "store.health-changed",
+  feature: "store.held-records",
+  name: { zh: "存储状态有变化", en: "The store's health changed" },
+});
+
 export const storeModule = contract({
   id: "store",
   alarms: true,
   uses: [kernelErase],
   collections: [pendingErases],
-  signals: [eraseStatusChanged, erased],
+  signals: [eraseStatusChanged, erased, storeHealthChanged],
   points: [eraseCopies, eraseDependents],
   name: storeTitle,
   what: {
@@ -309,6 +316,6 @@ export const storeModule = contract({
     storeDiagnostics,
     eraseMenu,
     storeStatePart,
-    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: {} }),
+    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: { changes: [storeHealthChanged] } }),
   ],
 });

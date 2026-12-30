@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PlaceRow } from "../../../src/contracts/access.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, openOrbitMenu, walk } from "../../e2e/hand.ts";
 
 const { shots } = appCheckArgs(), TODAY = "Dear diary, today it rained.\n", PLAN = "---\nstage: draft\n---\n\n# Plan\n\nFirst the roof.\n";
 const session = await openOrbitApp({ name: "access", deadlineMs: 170_000, seedFiles: { "Diary/Today.md": TODAY, "Diary/2025/May.md": "Sun.\n", "Work/Plan.md": PLAN } });
@@ -31,17 +31,24 @@ const write = (path: string, by: "agent" | "me" = "agent"): Promise<string> => h
 /** The lines of this module in the menu of a folder or file. */
 const menuOf = async (path: string) => {
   await hand.openMenu(path);
+  await openOrbitMenu(hand);
   return hand.run((lines: string[]) => {
-    const actions = [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].filter(one => lines.includes(one.innerText.trim()));
-    actions[0]?.scrollIntoView({ block: "center" });
-    return actions.map(one => one.innerText.trim());
+    const actions = [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].filter(one => one.getClientRects().length && lines.includes(one.innerText.trim()));
+    return [...new Set(actions.map(one => one.innerText.trim()))];
   }, LINES);
 };
-const words = () => hand.run(() => document.querySelector<HTMLElement>(".menu")!.innerText);
-const leave = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the menu is gone", () => !document.querySelector(".menu")); };
+const words = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu")].filter(one => one.getClientRects().length).map(one => one.innerText).join("\n"));
+const leave = async () => {
+  for (let turn = 0; turn < 4 && await hand.run(() => Boolean(document.querySelector(".menu"))); turn++) {
+    await hand.key("Escape", "Escape", 27);
+    await new Promise(done => setTimeout(done, 100));
+  }
+  await hand.until("the menu is gone", () => !document.querySelector(".menu"));
+};
 const press = async (line: string, picture?: string) => {
   if (picture) await hand.picture(picture);
-  await hand.reach(line, line => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one => one.querySelector<HTMLElement>(".menu-item-title")?.innerText.trim() === line), line);
+  await openOrbitMenu(hand);
+  await hand.reach(line, line => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one => one.getClientRects().length && one.querySelector<HTMLElement>(".menu-item-title")?.innerText.trim() === line), line);
   await hand.until("the menu is gone", () => !document.querySelector(".menu"));
 };
 const waitForRule = (label: string, path: string, state: "no-agents" | "locked" | "unlocked") => hand.until(label, async (path, state) => {

@@ -17,6 +17,19 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 try {
   await session.launch({ enableOrbit: true });
   await pastFirstPage(hand);
+  if (team) {
+    await hand.until("the guard runs", () => (window as any).app.plugins.plugins.orbit.running.orbit.parts()
+      .some((part: { id: string; state: string }) => part.id === "guard" && part.state === "running"));
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.part("orbit").start();
+      await orbit.still();
+      const status = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (status.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    await hand.until("the maintainer is verified", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
+  }
   assert.deepEqual(await hand.run(async (note, team) => {
     const { app } = window as any, plugin = app.plugins.plugins.orbit, { orbit } = plugin.running;
     if (team) await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": "" } });

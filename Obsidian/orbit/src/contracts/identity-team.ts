@@ -211,6 +211,7 @@ export const openMembers = operation({
   feature: "identity.members",
   does: "read",
   agent: "may",
+  opens: "page",
   when: team,
   name: { zh: "查看团队成员", en: "Show team members" },
   what: { zh: "打开成员名单：谁在这个团队里，谁还没有加入；或者打开小组。", en: "Opens the list of members: who is in this team and who hasn’t joined yet. Or opens the groups." },

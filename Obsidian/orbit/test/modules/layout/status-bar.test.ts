@@ -89,6 +89,7 @@ function makeGuest(spec: {
   icon?: string;
   when?: { workspace?: "solo" | "team"; device?: "computer" | "phone" };
   withOpens?: boolean;
+  sign?: boolean;
   onStart?: (stay: Stay, show: ShowFn) => (() => void) | void;
 }): { module: Module; targetView?: Given | undefined; push: (state: { words: string; tone?: "quiet" | "attention" }) => void; stopped: () => boolean } {
   const featureId = `${spec.id}.status` as `${string}.${string}`;
@@ -112,6 +113,7 @@ function makeGuest(spec: {
           name: spec.name,
           icon: spec.icon ?? "activity",
           ...(targetView ? { opens: targetView } : {}),
+          ...(spec.sign ? { sign: true } : {}),
         },
       }),
     ],
@@ -325,6 +327,24 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     assert.deepEqual(phone.state.overflow, []);
     assert.ok(phone.state.clears >= 1);
     await phone.world.finish(phone.orbit.close());
+  });
+
+  it("takes a status item whose data says sign as an icon-only sign whose words stay for the tooltip", async () => {
+    const bell = makeGuest({
+      id: "bell",
+      itemId: "bell.state",
+      order: 10,
+      name: { zh: "我的提醒", en: "My reminders" },
+      icon: "bell",
+      sign: true,
+      onStart: (_stay, show) => { show({ words: "3 条未读提醒" }); },
+    });
+    const { world, orbit, state } = await boot({ guests: [bell.module] });
+    const shown = state.visible.find(entry => entry.id === "bell.state");
+    assert.deepEqual(shown && [shown.icon, shown.sign, shown.words], ["bell", true, "3 条未读提醒"]);
+    bell.push({ words: "" });
+    assert.equal(state.visible.some(entry => entry.id === "bell.state"), false);
+    await world.finish(orbit.close());
   });
 
   it("switching off layout removes its width control, not other modules’ live, keyboard-operable items", async () => {
