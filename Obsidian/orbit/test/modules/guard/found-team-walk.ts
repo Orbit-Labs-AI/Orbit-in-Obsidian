@@ -486,7 +486,7 @@ async function fillNewItem(hand: Hand, zh: boolean, kind: string, title: string)
   await hand.type(title);
   await hand.picture("new-" + kind);
   await pressBtn(hand, kind + " create button", L.create, "dialog");
-  await hand.until(kind + " dialog closed", () => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.getClientRects().length > 0));
+  await hand.until(kind + " created", (create: string) => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(el => el.getClientRects().length > 0 && el.innerText.trim() === create), L.create);
   await pause(400);
 }
 
