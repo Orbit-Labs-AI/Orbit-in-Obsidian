@@ -8,7 +8,7 @@ import type { AgentId, DeviceId, GroupId, KeyText, OldName, PersonId, Source } f
 export { GITHUB_LOGIN, personOfLogin, type AgentId, type DeviceId, type GroupId, type KeyText, type OldName, type PersonId, type Source } from "./identity-team.ts";
 import { waiting } from "./inbox.ts";
 
-export type { By, Stamp };
+export type { By, Stamp, Unconfirmed };
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
 
 export type SigningPurpose = "identity" | "delivery";

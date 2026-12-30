@@ -1,5 +1,4 @@
-import type { IdentityReads } from "../contracts/identity.ts";
-import type { Unconfirmed } from "../kernel/index.ts";
+import type { IdentityReads, Unconfirmed } from "../contracts/identity.ts";
 
 export interface Author {
   readonly person: string;
