@@ -84,7 +84,11 @@ export class ExportModule {
       if (job.destroyed || pdf.unloaded) return;
       if (mobile) {
         await job.printToNative(settings);
-        if (!pdf.unloaded) this.say(sentToPdf());
+        if (!pdf.unloaded) {
+          this.say(sentToPdf());
+          const notice = pdfOmissionToast(job.omissions ?? []);
+          if (notice) this.say(notice, "warn");
+        }
         return;
       }
       const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, settings.lastDir || undefined);

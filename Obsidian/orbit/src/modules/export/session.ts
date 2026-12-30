@@ -332,6 +332,7 @@ export class ExportSession {
         }
         const { print } = this.#job;
         await print.apply(now);
+        if (this.#life.ended) return;
         this.pdfOmissions.value = print.omissions ?? [];
         if (this.isMobilePdf) {
           const native = await print.prepareNativeRequest(now);
@@ -404,6 +405,8 @@ export class ExportSession {
       await mobile.printToPdf(printed.native, this.#life.signal);
       if (this.#life.ended) return true;
       this.#module.say(words.sentToPdf);
+      const notice = pdfOmissionToast(this.#job?.print.omissions ?? []);
+      if (notice) this.#module.say(notice, "warn");
       return true;
     }
     await this.#settle();

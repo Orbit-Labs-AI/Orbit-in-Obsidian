@@ -64,7 +64,19 @@ export function runSinglePass(
     return wellFormed(cleaned.text);
   };
 
-  const settled = (from: number, to: number): boolean => sortedSpansOverlap(resolvedSpans, from, to);
+  const settled = (from: number, to: number): boolean => {
+    if (from >= to) return false;
+    let lo = 0, hi = resolvedSpans.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (resolvedSpans[mid]!.from <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    const span = resolvedSpans[lo - 1];
+    return span !== undefined && span.from <= from && to <= span.to;
+  };
+  const linkDefinitionSettled = (from: number, to: number, colon: number): boolean =>
+    settled(from, to) || (colon >= 0 && sortedSpansOverlap(resolvedSpans, from + colon + 2, to));
 
   const addCut = (cut: Cut): boolean => {
     if (cut.from < 0 || cut.to > source.length || cut.from > cut.to) return false;
@@ -187,10 +199,11 @@ export function runSinglePass(
   for (const block of tree.blocks()) {
     if (block.kind !== "linkDefinition") continue;
     const blockLoc = tree.locate(block);
-    if (blockLoc.from < skipUntil || settled(blockLoc.from, blockLoc.to)) continue;
+    if (blockLoc.from < skipUntil) continue;
     const key = normalizeRefLabel(block.label);
     const isPrimary = !seenDefs.has(key);
     seenDefs.add(key);
+    if (linkDefinitionSettled(blockLoc.from, blockLoc.to, findLinkDefColon(source.slice(blockLoc.from, blockLoc.to)))) continue;
     const cls = classifyTarget(block.address, false);
     if (cls.kind === "web" || cls.kind === "empty" || cls.kind === "anchor-heading") continue;
     const resolvedDest = cls.kind === "vault-note" || cls.kind === "anchor-block"
@@ -383,9 +396,11 @@ export function runSinglePass(
           continue;
         }
         if (cls.kind === "anchor-heading" && !tok.embed) {
-          const dest = ways?.link?.(cls.ref) ?? null;
-          if (dest !== null && dest !== tok.address) {
-            addCut({ from: closeBracket, to: tok.to, insert: `](${formatMdDest(dest)})`, kind: "vault-link", does: "changed", what: summary(labelForRef(cls.ref)), goes: dest, ref: cls.ref });
+          if (!settled(closeBracket, tok.to)) {
+            const dest = ways?.link?.(cls.ref) ?? null;
+            if (dest !== null && dest !== tok.address) {
+              addCut({ from: closeBracket, to: tok.to, insert: `](${formatMdDest(dest)})`, kind: "vault-link", does: "changed", what: summary(labelForRef(cls.ref)), goes: dest, ref: cls.ref });
+            }
           }
           claimedSpans.push(destSpan);
           continue;
@@ -529,7 +544,7 @@ export function runSinglePass(
         continue;
       }
     } else if (block.kind === "linkDefinition") {
-      if (settled(loc.from, loc.to)) continue;
+      if (linkDefinitionSettled(loc.from, loc.to, findLinkDefColon(source.slice(loc.from, loc.to)))) continue;
       const cls = classifyTarget(block.address, false);
       if (cls.kind === "web") {
         if (block.title === "card" || block.title === "nocard") {
