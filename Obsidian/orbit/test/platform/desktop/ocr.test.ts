@@ -75,7 +75,7 @@ test("Windows OCR command is one fixed PowerShell script reading our fixed pictu
   assert.equal(cmd.args.length, 5);
   assert.deepEqual(cmd.args.slice(0, 4), ["-NoProfile", "-NonInteractive", "-STA", "-Command"]);
   const script = cmd.args[4]!;
-  for (const piece of ["Windows.Media.Ocr", "OcrEngine", "BitmapDecoder", "Bgra8", "input.png"]) assert.ok(script.includes(piece), piece);
+  for (const piece of ["Windows.Media.Ocr", "OcrEngine", "BitmapDecoder", "Bgra8", "input.png", "Windows.Globalization.Language", "OcrEngine]::MaxImageDimension"]) assert.ok(script.includes(piece), piece);
   assert.ok(!script.includes("C:") && !script.includes("$env:"), "script never embeds a path from outside");
   assert.deepEqual(Object.keys(cmd.files ?? {}), ["input.png"]);
   assert.deepEqual((cmd.files as Record<string, Uint8Array>)["input.png"], pngBytes);
@@ -178,7 +178,7 @@ test("desktop OCR serializes subprocesses one at a time, decodes split UTF-8, ne
     processes: badCode.processes, binary: "/usr/bin/osascript", platform: "darwin", exists: async () => true,
     command: image => ({ program: "osascript", files: { "input.png": image }, args: [] }),
   });
-  await assert.rejects(broken.recognize(Uint8Array.of(1), new AbortController().signal), (e: unknown) => !(e instanceof Refusal && e.code === "stopped"));
+  await assert.rejects(broken.recognize(Uint8Array.of(1), new AbortController().signal), (e: unknown) => e instanceof Refusal && e.code === "damaged" && !e.message.includes("not available"));
 });
 
 test("desktop OCR support is local-only: false on Linux, cached once, and false when the system binary is missing", async () => {

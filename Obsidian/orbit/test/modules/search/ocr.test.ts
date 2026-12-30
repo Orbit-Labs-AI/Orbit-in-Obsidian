@@ -4,8 +4,7 @@ import { settingsTab } from "../../../src/contracts/config.ts";
 import { limits as indexLimits, type FindInput, type LeftOut } from "../../../src/contracts/search.ts";
 import { ocr, pdf, type Ocr, type Pdf, type PdfPageImage } from "../../../src/contracts/services.ts";
 import { files, Refusal, type Context, type FileChange, type Files, type Item, type Point, type Service } from "../../../src/kernel/index.ts";
-import * as searchModule from "../../../src/modules/search/files.ts";
-import { memoryKeep, SearchFiles, searchFiles } from "../../../src/modules/search/files.ts";
+import { memoryKeep, SearchFiles, searchFiles, type WordKeep, type KeptWords } from "../../../src/modules/search/files.ts";
 import { showPlace } from "../../../src/modules/search/place.ts";
 import { screens } from "../../../src/ui/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -314,94 +313,6 @@ test("searchFiles wires the host ocr service and leaves it off on mobile", async
   phone.life.abort();
 });
 
-class FakeTarget extends EventTarget {
-  hidden = false;
-}
-
-class FakeBattery extends EventTarget {
-  charging: boolean;
-  constructor(charging: boolean) { super(); this.charging = charging; }
-}
-
-test("OCR stops its running work on battery or a sleeping window and resumes only when every cause clears", async () => {
-  const gateClass = searchModule.OcrGate;
-  assert.equal(typeof gateClass, "function", "OcrGate is provided");
-  const gate = new gateClass();
-  const life = new AbortController(), vault = new VaultMem();
-  const meta = vault.seed("P/battery.png", Uint8Array.of(11));
-  const started: AbortSignal[] = [];
-  let attempts = 0;
-  const engine: Ocr = {
-    kind: "gate-test",
-    async supported() { return true; },
-    recognize(_image, signal) {
-      attempts++;
-      const attempt = attempts;
-      started.push(signal);
-      if (attempt > 1) return Promise.resolve("resumed quay words");
-      return new Promise<string>((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new Refusal("stopped", { en: "stopped", zh: "stopped" })), { once: true });
-      });
-    },
-  };
-  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, ocr: engine, gate });
-  const reading = files.words(meta, life.signal);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(attempts, 1);
-
-  gate.pause("battery", true);
-  assert.equal(started[0]!.aborted, true, "switching to battery aborts the running recognition");
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(attempts, 1, "nothing new starts while on battery");
-
-  gate.pause("window", true);
-  gate.pause("battery", false);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(attempts, 1, "still paused while the window sleeps even after AC returns");
-
-  gate.pause("window", false);
-  assert.deepEqual(await reading, { text: "resumed quay words", parts: [{ from: 0, at: "page=1", page: 1 }] });
-  assert.equal(attempts, 2);
-  assert.equal((await files.words(meta, life.signal)).text, "resumed quay words");
-  assert.equal(attempts, 2, "only completed content is cached once");
-  life.abort();
-});
-
-test("browserOcrGate follows battery charging and window visibility with event listeners, never polling", async () => {
-  const factory = searchModule.browserOcrGate;
-  assert.equal(typeof factory, "function", "browserOcrGate is provided");
-  const life = new AbortController();
-  const doc = new FakeTarget(), battery = new FakeBattery(false);
-  const gate = factory(life.signal, { doc, battery: async () => battery });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(gate.paused, true, "starts paused on battery");
-
-  battery.charging = true;
-  battery.dispatchEvent(new Event("chargingchange"));
-  assert.equal(gate.paused, false, "AC power unpauses");
-
-  doc.hidden = true;
-  doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(gate.paused, true, "hidden sleeping window pauses");
-
-  doc.hidden = false;
-  doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(gate.paused, false);
-
-  battery.charging = false;
-  doc.hidden = true;
-  battery.dispatchEvent(new Event("chargingchange"));
-  doc.dispatchEvent(new Event("visibilitychange"));
-  battery.charging = true;
-  battery.dispatchEvent(new Event("chargingchange"));
-  assert.equal(gate.paused, true, "battery cause clears but window cause still holds");
-
-  life.abort();
-  doc.hidden = false;
-  doc.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(gate.paused, true, "after lifetime ends listeners are detached");
-});
-
 test("excluded and closed places are never recognized, and closing one mid-OCR stops it and keeps nothing", async () => {
   const closed = new Set<string>(["Private/secret.png"]), vault = new VaultMem(), life = new AbortController(), calls: Uint8Array[] = [];
   const engine = fakeOcr(() => "private words", calls);
@@ -453,4 +364,158 @@ test("opening a picture hit at page=1 counts as an exact place, while a PDF hit 
   const pdfExact = await showPlace(context, { file: "D/a.pdf", at: "page=2" }, () => false);
   assert.equal(pdfExact, true);
   assert.deepEqual(shown, [{ path: "P/a.png", page: undefined }, { path: "D/a.pdf", page: 2 }]);
+});
+
+test("searchFiles gives SearchFiles the gate of the host ocr service, never making its own DOM gate", async () => {
+  let gateRuns = 0;
+  const fakeGate = {
+    paused: false,
+    pause() {},
+    async run<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> { gateRuns++; return fn(signal); },
+  };
+  const service = Object.assign(fakeOcr(() => "gated words", []), { gate: fakeGate });
+  const life = new AbortController(), vault = new VaultMem();
+  const meta = vault.seed("P/gated.png", Uint8Array.of(4, 5));
+  const context = Object.assign({} as Context, {
+    device: "d", me: "me", workspace: { kind: "solo", name: "w" }, signal: life.signal,
+    has: (s: Service) => s === files || s === pdf || s === ocr || s === settingsTab,
+    use: (s: Service) => s === files ? vault.vaultFiles : s === ocr ? service : s === pdf ? fakePdf([]) : { device: { form: "computer" } },
+    defer: () => {}, items: (_p: Point<unknown, unknown>, cb: (items: readonly Item<unknown, unknown>[]) => void) => { cb([]); return () => {}; },
+  }) as Context;
+  const found = searchFiles(context, { closed: () => false });
+  assert.equal((await found.words(meta, life.signal)).text, "gated words");
+  assert.equal(gateRuns, 1, "picture OCR went through the injected ocr service gate");
+  life.abort();
+});
+
+test("a PDF page that fails to render is not kept as textless and the next read retries it, without paths or words in the log", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  const meta = vault.seed("Scans/secret-folder-scan.pdf", Uint8Array.of(31, 32));
+  let renders = 0, ocrCalls = 0;
+  const pdfService: Pdf = {
+    async *read() { yield { page: 1, text: "Typed words" }; yield { page: 2, text: "" }; },
+    async render(_bytes, pages) {
+      renders++;
+      if (renders === 1) throw new Error("renderer failed on secret-folder-scan.pdf");
+      return pages.map(page => ({ page, image: Uint8Array.of(44) }));
+    },
+  };
+  const engine = fakeOcr(() => { ocrCalls++; return "SecretOcrLantern words"; }, []);
+  const storeMap = new Map<string, KeptWords>();
+  let puts = 0;
+  const store: WordKeep = {
+    async get(key) { return storeMap.get(key); },
+    async put(key, value) { puts++; storeMap.set(key, value); },
+    async evict(keys) { for (const key of keys) storeMap.delete(key); },
+    async clear() { storeMap.clear(); },
+  };
+  const reports: string[] = [];
+  const files = new SearchFiles({
+    vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, pdf: pdfService, ocr: engine, store,
+    report: (where: string, error: unknown) => reports.push(where + " " + (error instanceof Error ? error.message : String(error))),
+  } as ConstructorParameters<typeof SearchFiles>[0] & { report: (where: string, error: unknown) => void });
+
+  const first = await files.words(meta, life.signal);
+  assert.equal(first.text, null, "failed render is not returned as partial words and never called no-text");
+  assert.notEqual(first.text, "");
+  assert.equal(puts, 0, "nothing from a failed read is cached in the store");
+  assert.equal(storeMap.size, 0);
+
+  const second = await files.words(meta, life.signal);
+  assert.ok(second.text?.includes("Typed words") && second.text?.includes("SecretOcrLantern"), "next occasion retries and gets page 2 words");
+  assert.equal(renders, 2, "render ran again on the next read");
+  assert.equal(ocrCalls, 1);
+  const third = await files.words(meta, life.signal);
+  assert.equal(third.text, second.text);
+  assert.equal(renders, 2, "a complete successful read is cached once");
+
+  assert.ok(reports.length >= 1, "the failure reached the log report hook");
+  const logText = reports.join("\n");
+  assert.ok(!logText.includes("secret-folder-scan") && !logText.includes("Typed words") && !logText.includes("SecretOcrLantern"), "log carries neither file names nor page words: " + logText);
+  life.abort();
+});
+
+test("a PDF page whose OCR fails once is retried on the next words() and not cached as no-text", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  const meta = vault.seed("Scans/transient-ocr.pdf", Uint8Array.of(41));
+  const pdfService = fakePdf([null], { images: new Map([[1, Uint8Array.of(77)]]) });
+  let ocrCalls = 0;
+  const engine: Ocr = {
+    kind: "flaky-ocr",
+    async supported() { return true; },
+    async recognize() {
+      ocrCalls++;
+      if (ocrCalls === 1) throw new Error("transient OCR failure");
+      return "Recovered harbour beacon";
+    },
+  };
+  let puts = 0;
+  const store = memoryKeep();
+  const counted: WordKeep = { ...store, async put(key, value) { puts++; await store.put(key, value); } };
+  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, pdf: pdfService, ocr: engine, store: counted });
+
+  const first = await files.words(meta, life.signal);
+  assert.equal(first.text, null, "failed OCR returns no words and is not reported as no-text words");
+  assert.notEqual(first.why, "no-text");
+  assert.equal(puts, 0);
+
+  const second = await files.words(meta, life.signal);
+  assert.equal(second.text, "Recovered harbour beacon");
+  assert.equal(ocrCalls, 2, "second words() called OCR again");
+  await files.words(meta, life.signal);
+  assert.equal(ocrCalls, 2, "after success the completed content is cached");
+  life.abort();
+});
+
+test("an attachment part whose text has no adjacent letters or digits keeps the title fallback piece", async () => {
+  const { piecesOf } = await import("../../../src/workers/index/cut.ts");
+  const blocks = { from: Uint32Array.of(0), to: Uint32Array.of(3), kind: Uint8Array.of(2), level: Uint8Array.of(0) };
+  const parts = [{ from: 0, at: "page=1", page: 1 }];
+  const pieces = [...piecesOf("Receipt", { text: "3.1", blocks, parts }, 64)];
+  assert.deepEqual(pieces.map(p => p.words), ["Receipt"]);
+  assert.deepEqual(pieces.map(p => [p.from, p.to]), [[0, 0]]);
+
+  const twoParts = [{ from: 5, at: "page=2", page: 2 }];
+  const shifted = [...piecesOf("Invoice", { text: "0.0 3.1", blocks: { from: Uint32Array.of(4), to: Uint32Array.of(7), kind: Uint8Array.of(2), level: Uint8Array.of(0) }, parts: twoParts }, 64)];
+  assert.deepEqual(shifted.map(p => [p.words, p.from, p.to]), [["Invoice", 5, 5]]);
+});
+
+test("feature row says plainly what Windows and phones cannot read there", async () => {
+  const { features } = await import("../../../src/modules/search/features.ts");
+  const row = features.find(f => f.id === "search.files")!;
+  assert.equal(typeof row.platforms, "object");
+  if (typeof row.platforms !== "object") assert.fail("expected platform exceptions");
+  const notes = row.platforms as Record<string, string | undefined>;
+  assert.ok(notes.windows?.includes("language") && notes.windows.includes("codec"), "Windows row says language packs and image codecs limit what can be read");
+  assert.ok(row.platformsZh && (row.platformsZh as Record<string, string>).windows, "Chinese Windows platform note present");
+  assert.ok(notes.mobile?.includes("picture") && /name/.test(notes.mobile), "mobile row says pictures are found by name, not read inside on phones");
+});
+
+test("words from a private picture stay private: never OCR'd or stored, evicted when privacy changes, never vectorized", async () => {
+  const vault = new VaultMem(), life = new AbortController();
+  const privates = new Set<string>(["Private/secret.png"]);
+  const calls: Uint8Array[] = [];
+  const engine = fakeOcr(() => "private lantern phrase", calls);
+  const storeMap = new Map<string, KeptWords>();
+  const store: WordKeep = {
+    async get(key) { return storeMap.get(key); },
+    async put(key, value) { storeMap.set(key, value); },
+    async evict(keys) { for (const key of keys) storeMap.delete(key); },
+    async clear() { storeMap.clear(); },
+  };
+  const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: path => privates.has(path) || path.startsWith("Private/"), mobile: false, signal: life.signal, ocr: engine, store });
+  const secret = vault.seed("Private/secret.png", Uint8Array.of(91));
+  assert.deepEqual(await files.words(secret, life.signal), { text: null, why: "closed" });
+  assert.equal(calls.length, 0, "private picture never sent to OCR process");
+  assert.equal(storeMap.size, 0, "private picture never cached");
+
+  const pub = vault.seed("Shared/pub.png", Uint8Array.of(92));
+  assert.equal((await files.words(pub, life.signal)).text, "private lantern phrase");
+  assert.ok(storeMap.size >= 1);
+  privates.add(pub.path);
+  await files.forget();
+  assert.equal(storeMap.size, 0, "turning private clears cached words");
+  assert.deepEqual(await files.words(pub, life.signal), { text: null, why: "closed" });
+  assert.equal(calls.length, 1, "no second OCR after it became private");
+  life.abort();
 });
