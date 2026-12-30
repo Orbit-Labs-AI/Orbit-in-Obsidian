@@ -81,7 +81,7 @@ Chats sort by latest exchange and search by letters or pinyin; each tab's open c
 
 Under **Agents** settings and **Answers and spending**, **Answer length** offers **As needed**, **Short** or **Thorough** (your question wins). **Instructions for AlphainO** stays private and never goes to team chats; re-enter any earlier text that reached shared history. Advanced **Enter key sends message** defaults on (Shift+Enter adds a line; Mod+Enter sends when off; touch Enter adds a line).
 
-In a personal workspace, private chats follow your private records via Obsidian Sync, and via Git only when included. In a team, Git carries new team questions and complete replies while private chats and attachments stay local. Team replies run on the starter's local AlphainO, keeping stopped runs and answers with keys local; replies from another device show as not yet arrived ([Sync](02-sync-history-security.md#sync-and-backup-sync)). On a phone, **Attach** opens the system picker and shows the passage above the field.
+In a personal workspace, private chats follow your private records via Obsidian Sync, and via Git only when included. In a team, Git carries new team questions and complete replies while private chats and attachments stay local. A private chat in a team is answered on your own device and stays in your private records; an answer meant for others is refused once the run has read something private. Team replies run on the starter's local AlphainO, keeping stopped runs and answers with keys local; replies from another device show as not yet arrived ([Sync](02-sync-history-security.md#sync-and-backup-sync)). On a phone, **Attach** opens the system picker and shows the passage above the field.
 
 ### What an agent can do
 
