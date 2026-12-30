@@ -237,18 +237,15 @@ export default implement(guardModule, (context, caller) => {
     if (road !== liveRoad) { liveRoad = road; live.clear(); }
     if (!road.ignored) return "unknown";
     const cut = new AbortController();
+    const stop = AbortSignal.any([cut.signal, context.signal, ...(signal ? [signal] : [])]);
     const { promise, resolve } = Promise.withResolvers<boolean | null>();
     let done = false;
     const finish = (value: boolean | null): void => { if (done) return; done = true; resolve(value); };
-    const stop = (): void => { cut.abort(); finish(null); };
     const key = `ignored:${++asking}`;
-    const onAbort = (): void => stop();
-    signal?.addEventListener("abort", onAbort, { once: true });
-    context.signal.addEventListener("abort", onAbort, { once: true });
-    context.work.after(2_000, key, stop, context.own);
+    context.work.after(2_000, key, () => { cut.abort(); finish(null); }, context.own);
     const before = generation;
     try {
-      void road.ignored(path, cut.signal).then(value => finish(typeof value === "boolean" ? value : null), () => finish(null));
+      void road.ignored(path, stop).then(value => finish(typeof value === "boolean" ? value : null), () => finish(null));
       const answer = await promise;
       if (answer === null) return "unknown";
       if (generation === before) {
@@ -258,8 +255,6 @@ export default implement(guardModule, (context, caller) => {
       return privacy(path);
     } finally {
       context.work.forget(key);
-      signal?.removeEventListener("abort", onAbort);
-      context.signal.removeEventListener("abort", onAbort);
     }
   }
 
