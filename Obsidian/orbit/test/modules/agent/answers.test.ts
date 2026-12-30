@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
+import { offer, Refusal } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
 import { answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
@@ -361,4 +363,101 @@ test("a request that was asked in a thread on a task stands below its comment an
   await desk.send(desk.request({ about: [question, TASK].map(item => ({ on: { to: "item", item }, seen: null, words: null, why: "here" })) as never }));
   await desk.pass();
   assert.deepEqual(seen, { comment: 1, task: 0 });
+});
+
+test("after a crash the partial reply waits for the shell and never keeps a starting refusal as its reason", { tags: ["agent.answer-in-note", "agent.go-on"] }, async () => {
+  const desk = new Desk();
+  let attached = true;
+  const waiting: ((session: AbortSignal) => void)[] = [];
+  const starting = { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." };
+  const ui = {
+    stay(signal: AbortSignal) {
+      if (!attached) throw new Refusal("off", starting);
+      return desk.orbit.stay(desk.orbit.me, signal);
+    },
+    whenAttached(run: (session: AbortSignal) => void) {
+      if (attached) { run(new AbortController().signal); return () => {}; }
+      waiting.push(run);
+      return () => { const at = waiting.indexOf(run); if (at >= 0) waiting.splice(at, 1); };
+    },
+  } as unknown as Screens;
+  const setup = desk.device.setup.bind(desk.device);
+  desk.device.setup = () => { const base = setup(); return { ...base, services: [...base.services ?? [], offer(screens, ui)] }; };
+  desk.gate.may = asked => asked.operation.id === replyTo.id && !attached ? { yes: false, code: "off", says: starting } : { yes: true };
+  await desk.open();
+  const question = await desk.question();
+  const never = Promise.withResolvers<Why | null>();
+  desk.program.work = handoff => { desk.begin(handoff).say("Twelve la"); return never.promise; };
+  const sent = await desk.ask(question);
+  await desk.pass();
+  assert.equal(desk.became(sent)?.text, "Twelve la");
+  desk.device.cut("killed");
+  attached = false;
+  await desk.open();
+  await desk.pass();
+  assert.notEqual(desk.became(sent)?.says?.en, starting.en);
+  assert.equal(desk.by("Twelve la").length, 0);
+  attached = true;
+  for (const run of waiting.splice(0)) run(new AbortController().signal);
+  await desk.pass();
+  assert.equal(desk.by("Twelve la").length, 1);
+  assert.equal(desk.became(sent)?.state, "placed");
+});
+
+test("a starting refusal during resumePlacement leaves the partial reply kept as broken and ready to place, never stuck in writing", { tags: ["agent.answer-in-note", "agent.go-on"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  const starting = { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." };
+  const never = Promise.withResolvers<Why | null>();
+  desk.program.work = handoff => { desk.begin(handoff).say("Twelve la"); return never.promise; };
+  const sent = await desk.ask(question);
+  await desk.pass();
+  assert.equal(desk.became(sent)?.text, "Twelve la");
+  desk.device.cut("killed");
+  let offNow = true;
+  desk.gate.may = asked => asked.operation.id === replyTo.id && offNow ? { yes: false, code: "off", says: starting } : { yes: true };
+  await desk.open();
+  await desk.pass();
+  const after = desk.became(sent);
+  assert.equal(after?.state, "kept", JSON.stringify(after));
+  assert.equal(after?.why, "broken");
+  assert.notEqual(after?.says?.en, starting.en);
+  const looked = await desk.look(sent);
+  assert.notEqual(looked.says?.en, starting.en);
+  assert.ok(looked.seen);
+  offNow = false;
+  await desk.place(sent, looked.seen);
+  assert.equal(desk.by("Twelve la").length, 1);
+  assert.equal(desk.became(sent)?.state, "placed");
+});
+
+test("a starting refusal during placeAnswer returns the kept answer to kept and allows placing or dropping it next", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = asked => asked.operation.id === replyTo.id ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
+  const sent = await desk.ask(question);
+  assert.equal(desk.became(sent)?.why, "refused");
+  const starting = { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." };
+  let offNow = true;
+  desk.gate.may = asked => asked.operation.id === replyTo.id && offNow ? { yes: false, code: "off", says: starting } : { yes: true };
+  const before = await desk.look(sent);
+  assert.ok(before.seen);
+  await assert.rejects(desk.place(sent, before.seen), refused("off"));
+  const after = desk.became(sent);
+  assert.equal(after?.state, "kept", JSON.stringify(after));
+  const again = await desk.look(sent);
+  assert.ok(again.seen, "placeAnswer is still available");
+  offNow = false;
+  await desk.place(sent, again.seen);
+  assert.equal(desk.by(TEXT).length, 1);
+  assert.equal(desk.became(sent)?.state, "placed");
+
+  const secondComment = await desk.question("Second question @AlphainO", "asked-2");
+  offNow = true;
+  const second = await desk.send(desk.request({ key: "second-request", about: [{ on: { to: "item", item: secondComment }, seen: null, words: null, why: "here" }] }));
+  await desk.pass();
+  const beforeDrop = await desk.look(second);
+  assert.ok(beforeDrop.seen);
+  await assert.rejects(desk.place(second, beforeDrop.seen), refused("off"));
+  offNow = false;
+  await desk.soon(desk.orbit.me.call(dropAnswer, { request: second.ask.request }));
+  assert.equal(desk.became(second)?.state, "dropped");
 });

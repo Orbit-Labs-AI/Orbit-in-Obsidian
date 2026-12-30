@@ -10,6 +10,7 @@ import { getBlocks, growingAnswers, patchNote, type GrowingAnswers } from "../..
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
 import { NoteOverlay, type OverlayAnchor } from "./live-overlay.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
@@ -90,10 +91,28 @@ export class Answers implements Answering {
     context.hear(filesChanged, changed);
     context.defer(onNoteEditor(changed, changed));
     context.work.once("answers", "soon", async () => {
+      if (!await this.#attached()) return;
       for (const row of context.all(answers)) if (row.session !== runs.session) {
         if (pending(row)) await this.#ready(row.request);
         else if (row.why === "broken") this.resumePlacement(row.request);
       }
+    });
+  }
+
+  #attached(): Promise<boolean> {
+    const ui = this.#context.has(screens) ? this.#context.use(screens) : undefined;
+    if (!ui?.whenAttached || this.#context.signal.aborted) return Promise.resolve(!this.#context.signal.aborted);
+    return new Promise(resolve => {
+      let done = false, stop: (() => void) | undefined;
+      const finish = (yes: boolean): void => {
+        if (done) return;
+        done = true;
+        stop?.();
+        resolve(yes);
+      };
+      stop = ui.whenAttached!(session => finish(!session.aborted));
+      if (done) stop?.();
+      else this.#context.defer(() => finish(false));
     });
   }
 
@@ -339,6 +358,7 @@ export class Answers implements Answering {
   resumePlacement(request: RequestKey): void {
     if (this.#context.signal.aborted || this.#drafts.has(request) || this.#context.get(answers, request)?.why !== "broken") return;
     this.#context.work.once(`partial:${request}`, "now", async from => {
+      if (!await this.#attached()) return;
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
         asked.from || row.to?.how === "turn" && isTeamTurn(row.to.turn) || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
@@ -353,7 +373,7 @@ export class Answers implements Answering {
       try {
         await this.#settle(request, ready, { signal: from.signal, from, isLive: () => !from.signal.aborted, expect: row.$.revision });
       } catch (error) {
-        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale"].includes(error.code)) throw error;
+        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale", "off"].includes(error.code)) throw error;
       }
     });
   }
@@ -373,7 +393,7 @@ export class Answers implements Answering {
       }
       catch (error) {
         if (!(error instanceof Refusal)) this.#report(error);
-        row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
+        row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal && error.code !== "off" ? error.says : null });
       }
       await this.#keep(request, row);
       if (!handoff.signal.aborted && row.text !== draft.shown) this.#tell(request, draft.shown = row.text);
@@ -477,6 +497,7 @@ export class Answers implements Answering {
 
   async #settle(request: RequestKey, row: Kept, turn?: Turn, checked?: Confirmation): Promise<Key | null> {
     if (this.#writing.has(request)) throw refusal(row.state === "undoing" ? "being-undone" : "being-written");
+    const prior = this.#context.get(answers, request);
     this.#writing.add(request);
     const way = wayTo(request, row), undo = row.state === "undoing";
     const byPerson = undo || !!row.press && row.drew && isNote(row.to);
@@ -498,6 +519,17 @@ export class Answers implements Answering {
           if (error instanceof Refusal) failure = error;
           else this.#report(error);
         }
+      }
+      if (failure?.code === "off") {
+        if (undo) {
+          await this.#keep(request, { ...row, state: "placed", why: null, press: null, says: null });
+        } else {
+          const why: KeptWhy = prior?.state === "kept" && prior.why ? prior.why : "broken";
+          const says = prior?.state === "kept" && prior.why === why ? prior.says ?? null : null;
+          await this.#keep(request, { ...row, state: "kept", why, says, press: null });
+        }
+        if (turn) throw failure;
+        return null;
       }
       if (!fate && row.to?.how === "turn" && ["missing", "deleted"].includes(failure?.code ?? "")) fate = { is: "gone" };
       if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };

@@ -145,7 +145,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
       assert.ok(threadEl && actionRow, "the thread and its one line of actions must render");
       assert.deepEqual([...view.root.querySelectorAll(".orbit-sentence-pattern")].map(one => one.textContent), ["2 comments · About the whole note"], "count and scope share the facts line");
       const head = threadEl.querySelector<HTMLElement>(".orbit-thread-head")!, composer = threadEl.querySelector<HTMLElement>(".orbit-composer")!;
-      assert.deepEqual([...head.querySelectorAll("button")].map(b => b.textContent?.trim()), ["All threads"], "the way to all threads stands above the words");
+      assert.deepEqual([...head.querySelectorAll("button")].map(b => b.textContent?.trim()), [], "no back sign beside the facts line; it stands in the foot menu");
       assert.equal(Boolean(composer.compareDocumentPosition(actionRow) & 4), true, "from the field one comes to Reply first, then to what is done with the whole thread");
       assert.equal(view.root.querySelectorAll(".orbit-alert-bar").length, 0, "open thread at rest shows no alert boxes");
 
@@ -166,7 +166,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
       more.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
       await settle(world, dom);
       const menuItems = [...dom.win.document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
-      assert.deepEqual(menuItems.map(one => one.textContent?.trim()), ["Add another passage", "Delete thread"]);
+      assert.deepEqual(menuItems.map(one => one.textContent?.trim()), ["All threads", "Add another passage", "Delete thread"]);
       const addItem = menuItems.find(el => el.textContent?.trim() === "Add another passage")!;
       addItem.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
       await settle(world, dom);
