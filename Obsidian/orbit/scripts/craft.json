@@ -9,10 +9,7 @@
     "src/modules/comment/wire.ts": 1,
     "src/modules/lifecycle/marks.ts": 2,
     "src/modules/task/wire.ts": 1,
-    "src/platform/services/links.ts": 4,
-    "src/ui/guide-pack.ts": 2,
-    "src/ui/parts/columns/bands.ts": 2,
-    "src/ui/parts/schedule/schedule.ts": 2
+    "src/platform/services/links.ts": 4
   },
   "circles": {
     "src/kernel/gate.ts": 1,

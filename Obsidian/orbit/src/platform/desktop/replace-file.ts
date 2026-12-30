@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { markUnpublished } from "../../kernel/index.ts";
 import { byTarget, partial } from "../host/disk.ts";
+import { confirmed, type Confirm } from "../host/location.ts";
 import { retryBusy, type Retry } from "./busy.ts";
 
 interface OpenFile {
@@ -22,7 +23,7 @@ export interface FileSystem {
 
 interface Checks extends Retry {
   check?(name: string, create?: boolean): Promise<void>;
-  confirm?(): void;
+  confirm?: Confirm;
   beforeCommit?(): Promise<void>;
   flush?(dir: string): Promise<void>;
 }
@@ -57,14 +58,14 @@ async function unchanged(files: FileSystem, name: string, before: Stats | undefi
 async function unlink(files: FileSystem, name: string, options: Checks, staged?: Stats) {
   await options.check?.(name);
   const before = staged ?? await files.lstat(name);
-  await retryBusy(async () => {
+  await retryBusy(() => confirmed(options.confirm, async () => {
+    try { await files.unlink(name); }
+    catch (error) { if (await present(files.lstat(name))) throw error; }
+  }, async () => {
     await options.check?.(name);
     await unchanged(files, name, before);
     options.signal?.throwIfAborted();
-    options.confirm?.();
-    try { await files.unlink(name); }
-    catch (error) { if (await present(files.lstat(name))) throw error; }
-  }, options.signal, options.wait);
+  }), options.signal, options.wait);
 }
 
 export function removeFile(name: string, options: Checks) {
@@ -84,15 +85,15 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
     let opened: Stats | undefined, prepared: Stats | undefined, uncertain = false;
     try {
       options.signal?.throwIfAborted();
-      options.confirm?.();
+      await confirmed(options.confirm);
       await options.check?.(place, true);
       const before = await present(files.lstat(place));
       if (before && !before.isFile()) throw new Error("Not a regular file");
-      const handle = await files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666);
+      const handle = await confirmed(options.confirm, () => files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666));
       let failed = false;
       try {
         opened = await files.lstat(temporary);
-        await handle.writeFile(bytes);
+        await confirmed(options.confirm, () => handle.writeFile(bytes));
         await handle.sync();
       } catch (error) {
         failed = true;
@@ -103,7 +104,7 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
       }
       const staged = prepared = await files.lstat(temporary);
       if (opened.ino !== staged.ino || opened.dev !== staged.dev || staged.size !== bytes.byteLength) throw new Error("Staged file changed");
-      await retryBusy(async () => {
+      const verify = async () => {
         if (options.check) {
           await options.check(temporary);
           await options.check(place);
@@ -112,8 +113,9 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         await unchanged(files, place, before);
         if (before) await files.access(place, fs.constants.W_OK);
         options.signal?.throwIfAborted();
-        options.confirm?.();
         await options.beforeCommit?.();
+      };
+      await retryBusy(() => confirmed(options.confirm, async () => {
         try { await files.rename(temporary, place); }
         catch (error) {
           let stillStaged: Stats | undefined;
@@ -126,7 +128,7 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
             throw new Error("Could not confirm the replacement", { cause: error });
           }
         }
-      }, options.signal, options.wait);
+      }, verify), options.signal, options.wait);
     } catch (error) {
       try {
         if (opened) {
