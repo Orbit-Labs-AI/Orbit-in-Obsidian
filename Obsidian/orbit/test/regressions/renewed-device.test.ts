@@ -132,7 +132,7 @@ async function pressOnPage(world: World, who: Seat, label: string, source?: stri
   } finally { pages.end(); ui.dispose(); }
 }
 
-test("core-206: whose device was started anew brings his notes and comments back with one press on the page", { tags: ["identity.trust", "identity.writer"] }, async t => {
+test("core-206: whose device was started anew brings his notes and comments back with one press on the page", { tags: ["identity.trust", "identity.writer", "document.move-tracking", "guard.private-folder"] }, async t => {
   const world = new TestWorld(4131);
   const linLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
   const chenLedger: Ledger = { secrets: projection(), authority: undefined as unknown as ThisDevice };
@@ -166,8 +166,10 @@ test("core-206: whose device was started anew brings his notes and comments back
   assert.deepEqual(await discussion(world, again, noteKey), { note: "here", writers: ["Lin Lan", "Chen Mo"] });
 
   await call(world, again, unlinkRecords, { source: former }, { press: again.orbit.press() });
-  assert.deepEqual((await discussion(world, again, noteKey)).writers, ["尚未识别的人", "Chen Mo"], "taken back, his name goes at once");
+  assert.deepEqual(await discussion(world, again, noteKey), { note: "unknown", writers: ["尚未识别的人", "Chen Mo"] }, "the note and name update together before a restart");
   await again.device.close();
+  const { lives, hears, watching } = again.orbit.count();
+  assert.deepEqual({ lives, hears, watching }, { lives: 0, hears: 0, watching: 0 }, "unloading releases the subscriptions");
   const later = await openSeat(world, "Lin Lan", linLedger, lin.device.disk, lin.device.local);
   t.after(async () => { await later.device.close(); });
   assert.equal((await discussion(world, later, noteKey)).note, "unknown", "and the rules of the former device hold no more");
