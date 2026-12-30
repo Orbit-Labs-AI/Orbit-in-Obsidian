@@ -288,8 +288,8 @@ test("a dry run prints all three package plans with billed minutes", () => {
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
   assert.match(result.stdout, /=== ci\/package-all ===/);
-  assert.match(result.stdout, /ubuntu-latest 1\/13: 15 cases, 274\.9 s, step 10\.01 min, job 11\.01 min, billed 12/);
-  assert.match(result.stdout, /windows-latest 1\/13: 15 cases, 274\.9 s, step 19\.21 min, job 20\.21 min, billed 42/);
+  assert.match(result.stdout, /ubuntu-latest 1\/13: 15 cases, 275\.8 s, step 10\.03 min, job 11\.03 min, billed 12/);
+  assert.match(result.stdout, /windows-latest 1\/13: 15 cases, 275\.8 s, step 19\.25 min, job 20\.25 min, billed 42/);
   assert.match(result.stdout, /total expected billed: 517 \(build 1 \+ shares 510 \+ installer 6\)/);
 });
 
