@@ -57,16 +57,16 @@ function windowOf(t: TestContext) {
   return env;
 }
 
-function editor(env: ReturnType<typeof domHost>) {
-  let form!: Form<{ title: string; token: string }>;
+function editor(env: ReturnType<typeof domHost>, run = async () => {}) {
+  let form!: Form<{ title: string }>;
   const owner = env.life.child();
   const layer = openDialog(env.ground, owner, {
-    key: "account:home", title: ["账号", "Account"], secret: ["token"], start: { title: "", token: "" },
+    key: "account:home", title: ["账号", "Account"], start: { title: "" },
     draw(current) {
       form = current;
       return h(Button, { label: ["查看", "View"], onPress() {} });
     },
-    save: { label: ["保存", "Save"], run: async () => {} },
+    save: { label: ["保存", "Save"], run },
   });
   assert.ok(layer?.open);
   return { layer, form, owner };
@@ -251,34 +251,33 @@ describe("what survives the end of a field", () => {
     assert.equal(disk.unsent.read(dialogKey), undefined);
   });
 
-  it("not one write contains a secret, and Escape asks before it abandons one", async t => {
-    const env = windowOf(t), writes: string[] = [];
-    const original = env.keep.write.bind(env.keep);
-    t.mock.method(env.keep, "write", (key: string, body: unknown) => {
-      writes.push(JSON.stringify([key, body]));
-      return original(key, body);
-    });
-    const { form, layer } = editor(env);
-    form.fields.token.value = "not-for-the-device";
+  it("Escape does not ask to discard a draft while its save is running", async t => {
+    const env = windowOf(t), saving = Promise.withResolvers<void>();
+    const { layer, form } = editor(env, () => saving.promise);
     form.fields.title.value = "personal profile";
     await turn();
-    env.clock.pass(1000);
+    env.flushFrames();
+    const save = [...env.dom.document.querySelectorAll("button")].find(button => button.textContent?.includes("Save")) as HTMLButtonElement;
+    save.click();
+    await turn();
+    assert.equal(form.busy.peek(), true);
     env.pressKey("Escape");
     await turn();
     env.flushFrames();
-    assert.ok(writes.some(value => value.includes("personal profile")));
-    assert.doesNotMatch(writes.join("\n"), /not-for-the-device/);
-    assert.doesNotMatch(env.dom.document.body.textContent ?? "", /not-for-the-device/);
-    assert.ok(layer.open);
-    await discardAndClose(env);
+    assert.equal(env.dom.document.querySelectorAll('[role="alertdialog"]').length, 0);
     assert.equal(layer.open, false);
-    assert.equal(form.changed.peek(), true);
-    assert.equal(form.fields.token.value, "");
-    assert.doesNotMatch(env.dom.document.body.textContent ?? "", /not-for-the-device/);
-    const reopened = editor(env).form;
-    assert.equal(reopened.fields.title.value, "personal profile");
-    assert.equal(reopened.fields.token.value, "");
-    assert.doesNotMatch(writes.join("\n"), /not-for-the-device/);
+    saving.resolve();
+    await turn();
+  });
+
+  it("an obsolete secret field list cannot put a credential in a dialog draft", t => {
+    const env = windowOf(t);
+    const spec = {
+      key: "account:home", title: ["账号", "Account"] as const, secret: ["token"], start: { token: "" },
+      draw: () => null,
+    };
+    assert.throws(() => openDialog(env.ground, env.life, spec), /outside a dialog draft/);
+    assert.equal(env.keep.read("draft:account:home"), null);
   });
 
   it("if the owner goes before the device answers, the last edit is still written after the first", async t => {
@@ -291,7 +290,7 @@ describe("what survives the end of a field", () => {
     assert.equal(disk.waiting.length, 1);
     await disk.answer();
     await disk.answer();
-    const restored = new Draft("account:home", { title: "", token: "" }, await disk.restart(), fakeClock());
+    const restored = new Draft("account:home", { title: "" }, await disk.restart(), fakeClock());
     assert.equal(restored.values.peek().title, "after");
   });
 
