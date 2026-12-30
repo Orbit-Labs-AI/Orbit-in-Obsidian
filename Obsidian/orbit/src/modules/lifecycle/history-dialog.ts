@@ -1,7 +1,7 @@
 import { listMoves, openPreview, retryMove, states, type Listed } from "../../contracts/lifecycle.ts";
 import type { Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, EmptyState, h, list, mount, state, Time, toast, type Words,
+  EmptyState, h, list, mount, state, Time, toast, type Words,
 } from "../../ui/index.ts";
 
 export async function showMoves(screen: Screen, stay: Stay) {
@@ -67,9 +67,5 @@ export async function showMoves(screen: Screen, stay: Stay) {
             return [];
           },
         }),
-    h(ActionRow, {
-      label: ["关闭", "Close"],
-      end: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }),
-    }),
   ]);
 }
