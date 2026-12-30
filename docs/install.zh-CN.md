@@ -67,7 +67,13 @@ npm run build
 
 重新打开测试仓库并关闭设置。Orbit 会立即启动，不修改你当前的主题。第一次启动时会弹出一个窗口，告诉你从哪里打开 Orbit：点 **看看第一步怎么走** 打开指南，点 **开始使用** 关掉窗口；它只出现这一次。角落里的轻提示会提供 Orbit 自己的外观，点击 **试试看** 即可试用（试用后可点击 **撤销**），之后不再出现。以后要打开指南，可在命令面板运行 **打开指南**。
 
-<!-- PLATE: first-window -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: first-window -->
+<p align="center">
+  <img src="./assets/readme/plate-first-window-zh.png" alt="Orbit 的第一个窗口，左边是电脑，右边是手机：说明 Orbit 可以用了、从哪里打开，并提供“看看第一步怎么走”和“开始使用”两个按钮。" width="100%"><br>
+  <em>在一台设备上第一次启动时，这个窗口会出现一次。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板，运行 **打开看板**。新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
 

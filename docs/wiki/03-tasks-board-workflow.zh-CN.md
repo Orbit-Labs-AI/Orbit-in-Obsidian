@@ -4,7 +4,13 @@
 
 Orbit 里的工作是一批互相读取的记录。任务等一项决策，决策放行一项任务，笔记要先通过审阅才能引用它的结果，日历和统计再把前面做过的事记下来。本章说明这些模块各自做什么、怎样用、怎样工作，以及 Agent 在里面能做什么。读完以后，你能写下一项任务，看清是什么挡住了它，作出一个决定，请人审阅一篇笔记，也知道哪三步只能由人来做。
 
-<!-- PLATE: tasks -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: tasks -->
+<p align="center">
+  <img src="../assets/readme/plate-tasks-zh.png" alt="上方是分列显示的看板，从待规划到待验收，每张卡片写着负责人和截止日期。左下是任务“重数 B2……样方”的信息、说明和三个子任务，其中两个已完成。右下是“交秋季报告”的依赖图：三项现在可做，一项等重数完成，最后是目标。" width="100%"><br>
+  <em>看板说明谁在做什么，任务说明怎样做，依赖图说明目标还在等什么。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 本章的模块
 
@@ -132,7 +138,13 @@ sequenceDiagram
 
 ## 看板（`board`）
 
-<!-- PLATE: board-layouts -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: board-layouts -->
+<p align="center">
+  <img src="../assets/readme/plate-board-layouts-zh.png" alt="同一批任务的三种布局。左上是“今天”，分成可开始和在等待；右上是秋季报告的列表，子任务缩进显示；下方是表格，列出状态、负责人、截止日期、优先级、项目和在等什么。" width="100%"><br>
+  <em>“今天”、列表和表格显示的是同一批任务，切换布局不会改动任务。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 看板用几种方式显示同一批记录。打开后先看到**今天**，它列出逾期的、接着做的、可以开始的和正在等待的，每项任务只出现一次，并带着它的位置。**列表**、**表格**和**分列**是另外三种布局；用分列时，第二个字段可以横跨各列，成为**泳道**。
 
@@ -182,7 +194,13 @@ sequenceDiagram
 
 ## 决策（`decision`）
 
-<!-- PLATE: decide-review -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: decide-review -->
+<p align="center">
+  <img src="../assets/readme/plate-decide-review-zh.png" alt="左侧是决策“大风后要不要提前复测 B2？”，三个选项写明利弊，选定的是按原计划进行，下面是理由。右侧把报告与上次通过的版本对照：删去的文字标红并划线，新增的文字标绿并加下划线，下方有“再次通过”按钮。" width="100%"><br>
+  <em>决策保留理由；笔记通过后又有修改时，会逐字标出改了哪里。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 一项决策记下问题、每个选项的优点和缺点、背景、等它的任务，之后再记下结果和理由。它可以作为一块内容放进笔记，在原地作答，这一块也可以复制到别的笔记里。
 
@@ -242,7 +260,13 @@ Orbit 保存每个被判断过的版本的文本，并和现在的文本比较�
 
 ## 日历（`calendar`）
 
-<!-- PLATE: calendar-project -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: calendar-project -->
+<p align="center">
+  <img src="../assets/readme/plate-calendar-project-zh.png" alt="左上是 2026 年十一月的月历，已完成和未完成的任务排在各自的日期上，18 日标为今天。右上是项目“秋季报告”的页面，列出未完成的任务和截止日期。下方是六周内每天完成的任务数。" width="100%"><br>
+  <em>日历说明什么时候做，项目页说明还剩什么，统计说明完成了多少。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 日历把有日期的任务和决策放到那一天，可以看**月**、**周**，手机上按日列成一张表。逾期的排在最前面。拥挤的一天或没有日期的条目可以展开，也可以在某一天新建任务。把任务或决策的复盘日期拖到另一天，用键盘，或者从菜单里选一个日期。**撤销**恢复原来的日期，被锁住的条目会说明为什么不能移动。
 

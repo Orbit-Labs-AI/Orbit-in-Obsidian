@@ -17,7 +17,13 @@ These are six walkthroughs. Tutorial 5 needs the vault of an existing team; the 
 
 At the end of this walkthrough, your test vault holds an intertidal survey note, a task created directly on the board, a second task promoted from a note checkbox, and a board layout that fits how you read. Plan about 15 minutes. You need only Obsidian with Orbit enabled in a test vault.
 
-<!-- PLATE: first-steps -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: first-steps -->
+<p align="center">
+  <img src="../assets/readme/plate-first-steps-en.png" alt="Two windows of Orbit. Left: the Guide page. One of the four first steps is done, the next one is “Comment on a note” with the button “Write a comment”, and the chapters of the guide stand below. Right: the task list with the guide card “Search and filter”, step 2 of 5, which points at the search button and offers a back arrow and “Next”." width="100%"><br>
+  <em>The guide works offline, and the module guides explain each place on your own tasks, as often as you like.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. Create a new note named `Autumn Survey.md` and write a short paragraph plus one checkbox line: `- [ ] Check salinity log for Station B`.
    You should see an ordinary Markdown note with an unticked checkbox and no extra markup added by Orbit.
@@ -30,7 +36,13 @@ At the end of this walkthrough, your test vault holds an intertidal survey note,
 5. Switch across **Today**, **List**, **Table** and **Columns** at the left of the toolbar, then drag `Compile autumn survey summary` from **Todo** into **In progress** in **Columns**.
    You should see the same tasks update immediately across every layout, with the dragged card sitting in **In progress**.
 
-<!-- PLATE: board-layouts -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: board-layouts -->
+<p align="center">
+  <img src="../assets/readme/plate-board-layouts-en.png" alt="Three layouts of the same tasks. Top left: Today with what can start and what waits. Top right: the list of the autumn report with subtasks. Bottom: the table with status, assignee, due date, priority, project and what each task waits for." width="100%"><br>
+  <em>Today, list and table show the same tasks; switching the layout changes nothing in them.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 6. Open **Display** to hide or reorder columns, then press the magnifier (or press `/`) and type `salinity`.
    You should see the board narrow immediately to the matching task, with the search field highlighted until you press Escape twice.
@@ -76,7 +88,13 @@ At the end of this walkthrough, your device keychain holds one model account wit
 5. Read the disclosure summary carefully and confirm sending.
    You should see AlphainO stream an answer with a source list below it showing every note or memory it drew on; press **Stop** at any time if the answer drifts off track.
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-en.png" alt="Four windows of AlphainO for one person. Top left: who receives what you ask, with the model, its prices, the address and the monthly limit, and the button “Agree”. Top right: the search for “severe weather” finds notes by meaning that don’t contain these words. Bottom left: the answer to why B2 lost so many mussels; it names the gale of 26–27 October, links two field logs and says what is not proven yet. Bottom right: the memory with short facts about the survey, its equipment and methods." width="100%"><br>
+  <em>AlphainO answers from your notes and names its sources; before anything is sent, you see where it goes and what it may cost.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 6. Expand the source list under the answer and click a cited note to confirm the passage matches what AlphainO claimed. If AlphainO proposed a reversible edit, try pressing **Undo** below the answer to confirm it rolls back cleanly.
    You should see the original passage highlighted in your note, and any undone edit disappear without touching your own words.
@@ -121,7 +139,13 @@ At the end of this walkthrough, two devices sync through Obsidian Sync while you
 4. Back on your computer under **Sync and backup**, leave **Git sync** off and turn on **Live backup with Git** instead.
    You should see Git begin backing up snapshots to your remote repository while Obsidian Sync remains the sole two-way sync carrier.
 
-<!-- PLATE: sync -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: sync -->
+<p align="center">
+  <img src="../assets/readme/plate-sync-en.png" alt="Top left: the sync page, which says that this device syncs through Git and that one conflict waits for a decision. Below it: the two versions of one sentence in the autumn report, with their differences marked and the choice to keep what is in the file, use the other version or keep both. Right: a version from the history of the report compared with the one before; removed words are red and struck through, added words green and underlined, with a button that restores the version." width="100%"><br>
+  <em>If two devices change the same words, Orbit shows both versions and a person decides. Every earlier version can be compared and restored.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 5. Run **Show the state of sync** from the command palette and expand **Files that aren't in step**.
    You should see the current status of Obsidian Sync and your latest Git backup receipt; anything skipped on purpose, such as folders named `private` or `Orbit-Ob/private`, is listed with its reason.
@@ -164,7 +188,13 @@ At the end of this walkthrough, you have checked a report note for broken markup
 3. Run **Export this note** from the command palette to open Orbit's export window with **PDF** selected at the top left.
    You should see a live page preview on the left, paper and page controls on the right, and your margin comment absent from the preview.
 
-<!-- PLATE: export -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export -->
+<p align="center">
+  <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
+  <em>The preview shows what the file will look like. For Word and Markdown, a list names what stays in the vault.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. Look above the **Export** button for the internal-link warning, and open **Options** to inspect **Links and saving** and **Properties of the note**.
    You should see **Properties of the note** off by default so internal properties stay out, and **Links to other notes** warning that **Open in Obsidian** embeds `obsidian://` addresses with your vault name.
@@ -198,7 +228,13 @@ At the end of this walkthrough, two members share a Git-backed team vault with c
 3. Run **Open identity and devices** from the command palette, switch to **Members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).
    You should see the invitation link copied without granting repository access by itself; that member opens it inside the same vault to display matching verification codes.
 
-<!-- PLATE: people-access -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: people-access -->
+<p align="center">
+  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which only Qing Lin can edit." width="100%"><br>
+  <em>The page lists members and groups, and for each folder plain sentences say who can edit it.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. On both computers under **My devices**, compare the verification codes out of band and press **It’s mine** for your own devices or **Confirm as their device** for the other member's device.
    You should see both devices marked confirmed, allowing signed team records and optional cross-device agent requests.
@@ -207,7 +243,13 @@ At the end of this walkthrough, two members share a Git-backed team vault with c
 6. Open `Reports/Autumn Survey.md` and run **Ask for a review** (or **Submit for review**) from the command palette, pick the other member under **Reviewers**, and submit.
    You should see the review bar appear above the note showing **Needs review** and the request arrive in that member's Inbox.
 
-<!-- PLATE: decide-review -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: decide-review -->
+<p align="center">
+  <img src="../assets/readme/plate-decide-review-en.png" alt="Left: the decision whether to survey B2 earlier because of the gale, with three options, the reasons for and against each, the chosen one (keep to the plan) and why. Right: the report compared with the version that was approved; removed words are red and struck through, added words green and underlined, with the button Approve again below." width="100%"><br>
+  <em>A decision keeps its reason, and a note that changed after approval shows exactly which words are new.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 7. On the reviewer's computer, open the note from the Inbox. Press **Request changes**, enter a short note in **What should change?**, and confirm; after the author updates the note and presses **Mark revised**, the reviewer opens **What changed** and presses **Approve**.
    You should see the status move to **Revised, ready for re-review** and then **Approved**, locked to that exact version; any later edit marks the approval outdated and notifies the reviewer.
@@ -232,7 +274,13 @@ For full team setup and voting rules, see [Set up a team space](../guide/lead-st
 
 At the end of this walkthrough, you have connected Claude Code, Codex, Pi or a local script to Orbit on your computer and tested reversible edits, confirmations and Undo. You then disconnect the program so its token stops working immediately. Plan about 15 minutes. You need a computer running Obsidian with Orbit enabled, plus Claude Code, Codex, Pi or Node.js for a local script.
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, set up and waiting for their first call, and the agent programs on this computer. Bottom right: the log of today with the runs of AlphainO, finished or stopped, and their times." width="100%"><br>
+  <em>You choose the account and the monthly limit, connect other programs, and see in the log what ran.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. Run **Find in settings** from the command palette, open **Agents**, and go to **Other programs** (this section is available on computers only).
    You should see an empty list explaining that connected local programs can read non-private content and make reversible changes with Undo, along with **Connect a program** and **Instructions for outside agents**.

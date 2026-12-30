@@ -4,7 +4,13 @@ English | [简体中文](02-sync-history-security.zh-CN.md)
 
 After reading this chapter you can choose how devices stay in step, tell which edits merge by themselves, and find an earlier wording again. You can also say which folders stay on this computer and who may edit a note. A change travelling between devices passes through these modules in turn: a carrier carries it, history keeps the past, identity names the writer, and accounts hold keys to outside services. Permissions and protection decide what may leave or take effect.
 
-<!-- PLATE: sync -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: sync -->
+<p align="center">
+  <img src="../assets/readme/plate-sync-en.png" alt="Top left: the sync page, which says that this device syncs through Git and that one conflict waits for a decision. Below it: the two versions of one sentence in the autumn report, with their differences marked and the choice to keep what is in the file, use the other version or keep both. Right: a version from the history of the report compared with the one before; removed words are red and struck through, added words green and underlined, with a button that restores the version." width="100%"><br>
+  <em>If two devices change the same words, Orbit shows both versions and a person decides. Every earlier version can be compared and restored.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Start with the question most people have: which way of keeping devices in step fits me? On a computer you set this up in Obsidian's Sync settings and on Orbit's **Sync and backup** page, where **Git sync** and **Live backup with Git** are separate switches.
 
@@ -265,7 +271,13 @@ Input, results and refusals are in the [identity reference](../reference/identit
 
 ## Permissions (`access`)
 
-<!-- PLATE: people-access -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: people-access -->
+<p align="center">
+  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which only Qing Lin can edit." width="100%"><br>
+  <em>The page lists members and groups, and for each folder plain sentences say who can edit it.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Permissions say who may edit a folder, a note or a record, and Orbit asks the same rules before a write, an undo or choosing a version in a conflict. Open **Who can edit** from a note menu, status bar or command. It sums the rule up in one sentence, then shows **People in charge**, **Responsibility**, **Selected editors**, which folder rule it inherits from, and whether the team only gives reminders or enforces rules. Maintainers change folder rules in this window or in team settings through the same operations. If you cannot write there, the window offers **Ask to edit**.
 

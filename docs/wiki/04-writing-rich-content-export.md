@@ -4,7 +4,13 @@ English | [简体中文](04-writing-rich-content-export.zh-CN.md)
 
 Every note in Orbit stays a plain Markdown file on disk, yet behaves like a living workspace while you write. After this chapter, you will know how Orbit edits notes safely, tracks moved files, and turns short text blocks into charts, forms, diagrams, link cards, citations and embedded items. You will also know how to catch broken links before sharing and export clean PDF, Word and Markdown files.
 
-<!-- PLATE: writing -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: writing -->
+<p align="center">
+  <img src="../assets/readme/plate-writing-en.png" alt="One note in two panes. Left: its plain Markdown with a footnote, two orbit blocks, a link and a table. Right: the same note in reading view with the numbers 268 and 180, a line chart from August to November in which B2 drops and C3 stays level, and a link card." width="100%"><br>
+  <em>Numbers, charts and link cards come from a few lines of Markdown, so the note stays readable without Orbit.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -188,7 +194,13 @@ When working alone, `component.list-kinds` hides team-only block kinds, and deci
 
 ## Interactive blocks (`genui`)
 
-<!-- PLATE: blocks -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: blocks -->
+<p align="center">
+  <img src="../assets/readme/plate-blocks-en.png" alt="Three windows. Top left: a note in reading view with a table of quadrat counts and the form “Log a quadrat”, with fields for quadrat, zone and mussels per square metre and the button “Add a row to a table”. Top right: a heat map of monthly mean mussel density on B2 and C3 from August to November; the low shore of B2 falls from 588 in October to 308 in November. Bottom: a Mermaid flowchart from “Spring low tide” through the question “Diff > 5%?” to “Second counter” or “Save field log”." width="100%"><br>
+  <em>Forms, heat maps and Mermaid diagrams all render inside ordinary Markdown notes in reading view.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Built on top of the component framework, this module supplies the everyday interactive blocks you can drop into any note using readable key-value lines inside an `orbit` fence:
 
@@ -292,7 +304,13 @@ In a team workspace, shared card appearance settings can sync and lock while off
 
 ## Citations (`cite`)
 
-<!-- PLATE: references -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: references -->
+<p align="center">
+  <img src="../assets/readme/plate-references-en.png" alt="Four windows. Top left: a note with two link cards, for a mussel monitoring manual and an October B2 wave gauge record. Top right: the Cite dialog with four references, their authors, years and verification status. Bottom left: a note in reading view with two citations behind one sentence and the bibliography below it. Bottom right: Note checks on a draft with two Broken items, a table with different cell counts and a block ID used twice, and two Suggestions, links to notes that do not exist yet; both groups are shown whole." width="100%"><br>
+  <em>Link cards and citations stand in the note itself, and note checks keep what is broken apart from what could be improved.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Copying references by hand across notes invites typos and broken numbers every time a paragraph moves. Citations keep each work once for the workspace while writing standard Markdown footnotes into your notes, so every note still reads cleanly without Orbit.
 
@@ -406,7 +424,13 @@ Note checks behave the same in personal and team workspaces and across desktop, 
 
 ## Export (`export`)
 
-<!-- PLATE: export -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export -->
+<p align="center">
+  <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
+  <em>The preview shows what the file will look like. For Word and Markdown, a list names what stays in the vault.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 When a note needs to reach people outside Obsidian, export turns one note, a selection or a whole folder into PDF, Word or clean Markdown while leaving the original note untouched. It stays always on and continues working even if every optional module is switched off.
 
