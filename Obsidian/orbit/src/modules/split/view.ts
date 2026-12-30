@@ -92,6 +92,30 @@ const FolderIcon = component({
   });
 });
 
+const PaneRename = component({
+  id: "split-pane-rename", name: W.paneName, purpose: W.paneName,
+  props: { initial: s.text(), onSave: s.act<[name: string]>(), onClose: s.act() },
+  words: W, role: "none", keys: [], states: { rest: ["改名", "Rename"] },
+}, ui => {
+  const draft = state(ui.props.peek().initial);
+  const commit = async () => {
+    const trimmed = draft.value.trim();
+    if (!trimmed || trimmed.length > 80) return;
+    await ui.props.peek().onSave(trimmed);
+    ui.props.peek().onClose();
+  };
+  return () => [
+    h(PlainField, { label: W.paneName, value: draft, kind: "words", first: true }),
+    h(ActionRow, { label: W.paneName, end: [
+      h(Button, { key: "cancel", label: ["取消", "Cancel"], onPress: () => ui.props.peek().onClose() }),
+      h(Button, {
+        key: "save", label: ["保存", "Save"], tone: "main", onPress: commit,
+        ...(!draft.value.trim() || draft.value.trim().length > 80) && { blocked: ["请输入 1 到 80 个字符。", "Enter 1 to 80 characters."] },
+      }),
+    ] }),
+  ];
+});
+
 export function reorderPaneIds<T extends string>(ids: readonly T[], movingId: T, to: Spot): T[] | null {
   if (to.at !== "between") return null;
   const without = ids.filter(id => id !== movingId);
@@ -246,25 +270,11 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
         name: W.paneName,
         value: label,
         change: {
-          slip: close => {
-            const draft = state(stay.say(pane.name));
-            const commit = async () => {
-              const trimmed = draft.value.trim();
-              if (!trimmed || trimmed.length > 80) return;
-              await stay.call(updatePane, { action: "update", pane: pane.id, name: { zh: trimmed, en: trimmed } });
-              close();
-            };
-            return [
-              h(PlainField, { label: W.paneName, value: draft, kind: "words" }),
-              h(ActionRow, { label: W.paneName, end: [
-                h(Button, { key: "cancel", label: ["取消", "Cancel"], onPress: close }),
-                h(Button, {
-                  key: "save", label: ["保存", "Save"], tone: "main", onPress: commit,
-                  ...(!draft.value.trim() || draft.value.trim().length > 80) && { blocked: ["请输入 1 到 80 个字符。", "Enter 1 to 80 characters."] },
-                }),
-              ] }),
-            ];
-          },
+          slip: close => h(PaneRename, {
+            initial: stay.say(pane.name),
+            onSave: trimmed => stay.call(updatePane, { action: "update", pane: pane.id, name: { zh: trimmed, en: trimmed } }),
+            onClose: close,
+          }),
         },
       });
     };

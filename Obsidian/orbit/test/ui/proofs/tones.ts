@@ -278,9 +278,8 @@ export const tones: readonly Proof[] = [
             if (fs.boxShadow !== "none") out.push(`${theme} ${label}: outer shadow ${fs.boxShadow}`);
             if (field.matches(".orbit-composer > .orbit-field")) {
               if (fs.backgroundColor !== clear || fs.backgroundImage !== "none") out.push(`${theme} ${label}: composer fill`);
-              if ([fs.borderBlockStartWidth, fs.borderInlineStartWidth, fs.borderInlineEndWidth].some(w => w !== "0px")) out.push(`${theme} ${label}: composer frame`);
-              if (fs.borderBlockEndWidth !== "1px" || fs.borderBlockEndColor === clear) out.push(`${theme} ${label}: missing composer underline`);
-              return fs.borderBlockEndColor;
+              if (fs.borderWidth !== "0px") out.push(`${theme} ${label}: a line inside the composer`);
+              return getComputedStyle(field.parentElement!).borderColor;
             }
             if (fs.borderTopColor !== clear) out.push(`${theme} ${label}: frame ${fs.borderTopColor}`);
             if (!fs.backgroundImage.startsWith("linear-gradient") || !fs.backgroundSize.includes(focused ? "2px" : "1px")) out.push(`${theme} ${label}: missing field underline`);

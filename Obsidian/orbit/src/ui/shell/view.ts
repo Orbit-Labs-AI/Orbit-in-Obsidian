@@ -29,6 +29,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
+const titleTarget = (view: View) => view.containerEl.querySelector<HTMLElement>(".orbit-page-title button") ?? view.containerEl.querySelector<HTMLElement>(".orbit-page-title");
 
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
@@ -46,6 +47,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
     #untrack: (() => void) | null = null;
+    #ready = false;
+    #focusTitle = false;
     givesWay = true;
 
     getViewType() { return restoredAs.get(this) ?? (data.keepLayout ? registeredAs : typeOf(declared)); }
@@ -68,7 +71,11 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
+    focusTitle() {
+      this.#focusTitle = !this.#ready;
+      titleTarget(this)?.focus({ preventScroll: true });
+    }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); this.#ready = false; this.#focusTitle = false; }
 
     #show(input: unknown, lost: boolean, known?: string) {
       this.#wait?.();
@@ -84,6 +91,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
+      this.#ready = false;
+      this.#focusTitle = false;
       const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
@@ -107,6 +116,14 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
             this.title = words;
             this.titleEl?.setText(words);
             (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          onReady: () => {
+            this.#ready = true;
+            if (!this.#focusTitle) return;
+            this.#focusTitle = false;
+            const doc = place.ownerDocument, active = doc.activeElement;
+            if (active && active !== doc.body && active !== place && active !== this.containerEl && !active.closest(".orbit-page-title")) return;
+            titleTarget(this)?.focus({ preventScroll: true });
           },
           close: () => this.leaf.detach(),
           draw: (code, screen, stay) => {
@@ -273,5 +290,9 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-page-title button, .orbit-page-title")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) {
+    const view = leaf.view as View & { focusTitle?(): void };
+    if (view.focusTitle) view.focusTitle();
+    else titleTarget(leaf.view)?.focus({ preventScroll: true });
+  }
 }

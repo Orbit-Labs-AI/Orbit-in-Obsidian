@@ -5,7 +5,7 @@ export function watchPickerRoom(host: Host, signal: AbortSignal): void {
   if (signal.aborted || host.hands.peek().form === "computer") return;
   const win = host.home.win.peek(), { style } = win.document.body, life = host.life.child();
   const sync = () => {
-    const { top, height } = roomOf(win);
+    const { top, height } = roomOf(win, true);
     style.setProperty("--orbit-picker-bottom", `${Math.max(0, win.innerHeight - top - height)}px`);
     style.setProperty("--orbit-picker-height", `${height}px`);
   };
@@ -15,5 +15,5 @@ export function watchPickerRoom(host: Host, signal: AbortSignal): void {
     style.removeProperty("--orbit-picker-height");
   });
   sync();
-  watchRoom(win, life, sync);
+  watchRoom(win, life, sync, true);
 }

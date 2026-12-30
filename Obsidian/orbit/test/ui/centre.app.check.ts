@@ -187,7 +187,7 @@ const measureSelector = async (
   height: number,
 ): Promise<CentreMeasure> => {
   const measured = await hand.run(
-    (payload: { selectors: readonly string[]; kind: CentreKind; width: number; height: number; fnSource: string }) => {
+    (payload: { page: string; selectors: readonly string[]; kind: CentreKind; width: number; height: number; fnSource: string }) => {
       let target: HTMLElement | null = null;
       for (const sel of payload.selectors) {
         const list = [...document.querySelectorAll<HTMLElement>(sel)].filter(el => {
@@ -202,13 +202,14 @@ const measureSelector = async (
       if (!target) throw new Error("target not found for selectors: " + payload.selectors.join(", "));
       const fn = new Function("return (" + payload.fnSource + ")")() as typeof measureCentre;
       return fn(target, {
+        page: payload.page,
         kind: payload.kind,
         viewportWidth: payload.width,
         viewportHeight: payload.height,
         clipToViewport: true,
       });
     },
-    { selectors, kind, width, height, fnSource: MEASURE_SOURCE },
+    { page, selectors, kind, width, height, fnSource: MEASURE_SOURCE },
   );
   if (sweep) await sweep.visit(page, selectors, width, height, rest);
   return measured;
