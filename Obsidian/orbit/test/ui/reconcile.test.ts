@@ -210,7 +210,7 @@ test("date picker popover parses natural dates without committing mid-phrase, sh
 
       const phraseInput = slip.querySelector(".orbit-date-field-slip-phrase") as HTMLInputElement | null;
       assert.ok(phraseInput, "natural-language input rendered");
-      for (const [phrase, expectedPreview] of [["10-28", "Oct 28"], ["tomorrow", "Oct 6"], ["next Monday", "Oct 12"], ["in 2 weeks", "Oct 19"]] as const) {
+      for (const [phrase, expectedPreview] of [["10-28", "Wed 28 Oct"], ["tomorrow", "Tue 6 Oct"], ["next Monday", "Mon 12 Oct"], ["in 2 weeks", "Mon 19 Oct"]] as const) {
         phraseInput.value = phrase;
         phraseInput.dispatchEvent(new env.win.Event("input", { bubbles: true }));
         await new Promise(resolve => setTimeout(resolve, 0));

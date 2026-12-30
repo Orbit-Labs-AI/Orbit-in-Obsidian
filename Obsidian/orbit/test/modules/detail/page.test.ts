@@ -382,7 +382,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       watcher.observe(document.querySelector(".orbit-dialog")!, { subtree: true, childList: true, characterData: true, attributes: true });
       const began = performance.now();
       await detail.change(key, { due: "2027-02-07" });
-      while (!document.querySelector(".orbit-dialog")!.textContent!.includes("Feb 7")) await new Promise(done => requestAnimationFrame(done));
+      while (!document.querySelector(".orbit-dialog")!.textContent!.includes("Sun 7 Feb")) {
+        if (performance.now() - began > 6_000) throw new Error("The changed due date did not appear in the dialog");
+        await new Promise(done => requestAnimationFrame(done));
+      }
       const took = performance.now() - began;
       watcher.disconnect();
       return { same: kept.every(one => one.isConnected), nodes: nodes.size, took };
