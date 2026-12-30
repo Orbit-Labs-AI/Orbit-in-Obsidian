@@ -1,18 +1,19 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, createMemberNote, refreshBoard } from "../../../src/contracts/board.ts"
+import { boardLink, boardModule, createMemberNote, refreshBoard } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, createTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
-import { files, Refusal, undo, type FileInfo, type Files, type Module, type Orbit } from "../../../src/kernel/index.ts"
+import { Refusal, undo, type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { BoardCache } from "../../../src/modules/board/cache.ts"
 import { ACCOUNT_CHANGED, assertAuthorStays, commitMany, planMany, runMany, type ManyTarget } from "../../../src/modules/board/many.ts"
 import { runCreateMemberNote } from "../../../src/modules/board/member-note.ts"
 import { boardRows } from "../../../src/modules/board/rows/rows.ts"
 import { toggleChosenSet } from "../../../src/ui/parts/columns/bands.ts"
-import { state } from "../../../src/ui/index.ts"
+import { readLink, state } from "../../../src/ui/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
+import { desk as noteDesk } from "../docmodel/desk.ts"
 import { anchor, Device as Member, module, project } from "../task/fixture.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -34,46 +35,6 @@ async function desk(Kind: typeof Alone = Alone) {
     return { key, title: r.title, revision: r.$.revision, status: r.status, archived: r.archived }
   }
   return { world, orbit, me, make, row, target }
-}
-
-function fakeVault(initial: Record<string, string> = {}): { readonly vault: Files; readonly store: Map<string, string> } {
-  const store = new Map<string, string>(Object.entries(initial))
-  const vault: Files = {
-    all(): readonly FileInfo[] {
-      return [...store.entries()].map(([path, content]) => ({ path, bytes: content.length, changed: 1000, folder: false }))
-    },
-    get(path: string): FileInfo | undefined {
-      const content = store.get(path)
-      return content === undefined ? undefined : { path, bytes: content.length, changed: 1000, folder: false }
-    },
-    async read(path: string): Promise<string> {
-      const content = store.get(path)
-      if (content === undefined) throw new Error("missing " + path)
-      return content
-    },
-    async bytes(path: string): Promise<Uint8Array> {
-      const text = store.get(path)
-      if (text === undefined) throw new Error("missing " + path)
-      return new TextEncoder().encode(text)
-    },
-    async write(path: string, expected: string | null, content: string): Promise<boolean> {
-      const current = store.get(path) ?? null
-      if (expected !== current) return false
-      store.set(path, content)
-      return true
-    },
-    async move(from: string, to: string): Promise<boolean> {
-      const content = store.get(from)
-      if (content === undefined || store.has(to)) return false
-      store.delete(from)
-      store.set(to, content)
-      return true
-    },
-    async trash(path: string): Promise<void> {
-      store.delete(path)
-    },
-  }
-  return { vault, store }
 }
 
 test("board.many dry-runs person-only finishTask and edits several tasks in one act with one Undo", { tags: ["board.many"] }, async () => {
@@ -195,20 +156,25 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
   const sharedKey = await make({ title: "Shared report", assignees: [{ to: "person", person: "person:ada" }] })
   const otherKey = await make({ title: "Secret diary", assignees: [{ to: "person", person: "person:ada" }] })
   const sharedRow = row(sharedKey)
+  const marked = { ...sharedRow, title: "Review [[draft]]\n*before* #launch" }
+  const done = { ...sharedRow, title: "Finished", status: "done" }
+  const colleague = { ...sharedRow, title: "Other work", assignees: [{ to: "person", person: "person:lin" }] }
+  const crowded = Array.from({ length: 51 }, (_, i) => ({
+    ...sharedRow, title: "Checklist item " + (i + 1), assignees: [{ to: "person", person: "person:bo" }],
+  }))
   const privateRow = { ...row(otherKey), $: { ...row(otherKey).$, private: true } }
+  const notes = await noteDesk({ "ada board.md": "existing content" }), store = notes.pages.files
   const fakeEye = {
+    call: notes.orbit.me.call,
     nameOf: (id: string) => me.nameOf(id),
-    all: () => [sharedRow, privateRow],
-    may: (_: unknown, input: { folder: string }) => input.folder === "Members" ? { yes: true } : { yes: false, code: "locked", says: { en: "Locked", zh: "已锁定" } },
+    all: () => [sharedRow, marked, privateRow, done, colleague, ...crowded],
+    may: (_: unknown, input: { folder: string }) => input.folder === "" ? { yes: true } : { yes: false, code: "locked", says: { en: "Locked", zh: "已锁定" } },
   } as unknown as typeof me
 
-  const { vault, store } = fakeVault({ "Members/ada board.md": "existing content" })
   const teamCtx = {
     workspace: { kind: "team" as const, name: "Orbit" },
-    use: <T>(svc: unknown): T => {
-      if (svc === files) return vault as unknown as T
-      throw new Error("unexpected service")
-    },
+    say: ({ en }: { en: string }) => en,
+    use: () => { throw new Error("the board should not write Markdown through the file service") },
   }
   const soloCtx = { ...teamCtx, workspace: { kind: "solo" as const, name: "Orbit" } }
 
@@ -218,19 +184,44 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
   )
 
   await rejects(runCreateMemberNote(teamCtx, { person: "person:ada", folder: "Locked" }, fakeEye), { code: "locked" })
+  let attempts = 0
+  const readOnly = {
+    ...fakeEye,
+    call() { attempts += 1; throw new Refusal("read-only", { en: "Read-only", zh: "只读" }) },
+  }
+  await rejects(runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada" }, readOnly), { code: "read-only" })
+  strictEqual(attempts, 1)
   strictEqual(store.size, 1)
-  const created = await runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada", folder: "Members" }, fakeEye)
-  strictEqual(created.path, "Members/Ada Board 2.md")
-  strictEqual(store.get("Members/ada board.md"), "existing content")
+  const created = await notes.world.finish(runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada" }, fakeEye))
+  strictEqual(created.path, "Ada Board 2.md")
+  strictEqual(store.get("ada board.md"), "existing content")
   const text = store.get(created.path) ?? ""
+  ok(text.includes("## Open shared tasks (2)"))
   ok(text.includes("Shared report"))
-  ok(!text.includes("Secret diary"))
-  ok(created.link.includes("person="))
+  ok(text.includes(String.raw`Review \[\[draft\]\] \*before\* \#launch`))
+  ok(!/Secret diary|Finished|Other work/.test(text))
+  ok(text.includes("[Open board](" + created.link + ")"))
+  deepStrictEqual(readLink(boardLink, created.link), { person: "person:ada" })
+  const zh = { ...teamCtx, say: ({ zh }: { zh: string }) => zh }
+  const lin = await notes.world.finish(runCreateMemberNote(zh, { person: "person:lin", name: "林 [东]" }, fakeEye))
+  const note = store.get(lin.path)!
+  ok(note.startsWith(String.raw`# 林 \[东\]`))
+  ok(note.includes("[打开看板](" + lin.link + ")"))
+  deepStrictEqual(readLink(boardLink, lin.link), { person: "person:lin" })
+  ok(note.includes("## 未完成的共享任务（1）") && note.includes("Other work"))
+  ok(!note.includes("Shared report"))
+  const empty = await notes.world.finish(runCreateMemberNote(zh, { person: "person:mei", name: "梅" }, fakeEye))
+  ok(store.get(empty.path)!.includes("没有未完成的共享任务。"))
+  const full = await notes.world.finish(runCreateMemberNote(teamCtx, { person: "person:bo", name: "Bo" }, fakeEye))
+  const limited = store.get(full.path)!
+  strictEqual(limited.match(/^- Checklist item /gm)?.length, 50)
+  ok(limited.includes("Showing 50 of 51 tasks. Use the board link above to see the rest."))
 
   await rejects(
     runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada", folder: "../private" }, fakeEye),
     (error: unknown) => error instanceof Refusal && error.code === "not-written",
   )
+  await notes.close()
 })
 
 test("board.swimlanes computes bands across columns and toggleChosenSet supports shift range selection", { tags: ["board.swimlanes"] }, () => {

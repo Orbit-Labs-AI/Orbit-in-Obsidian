@@ -1,6 +1,6 @@
 import { cardLines, getCard, identityChanged, openIdentity, type CardLine, type CardLineData, type CardOf, type CardShown } from "../../../contracts/identity.ts";
 import type { Draw, Item } from "../../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, Disclosure, FailedState, fill, h, LoadingState, mount, SettingIntro, state } from "../../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, confirm, Disclosure, FailedState, fill, h, LoadingState, mount, pair, SettingIntro, state, type From } from "../../../ui/index.ts";
 import { W } from "./words.ts";
 
 export const drawCard: Draw = (screen, stay) => {
@@ -16,7 +16,14 @@ export const drawCard: Draw = (screen, stay) => {
       if (!now) return card.error.value ? h(FailedState, { cause: W.failed, density: "inline", retry: { label: W.again, onPress: () => { turn.value += 1; } } }) : h(LoadingState, { shape: "text", count: 2 });
       const lines = now.lines.flatMap(({ id, says, input }) => {
         const way = ways.value.find(one => one.id === id);
-        return way ? [{ says, open: () => stay.call(way.data.opens, input) }] : [];
+        if (!way) return [];
+        const { opens, confirm: ask } = way.data, label = asWritten(says);
+        const open = ({ event }: From) => go(stay.call(opens, input, { press: screen.pressed(event) }));
+        const onPress = ask ? confirm({
+          title: fill(pair(ask.title), { name: now.name }), says: pair(ask.says), tone: "main",
+          act: { label, onPress: open },
+        }) : open;
+        return [{ id, label, onPress }];
       });
       const because = [
         ...now.because.map(words => h(SettingIntro, { key: words, text: asWritten(words) })),
@@ -26,7 +33,7 @@ export const drawCard: Draw = (screen, stay) => {
         now.says === null ? null : h(SettingIntro, { key: "says", text: asWritten(now.says) }),
         now.missing[0] ? h(AlertBar, { key: "missing", tone: "warn", text: fill(W.missing, { why: now.missing[0].why }), exits: [{ label: W.again, onPress: () => { turn.value += 1; } }] }) : null,
         lines.length > 0 && h(ActionRow, { key: "lines", label: asWritten(now.name) },
-          lines.map(({ says, open }, at) => h(Button, { key: says, label: asWritten(says), tone: at ? "quiet" : "main", onPress: () => go(open()) }))),
+          lines.map(({ id, label, onPress }, at) => h(Button, { key: id, label, tone: at ? "quiet" : "main", onPress }))),
         lines.length > 0 ? h(Disclosure, { key: "why", label: W.whyTitle, place: "identity.card.why", folds: [{ id: "why", says: W.whyTitle, draw: () => because }] }) : because,
       ];
     };

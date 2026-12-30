@@ -26,6 +26,8 @@ Comments, messages and tasks carry the signature of the device that wrote them. 
 
 ## What the others see of you
 
+On a teammate’s card, choose **Create board note** and confirm the name. Orbit saves a new note in the vault root and shows its path. Choose **Open note** in the notice to see the board link and up to 50 open shared tasks. Private tasks stay out of the note. The list is a snapshot; follow the link for the current board.
+
 In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. Retrying the same send on another device does not duplicate the question. Shared text can remain in Git history.
 
 The model receives only the question and earlier exchanges from this chat. **New private chat** keeps notes, attachments and personal instructions separate. Earlier private chats, model choices, source records and drafts are never copied into a team chat. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on this device, but not add it to the team chat.

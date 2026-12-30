@@ -1,5 +1,6 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { invite, join as enter } from "../../../src/contracts/identity.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -8,15 +9,10 @@ import { deliver } from "./deliver.ts";
 import { Seat } from "./seats.ts";
 
 const { shots } = appCheckArgs();
-const session = await openOrbitApp({ name: "identity-team", deadlineMs: 135_000, seedFiles: { "Collaboration/team/marker.json": "{}" } });
+const session = await openOrbitApp({ name: "identity-team", deadlineMs: 135_000, seedFiles: { "Collaboration/team/marker.json": "{}", "Mira Board.md": "Earlier notes", "Projects/Ferry/Index.md": "# Ferry" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots ? join(shots, "join-") : undefined);
 const ready = () => hand.until("a team vault", () => (window as any).app?.plugins?.plugins?.orbit?.running?.orbit?.me?.workspace.kind === "team");
 const says = (words: string) => hand.until(words, words => document.body.innerText.includes(words), words);
-const identity = () => hand.run(async () => {
-  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  return (await orbit.me.call(orbit.named("identity.get"), {})).out;
-});
-
 await walk(session, hand, "identity-team", ready, [
   ["enter my own name and see it on this device", async () => {
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:identity.open"); });
@@ -26,7 +22,10 @@ await walk(session, hand, "identity-team", ready, [
     await hand.picture("name");
     await hand.press("join under my name", "Join the team");
     await says("Change my name");
-    assert.equal((await identity()).called, "Ada");
+    await hand.until("the device shows the name just entered", async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("identity.get"), {})).out.called === "Ada";
+    });
   }],
   ["a second signed device arrives, the invitation selects nothing and an answer takes one press", async () => {
     const pad = await Seat.at("iPad", { team: true, form: "tablet", signedLog: true });
@@ -86,5 +85,57 @@ await walk(session, hand, "identity-team", ready, [
     await hand.key("Escape", "Escape", 27);
     await hand.until("the slip is closed", () => document.querySelector(".orbit-popover") === null);
     await hand.picture("groups");
+  }],
+  ["a member’s card makes a note in the chosen language, and its link opens just that board", async () => {
+    const [mira, yun] = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const { added } = (await orbit.me.call(orbit.named("identity.create-member"), { members: [{ name: "Mira", username: "mira" }, { name: "小云", username: "yun" }] })).out;
+      for (const [person, title] of [[added[0], "Check the tide"], [added[0], "Book the ferry"], [added[1], "取船票"]]) {
+        await orbit.me.call(orbit.named("task.create"), { title, assignees: [{ to: "person", person }] });
+      }
+      return added;
+    });
+    for (const [lang, person, label, cancel, path, open, title, other] of [
+      ["en", mira, "Create board note", "Cancel", "Mira Board 2.md", "Open note", "Book the ferry", "取船票"],
+      ["zh-CN", yun, "新建看板笔记", "取消", "小云的看板.md", "打开笔记", "取船票", "Book the ferry"],
+    ] as const) {
+      await hand.run(async (lang, person) => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": lang }, for: "person" });
+        await orbit.me.call(orbit.named("identity.open-card"), { person });
+      }, lang, person);
+      await says(label);
+      const actions = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-identity-card button")].slice(0, 2).map(button => [button.innerText.trim(), button.dataset.tone]));
+      assert.deepEqual(actions, [[lang === "en" ? "2 open tasks" : "1 项未完成的任务", "main"], [label, "quiet"]]);
+      for (const width of [1100, 390]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width === 390 });
+        await hand.picture(`board-note-${lang}-${width}`);
+      }
+      await hand.press("make a note", label);
+      await hand.press("cancel", cancel);
+      await hand.until("confirmation closed", () => !document.querySelector('[role="alertdialog"]'));
+      await assert.rejects(readFile(join(session.vault, path)), { code: "ENOENT" });
+      await hand.press("make a note again", label);
+      await says(cancel);
+      await hand.press("confirm", label);
+      await says(path);
+      await hand.press("open the created note", open);
+      await hand.until("the new note is active", path => (window as any).app.workspace.getActiveFile()?.path === path, path);
+      const note = await readFile(join(session.vault, path), "utf8");
+      assert.ok(note.includes(title) && !note.includes(other));
+      const link = note.match(/\]\((obsidian:\/\/[^\n]+)\)/)?.[1];
+      assert.ok(link);
+      assert.equal(new URL(link).searchParams.get("person"), person);
+      await hand.run(link => (window as any).app.workspace.protocolHandler.execCapacitorUrl(link), link);
+      await hand.until("the link shows this member’s tasks", (title, other) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content")].some(leaf =>
+        leaf.getClientRects().length && leaf.querySelector(".orbit-list-line") && leaf.innerText.includes(title) && !leaf.innerText.includes(other)), title, other);
+    }
+    assert.equal(await readFile(join(session.vault, "Mira Board.md"), "utf8"), "Earlier notes");
+    const location = await hand.run(async person => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("board.create-member-note"), { person, name: "小云", folder: "Projects/Ferry" })).out.path;
+    }, yun);
+    assert.equal(location, "Projects/Ferry/小云的看板.md");
+    assert.match(await readFile(join(session.vault, location), "utf8"), /取船票/);
   }],
 ]);

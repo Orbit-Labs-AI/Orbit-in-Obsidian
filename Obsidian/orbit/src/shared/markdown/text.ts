@@ -1,5 +1,14 @@
 import type { Change } from "./tree.ts"
 
+/** Text of others stays text: nothing in it becomes a mark, a link, a tag or a template. */
+export const plainMarkdown = (text: string): string => text
+  .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
+  .replace(/[\\`*[\]<#|$^]|={2,}|~{2,}|%{2,}|\{{2,}|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, marks => marks.replace(/./g, "\\$&"))
+  .replace(/&(?=#?\w+;)/g, "\\&")
+  .replace(/^(\s*)(?:([-+>])|(\d+)([.)]))(?=\s|$)/, "$1$3\\$2$4")
+  .replace(/\b(https?|ftp|file|mailto|obsidian|javascript|data):/giu, "$1\\:")
+  .replace(/\b(www)\./giu, "$1\\.")
+
 declare const raw: unique symbol
 export interface RawOffset { readonly [raw]: true }
 
