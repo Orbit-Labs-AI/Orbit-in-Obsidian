@@ -205,7 +205,7 @@ it("Why this file section? reads the selected file or folder, names its active r
   assert.deepEqual(dom.errors.map(String), []);
   const shown = doc.querySelector(".orbit-dialog")?.textContent ?? "";
   assert.ok(shown.includes(path) && shown.includes(before.summary), shown);
-  assert.match(shown, /Agent section/);
+  assert.match(shown, /“Agent”/);
   assert.match(shown, /device/);
   assert.match(shown, /\/Desk\/\*\.md/);
   assert.doesNotMatch(shown, /two\.md/);
@@ -217,6 +217,14 @@ it("Why this file section? reads the selected file or folder, names its active r
 describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explorer-drag", {
   tags: ["split.drag-drop", "split.move-to-folder", "split.batch-actions", "split.section-history"],
 }, () => {
+  it("a section drop names the same pane as its renamed heading", async t => {
+    const { world, orbit, engine, ui } = await setupHand(t);
+    await world.finish(orbit.me.call(updatePane, { action: "update", pane: "agent", name: { zh: "助手", en: "Assistants" } }));
+    const handlers = dragHandlers(engine, ui, () => ui.stay(ui.host.life.signal));
+    assert.deepEqual(handlers.over!("agent", { folder: null, at: "room" }, { from: "here", paths: ["Desk/plan.md"] })?.says,
+      { zh: "移到“助手”", en: "Move to “Assistants”" });
+  });
+
   it("checks rights once per hovered folder, moves on drop with Undo toast, refuses forbidden/self drops, and hands archive drops to lifecycle", async t => {
     const { world, orbit, fs, dom, ui, engine, opened, getRightsCalls, resetRightsCalls } = await setupHand(t, {
       denyInto: into => into === "Locked",

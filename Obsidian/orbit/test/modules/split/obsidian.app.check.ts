@@ -925,7 +925,7 @@ if (scenario === "solo-private") {
         return { text: body.textContent!, overflow: body.scrollWidth - body.clientWidth };
       });
       assert.ok(shown.overflow <= 1 && shown.text.includes(path) && shown.text.includes(before.summary), shown.text);
-      assert.match(shown.text, zh ? /默认归入人工分区/ : /workspace.*agent.*Agent section/);
+      assert.match(shown.text, zh ? /默认归入“资料”/ : /workspace.*agent.*“Agent”/);
       await hand.picture(zh ? "why-folder-zh-light" : "why-file-en-dark");
       await hand.key("Escape", "Escape", 27);
       await hand.until("explanation closed", () => !document.querySelector(".orbit-dialog"));
