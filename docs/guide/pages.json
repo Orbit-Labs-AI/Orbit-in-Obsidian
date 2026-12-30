@@ -179,6 +179,7 @@
     {
       "id": "settings",
       "group": "begin",
+      "walked": "15be72077311",
       "en": "Make Orbit fit you",
       "zh": "按你的习惯设置 Orbit",
       "question": {
