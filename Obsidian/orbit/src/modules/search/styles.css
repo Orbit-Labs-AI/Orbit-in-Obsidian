@@ -19,6 +19,10 @@
     display: none;
   }
 
+  .orbit-search .orbit-page-top[data-finding] .orbit-page-actions > .orbit-page-more {
+    visibility: visible;
+  }
+
   .orbit-search .orbit-page-top .orbit-page-find[data-stays] {
     position: relative;
     inset: auto;

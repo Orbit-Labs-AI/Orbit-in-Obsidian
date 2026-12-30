@@ -15,6 +15,31 @@ export const pages: readonly Proof[] = [
     const [list, columns] = await screen.run(() => [...document.querySelectorAll(".orbit-page-bar")].map(bar => { const { left, right } = bar.getBoundingClientRect(); return [left, right]; }));
     assert.deepEqual(list, columns);
   } },
+  { name: "in a phone search the filter menu stays beside the focused field", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.run(() => {
+      const { createElement: e, Page, state } = orbit;
+      const query = state("tide");
+      orbit.stand("search", () => e(Page, {
+        title: ["搜索", "Search"], find: { label: ["搜索笔记", "Search notes"], value: query, stays: true },
+        tools: [{ id: "search.filter", label: ["筛选", "Filter"], icon: "list-filter", onPress: () => {} }],
+        more: [{ id: "search.open", label: ["打开", "Open"], onPress: () => {} }],
+      }), "width:280px;height:320px");
+      document.getElementById("search")!.classList.add("orbit-search");
+    });
+    await screen.rest(100);
+    await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.focus());
+    const look = await screen.run(() => {
+      const field = document.querySelector(".orbit-page-find")!.getBoundingClientRect();
+      const button = document.querySelector(".orbit-page-more button")!, box = button.getBoundingClientRect();
+      return { focused: document.activeElement?.matches(".orbit-page-find input"), beside: field.right <= box.left && box.top < field.bottom,
+        reachable: button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
+    });
+    assert.deepEqual(look, { focused: true, beside: true, reachable: true });
+    await screen.click(await screen.at(".orbit-page-more button"));
+    await screen.rest();
+    assert.match(await screen.run(() => document.querySelector(".orbit-menu")?.textContent ?? ""), /筛选|Filter/);
+  } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");
