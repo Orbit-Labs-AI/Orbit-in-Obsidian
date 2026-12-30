@@ -97,7 +97,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
       const place = this.contentEl;
-      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
+      this.#wait = whenTabVisible(host, place, () => {
         this.#wait = null;
         if (shown.signal.aborted) return;
         stage(place, declared, {

@@ -1,6 +1,9 @@
 import type { Name } from "../kernel/index.ts";
 
 export const guardTeamPlatforms = {
+  "guard.found-team": {
+    mobile: "no: Setting up a team workspace needs a computer with Git.",
+  },
   "guard.git-attributes": {
     mobile: "no: .gitattributes and Git binary-filter checks run only on a computer with Git.",
   },
