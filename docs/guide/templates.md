@@ -28,7 +28,9 @@ To include a form, put the [table and form](live-parts.md) in the template toget
 
 ## Give a folder its template
 
-In this build, folder default templates cannot be set in the Settings window (their setting is not placed on a settings page yet). An agent can set the folder-to-template mapping for you. Once a folder has a template, a new empty note you type by hand in Obsidian in a non-root folder opens the template in the insert dialog with its blanks and task list. Notes arriving through sync, Git or another plugin do not trigger it. Orbit skips folders that Templater already handles, and the closest matching folder wins.
+In **Writing and export**, open **Advanced settings** and find **Templates of folders**. Enter a folder path and a template path from the vault root, for example `Meetings` and `Templates/Meeting.md`. Choose **Add**. Use the pencil to change a pair and **Save**, or the cross to remove the pair.
+
+Create an empty note in that folder yourself in Obsidian. Orbit opens the template for preview. Fill in any blanks and choose **Insert template**. Existing notes, notes in the vault root and notes created through sync, Git or another plugin do not trigger this action. The closest matching folder wins. Orbit skips folders that Templater already handles.
 
 ## Use templates written for Templater
 

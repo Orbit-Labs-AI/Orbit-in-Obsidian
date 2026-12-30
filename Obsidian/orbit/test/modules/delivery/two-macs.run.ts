@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { makeOrbitSeed, validateOrbitPackage } from "../../kit/two-host/seed.ts";
+import { makeOrbitSeed, stagePeerBuild, validateOrbitPackage, type PeerBuild } from "../../kit/two-host/seed.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
 const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
@@ -23,6 +23,7 @@ export interface PeerOrder {
   readonly shots: boolean;
   readonly seed?: string;
   readonly empty?: boolean;
+  readonly candidate?: PeerBuild;
 }
 
 const peerArgv = (order: PeerOrder, peerFile: string) => [
@@ -36,11 +37,12 @@ function makeOrders(
   stories: readonly string[],
   repository: string,
   shots: boolean,
-  empty = false,
+  empty: boolean, candidate: PeerBuild | undefined,
 ): Record<Side, PeerOrder> {
+  const common = { run, stories, shots, ...empty ? { empty } : {}, ...candidate ? { candidate } : {} };
   return {
-    here: { side: "here", role: "alice", run, stories, shots, ...(!empty && { seed: repository }), ...(empty && { empty }) },
-    mini: { side: "mini", role: "bob", run, stories, shots, ...(empty && { empty }) },
+    here: { ...common, side: "here", role: "alice", ...(!empty && { seed: repository }) },
+    mini: { ...common, side: "mini", role: "bob" },
   };
 }
 
@@ -93,6 +95,7 @@ async function playPair(orders: Record<Side, PeerOrder>, shots: string | null, p
 const { values } = parseArgs({
   options: {
     package: { type: "string" },
+    "package-id": { type: "string" },
     shots: { type: "string" },
     stories: { type: "string", default: "s1" },
     out: { type: "string" },
@@ -112,16 +115,22 @@ if (checked && !checked.ok) {
 const stories = values.stories.split(",").map(s => s.trim()).filter(Boolean);
 const emptySeed = values.empty ?? Boolean(values.peer);
 const shotsDir = values.shots ? resolve(values.shots) : null;
-const folder = await mkdtemp(join(tmpdir(), "orbit-two-macs-seed-"));
+const unseeded = emptySeed && checked;
+const folder = await mkdtemp(join(unseeded ? checkout : tmpdir(), "orbit-two-macs-seed-"));
 
 try {
+  const candidate = unseeded ? await stagePeerBuild(unseeded.dir, folder) : undefined;
+  if (values["package-id"] !== undefined && values["package-id"] !== candidate?.digest) {
+    throw Error("Founding package differs from the tested input");
+  }
   const seed = emptySeed ? null : await makeOrbitSeed(folder, checked?.dir ?? packageDir);
-  const repository = seed?.repository ?? "", tree = seed?.tree ?? null, version = seed?.version ?? null;
+  const repository = seed?.repository ?? "", tree = seed?.tree ?? null, version = seed?.version ?? checked?.version ?? null;
   const run = randomUUID();
-  const result = await playPair(makeOrders(run, stories, repository, Boolean(shotsDir), emptySeed), shotsDir, peerFile, values.peer ? "found-team-pair" : "two-macs-agent");
+  const result = await playPair(makeOrders(run, stories, repository, Boolean(shotsDir), emptySeed, candidate), shotsDir, peerFile, values.peer ? "found-team-pair" : "two-macs-agent");
   const summary = {
     run,
     version,
+    packageId: candidate?.digest,
     tree,
     stories,
     code: result.code,
