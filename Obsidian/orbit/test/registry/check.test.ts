@@ -149,6 +149,37 @@ function rejects(input: unknown, message: RegExp, release = true) {
   assert.match(errors.join("\n"), message);
 }
 
+test("a tested feature still needs a real source declaration, not a tag, path, comment or type", () => {
+  const base = shelfFixture(), shelf = base.modules[0]!, feature = shelf.features[0]!;
+  const at = "src/modules/shelf/order.ts#pin" as const;
+  const source = 'const label = "function pin() {}"; // function pin() {}\ninterface pin {}';
+  const read = (body: string, code?: typeof at) => check({
+    ...base, modules: [{ ...shelf, things: [], features: [{ ...feature, ...(code && { code }) }] }],
+    released: new Set(), awaited: new Set(), readFile: file => file === "Obsidian/orbit/src/modules/shelf/order.ts" ? body : null,
+  });
+  assert.match(read(source).errors.join("\n"), /shelf\.pin.*code/);
+  assert.match(read(source, at).errors.join("\n"), /order\.ts#pin/);
+  const result = read("export function pin() {}", at);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.rows[0]!.items[0]?.at, at);
+  assert.match(formatFeature(result.rows[0]!), /order\.ts#pin/);
+});
+
+test("the registry projects non-operation owners from the contract and tools before asking for code", () => {
+  const base = shelfFixture(), shelf = base.modules[0]!, feature = "shelf.pin";
+  const { module } = projectContract({
+    id: "shelf", name: shelf, points: [{ id: "shelf.rows", feature }],
+    gives: [{ id: "shelf.card", feature, to: { id: "cards" } }], follows: { refresh: { feature } },
+  }, shelf.features);
+  const checked = check({ ...base, modules: [module], released: new Set(), awaited: new Set(), tools: [
+    { id: "shelf.inspect", feature, at: "scripts/shelf.ts", zh: "检查书架", en: "Inspect shelf" },
+  ] });
+  assert.deepEqual(checked.errors, []);
+  assert.deepEqual(checked.rows[0]!.items.map(item => item.at).sort(), [
+    "scripts/shelf.ts", "src/contracts/shelf.ts#follows.refresh", "src/contracts/shelf.ts#give:shelf.card", "src/contracts/shelf.ts#point:shelf.rows",
+  ]);
+});
+
 test("example contract projects all five items with file and handler, stays tested until validated proof exists", () => {
   const registry = shelfFixture();
   const { errors, rows, takeover } = check(registry, false);
@@ -473,7 +504,12 @@ test("plain-language 通过, English review and hidden solo rows (and their labe
     { zh: "由成员管理", en: "Managed by member", at: "src/contracts/shelf.ts#labels.team", feature: "shelf.team-only-hidden" },
   ];
   ctx.shelf.features.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
-  for (const f of ctx.shelf.features) ctx.input.tests.set(f["id"] as FeatureId, "passed");
+  for (const f of ctx.shelf.features) {
+    const id = f["id"] as FeatureId;
+    ctx.input.tests.set(id, "passed");
+    if (!ctx.shelf.things.some(t => t["feature"] === id)) ctx.shelf.things.push({ kind: "event", id, feature: id });
+  }
+  ctx.shelf.things.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
   assert.deepEqual(check(ctx.input as unknown as RegistryInput, false).errors, []);
 });
 

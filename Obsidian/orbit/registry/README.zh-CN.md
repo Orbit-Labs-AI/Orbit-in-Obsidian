@@ -16,6 +16,12 @@
 
 各模块的产品功能清单位于 `Obsidian/orbit/src/modules/<module>/features.ts`。位于 `src/contracts/<module>.ts`、`src/modules/<module>/contract.ts` 或 `src/kernel/own.ts` 的契约文件也可导出 `retired: readonly { key: OldKey; why: string }[]` 来声明已退役的发布键。
 
+## 查找功能对应的代码
+
+在 Git 仓库根目录运行 `node Obsidian/orbit/scripts/registry.ts --show`。每项功能的 `items` 来自契约中声明的操作、贡献点、贡献、事件处理程序等，或来自 `registry/tools.jsonl`。测试标签指向验证功能的用例，不能代替实现。
+
+如果这些声明都没有指明该功能，就在 `features.ts` 的对应行填写 `code`，写明文件和实际的代码符号，例如 `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`。可以指向 `src/` 或 `scripts/` 下的具名函数、有初始值的变量、类、方法或默认导出。完全由样式表实现的布局，要在 `#` 后写出完整的选择器。缺少对应代码、目标不存在或已改名，都会导致检查失败。选定的代码是否确实实现了该功能，还要对照行为测试核实。
+
 ## 平台兼容声明（`platforms`）
 
 `features.ts` 中的每条功能记录包含 `platforms` 字段，取值为 `"all"` 或覆盖 `mac`、`windows`、`linux`、`tablet`、`phone` 与 `mobile`（代表 `tablet` 与 `phone` 两者，且不能与其中任一并列）的例外对象。仅记录例外平台，未列出的平台表示按设计正常工作。每条例外须以 `"another way: "` 或 `"no: "` 开头并附一句英文说明；将全部五个平台标为 `"no"` 会被拒绝。尚未填写 `platforms` 的条目当前按模块计数，但同一模块只要有一条填写了 `platforms`，其余未填条目即被拒绝；在 `--release` 下全局拒绝未填条目。与 `what` 一样，`platforms` 只供开发者使用：`src/` 里没有代码引用 `features.ts`，两者都不会进入 `main.js`。

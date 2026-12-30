@@ -3,7 +3,7 @@ import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
-  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, ToolEntry, WordEntry,
+  ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Owner, Ref, RegistryInput, ToolEntry, WordEntry,
 } from "./types.ts";
 import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings, text } from "./check.ts";
 import { checkSourceWords } from "./language.ts";
@@ -556,6 +556,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
 
   const orbitByModule = new Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>();
   const orbitLabels: LabelEntry[] = [];
+  const orbitOwners: Owner[] = [];
   const ownPath = join(orbitDir, "src", "kernel", "own.ts");
   if (existsSync(ownPath)) {
     const imported = await loadModule<Record<string, unknown>>(ownPath, "src/kernel/own.ts");
@@ -570,6 +571,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       errors.push(...projected.errors);
       for (const [modId, bucket] of projected.byModule) orbitByModule.set(modId, bucket);
       orbitLabels.push(...projected.labels);
+      orbitOwners.push(...projected.owners);
       old.push(...extractRetired(imported, "src/kernel/own.ts", errors));
     }
   }
@@ -579,6 +581,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     const contractRec = contractsByModule.get(entry.id);
     const orbitExtra = orbitByModule.get(entry.id);
     let things: Declaration[] = [];
+    const owners: Owner[] = entry.id === "runtime" ? [...orbitOwners] : [];
     let refs: { at: string; target: Ref }[] = [];
     let labels: LabelEntry[] = [];
     let contractFile: string | undefined;
@@ -593,6 +596,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       });
       errors.push(...projected.errors);
       things = [...projected.module.things];
+      owners.push(...(projected.module.owners ?? []));
       refs = [...(projected.module.refs ?? [])];
       labels = [...(projected.module.labels ?? [])];
       contractFile = projected.module.contractFile;
@@ -620,6 +624,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       needs,
       features,
       things,
+      owners,
       ...(refs.length ? { refs } : {}),
       ...(labels.length ? { labels } : {}),
       ...(contractFile ? { contractFile } : {}),

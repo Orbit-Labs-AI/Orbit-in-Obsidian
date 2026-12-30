@@ -39,7 +39,7 @@
 | [`genui`](genui.zh-CN.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.zh-CN.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.zh-CN.md) | 15 | 13 | 2 | 0 |
-| [`guard`](guard.zh-CN.md) | 18 | 9 | 9 | 0 |
+| [`guard`](guard.zh-CN.md) | 18 | 8 | 10 | 0 |
 | [`history`](history.zh-CN.md) | 8 | 7 | 1 | 0 |
 | `host` | 7 | 3 | 4 | 0 |
 | [`identity`](identity.zh-CN.md) | 20 | 19 | 1 | 0 |
@@ -72,7 +72,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
-| 合计 | 1074 | 887 | 187 | 0 |
+| 合计 | 1074 | 886 | 188 | 0 |
 
 ## 各模块平台差异
 
@@ -295,6 +295,7 @@
 | `guard.install-personal-preflight` | 安装前校验已有个人仓库结构 | 平板、手机 | 不可用 | 命令行安装程序在 macOS、Windows 和 Linux 上运行；手机和平板上的 Obsidian 会在启动时检查仓库。 |
 | `guard.install-team-vault` | 防止安装程序误改受管团队仓库 | 平板、手机 | 不可用 | 命令行安装程序在 macOS、Windows 和 Linux 上运行；手机和平板请通过 Obsidian 的插件文件夹或 Obsidian Sync 安装。 |
 | `guard.maintainer-signatures` | 校验维护者签名与固定密钥指纹 | 平板、手机 | 不可用 | SSH 提交签名和 Git 签名校验只在装有 Git 的电脑上运行；手机和平板通过签名的设备密钥校验维护者操作。 |
+| `guard.private-folder` | 私有文件夹隔离与防泄露 | 平板、手机 | 不可用 | 使用 Git 的团队空间只能在电脑上写入私密内容，且须确认 Git 已排除该文件夹、没有跟踪它，完整历史中也从未出现过它。 |
 | `guard.private-sort` | 自动将忽略文件移入私有文件夹 | 平板、手机 | 不可用 | 自动整理被 Git 忽略的文件只在装有 Git 的电脑上运行。 |
 | `guard.unapproved-plugins` | 阻止未经维护者同意的插件运行 | 平板、手机 | 不可用 | 经 Git 同步的插件构建只在装有 Git 的电脑上校验；Obsidian 移动端直接通过 Obsidian 安装插件。 |
 

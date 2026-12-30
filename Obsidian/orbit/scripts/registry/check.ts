@@ -1,8 +1,9 @@
 import type {
   ContractLike, Declaration, Feature, FeatureId, FeatureView, ItemView, Kind,
-  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, RenamedLivesOn, Solo, SuccessorRef, SuccessorValue, Takeover, TestState,
+  LabelEntry, MergeRow, Module, Name, Old, OldKey, Owner, Platforms, Ref, RegistryInput, RenamedLivesOn, Solo, SuccessorRef, SuccessorValue, Takeover, TestState,
 } from "./types.ts";
 import { kinds, platforms } from "./types.ts";
+import { codeLinks } from "./code.ts";
 import { taggedFeatures } from "../../test/kit/features.ts";
 import { finder, fold, mismatches, teamOnlyHits } from "./terms.ts";
 
@@ -11,7 +12,7 @@ const idShape = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const kindSet: ReadonlySet<string> = new Set(kinds);
 const uniqueByKind = new Set<Kind>(["operation", "setting", "view"]);
 const freeId = new Set<Kind>(["property", "view", "fence", "link"]);
-const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "platformsZh"]);
+const featureFields = new Set(["id", "zh", "en", "what", "code", "solo", "level", "platforms", "platformsZh"]);
 const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "from", "fate", "why"]);
 const platformKeys = new Set<string>([...platforms, "mobile"]);
 const platformNote = /^(?:another way|no): \S.*$/;
@@ -482,9 +483,10 @@ function collectContractItems(
   contractFile: string,
   implFile: string,
   options: { readonly checkOrder: boolean; readonly anyFeatureModule?: true },
-): { things: Declaration[]; refs: { at: string; target: Ref }[]; labels: LabelEntry[]; errors: string[] } {
+): { things: Declaration[]; owners: Owner[]; refs: { at: string; target: Ref }[]; labels: LabelEntry[]; errors: string[] } {
   const errors: string[] = [];
   const things: Declaration[] = [];
+  const owners: Owner[] = (contract.points ?? []).map(({ id, feature }) => ({ kind: "point", id, feature, at: `${contractFile}#point:${id}` }));
   const extraRefs: { at: string; target: Ref }[] = [];
 
   const ordered = (section: string, ids: readonly string[]) => {
@@ -621,12 +623,14 @@ function collectContractItems(
       add("property", g.id, feature as FeatureId, { ...(name ? { name } : {}), ...(replaces ? { replaces } : {}) });
     } else {
       const at = `${contractFile}#${rawKind ?? "give"}:${g.id}`;
+      if (feature) owners.push({ kind: "give", feature, id: g.id, at });
       if (name) givenLabels.push({ zh: name.zh, en: name.en, at, ...(feature ? { feature } : {}) });
       if (invokes?.id) extraRefs.push({ at, target: `operation:${invokes.id}` as Ref });
     }
   }
 
   for (const [key, follow] of Object.entries(contract.follows ?? {})) {
+    if (follow.feature) owners.push({ kind: "follow", feature: follow.feature, id: key, at: `${contractFile}#follows.${key}` });
     if (follow.event?.id) extraRefs.push({ at: `${contractFile}#follows.${key}`, target: `event:${follow.event.id}` as Ref });
   }
 
@@ -637,7 +641,7 @@ function collectContractItems(
     ...(copy.feature ? { feature: copy.feature } : {}),
   }));
   const labels = [...contractLabels, ...givenLabels];
-  return { things, refs: extraRefs, labels, errors };
+  return { things, owners, refs: extraRefs, labels, errors };
 }
 
 export function sortThings(things: Declaration[]): Declaration[] {
@@ -663,6 +667,7 @@ export function projectContract(
       needs,
       features,
       things: sortThings(collected.things),
+      owners: collected.owners,
       ...(collected.refs.length ? { refs: collected.refs } : {}),
       ...(collected.labels.length ? { labels: collected.labels } : {}),
       contractFile,
@@ -679,6 +684,7 @@ export function projectOrbitContract(
 ): {
   byModule: Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>;
   labels: LabelEntry[];
+  owners: Owner[];
   errors: string[];
 } {
   const contractFile = options?.contractFile ?? "src/kernel/own.ts";
@@ -687,7 +693,7 @@ export function projectOrbitContract(
   const byModule = new Map<string, { things: Declaration[]; refs: { at: string; target: Ref }[] }>();
   if (contract.id !== "orbit") {
     errors.push(`${contractFile}: only the single kernel contract with id "orbit" may span modules`);
-    return { byModule, labels: [], errors };
+    return { byModule, labels: [], owners: [], errors };
   }
   const collected = collectContractItems(contract, contractFile, implFile, { checkOrder: false, anyFeatureModule: true });
   for (const thing of collected.things) {
@@ -707,7 +713,7 @@ export function projectOrbitContract(
     runtime.refs.push(...collected.refs);
     byModule.set("runtime", runtime);
   }
-  return { byModule, labels: collected.labels, errors };
+  return { byModule, labels: collected.labels, owners: collected.owners, errors };
 }
 
 export function readTests(
@@ -818,7 +824,7 @@ export function check(input: RegistryInput, release = false) {
       const at = `${m.id}/features#${f.id}`;
       const extra = Object.keys(f).filter(k => !featureFields.has(k));
       if (extra.length || !text(f.what) || (f.solo !== undefined && !soloProduct.test(f.solo)) || (f.level !== undefined && f.level !== "advanced")) {
-        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
+        errors.push(`${at}: keep only id, zh, en, what, optional code, solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
       }
       if (f.platforms !== undefined) validatePlatforms(f.platforms, at, errors);
       else if (release) errors.push(`${at}: give platforms ("all" or platform exceptions) before release`);
@@ -1174,6 +1180,7 @@ export function check(input: RegistryInput, release = false) {
     for (const target of targets) fromByFeature.set(target, [...fromByFeature.get(target) ?? [], key]);
   }
 
+  const links = codeLinks(input, featureById, errors);
   const rows: FeatureView[] = [];
   for (const [id, module] of home) {
     const f = featureById.get(id)!;
@@ -1188,6 +1195,8 @@ export function check(input: RegistryInput, release = false) {
       const handler = t.handler ?? (opRef ? handlers.get(opRef) : undefined);
       return { kind: t.kind, id: t.id, name, at, ...(handler ? { handler } : {}) };
     });
+    items.push(...(links.get(id) ?? []));
+    if (!items.length) errors.push(`${id}: link the feature to a declaration or give its code as src/path.ts#symbol`);
     rows.push({ ...f, module, state, from: fromByFeature.get(id) ?? [], items });
   }
 
