@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- In **Subtasks**, you can now create several subtasks at once from typed titles and selected checklist steps, leaving the other steps in the description.
 - From the editor menu or command palette, you can now make a whole note a task or review an untick and a title change together on a linked task line.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.

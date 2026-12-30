@@ -36,7 +36,7 @@ After a step a message offers **Undo** for a moment.
 
 Two things look alike and are not the same. A *subtask* is a part of the task. A *prerequisite* is something else that has to be done first: until then the task waits.
 
-- For a part, open the task, press **Add** and choose **Subtasks**, then type its title and press Enter. When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If you do that while parts are open, Orbit names them and asks whether they are finished too.
+- Open **Subtasks** and choose **Add a subtask** to enter a title or pick an existing task. To create several at once, choose **Split into subtasks** beside the plus. Type one title per line, select steps from the description, or do both. Check the count and confirm. Only the selected steps leave the description. When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If you do that while parts are open, Orbit names them and asks whether they are finished too.
 - To let it wait, press **Add** and choose **It waits for**, then pick a task that is there already. This one then says what it waits for, and is ready by itself when that is done.
 
 Tasks for the same goal belong to one project. Press **Put it in a project or task** at the top of the task, choose **Project** and type the name. For a new project, pick the line that offers to create it, or press Enter on it; typing alone makes none.

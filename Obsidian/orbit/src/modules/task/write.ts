@@ -18,6 +18,7 @@ import { mentionTaskKey } from "./passages.ts";
 import { proofOf, proofWho } from "../../shared/record-credit.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
+import { isStep } from "./checkbox.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
 type Writes = Omit<Implementation<typeof taskModule>["operations"], keyof typeof import("../../contracts/task-notes.ts").noteOperations | "promoteCheckbox" | "deletedPlaces" | "followTask" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
@@ -368,7 +369,7 @@ export function writes(work: Work): Writes {
           const lines = read.text.split(/(\r?\n)/);
           for (const { step } of into) if (step !== undefined) {
             const at = lines.indexOf(step);
-            if (at < 0 || lines.lastIndexOf(step) !== at || !/^\s*[-*+] +\[[ xX]\] /.test(step)) {
+            if (at < 0 || lines.lastIndexOf(step) !== at || !isStep(step)) {
               throw new Refusal("step-changed", splitTask.refuses!["step-changed"]!);
             }
             lines.splice(at === lines.length - 1 && at > 0 ? at - 1 : at, 2);

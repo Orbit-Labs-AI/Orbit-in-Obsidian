@@ -10,6 +10,10 @@ Pass `private: true` to `task.create`, or turn on **Only for me** in the new-tas
 
 Private tasks carry a quiet lock badge in lists, tables, cards and dialogs, and cannot be shared by link. A shared task cannot be toggled private; its detail dialog explains why and offers **Make a private copy** without changing the shared source. A private task can point to shared work, while a shared task cannot name a private task as its parent, prerequisite or related task, and pickers omit private targets for shared tasks. A request that would write to both logs at once saves neither.
 
+## Split a task
+
+In **Subtasks**, choose **Split into subtasks**. Type one title per line, select steps to move from the description, or do both. Confirming sends one `task.split` with the parent revision. Unselected steps stay in the description.
+
 ## A line or a whole note
 
 Use **Make the whole note a task** or **Review changes to a task line** from the editor menu or command palette. For a line, place the cursor on the linked checkbox first. The review shows the title and status before and after the change.
