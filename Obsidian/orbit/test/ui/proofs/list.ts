@@ -83,7 +83,7 @@ export const list: readonly Proof[] = [
           chosen, sign: () => h(orbit.StateMark, { state: "in-progress", words: "none" }),
           group: () => "ready", groups: [{ id: "ready", name: ["可开始", "Ready"], more: h(orbit.Button, { label: ["查看全部", "See all"], onPress: () => {} }) }],
           parent: row => row === "b" ? "a" : null,
-          belongs: row => row === "a" && h(orbit.Path, { line: true, steps: ["Guide", "Maps", "Chapter"].map(id => ({ id, name: [id, id] })) }),
+          belongs: row => row === "a" && h(orbit.Path, { line: true, steps: ["Guide", "Maps", "Chapter"].map(id => ({ id, name: [id, id] as const })) }),
           facts: [
             { id: "status", name: ["状态", "Status"], width: 180, draw: row => row === "c" ? null : ["进行中", "In progress"] },
             { id: "who", name: person, width: 154, draw: row => row === "c" ? null : value(person, names[row === "a" ? 0 : 1]!) },
