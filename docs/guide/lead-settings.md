@@ -14,4 +14,6 @@ A suggestion leaves the choice to each person and does not replace a choice some
 
 Any member in the team space can share a board starting point: set up the view, open **More** at the top of the board and choose **Save view…**, or **Save view as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views. Only the person who created a shared view can replace, rename or delete it; others save a copy with **Save view as…**.
 
-A recommended startup list opens automatically only where there is no saved window yet. On a computer, open **Window layout and tabs** to see a proposed layout. Each person can compare it with their own and choose **Apply this layout** or **Keep mine**. If they try it, **Undo** brings their sidebars back.
+In **General**, expand **Advanced settings** and find **Window**. Maintainers can edit **Team startup recommendation** separately from their own list, which stays on this device. Only shared notes and views can be recommended. The list opens automatically only on first use without a saved window layout.
+
+On a computer, choose **Offer sidebars to the team**, review the preview, then choose **Offer to team**. Open notes, searches and startup lists stay out of the offer. Members can open **Window layout and tabs** and choose **Apply this layout** or **Keep mine**. **Undo** brings back the previous sidebars.

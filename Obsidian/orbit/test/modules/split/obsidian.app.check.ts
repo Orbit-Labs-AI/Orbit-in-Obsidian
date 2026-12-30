@@ -9,7 +9,9 @@ import { Hand, openOrbitMenu, pastFirstPage, walk } from "../../e2e/hand.ts";
 export const appParts = ["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"] as const;
 const { part: scenario, shots } = appCheckArgs(appParts);
 const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
+const longName = "Field recordings from the estuary — observations and equipment for the next survey.md";
 const seedFiles: Record<string, string> = {
+  ...scenario === "menus" && { [longName]: "---\nworkspace: agent\n---\n# Field recordings\n" },
   ...scenario === "file-moves" && {
     "Desk/one.md": "[read](../Books/page.md) and `../Books/page.md`", "Books/page.md": "# Book",
     "Port/New/empty.md": "# Empty", "Index.md": "[one](Desk/one.md)",
@@ -898,6 +900,46 @@ if (scenario === "solo-private") {
     });
   });
 } else {
+  step("Why this file section? shows the reason for the selected file and folder without changing either", async () => {
+    await sidebar();
+    for (const zh of [true, false]) {
+      const path = zh ? "Notes" : longName;
+      const before = await hand.run(async (path, zh) => {
+        const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+        app.changeTheme(zh ? "moonstone" : "obsidian");
+        await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": zh ? "zh-CN" : "en" }, for: "person" });
+        await orbit.still();
+        return (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out;
+      }, path, zh);
+      const point = await hand.run(path => {
+        const row = [...document.querySelectorAll<HTMLElement>(".tree-item-self[data-path]")].find(item => item.dataset.path === path && item.getClientRects().length)!;
+        row.scrollIntoView({ block: "nearest" });
+        const box = row.getBoundingClientRect();
+        return { x: box.left + 32, y: box.top + box.height / 2 };
+      }, path);
+      await hand.click(point.x, point.y, "right");
+      await openOrbitMenu(hand);
+      await hand.press("explain section", zh ? "为什么在这个分区？" : "Why this file section?");
+      await hand.until("explanation visible", () => document.querySelector(".orbit-dialog"));
+      await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: zh ? 1280 : 390, height: 820, deviceScaleFactor: 1, mobile: !zh });
+      await settle();
+      const shown = await hand.run(() => {
+        const body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        return { text: body.textContent!, overflow: body.scrollWidth - body.clientWidth };
+      });
+      assert.ok(shown.overflow <= 1 && shown.text.includes(path) && shown.text.includes(before.summary), shown.text);
+      assert.match(shown.text, zh ? /默认归入人工分区/ : /workspace.*agent.*Agent section/);
+      await hand.picture(zh ? "why-folder-zh-light" : "why-file-en-dark");
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("explanation closed", () => !document.querySelector(".orbit-dialog"));
+      await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+      const after = await hand.run(async path => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        return (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out;
+      }, path);
+      assert.deepEqual(after, before);
+    }
+  });
   step("the native folder menu marks, clears and restores inheritance", async () => {
     await sidebar();
     await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());

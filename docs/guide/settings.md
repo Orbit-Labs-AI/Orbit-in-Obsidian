@@ -36,7 +36,11 @@ Choose **Still me** to keep your drafts and device list, an earlier name to retu
 
 ## What opens at the start, and what stands around
 
+In **General**, expand **Advanced settings** and find **Window**. Open **My startup views and notes** to add notes or views, choose a tab or sidebar for each, and use **More actions** to reorder, change or remove items. Save the list when you’re done.
+
 Orbit opens the notes and views on your personal startup list each time, skipping missing or already open items. In a personal workspace, when another device closes Obsidian or has been idle for ten minutes, Orbit can offer its open tabs, excluding private folders. You decide whether to open them and can undo the change.
+
+On a computer, **Default right sidebar tabs** lets you review what will change before resetting those tabs. **Undo** reverses the reset.
 
 Select an Orbit page title to switch pages in the same tab or open settings. Views are below the title, search and tools on the right. Look under **More** for less common actions and anything that doesn’t fit.
 

@@ -7,7 +7,7 @@ import {
   ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, choiceMenu, menu, mount, PersonMark, sentence, state, Time, toast,
   UnfoldingAction, WindowSketch, type From, type Line, type SketchPanel, type SketchSide, type Words,
 } from "../../ui/index.ts";
-import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
+import { changes, notesOf, panelNames, sideTabs, sketchOf, withStartup } from "./panels.ts";
 import { applyTeamToLayout } from "./workspace.ts";
 
 export const localTabs: Words = ["打开的标签页只保留在这台设备上。", "Open tabs stay on this device."];
@@ -95,10 +95,7 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
       const devices = surface.live<DeviceLayoutRec>(deviceState), layouts = surface.live<TeamTemplateRec>(teamTemplate), handed = surface.live<TabHandoffRec>(tabHandoff);
       const shownViews = surface.items<Item<ViewData, Draw>>(views), chosen = state<string | null>(null);
       const own = derived(() => devices.value.find(row => row.device === device));
-      const naming = derived((): Naming => ({
-        own: new Map(shownViews.value.flatMap(view => typesOf(view).map(type => [type, { name: [view.data.name.zh, view.data.name.en] as Words, icon: view.data.icon }] as const))),
-        called: type => host?.viewName?.(type) ?? null, has: path => host?.hasNote?.(path) ?? true,
-      }));
+      const naming = derived(() => panelNames(shownViews.value, host));
       const matters = derived((): readonly Matter[] => {
         const { offers, tabs } = waiting(stay, device, desktop, own.value, layouts.value, carriesTabs() ? (filterTabs ? filterTabs(handed.value) : handed.value) : []), sidebars = desktop ? own.value?.priorSidebars : undefined;
         return [

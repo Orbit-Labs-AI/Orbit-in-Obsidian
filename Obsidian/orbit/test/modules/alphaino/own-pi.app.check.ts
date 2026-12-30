@@ -71,16 +71,23 @@ const openAdvanced = async () => {
   await hand.reach("open Advanced settings", () => [...document.querySelectorAll<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold")].find(el => /^(Advanced settings|高级设置)/.test(el.innerText.trim())) ?? null);
   await hand.until("Advanced settings is open", () => [...document.querySelectorAll<HTMLButtonElement>(".vertical-tab-content-container button.orbit-setting-fold")].some(el => /^(Advanced settings|高级设置)/.test(el.innerText.trim()) && el.getAttribute("aria-expanded") === "true"));
 };
+const desktop = async (width: number, height: number) => {
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await wait(400);
+};
+const resetDesktop = async () => {
+  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+  await wait(300);
+};
+const picture = (name: string, width: number) => hand.picture(`${name}${zh ? "-zh" : ""}-${width}`);
 const shot = async (name: string) => {
   if (!shots) return;
   await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
   for (const [width, height] of [[1100, 800], [390, 844]] as const) {
-    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    await wait(400);
-    await hand.picture(`${name}${zh ? "-zh" : ""}-${width}`);
+    await desktop(width, height);
+    await picture(name, width);
   }
-  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
-  await wait(300);
+  await resetDesktop();
 };
 const clickAt = async (where: () => Promise<{ x: number; y: number; over: string }>, label: string) => {
   let at = await where();
@@ -137,7 +144,102 @@ const askInComment = async (words: string) => {
   await hand.press("send", t("评论", "Comment"));
 };
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById("orbit:" + id); }, id);
-const CHAT_BOX = '.workspace-leaf-content[data-type="orbit-alphaino.chat"] .orbit-composer .cm-content';
+const CHAT = '.workspace-leaf-content[data-type="orbit-alphaino.chat"]';
+const CHAT_BOX = CHAT + " .orbit-composer .cm-content";
+const chatView = () => hand.run((chat: string, selector: string) => {
+  const reply = [...document.querySelectorAll<HTMLElement>(chat + " [data-entry] .orbit-thread-entry-body")].at(-1)!;
+  const box = document.querySelector<HTMLElement>(selector)!;
+  const left = document.querySelector<HTMLElement>(".mod-left-split")!;
+  const files = left.querySelector<HTMLElement>('[data-type="file-explorer"] .nav-folder-title-content');
+  const toggle = document.querySelector<HTMLElement>('.sidebar-toggle-button.mod-left[role="button"][aria-label] .clickable-icon')!;
+  function visible(element: HTMLElement, rect = element.getBoundingClientRect()) {
+    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !rect.width || !rect.height ||
+        rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight) return false;
+    for (let parent: HTMLElement | null = element; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent), bounds = parent.getBoundingClientRect();
+      const x = bounds.left + parent.clientLeft, y = bounds.top + parent.clientTop;
+      if (style.overflowX !== "visible" && (rect.left < x || rect.right > x + parent.clientWidth) ||
+          style.overflowY !== "visible" && (rect.top < y || rect.bottom > y + parent.clientHeight)) return false;
+    }
+    return [rect.left + 3, rect.left + rect.width / 2, rect.right - 3].every(x =>
+      [rect.top + 3, rect.top + rect.height / 2, rect.bottom - 3].every(y => element.contains(document.elementFromPoint(x, y))));
+  }
+  function readable(text: HTMLElement) {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()];
+    return lines.length > 0 && lines.every(line => line.height >= 12 && visible(text, line));
+  }
+  const area = box.getBoundingClientRect(), target = toggle.getBoundingClientRect();
+  const icon = toggle.querySelector("svg"), draft = box.querySelector(".cm-placeholder") ? "" : box.innerText.trim();
+  return {
+    width: innerWidth, height: innerHeight, files: !!files && visible(files), left: left.getBoundingClientRect().width,
+    toggle: {
+      x: target.left + target.width / 2, y: target.top + target.height / 2,
+      shown: !!icon?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && visible(toggle),
+    },
+    entry: reply.closest<HTMLElement>("[data-entry]")!.dataset.entry,
+    reply: reply.innerText.trim(), readable: readable(reply.querySelector("p")!),
+    area: { x: area.x, y: area.y, width: area.width, height: area.height },
+    editable: box.isContentEditable && area.width >= 10 * parseFloat(getComputedStyle(box).fontSize) && area.height >= 18 &&
+      visible(box) && (!draft || readable(box.querySelector<HTMLElement>(".cm-line")!)),
+    focused: document.activeElement === box, draft,
+  };
+}, CHAT, CHAT_BOX);
+
+const checkChat = async () => {
+  type View = Awaited<ReturnType<typeof chatView>>;
+  const draft = t("船", "Boat"), more = t("费？", "s?");
+  const view = async (width: number, files: boolean, text: string) => {
+    const now = await chatView();
+    assert.equal(now.width, width);
+    assert.equal(now.height, width === 390 ? 844 : 800);
+    assert.equal(now.files, files, "Files visibility");
+    assert.equal(now.reply, ANSWER);
+    assert.equal(now.draft, text);
+    assert.ok(now.readable, "every line of the final answer is visible at " + width);
+    assert.ok(now.editable, "the composer and its text are usable at " + width + ": " + JSON.stringify(now.area));
+    return now;
+  };
+  const write = async ({ area }: View, text: string) => {
+    await hand.click(area.x + area.width / 2, area.y + area.height / 2);
+    assert.ok((await chatView()).focused, "a press in the composer puts the caret there");
+    await hand.type(text);
+  };
+  const toggleFiles = async ({ toggle }: View, width: number) => {
+    assert.ok(toggle.shown, "the left sidebar icon is visible and takes a press");
+    await hand.click(toggle.x, toggle.y);
+    await hand.until("the left sidebar settles", (width: number) =>
+      document.querySelector(".mod-left-split")?.getBoundingClientRect().width === width, width);
+  };
+  try {
+    await desktop(1100, 800);
+    const wide = await view(1100, true, "");
+    await write(wide, draft);
+    await picture("chat", 1100);
+    await desktop(390, 844);
+    const before = await chatView();
+    assert.ok(before.files && before.width === 390 && before.height === 844, "start narrow with Files open");
+    await picture("chat-files", 390);
+    await toggleFiles(before, 0);
+    const narrow = await view(390, false, draft);
+    assert.equal(narrow.entry, wide.entry);
+    await write(narrow, more);
+    const editing = await view(390, false, draft + more);
+    assert.ok(editing.focused, "typing continues the draft in the same composer");
+    await picture("chat", 390);
+    for (const _ of draft + more) await hand.key("Backspace", "Backspace", 8);
+    assert.ok((await view(390, false, "")).focused, "Backspace clears the focused composer");
+    await desktop(1100, 800);
+    await toggleFiles(await chatView(), wide.left);
+    assert.equal((await view(1100, true, "")).entry, wide.entry);
+    await picture("chat-restored", 1100);
+    if (shots) console.log("    390 px, before and after Toggle left sidebar:", [before, editing].map(({ area, readable, editable, focused }) =>
+      JSON.stringify({ area, readable, editable, focused })).join(" "));
+  } finally {
+    await resetDesktop();
+  }
+};
 const chatOpen = () => hand.until("the field of the chat", (selector: string) => { const box = document.querySelector<HTMLElement>(selector); return !!box && box.getClientRects().length > 0; }, CHAT_BOX);
 const askInChat = async (words: string) => {
   await openNote();
@@ -154,11 +256,11 @@ const askInChat = async (words: string) => {
   await hand.key("Enter", "Enter", 13);
   await hand.until("the question is sent", shows, words);
 };
-const growTo = async (surface: string | null, first: string, whole: string) => {
-  await hand.until("the answer begins: " + first, (surface: string | null, first: string) => (surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText).includes(first), surface, first);
-  const early = await hand.run((surface: string | null) => surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText, surface);
+const growTo = async (surface: string, first: string, whole: string) => {
+  await hand.until("the answer begins: " + first, (surface: string, first: string) => (document.querySelector<HTMLElement>(surface)?.innerText ?? "").includes(first), surface, first);
+  const early = await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)?.innerText ?? "", surface);
   assert.ok(!early.includes(whole), "the whole answer stood there at once instead of growing");
-  await hand.until("the answer stands: " + whole, (surface: string | null, whole: string) => (surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText).includes(whole), surface, whole);
+  await hand.until("the answer stands: " + whole, (surface: string, whole: string) => (document.querySelector<HTMLElement>(surface)?.innerText ?? "").includes(whole), surface, whole);
 };
 
 const steps: [string, () => Promise<void>][] = [
@@ -274,10 +376,10 @@ const steps: [string, () => Promise<void>][] = [
     act("answers");
     await askInChat(AGAIN);
     await hand.until("the chat shows the question", shows, AGAIN);
-    await growTo(null, "Nine boats", ANSWER);
+    await growTo(CHAT, "Nine boats", ANSWER);
     await lastState("answered");
     await says(t("OpenAI，经由 Pi", "OpenAI, via Pi"));
-    await shot("chat");
+    await checkChat();
     assert.ok(seen().findLast(one => one.input !== undefined)!.input!.includes(AGAIN));
     const last = seen().findLast(one => one.pid)!;
     await until("the program ends after the chat answer", () => !isAlive(last.pid!) && !existsSync(last.cwd!));
