@@ -257,7 +257,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
 
 const M = {
   zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", said: "自称“Lin”", compare: "核对设备", confirm: "确认所选设备", back: "返回身份与设备", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
-  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", said: "says the name is “Lin”", compare: "Check devices", confirm: "Confirm the selected devices", back: "Back to identity and devices", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
+  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", said: "gives the name “Lin”", compare: "Check devices", confirm: "Confirm the selected devices", back: "Back to identity and devices", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
 } as const;
 
 describe("the list of members in a team", { concurrency: 2 }, () => {
