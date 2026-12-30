@@ -1441,7 +1441,7 @@ export class Gate {
     await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal);
   }
 
-  async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {
+  async #look<O, P>(work: Promise<unknown> | AsyncGenerator<P, unknown, void>, call: Call<O, P>, alive?: () => void): Promise<unknown> {
     if (!work || typeof work !== "object" || !(Symbol.asyncIterator in work)) return work;
     for (;;) {
       const { done, value } = await work.next();

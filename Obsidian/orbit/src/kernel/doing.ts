@@ -15,8 +15,8 @@ export interface Eye extends Look, Archive {
   may(operation: Operation): May;
 }
 
-// A registry holds different operations. The gate checks each input and output against the selected declaration.
-export interface Doing<I = Of<Operation["input"]>, O = Of<Operation["output"]>, P = unknown, S = unknown> {
+// The registry checks input and output against each declaration. Inline handlers share no schema for the value passed from look to do.
+export interface Doing<I = Of<Operation["input"]>, O = Of<Operation["output"]>, P = unknown, S = any> {
   checkUndo?(act: Act, eye: Eye): Promise<void>;
   direct?(input: I): boolean;
   prepare?(input: I): { operation: Operation; input: unknown } | undefined;
