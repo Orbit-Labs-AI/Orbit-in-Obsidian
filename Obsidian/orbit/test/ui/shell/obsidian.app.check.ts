@@ -1,4 +1,5 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|links|states|offered|lost|team|restart|note|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|links|states|offered|lost|team|restart|note|phone|detail] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -6,7 +7,7 @@ import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["ways", "links", "states", "offered", "lost", "team", "restart", "note", "phone", "detail"] as const;
-const [scenario = appParts[0], shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
+const { part: scenario, shots } = appCheckArgs(appParts), pictures = shots && join(shots, scenario + "-");
 
 async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
 async function choose(hand: Hand, words: string) {

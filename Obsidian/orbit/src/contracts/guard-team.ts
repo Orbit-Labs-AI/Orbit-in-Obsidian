@@ -690,7 +690,6 @@ export const signersDialog = dialog({
 export const importApprovedBuilds = oldWriter(approvedBuilds, "guard.unapproved-plugins");
 export const importMaintainers = oldWriter(maintainerRoster, "guard.hand-over-maintainers");
 export const importProtected = oldWriter(protectedRules, "guard.protected-paths");
-export const importSignerPin = oldWriter(signerPin, "guard.maintainer-signatures");
 export const importSigners = oldWriter(teamSigners, "guard.maintainer-signatures");
 
 export const guardOldOperations = {
@@ -700,8 +699,6 @@ export const guardOldOperations = {
   importMaintainersSolo: importMaintainers.solo,
   importProtectedTeam: importProtected.team,
   importProtectedSolo: importProtected.solo,
-  importSignerPinTeam: importSignerPin.team,
-  importSignerPinSolo: importSignerPin.solo,
   importSignersTeam: importSigners.team,
   importSignersSolo: importSigners.solo,
 } as const;

@@ -39,6 +39,15 @@
   .orbit-picker-value-wrap {
     flex-wrap: wrap;
     gap: 4px 8px;
+    max-inline-size: 100%;
+  }
+
+  .orbit-picker-value-wrap:has(> .orbit-icon) {
+    flex-wrap: nowrap;
+  }
+
+  .orbit-picker-value-wrap > .orbit {
+    min-inline-size: 0;
   }
 
   .orbit.orbit-picker-tokens {
@@ -171,7 +180,9 @@
   }
 
   .orbit-picker-list-title > .orbit-icon {
+    display: inline-block;
     margin-inline-end: 8px;
+    vertical-align: -0.2em;
   }
 
   .orbit-picker-list-body > .orbit-picker-list-note {
