@@ -7,9 +7,8 @@ import { editWindow, subject, windowFor } from "./window.ts";
 import { asWritten, screens, toast } from "../../ui/index.ts";
 import { Journal } from "./journal.ts";
 import { joining } from "./join.ts";
-import { showing } from "./show.ts";
+import { editing, showing } from "./show.ts";
 import { splitting } from "./split.ts";
-import { editing } from "./through.ts";
 import { moving, recover, undoing } from "./move.ts";
 
 export default implement(composeModule, async context => {

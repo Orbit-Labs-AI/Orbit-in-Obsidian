@@ -146,7 +146,7 @@ Moving a section by hand can leave its footnotes, links and discussions behind. 
 - **Split at headings…** checks every filename first, then splits at the chosen heading level and leaves links in the original.
 - **Join notes…** combines notes in your chosen order, merges tags and aliases into the first note’s properties and redirects incoming links. Orbit saves the result before moving the other originals to the trash.
 
-To reuse a passage without moving it, choose **Show in another note…**. A **Live embed** keeps a single original and adds a block ID if needed. If you can edit the source, choose **Edit original…** from the editor menu on a standalone live embed. Check the note path and block ID, then choose **Save original**. A **Dated copy** includes the date and a source link but does not follow later edits.
+To reuse a passage without moving it, choose **Show in another note…**. A **Live embed** keeps a single original and adds a block ID if needed. If the source isn’t private and you can edit it, choose **Edit original…** from the editor menu on a standalone live embed. Check the note path and block ID, then choose **Save original**. A **Dated copy** includes the date and a source link but does not follow later edits.
 
 ### If a move is interrupted
 

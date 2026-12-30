@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { signal, type Signal } from "@preact/signals";
-import { composeModule, openCompose } from "../../../src/contracts/compose.ts";
+import { openCompose, originalDialog } from "../../../src/contracts/compose.ts";
 import { dialogs, offer, Refusal, ways, type Draw, type Of, type Stay } from "../../../src/kernel/index.ts";
 import type { Journal } from "../../../src/modules/compose/journal.ts";
 import type { Picked } from "../../../src/modules/compose/menu.ts";
@@ -128,7 +128,7 @@ async function editing(t: TestContext, language: "en" | "zh" = "en", notes: Reco
   let entries: readonly AnyWay[] = [];
   t.after(orbit.me.items(ways, all => { entries = all; }));
   const offers: Offers = {
-    orbit, dialogs: composeModule.gives.filter(what => what.kind === "dialog").map(what => ({ module: "compose", what })),
+    orbit, dialogs: [{ module: "compose", what: originalDialog }],
     open: async ({ what }, input) => {
       let draw: Draw | undefined;
       t.after(orbit.me.items(dialogs, all => { draw = all.find(entry => entry.id === what.id)?.code; }));
@@ -322,6 +322,60 @@ for (const changed of [old, target]) {
     assert.equal(desk.texts()[old], changed === old ? remote : original);
     assert.equal(stop.signal.aborted, false);
     assert.equal(field.value, "Not for another reader.");
+    assert.equal(field.readOnly, false);
+  });
+}
+
+test("an unsaved same-length redirect in an open host invalidates the pending write", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, open, press, type, stop } = await editing(t, "en", { [old]: original, [target]: hostText, "Remote.md": original });
+  const pane = desk.pages.open(target);
+  const field = await open();
+  type(field, "Keep this in the editor.");
+  const at = hostText.indexOf("Source");
+  desk.pages.meanwhile = (moment, path) => {
+    if (moment !== "decided" || path !== old) return;
+    desk.pages.meanwhile = () => {};
+    pane.type({ from: at, to: at + "Source".length, insert: "Remote" });
+  };
+  await press("Save original");
+  assert.equal(pane.text, hostText.replace("Source", "Remote"));
+  assert.deepEqual(desk.texts(), { [old]: original, [target]: hostText, "Remote.md": original });
+  assert.equal(stop.signal.aborted, false);
+  assert.equal(field.value, "Keep this in the editor.");
+  assert.equal(field.readOnly, false);
+});
+
+test("losing the source registration at the final file check preserves the draft", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, open, press, type, stop } = await editing(t);
+  const source = await registered(desk, old);
+  const field = await open();
+  type(field, "Do not commit to a different identity.");
+  desk.pages.meanwhile = (moment, path) => {
+    if (moment !== "decided" || path !== old) return;
+    desk.pages.meanwhile = () => {};
+    source.hide();
+  };
+  await press("Save original");
+  assert.equal(stop.signal.aborted, false);
+  assert.equal(field.value, "Do not commit to a different identity.");
+  assert.equal(field.readOnly, false);
+  assert.deepEqual(desk.texts(), { [old]: original, [target]: hostText });
+});
+
+for (const keyed of [false, true]) {
+  test(`a replacement ${keyed ? "with" : "without"} a new key cannot take a draft opened before registration`, { tags: ["compose.edit-through"] }, async t => {
+    const { desk, open, press, type, stop } = await editing(t);
+    const field = await open();
+    type(field, "Still for the original.");
+    await desk.move(old, "Archive/Source.md");
+    desk.pages.files.set(old, original);
+    await desk.fileChanged(old, "created");
+    if (keyed) await registered(desk, old);
+    const before = desk.texts();
+    await press("Save original");
+    assert.deepEqual(desk.texts(), before);
+    assert.equal(stop.signal.aborted, false);
+    assert.equal(field.value, "Still for the original.");
     assert.equal(field.readOnly, false);
   });
 }

@@ -154,10 +154,12 @@ const embed = { file: from.file, at: place({ zh: "引用的位置", en: "Place o
 export const editThrough = operation({
   ...noteWork("compose.edit-through"),
   name: { zh: "在引用处修改原文", en: "Edit the original at an embed" },
-  what: { zh: "通过独占一段的实时引用修改原文，保留块编号。副本不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies." },
+  what: { zh: "通过独占一段的实时嵌入修改原文，保留块编号。副本和私密原笔记不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies or private source notes." },
   input: shape({
     ...embed, since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }),
-    source: maybe(file({ zh: "打开原文时的笔记路径", en: "Source note path when opened" })), sourceSince: from.since,
+    source: maybe(file({ zh: "打开原文时的笔记路径", en: "Source note path when opened" })),
+    sourceKey: maybe(key("file", { zh: "打开原文时已有的文件编号", en: "Registered key of the source note when opened" })),
+    sourceSince: from.since,
     text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }),
   }),
   output: showElsewhere.output,

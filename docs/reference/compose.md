@@ -42,7 +42,7 @@ Choose whether extracting text into another note leaves a link, embeds the moved
 
 ### Edit the original at an embed (`compose.edit-through`)
 
-Edits the source of a standalone live embed, preserving its block ID. Not for copies.
+Edits the source of a standalone live embed, preserving its block ID. Not for copies or private source notes.
 
 | Property | Value |
 | --- | --- |
@@ -58,6 +58,7 @@ Edits the source of a standalone live embed, preserving its block ID. Not for co
 | `at` | `string (<= 2000)` | Yes | Place of the embed |
 | `since` | `string (<= 40)` | Yes | Version of the note containing the embed |
 | `source` | `string (<= 1100)` | No | Source note path when opened |
+| `sourceKey` | `key(file)` | No | Registered key of the source note when opened |
 | `sourceSince` | `string (<= 40)` | No | The version returned by docmodel.get when these blocks were read |
 | `text` | `string (<= 200000)` | Yes | Replacement Markdown without the block ID |
 

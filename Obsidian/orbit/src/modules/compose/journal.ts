@@ -1,5 +1,5 @@
 import { following } from "./follow.ts";
-import { joinNotes, keepWork, moveBlocks, moves, resumeWork, tellMoved, undoWork, works } from "../../contracts/compose.ts";
+import { editThrough, joinNotes, keepWork, moveBlocks, moves, resumeWork, tellMoved, undoWork, works } from "../../contracts/compose.ts";
 import type { MoveKey, Work, WorkKey, WorkStep } from "../../contracts/compose.ts";
 import { getBlocks, type ManagedNotes, type ManagedReceipt, type ManagedWork, type NoteChange, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -133,15 +133,15 @@ export class Journal {
     return result.saved && await this.side(step, work.turn) === "before";
   }
 
-  async write<I>(step: Step, work: ManagedWork<I>, shared: boolean, reverse = false, guard?: () => boolean): Promise<Step> {
+  async write<I>(step: Step, work: ManagedWork<I>, shared: boolean, reverse = false, guard?: (now?: NoteText) => boolean): Promise<Step> {
     const { path, key } = step, { turn } = work, notes = await this.notes;
-    const check = () => {
+    const check = (now?: NoteText) => {
       const restore = reverse && step.does === "trash";
       if (restore && !this.context.use(files, turn).get(path)) {
         const eye = this.context.look(turn), file = this.register.keyOf(path, eye);
         if (shared && this.register.privacy(path, eye) !== "shared" || file && file !== step.file) refused("changed");
       } else if (!this.valid(step, turn, shared)) refused("changed");
-      if (guard && !guard()) refused("changed");
+      if (guard && !guard(now)) refused("changed");
     };
     check();
     if (step.does === "trash") {
@@ -169,8 +169,9 @@ export class Journal {
       : await notes.write({
         file: path, undo: "own step", key: reverse ? "back:" + key : key,
         ...reverse && step.rawBack && { rawBack: step.rawBack },
+        ...work.operation.id === editThrough.id && { confirm: check },
         make: now => {
-          check();
+          check(now);
           if (now.path !== path || digest(now.text) !== (reverse ? step.after : step.before)) refused("changed");
           return reverse ? step.back : step.edits;
         },
