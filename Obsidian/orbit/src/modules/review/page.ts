@@ -12,7 +12,7 @@ import type { Reviews } from "./read.ts";
 import { noteTitle } from "./state.ts";
 import { offeredOf } from "./steps.ts";
 import { timelinePart } from "./timeline-view.ts";
-import { lookerOf, toldOf } from "./told.ts";
+import { lookerOf, seatsSentence, toldOf } from "./told.ts";
 
 export { lookerOf };
 
@@ -46,13 +46,14 @@ export function page(context: Context, reads: Reviews, names: Names): ItemCode {
         const register = await reads.register();
         if (at !== turn || stay.signal.aborted) return;
         const hasRemarks = !!out.file && !!out.round && out.can.includes("send-back") && reads.remarks(stay, register, out.file, out.round).some(one => one.writers.has(stay.me));
+        const seatsText = seatsSentence(out.seats, looker);
         const { steps, next } = offeredOf({ ...out, review: out.review, hasRemarks }, seen, looker, by => stay.may(by).yes);
         show({
           fate: "here", item: seen, state: { words: { zh: zh.trim().replace(/。$/, ""), en: en.trim().replace(/[.]$/, "") }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
           values: { title, path: out.path ?? "", round: out.round ?? 1 },
           /* What was asked while it waits, what should change once somebody has said it: one text at a time. */
           texts: { note: { text: out.state === "waiting" || out.state === "revised" ? out.note : "", revision: out.revision }, reason: { text: out.state === "sent-back" ? out.reason : "", revision: out.revision } },
-          lines: [...fate ? [{ tone: "warn" as const, words: fate }] : [], ...out.others.map(otherOf)],
+          lines: [...seatsText ? [{ words: seatsText }] : [], ...fate ? [{ tone: "warn" as const, words: fate }] : [], ...out.others.map(otherOf)],
           mayNot: ["title", "path", "round", "note", "reason"],
         });
       };

@@ -690,3 +690,20 @@ test("review.list-steps gives plain data of who did what in order with paging an
   const onlyApprove = (await h.callAgent(a, listSteps, { path, kinds: ["approve"] })).out;
   assert.ok(onlyApprove.steps.length >= 1 && onlyApprove.steps.every(s => s.kind === "approve"));
 });
+
+test("only people who can fill a waiting seat find the review in their inbox", { tags: ["review.reminders", "review.several"] }, async t => {
+  const path = "Notes/Seats.md";
+  const h = await harness(t, { workspace: "team", persons: ["alice", "bob", "carol", "dan"], seedFiles: { [path]: "# Seats\nOne seat each.\n" } });
+  const seats = [{ role: "Development", count: 1, people: ["bob"] }, { role: "Maintenance", count: 1, people: ["carol"] }];
+  const sent = (await h.callPerson(h.a, submitReview, { path, seats })).out;
+  await h.meet();
+  const counts = async () => Object.fromEntries(await Promise.all(h.peers.map(async p => [p.me.me, (await h.inboxRows(p)).filter(entry => entry.kind === "review").length])));
+  assert.deepEqual(await counts(), { alice: 0, bob: 1, carol: 1, dan: 0 });
+  await h.callPerson(h.b, approveReview, { path, version: sent.version });
+  await h.meet();
+  assert.deepEqual(await counts(), { alice: 0, bob: 0, carol: 1, dan: 0 });
+  const carol = h.peers.find(p => p.me.me === "carol")!;
+  await h.callPerson(carol, approveReview, { path, version: sent.version });
+  await h.meet();
+  assert.deepEqual(await counts(), { alice: 0, bob: 0, carol: 0, dan: 0 });
+});

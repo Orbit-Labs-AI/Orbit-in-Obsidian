@@ -87,6 +87,15 @@
   }
 
   @media (hover: hover) {
+    /* A folded label stays inside its action, so a clipped box adds nothing to the scrollable overflow of the pane or dialog around it. */
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) {
+      overflow: clip;
+    }
+
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"])[data-named] {
+      overflow: visible;
+    }
+
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"], [data-words="slip"]) {
       padding-inline: var(--orbit-inset);
     }

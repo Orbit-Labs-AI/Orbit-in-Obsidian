@@ -69,7 +69,7 @@ The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declare
 
 ## Can an agent approve a review, cast a binding vote, or grant permission to send my notes to a model?
 
-No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request.
+No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request. In a review with **Sign-off seats**, the round's submitter, the person whose agent submitted it and agents fill no seat.
 
 ## How do Claude Code, Codex, or another external agent connect through MCP?
 
