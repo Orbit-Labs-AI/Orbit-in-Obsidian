@@ -43,6 +43,12 @@ In a comment’s menu, choose **Copy as Markdown**. If you can share the comment
 
 In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
 
+Open the menu on your own comment and choose **Edit**. On a phone, press and hold the comment. With a keyboard, focus the comment and press Shift+F10. **Save** replaces the text. If someone changed the same words, compare the two versions before saving. Press **Edited** to read earlier versions.
+
+**Cancel** keeps unfinished changes on this device. In the same menu, choose **Resume editing** or **Discard edit**. If you discard a draft by mistake, press **Undo** in the message that appears.
+
+Press **Like** or **Dislike** below a comment. Press the same button again to remove your reaction, or the other button to switch. In a shared thread, **Who reacted** lists the names behind the counts. In a personal workspace, only your own choice appears, without numbers.
+
 ## Resolve, reopen or delete
 
 When the question is settled, press **Resolve** below the reply box. The thread moves to **Resolved** with all its replies. Press **Reopen** or reply to open it again. If another device sent a reply you haven’t seen yet, the thread stays open. Press **Resolve it anyway** only if that reply doesn’t change the answer.
