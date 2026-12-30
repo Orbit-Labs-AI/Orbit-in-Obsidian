@@ -37,9 +37,9 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 ## 可以直接用 Claude、ChatGPT 或 Google AI Ultra 订阅登录 AlphainO 吗？
 
-目前在 AlphainO 自身内部不能直接这样登录。AlphainO 的直接模型账号只接受 API 密钥（`auth.accounts` 只允许 `api-key` 方式）或你自己的模型服务器。Anthropic 的订阅说明行写明 Anthropic 不允许其他程序用 Claude 订阅登录；在 `src/modules/auth/providers.ts` 中，Orbit 也未注册 OpenAI ChatGPT 或 Google AI Ultra 的直接登录入口。
+ChatGPT（Codex）、GitHub Copilot 和 Google AI Ultra 可以，条件是在电脑上通过你自己的 [Pi](https://pi.dev)。在 **其他 Agent 程序** 下添加 Pi 配置档案，用 Pi 自己的命令登录，再到 **选择模型** 里选它的模型，这些模型单独列为一组。之后，AlphainO 会用这个订阅回答你本人在这台电脑上的提问；其他成员的提问不会用到它。Claude 订阅不行，因为 Anthropic 不允许其他程序用它登录。在手机和平板上，AlphainO 需要 API 密钥。
 
-在电脑上（已用 Pi 1.12 测试），你可以另外在 **其他 Agent 程序** 下添加 Pi 配置档案，登录 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，然后在呼叫 `@Pi` 时使用。该 Pi 档案通过在终端运行 Pi 自己的登录命令完成授权，密钥目录在仓库之外。它不会让 AlphainO 登录，也不会把令牌交给 AlphainO；当 Pi 未登录时，也不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
+同一个档案（已用 Pi 1.12 测试）也用于回答你对 `@Pi` 的提问。登录信息保存在仓库之外的目录里；Orbit 只启动 Pi，从不读取或保存令牌。Pi 未登录时，Orbit 会如实说明，不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
 
 ## Orbit 断网时能用吗？
 

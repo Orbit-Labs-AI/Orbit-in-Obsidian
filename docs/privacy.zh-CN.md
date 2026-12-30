@@ -16,7 +16,7 @@ Orbit in Obsidian 在本地优先保存你的笔记和记录。笔记始终是�
 | 共享或团队空间中的私密内容 | 当载体为共享同步或 Obsidian Sync 时，Orbit 把私密路径写入这台设备上的本地 IndexedDB 数据库 `orbit:profile`，并显示一次提示：“这个仓库由团队共享。私密内容仅保存在这台设备上。” | 在这条路径上不写入共享仓库记录或 Git，只留在本机，不发送给其他成员。 |
 | 设备身份、已确认设备密钥与本机草稿 | 仓库文件之外的 IndexedDB 数据库 `orbit:profile`（对象存储 `local`，键按仓库配置镜像前缀区分） | 绑定在本台设备上。仓库同步和 Git 拉取不会删掉它，但清除 Obsidian 应用存储或换用全新配置档案会删掉它。 |
 | API 密钥与已保存密钥 | 通过 `src/platform/services/secrets.ts` 中的 `createObsidianSecrets` 使用 Obsidian 密钥存储（`app.secretStorage`） | 密钥 ID 是由 SHA-256 推导、以 `orbit-` 开头的名称。Orbit 不把密钥写进仓库文件或 Orbit 同步记录。 |
-| 外部 `@Pi` 的 Pi 订阅配置档案 | 电脑上仓库之外的独立 Pi 配置目录 | 由每个档案自己的 Pi 登录文件管理；Orbit 从不把这些令牌交给 AlphainO。 |
+| `@Pi` 和 AlphainO 使用的 Pi 订阅配置档案 | 电脑上仓库之外的独立 Pi 配置目录 | 由每个档案自己的 Pi 登录文件管理；Orbit 用该档案启动 Pi，令牌留在 Pi 那里。 |
 | 模型账号元数据、同意记录、服务器与用量 | 设备作用域集合（`auth.accounts` 中的账号为设备作用域，另有 `model.payers`、`model.consents`、`model.servers` 和 `model.exchanges`） | 声明为 `place: "device"`；元数据留在本机，且归在这台设备上创建它的本人所有。密钥值始终留在密钥存储中。 |
 
 关于这些存放位置的几点重要限制：
@@ -76,7 +76,7 @@ Git 团队中写入私密内容前的严格证明。在没有共享同步的 Git
 
 费用上限与用量记录。请求发出前，`model.reserve-request` 会按公开价格预留其最高估算费用。设备设置 `model.month-limit` 默认每月估算 20 美元（`0` 表示不限制）。可能把本月估算费用推过上限的请求会在发送前以 `month-limit` 拒绝。发送后被中断或缺少完整用量计数的请求会按最高估算保留。发往你自己模型服务器的请求不受此上限拦截。价格未知的服务不会计入美元总额，也不会瞎猜价格。这些数字是本机估算，不是服务商账单；可通过 `model.list-usage` 查看。
 
-账号与订阅方式。AlphainO 的直接账号（`auth.accounts`）只接受 `api-key` 方式。密钥通过请求服务商模型列表来检查（在移动端 Anthropic 会自动加上浏览器直连请求头）。内置直接路由覆盖 Anthropic、Google、OpenAI、DeepSeek、Moonshot AI（月之暗面）、MiniMax、xAI、OpenRouter、Groq、Mistral，以及自建的 OpenAI 兼容模型服务。在电脑上还可以接入外部 Pi（已用 Pi 1.12 测试），用 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅供 `@Pi` 使用；这些配置档案位于仓库之外，不与 AlphainO 共享登录状态，并且当 Pi 未登录时不会自动改扣 API 密钥。
+账号与订阅方式。AlphainO 的直接账号（`auth.accounts`）只接受 `api-key` 方式。密钥通过请求服务商模型列表来检查（在移动端 Anthropic 会自动加上浏览器直连请求头）。内置直接路由覆盖 Anthropic、Google、OpenAI、DeepSeek、Moonshot AI（月之暗面）、MiniMax、xAI、OpenRouter、Groq、Mistral，以及自建的 OpenAI 兼容模型服务。在电脑上还可以接入外部 Pi（已用 Pi 1.12 测试），由它登录 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅。`@Pi` 通过它回答；选用它的模型后，AlphainO 也用它回答你本人在这台电脑上的提问。这些配置档案位于仓库之外，登录信息留在 Pi 那里，Pi 未登录时也不会自动改扣 API 密钥。
 
 搜索向量与排序模型。电脑上的本地语义搜索只有在审阅 Apache 2.0 许可证和文件大小并接受下载后才会下载 EmbeddingGemma 2；下载前会预留额外的 512 MiB 可用磁盘空间，并拒绝把缓存放进仓库内部或符号链接指向的位置。语义搜索和排序模型也可以改用 Google API 账号或你自己的模型服务器；每项用途单独征求同意，更换模型或付费账号会撤回待生效的许可。在手机和平板电脑上，Orbit 搜索文字、名称和拼音，而不加载向量模型。
 
