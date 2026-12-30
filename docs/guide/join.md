@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
+Clone the team's Git repository on your computer and open the folder in Obsidian. When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. Then choose **Somebody new**, check your name and press **Join the team**; after that, have your device confirmed as below. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 

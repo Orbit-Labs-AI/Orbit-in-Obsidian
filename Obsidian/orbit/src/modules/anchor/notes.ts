@@ -66,6 +66,7 @@ export interface AnchorNoteManager {
   isSaved(file: FileKey): boolean;
   effectiveSeenStep(row: PassageRow, seenRow: SeenRow | undefined): EngineStep | null;
   passagesOf(file: FileKey): readonly PassageRow[];
+  forget(keys: readonly AnchorKey[]): void;
   resolvePassage(
     snapshot: NoteSnapshot,
     row: PassageRow,
@@ -594,6 +595,12 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     isSaved: file => !liveSnapshots.has(canonical(file)),
     effectiveSeenStep,
     passagesOf,
+    forget(keys) {
+      for (const key of keys) {
+        removePassage(key);
+        for (const cache of resolvedCaches.values()) cache.entries.delete(key);
+      }
+    },
     resolvePassage: (snapshot, row, seenRow) => {
       const { standing, target } = resolvePassageCached(snapshot, row, seenRow);
       return { standing, target };

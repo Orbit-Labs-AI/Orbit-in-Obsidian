@@ -1,17 +1,20 @@
+import { foundTeam, foundTeamDialog } from "../../contracts/guard-team.ts";
 import { devices, identityChanged, known, page, workspacePart } from "../../contracts/identity.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { Line, Name, Stay } from "../../kernel/index.ts";
-import { asWritten, fill, type Words } from "../../ui/index.ts";
+import { asWritten, fill, pair, type Words } from "../../ui/index.ts";
 import { pending, type Unanswered } from "./status.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const named = ([zh, en]: Words): Name => ({ zh, en });
 
 /** Said once: a vault that becomes another kind of workspace starts Orbit anew. */
-export const drawWorkspace = ({ workspace: { kind, name } }: Pick<Stay, "workspace">, show: (lines: readonly Line[]) => void) =>
+export const drawWorkspace = ({ workspace: { kind, name }, deviceKind }: Pick<Stay, "workspace" | "deviceKind">, show: (lines: readonly Line[]) => void) =>
   show([{ kind: "state", id: workspacePart.id, tone: "good", ...kind === "team"
     ? { name: { zh: `团队空间：${name}`, en: `Team workspace: ${name}` }, says: named(fill(W.teamWorkspace, { name })) }
-    : { name: { zh: "个人空间", en: "Personal workspace" }, says: named(W.personalWorkspace) } }]);
+    : deviceKind === "computer"
+      ? { name: { zh: "个人空间", en: "Personal workspace" }, says: named(W.personalWorkspace), act: { opens: foundTeamDialog, name: named(pair(foundTeam.name)) } }
+      : { name: { zh: "个人空间", en: "Personal workspace" }, says: named(W.personalWorkspaceHere) } }]);
 
 export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
   return (stay: Stay, show: (lines: readonly Line[]) => void) => {

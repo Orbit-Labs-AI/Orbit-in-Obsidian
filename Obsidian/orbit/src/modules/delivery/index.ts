@@ -1,5 +1,5 @@
 import {
-  canDeliver, cannot, desk, isActive, receiveRequest, requestEnded, requests, type Permit, type RequestRow,
+  agentModule, canDeliver, cannot, desk, isActive, receiveRequest, requests, type Permit, type RequestRow,
 } from "../../contracts/agent.ts";
 import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
@@ -16,6 +16,10 @@ import { showProblems, underComment, underMessage } from "./view.ts";
 import { choiceOf, decided, fits, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
 
 type Reason = NonNullable<Letter["why"]>;
+const REMOTE_RUN_WHY: ReadonlySet<NonNullable<RequestRow["why"]>> = new Set([
+  "unsent", "interrupted", "unavailable", "expired", "time", "unclear", "not-placed", "no-answer", "stream-cut", "changed", "rule", "limit", "cut",
+]);
+const remoteRunWhy = (why: RequestRow["why"]): Reason => !why ? "not-placed" : REMOTE_RUN_WHY.has(why) ? why : "unavailable";
 const now = (context: Context) => new Date(context.now()).toISOString();
 
 export default implement(deliveryModule, context => {
@@ -119,20 +123,39 @@ export default implement(deliveryModule, context => {
         grants.delete(request);
       }
     }
-    if (has(route, "answered") || has(route, "refused")) {
+    const ours = row?.from?.letter === idOf(sent);
+    if (has(route, "answered")) {
       active.delete(idOf(sent));
       verified.delete(idOf(sent));
       context.work.forget(request);
       return;
     }
-    if (row?.from?.letter === idOf(sent)) {
-      await receipt("started", null, row.$.made.at);
-      if (isActive(row.state)) return;
-      if (answered(route, row)) await receipt("answered", null, row.$.last.at);
-      else {
-        const why = valid(route);
-        await receipt("refused", why === "stopped" ? "stopped" : row.state === "stopped" ? "owner-stop" : why ?? row.why ?? "not-placed");
+    if (ours) {
+      await receipt("started", null, row!.$.made.at);
+      if (answered(route, row!)) {
+        await receipt("answered", null, row!.$.last.at);
+        active.delete(idOf(sent));
+        verified.delete(idOf(sent));
+        context.work.forget(request);
+        return;
       }
+      if (isActive(row!.state) && context.isOn(agentModule)) return;
+      if (!has(route, "refused")) {
+        const why = valid(route);
+        const local = row!.state === "stopped" ? "owner-stop" : isActive(row!.state) ? "unavailable" : remoteRunWhy(row!.why);
+        await receipt("refused", why === "stopped" ? "stopped" : why ?? local);
+      }
+      if (!isActive(row!.state)) {
+        active.delete(idOf(sent));
+        verified.delete(idOf(sent));
+        context.work.forget(request);
+      }
+      return;
+    }
+    if (has(route, "refused")) {
+      active.delete(idOf(sent));
+      verified.delete(idOf(sent));
+      context.work.forget(request);
       return;
     }
     if (has(route, "started")) return;
@@ -262,12 +285,22 @@ export default implement(deliveryModule, context => {
     }
     reconsider();
   });
-  context.live(requests, { where: row => isActive(row.state) }, (rows, _change, caller) => {
-    working = rows;
-    if (caller.via !== "module") reconsider();
+  context.live(requests, { where: row => isActive(row.state) || Boolean(row.from) && row.state === "answered" }, (rows, change, caller) => {
+    working = rows.filter(row => isActive(row.state));
+    const touched = change.all ? rows : [...change.came, ...change.changed].map(id => context.get(requests, id));
+    for (const row of touched) {
+      if (row?.from && row.state === "answered" && !active.has(row.from.letter)) {
+        const sent = context.get(evidence, row.from.letter)?.letter;
+        if (sent?.state === "sent") active.set(row.from.letter, sent);
+      }
+    }
+    if (caller.via === "module") void Promise.resolve().then(reconsider);
+    else reconsider();
   });
-  context.hear(requestEnded, (_value, caller) => {
-    if (caller.via !== "module" && !caller.by.agent) reconsider();
+  let agentOn = context.isOn(agentModule);
+  context.modules(() => {
+    const nowOn = context.isOn(agentModule);
+    if (nowOn !== agentOn) { agentOn = nowOn; reconsider(); }
   });
   context.items(desk, ([item]) => {
     if (item && !item.code && [...context.all(requests)].some(row => row.from && isActive(row.state))) context.work.once("resume", "soon", async () => { await item.load(); });
