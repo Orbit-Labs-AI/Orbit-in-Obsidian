@@ -1,13 +1,13 @@
 import type { AskedPassages, Brought, ChatKey, TurnKey } from "../../../contracts/alphaino.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import type { AskingBox, Handle, RequestKey } from "../../../contracts/mention.ts";
-import type { Context, Stay } from "../../../kernel/index.ts";
+import type { Context, Screen, Stay } from "../../../kernel/index.ts";
 import type { Child, Find, Life, Live, Screens, Surface, ThreadEntryAction } from "../../../ui/index.ts";
 import type { Subjects } from "./about.ts";
 
 export interface Around {
   readonly context: Context;
-  readonly surface: Surface<any, Stay>;
+  readonly surface: Surface<Screen, Stay>;
   readonly screens: Screens;
   readonly fields: FieldsService;
   readonly box: Live<AskingBox | null>;
