@@ -1,9 +1,12 @@
+// Inbox in the real Obsidian: node test/modules/inbox/inbox.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2], language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const { part: language, shots } = appCheckArgs(appParts);
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const words = {
   label: say("订购标签", "Order the labels"), print: say("把书送去印刷", "Send the book to the printer"),

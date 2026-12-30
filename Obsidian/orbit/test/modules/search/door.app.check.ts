@@ -1,10 +1,12 @@
+// Search door in the real Obsidian: node test/modules/search/door.app.check.ts [desktop|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Touch } from "../../e2e/touch.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["desktop", "phone"] as const;
-const phone = process.argv[2] === "phone";
+const { part } = appCheckArgs(appParts), phone = part === "phone";
 const session = await openOrbitApp({
   name: phone ? "search-phone" : "search-door", deadlineMs: 90_000,
   seedFiles: {

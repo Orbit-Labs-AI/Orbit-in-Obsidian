@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,8 @@ const session = await openOrbitApp({
   name: "cite", deadlineMs: 120_000,
   seedFiles: { "Ferry.md": draft, "Crossing.md": earlier, "Private/Diary.md": "Soundings for the crew." },
 });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.argv[2] && join(process.argv[2], "cite-"));
+const { shots } = appCheckArgs();
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "cite-"));
 const ready = () => hand.until("the library and citation commands are ready", () => {
   const commands = (window as any).app.commands.commands;
   return commands["orbit:cite.open"] && commands["orbit:cite.open-cite"] && commands["orbit:cite.tidy"];

@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,7 +18,8 @@ const session = await openOrbitApp({
     "Private/Diary.md": secret,
   },
 });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.argv[2] && join(process.argv[2], "template-"));
+const { shots } = appCheckArgs();
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "template-"));
 const ready = () => hand.until("the template command is ready", () => (window as any).app.commands.commands["orbit:template.new-note"]);
 const read = (path: string) => readFile(join(session.vault, path), "utf8");
 const today = () => new Date().toLocaleDateString("sv-SE");
