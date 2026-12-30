@@ -15,12 +15,17 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
+- After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+- On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
 
 ### Fixed
 
+- In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
+- Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
@@ -60,6 +65,9 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 - Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+- In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
+- You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
+- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

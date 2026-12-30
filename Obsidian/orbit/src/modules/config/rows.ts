@@ -10,6 +10,7 @@ import type {
   SettingsStay,
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
+import { FolderTemplates } from "./folder-templates.ts";
 import { SettingField } from "./field.ts";
 import { isPictured, PicturedChoice, type Offers } from "./pictures.ts";
 import {
@@ -54,6 +55,7 @@ import {
   equalValue,
   foreignEditWords,
   isChanged,
+  isTemplateMap,
   lockWords,
   optionsOf,
   SCOPES,
@@ -186,9 +188,11 @@ export const SettingRowView = component({
   rememberRunningValue(initialProps.stay, initialProps.setting, initialExp.value);
   const current = state<SettingExplain>(initialExp);
   const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
-  stored.value = String(initialExp.value ?? "");
-  const local = keepWords(ui.host, ["config", initialProps.setting.id, initialProps.stay.me]);
-  typed.value = local.read("draft:plain") as Typed | null;
+  const pairs = settingKind(initialProps.setting) === "folder-templates";
+  const fieldText = (value: Json) => pairs ? "" : String(value ?? "");
+  stored.value = fieldText(initialExp.value);
+  const local = keepWords(ui.host, ["config", initialProps.setting.id, initialProps.stay.me], { dialog: pairs });
+  typed.value = pairs ? null : local.read("draft:plain") as Typed | null;
   const keep: Keep = {
     receipt: local.receipt,
     read: () => typed.peek(),
@@ -201,7 +205,7 @@ export const SettingRowView = component({
   const chosen = state(
     settingKind(initialProps.setting) === "flag"
       ? (initialExp.value ? "on" : "off")
-      : String(initialExp.value ?? ""),
+      : stored.peek(),
   );
   const foreign = state<SettingExplain | null>(null);
   const restartTick = state(0);
@@ -210,8 +214,8 @@ export const SettingRowView = component({
   const show = (exp: SettingExplain) => {
     current.value = exp;
     checked.value = Boolean(exp.value);
-    chosen.value = settingKind(ui.props.peek().setting) === "flag" ? (exp.value ? "on" : "off") : String(exp.value ?? "");
-    stored.value = String(exp.value ?? "");
+    chosen.value = settingKind(ui.props.peek().setting) === "flag" ? (exp.value ? "on" : "off") : fieldText(exp.value);
+    stored.value = fieldText(exp.value);
   };
 
   ui.life.own(initialProps.stay.settings([initialProps.setting], () => {
@@ -255,7 +259,7 @@ export const SettingRowView = component({
           ? prev.from
           : target.scope;
     const kind = settingKind(setting);
-    if (kind !== "whole" && kind !== "text") show(isReset
+    if (kind !== "whole" && kind !== "text" && !pairs) show(isReset
       ? (prev.reset
           ? { value: prev.reset.to, from: prev.reset.from, locked: false, wrote: null }
           : prev.team !== undefined && setting.for !== "team"
@@ -404,11 +408,15 @@ export const SettingRowView = component({
         ? h(Segmented, { label, along: "well", value: chosen, options, onPick: pick })
         : h(SettingSelect, { label, value: chosen, options, ...locked && { locked }, onPick: pick })
       : isTyped ? h(SettingField, { setting, stored, keep, ...locked && { locked }, ...changedBy(foreignExplain, stay), onSave: next => commit(next, false, true) })
+      : kind === "folder-templates" ? h(FolderTemplates, {
+          items: isTemplateMap(exp.value) ? exp.value : {}, keep: local, ...locked && { locked },
+          onSave: (next, typed) => commit(next, false, typed),
+        })
       : h(SettingListEditor, {
           label, entry, keep, ...entriesOf(setting), items: Array.isArray(exp.value) ? exp.value as readonly string[] : [], ...locked && { locked },
           onAdd: entry => commit([...entries(), entry], false, true), onRemove: removeEntry,
         });
-    return h(SettingRow, { ...rowBase, small: kind === "flag", wide: kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true }, control);
+    return h(SettingRow, { ...rowBase, small: kind === "flag", wide: pairs || kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true }, control);
   };
 });
 

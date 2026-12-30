@@ -3,7 +3,28 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { readReports, reportFileName, writeReport } from "./reports.ts";
+
+test("the second Mac must have the selected commit even in a checkout with spaces", { skip: process.platform === "win32" }, async t => {
+  const { peerCommand } = await import("./machine.ts");
+  const dir = await mkdtemp(join(tmpdir(), "Orbit's pair "));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: dir, encoding: "utf8" }).stdout.trim();
+  git("init", "-q");
+  const path = "Obsidian/orbit/test/kit/two-host";
+  await mkdir(join(dir, path), { recursive: true });
+  await writeFile(join(dir, path, "peer.ts"), 'console.log(Buffer.from(process.argv[3], "base64url").toString())');
+  git("add", ".");
+  git("-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qm", "seed");
+  const order = JSON.stringify({ words: "don't change $(echo this)" });
+  const invoke = (commit: string) => spawnSync("sh", ["-c", peerCommand(dir, commit, order)], { encoding: "utf8", timeout: 5000 });
+  assert.notEqual(invoke("0".repeat(40)).status, 0);
+  const head = git("rev-parse", "HEAD");
+  assert.equal(invoke(head).stdout.trim(), order);
+  await writeFile(join(dir, path, "peer.ts"), 'console.log("changed")');
+  assert.notEqual(invoke(head).status, 0);
+});
 
 test("reports: writeReport writes each side's report as a file in ORBIT_GATE_OUT and readReports loads both sides", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orbit-kit-reports-"));

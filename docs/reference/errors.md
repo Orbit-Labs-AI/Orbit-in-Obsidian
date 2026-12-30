@@ -735,7 +735,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-template` | [`template.create-note`](template.md) | There is no such template. |
 | `no-template` | [`template.get`](template.md) | There is no such template. |
 | `no-template` | [`template.insert`](template.md) | There is no such template. |
-| `no-text` | [`search.list-excerpts`](search.md) | This file holds pictures only, no words; it may be a scan |
+| `no-text` | [`search.list-excerpts`](search.md) | No searchable text was found in this file. |
 | `no-time` | [`memory.create`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |

@@ -71,6 +71,7 @@ export const List = component({
   purpose: ["一行一条，行高相同：状态、名字，右边是对齐的几列信息；窄处名字下面最多写两项。从不横向滚动，再长也只画看得见的行。", "One line of one height for each item: its sign and its name, and at the right its facts in columns; in a narrow place two of them at most below the name. It never scrolls sideways and draws only what is seen, however long it is."],
   props: {
     ...entryProps,
+    stay: s.optional(s.own<RowStay>()),
     /** The names of the columns stand above them. */
     heads: s.preset(s.flag(), false),
     /** With it, rows can be chosen: Space, a click on the ring, Shift for a range. */
@@ -96,7 +97,7 @@ export const List = component({
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
   const slim = derived(() => room.value < SLIM || finger.value && ground.win.value.innerWidth < WIDE_PX);
-  const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
+  const stay = ui.props.peek().stay;
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
@@ -162,6 +163,6 @@ export const List = component({
   };
 });
 
-export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
+export type ListProps<T> = Entries<T> & { readonly stay?: RowStay | undefined; readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
 export const list = <T, const F extends Fact<T> = Fact<T>>(props: ListProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(List, props as unknown as ListProps<Row>);

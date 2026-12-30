@@ -15,10 +15,14 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
-export const SWARM_NEEDS_API = new Refusal("not-allowed", {
-  zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
-  en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
-});
+export const SWARM_NEEDS_API = {
+  code: "not-allowed",
+  says: {
+    zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
+    en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
+  },
+} as const;
+const needsApi = () => new Refusal(SWARM_NEEDS_API.code, SWARM_NEEDS_API.says);
 const WAITING_WORKER = { zh: "等待空闲工作线程", en: "Waiting for a free worker" } as const;
 const ANSWERING_WITH = { zh: "正在使用 {model} 回答", en: "Answering with {model}" } as const;
 
@@ -97,7 +101,7 @@ export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWo
   const permits = (input: Assignment): boolean => {
     if (input.agent !== BUILT_IN) return false;
     const terms = gate.terms(), model = terms ? terms.model : wish.model, thinking = terms ? terms.thinking : wish.thinking;
-    if (piModelOf(input.model ?? model)) throw SWARM_NEEDS_API;
+    if (piModelOf(input.model ?? model)) throw needsApi();
     return sound(input.title) && sound(input.prompt)
       && (input.model == null || input.model === model) && (input.thinking == null || input.thinking === thinking);
   };
@@ -133,7 +137,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
   if (!(await gate.may(part))) throw cannot("rule");
   const terms = gate.terms();
   if (!terms) throw cannot("rule");
-  if (piModelOf(terms.model)) throw SWARM_NEEDS_API;
+  if (piModelOf(terms.model)) throw needsApi();
   const model = await gate.door();
   const activity = context.say(ANSWERING_WITH, { model: terms.model }).slice(0, crewLimits.maxActivity);
   const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {
