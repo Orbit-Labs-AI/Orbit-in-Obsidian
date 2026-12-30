@@ -11,9 +11,12 @@ Orbit is installed on a computer. The installer copies the plugin into the vault
 
 1. Obsidian `1.15.0` or later and a test vault. In “Manage vaults”, create `Orbit Test` outside your other vaults, open it once, and quit Obsidian completely.
 2. `orbit-installer.zip` and `SHA256SUMS` from the same release on the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). If you only have the plugin archive, follow [Manual installation](#manual-installation); if the page doesn't list the version you want, [build it from source](#build-from-source).
-3. A matching checksum. Before you unpack the installer, run the command for your system and compare the result with the `orbit-installer.zip` entry in `SHA256SUMS`. If the entry is missing or differs, stop. The checksum file inside the archive says nothing about the archive itself.
 
-| System | Run in the download folder |
+### Check the download
+
+Before you unpack the installer, open a terminal in the download folder, run the command for your system, and compare the result with the `orbit-installer.zip` entry in `SHA256SUMS`. If both are the same, the file has arrived as it was published. If the entry is missing or differs, stop. The checksum file inside the archive says nothing about the archive itself.
+
+| System | Command |
 | --- | --- |
 | macOS | `shasum -a 256 orbit-installer.zip` |
 | Windows (PowerShell) | `Get-FileHash -LiteralPath .\orbit-installer.zip -Algorithm SHA256` |
@@ -23,8 +26,15 @@ Orbit is installed on a computer. The installer copies the plugin into the vault
 
 1. Unpack the whole installer into a new folder outside the vault and keep its files together. Leave the plugin archive inside it packed: the installer checks it before it copies anything.
 2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, open a terminal in the unpacked folder and run `bash ./install.sh`.
-3. Check the full path of the vault in the window. If Obsidian knows only one vault, press Enter at `Install into this vault? [Y/n]`, or type `n` to stop. If it knows several, type the number of `Orbit Test` at `Number of the vault to install into`; there is no second question for an ordinary vault. If the installer asks you to quit Obsidian, quit it and press Enter, or type `q` to stop. If it finds the vault of a team, it asks `Install anyway? [y/N]`; [only a maintainer should say yes](update.md#moving-from-earlier-multi-plugin-setups).
+3. Check the full path of the vault in the window, and answer what the installer asks; the table below says how.
 4. When `Installed Orbit in Obsidian` appears, open the test vault again. Allow community plugins if Obsidian asks, and check under “Settings → Community plugins” that Orbit in Obsidian is on.
+
+| The installer shows | What to do |
+| --- | --- |
+| `Install into this vault? [Y/n]`, if Obsidian knows only one vault | Press Enter to install, or type `n` to stop |
+| `Number of the vault to install into`, if it knows several | Type the number of `Orbit Test`. For an ordinary vault, no second question follows |
+| A request to quit Obsidian | Quit it and press Enter, or type `q` to stop |
+| `Install anyway? [y/N]`, if it finds the vault of a team | [Only a maintainer should say yes](update.md#moving-from-earlier-multi-plugin-setups) |
 
 If Gatekeeper or SmartScreen blocks the launcher, leave the protection on. Check the source and the checksum once more, and copy the plugin by hand as described under [Manual installation](#manual-installation).
 
@@ -43,26 +53,6 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 If the path is right, run the command again without `--dry-run` or `-DryRun`.
 
 `--offline` or `-Offline` names another folder that holds the files of the release. `--yes` or `-Yes` turns the questions off; if Obsidian knows several vaults, you then have to name one with `--vault` or `-Vault`. None of these skips the [check for earlier plugins and team vaults](update.md#moving-from-earlier-multi-plugin-setups).
-
-## Manual installation
-
-1. Check the plugin archive with the command from [What you need](#what-you-need), using its own file name and its own entry in `SHA256SUMS`. Files you have [built yourself](#build-from-source) need no check.
-2. In the test vault, open “Settings → Community plugins” and click the folder icon beside “Installed plugins”. This opens `.obsidian/plugins/`. Then quit Obsidian. If you look for the folder yourself, show hidden files first: `Cmd+Shift+.` in Finder, “View → Show → Hidden items” in File Explorer, `Ctrl+H` on Linux.
-3. Unpack the archive and copy its folder `orbit` into `.obsidian/plugins/`. In the end, `main.js`, `manifest.json` and `styles.css` have to lie directly in `.obsidian/plugins/orbit/`, with no further folder between.
-4. Open the vault again, allow community plugins, refresh “Installed plugins”, and switch on Orbit in Obsidian.
-
-## Build from source
-
-You need Git and Node.js `22.19.0` or later. The build makes the same three files as a release.
-
-```sh
-git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
-cd Orbit-in-Obsidian
-npm ci --ignore-scripts
-npm run build
-```
-
-The files are then in `Obsidian/orbit/dist/`. Create the folder `.obsidian/plugins/orbit/` in the test vault, copy them there, and go on with the last step of [Manual installation](#manual-installation). If you want to change the code, read [Contributing](../CONTRIBUTING.md).
 
 ## First launch
 
@@ -99,6 +89,26 @@ Nobody has tried this version on a real iPhone or iPad yet. Install Orbit in a p
 ### Switch it on
 
 Open the vault on the device, allow community plugins under “Settings → Community plugins”, refresh the list, and switch on Orbit in Obsidian.
+
+## Manual installation
+
+1. Check the plugin archive with the command from [Check the download](#check-the-download), using its own file name and its own entry in `SHA256SUMS`. Files you have [built yourself](#build-from-source) need no check.
+2. In the test vault, open “Settings → Community plugins” and click the folder icon beside “Installed plugins”. This opens `.obsidian/plugins/`. Then quit Obsidian. If you look for the folder yourself, show hidden files first: `Cmd+Shift+.` in Finder, “View → Show → Hidden items” in File Explorer, `Ctrl+H` on Linux.
+3. Unpack the archive and copy its folder `orbit` into `.obsidian/plugins/`. In the end, `main.js`, `manifest.json` and `styles.css` have to lie directly in `.obsidian/plugins/orbit/`, with no further folder between.
+4. Open the vault again, allow community plugins, refresh “Installed plugins”, and switch on Orbit in Obsidian. What you see then is described under [First launch](#first-launch).
+
+## Build from source
+
+You need Git and Node.js `22.19.0` or later. The build makes the same three files as a release.
+
+```sh
+git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+cd Orbit-in-Obsidian
+npm ci --ignore-scripts
+npm run build
+```
+
+The files are then in `Obsidian/orbit/dist/`. Create the folder `.obsidian/plugins/orbit/` in the test vault, copy them there, and go on with the last step of [Manual installation](#manual-installation). If you want to change the code, read [Contributing](../CONTRIBUTING.md).
 
 ## Afterwards
 

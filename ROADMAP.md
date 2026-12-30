@@ -9,7 +9,7 @@ English | [简体中文](ROADMAP.zh-CN.md)
 
 This page says what comes after `0.1.0-dev.24`, in order, and what has to be true before a step counts as done. It promises no dates. The work is tracked in the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) on GitHub.
 
-"Public beta" and "1.0" are names of stages. The version check in `Obsidian/orbit/scripts/release.ts` accepts only `0.1.<N>` and `0.1.<N>-dev.<M>`, so a tag such as `1.0.0` first needs a change of that check and the maintainer's approval.
+"Public beta" and "1.0" are names of stages. A version number such as `1.0.0` needs the owner's written approval first; until then, versions stay at `0.1`.
 
 ## Now: trying out 0.1.0-dev.24
 
