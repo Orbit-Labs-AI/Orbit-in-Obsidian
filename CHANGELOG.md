@@ -61,6 +61,9 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 - Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+- In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
+- You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
+- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
