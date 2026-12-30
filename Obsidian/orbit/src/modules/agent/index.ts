@@ -186,7 +186,7 @@ export default implement(agentModule, async context => {
       moveRequest(tx, input) {
         const retired = runs.move(tx, input);
         for (const gone of retired) runs.forgetAsk(gone);
-        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
+        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired, input.to === "failed" ? input.why ?? null : null);
         answers.forget(retired);
       },
       purgeAnswers(tx, input) {
@@ -222,7 +222,7 @@ export default implement(agentModule, async context => {
             removed++;
           }
         }
-        if (forgotten.length) answers.forget(forgotten);
+        if (forgotten.length) { answers.forget(forgotten); runs.swarm.erased(tx, forgotten); }
         return { removed };
       },
     },
