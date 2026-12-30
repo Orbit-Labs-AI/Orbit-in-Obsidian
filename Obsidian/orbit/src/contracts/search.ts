@@ -6,7 +6,7 @@ import { clipboard, pdf, workers } from "./services.ts";
 
 export const limits = {
   words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100,
-  budget: 200_000, usualBudget: 12_000, excerpts: 2_000,
+  budget: 200_000, usualBudget: 12_000, excerpts: 2_000, reached: 30,
 } as const;
 
 /** What can be found in files. Other modules add kinds of their own through `itemSources`, such as task and comment. */
@@ -102,7 +102,7 @@ const left = list(shape({
 }), 30, { zh: "哪些内容没有搜索", en: "What was not searched" });
 
 const answer = shape({
-  found: list(found, limits.found, { zh: "找到的笔记、附件和条目，按顺序排列", en: "The notes, attachments and items that were found, in order" }),
+  found: list(found, limits.found + limits.reached, { zh: "找到的笔记、附件和条目，按顺序排列；直接找到的最多 `limit` 条，走出来的在其后", en: "The notes, attachments and items that were found, in order; at most `limit` were found directly, and what a walk reached stands behind them" }),
   all: shape({ found: count({ zh: "一共有多少篇和多少条符合", en: "How many notes, attachments and items match" }), matches: count({ zh: "一共匹配多少处", en: "How many places match" }) }),
   looked: shape({ notes: count({ zh: "已经查过几篇笔记", en: "Notes that have been looked through" }), of: count({ zh: "一共几篇", en: "Of how many" }) }),
   complete: flag({ zh: "可以搜索的都查过了；为 false 时不能说“没有”", en: "Everything that may be searched has been looked through; while false, nobody may say that there is nothing" }),

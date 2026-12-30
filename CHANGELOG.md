@@ -22,6 +22,7 @@ See the [roadmap](ROADMAP.md) for work still planned.
 ### Added
 
 - **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
+- **Go on from the notes that were found**: [Search](docs/guide/find.md) can go one or two steps on from its best finds, by links in both directions, shared tags, headings that name each other and nearness in meaning. It is a choice in **Filter and sort**, off by default, and an agent asks for it with `hops`. Each note reached says how it was reached and quotes a place of its own; nothing a person may not find is looked at, also as a bridge.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

@@ -1,4 +1,4 @@
-import type { Found, limits } from "../../contracts/search.ts";
+import { limits, type Found } from "../../contracts/search.ts";
 import { blockKinds, isNote, type NamedFile, type PlacesOf, type Sheet, type Span } from "../../shared/search/types.ts";
 import type { Near } from "./meaning.ts";
 
@@ -23,9 +23,11 @@ export interface Walk {
 }
 
 /** The best finds a walk begins with, and how many notes it goes on from and shows. */
-const SEEDS = 6, FRONTIER = 8, NEAR_FROM = 3, MOST = 30;
+const SEEDS = 6, FRONTIER = 8, NEAR_FROM = 3, MOST = limits.reached;
 /** A walk ends after this many milliseconds, whatever it has reached. */
 const BUDGET = 800, SLICE = 500;
+/** The longest name a phrase may hold: with the words around it, `reached` stays within the 200 characters of its contract. */
+const NAME = 180;
 const HEADING = blockKinds.indexOf("heading"), PROPERTIES = blockKinds.indexOf("properties");
 /** A note bound by a link or by meaning is a find; one that only shares a tag or a heading is a bridge to the next step. */
 const rank = { out: 0, in: 1, near: 2, tag: 3, heading: 4 } as const;
@@ -124,6 +126,7 @@ export function* walk(home: Walk, steps: number): Generator<void, void> {
     if (!fresh.length) break;
     const next: string[] = [];
     for (const [path, { how, from, span }] of fresh) {
+      if (reached.size >= MOST) break;
       met.add(path);
       if (next.length < FRONTIER) next.push(path);
       if (how !== "out" && how !== "in" && how !== "near") continue;
@@ -135,7 +138,7 @@ export function* walk(home: Walk, steps: number): Generator<void, void> {
         kind: "note", file: path, item: null, title: sheet.title.slice(0, home.limits.title),
         where: path.slice(0, path.lastIndexOf("/") + 1) || null, state: null, version: quoted.version,
         changed: new Date(file.meta.changed).toISOString(), matches: 0, places: quoted.places,
-        reached: said[how](shelf.get(from)?.sheet?.title ?? from),
+        reached: said[how]((shelf.get(from)?.sheet?.title ?? from).slice(0, NAME)),
       });
     }
     frontier = next;

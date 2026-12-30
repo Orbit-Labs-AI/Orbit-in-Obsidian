@@ -9,7 +9,7 @@
 | 模块 | `search` |
 | 依赖 | [`docmodel`](docmodel.zh-CN.md)、`jobs`、[`model`](model.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 15 全平台，6 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 16 全平台，6 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
@@ -171,7 +171,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `found` | `array<object> (<= 200)` | 是 | 找到的笔记、附件和条目，按顺序排列 |
+| `found` | `array<object> (<= 230)` | 是 | 找到的笔记、附件和条目，按顺序排列；直接找到的最多 `limit` 条，走出来的在其后 |
 | `all` | `object` | 是 | — |
 | `looked` | `object` | 是 | — |
 | `complete` | `boolean` | 是 | 可以搜索的都查过了；为 false 时不能说“没有” |

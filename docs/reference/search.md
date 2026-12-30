@@ -9,7 +9,7 @@ Finds things in notes, attachments, tasks and comments. You and your agents use 
 | Module | `search` |
 | Needs | [`docmodel`](docmodel.md), `jobs`, [`model`](model.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 15 all, 6 different ([details](platforms.md)) |
+| Platforms | 16 all, 6 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -171,7 +171,7 @@ Finds notes, attachments, tasks, comments and more by words, names, properties, 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `found` | `array<object> (<= 200)` | Yes | The notes, attachments and items that were found, in order |
+| `found` | `array<object> (<= 230)` | Yes | The notes, attachments and items that were found, in order; at most `limit` were found directly, and what a walk reached stands behind them |
 | `all` | `object` | Yes | — |
 | `looked` | `object` | Yes | — |
 | `complete` | `boolean` | Yes | Everything that may be searched has been looked through; while false, nobody may say that there is nothing |

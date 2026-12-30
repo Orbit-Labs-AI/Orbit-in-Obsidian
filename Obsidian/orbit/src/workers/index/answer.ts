@@ -155,7 +155,7 @@ export class Results {
 
   #offer(sheet: Sheet, { fit, nearness, meant }: Match, key: string, changed: number, created: number | null, make: (matches: number) => Found) {
     const { order, reverse } = this.#ask.input;
-    this.#keys.add(key);
+    if (this.#ask.input.hops) this.#keys.add(key);
     const first = order === "name" ? fold(sheet.title) : order === "created" ? -(created ?? 0)
       : order === "changed" ? -changed : -withNearness(meant ? 0 : this.#engine.scoreOf(sheet, fit), nearness);
     const at: Position = [first, order === "name" ? 0 : -changed, key];
