@@ -47,7 +47,7 @@ const agg = {
 const entry = (
   code: string, metric: MetricId, zh: string, en: string, domain: MetricDomain, aggregation: Name, unitZh: string, unitEn: string,
   grainZh: string, grainEn: string, dimensions: readonly Name[], sources: readonly Name[], visibilityZh: string, visibilityEn: string,
-  formulaZh: string, formulaEn: string, howZh: string, howEn: string, module: string, needs?: Name,
+  formulaEn: string, formulaZh: string, howZh: string, howEn: string, module: string, needs?: Name,
 ): MetricDefinition => ({
   code, metric, name: n(zh, en), version: 1, domain, aggregation, unit: n(unitZh, unitEn), grain: n(grainZh, grainEn),
   dimensions, sources, visibility: n(visibilityZh, visibilityEn), formula: n(formulaZh, formulaEn), how: n(howZh, howEn),

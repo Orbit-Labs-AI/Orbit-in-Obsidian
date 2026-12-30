@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  days as daysCollection, explainMetric, forecastMetric, getPage, listDefinitions, listMetrics, listPages, metricsModule, myPages, noteKey, pages,
-  queryMetric, setPage, shareWriting, updateDays, type MetricId, type PageItem,
+  counted, days as daysCollection, explainMetric, forecastMetric, getPage, listDefinitions, listMetrics, listPages, metricsModule, myPages, noteKey, pages,
+  queryMetric, setPage, shareWriting, updateDays, type Metric, type MetricId, type PageItem,
 } from "../../../src/contracts/metrics.ts";
+import { comments, threads } from "../../../src/contracts/comment.ts";
+import { reviews } from "../../../src/contracts/review.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
-import { undo, updateSettings, type By, type Change, type Day, type Of } from "../../../src/kernel/index.ts";
+import { contract, give, implement, undo, updateSettings, type By, type Change, type Day, type Of } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { verifiedGit } from "../guard/team-fixtures.ts";
 import { metricCatalog } from "../../../src/modules/metrics/catalog.ts";
@@ -28,6 +30,8 @@ test("all 36 standard metrics are declared once, in both languages, with version
   for (const one of metricCatalog) {
     assert.equal(one.version, 1, one.metric);
     for (const field of [one.name, one.aggregation, one.unit, one.grain, one.visibility, one.formula, one.how]) assert.ok(field.zh.trim() && field.en.trim(), one.metric);
+    assert.doesNotMatch(one.formula.en, /\p{Script=Han}/u, one.metric + " formula.en");
+    assert.match(one.formula.zh, /\p{Script=Han}/u, one.metric + " formula.zh");
     assert.ok(one.dimensions.length > 0 && one.sources.length > 0, one.metric);
     if (one.available) assert.equal(one.needs, undefined, one.metric);
     else assert.ok(one.needs?.zh.trim() && one.needs?.en.trim(), one.metric);
@@ -43,9 +47,21 @@ test("all 36 standard metrics are declared once, in both languages, with version
   await device.close();
 });
 
-async function group(names: string[]) {
+const sourceMetrics: readonly Metric[] = [
+  { id: "comment.written", name: { zh: "评论", en: "Comments" }, unit: { zh: "条", en: "comments" }, how: { zh: "发出的评论。", en: "Comments written." } },
+  { id: "review.requested", name: { zh: "提交审阅", en: "Review requests" }, unit: { zh: "次", en: "reviews" }, how: { zh: "提交审阅的次数。", en: "How often a note was submitted for review." } },
+];
+const sourceContract = contract({
+  id: "metric-source", name: { zh: "测试统计来源", en: "Test metric source" },
+  gives: [give(counted, { id: "metric-source.counted", feature: "metrics.team-facts", data: { metrics: sourceMetrics } })],
+});
+const sourceModule = { of: sourceContract, load: async () => ({ default: implement(sourceContract, () => ({ gives: { "metric-source.counted": { read: () => [], now: () => [] } } })) }) };
+const dataContract = contract({ id: "metric-data", name: { zh: "测试统计数据", en: "Test metric data" }, collections: [comments, threads, reviews] });
+const dataModule = { of: dataContract, load: async () => ({ default: implement(dataContract, () => ({})) }) };
+
+async function group(names: string[], extra: readonly (typeof metrics)[] = []) {
   const world = new World(4), hub = new Hub(world);
-  const devices = names.map(name => new TeamDevice(world, [metrics, guard], name, { privacy: { tell() {} } }));
+  const devices = names.map(name => new TeamDevice(world, [metrics, guard, ...extra], name, { privacy: { tell() {} } }));
   const orbits = [];
   for (const device of devices) {
     const orbit = await device.open();
@@ -303,4 +319,32 @@ test("writing rows sync through days records and task module off takes its numbe
   assert.deepEqual([wip.state, wip.value], ["known", 0]);
   await taskDevice.close();
   await device.close();
+});
+
+test("team totals exclude the caller's private threads and reviews", { tags: ["metrics.measure", "metrics.member-scope"] }, async () => {
+  const names = ["ann", "bob", "carol", "dan"];
+  const { world, orbits, meet, close } = await group(names, [sourceModule, dataModule]);
+  for (const orbit of orbits) { await world.finish(orbit.part("metric-source").start()); await world.finish(orbit.part("metric-data").start()); }
+  for (const orbit of orbits) await world.finish(orbit.me.call(updateDays, { days: [story(10)] }));
+  await meet();
+  const stamp = "2026-12-29T02:00:00.000Z";
+  const version = "a".repeat(64);
+  await world.finish(orbits[0]!.store.commit({
+    by: { person: "ann" }, via: "window", op: "test.seed-private", do: [
+      { in: threads.id, id: "thread:private-team-leak", made: true, seen: [], set: { on: "file:private-team-leak", resolved: true } },
+      { in: comments.id, id: "comment:private-team-leak", made: true, seen: [], set: { thread: "thread:private-team-leak", said: { text: "my private thread", names: [] } } },
+      { in: reviews.id, id: "review:private-team-leak", made: true, seen: [], set: {
+        "requests/r1": { id: "r1", round: 1, kind: "submit", version, versionAt: 1, note: "", by: "ann", agent: null, at: "2026-12-29T01:00:00.000Z" },
+        "decisions/d1": { id: "d1", round: 1, kind: "approve", version, versionAt: 1, reason: "", by: "bob", at: stamp, supersedes: [] },
+      } },
+    ],
+  }, undefined, undefined, true));
+  const q = { days: 1, to: day, who: "everyone" } as const;
+  const threadsOut = (await world.finish(orbits[0]!.me.call(queryMetric, { ...q, metric: "collab.threadResolutionRate" }))).out;
+  assert.deepEqual([threadsOut.state, threadsOut.value, threadsOut.denominator], ["no-denominator", null, 0]);
+  const first = (await world.finish(orbits[0]!.me.call(queryMetric, { ...q, metric: "review.firstResponseP50P90" }))).out;
+  assert.deepEqual([first.state, first.value, first.samples], ["no-denominator", null, 0]);
+  const rounds = (await world.finish(orbits[0]!.me.call(queryMetric, { ...q, metric: "review.roundsToApproveAvg" }))).out;
+  assert.deepEqual([rounds.state, rounds.value, rounds.denominator], ["no-denominator", null, 0]);
+  await close();
 });

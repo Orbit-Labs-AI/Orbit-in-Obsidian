@@ -177,6 +177,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
   if (viewed && viewed.roster.members.size - viewed.roster.withheld.size < minTeamPeople) return empty(definition, "unknown", from, to, teamTotal && team ? "everyone" : who, [said.tooFew]);
   const effective: "me" | "everyone" = teamTotal && team ? "everyone" : who;
   const outWho: "me" | "everyone" = effective === "everyone" && team ? "everyone" : "me";
+  const scoped = team && viewed ? viewed.eye : look;
   const ask = (metrics: MetricId[], also: readonly ("days" | "now" | "score" | "pairs" | "people" | "hours" | "keywords" | "folders")[] = ["days"]) =>
     answer(context, sources, { days: n, to, who: effective, metrics, also: [...also] }, look, here);
 
@@ -261,7 +262,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
     }
     case "collab.threadResolutionRate": {
       const skip = team && viewed ? viewed.roster.withheld : new Set<string>();
-      const result = threadResolution(look, from, to, skip);
+      const result = threadResolution(scoped, from, to, skip);
       const total = result.denominator + result.missingCreated;
       if (total === 0) return { definition, state: "no-denominator", value: null, numerator: 0, denominator: 0, who: outWho, from, to, missing: [said.noThreads] };
       const unknown = result.unknownResolved + result.missingCreated;
@@ -271,7 +272,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
     }
     case "review.firstResponseP50P90": {
       const skip = team && viewed ? viewed.roster.withheld : new Set<string>();
-      const rows = [...look.all(reviews)].filter(row => {
+      const rows = [...scoped.all(reviews)].filter(row => {
         if (!skip.size) return true;
         const people = [...row.requests.map(one => one.by), ...row.decisions.map(one => one.by)];
         return !people.some(person => skip.has(person));
@@ -284,7 +285,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
     }
     case "review.roundsToApproveAvg": {
       const skip = team && viewed ? viewed.roster.withheld : new Set<string>();
-      const rows = [...look.all(reviews)].filter(row => {
+      const rows = [...scoped.all(reviews)].filter(row => {
         if (!skip.size) return true;
         const people = [...row.requests.map(one => one.by), ...row.decisions.map(one => one.by)];
         return !people.some(person => skip.has(person));
