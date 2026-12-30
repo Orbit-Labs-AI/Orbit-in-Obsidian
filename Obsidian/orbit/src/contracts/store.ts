@@ -35,6 +35,7 @@ import {
   scheduleErase,
 } from "./erase.ts";
 import { stateSources } from "./logs.ts";
+import { diagnostic } from "./system.ts";
 
 export interface StoreLogStats {
   readonly files: number;
@@ -309,6 +310,6 @@ export const storeModule = contract({
     storeDiagnostics,
     eraseMenu,
     storeStatePart,
-    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: {} }),
+    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: { changes: [diagnostic] } }),
   ],
 });
