@@ -559,15 +559,22 @@ test("Take back uses the toast click after the template dialog closes and trashe
 test("the template dialog names its empty state and save fields in both languages", { tags: ["template.choose", "template.save"] }, async t => {
   const { ui, pages, settle } = await templateWindow(t);
   const el = ui.win.document.createElement("div");
-  const closeSave = pages.open(el, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" } });
+  let saveTitle = "";
+  const saveSeat = { input: { as: "save", path: "Notes/Draft.md" }, title: (words: string) => { saveTitle = words; } };
+  const closeSave = pages.open(el, templateModule, templateDialog, saveSeat);
   await settle();
   assert.deepEqual(ui.errors, []);
+  assert.equal(saveTitle, "Save as template");
+  assert.ok(el.querySelector(".orbit-action-row > [data-tone=main]"), "the main act stands at the left of the action row");
+  assert.equal(el.querySelector(".orbit-action-row-end [data-tone=main]"), null, "the main act is not at the right end");
+  assert.ok([...el.querySelectorAll(".orbit-action-row > button")].some(one => one.textContent?.trim() === "Add blank"), "Add blank starts where the fields start");
   assert.match(el.textContent ?? "", /Template name/);
   assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
   assert.match(el.textContent ?? "", /Name of the blank/);
   assert.match(el.textContent ?? "", /Add blank/);
   (ui.host.language as { value: "zh" | "en" }).value = "zh";
   await settle();
+  assert.equal(saveTitle, "存为模板");
   assert.match(el.textContent ?? "", /模板名称/);
   assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
   assert.match(el.textContent ?? "", /填空的名称/);
@@ -578,6 +585,7 @@ test("the template dialog names its empty state and save fields in both language
   const closeEmpty = pages.open(empty, templateModule, templateDialog, { input: { as: "note" } });
   await settle();
   assert.deepEqual(ui.errors, []);
+  assert.equal(empty.querySelector("[data-blocked]"), null);
   assert.match(empty.textContent ?? "", /No templates in your template folder yet/);
   assert.match(empty.textContent ?? "", /meeting note, a design plan, a decision request, a weekly report or a log sheet with a form/);
   assert.match(empty.textContent ?? "", /Add 5 ready-made templates/);

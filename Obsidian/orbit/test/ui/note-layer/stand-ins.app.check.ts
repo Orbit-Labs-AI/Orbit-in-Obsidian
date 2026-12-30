@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, walk } from "../../e2e/hand.ts";
 
-const outDir = process.argv[2] || process.env.ORBIT_GATE_OUT || "";
+const outDir = appCheckArgs().shots || "";
 const shots = outDir ? join(outDir, "card-live-") : undefined;
 
 const filler = "Short prose line for smooth scroll height check.\n".repeat(210);

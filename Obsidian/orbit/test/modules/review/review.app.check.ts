@@ -1,4 +1,5 @@
-// The line above a note under review and its dialog, in the real Obsidian: node test/modules/review/review.app.check.ts [folder for pictures] [en|zh|team]
+// The line above a note under review and its dialog, in the real Obsidian: node test/modules/review/review.app.check.ts [en|zh|team] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +7,8 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, walk } from "../../e2e/hand.ts";
 import { cases } from "./team.ts";
 
-const [shots, mode = "en"] = process.argv.slice(2), team = mode === "team", zh = mode === "zh";
+export const appParts = ["en", "zh", "team"] as const;
+const { part: mode, shots } = appCheckArgs(appParts), team = mode === "team", zh = mode === "zh";
 const say = (chinese: string, english: string) => zh ? chinese : english;
 const plan = (body: string, title = "Plan") => `---\ntitle: ${title}\n---\n# Plan\n${body}\n`;
 const old = "> [!danger|orbit-review-6f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Agent 撰写 · 待 bob 审阅", warning = "> [!danger|orbit-review-7f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Do not use this page";

@@ -158,7 +158,9 @@ test("windows-app workflow uses read-only permissions, pinned GitHub actions, an
   assert.ok(actions.length >= 3);
   for (const ref of actions) assert.match(ref, /^actions\/[a-z-]+@[a-f0-9]{40}$/);
   assert.doesNotMatch(workflow, /pull_request_target/);
-  assert.match(workflow, /^permissions:\n  contents: read$/m);
+  const permissions = /^permissions:\n((?:  [^\n]+\n)+)/m.exec(workflow)?.[1];
+  assert.equal(permissions, "  actions: read\n  contents: read\n");
+  assert.doesNotMatch(workflow, /:\s*write\b/);
   assert.match(workflow, /runs-on: \$\{\{ matrix\.os \}\}/);
   assert.match(workflow, /os: \$\{\{ fromJSON\(inputs\.installer_os\) \}\}/);
   assert.match(workflow, /fail-fast: false/);

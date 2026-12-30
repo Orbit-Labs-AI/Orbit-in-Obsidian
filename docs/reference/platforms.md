@@ -60,7 +60,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`property`](property.md) | 12 | 11 | 1 | 0 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
-| [`search`](search.md) | 21 | 15 | 6 | 0 |
+| [`search`](search.md) | 22 | 16 | 6 | 0 |
 | [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1065 | 879 | 186 | 0 |
+| Total | 1066 | 880 | 186 | 0 |
 
 ## Differences by module
 
