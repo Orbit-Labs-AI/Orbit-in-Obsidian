@@ -3,8 +3,8 @@ import { localRights } from "../../contracts/access.ts";
 import { threadMoves } from "./follow-move.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
-  type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
+  hiddenBy, projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
+  type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import { readableTasks } from "./readable.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -422,12 +422,10 @@ export function createCommentModule(options: CommentOptions = {}) {
         counts(stay, show) {
           let last = "";
           const update = () => {
-            const owner = new Map<ThreadKey, Key>();
-            for (const row of stay.all(threads)) if (visibleThread(stay, row.thread)) owner.set(row.thread, row.on);
             const counts = new Map<Key, number>();
-            if (owner.size) for (const one of stay.all(comments)) {
-              const target = one.thread && owner.get(one.thread);
-              if (target) counts.set(target, (counts.get(target) ?? 0) + 1);
+            for (const [thread, live] of Map.groupBy(stay.all(comments), one => one.thread)) {
+              const row = thread && stay.get(threads, thread);
+              if (row && !hiddenBy(row, live)) counts.set(row.on, (counts.get(row.on) ?? 0) + live.length);
             }
             const sign = JSON.stringify([...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
             if (sign === last) return;
