@@ -79,7 +79,7 @@ export const columns: readonly Proof[] = [
   { name: "a card keeps the project and parent together on one line with an ellipsis; on a phone only the chosen column has a line", async run({ screen }) {
     const stand = (width: number) => {
       orbit.clear();
-      const rows = [{ id: "root", lane: "b", of: undefined }, { id: "top", lane: "b", of: "root" }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
+      const rows = [{ id: "root", lane: "c", of: undefined }, { id: "top", lane: "b", of: "root" }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
       orbit.stand("cards", () => orbit.columns({
         label: ["看板", "Board"], place: "cards", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.id === "top" ? "交付《长江口海岸候鸟手册》第一版给印厂" : "定稿第三章", parent: row => row.of ?? null, lane: row => row.lane, onOpen: () => {}, onMove: () => {},
         group: () => "guide", groups: [{ id: "guide", name: ["长江口海岸候鸟手册的全部附录", "Guide to migratory birds"] }], more: () => ["等“封面用哪种纸？”完成", "Waits for the paper"],
