@@ -56,6 +56,11 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The citation dialog keeps its search label for screen readers without repeating it above the field.
 - The Guide no longer offers a help button that leads back to itself.
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
+- On the Sync page, **Set up Git sync** now appears as the main button below the explanation, aligned with its first word.
+- In a decision, tables share the left edge and spacing of the surrounding paragraphs. The points for and against each option line up with the option text.
+- The focus ring around the first control in a dialog is no longer cut off at the top.
+- In History, the snapshot name field fills the space beside **Save snapshot**, and the button lines up with the text.
+- Narrow dialogs give the title all the space up to the first tool before wrapping.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
 - When a team enforces edit rules, changes that arrive just after startup wait until Orbit can verify the rules. Sync shows the count, and the inbox explains what to do after ten minutes.
