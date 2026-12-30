@@ -1433,6 +1433,51 @@ test("lapsed picks flow into Sending.lapsed, survive draft reopen, recover when 
   winB.unload();
 });
 
+test("Cancel, Discard and Undo restore the real edit draft and its base without turning it into a reply", { tags: ["comment.edit", "comment.drafts", "editor.composer"] }, async t => {
+  const { side, A } = await import("../../modules/comment/side-stand.ts");
+  const { createFakeEditorServices } = await import("../../modules/editor/fake-host.ts");
+  const editor = createFakeEditorServices();
+  const h = await side(t, { services: [editor.services[0]] });
+  const thread = await h.say(await h.keyOf(A), "Crossing at noon");
+  await h.go(A);
+  const view = await h.open();
+  view.row(thread).click();
+  await h.settle();
+  const choose = async (label: string) => {
+    await view.key(view.all("[data-entry]")[0]!, "ContextMenu");
+    await view.press(label);
+  };
+  const clock = new FakeClock(), writings = new Writings(editor.store(), clock);
+  const open = async (label: string) => {
+    await choose(label);
+    const options = h.write.here.find(box => box.options.draft[2] === "edit")!.options;
+    const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, options, { clock, writings, triggers: [] });
+    box.load();
+    await h.world.finish(box.ready);
+    return { box, options };
+  };
+  const { box, options } = await open("Edit");
+  assert.equal(box.headlessField.text, "Crossing at noon");
+  box.headlessField.typeAt(12, 16, "dawn 🌊");
+  options.onCancel!();
+  box.unload();
+  await h.settle();
+  const read = () => h.world.finish(editor.store().get(options.draft));
+  assert.equal((await read())?.text, "Crossing at dawn 🌊");
+  await choose("Discard edit");
+  assert.equal(await read(), undefined);
+  const undo = [...h.dom.win.document.querySelectorAll<HTMLButtonElement>(".orbit-toast button")].find(button => button.textContent?.trim() === "Undo");
+  assert.ok(undo);
+  undo.click();
+  await h.settle();
+  assert.equal((await read())?.base?.revision, options.base?.revision);
+  const resumed = await open("Resume editing");
+  assert.equal(resumed.box.headlessField.text, "Crossing at dawn 🌊");
+  assert.equal(h.write.here.find(box => box.options.draft[2] === "reply")?.area.value, "");
+  resumed.box.unload();
+  await h.settle();
+});
+
 test("Send without asking (question=skipped) sends empty lapsed alongside empty picks, and move.drop sends lapsed across mirror and reopen", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
