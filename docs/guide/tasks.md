@@ -20,7 +20,7 @@ If you close the page before that, your words are kept. The next time you press 
 
 The board shows the same tasks in several ways. **Today** answers what to do now: what waits for you to accept it, what is overdue, what you have begun and what is ready to begin. What still waits is listed apart from these. **List** shows how the tasks belong together, by project and with each subtask below its parent. **Columns** has one column for each state: drag a card into another column to change its state. On a touch screen, hold the task in **List** and choose **Change the state**.
 
-![A task goes from Backlog over Todo and In progress to Done. When an agent hands it in, it stands in Awaiting acceptance first and is done when you accept it.](task-states.svg)
+![A task goes from Backlog over Todo and In progress to Done. When an agent hands it in, it stands in Awaiting acceptance first: it is done when you accept it, and goes back to In progress when you send it back.](task-states.svg)
 
 **Backlog** is for what you may do one day. Such a task stays out of **Today** until it is overdue; then it stands there under **Overdue**. The number of the others is in the last line of **Today**, and pressing it shows them.
 
