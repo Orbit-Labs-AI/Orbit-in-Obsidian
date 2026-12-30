@@ -1,8 +1,8 @@
-import { blanks, items, openItem, openNew, parts, sends, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
+import { blanks, openItem, openNew, parts, sends, showing, type BlankKey, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
 import { Refusal, type Item, type Key, type Name, type Rec } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { homesOf, onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
+import { ItemCatalog, onlyHere, Page, undoWrite, type Kind, type Note, type Part, type Ports } from "./page.ts";
 import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -13,7 +13,6 @@ export interface DeskPorts extends Omit<Ports, "tell"> {
   random(): string;
 }
 interface Trail { readonly among: readonly Key[]; readonly anchor: Key }
-type Kind = Item<ItemData, ItemCode>;
 type Other = Item<PartData & { readonly on: readonly string[] | "every" }, PartCode>;
 export interface Waiting { readonly key: BlankKey; readonly title: string }
 
@@ -29,10 +28,9 @@ export class Desk {
   readonly at = state<string | null>(null);
   readonly atTurn = state(0);
   readonly #ground = state<readonly Shown[]>([]);
-  #kinds: readonly Kind[] = [];
+  readonly #catalog: ItemCatalog;
   #others: readonly Other[] = [];
   #begun: readonly Rec<typeof blanks>[] = [];
-  #homes: ReadonlyMap<string, Home> = new Map();
 
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #made = new WeakSet<Shown>();
@@ -42,30 +40,27 @@ export class Desk {
   #turn = 0;
   #unwinding = false;
 
-  constructor(ports: DeskPorts, stage: Stage) {
+  constructor(ports: DeskPorts, stage: Stage, view = ports.stay, catalog = new ItemCatalog(view)) {
     this.ports = ports;
     this.stage = stage;
+    this.#catalog = catalog;
     this.#ready = Promise.all([
-      new Promise<void>(ready => ports.stay.items(items, all => {
-        this.#kinds = all;
-        this.#offer();
-        if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
-        ready();
-      })),
-      new Promise<void>(ready => ports.stay.items(parts, all => { this.#others = all; ready(); })),
+      catalog.ready,
+      new Promise<void>(ready => view.leaving(view.items(parts, all => { this.#others = all; ready(); }))),
     ]);
-    ports.stay.modules(all => {
-      this.#homes = homesOf(all);
-    });
-    ports.stay.live(blanks, {}, rows => {
+    view.leaving(catalog.kinds.subscribe(all => {
+      this.#offer();
+      if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
+    }));
+    view.leaving(view.live(blanks, {}, rows => {
       this.#begun = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name));
       this.#offer();
-    });
+    }));
   }
   /** Each by its title, which every kind calls its own: a name, a question. */
   #offer(): void {
     this.waiting.value = this.#begun.map(({ key, by, values }) => {
-      const fields = this.#kinds.find(one => one.data.creates?.by.id === by)?.data.fields ?? {}, title = Object.keys(fields).find(name => fields[name]!.in === "title");
+      const fields = this.#catalog.creator(by)?.data.fields ?? {}, title = Object.keys(fields).find(name => fields[name]!.in === "title");
       return { key, title: String((title && (values as Values)[title]) ?? "") };
     });
   }
@@ -98,7 +93,7 @@ export class Desk {
       if (!await this.resume(blankKey)) throw new Refusal("no-view", openItem.refuses["no-view"]);
       return "dialog";
     }
-    const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
+    const kind = this.#catalog.kind(item.split(":", 1)[0]!);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
     if (byAgent && this.top) {
       this.ports.tell({ key: `${item}:offered`, title: this.name(item), says: offered, item, arrives: true });
@@ -111,7 +106,7 @@ export class Desk {
   }
 
   async go(step: 1 | -1): Promise<boolean> {
-    const trail = this.trail.peek(), item = trail && along(trail, step), kind = item && this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
+    const trail = this.trail.peek(), item = trail && along(trail, step), kind = item && this.#catalog.kind(item.split(":", 1)[0]!);
     if (!kind) return false;
     const turn = ++this.#turn;
     if (this.top && !await this.stage.leaves(this.top) || this.#turn !== turn) return false;
@@ -121,11 +116,11 @@ export class Desk {
 
   async openNew(by: string, values: Values, byAgent = false): Promise<"dialog" | "offered"> {
     await this.#ready;
-    const kind = this.#kinds.find(one => one.data.creates?.by.id === by);
+    const kind = this.#catalog.creator(by);
     if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
     const { ports: { stay } } = this, code = kind.code ?? await kind.load(), known = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)), { values: fit, unfit } = fitting(kind.data, stay.workspace.kind, { ...code.begins?.(stay, known), ...known });
     if (unfit.length) { const names = this.#names(kind, unfit); throw new Refusal("no-place", { zh: `空白页上没有地方显示：${names.zh}。`, en: `The empty page has no place for this: ${names.en}.` }); }
-    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait, false, this.#homes.get(kind.data.kind));
+    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait, false, this.#catalog.homes.get(kind.data.kind));
     if (byAgent && this.top) {
       await blank.keep();
       this.ports.tell({ key, title: blank.title, says: offered, blank: key, arrives: true });
@@ -136,7 +131,7 @@ export class Desk {
   }
 
   #names(kind: Kind, names: readonly string[]): Name {
-    const said = names.map(name => this.#homes.get(kind.data.kind)?.labels[name] ?? kind.data.fields[name]?.name ?? { zh: name, en: name });
+    const said = names.map(name => this.#catalog.homes.get(kind.data.kind)?.labels[name] ?? kind.data.fields[name]?.name ?? { zh: name, en: name });
     return { zh: said.map(one => one.zh).join("、"), en: said.map(one => one.en).join(", ") };
   }
   #draft(key: BlankKey) {
@@ -146,11 +141,11 @@ export class Desk {
 
   async resume(key: BlankKey): Promise<boolean> {
     await this.#ready;
-    const row = this.#unkept.get(key) ?? this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
+    const row = this.#unkept.get(key) ?? this.#draft(key), kind = row && this.#catalog.creator(row.by);
     if (!row || !kind) return false;
     if (this.#ground.peek().some(shown => shown.key === key)) return true;
     const { values, unfit } = fitting(kind.data, this.ports.stay.workspace.kind, row.values as Values, true);
-    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait, true, this.#homes.get(kind.data.kind));
+    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait, true, this.#catalog.homes.get(kind.data.kind));
     if (unfit.length) { const names = this.#names(kind, unfit); blank.trouble.value = { zh: `这里没有地方显示：${names.zh}。新建时不会带上。`, en: `This page has no place for: ${names.en}. It will not be part of what you create.` }; }
     const made = row.sent ? await blank.became() : null;
     if (made) { await blank.leave(); await this.open({ item: made }); return true; }
@@ -158,14 +153,14 @@ export class Desk {
     return true;
   }
   async forget(key: BlankKey): Promise<void> {
-    const row = this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
-    if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true, this.#homes.get(kind.data.kind)).drop();
+    const row = this.#draft(key), kind = row && this.#catalog.creator(row.by);
+    if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true, this.#catalog.homes.get(kind.data.kind)).drop();
   }
 
   async create(blank: Blank, event: unknown, anyway = false): Promise<Key | null> {
     const item = await blank.create(event, anyway);
     if (!item) return null;
-    const kind = blank.data.creates?.stays && this.#kinds.find(one => one.data === blank.data);
+    const kind = blank.data.creates?.stays && this.#catalog.kinds.peek().find(one => one.data === blank.data);
     const id = blank.madeBy, send = sends(this.ports.stay, event => this.ports.pressed(event));
     this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item, created: true,
       ...kind && id && { undo: (event: unknown) => undoWrite(send, id, event, this.ports, item, blank.title) },
@@ -230,7 +225,7 @@ export class Desk {
       others.push({ name: other.id, module: other.module, data: other.data, code: loaded, load: other.load });
     }
     if (this.#turn !== turn) return false;
-    const page = new Page(this.ports, item, kind.data, code, others, this.#homes);
+    const page = new Page(this.ports, item, kind.data, code, others, this.#catalog.homes);
     await page.ready();
     if (this.#turn !== turn) { await page.leave(); return false; }
     this.at.value = at;

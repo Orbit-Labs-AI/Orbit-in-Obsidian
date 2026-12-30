@@ -9,7 +9,7 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
-import { pastFirstPage } from "../../e2e/hand.ts";
+import { MOD, pastFirstPage } from "../../e2e/hand.ts";
 import { useCommentDialog } from "./surfaces.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -20,7 +20,6 @@ const UNSIGNED_TEXT = "Confirmed swell height from my other laptop.";
 const IPAD_TEXT = "Verified pier depth from my iPad.";
 const FORBIDDEN_SOLO = /\b(?:member|colleague|sign in|log in|login)\b|成员|同事|登录|智能体/i;
 const RAW_HEX_ID = /[0-9a-f]{24,}/i;
-const MOD_MASK = process.platform === "darwin" ? 4 : 2;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -301,7 +300,7 @@ async function run(): Promise<void> {
         code: "Enter",
         windowsVirtualKeyCode: 13,
         nativeVirtualKeyCode: 13,
-        modifiers: MOD_MASK,
+        modifiers: MOD,
       });
     }
     const afterLocal = await waitDialog(session, "local root comment posted", snap => snap.entries.length === 1 && snap.text.includes(LOCAL_TEXT));

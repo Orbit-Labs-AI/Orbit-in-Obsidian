@@ -4,7 +4,7 @@ import { tasks, type Beside, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Difference, type Item } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { creditsProof, proofOf } from "./proof.ts";
+import { creditsProof, proofOf } from "../../shared/record-credit.ts";
 import type { PrivacyCheck } from "./privacy.ts";
 import { projectThread, readable, standingOf, unsettled } from "./rules.ts";
 

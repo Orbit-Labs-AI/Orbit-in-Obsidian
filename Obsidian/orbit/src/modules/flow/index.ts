@@ -2,7 +2,7 @@ import { isActive, requests, startRequest, type Agreed } from "../../contracts/a
 import { piModelOf } from "../../contracts/crew.ts";
 import {
   agreementOf, approveStep, automations, bindTemplate, changeAutomation, disableRule, flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates,
-  flowModule, forgetRun, gateDoersOf, gateStateOf, grantException, isOn, PER_DAY, recordNotice, recordRun, requestOf, runs, saveTemplate, sendBackStep, setRule, startOf,
+  flowModule, forgetRun, gateStateOf, grantException, isOn, PER_DAY, permitsException, recordNotice, recordRun, requestOf, runs, saveTemplate, sendBackStep, setRule, startOf,
   templateKeyOf, turnOn, untilOf, type FlowRule, type Run, type Skip,
 } from "../../contracts/flow.ts";
 import { members, type Members } from "../../contracts/identity-team.ts";
@@ -12,7 +12,9 @@ import { projects, type ProjectKey } from "../../contracts/project.ts";
 import { createTask, tasks, type TaskKey } from "../../contracts/task.ts";
 import { digest, implement, Refusal, same, type Act, type Key, type Look, type Speaker, type Tx } from "../../kernel/index.ts";
 import { drawAutomation } from "./dialog.ts";
+import { approvalState, projectPart } from "./gate.ts";
 import { drawPage } from "./page.ts";
+import { drawRule } from "./rule.ts";
 import { drawTemplate } from "./template.ts";
 
 const KEPT = 200, DAY = 86_400_000;
@@ -96,12 +98,6 @@ export default implement(flowModule, context => {
     if (!binding) return null;
     const template = tx.get(flowTemplates, templateKeyOf(binding.template, binding.version));
     return template ? { binding, template } : null;
-  };
-
-  const stateIn = (tx: Tx, project: ProjectKey, kind: "task-done" | "project-close" | "note-publish") => {
-    const found = bound(tx, project);
-    if (!found) return { found: null, state: null } as const;
-    return { found, state: gateStateOf(tx, project, kind, context.now()) } as const;
   };
 
   let roster: Maintainers | undefined, directory: Members | undefined;
@@ -293,7 +289,7 @@ export default implement(flowModule, context => {
         if (!step) throw new Refusal("no-step", approveStep.refuses!["no-step"]!);
         if (step.by !== "approval") throw new Refusal("not-approval-step", approveStep.refuses!["not-approval-step"]!);
         if (!step.approvers.includes(tx.by.person)) throw new Refusal("not-approver", approveStep.refuses!["not-approver"]!);
-        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now(), gateDoersOf(tx, project, template.guards))!;
+        const state = approvalState(tx, project, template, context.now());
         const stageIndex = template.stages.findIndex(stage => stage.some(one => one.id === stepId));
         const stepState = state.stages[stageIndex]?.find(one => one.id === stepId);
         if (step.separation && stepState && !stepState.eligible.includes(tx.by.person)) throw new Refusal("separation", approveStep.refuses!.separation!);
@@ -311,7 +307,7 @@ export default implement(flowModule, context => {
         if (!step) throw new Refusal("no-step", sendBackStep.refuses!["no-step"]!);
         if (step.by !== "approval") throw new Refusal("not-approval-step", sendBackStep.refuses!["not-approval-step"]!);
         if (!step.approvers.includes(tx.by.person)) throw new Refusal("not-approver", sendBackStep.refuses!["not-approver"]!);
-        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now(), gateDoersOf(tx, project, template.guards))!;
+        const state = approvalState(tx, project, template, context.now());
         const stageIndex = template.stages.findIndex(stage => stage.some(one => one.id === stepId));
         const stepState = state.stages[stageIndex]?.find(one => one.id === stepId);
         if (step.separation && stepState && !stepState.eligible.includes(tx.by.person)) throw new Refusal("separation", sendBackStep.refuses!.separation!);
@@ -328,7 +324,7 @@ export default implement(flowModule, context => {
         if (!template.emergency || tx.by.person !== template.emergency) throw new Refusal("not-emergency", grantException.refuses!["not-emergency"]!);
         if (!reason.trim()) throw new Refusal("no-reason", grantException.refuses!["no-reason"]!);
         if (!(Date.parse(expiresAt) > context.now())) throw new Refusal("past", grantException.refuses!.past!);
-        if (template.stages.flat().some(one => one.humanOnly === true || one.by !== "approval")) throw new Refusal("not-waivable", grantException.refuses!["not-waivable"]!);
+        if (!permitsException(template)) throw new Refusal("not-waivable", grantException.refuses!["not-waivable"]!);
         const state = gateStateOf(tx, project, kind, context.now())!;
         if (state.conflicts.length) throw new Refusal("conflict", grantException.refuses!.conflict!);
         const made = tx.do(createTask, { title: `Follow up: ${template.name} exception — ${reason.trim().slice(0, 80)}`, project });
@@ -365,6 +361,9 @@ export default implement(flowModule, context => {
         return { rule };
       },
     },
-    gives: { "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation(context), "flow.template-dialog": drawTemplate(context), "flow.page": drawPage },
+    gives: {
+      "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation(context), "flow.template-dialog": drawTemplate,
+      "flow.project": projectPart, "flow.rule-dialog": drawRule, "flow.page": drawPage,
+    },
   };
 });

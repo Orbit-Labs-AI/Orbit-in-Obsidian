@@ -17,6 +17,8 @@ Declared in `Obsidian/orbit/src/contracts/template.ts`:
 - `template.open`: opens the template picker, questions, preview and save dialog.
 - `template.keep-run`: records device-local run state for interruption recovery and undo.
 
+Under **Writing and export**, **Advanced settings**, pair a folder with a template (`template.for-folders`). Creating an empty note there opens the closest matching template for preview. Nothing is inserted until you confirm.
+
 ## Files
 
 | File | What it does |

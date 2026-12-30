@@ -2,7 +2,9 @@ import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type 
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { isCreditedTo, messageProof, proofNeedsSign } from "./proof.ts";
+import { messageProof } from "./proof.ts";
+import { isCreditedTo } from "../../shared/record-credit.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { formatMonthTitle, type Words } from "../../ui/index.ts";
 
 export const words = {

@@ -137,7 +137,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
 | `personal/orbit-personal/record/Orbit/任务.md` | Record | [`task.tasks`](task.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
-| `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.collapse-margin`](comment.md) | — |
 | `personal/orbit-personal/setting/comments.marginWidth` | Setting | [`comment.margin-width`](comment.md) | — |
 | `personal/orbit-personal/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
@@ -222,7 +221,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-comments/event/orbit-history-source:changed` | Event | Retired | — |
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | Record | [`anchor.passages`](anchor.md) | — |
 | `team/orbit-comments/setting/margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
-| `team/orbit-comments/setting/marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | Setting | [`comment.collapse-margin`](comment.md) | — |
 | `team/orbit-comments/setting/marginWidth` | Setting | [`comment.margin-width`](comment.md) | — |
 | `team/orbit-comments/setting/showResolved` | Setting | [`comment.show-resolved`](comment.md) | — |

@@ -4,7 +4,7 @@ import { files, Refusal, type Context, type Draw, type Item, type Name, type Of 
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
 import { clockText, dateWords, localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, dayWords, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
+  AlertBar, asWritten, Button, dayWords, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, choiceMenu, menu, mount, Page, pair, screens, sentence, state,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -153,7 +153,9 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const labelOf = (all: readonly { readonly id: string; readonly label: Words }[], id: string): Words => all.find(one => one.id === id)?.label ?? asWritten(id);
     const sub = (id: string, label: Words, none: Words, now: readonly string[], all: readonly { readonly id: string; readonly label: Words }[], set: (id: string | null) => Set): Line => ({
       id: `activity.${id}`, label, note: now.length ? listed(now.map(one => labelOf(all, one))) : none, section: "change",
-      onPress: menu(() => [choice(`${id}.any`, none, !now.length, set(null)), ...all.map(one => choice(`${id}.${one.id}`, one.label, now.includes(one.id), set(now.includes(one.id) ? null : one.id)))]),
+      onPress: choiceMenu(label, [null, ...all], one => one
+        ? choice(`${id}.${one.id}`, one.label, now.includes(one.id), set(now.includes(one.id) ? null : one.id))
+        : choice(`${id}.any`, none, !now.length, set(null))),
     });
     const narrowing = (): readonly Line[] => {
       const { period = "all", who: by = [], what = [], where, concerns, own } = filters.peek();

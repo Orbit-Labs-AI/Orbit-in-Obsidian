@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { projects } from "../../../src/contracts/project.ts";
+import { tasks } from "../../../src/contracts/task.ts";
+import type { RecordProof } from "../../../src/contracts/identity.ts";
 import { test } from "node:test";
-import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
+import type { Answer, Found, Place, ItemSource } from "../../../src/contracts/search.ts";
 import { fileKinds } from "../../../src/contracts/search.ts";
 import { chips, filters } from "../../../src/modules/search/page/chips.ts";
 import type { Screen } from "../../../src/kernel/index.ts";
 import { hasTerms, keys, start, title } from "../../../src/modules/search/page/field.ts";
-import { findRows, finds, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
+import { findRows, finds, tablesOf, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
 import { coverage, foot, meaningLabel, meaningNote, nothing } from "../../../src/modules/search/page/foot.ts";
 import { chooseKind } from "./picker.ts";
 import { h, mount, Page, state, type Entries, type Words } from "../../../src/ui/index.ts";
@@ -55,7 +58,7 @@ test("a find keeps its identity when results move and a second passage opens at 
 });
 
 const footButtons = (answer: Answer, status?: Parameters<typeof foot>[3]) =>
-  (foot(answer, () => {}, undefined, status) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
+  (foot(answer, () => {}, undefined, status ?? { form: "computer", meaning: undefined }) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
 const footLabel = (answer: Answer): Words => footButtons(answer)[0]!.props.label;
 
 test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
@@ -79,6 +82,7 @@ test("the popover names private items rather than private notes", { tags: ["sear
 test("counts without a what name their noun in both languages, and real omissions are still said", { tags: ["search.left-out"] }, () => {
   const cases = [
     { why: "names-only", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
+    { why: "inside-on-computer", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
     { why: "unread", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
     { why: "meaning-partly", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
   ] as const;
@@ -92,6 +96,9 @@ test("counts without a what name their noun in both languages, and real omission
     assert.ok(!one[1].includes(`1 ${enMany}:`), one[1]);
   }
 
+  const files = coverage({ ...empty, left: [{ count: 1, what: "picture", why: "no-text" }, { count: 2, what: "psd", why: "names-only" }] });
+  assert.match(files[0], /1 张图片：没有找到可搜索的文字.*2 个 PSD 文件：只查了名称/);
+  assert.match(files[1], /1 picture: No searchable text found.*2 PSD files: Searched filenames only/);
   const withPrivate = (left: Answer["left"]): Answer => ({ ...empty, complete: true, left: [{ count: null, what: null, why: "private" }, ...left] });
   assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
   assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
@@ -147,6 +154,45 @@ test("the kind picker offers every kind of file in the order of the contract, th
   }
 });
 
+test("attachment coverage distinguishes local OCR, document text and names without changing the query", { tags: ["search.files"] }, async t => {
+  const env = domHost(), doc = env.win.document;
+  t.after(env.dispose);
+  const words = state("港口");
+  for (const [platform, answer] of [["mac", empty], ["windows", null], ["linux", null], ["phone", null]] as const) {
+    const root = doc.createElement("div");
+    doc.body.append(root);
+    const mounted = mount(env.host, root, () => h(Page, {
+      title, find: { label: title, value: words, stays: true },
+      foot: foot(answer, () => {}, undefined, { form: platform === "phone" ? "phone" : "computer", platform, meaning: null }),
+    }));
+    env.flushFrames();
+    const details = root.querySelector<HTMLElement>(".orbit-foot-line .orbit-button");
+    assert.ok(details, "the coverage button is available on " + platform);
+    details.click();
+    await new Promise(setImmediate);
+    env.flushFrames();
+    const text = doc.querySelector(".orbit-popover")?.textContent ?? "";
+    assert.match(text, /DOCX/);
+    assert.match(text, platform === "phone" ? /20 MB/ : /50 MB/);
+    if (platform === "mac" || platform === "windows") {
+      assert.match(text, /BMP/);
+      assert.match(text, /40/);
+      assert.match(text, /can’t match visually similar images/);
+    } else {
+      assert.doesNotMatch(text, /BMP/);
+      assert.match(text, /name/i);
+    }
+    if (platform === "phone") {
+      assert.match(text, /attachment names only/);
+      assert.match(text, /ask an agent for excerpts.*embedded text/);
+    }
+    assert.equal(root.querySelector<HTMLInputElement>(".orbit-page-find input")!.value, "港口");
+    mounted.end();
+    root.remove();
+  }
+  assert.deepEqual(env.errors, []);
+});
+
 test("the foot line says in one button how the search was made and what it covered", { tags: ["search.meaning"] }, () => {
   const ready = { model: "EmbeddingGemma 2", here: true, ready: 40, all: 40, waits: null };
   assert.deepEqual(meaningLabel("phone", ready), ["仅字词", "Words only"]);
@@ -197,4 +243,27 @@ test("Escape from the results list unfolds a folded search field and returns foc
   await new Promise(setImmediate);
   env.flushFrames();
   assert.equal(input.value, "灯塔");
+});
+
+test("work-90: a find that nobody signed carries the quiet sign once, of whatever kind, and none while its proof is loading", { tags: ["search.items"] }, () => {
+  const found = (kind: string): Row => ({ id: kind, parent: null, found: { kind, item: `${kind}:one`, title: kind, matches: 1, places: [] } as unknown as Row["found"] });
+  const none = { device: "phone", deviceName: null, signer: null, person: null };
+  const marked = (row: Row, proof: RecordProof) =>
+    JSON.stringify((finds([row], () => {}, kinds, () => proof) as unknown as { props: Entries<Row> }).props.after!(row) ?? null).includes('"proof"');
+  for (const kind of ["project", "task", "decision", "comment"]) {
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "unsigned" }), true, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", why: "before-team", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "old" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unknown", why: "loading" }), false, kind);
+    assert.equal(marked({ ...found(kind), id: "second", parent: kind }, { ...none, state: "unproven", why: "unsigned" }), false, "a further passage of the same find");
+  }
+});
+
+test("work-90: a module that can't load takes only its own finds out of the check", { tags: ["search.items"] }, async () => {
+  const source = (tables: ItemSource["tables"]): ItemSource => ({ tables, entries: () => [], watch: () => () => {} });
+  const found = await tablesOf([
+    { load: async () => source([projects]) }, { load: () => Promise.reject(new Error("broken")) }, { load: async () => source([projects, tasks]) },
+  ]);
+  assert.deepEqual(found.map(table => table.id), [projects.id, tasks.id]);
 });

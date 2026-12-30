@@ -2,14 +2,11 @@ import type { AnchorKey, PassageRow, Span } from "../../../contracts/anchor.ts";
 import { commentModule, threadStates, type NotePassage, type ThreadKey } from "../../../contracts/comment.ts";
 import type { NoteMark } from "../../../contracts/editor.ts";
 import type { Name } from "../../../kernel/index.ts";
-import { besideOfRead, groupMarks, placedPassages, standsAsRead as standsBeside, type PlacedPassage } from "../../../shared/passage/index.ts";
+import { besideOfRead, groupMarks, placedPassages, type PlacedPassage } from "../../../shared/passage/index.ts";
 import { saysOf } from "../window/standing.ts";
 
 export interface PassageMark extends NoteMark { readonly data: { readonly thread: ThreadKey } }
 export type Placed = PlacedPassage<NotePassage>;
-
-export const standsAsRead = (text: string, span: Span, row: PassageRow | undefined): boolean =>
-  standsBeside(text, span, besideOfRead(row));
 
 export function placedOf(
   found: readonly NotePassage[],

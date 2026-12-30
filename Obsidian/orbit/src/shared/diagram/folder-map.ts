@@ -1,3 +1,4 @@
+import { lazy } from "../memo.ts";
 import { orbitRoot, legacyOrbitRoot } from "../orbit-root.ts";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, PRINT_THEME, buildHeatmapPalette, mixHex, type RenderedSvg } from "./heatmap.ts";
 import { SVG_NS, escapeXml } from "./svg.ts";
@@ -22,8 +23,7 @@ const NEVER_MAPPED = new Set(["archive", "私有"]), AGENT_ROOTS = new Set(["mem
 export const isAgentFolderPath = (path: string): boolean => AGENT_ROOTS.has(String(path ?? "").split("/")[0]?.toLowerCase() ?? "");
 export const isNeverMappedPath = (path: string): boolean => { const p = String(path ?? "").split("/").filter(Boolean); return p.length > 0 && (p.some(s => s.startsWith(".")) || NEVER_MAPPED.has(p[0]!.toLowerCase())); };
 
-let cachedCollator: Intl.Collator | null = null;
-const collator = () => (cachedCollator ??= new Intl.Collator("zh-CN", { numeric: true }));
+const collator = lazy(() => new Intl.Collator("zh-CN", { numeric: true }));
 const mapLabel = (name: string) => String(name).replace(/"/g, "'").replace(/[<>]/g, "?").replace(/[\r\n]+/g, " ");
 const ask = <T>(fn: (() => T) | undefined): T | null => { try { return fn?.() ?? null; } catch { return null; } };
 const isMappable = (f: FolderNode | null | undefined, top: FolderNode | null): f is FolderNode =>

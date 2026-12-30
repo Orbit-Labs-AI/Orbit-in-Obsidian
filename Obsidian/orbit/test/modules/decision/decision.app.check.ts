@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
 const { part: language, shots } = appCheckArgs(appParts);
@@ -78,7 +78,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await command("decision.create");
   await hand.until("question", () => !!document.activeElement?.closest(".orbit-dialog"));
   await hand.type(title);
-  await hand.key("Enter", "Enter", 13, 4);
+  await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("created", selector => !!document.querySelector(selector), field);
   await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const focused = await hand.run(selector => !!document.activeElement?.matches(selector), field);
@@ -138,10 +138,17 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await into(composer);
   await hand.type(reason);
   const decision = row.key;
-  const extra = say("再生纸", "Recycled paper"), renamed = say("再生书纸", "Recycled book paper");
+  const lead = say("用再生纸。", "Use recycled paper.");
+  const extra = lead + say("先试印。\n\n| 纸张 | 克重 |\n| --- | --- |\n| 再生纸 | 100 |\n\n- 先核对颜色", "Print a proof first.\n\n| Paper | Weight |\n| --- | --- |\n| Recycled | 100 |\n\n- Check the colours");
+  const renamed = say("再生书纸", "Recycled book paper");
   await call("decision.update", { decision, options: { add: [{ words: extra }] } });
   await hand.until("a new option clears the choice", (s, c) => document.querySelectorAll(s).length === 4 && !document.querySelector(c), choice, composer);
   await hand.picture("arrived");
+  const rich = await hand.run(selector => {
+    const option = document.querySelectorAll(selector)[2]!;
+    return { line: option.querySelector(".orbit-answers-words")?.textContent?.trim(), cell: option.querySelector("td:last-child")?.textContent?.trim(), item: option.querySelector("li")?.textContent?.trim() };
+  }, choice);
+  assert.deepEqual(rich, { line: lead, cell: "100", item: say("先核对颜色", "Check the colours") });
   await pick(1);
   const id = (await call("decision.get", { decision })).options.find((one: { words: string }) => one.words === extra).id;
   await call("decision.update", { decision, options: { words: [{ id, words: renamed }] } });
@@ -166,7 +173,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await into(composer);
   await matrix("choose");
   if (language === "zh") await hand.press("decide", "作出决定");
-  else await hand.key("Enter", "Enter", 13, 4);
+  else await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("the decision", () => !document.querySelector(".orbit-dialog .orbit-composer"));
   assert.equal((await call("task.get", { task })).facts.ready, true);
   assert.deepEqual((await read()).outcome, [south]);
@@ -186,7 +193,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await pick(0);
   await into(composer);
   await hand.picture("reconsider");
-  await hand.key("a", "KeyA", 65, 4);
+  await hand.key("a", "KeyA", 65, MOD);
   await hand.key("Backspace", "Backspace", 8);
   await hand.until("the previous reason is gone", (s, text) => !document.querySelector<HTMLElement>(s)?.innerText.includes(text), composer, reason);
   await hand.press("decide without a reason", say("作出决定", "Decide"));

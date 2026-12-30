@@ -1,26 +1,13 @@
 import type { NoteEditStep, NoteMark, NoteMarkClick, NoteMarkHost, NoteSpan } from "../../contracts/editor.ts";
-import { askBoxDialog, mentionModule, sameAddress, type Address, type MentionReads, type Target } from "../../contracts/mention.ts";
+import { askBoxDialog, mentionModule, type Address, type MentionReads, type Target } from "../../contracts/mention.ts";
 import { openIdentity } from "../../contracts/identity.ts";
-import { isOpaqueId } from "../../shared/author.ts";
 import { asWritten, Button, h, popover, type Live, type Screens } from "../../ui/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { linked, namesIn, nowhere, read, touched, type Names, type Read } from "./names.ts";
+import { display, isAddress, linked, namesIn, nowhere, read, touched, type Names, type Read } from "./names.ts";
 import { words } from "./words.ts";
 
 const skip = "button, code, pre, a, textarea, input, script, style, svg, math, mjx-container, .mjx-container, .math, .frontmatter, .metadata-container, .orbit-mention-name";
-const isAddress = (one: Target): one is Address => one.to === "agent" || one.to === "person" || one.to === "group" || one.to === "everyone";
-
-function display(names: Names, target: Address, everyone: string): string | null {
-  if (target.to === "everyone") return names.team ? everyone : null;
-  const name = (who: Address) => names.known.find(one => sameAddress(one.address, who))?.names.find(value => !isOpaqueId(value));
-  const label = name(target);
-  if (!label || !names.byId(target)) return null;
-  if (target.to !== "agent" || !names.team) return label;
-  const owner = name({ to: "person", person: target.person });
-  return owner && !label.startsWith(owner + "/") ? owner + "/" + label : label;
-}
-
 export function openCard(ui: Screens, names: Names, target: Address, event: Event, signal: AbortSignal): void {
   const ground = ui.here, here = ground.win.peek(), at = event.target as Element | null;
   const label = display(names, target, ui.host.language.peek() === "zh" ? "所有人" : "Everyone");

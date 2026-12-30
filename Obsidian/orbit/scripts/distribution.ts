@@ -2,9 +2,10 @@ import { existsSync, globSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { PRODUCT_NAME } from "../src/kernel/brand.ts";
 import { route } from "../src/shared/usage.ts";
-import { compileBundle, receiver } from "./build.ts";
+import { buildOptions, compileBundle } from "./build.ts";
 
 const settings = ["telemetry.send", "telemetry.sent"];
+const probe = "https://usage.example.invalid";
 const sender = /(?:^|[/\\])modules[/\\]telemetry[/\\]/;
 
 export async function checkDistribution(rootDir = resolve(import.meta.dirname, "..")) {
@@ -26,7 +27,7 @@ export async function checkDistribution(rootDir = resolve(import.meta.dirname, "
     }
   }
   const code = files.get("main.js")!.toString();
-  for (const marker of [...settings, "modules/telemetry", receiver, route]) {
+  for (const marker of [...settings, "modules/telemetry", "127.0.0.1:8411", probe, route]) {
     if (code.includes(marker)) errors.push(`Community main.js includes ${marker}`);
   }
   if (/fhxgs\.cc|https?:\/\/[^\s"'`]*telemetry/i.test(code)) {
@@ -34,12 +35,12 @@ export async function checkDistribution(rootDir = resolve(import.meta.dirname, "
   }
 
   if (existsSync(join(dir, "src/modules/usage.ts")) || existsSync(join(dir, "src/modules/telemetry/index.ts"))) {
-    const direct = await compileBundle(dir, true);
+    const direct = await compileBundle(dir, buildOptions(["--distribution=direct", "--usage", `--receiver=${probe}`]));
     const script = direct.files.get("main.js")!.toString();
     const emitted = direct.metafiles.some(meta => Object.values(meta.outputs).some(output =>
       Object.entries(output.inputs).some(([file, part]) => sender.test(file) && part.bytesInOutput > 0)));
     if (!emitted) errors.push("--usage dropped the telemetry sender");
-    for (const marker of [...settings, receiver, manifest.version]) {
+    for (const marker of [...settings, probe, manifest.version]) {
       if (!script.includes(marker)) errors.push(`--usage main.js is missing ${marker}`);
     }
     if (!script.startsWith("\n")) errors.push("--usage main.js must begin with an empty line");

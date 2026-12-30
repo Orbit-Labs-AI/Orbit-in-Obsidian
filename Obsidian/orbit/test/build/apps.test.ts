@@ -165,6 +165,8 @@ test("measured-time shares keep every discovered case exactly once for five to t
   const key = (one: { file: string; part: string | null }) => one.part ? one.file + "#" + one.part : one.file;
   const keys = (list: readonly { file: string; part: string | null }[]) => list.map(key).sort();
   const all = keys(cases);
+  const apple = "test/ui/apple/mobile.app.check.ts#";
+  assert.deepEqual(all.filter(name => name.startsWith(apple)), [apple + "ipad", apple + "iphone"], "each Apple device needs a separate walk");
   for (let count = 5; count <= 13; count += 1) {
     const shares = planShares(cases, count);
     assert.equal(shares.length, count);

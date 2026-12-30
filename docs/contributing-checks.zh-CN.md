@@ -4,6 +4,26 @@
 
 本页承接 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)，说明检查矩阵、本地 Git 钩子、持续集成、标签、文档规范与设计原则。
 
+## 如何添加测试
+
+请使用 Node.js 22.19 或更高版本。刚克隆项目并切换到 `next` 后，在仓库根目录运行一次 `npm ci --ignore-scripts --no-audit --no-fund`。下面的示例不需要 Obsidian 仓库。
+
+在 `Obsidian/orbit/test/` 下找到相关测试，把新用例加在一起。如果需要新文件，按源码的目录结构放置，以 `.test.ts` 结尾，测试程序会自动找到它，无需登记。比如，设备对重音符号的编码方式可能不同，但应当认出同一个文件夹。新建 `Obsidian/orbit/test/shared/folder-key.test.ts` 来验证这一点：
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { folderKey } from "../../src/shared/home.ts";
+
+test("folder names match across case and accent encodings", () => {
+  assert.equal(folderKey("Notes/Cafe\u0301"), folderKey("notes/café"));
+});
+```
+
+在仓库根目录运行 `npm test -- test/shared/folder-key.test.ts`。`--` 后的路径从 `Obsidian/orbit/` 算起。把第二个文件夹名改成 `notes/tea`，再运行一次，看看断言如何失败。还原文件夹名后，确认测试通过。
+
+修复缺陷时，先写能复现问题的测试，确认它在修改源码前确实失败。用断言检查用户能察觉的结果。修复后再跑一次该文件，然后运行 `npm run test:changed -- --base origin/next`，把测试和修复一起提交。请用虚构笔记和 `Obsidian/orbit/test/kit/` 下的工具。只有需要真实 Obsidian 窗口的用例才写进 `*.app.check.ts`，用 `npm run test:apps` 在隔离环境中运行。
+
 ## 验证命令
 
 以下命令均在仓库根目录运行。
@@ -22,7 +42,7 @@
 | `npm run check:public` | 公开前就绪检查：来源台账、分发检查与分支规则集 |
 | `npm run build` | 将统一插件构建到 `Obsidian/orbit/dist/`（可传 `-- --out <dir>` 指定目录） |
 | `npm test -- <file>` | 直接在 TypeScript 源码上运行 `Obsidian/orbit/test/` 下指定的测试（本地夹具，不联网、不调用付费模型） |
-| `npm run test:changed -- --base <ref>` | 仅运行受相对 `<ref>` 修改影响的测试 |
+| `npm run test:changed -- --base <ref>` | 与 `<ref>` 比较，运行静态检查和所有受影响的测试，包括耗时较长的测试 |
 | `npm run test:apps` | 构建一次 Orbit，并在全新的 Obsidian 配置和虚构仓库中运行每个 `*.app.check.ts` |
 | `git diff --check` | 检查尾随空白与冲突标记 |
 
@@ -45,11 +65,15 @@
 
 ## 持续集成
 
-发布流程每半小时最多把 `ci/next` 推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行；如果检出时提交已与 `next` 不再一致，这次运行会跳过过期提交。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups`、`test_mode` 和 `windows_checks`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
+推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、设置、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups` 和 `test_mode`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
 
-面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform`。这是唯一会触发拉取请求检查的事件：向主题分支推送普通提交、修改标题或正文、切换草稿状态或其他标签都不会触发。它会运行 `Fast checks`、选定的插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上的 `windows`，以及在 `macos-latest` 上的 `cross-platform`；`Verify` 确认所有必选任务都成功。修改后需要重跑时，先移除再重新添加 `ci: cross-platform`。在 `state: ready` 之前添加它不会触发运行。
+向 `next` 提交非草稿拉取请求、重新打开请求、推送新提交或标记为可审阅时，Linux 上会启动 `Fast checks`。检查计划按需选择测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）。即使只改了文档，也会运行读取这些文档的测试。所有选中的任务都成功，`Verify` 才能通过。同一拉取请求开始新一轮检查时，会取消上一轮。
 
-每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 运行 Obsidian 应用检查：Ubuntu 用按实测时间划分的十三个分片运行全部用例，Windows 只用四个分片运行标记为平台敏感的用例（文件与名称、Git 与同步、接手、导出、附件与回收站、程序启动与重启、密钥链、窗口与弹出窗口，以及独立任务中的安装程序）。推送 `ci/package-try` 只会在 Windows 上调用同一工作流：安装程序任务与三个已修复分片（4/8、5/8 和 8/8）立即运行，预算检查任务按优先级启动其余三个分片（3/8、6/8 和 1/8），仅当其预留分钟数仍能放进 68 个计费分钟时才会运行；推送 `ci/package-all` 会在两个系统上运行全部用例。
+维护者可以将仓库变量 `PULL_REQUEST_CHECKS` 设为 `off`，暂停自动检查。不设置该变量时，自动检查默认开启。草稿、只修改标题或正文、添加无关标签都不会触发检查。跳过检查不代表 `Verify` 通过。
+
+Windows 和 macOS 检查只由标签触发，暂停自动检查时也能手动启动。在非草稿拉取请求上先加 `state: ready` 标签，再加 `ci: cross-platform`。只有添加第二个标签时才会启动这轮检查。保留标签不会让后续提交重复触发检查；如需检查新版本，请移除第二个标签后再加一次。
+
+推送 `ci/package` 会构建插件，将产物保留 7 天，并调用 `.github/workflows/windows-app.yml`。安装程序在 Windows 和 Linux 上运行。Windows 还会运行受平台影响的 Obsidian 用例，按实测耗时分成 8 组。`ci/package-all` 在 Ubuntu 和 Windows 上分别用 13 组跑完所有用例。`ci/package-try` 只在 Windows 上运行：先启动安装程序和第 4/8、5/8、8/8 组，再按 3/8、6/8、1/8 的顺序检查预算，只有剩余预算能容纳该组的预留时间才会启动它。总预算为 68 个计费分钟。
 安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。
 
 `.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。

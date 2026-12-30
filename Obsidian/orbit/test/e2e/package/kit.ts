@@ -8,7 +8,7 @@ import { Hand } from "../hand.ts";
 
 declare const window: WalkWindow;
 
-export const ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, MOD = 4, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+export const ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 export type State = Record<string, Record<string, unknown>>;
 const kinds = ["task.tasks", "comment.comments", "comment.threads", "document.files", "document.snapshot", "config.settings", "config.device-settings", "config.start", "decision.decisions", "detail.blanks", "editor.drafts", "board.looks", "project.projects", "ops.questions", "anchor.passages", "identity.known", "identity.devices"];
 const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid], .orbit-margin-card[data-open]:not([data-card='new'])", COMMENT_ROW = ".orbit-dialog .orbit-list-line[data-kind='row'], .orbit-dialog .orbit-item-link, .orbit-margin .orbit-margin-brief, .orbit-margin .orbit-margin-mark", files = ["main.js", "styles.css", "manifest.json"];
