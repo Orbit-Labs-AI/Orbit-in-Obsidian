@@ -61,7 +61,7 @@ async function messageQuestion(...extra: Module[]) {
   const words = "Which paint?\n蓝色还是绿色？";
   const request = lab.request({ key: sending, words, about: [about(message)] });
   const post = async (text = words, agent = request.ask.to.agent) => {
-    const { out } = await lab.soon(lab.orbit.me.call(createMessage, { sending, text, to: [{ to: "agent", ...request.ask.to, agent }] }));
+    const { out } = await lab.soon(lab.orbit.me.call(createMessage, { sending, text, to: [{ ...request.ask.to, agent }] }));
     strictEqual(out.message, message);
   };
   return { lab, message, request, post };
