@@ -24,7 +24,7 @@ import { accepted, acceptorOf } from "../../shared/held.ts";
 import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
-import { report } from "./read.ts";
+import { report, shownPeople } from "./read.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -311,6 +311,7 @@ export class Source {
     const { index, stay, work } = this, row = this.find(key);
     if (!row) { const fate = stay.fate(tasks, key); return { fate: fate === "on-its-way" ? fate : "unknown" }; }
     const held = this.held(row), solo = work.context.workspace.kind === "solo", project = index.project(key), projectName = this.name(project);
+    const people = shownPeople(work, stay, row, this.#identity);
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
     const closedAt = closed(row) ? writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
@@ -334,8 +335,8 @@ export class Source {
       }),
       item: seen(row), texts: text ? { description: text } : {},
       values: {
-        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
-        prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
+        title, project: row.project, parent: row.parent, assignees: people.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
+        prerequisites, related, askedBy: people.askedBy, acceptor: acceptorOf(people), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
       path: [...project && projectName ? [{ title: projectName, item: project }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },

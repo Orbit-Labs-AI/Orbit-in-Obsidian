@@ -24,6 +24,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.

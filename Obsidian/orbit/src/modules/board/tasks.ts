@@ -7,9 +7,9 @@ import { authorOf } from "../../shared/author.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, assigned, type Acceptance, type Wrote } from "../../shared/held.ts"
 import { rankKey } from "../../shared/rank.ts"
-import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
+import type { ProofSource } from "../../shared/record-credit.ts"
+import { closed, notesOf, taskPeopleForDisplay, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { foldersOf } from "./belongs.ts"
-import { proofWho, type ProofSource } from "../../shared/record-credit.ts"
 import { awayNote, calledOf, type NoteFiles } from "./notes.ts"
 import { Kin } from "./kin.ts"
 import { guardField } from "./rows/fields.ts"
@@ -174,7 +174,7 @@ function makeRowFacts(row: Task, look: Look, who: (id: string, wrote: Wrote, rol
 }
 
 function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today, identity }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
-  const whoFor = (row: Task) => proofWho(workspace, me, device, identity, { old: true, private: Boolean(row.$.private) })
+  const whoFor = (row: Task) => taskPeopleForDisplay(me, device, { workspace, identity, private: row.$.private })
   const sees = new Map<ProjectKey, boolean>()
   const projectOf = (key: TaskKey) => {
     const project = index.project(key)
