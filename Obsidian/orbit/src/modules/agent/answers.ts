@@ -184,10 +184,10 @@ export class Answers implements Answering {
         onActive: active => this.#tellOverlay(request, active),
       });
     }
-    const dropOverlay = (): void => { draft.overlay?.drop(); };
-    signal.addEventListener("abort", dropOverlay, { once: true });
+    const abortWatch = draft.overlay && !signal.aborted ? AbortSignal.any([signal]) : null;
+    if (abortWatch) abortWatch.onabort = () => { draft.overlay?.drop(); };
     void over(signal).then(async () => {
-      signal.removeEventListener("abort", dropOverlay);
+      if (abortWatch) abortWatch.onabort = null;
       draft.overlay?.drop();
       this.#context.work.forget(`preview:${request}`);
       try { if (!draft.finishing) await this.#savePreview(draft); }
