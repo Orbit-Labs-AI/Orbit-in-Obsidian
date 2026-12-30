@@ -4,7 +4,13 @@ English | [简体中文](README.zh-CN.md)
 
 Use this wiki to understand what each Orbit module does, how modules work together, where privacy and edit limits sit, and how agents call Orbit. Orbit in Obsidian runs as one plugin on a small kernel: your notes stay plain Markdown files while adding tasks, comments, reviews, decisions, sync, clean export and agent support in personal and team workspaces.
 
-<!-- PLATE: overview -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: overview -->
+<p align="center">
+  <img src="../assets/readme/plate-overview-en.png" alt="Three windows of Orbit. Left: the note “Autumn report 2026” in Obsidian with one marked sentence, and AlphainO in the sidebar, which names the gale of 26–27 October as the likely cause of the mussel loss, links the two field logs it rests on and says what is not proven yet. Right: the tasks of the report with their dates, and the comment thread on the marked sentence with a question and AlphainO’s reply." width="100%"><br>
+  <em>Notes, tasks, comments and AlphainO work on the same text in one Obsidian vault.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## Three ways in
 

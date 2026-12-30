@@ -6,7 +6,13 @@ Your notes stay in the vault until you send them. Before the first send, Orbit s
 
 After this chapter you can ask beside a note, check what leaves this device and to whom, read what an answer cites, take back what it changed, and see what it remembered and what it cost.
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-en.png" alt="Four windows of AlphainO for one person. Top left: who receives what you ask, with the model, its prices, the address and the monthly limit, and the button “Agree”. Top right: the search for “severe weather” finds notes by meaning that don’t contain these words. Bottom left: the answer to why B2 lost so many mussels; it names the gale of 26–27 October, links two field logs and says what is not proven yet. Bottom right: the memory with short facts about the survey, its equipment and methods." width="100%"><br>
+  <em>AlphainO answers from your notes and names its sources; before anything is sent, you see where it goes and what it may cost.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -180,7 +186,7 @@ Settings `model.month-limit` and `model.longest-answer` require asking first; ot
 
 ## Search (`search`)
 
-Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Steps are in [Find something again](../guide/find.md).
+Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Set **Go on from the finds** in **Filter and sort** to one or two steps to add notes that share no word with the question but stand near what was found, by a link in either direction, a shared tag, a heading that names the other note or nearness in meaning; at most 30 reached notes stand behind the direct finds and each says how it was reached, such as “Linked from Ferry”. Steps are in [Find something again](../guide/find.md).
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
@@ -285,7 +291,13 @@ Clearing device logs (`logs.clear-incidents`, `logs.clear-runs`) is person-only.
 
 ## Tools (`tool`)
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, set up and waiting for their first call, and the agent programs on this computer. Bottom right: the log of today with the runs of AlphainO, finished or stopped, and their times." width="100%"><br>
+  <em>You choose the account and the monthly limit, connect other programs, and see in the log what ran.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Tools connects declared Orbit operations to AlphainO and desktop external programs (Claude Code, Codex, Pi and scripts), keeping edits grouped, visible and reversible. Meet it in change lists below answers, confirmation cards (**Allow** / **Don’t**), and **Agents** settings under **When agents ask me first** and **Other programs**.
 

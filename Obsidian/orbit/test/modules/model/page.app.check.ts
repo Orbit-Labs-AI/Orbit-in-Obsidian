@@ -1,4 +1,5 @@
 // The page Agents as a person uses it, in the real Obsidian with the build that people get; only the provider stands on this machine and every key is a sample: node test/modules/model/page.app.check.ts [first|own|trouble|looks-en|looks-zh|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,8 @@ import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { agentsPage, SECRET_FIELD as secret, TEXT_FIELD as text } from "../../kit/model-account.ts";
 
-const [scenario = "first", shots] = process.argv.slice(2), zh = scenario === "own" || scenario === "looks-zh", own = scenario === "own";
+export const appParts = ["first", "own", "trouble", "looks-en", "looks-zh", "phone"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts), zh = scenario === "own" || scenario === "looks-zh", own = scenario === "own";
 const key = sampleKeys.google, second = "AIza-sample-0002-not-a-key", wrong = "AIza-sample-0666-not-a-key";
 const providers = new StandInProviders(), server = await providers.serve();
 providers.accepted.add(second);

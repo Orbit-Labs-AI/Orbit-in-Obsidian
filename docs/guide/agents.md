@@ -29,8 +29,8 @@ Orbit enforces these boundaries for every request on this device:
 
 ## Let several work at once
 
-Swarm lets one active request of yours be divided among several agents. A request can split into at most twelve parts, two levels deep, and up to four parts run at once; the answers are joined once. Each part uses one of your own agents or connected programs.
+Swarm lets one active request of yours be divided among several agents. A request can split into at most twelve parts, two levels deep, and at most four parts run at once on this device; the answers are joined once. Each part uses one of your own agents or connected programs.
 
 Open **Swarm progress** to watch the parts of a request: each row names the agent, its task, what it is doing now and its share of the cost. Press **Stop** to stop one part and its children while the other parts continue, or **Stop all** to stop every part of that request.
 
-Under Advanced in Agents settings, **Parallel Swarm subtasks** sets how many parts may run at once on this device; the default is 2 and the cap is four, with at most twelve parts and two levels in all. Splitting pays off for independent work that would otherwise wait for each other, and every part’s model use counts toward your spending estimate. On a phone or tablet, AlphainO parts run there or your computer is asked through delivery; parts that use Claude Code, Codex, Pi or Antigravity run on a computer.
+Under Advanced in Agents settings, **Parallel Swarm subtasks** sets how many parts one request may run at once; the default is 2, and on this device all requests together run at most four parts at once, with at most twelve parts and two levels in all. Splitting pays off for independent work that would otherwise wait for each other, and every part’s model use counts toward your spending estimate. On a phone or tablet, AlphainO parts run there or your computer is asked through delivery; parts that use Claude Code, Codex, Pi or Antigravity run on a computer. After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.

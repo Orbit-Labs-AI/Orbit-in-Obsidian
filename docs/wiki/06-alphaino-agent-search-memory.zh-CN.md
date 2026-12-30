@@ -6,7 +6,13 @@
 
 读完本章，你可以在笔记旁提问，看清什么离开这台设备、发给谁，核对回答引用的依据，撤回它做的修改，并知道它记住了什么、花了多少钱。
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-zh.png" alt="单人使用时的四个 AlphainO 窗口。左上：内容发给谁，写明模型、价格、地址和每月费用上限，带有“同意发送”按钮。右上：搜索“坏天气”，按意思找到没有写这几个字的笔记。左下：回答 B2 的贻贝为什么少了这么多，指出最可能是十月 26–27 日的大风，链接两篇现场记录，并说明哪些还不能下结论。右下：记忆，列出关于调查、设备和方法的简短事实。" width="100%"><br>
+  <em>AlphainO 根据你的笔记回答并注明出处；发送之前，你能看到内容发给谁、最多花多少钱。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 本章的模块
 
@@ -180,7 +186,7 @@ Agent 可查看模型、账号、用量和本地搜索状态，选择模型（`m
 
 ## 搜索（`search`）
 
-搜索在同一页面查找笔记、标题、段落、表格行、附件、任务、评论、项目和决策，对人与 Agent 执行相同的排除和权限规则。点放大镜（需开启**放大镜中的 Orbit 搜索**）或运行**打开搜索**即可边输边找，支持精确短语、Obsidian 语法、`heading:`、`links:`、`linked-from:`、错字、首字母和拼音，也能用**筛选和排序**、**已存搜索**或**用 Obsidian 搜索**。步骤见[找回以前写的内容](../guide/find.zh-CN.md)。
+搜索在同一页面查找笔记、标题、段落、表格行、附件、任务、评论、项目和决策，对人与 Agent 执行相同的排除和权限规则。点放大镜（需开启**放大镜中的 Orbit 搜索**）或运行**打开搜索**即可边输边找，支持精确短语、Obsidian 语法、`heading:`、`links:`、`linked-from:`、错字、首字母和拼音，也能用**筛选和排序**、**已存搜索**或**用 Obsidian 搜索**。把**筛选和排序**里的**从结果再往外走**设为一步或两步，Orbit 会顺着两个方向的链接、相同的标签、提到对方标题的标题，或意思相近的笔记再找下去；走出来的笔记最多 30 篇，排在直接找到的之后，并说明是怎么找到的，例如“由「渡轮」链接而来”。步骤见[找回以前写的内容](../guide/find.zh-CN.md)。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
@@ -285,7 +291,13 @@ Agent 可查看模型、账号、用量和本地搜索状态，选择模型（`m
 
 ## 工具（`tool`）
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-zh.png" alt="三个窗口。左边是 AlphainO 的设置：正在使用的账号“我的密钥”（Anthropic）、回答详略程度、每次回答前先读的说明，以及每月 25 美元的费用限额。右上是已接入、等待首次连接的 Claude Code 和 Codex，以及这台电脑上的 Agent 程序。右下是今天的日志，列出 AlphainO 各次运行已完成还是已停止，以及时间。" width="100%"><br>
+  <em>账号和每月限额由你决定，其他程序可以接入，日志里能看到运行过什么。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 工具把 Orbit 声明的操作开放给 AlphainO 和电脑上的外部程序（Claude Code、Codex、Pi 和脚本），保持修改成组、可见且可撤销。你在回答下的修改清单、确认卡片（**允许**／**不同意**）以及 **Agent** 设置的 **Agent 何时先问我** 和**其他程序**里见到它。
 

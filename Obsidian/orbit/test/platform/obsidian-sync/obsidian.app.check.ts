@@ -1,10 +1,13 @@
+// Obsidian Sync settings and private data in the real Obsidian: node test/platform/obsidian-sync/obsidian.app.check.ts [full|startup] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 
-const shotsDir = process.argv[2];
+export const appParts = ["full", "startup"] as const;
+const { part, shots: shotsDir } = appCheckArgs(appParts);
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
 async function resources(host: { cdp: any; eval: any }) {
@@ -421,7 +424,7 @@ try {
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
 
-  if (!process.argv.includes("--startup")) await verifyAdapterAndLeakFree(session.host, hand, "desktop");
+  if (part !== "startup") await verifyAdapterAndLeakFree(session.host, hand, "desktop");
   await verifySettingsLine(session, hand, "desktop", "en");
 
   await hand.run(() => { localStorage.setItem("language", "zh"); });
@@ -450,7 +453,7 @@ try {
     (method, params) => session.host.cdp!.send(method, params),
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
-  if (!process.argv.includes("--startup")) await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
+  if (part !== "startup") await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
   await verifySettingsLine(session, handPhone, "phone", "zh");
   await verifyFirstStart(handPhone, "zh");
 
