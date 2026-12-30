@@ -217,7 +217,7 @@ flowchart LR
 | Platform | Where it stands |
 | --- | --- |
 | macOS | The main platform for testing, with every feature |
-| Windows | Automatic Obsidian checks are set up in CI, but have not run lately; testing on real computers is still to come |
+| Windows | The desktop build and an installer exist; neither the automatic checks on this version nor a test on a real computer is finished |
 | Linux | The desktop build works; more manual testing is under way |
 | iPhone and iPad | The mobile build passes type checking; testing on real devices is not finished |
 | Android | Not tested for this version |

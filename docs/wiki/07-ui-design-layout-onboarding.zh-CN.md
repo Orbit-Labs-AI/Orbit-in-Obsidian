@@ -94,7 +94,7 @@ sequenceDiagram
 <!-- markdownlint-disable MD033 -->
 <!-- picture: layout -->
 <p align="center">
-  <img src="../assets/readme/plate-layout-zh.png" alt="三个窗口。左边是分成两栏的文件列表：上面一栏列出“Agent 工作区”和“秋季调查”两个文件夹里的笔记，下面的 Agent 一栏收起。右上是“站房台式机上开着的笔记”，列出离开那台电脑时开着的 3 篇笔记，带有“在旁边打开”和“替换当前标签页”按钮。右下是两项设置：窗口的外观选了 Orbit，还有正文默认宽度。" width="100%"><br>
+  <img src="../assets/readme/plate-layout-zh.png" alt="三个窗口。左边是分成两栏的文件列表：上面一栏“资料”列出“秋季调查”文件夹和里面的笔记，下面“Agent”一栏列出“Agent 工作区”文件夹里的 7 篇笔记。右上是“站房台式机上开着的笔记”，列出离开那台电脑时开着的 3 篇笔记，带有“在旁边打开”和“替换当前标签页”按钮。右下是三项设置：窗口的外观选了 Orbit，正文默认宽度为 700 像素，新任务的默认截止日期为 7 天。" width="100%"><br>
   <em>文件列表为 Agent 单独分出一栏；一台电脑上开着的笔记，可以在另一台上接着打开。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
