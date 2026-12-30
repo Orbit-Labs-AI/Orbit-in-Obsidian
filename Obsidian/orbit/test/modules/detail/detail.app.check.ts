@@ -3,11 +3,11 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["desk", "phone", "tablet", "judged", "history"] as const;
-const { part: scenario, shots } = appCheckArgs(appParts), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
+const { part: scenario, shots } = appCheckArgs(appParts), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const;
 const isTouch = scenario === "phone" || scenario === "tablet";
 if (isTouch && shots && !process.env.ORBIT_APP_PICTURES) process.env.ORBIT_APP_PICTURES = join(shots, scenario);
 const steps: [string, () => Promise<void>][] = [];
@@ -38,7 +38,7 @@ step("the command opens an empty page, and the title is where one writes at once
   await hand.until("the title has the focus", () => document.activeElement?.closest(".orbit-dialog"));
   await hand.type(TEXT);
   await hand.picture("new");
-  await hand.key("Enter", "Enter", 13, META);
+  await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("it is closed", none);
   const { tasks } = await call("task.list", {}) as any;
   assert.deepEqual(tasks.map((one: any) => one.title), [TEXT]);
@@ -199,7 +199,7 @@ const judged: typeof steps = [
     await hand.until("the field stands", () => document.activeElement?.closest(".orbit-composer"));
     await hand.type("The figures are missing");
     await hand.picture("send-back");
-    await hand.key("Enter", "Enter", 13, META);
+    await hand.key("Enter", "Enter", 13, MOD);
     await holds("it is sent back", given, "status", "in-progress");
     await call("task.submit", { tasks: [given] });
     await says("Waiting for you to accept.");
@@ -243,7 +243,7 @@ const judged: typeof steps = [
     await hand.until("the parent stands", titled, "Parent");
     for (const [key, code, words] of [["ArrowUp", 38, "Parent"], ["ArrowDown", 40, "Child"]] as const) { await aim(); await hand.key(key, key, code, 1); await hand.until(words + " is in sight", titled, words); }
     await aim();
-    await hand.key("Enter", "Enter", 13, META);
+    await hand.key("Enter", "Enter", 13, MOD);
     await holds("the child is begun", child, "status", "in-progress");
     assert.equal(await field(parent, "status"), "todo");
     await hand.key(...ESCAPE);

@@ -56,14 +56,14 @@ export const createMentionModule = (
     },
     terms: () => only.terms(),
     line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
-    send: from => paying(from.key, from.press, () => only.send(from, review)).finally(() => box?.look()),
+    send: from => (from.publish ? only.send(from, front) : paying(from.key, from.press, () => only.send(from, review))).finally(() => box?.look()),
     again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal, review)).finally(() => box?.look()),
     discard: key => only.discard(key).finally(() => box?.look()),
     unfinished: () => only.unfinished(),
   });
   const asker = asAsker(), box = front?.box(asker);
   front?.by(asker);
-  const reads = reader(() => names.peek(), front?.card, places?.look(context));
+  const reads = reader(() => names.value, front?.card, places?.look(context), front?.everyone);
   const inbox = new NoteInbox(context, team, names);
   const lint = unclearLintCode(() => names.peek(), eye => places ? places.look(eye) : nowhere, tell => names.subscribe(() => tell(null)));
   const fieldOps = mentionFieldOps(context, asAsker(front), around);

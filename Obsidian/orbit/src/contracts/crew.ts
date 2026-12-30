@@ -274,9 +274,15 @@ export const dailyRemote = setting({
   when: { workspace: "team" },
   type: whole(0, 1_000, { zh: "个请求", en: "requests" }), normal: 20,
   name: {zh: "每天可接收的异地请求数",en: "Daily remote requests"}, short: {zh: "每天的请求",en: "Daily requests"},
-  what: {zh: "这台设备每天接收的异地请求总数，零表示不接收，按本地午夜重置，不计自己的其他设备。",en: "The limit on this device resets at local midnight and excludes your own devices; zero blocks all requests from other people."},
+  what: {
+    zh: "这台设备每天自动回复的异地请求数，按本地时间在午夜重置，不计你自己的其他设备。设为 0 时，每条来自他人的请求都要等你确认才会回复。",
+    en: "The daily limit on automatic replies resets at local midnight on this device. Your own devices don’t count. At 0, each request from someone else needs your approval.",
+  },
   words: [{zh: "每天 上限 次数 异地 远程",en: "daily limit remote requests"}],
-  says: {some: {zh: "这台设备每天最多接收 {<n> 个异地请求}。",en: "Accept at most {<n|request|requests>} per day from other people on this device."}},
+  says: {
+    none: { zh: "这台设备收到他人的请求时，{每条都要你确认}才会回复。", en: "This device {waits for your approval} before answering each request from someone else." },
+    some: { zh: "这台设备每天最多自动回复他人的 {<n> 个异地请求}。", en: "This device automatically answers up to {<n|request|requests>} per day from other people." },
+  },
 });
 
 export const maxMinutes = setting({

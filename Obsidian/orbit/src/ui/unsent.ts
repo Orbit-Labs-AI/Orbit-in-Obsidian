@@ -1,6 +1,6 @@
 import { signal, type Signal } from "@preact/signals";
 import type { DraftKey, DraftRecord, EditorDraftPort } from "../contracts/editor.ts";
-import type { Clock, Held, Keep, Plain } from "./draft.ts";
+import type { Clock, Held, Keep } from "./draft.ts";
 import type { Unsent } from "./frame.ts";
 import type { Host } from "./host.ts";
 
@@ -152,21 +152,6 @@ type Receipt = {
   retry(): void;
 };
 
-
-function without(held: Held, secret: readonly string[]): Held | null {
-  const safe = (part: Record<string, Plain>) => Object.fromEntries(Object.entries(part).filter(([name]) => !secret.includes(name)));
-  const values = safe(held.values);
-  return Object.keys(values).length ? { values, since: safe(held.since), sent: safe(held.sent ?? {}) } : null;
-}
-
-function hasSecret(held: Held | null, secret: readonly string[]): boolean {
-  if (!held || !secret.length) return false;
-  return secret.some(name =>
-    Object.hasOwn(held.values, name)
-    || Object.hasOwn(held.since, name)
-    || Object.hasOwn(held.sent ?? {}, name));
-}
-
 function encode(held: Held | null, dialog: boolean): Content | null {
   if (!held) return null;
   if (dialog) return {
@@ -186,26 +171,13 @@ function decode({ text, base }: DraftRecord, dialog: boolean): Held {
 
 export function keepWords(
   host: Pick<Host, "keep" | "unsent">, key: DraftKey,
-  { dialog = false, legacy, secret = [] }: { dialog?: boolean; legacy?: string; secret?: readonly string[] } = {},
+  { dialog = false, legacy }: { dialog?: boolean; legacy?: string } = {},
 ): Keep {
   const { unsent, keep } = host, id = JSON.stringify(key);
-  const safe = (value: unknown) => value ? without(value as Held, secret) : null;
-  const scrubKeep = (slotKey: string) => {
-    if (!secret.length) return;
-    const raw = keep.read(slotKey) as Held | null;
-    if (raw && hasSecret(raw, secret)) keep.write(slotKey, safe(raw));
-  };
-  if (!unsent && "unsent" in host) {
-    if (legacy) scrubKeep(legacy);
-    return { read: () => { if (legacy) scrubKeep(legacy); return legacy ? safe(keep.read(legacy)) : null; }, write: () => false };
-  }
+  if (!unsent && "unsent" in host) return { read: () => legacy ? keep.read(legacy) : null, write: () => false };
   if (!unsent) {
     const slotKey = legacy ?? id;
-    scrubKeep(slotKey);
-    return {
-      read: () => { scrubKeep(slotKey); return safe(keep.read(slotKey)); },
-      write: (_, held) => keep.write(slotKey, safe(held)),
-    };
+    return { read: () => keep.read(slotKey), write: (_, held) => keep.write(slotKey, held) };
   }
   const states = registry.receiptsOf(unsent);
   const receipt: Receipt = states.get(id) ?? {
@@ -235,22 +207,13 @@ export function keepWords(
     receipt.waiting = done;
     return true;
   };
-  const write = (_: string, held: unknown) => send(encode(safe(held), dialog));
-  const isWriting = () => "writing" in unsent && typeof (unsent as DeviceWords).writing === "function" && (unsent as DeviceWords).writing(key);
-  const scrub = (row: DraftRecord | undefined) => {
-    if (!row || !secret.length) return;
-    const decoded = decode(row, dialog);
-    if (hasSecret(decoded, secret)) send(encode(safe(decoded), dialog));
-  };
+  const write = (_: string, held: unknown) => send(encode(held as Held | null, dialog));
   if (old && legacy) {
     if (!unsent.read(key)) write(legacy, old);
     else if (receipt.state.peek() === "kept" && keep.write(legacy, null)) old = undefined;
   }
-  scrub(unsent.read(key));
   return { receipt, read: () => {
     const row = unsent.read(key);
-    if (!row) return null;
-    if (!isWriting()) scrub(row);
-    return safe(decode(row, dialog));
+    return row ? decode(row, dialog) : null;
   }, write };
 }

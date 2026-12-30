@@ -200,7 +200,7 @@ export const createConsent = operation({
 });
 export const listUsage = operation({
   id: "model.list-usage", feature: "model.usage", does: "read", agent: "may", uses: [workers, surroundings],
-  name: { zh: "查看本月的模型用量", en: "See what models used this month" },
+  name: { zh: "查看本月用量", en: "View this month’s usage" },
   what: { zh: "按模型和账号列出这台设备本月的用量，费用由 Orbit 按公开价格估算。", en: "What this device used this month, by model and account, at a cost that Orbit estimates from published prices." },
   input: shape({}),
   output: shape({ month: text(7), limit: whole(0, 10_000), cost: whole(0, most), lines: list(spent, 500) }),
@@ -328,6 +328,11 @@ export const localSearch = dialog({
   id: "model.local-search", feature: "model.search-models", name: { zh: "本地按意思查找", en: "Find by meaning on this device" }, icon: "search", size: "medium", input: shape({}),
 });
 
+export const serverSetup = dialog({
+  id: "model.server", feature: "model.own-server", name: { zh: "模型服务", en: "Model server" }, icon: "server", size: "small",
+  when: { device: "computer" }, input: shape({ server: maybe(server), remove: maybe(flag()) }),
+});
+
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
 const purpose = shape({ work: maybe(work) });
 export const choosing = dialog({
@@ -337,7 +342,7 @@ export const reading = dialog({
   id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: purpose,
 });
 export const spending = dialog({
-  id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),
+  id: "model.month", feature: "model.usage", name: { zh: "本月用量", en: "This month’s usage" }, icon: "wallet", size: "medium", input: shape({}),
 });
 
 /** Somebody wants an answer that can't come yet: whoever hears it asks him for what is missing, one question at a time. */
@@ -364,6 +369,7 @@ export const modelModule = contract({
     choosing,
     give(rankers, { id: "model.ranker", feature: "model.search-models", data: {} }),
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
+    serverSetup,
     reading,
     give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),
     give(vectorMakers, { id: "model.vectors", feature: "model.search-models", data: {} }),

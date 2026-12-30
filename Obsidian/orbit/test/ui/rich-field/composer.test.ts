@@ -468,6 +468,75 @@ test("an embedded Reply remains available without taking the main accent", { tag
   composer.unload();
 });
 
+test("a secondary action can show its full label and sends only its own action", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), sent: string[] = [];
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft: ["item", "reason"],
+    more: [{ id: "save", label: "Save privately" }],
+    send: async (_text, { action }) => { sent.push(action); return { done: true }; },
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  await composer.ready;
+  const save = composer.root.findButton("Save privately")!;
+  assert.equal(save.textContent, "Save privately");
+  assert.equal(save.classList.contains("mod-cta"), false);
+  save.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(sent, ["save"]);
+  composer.unload();
+});
+
+test("Try again after a private save fails must retry that action, not Decide", { tags: ["editor.composer"] }, async t => {
+  const clock = new FakeClock(), actions: string[] = [];
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft: ["decision", "proof"],
+    base: { text: "", revision: "shown" }, more: [{ id: "decision.propose", label: "Save privately" }],
+    send: async (_text, { action }) => {
+      actions.push(action);
+      return actions.length === 1 ? { failed: "This suggestion has changed" } : { done: true };
+    },
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  t.after(() => composer.unload());
+  await composer.ready;
+  composer.headlessField.append("For my eyes only");
+  composer.root.findButton("Save privately")!.click();
+  await clock.flushMicrotasks();
+  assert.equal(composer.state, "failed");
+  composer.root.findButton("Try again")!.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose", "decision.propose"]);
+});
+
+test("an interrupted reason never guesses an action; editing retires a failed private retry and Decide is explicit", { tags: ["editor.composer"] }, async t => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), actions: string[] = [];
+  const draft = ["decision", "interrupted"] as const, base = { text: "", revision: "shown" };
+  store.seed({ key: draft, base, text: "Private reason", at: new Date(clock.now()).toISOString(), sending: "interrupted", question: "none" });
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft, base,
+    more: [{ id: "decision.propose", label: "Save privately" }],
+    send: async (_text, { action }) => {
+      actions.push(action);
+      return action === "decision.propose" ? { failed: "Changed" } : { done: true };
+    },
+  }, { triggers: [], writings: new Writings(store, clock), merge: standInMergeThree, clock });
+  composer.load();
+  t.after(() => composer.unload());
+  await composer.ready;
+  assert.equal(composer.headlessField.text, "Private reason");
+  assert.ok(!composer.root.findButton("Try again"));
+  composer.root.findButton("Save privately")!.click();
+  await clock.flushMicrotasks();
+  const retry = composer.root.findButton("Try again")!;
+  composer.headlessField.append(" revised");
+  retry.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose"]);
+  composer.root.findButton("Decide")!.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose", "send"]);
+});
+
 test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const key = ["comment", "commit"] as const;
@@ -1431,6 +1500,51 @@ test("lapsed picks flow into Sending.lapsed, survive draft reopen, recover when 
   assert.equal(sent2[0]?.lapsed.length, 0);
   winA.unload();
   winB.unload();
+});
+
+test("Cancel, Discard and Undo restore the real edit draft and its base without turning it into a reply", { tags: ["comment.edit", "comment.drafts", "editor.composer"] }, async t => {
+  const { side, A } = await import("../../modules/comment/side-stand.ts");
+  const { createFakeEditorServices } = await import("../../modules/editor/fake-host.ts");
+  const editor = createFakeEditorServices();
+  const h = await side(t, { services: [editor.services[0]] });
+  const thread = await h.say(await h.keyOf(A), "Crossing at noon");
+  await h.go(A);
+  const view = await h.open();
+  view.row(thread).click();
+  await h.settle();
+  const choose = async (label: string) => {
+    await view.key(view.all("[data-entry]")[0]!, "ContextMenu");
+    await view.press(label);
+  };
+  const clock = new FakeClock(), writings = new Writings(editor.store(), clock);
+  const open = async (label: string) => {
+    await choose(label);
+    const options = h.write.here.find(box => box.options.draft[2] === "edit")!.options;
+    const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, options, { clock, writings, triggers: [] });
+    box.load();
+    await h.world.finish(box.ready);
+    return { box, options };
+  };
+  const { box, options } = await open("Edit");
+  assert.equal(box.headlessField.text, "Crossing at noon");
+  box.headlessField.typeAt(12, 16, "dawn 🌊");
+  options.onCancel!();
+  box.unload();
+  await h.settle();
+  const read = () => h.world.finish(editor.store().get(options.draft));
+  assert.equal((await read())?.text, "Crossing at dawn 🌊");
+  await choose("Discard edit");
+  assert.equal(await read(), undefined);
+  const undo = [...h.dom.win.document.querySelectorAll<HTMLButtonElement>(".orbit-toast button")].find(button => button.textContent?.trim() === "Undo");
+  assert.ok(undo);
+  undo.click();
+  await h.settle();
+  assert.equal((await read())?.base?.revision, options.base?.revision);
+  const resumed = await open("Resume editing");
+  assert.equal(resumed.box.headlessField.text, "Crossing at dawn 🌊");
+  assert.equal(h.write.here.find(box => box.options.draft[2] === "reply")?.area.value, "");
+  resumed.box.unload();
+  await h.settle();
 });
 
 test("Send without asking (question=skipped) sends empty lapsed alongside empty picks, and move.drop sends lapsed across mirror and reopen", async () => {

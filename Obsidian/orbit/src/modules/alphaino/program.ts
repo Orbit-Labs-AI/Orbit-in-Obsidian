@@ -270,7 +270,7 @@ export class Program implements Driver {
       visibleToOthers = this.#sharedAnswer(handoff, readingShared, true);
       const personal = !this.#sharedAnswer(handoff, readingShared) && this.#context.look(as.speaker ?? as).readPrivate() ? this.#context.setting(instructions) : "";
       return {
-        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
+        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal, propose: this.#context.workspace.kind === "team" }, chat, hasTools),
         shared: readingShared,
         leaves: () => {
           if ((privateRead && visibleToOthers) || !this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;

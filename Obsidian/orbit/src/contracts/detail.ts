@@ -9,9 +9,9 @@ export interface Seen<K extends Key = Key> { readonly key: K; readonly title: st
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
-export const act = <I>(by: Operation<I, any, any>, input: NoInfer<I>, expect: readonly Revision[]) => ({ by, input, expect }) as unknown as Act;
+export const act = <I, O, P>(by: Operation<I, O, P>, input: NoInfer<I>, expect: readonly Revision[]) => ({ by, input, expect }) as Act;
 
-export type Send = <O>(act: { readonly by: Operation<any, O, any>; readonly input: unknown; readonly expect?: readonly Revision[] }, event: unknown, options?: Omit<Options, "press" | "expect">) => PromiseLike<Done<O>>;
+export type Send = <I, O, P>(act: { readonly by: Operation<I, O, P>; readonly input: NoInfer<I>; readonly expect?: readonly Revision[] }, event: unknown, options?: Omit<Options, "press" | "expect">) => PromiseLike<Done<O>>;
 /** The press of a person goes with every act that is made of it. The gate takes a press only once, so of several acts it goes with the first. */
 export function sends(speaker: Pick<Speaker, "call">, pressed: (event: unknown) => Gesture | undefined): Send {
   const spent = new WeakSet<Gesture>();
@@ -47,7 +47,7 @@ export type Values = Readonly<Record<string, unknown>>;
 export interface FieldData {
   readonly name: Name;
   readonly alone?: Name;
-  readonly type: Type<any>;
+  readonly type: Type<unknown>;
   readonly icon?: string;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
@@ -154,7 +154,7 @@ function sound(data: ItemData): ItemData {
 }
 
 export const itemKind = <const K extends string>(kind: K) => ({
-  field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
+  field: <const T extends Type<unknown>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
     readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act; readonly notes?: (item: Seen<Key<K>>, paths: readonly string[]) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
@@ -230,7 +230,15 @@ export interface Row {
 }
 /** From the few rows that stand here to all of them, at the place where they are at home. It leaves the dialog. */
 export interface Whole { readonly name: Name; readonly act: Act }
+export interface SplitPart {
+  readonly name: Name;
+  readonly field: string;
+  readonly limit: number;
+  steps(text: string): readonly { readonly title: string; readonly step: string }[];
+  act(parent: Seen, into: readonly { readonly title: string; readonly step?: string }[]): Act;
+}
 export interface PartCode {
+  readonly split?: SplitPart;
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[], whole?: Whole) => void) => Stop;
   readonly draw?: Draw;
   /** What it says about itself, complete by itself, such as "3 of 4 have voted": its word in the folded line, or in the centre one more clause of the sentence. Null: there is nothing to say, and a part that draws itself isn't there. */

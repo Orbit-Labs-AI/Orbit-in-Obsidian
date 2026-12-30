@@ -58,6 +58,7 @@ export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeptAfterDelete } from "./parts/kept-after-delete/kept-after-delete.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";
 export { menu, type Lines } from "./parts/menu/menu.ts";
+export { choiceMenu } from "./parts/menu/choices.ts";
 export type { Line, Section } from "./parts/menu/lines.ts";
 export { list, type ListProps } from "./parts/list/list.ts";
 export type { RowStay } from "./rowset.ts";

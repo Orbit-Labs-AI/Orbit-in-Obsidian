@@ -5,11 +5,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Hand } from "../../e2e/hand.ts";
+import { Hand, MOD } from "../../e2e/hand.ts";
 import { logRoot } from "../../../src/shared/orbit-root.ts";
 
 const runFile = promisify(execFile);
-const MOD = process.platform === "darwin" ? 4 : 2;
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export const CONTENT = {

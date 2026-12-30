@@ -1,5 +1,5 @@
 import {
-  ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
+  ambiguousPart, copyBrowser, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
 import { goingRule, localRights, type Going } from "../../contracts/access.ts";
@@ -174,10 +174,10 @@ export default implement(guardModule, (context, caller) => {
   let founding = !!maintainersPart.snapshot().founders?.length;
   let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context, founding);
   let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
-  const current = () => {
+  const current = (notified = false) => {
     const team = context.newest(settings), local = context.newest(deviceSettings), prot = context.newest(protectedRules);
     const resolving = !!maintainersPart.snapshot().founders?.length;
-    if (team !== teamStamp || local !== localStamp || prot !== protStamp || founding !== resolving) {
+    if (notified || team !== teamStamp || local !== localStamp || prot !== protStamp || founding !== resolving) {
       founding = resolving;
       rules = policy(context, founding);
       teamStamp = team;
@@ -206,7 +206,7 @@ export default implement(guardModule, (context, caller) => {
   }));
   context.defer(() => stopAccess());
   const refresh = () => {
-    const updated = current();
+    const updated = current(true);
     if (JSON.stringify(updated) === JSON.stringify(announced)) return;
     announced = updated;
     changed();
@@ -372,6 +372,12 @@ export default implement(guardModule, (context, caller) => {
   return {
     gives: {
       ...teamUi(context),
+      "guard.kept-files": (_, show) => show([{
+        kind: "row", id: "guard.browse-copies", name: copyBrowser.name,
+        what: { zh: "查看过去 30 天内替换或移除文件前保留的副本。这些副本只保存在本机。", en: "Review copies saved before files were replaced or removed in the last 30 days. They stay on this device." },
+        control: { words: { zh: "浏览", en: "Browse" }, act: { opens: copyBrowser, name: copyBrowser.name } },
+      }]),
+      "guard.copy-browser": async (screen, stay) => { (await import("./copies.ts")).browseCopies(screen, stay); },
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
       "guard.places": team.place,

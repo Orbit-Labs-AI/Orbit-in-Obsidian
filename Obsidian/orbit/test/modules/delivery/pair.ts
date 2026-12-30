@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext } from "node:test";
+import { anchorStand, engine } from "../comment/anchor-stand.ts";
 import { agentModule, BUILT_IN, drivers, type Handoff, type Why } from "../../../src/contracts/agent.ts";
 import { answering, type Answering } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
@@ -47,6 +48,7 @@ export class Mac {
   provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
   messages = false;
+  passages = false;
   /** Whether its log is signed as on a real device; whom a message counts for hangs on it. */
   signs = false;
   kind: "team" | "solo" = "team";
@@ -78,8 +80,9 @@ export class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
-      ...this.messages ? modules.filter(({ of }) => messageParts.includes(of.id)) : this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
+      ...this.messages ? modules.filter(({ of }) => messageParts.includes(of.id)).map(part => this.passages && part.of === anchorStand.of ? anchorStand : part) : this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
+        ...this.passages && { anchors: () => engine },
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
       ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && of.id !== "access" && (!this.tasks || !taskParts.includes(of.id)) && (!this.provider || of.id !== "standindoor")) : [sample],

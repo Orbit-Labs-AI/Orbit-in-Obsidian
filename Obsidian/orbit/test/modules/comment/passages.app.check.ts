@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type OrbitAppSession } from "../../e2e/app.ts";
-import { pastFirstPage } from "../../e2e/hand.ts";
+import { MOD, pastFirstPage } from "../../e2e/hand.ts";
 import { chooseStatus, pressCommentAction, pressThreadBack, useCommentDialog } from "./surfaces.ts";
 
 const NOTE = "Notes/Harbour.md";
@@ -53,7 +53,7 @@ async function key(session: OrbitAppSession, name: "Enter" | "Escape", modifiers
   const code = name === "Enter" ? 13 : 27;
   for (const type of ["keyDown", "keyUp"]) await session.host.cdp!.send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers });
 }
-const send = (session: OrbitAppSession) => key(session, "Enter", process.platform === "darwin" ? 4 : 2);
+const send = (session: OrbitAppSession) => key(session, "Enter", MOD);
 const command = (session: OrbitAppSession) => session.host.eval(() => { (globalThis as any).app.commands.executeCommandById("orbit:comment.open-new"); });
 const selectWords = (session: OrbitAppSession, words: readonly string[]) => session.host.eval((all: readonly string[]) => {
   const { editor } = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view, text = editor.getValue() as string;

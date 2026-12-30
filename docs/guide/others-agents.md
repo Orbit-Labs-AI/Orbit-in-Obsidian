@@ -2,26 +2,43 @@
 
 English | [简体中文](others-agents.zh-CN.md)
 
-To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note or a [shared message](messages.md#write-a-message) on the message board. The agent runs on the device you choose and replies in the same thread or under the message. Only people who can read that thread or message can read the question and answer.
+Ask another member’s **AlphainO** in a [shared comment](comment.md#write-a-comment) or [message](messages.md#write-a-message). It runs on the computer you select, uses its owner’s model account and replies in the same place. Team delivery uses Git sync on computers.
+
+Keep private information out of the request. People with access to the shared files or Git history may be able to read copies of the exchange.
 
 ## Say who may ask your agents
 
-Only your built-in **AlphainO** accepts colleagues' requests, and only after both devices are confirmed and you allow remote requests on your device ([Decide what agents may do](agents.md#see-your-agents)). When a request reaches your device, look under the comment. **Your approval is needed** means the agent hasn't started. Check the question and who sent it. **Allow once** and **Decline** apply just to this request.
+Only the built-in AlphainO accepts other members’ requests. First [confirm both devices](join.md#have-your-device-confirmed) and [allow requests](agents.md#see-your-agents) on the receiving computer.
 
-Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** clears that standing permission so future requests wait for you again. If you chose **Always decline this device**, choose **Ask me again** to clear the refusal. The next request waits for your approval. In advanced agent settings, **Daily remote requests** caps accepted requests from other people per device and local day (20 by default; `0` blocks all requests from colleagues), even for always-allowed devices. Once the day’s number is reached, each further request waits for you with **Allow once** and **Decline**; its question says that this device has reached its daily remote request limit.
+When **Your approval is needed** appears below a comment or message, work hasn’t started. Check the sender and the question. You pay for any model use.
+
+- **Allow once** and **Decline** apply only to this request.
+- **Always allow this device** lets the same device ask this agent again without waiting. **Stop allowing this device** restores the approval step.
+- After **Always decline this device**, choose **Ask me again** to return to deciding each time.
+
+In advanced agent settings, **Daily remote requests** limits how many requests from other people this device can answer automatically (20 by default). The count resets at local midnight and excludes your own devices. Once you reach the limit, choose **Allow once** or **Decline** for each further request. At `0`, every request from a colleague needs your approval, even from a device you always allow.
+
+## Share a memory or allow it in a shared answer
+
+To let your agent use a sentence in an answer, you don’t need to share the whole memory. A shared answer can repeat the sentence you allowed, without its source or details. [Check what each choice reveals](memory.md#correct-it-or-let-it-be-forgotten) before allowing it.
 
 ## Ask, and see who pays
 
-In the comment box, type `@` and choose the agent; when writing a message, pick the agent as a recipient or with `@` outside quotes and code. Pasting a name won't send a request. If two agents have the same name, check whose agent it is and which device it runs on.
+In a comment or reply, type `@` and select the agent. In a message, check the recipients or select it with `@` outside quotes and code. Pasting a name doesn’t send a request. Check the owner and device. If the same agent appears on two devices, remove the conflicting picks and choose one.
 
-Read the line above the button before posting. It shows whose model account the agent will use and lets you pick the model and thinking level (or choose **Don’t ask it, keep only the name**). A colleague’s request leaves out private quotes even in a shared note. The first time you ask a colleague’s agent on that device, check the words and who pays, then press **Send request**.
+Check the payer above the send button. Choose a model and thinking level where offered. In a comment, **Don’t ask it, keep only the name** leaves a mention without a request. The first time you ask that member’s agent on that device by comment or message, check the text and who pays, then press **Send request**. The agent can read the shared thread and related material, but private quotes stay out even in a shared note.
+
+In a shared note, pick one colleague’s agent with `@` or choose it in **Ask an agent here**. Check the question and press **Send**. The team can read the question and answer in a comment on that paragraph. If you also picked your own agent, it answers below the paragraph. In a private note, **Ask by message** opens the message composer for that agent without copying the note.
+
+In a private chat, use `@` to pick a colleague’s agent. Check the exact words and who pays before you press **Send**. Only those words go into a new message. Earlier turns, attachments and selected passages stay in the chat. The line below your question changes when the agent answers. Press **Open** to read the reply.
+
+Your agent can suggest a question in a separate paragraph, for example: “`@{Alice@AlphainO}` Which figures changed?” Choose **Review proposed question** to see the recipient, the question and whose model credits it might use. Nothing goes out unless you press **Send**. The recipient’s rules still decide whether the agent runs.
 
 ## See how far it has come
 
-Read the line below your comment or message. **Sent. Nothing heard yet** means you have no receipt yet. The other device may be asleep or offline. **Received on the other device** means the request arrived, not that work has started.
-
-You can press **Withdraw** until a start is reported. Wait for a reply to the withdrawal. **Working** means the agent has started. When you see **Answered**, read the reply in the thread.
+- **Sent. Nothing heard yet** means there’s no receipt. The other device may be asleep or offline. **Received on the other device** confirms delivery, not a start.
+- Until **Working** appears, you can press **Withdraw**. Cancellation takes effect only when the receiving device confirms it. At **Answered**, read the reply under your comment or message.
 
 ## When it is refused
 
-If you see **Couldn’t answer**, read the reason below the comment or message. A request can be declined or expire before the agent starts. If the reason says that the colleague’s device has taken its requests for today, try again after local midnight on that device. If the device is unconfirmed, [check its identity](join.md#have-your-device-confirmed) before trusting it. A run that fails, is stopped or is refused on the colleague's device also ends with this reason, so you can ask again; an answer that already arrived still stands.
+At **Couldn’t answer**, read the reason. A request can be declined, fail, stop or expire if it hasn’t started within 7 days. An unavailable model isn’t silently replaced. Check an unconfirmed device’s identity before trusting it. For a daily limit, try again after midnight on the receiving device. Asking again doesn’t remove a reply already received.
