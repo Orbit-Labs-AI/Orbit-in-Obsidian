@@ -17,6 +17,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
+- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
