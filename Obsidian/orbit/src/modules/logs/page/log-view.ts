@@ -19,7 +19,7 @@ type Filter = { readonly kind?: LogKind; readonly person?: string; readonly agen
 
 const PAGE = 100;
 const words = {
-  label: ["日志", "Log"], who: ["谁", "Who"], when: ["时间", "Time"], day: ["哪一天", "Which day"],
+  label: ["日志", "Log"], who: ["谁", "Who"], when: ["时间", "Time"], failed: ["失败", "Failed"], day: ["哪一天", "Which day"],
   search: ["搜索这一天", "Search this day"], filter: ["筛选", "Filter"], undo: ["撤销", "Undo"], again: ["重试", "Try again"], clear: ["全部清除", "Clear all"],
   elsewhere: ["来自其他设备和同步", "From other devices and sync"],
   oneWho: ["只看某人或某个 Agent", "Only one person or agent"], mineOrAgent: ["只看自己或某个 Agent", "Only me or one agent"], oneItem: ["只看某个条目", "Only one item"],
@@ -32,7 +32,6 @@ const words = {
 } as const satisfies Record<string, Words>;
 
 const id = (one: LogEntry) => one.id, title = (one: LogEntry) => pair(one.title);
-const sign = (one: LogEntry) => one.kind === "failed" && h(StateMark, { state: "failed", words: "hidden" });
 const more = (one: LogEntry) => one.reason && asWritten(one.reason);
 
 export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.input>, el: HTMLElement, revisions: (of: "incidents" | "runs") => readonly Revision[]): () => Child {
@@ -67,10 +66,11 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const actions = (one: LogEntry): readonly ToolbarAction[] => { const back = undo(one); return back ? [{ id: "undo", icon: "undo-2", label: words.undo, onPress: back }] : []; };
   const name = (one: LogEntry) => title(one)[here.zh() ? 0 : 1];
   const clock = (at: string) => new Intl.DateTimeFormat(here.zh() ? "zh-CN" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
-  const facts: readonly Fact<LogEntry>[] = [
-    { id: "who", name: words.who, width: 132, draw: one => one.by && who(one.by) },
-    { id: "when", name: words.when, width: 56, end: true, draw: one => clock(one.at) },
-  ];
+  const byFinger = () => ground.host.hands.value.form === "phone";
+  const failedFact: Fact<LogEntry> = { id: "failed", name: words.failed, width: 88, draw: one => one.kind === "failed" ? h(StateMark, { state: "failed", label: words.failed }) : null };
+  const whoFact: Fact<LogEntry> = { id: "who", name: words.who, width: 132, draw: one => one.by && who(one.by) };
+  const whenFact: Fact<LogEntry> = { id: "when", name: words.when, width: 56, end: true, draw: one => clock(one.at) };
+  const facts: readonly Fact<LogEntry>[] = byFinger() ? [whoFact, failedFact, whenFact] : [failedFact, whoFact, whenFact];
 
   life.on(el, "keydown", event => {
     const at = event.target as HTMLElement;
@@ -110,7 +110,6 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
     ];
   };
   /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */
-  const byFinger = () => ground.host.hands.value.form === "phone";
   const lines = (): readonly Line[] => {
     const now = filter.peek();
     return [
@@ -137,7 +136,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
     const rows = (answer?.entries ?? []).filter(one => !typed || [...title(one), one.reason, ...one.by ? who(one.by) : []].some(text => text && foldText(text).includes(typed)));
     const body = !answer ? !failed && h(LoadingState, { shape: "rows", count: 8 })
       : rows.length === 0 ? nothing(answer, narrowed !== null || !!typed)
-      : list<LogEntry>({ label: words.label, place: "logs.log", rows, id, name, title, sign, more, facts, actions, onOpen, empty: null });
+      : list<LogEntry>({ label: words.label, place: "logs.log", rows, id, name, title, more, facts, actions, onOpen, empty: null });
     return h(Page, {
       ...head(),
       act: { label: dayWords(day.value ?? today(), today()), icon: "calendar", tone: "quiet", onPress: pickDay },

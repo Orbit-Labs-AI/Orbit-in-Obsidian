@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Run one part from the repository root. Each starts Obsidian Desktop with a fresh profile and a synthetic vault. Run one at a time.
+Run one check or one part from the repository root as `node Obsidian/orbit/test/<module>/<name>.app.check.ts [part] [folder for pictures]`: the scenario first, then the folder for pictures, which may also come from `ORBIT_APP_PICTURES`. An unknown scenario ends the check with the list of parts in its `appParts`. A round (`npm run test:apps`) starts each declared part as `node FILE PART` and a check without `appParts` once without a part. Only `appCheckArgs` in `test/kit/app-parts.ts` reads `process.argv` for a check. Every check that starts Obsidian Desktop uses a fresh profile and a synthetic vault; run checks by hand one at a time.
 
 ```sh
 node Obsidian/orbit/test/e2e/touch.app.check.ts phone
@@ -30,7 +30,7 @@ One emulator boot per attempt runs the phone steps, not the desktop, split or ta
 ## Add a module
 
 1. Export a `TouchStep` in `test/modules/<module>/touch.ts`. Start from the [settings example](../modules/config/touch.ts). Use the public command to enter the page and a tap to perform the action.
-2. Import the step in [touch.app.check.ts](touch.app.check.ts) and add it to the relevant steps. Leave the page ready for the next module. The literal `appParts` array lets `npm run test:apps -- --at-once 1` discover each part separately.
+2. Import the step in [touch.app.check.ts](touch.app.check.ts) and add it to the relevant steps. Leave the page ready for the next module. Declare every scenario the check accepts in a literal `appParts` array and read its command line only through `appCheckArgs(appParts)` from `test/kit/app-parts.ts` (scenario first, then the optional folder for pictures, which `ORBIT_APP_PICTURES` can supply). The literal `appParts` array lets `npm run test:apps -- --at-once 1` discover each part separately.
 3. Check an effect that was absent before the tap. The predicate runs inside Obsidian: pass values as arguments rather than capturing local variables.
 
 [Touch](touch.ts) extends [Hand](hand.ts). Use `tap`, `longPress`, `swipe(selector, dx, dy)` and `turn()` for gestures. `write` taps the field and reports a 336 px keyboard until `keyboard(0)`. Use `visible` on content and `target` on the actual hit area, such as a label rather than the input inside it. They check the screen edges, keyboard and overlapping elements. `target` also checks 44 px on both axes; `action` adds a tap and verifies the result. Layout problems are reported together at the end. Set `ORBIT_APP_PICTURES` to keep screenshots.
