@@ -291,7 +291,7 @@ export const createTask = operation({
 });
 
 export const promoteCheckbox = operation({
-  id: "task.promote-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
+  id: "task.promote-checkbox", feature: "task.checkbox", does: "reach", stays: "here", agent: "may", resumes: true,
   name: { zh: "把复选框变成任务", en: "Turn a checkbox into a task" },
   what: { zh: "为普通复选框安排日期、优先级、负责人或子任务，把任务编号写回原来的那一行。", en: "Give a plain checkbox a date, priority, assignee or subtask. Mark its original line with the task ID." },
   input: shape({ file, at: boxAt, due: draft.due, priority: maybe(priority), assignees: maybe(assignees), subtasks: maybe(list(newTask, limits.members)) }),

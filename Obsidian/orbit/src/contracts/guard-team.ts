@@ -692,7 +692,7 @@ export const pinSignersOp = operation({
 });
 
 export const sortPrivateNow = operation({
-  id: "guard.sort-private", feature: "guard.private-sort", does: "reach", agent: "may",
+  id: "guard.sort-private", feature: "guard.private-sort", does: "reach", stays: "here", agent: "may",
   when: teamComputerGit, uses: [guardGit],
   name: { zh: "整理 Git 忽略文件到私有文件夹", en: "Move Git-ignored files into the private folder" },
   what: {

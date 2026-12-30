@@ -134,6 +134,19 @@ const closeQuestion = async () => {
   await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
 };
 
+/** Lets AlphainO ask for these changes below an answer, as a chat shows it. */
+const askBelow = (slot: string, steps: readonly unknown[], why: string) => hand.run((slot: string, steps: readonly unknown[], why: string) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, stepsPoint = orbit.part("tool").of.points.find((p: any) => p.id === "tool.steps");
+  let entry: any = null;
+  orbit.me.items(stepsPoint, (items: any[]) => { entry = items[0]?.code ?? null; })();
+  const ac = new AbortController(), box = ((window as any).__toolRuns ??= {});
+  box[slot] = { ac, done: false, out: null, err: null };
+  entry.run({ run: orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent", ac.signal), key: "walk-below-" + slot, on: "request:walk-below", steps, why }, ac.signal).then(
+    (out: any) => { box[slot].done = true; box[slot].out = out; },
+    (err: any) => { box[slot].done = true; box[slot].err = String(err?.message ?? err); },
+  );
+}, slot, steps, why);
+
 const listApprovals = () => hand.run(() => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.approvals");
@@ -394,17 +407,17 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await closeQuestion();
 
     const deletion = await deletionOf({ kind: "book", title: "Summer Moorings Atlas", authors: [{ family: "Chen", given: "Lin" }], issued: "2027" });
-    await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion, { operation: "card.fetch", input: { url: "https://harbour.example/atlas" } }], "The atlas has a new edition.");
+    await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion, { operation: "document.create", input: { title: "Autumn fees" } }, { operation: "card.fetch", input: { url: "https://harbour.example/atlas" } }], "The atlas has a new edition.");
     const grave = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!, line = card.querySelector<HTMLElement>(".orbit-tool-reason")!, allow = card.querySelector<HTMLElement>("button[data-tone=danger]");
       const quiet = card.querySelector<HTMLElement>(".orbit-sentence-pattern")!, focused = document.activeElement as HTMLElement;
       return { words: [...card.querySelectorAll<HTMLElement>(".orbit-tool-reason")].map(one => one.innerText), colour: getComputedStyle(line).color, quiet: getComputedStyle(quiet).color, ink: getComputedStyle(document.querySelector(".orbit-dialog-title")!).color, allow: allow?.innerText.trim(), focus: focused.getAttribute("type") ?? focused.innerText };
     });
-    assert.deepEqual([grave.words, grave.allow, grave.focus], [["It writes a file into this vault, which Orbit can’t take back.", "It leaves Orbit and can’t be taken back."], "Allow", "checkbox"]);
+    assert.deepEqual([grave.words, grave.allow, grave.focus], [["It writes a file into this vault, which Orbit can’t take back.", "It happens in this vault or on this device, and Orbit may not be able to take it back.", "It leaves Orbit and can’t be taken back."], "Allow", "checkbox"]);
     assert.equal(new Set([grave.colour, grave.quiet, grave.ink]).size, 3, `only what can't be taken back has the colour of a warning: ${JSON.stringify(grave)}`);
     await hand.picture("8-for-good-1100-en-light");
     await setView(1100, 800, "zh", true);
-    await hand.until("zh title", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
+    await hand.until("zh title", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 4 项修改");
     await hand.picture("8-for-good-1100-zh-dark");
     await setView(1100, 800, "en", false);
 
@@ -493,32 +506,11 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
 
     await callMe("tool.create-approval", { agent: "alphaino", rule: { kind: "ask", operation: "task.create" } }, true);
     await hand.run(() => { document.getElementById("walk-typing-input")!.focus(); });
-    await hand.run(() => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const stepsPoint = orbit.part("tool").of.points.find((p: any) => p.id === "tool.steps");
-      let entry: any = null;
-      const stop = orbit.me.items(stepsPoint, (items: any[]) => { entry = items[0]?.code ?? null; });
-      stop();
-      const ac = new AbortController();
-      const speaker = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent", ac.signal);
-      const pending = entry.run({
-        run: speaker,
-        key: "walk-below-focus",
-        on: "request:walk-below",
-        steps: [
-          { operation: "task.create", input: { title: "Check storm buoys" } },
-          { operation: "task.create", input: { title: "Order two spare lamps", due: "2027-03-01", priority: "high" } },
-          { operation: "task.create", input: { title: "Charge the old lamps", parent: { $step: 2, get: "task" } } },
-        ],
-        why: "Three things are left before the winter.",
-      }, ac.signal);
-      const box = ((window as any).__toolRuns ??= {});
-      box.focus = { ac, done: false, out: null, err: null };
-      pending.then(
-        (out: any) => { box.focus.done = true; box.focus.out = out; },
-        (err: any) => { box.focus.done = true; box.focus.err = String(err?.message ?? err); },
-      );
-    });
+    await askBelow("focus", [
+      { operation: "task.create", input: { title: "Check storm buoys" } },
+      { operation: "task.create", input: { title: "Order two spare lamps", due: "2027-03-01", priority: "high" } },
+      { operation: "task.create", input: { title: "Charge the old lamps", parent: { $step: 2, get: "task" } } },
+    ], "Three things are left before the winter.");
 
     await hand.until("inline question appears without stealing focus", () => !!document.querySelector("#walk-below-host .orbit-tool-headline"));
     const activeId = await hand.run(() => document.activeElement?.id ?? "");
@@ -543,6 +535,16 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await setView(1100, 800, "en", false);
     await hand.press("decline inline question", "Don’t allow");
     await waitRun("focus");
+
+    await askBelow("export", [{ operation: "cite.export-references", input: { path: "Harbour.bib" } }], "For the printers.");
+    await hand.until("the export is asked for", () => document.querySelector<HTMLElement>("#walk-below-host .orbit-tool-headline")?.innerText.includes("Harbour.bib"));
+    await new Promise(done => setTimeout(done, 600));
+    await hand.press("allow the export", "Allow");
+    assert.equal((await waitRun("export")).state, "done");
+    await hand.reach("take the answer back", () => [...document.querySelectorAll<HTMLElement>("#walk-below-host button")].find(one => one.innerText.trim() === "Take back all 3"));
+    await hand.until("the reason stands there", () => document.getElementById("walk-below-host")!.innerText.includes("Stayed as it is: The file is in this vault; delete it yourself if you don’t need it"));
+    assert.equal(await hand.run(() => document.getElementById("walk-below-host")!.innerText.includes("changed again since")), false, "nobody has changed the file since");
+    await hand.picture("11-taken-back-1100-en-light");
     await hand.run(() => { (window as any).__walkBelowCleanup?.(); });
   }],
 

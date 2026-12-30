@@ -159,7 +159,7 @@ export const recordHold = operation({
   input: batch, output: held, writes: [setStop],
 });
 export const syncHold = operation({
-  id: "sync.hold", feature: "sync.holds", does: "reach", agent: "may",
+  id: "sync.hold", feature: "sync.holds", does: "reach", stays: "here", agent: "may",
   name: { zh: "暂缓同步一批修改", en: "Hold sync for a batch of changes" },
   what: { zh: "记录操作并等待当前同步结束。整批修改完成后用返回的编号继续同步。", en: "Records the operation and waits for the current sync to finish. Release the returned ID when the batch is complete." },
   input: batch, output: held, says: (input, language) => input.for[language],
@@ -222,7 +222,7 @@ export const recordChoice = operation({
   input: shape(decisions.fields), writes: [writes(decisions, { create: true, fields: ["version"] })],
 });
 export const chooseDevice = operation({
-  id: "sync.choose-device", feature: "sync.damaged-device-choice", does: "reach", agent: "asks", when: { device: "computer" },
+  id: "sync.choose-device", feature: "sync.damaged-device-choice", does: "reach", stays: "here", agent: "asks", when: { device: "computer" },
   name: { zh: "重新选择本机同步方式", en: "Choose sync again on this device" },
   what: { zh: "保留损坏的设置副本，然后保持关闭或启用 Git 同步。", en: "Keeps a copy of damaged settings, then leaves sync off or enables Git sync." },
   input: shape({ enabled: flag() }), output: shape({ enabled: flag() }),

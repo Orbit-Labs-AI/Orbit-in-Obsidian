@@ -80,7 +80,7 @@ export const restartBuild = operation({
   input: shape({ action: maybe(one("cancel")) }), example: { input: {} },
 });
 const releaseAction = (id: `system.${string}`, name: { en: string; zh: string }, copy = false) => operation({
-  id, name, feature: news, does: "reach", agent: "may", uses: copy ? [clipboard] : [builds],
+  id, name, feature: news, does: "reach", agent: "may", uses: copy ? [clipboard] : [builds], ...copy && { stays: "here" as const },
   what: copy ? { zh: "复制已核实版本的更新说明，供智能体使用。", en: "Copy instructions for an agent to update to the verified version." }
     : { zh: "在浏览器中打开 Orbit 的官方页面。", en: "Open the official Orbit page in your browser." },
   says: (_, language) => name[language], input: shape({}), example: { input: {} },

@@ -182,6 +182,7 @@ export const patchNote = operation({
   id: "docmodel.patch",
   feature: "docmodel.patch",
   does: "reach",
+  stays: "here",
   agent: "may",
   uses: [pages],
   name: { en: "Change blocks of a note", zh: "修改笔记中的块" },
