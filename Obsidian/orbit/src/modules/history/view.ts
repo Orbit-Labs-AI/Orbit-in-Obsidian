@@ -11,9 +11,9 @@ import { textVersionOf } from "./texts.ts";
 import { WORDS } from "./view-words.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
+  ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, Icon, list,
   LoadingState, choiceMenu, mount, Page, PersonMark, state, Time, toast, UnfoldingAction,
-  type Decision, type Line, type Option, type Passage, type Words,
+  type Decision, type Line, type ListProps, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, restorePassage, type RestorePassage } from "./place.ts";
 import {
@@ -66,6 +66,26 @@ export function findNoteTask(rows: Iterable<Pick<Task, "key" | "home">>, files: 
     if (home?.as === "note" && files.includes(home.file)) return key;
   }
   return null;
+}
+
+export function versionColumns(say: (words: Words) => string): Pick<ListProps<DisplayRow>, "name" | "more" | "sign" | "unread" | "facts"> {
+  return {
+    name: ({ primary }) => primary.message || authorLabelOf(primary.by) || say(pair(sources[primary.source])),
+    sign: ({ primary }) => {
+      const name = authorLabelOf(primary.by);
+      return name ? h(PersonMark, { name, words: "none" }) : h(Icon, { name: primary.source === "git" ? "git-commit" : "history" });
+    },
+    more: ({ primary, hasNew, folded }) => {
+      const { message, by, source } = primary, who = authorLabelOf(by);
+      const parts = [
+        message && who, (message || who) && say(pair(sources[source])), hasNew && say(WORDS.newBadge),
+        folded.length > 0 && say(fill(["另 {n} 版", "{n} more"], { n: folded.length })),
+      ];
+      return parts.filter(Boolean).join(say(["，", ", "]));
+    },
+    unread: row => row.hasNew,
+    facts: [{ id: "at", name: WORDS.timeCol, width: 48, end: true, draw: row => asWritten(clockOf(row.primary.at)) }],
+  };
 }
 
 export function createHistoryView(deps: HistoryViewDeps): Draw {
@@ -588,22 +608,8 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           group: row => dayKeyOf(row.primary.at),
           groups: dayGroups.value,
           id: row => row.id,
-          name: row => row.primary.message || authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source])),
-          more: row => {
-            const { message, by, source } = row.primary, who = authorLabelOf(by);
-            const said = [message && who, (message || who) && say(pair(sources[source]))].filter(Boolean).join(" · ");
-            return said ? asWritten(said) : null;
-          },
-          sign: row => h(PersonMark, { name: authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source])), words: "none" }),
-          unread: row => row.hasNew,
+          ...versionColumns(say),
           onOpen: row => selectRow(row),
-          after: row => {
-            const parts: string[] = [];
-            if (row.hasNew) parts.push(say(WORDS.newBadge));
-            if (row.folded.length) parts.push(say(fill(["另 {n} 版", "{n} more"], { n: String(row.folded.length) })));
-            return parts.length ? parts.join(" · ") : null;
-          },
-          facts: [{ id: "at", name: WORDS.timeCol, width: 48, end: true, draw: row => asWritten(clockOf(row.primary.at)) }],
           actions: row => row.folded.length
             ? [{
               id: "fold",
