@@ -371,10 +371,13 @@ export const toasts: readonly Proof[] = [
     await say(screen, "七");
     await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
     await screen.rest(60);
-    assert.deepEqual(await heard(screen), [], "below a dialog the Undo cannot be used yet, and what came after it waits behind it");
+    assert.deepEqual(await heard(screen), ["已复制"], "an answer without an action is told at once even over a dialog");
+    await screen.move({ x: 5, y: 5 });
     await screen.key("Escape");
     await screen.rest(300);
-    assert.deepEqual(await heard(screen), ["已归档七"]);
+    assert.deepEqual(await heard(screen), []);
+    await wait(screen, 5);
+    assert.deepEqual(await heard(screen), ["已归档七"], "after the answer expires, the Undo returns and is told");
     await say(screen, "八");
     await screen.rest(60);
     assert.deepEqual(await heard(screen), ["已归档八"]);
@@ -432,19 +435,34 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["五"], []]);
   } },
-  { name: "a plain notice waits behind an Undo until its ten seconds are over, and has its own time then", async run({ screen }) {
+  { name: "an answer stands before an Undo, which returns with its time left; what arrives by itself waits behind the Undo", async run({ screen }) {
     await screen.run(stand);
     await say(screen, "一");
     await wait(screen, 3);
     await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
     await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 3);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 2);
     assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 5);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await press(screen, 1);
+    await screen.move({ x: 5, y: 5 });
+    await screen.rest(40);
+    assert.deepEqual([await did(screen), await texts(screen)], [["一"], []]);
+    await say(screen, "二");
+    await wait(screen, 3);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "calendar.day", text: ["1 项今天到期", "1 due today"], arrives: true }); });
+    await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已归档二"]);
     await wait(screen, 6);
-    assert.deepEqual(await texts(screen), ["已归档一"]);
+    assert.deepEqual(await texts(screen), ["已归档二"]);
     await wait(screen, 2);
-    assert.deepEqual(await texts(screen), ["已复制"]);
+    assert.deepEqual(await texts(screen), ["1 项今天到期"]);
     await wait(screen, 2);
-    assert.deepEqual(await texts(screen), ["已复制"]);
+    assert.deepEqual(await texts(screen), ["1 项今天到期"]);
     await wait(screen, 3);
     assert.deepEqual(await texts(screen), []);
   } },
@@ -545,17 +563,30 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual({ bottom: inView.bottom, overCard: inView.overCard, overChat: inView.overChat }, { bottom: 602, overCard: false, overChat: false }, "a chat input in the views still lifts the notice above it without being hoisted by the margin card");
     await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
   } },
-  { name: "over a dialog that leaves no free corner only a failure and an Undo are shown; a plain notice waits until it is closed", async run({ screen }) {
+  { name: "over a dialog that leaves no free corner an answer to a press stands where nothing can be pressed or written; what arrives by itself waits", async run({ screen }) {
     for (const [width, height, touch] of [[1100, 800, false], [390, 844, true]] as const) {
       await screen.size(width, height, touch);
       await screen.run(() => { orbit.clear(); });
       await screen.run(stand);
       await screen.run(front);
-      await cover(screen);
-      const plain = () => screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "news", text: ["等你决定", "Waits for you"], action: { label: ["打开", "Open"], onPress: () => {} } }); });
+      await cover(screen, RIGHT);
+      await screen.run(() => {
+        const composer = document.createElement("div");
+        composer.className = "orbit-composer";
+        composer.style.cssText = "position:absolute;left:20px;bottom:20px;width:240px;height:60px";
+        composer.append(document.createElement("textarea"));
+        document.querySelector(".modal")!.append(composer);
+      });
+      const plain = () => screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "news", arrives: true, text: ["等你决定", "Waits for you"], action: { label: ["打开", "Open"], onPress: () => {} } }); });
       await plain();
       await screen.rest(60);
       assert.deepEqual(await standing(screen), [], `${width}`);
+      await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "system.clean-device", text: ["已重建设备缓存", "Rebuilt device caches"] }); });
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /已重建设备缓存 top/, `${width}: answer stands over dialog clear of button and composer`);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), [], `${width}: arriving notice still waits after answer closes`);
       await say(screen, "一");
       await screen.rest(60);
       assert.equal((await standing(screen)).length, 1);
@@ -604,7 +635,10 @@ export const toasts: readonly Proof[] = [
     await wait(screen, 16);
     assert.deepEqual(await texts(screen), ["存不下"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
+    await screen.move({ x: 5, y: 5 });
     await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 5);
     assert.deepEqual(await texts(screen), []);
   } },
   { name: "it outlives the view that said it, stands above a dialog, and a press on it closes nothing", async run({ screen }) {
@@ -861,10 +895,10 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(reverse, { corner: 1, foot: 0 });
     await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], ["尚未创建；已保留草稿。"]]);
+    assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], ["已归档一"]]);
     await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);
+    assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], []]);
   } },
   { name: "a refusal on a phone stays readable in a non-blocking banner when every corner covers a control", async run({ screen }) {
     await screen.size(390, 780, true);
