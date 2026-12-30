@@ -26,7 +26,7 @@ Team members can [archive, delete and restore files](files.md) where the rules a
 
 Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. It is saved for your own devices (**On all your devices**), not for the team. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
-If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced settings**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. A verified Git roster takes precedence over a synced list.
+If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced settings**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. If **Team** says it is waiting for the maintainer list, let the team’s records finish syncing. If it identifies an earlier team, ask one of that team’s maintainers to import the list.
 
 ## Show the rules in a note
 
