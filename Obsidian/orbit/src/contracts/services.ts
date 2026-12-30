@@ -342,8 +342,9 @@ export interface PdfPageImage {
 
 export interface OcrPauseGate {
   readonly paused: boolean;
+  readonly signal: AbortSignal;
   pause(cause: string, on: boolean): void;
-  run<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  onOpen(hear: () => void): () => void;
 }
 
 export interface Ocr {
@@ -351,6 +352,7 @@ export interface Ocr {
   readonly gate?: OcrPauseGate | undefined;
   supported(): Promise<boolean>;
   recognize(image: Uint8Array, signal: AbortSignal): Promise<string>;
+  report?(error: unknown): Promise<void>;
 }
 
 export const ocr = service<Ocr>("ocr", {

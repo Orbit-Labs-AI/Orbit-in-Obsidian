@@ -428,6 +428,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     entries.push(offer<Ocr>(ocr, createDesktopOcr({
       processes: processesCtrl.service, command: processesCtrl.ocrCommand, binary: processesCtrl.ocrBinary,
       platform: Platform.isMacOS ? "darwin" : "win32", gate: browserOcrGate(signal),
+      report: error => { attachedOrbit?.report("search.ocr", error); },
     })));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));

@@ -67,7 +67,7 @@ async function openPdf(load: () => Promise<PdfJs | undefined>, bytes: Uint8Array
   catch { throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]); }
   if (!lib) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
   let pdf: PdfJsDocument;
-  try { pdf = await lib.getDocument({ data: bytes }).promise; }
+  try { pdf = await lib.getDocument({ data: new Uint8Array(bytes) }).promise; }
   catch (error) {
     if (error instanceof Refusal) throw error;
     throw refusalOf(error);
@@ -100,7 +100,8 @@ function pngBytes(dataUrl: string): Uint8Array {
   return bytes;
 }
 
-export function createPdf(load: () => Promise<PdfJs | undefined>, makeCanvas?: (width: number, height: number) => PdfCanvas): Pdf {
+export function createPdf(load: () => Promise<PdfJs | undefined>, makeCanvas?: (width: number, height: number) => PdfCanvas, options?: { readonly renderTimeoutMs?: number }): Pdf {
+  const renderTimeoutMs = options?.renderTimeoutMs ?? 15_000;
   return {
     async *read(bytes, signal) {
       const pdf = await openPdf(load, bytes, signal);
@@ -144,16 +145,35 @@ export function createPdf(load: () => Promise<PdfJs | undefined>, makeCanvas?: (
           if (!context) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
           context.fillStyle = "#ffffff";
           context.fillRect(0, 0, canvas.width, canvas.height);
-          try { await page.render({ canvasContext: context, viewport, background: "#ffffff" }).promise; }
-          catch (error) {
+          const task = page.render({ canvasContext: context, viewport, background: "#ffffff" });
+          const stop = AbortSignal.any([signal, AbortSignal.timeout(renderTimeoutMs)]);
+          const cancel = () => { task.cancel?.(); };
+          if (stop.aborted) cancel();
+          else stop.addEventListener("abort", cancel, { once: true });
+          let done = false;
+          try {
+            await Promise.race([
+              task.promise,
+              new Promise<never>((_resolve, reject) => {
+                const fail = () => reject(signal.aborted ? stoppedPdf() : new Refusal("damaged", listExcerpts.refuses.damaged));
+                if (stop.aborted) fail();
+                else stop.addEventListener("abort", fail, { once: true });
+              }),
+            ]);
+            done = true;
+          } catch (error) {
             if (signal.aborted) throw stoppedPdf();
+            if (error instanceof Refusal) throw error;
             throw refusalOf(error);
+          } finally {
+            stop.removeEventListener("abort", cancel);
+            if (!done) task.cancel?.();
+            page.cleanup?.();
           }
           const image = pngBytes(canvas.toDataURL("image/png"));
           canvas.width = 0;
           canvas.height = 0;
           out.push({ page: number, image });
-          page.cleanup?.();
         }
         return out;
       } catch (error) {

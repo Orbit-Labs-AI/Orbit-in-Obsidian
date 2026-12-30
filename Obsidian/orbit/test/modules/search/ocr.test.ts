@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { settingsTab } from "../../../src/contracts/config.ts";
-import { limits as indexLimits, type FindInput, type LeftOut } from "../../../src/contracts/search.ts";
+import { limits as indexLimits, listExcerpts, type FindInput, type LeftOut } from "../../../src/contracts/search.ts";
 import { ocr, pdf, type Ocr, type Pdf, type PdfPageImage } from "../../../src/contracts/services.ts";
 import { files, Refusal, type Context, type FileChange, type Files, type Item, type Point, type Service } from "../../../src/kernel/index.ts";
 import { memoryKeep, SearchFiles, searchFiles, type WordKeep, type KeptWords } from "../../../src/modules/search/files.ts";
@@ -587,6 +587,6 @@ test("OCR page cap bounds OCR calls and one render pass, and pages beyond cap ar
   assert.ok(list.excerpts.length > 0, "recognized pages are searchable");
   const listed = new Set(list.unread.map(row => row.page));
   for (let p = ocrCalls + 1; p <= 45; p++) assert.ok(listed.has(p), "page " + p + " beyond cap is listed as unread");
-  assert.ok(list.unread.every(row => row.page <= ocrCalls || row.why !== "no-text"), "pages beyond cap are not called pages with no words");
+  assert.ok(list.unread.every(row => (row.page ?? 0) <= ocrCalls || row.why !== "no-text"), "pages beyond cap are not called pages with no words");
   life.abort();
 });

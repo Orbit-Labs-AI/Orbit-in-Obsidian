@@ -5,7 +5,7 @@ import { keepSearch, SearchKeep, type WordsRead } from "../../../src/modules/sea
 import { closedFolders, find, searchMoved, searchStatus, type Answer } from "../../../src/contracts/search.ts";
 import { pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
-import { workers } from "../../../src/contracts/services.ts";
+import { workers, type OcrPauseGate } from "../../../src/contracts/services.ts";
 import { contract, files, give, implement, offer } from "../../../src/kernel/index.ts";
 import { Work } from "../../../src/kernel/work.ts";
 import { createIndex } from "../../../src/workers/index/held.ts";
@@ -17,7 +17,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { noVectors, VectorDisk } from "../../kit/vectors.ts";
 import type { VectorStore } from "../../../src/workers/index/vector-store.ts";
 
-function setup(mobile = false, scope = true, options: { readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>; readonly store?: VectorStore } = {}) {
+function setup(mobile = false, scope = true, options: { readonly readWords?: (file: NamedFile, signal: AbortSignal, background?: boolean) => Promise<WordsRead>; readonly store?: VectorStore; readonly ocrGate?: OcrPauseGate } = {}) {
   const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
   const pool = createFakeWorkers({ signal: life.signal });
   const sent: ToIndex[] = [], reads: string[] = [], errors: unknown[] = [];
@@ -50,6 +50,7 @@ function setup(mobile = false, scope = true, options: { readonly readWords?: (fi
   const progress: string[] = [];
   const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
     ...(options.readWords && { readWords: options.readWords }),
+    ...(options.ocrGate && { ocrGate: options.ocrGate }),
     moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
   keep.guard({ privacy: path => path === "Unknown.md" ? "unknown" : pathPrivacy(path, { folder: "Personal", ignored: false }) });
   if (scope) keep.scope({
@@ -115,6 +116,44 @@ test("without document.scope there is no listing, search or private count, even 
   assert.equal(v.lists(), 0);
   assert.equal(v.sent.length, 0);
   assert.equal(v.keep.closed("Secret.md"), true);
+  v.end();
+});
+
+test("a paused gate defers background picture reads without blocking plain files, and reopening reads the picture once", async () => {
+  const { OcrGate } = await import("../../../src/platform/services/ocr-gate.ts");
+  const gate = new OcrGate();
+  gate.pause("battery", true);
+  const calls: string[] = [];
+  const v = setup(false, true, {
+    store: new VectorDisk().store(),
+    ocrGate: gate,
+    readWords: async (file, _signal, background) => {
+      calls.push(file.path + ":" + (background ? "b" : "f"));
+      if (background && gate.paused && file.path.endsWith(".png")) return { text: null, why: "names-only", deferred: true };
+      return file.path.endsWith(".png")
+        ? { text: "photo lantern words", parts: [{ from: 0, at: "page=1", page: 1 }] }
+        : { text: "hit plain text", parts: [{ from: 0, at: "part=1", page: null }] };
+    },
+  });
+  v.disk.seed("Pics/photo.png", Uint8Array.of(1, 2));
+  v.disk.seed("Docs/plain.txt", "hit plain text");
+  v.keep.meaning({ do: "meaning", home: "home", by: { fingerprint: "one", most: 400 } });
+  await v.world.run(v.world.now + 31_000);
+  for (let turn = 0; turn < 80 && !(calls.includes("Pics/photo.png:b") && v.sent.some(m => m.do === "text" && m.path === "Docs/plain.txt")); turn++) {
+    await v.world.run(v.world.now + 10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(calls.includes("Docs/plain.txt:b"), "plain file is read in the background while the gate is paused: " + calls.join(","));
+  assert.ok(calls.includes("Pics/photo.png:b"), "picture is asked for in the background: " + calls.join(","));
+  assert.ok(v.sent.some(m => m.do === "text" && m.path === "Docs/plain.txt"), "plain words reach the worker while the gate is paused");
+  assert.equal(v.sent.filter(m => m.do === "text" && m.path === "Pics/photo.png").length, 0, "deferred picture sends neither words nor a false no-text");
+  gate.pause("battery", false);
+  for (let turn = 0; turn < 30 && !v.sent.some(m => m.do === "text" && m.path === "Pics/photo.png"); turn++) {
+    await v.world.run(v.world.now + 10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(calls.filter(call => call === "Pics/photo.png:b").length, 2, "reopened gate asks for the deferred picture again: " + calls.join(","));
+  assert.ok(v.sent.some(m => m.do === "text" && m.path === "Pics/photo.png" && m.text === "photo lantern words"), "picture words reach the worker after the gate reopens");
   v.end();
 });
 

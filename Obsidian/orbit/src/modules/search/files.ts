@@ -2,7 +2,6 @@ import { settingsTab } from "../../contracts/config.ts";
 import { registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { fileReaders, listExcerpts, limits, type FilePart, type FileReader, type LeftOut } from "../../contracts/search.ts";
 import { ocr, pdf, type Ocr, type OcrPauseGate, type Pdf, type PdfPageImage } from "../../contracts/services.ts";
-import { recordIncident } from "../../contracts/logs.ts";
 import { digest, files, Refusal, type Context, type Eye, type Item, type Of } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import type { FileChange, Files } from "../../kernel/index.ts";
@@ -17,13 +16,13 @@ export const UNPACKED_BYTES = 200_000_000;
 const STOP = { en: "Reading stopped.", zh: "读取已停止。" };
 const TEXT_ENDINGS = ["txt", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm"] as const;
 const PICTURE_ENDINGS: readonly string[] = ["png", "jpg", "jpeg", "webp", "heic"];
-const OCR_BATCH = 8;
+export const OCR_PAGE_LIMIT = 40;
 
 
 type ReaderKind = "pdf" | "word" | "canvas" | "text" | "picture";
 export type ListInput = Of<typeof listExcerpts.input>;
 export type ListOutput = Of<typeof listExcerpts.output>;
-export interface KeptWords { readonly text: string; readonly parts: readonly FilePart[] }
+export interface KeptWords { readonly text: string; readonly parts: readonly FilePart[]; readonly capped?: readonly number[] }
 export interface WordKeep {
   get(digest: string): Promise<KeptWords | undefined>;
   put(digest: string, words: KeptWords): Promise<void>;
@@ -107,8 +106,9 @@ export function indexedKeep(name: string): WordKeep {
     async get(key) {
       const row = await done((await db()).transaction("words", "readonly").objectStore("words").get(key));
       if (!row || typeof row !== "object") return undefined;
-      const kept = row as { readonly text?: unknown; readonly parts?: unknown };
-      return typeof kept.text === "string" && Array.isArray(kept.parts) ? { text: kept.text, parts: kept.parts as readonly FilePart[] } : undefined;
+      const kept = row as { readonly text?: unknown; readonly parts?: unknown; readonly capped?: unknown };
+      const capped = Array.isArray(kept.capped) && kept.capped.every(page => typeof page === "number") ? kept.capped as readonly number[] : undefined;
+      return typeof kept.text === "string" && Array.isArray(kept.parts) ? { text: kept.text, parts: kept.parts as readonly FilePart[], ...(capped ? { capped } : {}) } : undefined;
     },
     put: (key, words) => write(store => { store.put(words, key); }),
     evict: keys => write(store => { for (const key of keys) store.delete(key); }),
@@ -267,47 +267,69 @@ export function joinWords(pieces: readonly FilePart[]): { readonly text: string;
   return { text, marks };
 }
 
-async function* picturePartsWithOcr(service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate?: OcrPauseGate, report?: (where: string, error: unknown) => void): AsyncGenerator<FilePart> {
+interface OcrOutcome { deferred: boolean; capped: number[] }
+
+interface ResolvedReader {
+  readonly read: (file: { readonly path: string; readonly bytes: Uint8Array }, signal: AbortSignal, outcome: OcrOutcome, background: boolean) => AsyncIterable<FilePart>;
+  readonly key: readonly string[];
+}
+
+const cleanDamaged = () => new Refusal("damaged", listExcerpts.refuses.damaged);
+
+async function* picturePartsWithOcr(service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate: OcrPauseGate | undefined, report: ((where: string, error: unknown) => void) | undefined, outcome: OcrOutcome, background: boolean, noReader: () => void): AsyncGenerator<FilePart> {
   try {
     if (signal.aborted) throw new Refusal("stopped", STOP);
-    const text = gate ? await gate.run(signal, local => service.recognize(bytes, local)) : await service.recognize(bytes, signal);
+    const runSignal = background && gate ? AbortSignal.any([signal, gate.signal]) : signal;
+    const text = await service.recognize(bytes, runSignal);
+    if (background && gate?.signal.aborted && !signal.aborted) { outcome.deferred = true; return; }
     yield { at: "page=1", page: 1, text: text.trim() };
   } catch (error) {
-    if (signal.aborted || error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
-    report?.("search.ocr", new Refusal("damaged", listExcerpts.refuses.damaged));
+    if (signal.aborted) throw new Refusal("stopped", STOP);
+    if (background && gate?.signal.aborted) { outcome.deferred = true; return; }
+    if (error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
+    if (error instanceof Refusal && error.code === "no-reader") { noReader(); throw error; }
+    report?.("search.ocr", cleanDamaged());
     throw asRefusal(error);
   }
 }
 
-async function* pdfPartsWithOcr(pdfService: Pdf, service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate?: OcrPauseGate, report?: (where: string, error: unknown) => void): AsyncGenerator<FilePart> {
-  try {
-    const pages: { readonly page: number; readonly text: string }[] = [];
-    for await (const page of pdfService.read(bytes, signal)) {
-      if (signal.aborted) throw new Refusal("stopped", STOP);
-      pages.push({ page: page.page, text: page.text });
-    }
-    const render = pdfService.render;
-    const blank = pages.filter(page => !page.text.trim()).map(page => page.page);
-    const recognized = new Map<number, string>();
-    if (render && blank.length) {
-      const bind = render.bind(pdfService);
-      for (let at = 0; at < blank.length; at += OCR_BATCH) {
+async function* pdfPartsWithOcr(pdfService: Pdf, service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate: OcrPauseGate | undefined, report: ((where: string, error: unknown) => void) | undefined, outcome: OcrOutcome, background: boolean, noReader: () => void): AsyncGenerator<FilePart> {
+  const pages: { readonly page: number; readonly text: string }[] = [];
+  for await (const page of pdfService.read(bytes, signal)) {
+    if (signal.aborted) throw new Refusal("stopped", STOP);
+    pages.push({ page: page.page, text: page.text });
+  }
+  const render = pdfService.render;
+  const blank = pages.filter(page => !page.text.trim()).map(page => page.page);
+  const recognized = new Map<number, string>();
+  if (render && blank.length) {
+    const bind = render.bind(pdfService);
+    if (background && gate?.paused) outcome.deferred = true;
+    else {
+      try {
         if (signal.aborted) throw new Refusal("stopped", STOP);
-        const images = await bind(bytes, blank.slice(at, at + OCR_BATCH), signal);
+        const batch = blank.slice(0, OCR_PAGE_LIMIT);
+        if (blank.length > OCR_PAGE_LIMIT) outcome.capped = blank.slice(OCR_PAGE_LIMIT);
+        const images = batch.length ? await bind(bytes, batch, signal) : [];
         if (signal.aborted) throw new Refusal("stopped", STOP);
         for (const item of images) {
-          const text = gate ? await gate.run(signal, local => service.recognize(item.image, local)) : await service.recognize(item.image, signal);
+          if (background && gate?.paused) { outcome.deferred = true; break; }
+          const runSignal = background && gate ? AbortSignal.any([signal, gate.signal]) : signal;
+          const text = await service.recognize(item.image, runSignal);
+          if (background && gate?.signal.aborted && !signal.aborted) { outcome.deferred = true; break; }
           recognized.set(item.page, text.trim());
         }
+      } catch (error) {
+        if (signal.aborted) throw new Refusal("stopped", STOP);
+        if (background && gate?.signal.aborted) outcome.deferred = true;
+        else if (error instanceof Refusal && error.code === "no-reader") noReader();
+        else if (error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
+        else { report?.("search.ocr", cleanDamaged()); throw asRefusal(error); }
       }
     }
-    for (const page of pages) {
-      yield { at: "page=" + page.page, page: page.page, text: page.text.trim() ? page.text : recognized.get(page.page) ?? "" };
-    }
-  } catch (error) {
-    if (signal.aborted || error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
-    report?.("search.ocr", new Refusal("damaged", listExcerpts.refuses.damaged));
-    throw asRefusal(error);
+  }
+  for (const page of pages) {
+    yield { at: "page=" + page.page, page: page.page, text: page.text.trim() ? page.text : recognized.get(page.page) ?? "" };
   }
 }
 
@@ -343,6 +365,7 @@ export class SearchFiles {
   readonly #builtin: readonly Builtin[];
   #given: readonly Source[] = [];
   #ocrChecked: Promise<Ocr | undefined> | undefined;
+  #ocrOff = false;
   #queue: Promise<unknown> = Promise.resolve();
   readonly #memory = memoryKeep();
   readonly #keys = new Map<string, string>();
@@ -400,26 +423,33 @@ export class SearchFiles {
 
   get #limit() { return this.#home.mobile ? MOBILE_BYTES : COMPUTER_BYTES; }
 
+  get gate(): OcrPauseGate | undefined { return this.#home.gate; }
+
+  #pictureKind(ending: string): "given" | "picture" | null {
+    for (const source of this.#given) if (source.endings.some(one => cleanEnding(one) === ending)) return "given";
+    return PICTURE_ENDINGS.includes(ending) ? "picture" : null;
+  }
+
   #ocrService(): Promise<Ocr | undefined> {
-    if (this.#home.mobile || !this.#home.ocr) return Promise.resolve(undefined);
+    if (this.#ocrOff || this.#home.mobile || !this.#home.ocr) return Promise.resolve(undefined);
     const service = this.#home.ocr;
     return this.#ocrChecked ??= service.supported().then(ok => ok ? service : undefined, () => undefined);
   }
 
-  async #readerFor(path: string) {
+  async #readerFor(path: string): Promise<ResolvedReader | null> {
     const ending = endingOf(path);
     if (!ending) return null;
     for (const source of this.#given) {
       if (!source.endings.some(one => cleanEnding(one) === ending)) continue;
       const reader = await source.read();
-      if (reader) return { read: reader.read, key: [source.id ?? "contributed", source.what, ending] };
+      if (reader) return { read: (file, signal) => reader.read(file, signal), key: [source.id ?? "contributed", source.what, ending] };
     }
     if (PICTURE_ENDINGS.includes(ending)) {
       const service = await this.#ocrService();
       if (!service) return null;
-      const gate = this.#home.gate;
+      const gate = this.#home.gate, report = this.#home.report;
       return {
-        read: (file: { readonly path: string; readonly bytes: Uint8Array }, signal: AbortSignal) => picturePartsWithOcr(service, file.bytes, signal, gate, this.#home.report),
+        read: (file, signal, outcome, background) => picturePartsWithOcr(service, file.bytes, signal, gate, report, outcome, background, () => { this.#ocrOff = true; }),
         key: ["ocr-picture", service.kind, ending],
       };
     }
@@ -429,14 +459,14 @@ export class SearchFiles {
         const service = await this.#ocrService();
         const pdfService = this.#home.pdf;
         if (service && pdfService?.render) {
-          const gate = this.#home.gate;
+          const gate = this.#home.gate, report = this.#home.report;
           return {
-            read: (file: { readonly path: string; readonly bytes: Uint8Array }, signal: AbortSignal) => pdfPartsWithOcr(pdfService, service, file.bytes, signal, gate, this.#home.report),
+            read: (file, signal, outcome, background) => pdfPartsWithOcr(pdfService, service, file.bytes, signal, gate, report, outcome, background, () => { this.#ocrOff = true; }),
             key: ["ocr-pdf", service.kind, ending],
           };
         }
       }
-      return { read: built.read, key: ["builtin", built.what, ending] };
+      return { read: (file, signal) => built.read(file, signal), key: ["builtin", built.what, ending] };
     }
     return null;
   }
@@ -488,13 +518,48 @@ export class SearchFiles {
     await this.#evict(keys);
   }
 
-  async #serial(path: string, signal: AbortSignal, expected?: NamedFile) {
+  async #pausedWords(file: NamedFile, signal: AbortSignal): Promise<WordsRead | null> {
+    this.#check(file.path, signal);
+    const info = this.#home.vaultFiles.get(file.path);
+    if (!info || info.path !== file.path || info.folder || info.changed !== file.changed || info.bytes !== file.bytes) {
+      throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
+    }
+    if (info.bytes > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
+    const ending = endingOf(file.path);
+    if (!ending) return null;
+    const kind = this.#pictureKind(ending);
+    if (kind === "picture") {
+      const service = await this.#ocrService();
+      if (!service) return null;
+      return { text: null, why: "names-only", deferred: true };
+    }
+    if (kind !== null || ending !== "pdf") return null;
+    const service = await this.#ocrService();
+    const pdfService = this.#home.pdf;
+    if (!service || !pdfService?.render) return null;
+    this.#check(file.path, signal);
+    let bytes: Uint8Array;
+    try { bytes = await this.#home.vaultFiles.bytes(file.path); }
+    catch { throw new Refusal("no-file", listExcerpts.refuses["no-file"]); }
+    if (bytes.byteLength > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
+    const pieces: FilePart[] = [];
+    for await (const page of pdfService.read(bytes, signal)) {
+      this.#check(file.path, signal);
+      pieces.push({ at: "page=" + page.page, page: page.page, text: page.text });
+    }
+    this.#check(file.path, signal);
+    const joined = joinWords(pieces);
+    if (!joined.text.trim()) return { text: null, why: "names-only", deferred: true };
+    return { text: joined.text, parts: joined.marks, deferred: true };
+  }
+
+  async #serial(path: string, signal: AbortSignal, expected?: NamedFile, background = false) {
     const controller = new AbortController();
     this.#pending.set(controller, path);
     const stop = AbortSignal.any([signal, controller.signal, this.#home.signal]);
     const cancelled = Promise.withResolvers<never>();
     const unwatch = onStop(stop, () => cancelled.reject(new Refusal("stopped", STOP)));
-    const task = this.#queue.then(() => this.#read(path, stop, expected));
+    const task = this.#queue.then(() => this.#read(path, stop, expected, background));
     const result = Promise.race([task, cancelled.promise]);
     this.#queue = Promise.allSettled([this.#queue, result]).then(() => undefined);
     try { return await result; }
@@ -506,7 +571,7 @@ export class SearchFiles {
     if (this.#home.closed(path)) throw new Refusal("closed", listExcerpts.refuses.closed);
   }
 
-  async #read(path: string, signal: AbortSignal, expected?: NamedFile): Promise<KeptWords> {
+  async #read(path: string, signal: AbortSignal, expected?: NamedFile, background = false): Promise<KeptWords & { readonly deferred?: true }> {
     this.#check(path, signal);
     const info = this.#home.vaultFiles.get(path);
     if (!info || info.path !== path || info.folder || (expected && (info.changed !== expected.changed || info.bytes !== expected.bytes))) {
@@ -535,28 +600,41 @@ export class SearchFiles {
       await this.#memory.put(key, cached);
       return cached;
     }
+    const outcome: OcrOutcome = { deferred: false, capped: [] };
     const pieces: FilePart[] = [];
     try {
-      for await (const piece of reader.read({ path, bytes }, signal)) {
+      for await (const piece of reader.read({ path, bytes }, signal, outcome, background)) {
         this.#check(path, signal);
         pieces.push({ at: piece.at, page: piece.page, text: piece.text });
       }
     } catch (error) { throw asRefusal(error); }
     this.#check(path, signal);
     const joined = joinWords(pieces);
+    if (outcome.deferred && !joined.text.trim()) return { text: "", parts: [], deferred: true };
     if (!joined.text.trim()) throw new Refusal("no-text", listExcerpts.refuses["no-text"]);
-    const kept = { text: joined.text, parts: pieces };
-    this.#keys.set(path, key);
-    await Promise.all([this.#memory.put(key, kept), this.#cache(store => store.put(key, kept))]);
+    const kept: KeptWords & { readonly deferred?: true } = {
+      text: joined.text, parts: pieces,
+      ...(outcome.capped.length ? { capped: outcome.capped } : {}),
+      ...(outcome.deferred ? { deferred: true as const } : {}),
+    };
+    if (!outcome.deferred) {
+      this.#keys.set(path, key);
+      await Promise.all([this.#memory.put(key, kept), this.#cache(store => store.put(key, kept))]);
+    }
     return kept;
   }
 
-  async words(file: NamedFile, signal: AbortSignal): Promise<WordsRead> {
+  async words(file: NamedFile, signal: AbortSignal, background = true): Promise<WordsRead> {
     try {
-      const kept = await this.#serial(file.path, signal, file);
+      if (background && this.#home.gate?.paused) {
+        const paused = await this.#pausedWords(file, signal);
+        if (paused) return paused;
+      }
+      const kept = await this.#serial(file.path, signal, file, background);
       this.#check(file.path, signal);
       const joined = joinWords(kept.parts);
-      return { text: joined.text, parts: joined.marks };
+      if (kept.deferred && !joined.text.trim()) return { text: null, why: "names-only", deferred: true };
+      return { text: joined.text, parts: joined.marks, ...(kept.deferred ? { deferred: true as const } : {}) };
     } catch (error) {
       if (error instanceof Refusal && error.code === "stopped") throw error;
       return { text: null, why: leftWhy(error) };
@@ -577,10 +655,11 @@ export class SearchFiles {
 
   #pagesOf(path: string, kept: KeptWords, input: ListInput): ListOutput {
     const pieces = kept.parts;
+    const capped = new Set(kept.capped ?? []);
     const version = hash(kept.text, 10);
     let pages = 0;
     for (const piece of pieces) if (piece.page !== null && piece.page > pages) pages = piece.page;
-    const unread = pieces.flatMap(piece => piece.page !== null && !piece.text.trim() ? [{ page: piece.page, why: "no-text" as const }] : []);
+    const unread = pieces.flatMap(piece => piece.page !== null && !piece.text.trim() ? [{ page: piece.page, why: capped.has(piece.page) ? "unread" as const : "no-text" as const }] : []);
     const budget = input.budget ?? limits.usualBudget;
     let index = 0, offset = 0;
     const after = input.after ? decodeAfter(input.after, version, pieces.length) : null;
@@ -629,13 +708,11 @@ export function searchFiles(context: Context, options: { readonly closed: (path:
   const mobile = !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
   const gate = !mobile ? ocrService?.gate : undefined;
   const home = digest(JSON.stringify([context.device, context.me, context.workspace.name]));
+  const reportOcr = ocrService?.report;
   const found = new SearchFiles({
     vaultFiles: vault, closed: options.closed, mobile, signal: context.signal, pdf: pdfService,
     ...(ocrService ? { ocr: ocrService } : {}), ...(gate ? { gate } : {}),
-    report: (where, error) => {
-      const code = error instanceof Refusal && /^[a-z0-9-]{1,40}$/.test(error.code) ? error.code : 'damaged';
-      context.work.once("search:ocr-incident", "soon", async as => { await as.call(recordIncident, { kind: "error", where: where.slice(0, 80), code, message: code, private: true }); }, context.own);
-    },
+    ...(ocrService && reportOcr ? { report: (_where: string, _error: unknown) => { void reportOcr.call(ocrService, cleanDamaged()).catch(() => undefined); } } : {}),
     store: indexedKeep(`orbit:file-words:${home}`),
   });
   context.defer(context.items(fileReaders, items => { found.given(items); }));

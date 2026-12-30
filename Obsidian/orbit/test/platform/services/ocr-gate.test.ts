@@ -51,6 +51,9 @@ test("browserOcrGate follows battery charging and window visibility with event l
   doc.hidden = false;
   doc.dispatchEvent(new Event("visibilitychange"));
   assert.equal(gate.paused, false);
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(gate.paused, true);
   life.abort();
   doc.hidden = false;
   doc.dispatchEvent(new Event("visibilitychange"));

@@ -7,6 +7,7 @@ import { ocr, type Ocr } from "../../../src/contracts/services.ts";
 import { contract, implement, offer, Refusal, type Context, type Health, type Module, type Setup, files } from "../../../src/kernel/index.ts";
 import { createDesktopOcr } from "../../../src/platform/desktop/ocr.ts";
 import { searchFiles } from "../../../src/modules/search/files.ts";
+import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const harnessContract = contract({ id: "ocrlogtest", name: { en: "OCR log test", zh: "OCR 日志测试" }, uses: [ocr, files, settingsTab] });
@@ -22,6 +23,7 @@ test("a real kernel records search.ocr damaged incidents in logs without paths o
   };
   let realContext: Context | undefined;
   let orbitRef: { report(where: string, error: unknown): void } | undefined;
+  let filesLife: AbortController | undefined;
   const harnessMod: Module = {
     of: harnessContract,
     load: async () => ({ default: implement(harnessContract, context => { realContext = context; return {}; }) }),
@@ -29,6 +31,9 @@ test("a real kernel records search.ocr damaged incidents in logs without paths o
   class Desk extends Device {
     override setup(): Setup {
       const base = super.setup();
+      filesLife = new AbortController();
+      const memFiles = new MemoryFiles({ clock: this.clock, emit: () => undefined, signal: filesLife.signal });
+      memFiles.seed("Shared/SecretPhoto.png", new Uint8Array([1, 2, 3]));
       const desktopOcr = createDesktopOcr({
         processes: {
           async run() { throw new Error("no run"); },
@@ -42,20 +47,19 @@ test("a real kernel records search.ocr damaged incidents in logs without paths o
       });
       return {
         ...base,
-        services: [...base.services ?? [], offer(storeInspection, inspection), offer<Ocr>(ocr, desktopOcr), offer(settingsTab, { device: { form: "computer" } } as never)],
+        services: [...base.services ?? [], offer(files, memFiles.service), offer(storeInspection, inspection), offer<Ocr>(ocr, desktopOcr), offer(settingsTab, { device: { form: "computer" } } as never)],
       };
     }
   }
   const device = new Desk(world, [logsMod, storeMod, harnessMod], "me");
   const orbit = await device.open();
   orbitRef = orbit;
-  t.after(async () => { await device.close(); });
+  t.after(async () => { filesLife?.abort(); await device.close(); });
   await world.finish(orbit.part("logs").start());
   await world.finish(orbit.part("store").start());
   await world.finish(orbit.part("ocrlogtest").start());
   assert.ok(realContext);
   const ctx = realContext!;
-  await ctx.use(files).write("Shared/SecretPhoto.png", null, "fakepngbytes", { origin: { is: "other" } });
   const found = searchFiles(ctx, { closed: () => false });
   await assert.rejects(found.listExcerpts({ file: "Shared/SecretPhoto.png" }, ctx.signal), (e: unknown) => e instanceof Refusal);
   for (let turn = 0; turn < 6; turn++) { await world.run(); await new Promise(resolve => setImmediate(resolve)); }
