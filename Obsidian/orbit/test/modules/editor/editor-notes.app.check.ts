@@ -170,6 +170,55 @@ export async function runEditorNotesAppCheck() {
     assert.equal(afterSpace.suggestOpen, false, "Space must close @ without choosing");
     assert.equal(afterSpace.picks, 0, "Space must never pick an entry");
 
+    const start = await hand.run(() => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      const from = cm.state.doc.length, insert = "\n".repeat(60);
+      cm.dispatch({ changes: { from, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true });
+      return from;
+    });
+    await hand.until("the last line reaches the lower edge", () => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      const cursor = cm.coordsAtPos(cm.state.doc.length);
+      if (!cursor) return false;
+      const bottom = cm.scrollDOM.getBoundingClientRect().bottom - 56;
+      cm.scrollDOM.scrollTop += cursor.bottom - bottom;
+      return Math.abs(cursor.bottom - bottom) < 4;
+    });
+    await hand.type("@");
+    await hand.until("the agent list opens above the cursor", () => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      const row = document.querySelector(".suggestion-container .suggestion-item");
+      return row?.textContent?.includes("AlphainO") && row.getBoundingClientRect().bottom <= cm.coordsAtPos(cm.state.doc.length).top;
+    });
+    const point = await hand.run(() => {
+      const box = document.querySelector(".suggestion-container .suggestion-item")!.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, button: "left", clickCount: 1 };
+    });
+    await hand.picture("agent-above-cursor");
+    await send("Input.dispatchMouseEvent", { ...point, type: "mousePressed" });
+    try {
+      await hand.run(async () => {
+        const probe = (window as any).__orbitEditorNotesProbe;
+        probe.releaseMore([{ id: "bob", label: "Bob’s helper" }, { id: "alice", label: "Alice’s helper" }]);
+        await probe.lastMorePromise;
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      });
+      await hand.picture("agent-press");
+      const target = await hand.run(({ x, y }) => document.elementFromPoint(x, y)?.closest(".suggestion-item")?.textContent, point);
+      assert.equal(target, "AlphainO", "the pressed row keeps its place above the cursor");
+    } finally {
+      await send("Input.dispatchMouseEvent", { ...point, type: "mouseReleased" });
+    }
+    await hand.picture("agent-picked");
+    const picked = await hand.run((from: number) => {
+      const cm = (window as any).app.workspace.activeEditor.editor.cm;
+      const text = cm.state.doc.sliceString(from).trim();
+      cm.dispatch({ changes: { from, to: cm.state.doc.length }, selection: { anchor: from }, scrollIntoView: true });
+      cm.focus();
+      return text;
+    }, start);
+    assert.equal(picked, "@AlphainO", "late results above the cursor must not replace the agent under the pointer during a press");
+
     await hand.type("@");
     await hand.until("@ suggest menu opens with immediate rows", () =>
       [...document.querySelectorAll(".suggestion-container .suggestion-item")].some(el =>
