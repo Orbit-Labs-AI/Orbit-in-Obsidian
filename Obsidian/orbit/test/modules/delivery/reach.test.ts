@@ -6,7 +6,7 @@ import { choose, chooseAccount, createConsent, exchanges, status } from "../../.
 import type { Net } from "../../../src/contracts/services.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { switchModule, updateSettings } from "../../../src/kernel/index.ts";
 import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
@@ -641,6 +641,51 @@ for (const frameMode of ["immediate", "coalesced"] as const) for (const approval
   assert.deepEqual((await bob.state(request)).events.map(event => event.state), ["sent", "arrived", "started", "answered"]);
 });
 
+test("a run that fails on Alice's Mac ends in a signed refused receipt on both sides, and Bob can ask again", { tags: ["delivery.reach", "delivery.proof", "delivery.send"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const fail = Promise.withResolvers<void>();
+  alice.program.work = async handoff => {
+    const draft = alice.answers.begin(handoff);
+    draft.say("Nine of ");
+    await fail.promise;
+    return "unavailable";
+  };
+  const { request } = await bob.send(alice);
+  await alice.copy(bob);
+  assert.equal((await alice.state(request)).state, "started");
+  fail.resolve();
+  await alice.rest();
+  await bob.copy(alice);
+  assert.equal(alice.orbit.me.get(requests, request)?.state, "failed");
+  const aliceSaw = await alice.state(request);
+  assert.deepEqual(aliceSaw.events.map(event => event.state), ["sent", "arrived", "started", "refused"]);
+  assert.equal(aliceSaw.events.at(-1)?.why, "unavailable");
+  await bob.copy(alice);
+  const bobSaw = await bob.state(request);
+  assert.deepEqual(bobSaw.events.map(event => event.state), ["sent", "arrived", "started", "refused"]);
+  assert.equal(bobSaw.events.at(-1)?.why, "unavailable");
+  for (const mac of [alice, bob]) {
+    const { host, life, win, errors, dispose, flushFrames } = domHost();
+    t.after(dispose);
+    const el = win.document.createElement("div"), stay = mac.orbit.stay(mac.orbit.me, life.signal);
+    stay.items(below, items => {
+      const draw = items.find(item => item.module === "delivery")?.code?.draw;
+      if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf("sending") }, pressed: () => mac.orbit.press() });
+    });
+    await mac.rest(); await new Promise(resolve => setImmediate(resolve)); flushFrames();
+    assert.match(el.textContent!, /Couldn’t answer/);
+    assert.match(el.textContent!, /The agent couldn’t finish\. Ask again\./);
+    assert.doesNotMatch(el.textContent!, /Working/);
+    assert.deepEqual(errors.map(String), []);
+  }
+  alice.program.work = async handoff => alice.reply(handoff);
+  const again = await bob.send(alice, "again");
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal(alice.program.runs.length, 2);
+  assert.equal((await bob.state(again.request)).state, "answered");
+});
+
 for (const kind of ["sender-withdraw", "owner-stop"] as const) test("cancellation by " + kind + " settles one refused receipt without a reply or restart on delayed duplicate", { tags: ["delivery.reach", "delivery.once", "agent.stop"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
@@ -673,4 +718,82 @@ for (const kind of ["sender-withdraw", "owner-stop"] as const) test("cancellatio
   assert.equal(alice.orbit.me.get(comments, commentOf(request + "/reply")), undefined);
   assert.equal((await alice.state(request)).state, "refused");
   assert.equal((await alice.state(request)).events.at(-1)?.why, expectedWhy);
+});
+
+test("the real worker whose model connection breaks after words ends the call with a refused receipt on both sides", { tags: ["delivery.reach", "delivery.proof", "agent.request"] }, async t => {
+  const lab = new Lab();
+  const { alice, bob } = await pair(t, undefined, lab);
+  lab.door.play = sent => { sent.say("Nine of "); sent.no("stream-cut"); };
+  const { ask } = await askOnTask(alice, bob);
+  const result = await finishTask(alice, bob, ask);
+  assert.equal(result.state, "refused");
+  assert.equal(result.events.at(-1)?.why, "stream-cut");
+  await bob.copy(alice);
+  assert.equal((await bob.state(ask.request)).state, "refused");
+  assert.equal((await bob.state(ask.request)).events.at(-1)?.why, "stream-cut");
+});
+
+
+
+test("local account, billing and offline run reasons travel back only as unavailable and never as local-settings copy", { tags: ["delivery.reach", "delivery.private", "delivery.proof"] }, async t => {
+  for (const localWhy of ["payment", "key-refused", "account", "denied", "offline", "net-off"] as const) {
+    const { alice, bob } = await pair(t);
+    await alice.permit(bob);
+    alice.program.work = async () => localWhy;
+    const { request } = await bob.send(alice, "leak-" + localWhy);
+    await alice.copy(bob); await bob.copy(alice);
+    assert.equal(alice.orbit.me.get(requests, request)?.why, localWhy);
+    assert.equal((await bob.state(request)).state, "refused");
+    assert.equal((await bob.state(request)).events.at(-1)?.why, "unavailable", localWhy);
+    for (const row of alice.orbit.me.all(letters)) {
+      assert.equal(row.line.includes('"' + localWhy + '"'), false, localWhy + " leaked in " + row.line);
+    }
+    const { host, life, win, errors, dispose, flushFrames } = domHost();
+    t.after(dispose);
+    const el = win.document.createElement("div"), stay = bob.orbit.stay(bob.orbit.me, life.signal);
+    stay.items(below, items => {
+      const draw = items.find(item => item.module === "delivery")?.code?.draw;
+      if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf("leak-" + localWhy) }, pressed: () => bob.orbit.press() });
+    });
+    await bob.rest(); await new Promise(resolve => setImmediate(resolve)); flushFrames();
+    assert.match(el.textContent!, /Couldn’t answer/);
+    assert.match(el.textContent!, /The agent couldn’t finish\. Ask again\./);
+    assert.doesNotMatch(el.textContent!, /account credit|API key|account settings|device is offline|network access|Check your connection/);
+    assert.deepEqual(errors.map(String), []);
+  }
+});
+
+test("a failed run whose model is paid by the colleague reports unavailable rather than payment through the real worker", { tags: ["delivery.reach", "delivery.private", "alphaino.program"] }, async t => {
+  const lab = new Lab();
+  const { alice, bob } = await pair(t, undefined, lab);
+  lab.door.play = sent => sent.no("payment");
+  const { ask } = await askOnTask(alice, bob);
+  const result = await finishTask(alice, bob, ask);
+  assert.equal(result.state, "refused");
+  assert.equal(result.events.at(-1)?.why, "unavailable", JSON.stringify(result.events));
+  await bob.copy(alice);
+  assert.equal((await bob.state(ask.request)).events.at(-1)?.why, "unavailable");
+});
+
+test("switching off the agent module on Alice's Mac mid-run signs a refused receipt for Bob and still cleans up", { tags: ["delivery.reach", "delivery.once", "agent.stop"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  alice.program.work = () => new Promise(() => {});
+  const { request } = await bob.send(alice);
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(request)).state, "started");
+  await alice.press(switchModule, { module: "agent", on: false, for: "device" });
+  await alice.rest();
+  assert.equal((await alice.state(request)).state, "refused", JSON.stringify(await alice.state(request)));
+  await bob.copy(alice);
+  const bobSaw = await bob.state(request);
+  assert.equal(bobSaw.state, "refused");
+  assert.equal(bobSaw.events.at(-1)?.why, "unavailable");
+  await alice.press(switchModule, { module: "agent", on: true, for: "device" });
+  await alice.rest();
+  await bob.copy(alice);
+  const afterOn = await bob.state(request);
+  assert.equal(afterOn.state, "refused");
+  assert.equal(afterOn.events.filter(event => event.state === "refused").length, 1);
+  assert.deepEqual(afterOn.events.map(event => event.state), ["sent", "arrived", "started", "refused"]);
 });

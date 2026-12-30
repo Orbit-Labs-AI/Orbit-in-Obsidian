@@ -302,8 +302,21 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: long, status: "in-progress", due: "2027-01-06", prerequisites: [wait], tags: ["Averylongtagwithoutanyspaceinitwhatsoever"], description: "x".repeat(400), subtasks: [{ title: long }] });
     await open(key!);
     deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog *")].filter(one => { const { right, width } = one.getBoundingClientRect(); return width > 0 && right > innerWidth + 1; }).map(one => one.className)), []);
-    const actions = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-action-row button")].map(one => { const { width, height } = one.getBoundingClientRect(); return { words: one.innerText.trim(), big: Math.min(width, height) >= 44 }; }));
-    deepStrictEqual(actions, ["Add a subtask", "Done", "More"].map(words => ({ words, big: true })));
+    const layout = await screen.run(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-action-row button")].map(one => { const { width, height } = one.getBoundingClientRect(); return { words: one.innerText.trim(), big: Math.min(width, height) >= 44 }; });
+      const tabLine = document.querySelector(".orbit-dialog .orbit-disclosure-line")!;
+      const tabButtons = [...tabLine.querySelectorAll<HTMLElement>(":scope > button")];
+      const lastTabRight = tabButtons.length ? tabButtons.at(-1)!.getBoundingClientRect().right : 0;
+      const endButtons = [...tabLine.querySelectorAll<HTMLElement>(".orbit-disclosure-end button")].filter(b => b.getClientRects().length);
+      const addAtEnd = endButtons.find(b => ((b.textContent ?? "") + (b.getAttribute("aria-label") ?? "") + (b.innerText ?? "")).includes("Add a subtask"));
+      const factTops = new Set([...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-property-list[data-along='row'] .orbit-property-list-line")].map(el => Math.round(el.getBoundingClientRect().top))).size;
+      const inlineSubtaskAdd = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure-body .orbit-action-row")].some(r => ((r.textContent ?? "") + (r.innerText ?? "")).includes("Add a subtask"));
+      return { rows, lastTabRight, addLeft: addAtEnd?.getBoundingClientRect().left ?? 0, addRight: addAtEnd?.getBoundingClientRect().right ?? 0, factTops, inlineSubtaskAdd };
+    });
+    deepStrictEqual(layout.rows, ["Done", "More"].map(words => ({ words, big: true })), "no 添加子任务 ActionRow line stands apart from the tabs");
+    ok(layout.addLeft >= layout.lastTabRight - 1 && layout.addRight > 0, "the + for a subtask stands at the end of the line of tabs: " + JSON.stringify(layout));
+    ok(layout.factTops <= 2, "the facts keep to two lines at most, got " + layout.factTops);
+    strictEqual(layout.inlineSubtaskAdd, false, "no inline subtask add row in the open tab body");
   }, { width: 360, height: 740, touch: true }));
 
   test("a long text and two hundred subtasks open quickly, and a change of one fact leaves the text, the title and the rows as they stand", t => use(t, async ({ screen, make, open, until }) => {
