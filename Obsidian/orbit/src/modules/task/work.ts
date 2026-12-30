@@ -6,6 +6,7 @@ import { askers as askersPoint, beside, openFromSelection, tasks, TieSources, ty
 import { Refusal, type Context, type Eye, type Item, type Look, type Of } from "../../kernel/index.ts";
 import { conflictsIn } from "../../shared/markdown/conflict.ts";
 import { localDay } from "../../shared/day.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 
@@ -28,7 +29,8 @@ export class Work {
   get register() { return this.sources.register; }
   readonly sources: TieSources;
   readonly hooks: WorkHooks;
-  #identity: Item<Record<string, never>, IdentityReads> | undefined;
+  #identity: IdentityReads | undefined;
+  readonly #identityWatch: { readonly ready: Promise<void> };
   readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Beside[] = [];
   #offered: readonly Item<{ readonly readable?: true }, Beside>[] = [];
@@ -42,7 +44,9 @@ export class Work {
     this.context = context;
     this.sources = new TieSources(context);
     this.hooks = hooks;
-    if (context.workspace.kind === "solo") context.items(identityReads, items => { this.#identity = items[0]; });
+    const identityWatch = watchPoint(context, identityReads, code => { this.#identity = code; });
+    context.defer(identityWatch.dispose);
+    this.#identityWatch = identityWatch;
     context.items(beside, items => {
       this.#offered = items.filter(item => item.data.readable);
       this.#listed.resolve();
@@ -57,9 +61,18 @@ export class Work {
 
   get beside() { return this.#beside; }
 
+  get identity(): IdentityReads | undefined { return this.#identity; }
+
+  identified(): Promise<void> { return this.#identityWatch.ready; }
+
+  /** Whether the people of this row are known for certain, so that what is taken from them may be kept for good. */
+  knowsPeople(row: Task): boolean {
+    return this.context.workspace.kind === "solo" || row.$.private || Boolean(this.#identity) && this.#identity?.isCurrent?.() !== false;
+  }
+
   async agents() {
-    const entry = this.#identity, identity = entry?.code ?? await entry?.load();
-    const agents = entry === this.#identity ? identity?.localAgents() ?? [] : [];
+    await this.identified();
+    const agents = this.#identity?.localAgents() ?? [];
     return (names: readonly string[]) => agents.filter(({ id, name }) => names.some(one =>
       id.toLowerCase() === one || name.toLowerCase() === one)).map(({ id }) => ({ to: "agent" as const, person: this.context.me, agent: id }));
   }

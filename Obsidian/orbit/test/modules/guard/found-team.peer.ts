@@ -8,7 +8,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import {
   CONTENT, checkCloneGitPrivacy, pressFoundingDialog, pressSyncNow, runFounderAlone,
-  runFounderConfirmJoiner, runFounderFinalChecks, runFounderTeamSetup, runJoinerWalk, type Channel,
+  runFounderConfirmJoiner, runFounderFinalChecks, runFounderTeamSetup, runJoinerWalk, runRecordsProof, type Channel,
 } from "./found-team-walk.ts";
 import type { PeerOrder } from "../delivery/two-macs.run.ts";
 
@@ -103,6 +103,7 @@ try {
     });
     await runFounderConfirmJoiner(hand, true, channel);
     await runFounderFinalChecks(hand, true, channel, { zh: true, vaultDir: vault, home });
+    await runRecordsProof(hand, true, channel, { vaultDir: vault, home, forges: false });
   } else {
     await channel.hear("team-ready");
     localGit("fetch", "-q", "origin");
@@ -123,6 +124,7 @@ try {
     await runJoinerWalk(hand, false, jChan);
     await pressSyncNow(hand, false, 2);
     await checkCloneGitPrivacy(vault, home);
+    await runRecordsProof(hand, false, jChan, { vaultDir: vault, home, forges: true });
     void randomUUID;
   }
 

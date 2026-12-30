@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cancelTask, createTask, deleteTask, getDescription, getTask, listTasks, reopenTask, skipTask, splitTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts";
+import { cancelTask, createTask, deleteTask, finishSeen, finishTask, getDescription, getTask, listTasks, reopenTask, setAcceptor, skipTask, splitTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { localDay } from "../../../src/shared/day.ts";
-import { only, two } from "./fixture.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { Device as Alone, World } from "../../kit/world/world.ts";
+import { Device, only, proofSeat, taskModules, two } from "./fixture.ts";
 
 const daily = { from: "due", rule: { frequency: "daily" } } as const;
 const setRepeat = taskModule.operations.repeatTask;
@@ -144,3 +146,67 @@ test("An absent due day and an explicit completion anchor both count from the lo
     assert.equal(all(alice).find(row => row.key !== key)?.due, "2027-03-05");
   }
 });
+
+const helpers = [{ to: "person", person: "gh-bob" }] as const;
+
+async function seat({ team = true, when, isCurrent = () => true }: { team?: boolean; when?: () => Promise<unknown>; isCurrent?: () => boolean } = {}) {
+  const world = new World(7), proven = proofStandIn("proven"), loading = proofStandIn({ state: "unknown", why: "loading" });
+  const parts = [...taskModules, proofSeat("gh-ada", wrote => (isCurrent() ? proven : loading)(wrote), undefined, when, isCurrent)];
+  const device = new (team ? Device : Alone)(world, parts, "gh-ada", { privacy: { tell() {} } }), orbit = await device.open();
+  orbit.setRole("maintainer");
+  await world.finish(orbit.part("task").start());
+  const call = (operation: any, input: any, options: any = {}) => orbit.me.call(operation, input, { press: orbit.press(), ...options });
+  const row = (key: TaskKey) => orbit.me.get(tasks, key)!, next = () => [...orbit.me.all(tasks)].find(one => one.repeatedFrom);
+  const make = async (more: object = {}) => (await world.finish(orbit.me.call(createTask, { title: "Water the plants", due: "2027-01-31", repeat: daily, ...more }))).out.tasks[0]!;
+  const close = {
+    finish: (key: TaskKey) => { const seen = finishSeen([row(key)]); return call(finishTask, seen.input, seen.options); },
+    skip: (key: TaskKey) => call(skipTask, { tasks: [key] }, { expect: row(key).$.revision }),
+  };
+  return { world, device, call, make, row, next, close };
+}
+const kept = (row: Task | undefined) => row && { assignees: row.assignees, askedBy: row.askedBy, acceptor: row.acceptor, maker: row.repeatedFrom?.maker };
+const whole = { assignees: helpers, askedBy: "gh-ada", acceptor: "gh-bob", maker: "gh-ada" };
+
+for (const how of ["finish", "skip"] as const) {
+  test(`${how}: the next occurrence waits for an identity that arrives late and keeps all its people`, { tags: ["task.repeat"] }, async t => {
+    let arriving = Promise.resolve();
+    const { world, device, call, make, row, next, close } = await seat({ when: () => arriving });
+    t.after(() => device.close());
+    const key = await make({ assignees: helpers });
+    await world.finish(call(setAcceptor, { tasks: [key], acceptor: "gh-bob" }));
+    const arrival = Promise.withResolvers<void>();
+    arriving = arrival.promise;
+    void device.orbit.part("identity").stop();
+    await world.run(world.now + 100);
+    let settled = false;
+    const closing = close[how](key), over = () => { settled = true; };
+    void closing.then(over, over);
+    await world.run(world.now + 100);
+    assert.deepEqual([settled, row(key).status, next()], [false, "todo", undefined]);
+    arrival.resolve();
+    await world.finish(closing);
+    assert.deepEqual([row(key).status, kept(next())], [how === "finish" ? "done" : "canceled", whole]);
+  });
+
+  test(`${how}: while a device card is not heard yet nothing is written, and the next press goes through whole`, { tags: ["task.repeat"] }, async t => {
+    let heard = true;
+    const { world, device, call, make, row, next, close } = await seat({ isCurrent: () => heard });
+    t.after(() => device.close());
+    const key = await make({ assignees: helpers });
+    await world.finish(call(setAcceptor, { tasks: [key], acceptor: "gh-bob" }));
+    heard = false;
+    await assert.rejects(world.finish(close[how](key)), only("changed"));
+    assert.deepEqual([row(key).status, next()], ["todo", undefined]);
+    heard = true;
+    await world.finish(close[how](key));
+    assert.deepEqual([row(key).status, kept(next())], [how === "finish" ? "done" : "canceled", whole]);
+  });
+
+  for (const team of [false, true]) test(`${how}: ${team ? "a private task" : "working alone"} neither waits for identity nor is refused`, { tags: ["task.repeat"] }, async t => {
+    const { world, device, make, row, next, close } = await seat({ team, when: () => new Promise(() => {}), isCurrent: () => false });
+    t.after(() => device.close());
+    const key = await make(team ? { private: true } : {});
+    await world.finish(close[how](key));
+    assert.deepEqual([row(key).status, next()?.status, next()?.$.private], [how === "finish" ? "done" : "canceled", "todo", team]);
+  });
+}

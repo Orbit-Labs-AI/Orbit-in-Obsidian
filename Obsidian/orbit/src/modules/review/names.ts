@@ -11,9 +11,10 @@ export class Names {
     this.#context = context;
     watchPoint(context, identityReads, code => { this.#identity = code; });
   }
-  of(person: string, agent?: string | null): Name {
+  of(person: string | null, agent?: string | null): Name {
     const { me, workspace, device } = this.#context;
-    const [zh, en] = authorLabel(nameAuthor({ person, ...agent && { agent } }, { me, workspace: workspace.kind, device, identity: this.#identity, nameOf: id => this.#context.nameOf(id) }));
+    const input = person ? { person, ...agent && { agent } } : null;
+    const [zh, en] = authorLabel(nameAuthor(input, { me, workspace: workspace.kind, device, identity: this.#identity, nameOf: id => this.#context.nameOf(id) }));
     return { zh, en };
   }
 }

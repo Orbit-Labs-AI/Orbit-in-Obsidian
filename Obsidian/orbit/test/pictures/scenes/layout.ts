@@ -68,7 +68,7 @@ function looksOptions(pairs: readonly Pair[], iv: readonly { t: number; b: numbe
   return [...byH.values()].sort((a, b) => Math.abs(a.H - 230) - Math.abs(b.H - 230));
 }
 
-async function setupSplit(stage: Stage): Promise<void> {
+async function setupSplit(stage: Stage, agentDir: string): Promise<void> {
   await closeModals(stage);
   await stage.bare();
   await stage.size(900, 860);
@@ -88,15 +88,21 @@ async function setupSplit(stage: Stage): Promise<void> {
     ws.revealLeaf(leaf);
   });
   await stage.hand.until("orbit split mounted", () => !!document.querySelector('.workspace-split.mod-left-split .orbit-split'));
-  await stage.call("split.toggle-pane", { pane: "agent", collapsed: true });
-  await stage.hand.until("agent pane folded", () => document.querySelector("[data-orbit-pane='agent']")?.hasAttribute("data-folded") ?? false);
-  for (let turn = 0; turn < 4; turn += 1) {
-    await stage.hand.run(() => {
-      for (const t of document.querySelectorAll<HTMLElement>("[data-orbit-pane='middle'] .nav-folder.is-collapsed > .nav-folder-title")) t.click();
-    });
-    await wait(150);
-  }
-  await stage.hand.until("human files listed", () => document.querySelectorAll("[data-orbit-pane='middle'] .nav-file-title").length >= 8);
+  const unfold = async () => {
+    for (let turn = 0; turn < 4; turn += 1) {
+      await stage.hand.run(() => {
+        for (const t of document.querySelectorAll<HTMLElement>("[data-orbit-pane='middle'] .nav-folder.is-collapsed > .nav-folder-title, [data-orbit-pane='agent'] .nav-folder.is-collapsed > .nav-folder-title")) t.click();
+      });
+      await wait(150);
+    }
+  };
+  await unfold();
+  await stage.hand.until("human files listed", () => document.querySelectorAll("[data-orbit-pane='middle'] .nav-file-title").length >= 6);
+  const inAgent = await stage.hand.run(() => !!document.querySelector("[data-orbit-pane='agent'] .nav-folder-title, [data-orbit-pane='agent'] .nav-file-title"));
+  if (!inAgent) await stage.call("split.switch-section", { paths: [agentDir], section: "agent" });
+  await stage.hand.until("agent folder listed", () => document.querySelectorAll("[data-orbit-pane='agent'] .nav-folder-title").length >= 1);
+  await unfold();
+  await stage.hand.until("agent files listed", () => document.querySelectorAll("[data-orbit-pane='agent'] .nav-file-title").length >= 7);
   await stage.still();
 }
 
@@ -149,18 +155,30 @@ export default async function layoutScene(stage: Stage): Promise<void> {
   const opts = looksOptions(measured.pairs, measured.iv);
   await closeModals(stage);
 
-  await setupSplit(stage);
-  await fitRect(stage, SPLIT_VIEW, 360, 1000, "left");
-  const sm = await measureIntervals(stage, SPLIT_VIEW, ".nav-folder-title, .nav-file-title");
+  await setupSplit(stage, agentDir);
   let chosen: { Hlooks: number; Hsplit: number; opt: SliceOption } | null = null;
   for (const opt of opts) {
     const Hsplit = savedH + 20 + opt.H;
-    if (Hsplit < 380 || Hsplit > 880) continue;
-    if (!cleanAt(sm.intervals, sm.rect.x, sm.rect.y, 360, Hsplit)) continue;
-    chosen = { Hlooks: opt.H, Hsplit, opt };
-    break;
+    if (Hsplit < 545 || Hsplit > 880) continue;
+    await fitRect(stage, SPLIT_VIEW, 360, Hsplit, "left");
+    const fits = await stage.hand.run((sel: string) => {
+      const root = document.querySelector<HTMLElement>(sel)!;
+      const panes = [...root.querySelectorAll<HTMLElement>("[data-orbit-pane]")].filter(p => p.getClientRects().length > 0 && !p.hasAttribute("data-folded") && !p.hasAttribute("hidden"));
+      if (panes.length !== 2) return false;
+      for (const pane of panes) {
+        const pr = pane.getBoundingClientRect();
+        if (pane.scrollHeight > pane.clientHeight + 1) return false;
+        for (const row of pane.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title, .orbit-split-head")) {
+          if (!row.getClientRects().length) continue;
+          const r = row.getBoundingClientRect();
+          if (r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) return false;
+        }
+      }
+      return true;
+    }, SPLIT_VIEW);
+    if (fits) { chosen = { Hlooks: opt.H, Hsplit, opt }; break; }
   }
-  if (!chosen) throw new Error("no matching clean heights for looks and split; opts=" + opts.length);
+  if (!chosen) throw new Error("no matching clean heights for looks and split; opts=" + JSON.stringify(opts.map(o => o.H)) + " savedH=" + savedH);
   console.log("layout chosen " + JSON.stringify({ savedH, looksH: chosen.Hlooks, splitH: chosen.Hsplit, total: chosen.Hsplit + 40 }));
 
   await openSettingsAt(stage, "general", "ui.look");
@@ -179,7 +197,7 @@ export default async function layoutScene(stage: Stage): Promise<void> {
   if (la.cutY || la.notices) console.log("AUDIT-WARN layout-looks " + JSON.stringify(la));
   await closeModals(stage);
 
-  await setupSplit(stage);
+  await setupSplit(stage, agentDir);
   const splitRect = await fitRect(stage, SPLIT_VIEW, 360, chosen.Hsplit, "left");
   const splitShot = await shoot(stage, "layout-split", splitRect);
   if (splitShot.cutY) console.log("AUDIT-WARN layout-split " + JSON.stringify(splitShot));

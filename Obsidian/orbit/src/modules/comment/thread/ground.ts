@@ -4,7 +4,7 @@ import type { ItemTalk } from "../../../contracts/comment-items.ts";
 import { comments, discussionPrivacy, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
-import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
+import { cardFor, identityChanged, identityReads, openCard, type IdentityReads, type RecordProof } from "../../../contracts/identity.ts";
 import type { Asker } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
@@ -17,9 +17,10 @@ import {
   type Child, type Ground, type Host, type KernelScreen, type Life, type Live, type Surface, type ThreadAuthor, type Words,
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
+import { proofNeedsSign, proofOf as proofOfStamps, type ProofContext } from "../proof.ts";
 import {
   canRestoreComment, commentAuthor, creditFor, resolveIdentity,
-  type AuthorCredit, type IdentitySource,
+  type AuthorCredit, type CommentIdentity, type IdentitySource,
 } from "../rules.ts";
 import type { Selections } from "../selections.ts";
 import { firstWords } from "../window/preview.ts";
@@ -66,6 +67,7 @@ export interface WhoNamed {
   readonly label: string;
   readonly words: Words;
   readonly you: boolean;
+  readonly proof?: RecordProof | undefined;
 }
 
 export interface CommentEnv {
@@ -92,7 +94,8 @@ export interface CommentEnv {
   canWrite(row: Thread, change?: DiscussionChange): boolean;
   canRestore(row: Comment): boolean;
   closedReason(row: Thread): Words | null;
-  whoOf(made: Stamp): WhoNamed;
+  whoOf(made: Stamp, stamps?: readonly (Stamp | null | undefined)[], privateRow?: boolean): WhoNamed;
+  proofOf(stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof;
   pressed(event: unknown): Gesture | undefined;
   markPressed(): void;
   clearPressed(): void;
@@ -174,7 +177,16 @@ export function createCommentEnv(
   if (stay.isOn(modelModule)) life.own(stay.answer(listModels, {}, ({ models: available }) => {
     models.value = new Map(available.map(({ model, name }) => [model, name]));
   }));
-  const whoOf = (made: Stamp): WhoNamed => {
+  const proofOf = (stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof => {
+    void identityTick.value;
+    const full = identityNow.value;
+    const fallback = resolveIdentity(identity) as (CommentIdentity & Partial<AuthorIdentity>) | undefined;
+    const source = full?.proof ? full : fallback?.proof ? fallback : undefined;
+    const context: ProofContext = { workspace: stay.workspace.kind, private: privateRow, identity: source ? { proof: wrote => source.proof!(wrote) } : undefined };
+    return proofOfStamps(stamps, context);
+  };
+
+  const whoOf = (made: Stamp, stamps?: readonly (Stamp | null | undefined)[], privateRow?: boolean): WhoNamed => {
     void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
     const fullIdentity = resolvedIdentity as (typeof resolvedIdentity & Partial<AuthorIdentity>) | undefined;
@@ -184,7 +196,38 @@ export function createCommentEnv(
       ...(fullIdentity?.here ? { here: () => fullIdentity.here!() } : {}),
       ...(fullIdentity?.localAgents ? { localAgents: () => fullIdentity.localAgents!() } : {}),
       ...(fullIdentity?.places ? { places: () => fullIdentity.places!() } : {}),
+      ...(fullIdentity?.proof ? { proof: wrote => fullIdentity.proof!(wrote) } : {}),
     } : identityNow.value;
+    const proof = proofOf([made, ...(stamps ?? [])], privateRow);
+    if (proofNeedsSign(proof)) {
+      const neutralIdentity: AuthorIdentity = {
+        byline: wrote => ({
+          you: false,
+          name: "",
+          person: null,
+          agent: wrote.by?.agent ? { name: "", model: wrote.by.agent.model ?? null, mine: false } : null,
+          sure: "open",
+        }),
+      };
+      const neutral = nameAuthor(made, {
+        me: stay.me,
+        workspace: stay.workspace.kind,
+        device,
+        identity: neutralIdentity,
+        nameOf: id => stay.nameOf(id),
+      });
+      const displayName = say(neutral.name);
+      const labelWords = authorLabel(neutral);
+      const author: ThreadAuthor = neutral.kind === "agent"
+        ? {
+          kind: "agent",
+          name: displayName,
+          ...(neutral.model ? { model: displayModel(neutral.model, models.value) } : {}),
+          ...(neutral.behalf ? { behalf: say(neutral.behalf) } : {}),
+        }
+        : { kind: "person", name: displayName };
+      return { author, label: say(labelWords), words: labelWords, you: false, proof };
+    }
     const named = nameAuthor(made, {
       me: stay.me,
       workspace: stay.workspace.kind,
@@ -200,7 +243,7 @@ export function createCommentEnv(
       ? { kind: "agent", name: displayName, ...(model ? { model } : {}), ...(behalf ? { behalf } : {}), ...opens }
       : { kind: named.kind, name: displayName, ...opens };
     const labelWords = authorLabel(named);
-    return { author, label: say(labelWords), words: labelWords, you: named.you };
+    return { author, label: say(labelWords), words: labelWords, you: named.you, proof };
   };
 
   let pressedFlag = false;
@@ -298,7 +341,7 @@ export function createCommentEnv(
 
   return {
     around: { ...around, privacy }, stay, life, host, ground, fields, place, on, item, itemTitle, barrier, credit, name, problem, trashTick,
-    say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
+    say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf, proofOf,
     unknown: () => both(discussionPrivacy(note.value?.path)),
     pressed: byPerson,
     markPressed: () => { pressedFlag = true; },

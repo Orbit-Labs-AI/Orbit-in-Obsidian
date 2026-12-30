@@ -102,10 +102,8 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     t.after(async () => { await world.finish(orbit.close()); });
     await world.finish(orbit.part("split").start());
     await world.finish(orbit.still());
-    assert.deepEqual(unfolded, [
-      { pane: "middle", folder: "团队/Bob", open: false },
-      { pane: "middle", folder: "团队/Alice (@alice)", open: true },
-    ]);
+    assert.deepEqual(Object.fromEntries(unfolded.map(({ pane, folder, open }) => [pane + " " + folder, open])),
+      { "middle 团队/Bob": false, "middle 团队/Alice (@alice)": true }, "what stands in the end, however often the start applies it");
   });
 
   it("uses the signed-in member's assigned folder when native lists open late and when a note has no other destination", { tags: ["split.member-folders", "split.new-item-routing"] }, async t => {

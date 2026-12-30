@@ -136,6 +136,86 @@ export const pages: readonly Proof[] = [
     assert.deepEqual([await said(), await wide()], [["显示"], rest]);
     await screen.run(() => (document.activeElement as HTMLElement).blur());
   } },
+  { name: "a page at 700 px whose guide sign arrives one frame later keeps its title and folds to the same step as with the sign from the start", async run({ screen }) {
+    const look = () => screen.run(() => {
+      const top = document.querySelector<HTMLElement>(".orbit-page-top")!;
+      const title = top.querySelector<HTMLElement>(".orbit-page-title")!;
+      const words = title.querySelector<HTMLElement>(".orbit-button-words") ?? title;
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      return {
+        fold: Number(top.dataset.fold ?? 0),
+        cut: range.getBoundingClientRect().width > words.getBoundingClientRect().width + 0.01,
+        guide: Boolean(top.querySelector<HTMLElement>(".orbit-page-guide")?.getClientRects().length),
+        tools: [...top.querySelectorAll<HTMLElement>(".orbit-page-tool")].filter(one => one.getClientRects().length).length,
+        more: Boolean(top.querySelector<HTMLElement>(".orbit-page-more")?.getClientRects().length),
+      };
+    });
+    const stand = (id: string, start: boolean) => screen.run((id: string, start: boolean) => {
+      orbit.speak("en");
+      const { createElement: e, Page, SurfacePlace, state } = orbit;
+      const guide = { find: (features: readonly string[]) => (features.includes("proof") ? { page: "proof", section: "page" } : null), open: async () => {} };
+      const icon = orbit.host.icon;
+      Object.assign(orbit.host, { guide, icon: (name: string) => icon(name === "circle-help" ? "circle-alert" : name) });
+      const ready = state(start), query = state(""), layout = state("list"), tick = state(0);
+      const tool = (id: string, icon: string, zh: string, en: string) => ({ id, label: [zh, en] as const, icon, onPress: () => {} });
+      Object.assign(window, { ready, tick });
+      orbit.stand(id, () => {
+        void tick.value;
+        return e(SurfacePlace.Provider, { value: ready.value ? { kind: "view", features: ["proof"] } : null }, e(Page, {
+          title: ["全部任务", "All tasks"],
+          turns: [{ id: "view.list", label: ["列表", "List"], icon: "list", onPress: () => {} }],
+          views: {
+            label: ["布局", "Layout"], value: layout,
+            options: [
+              { id: "today", label: ["今天", "Today"] }, { id: "list", label: ["列表", "List"] },
+              { id: "table", label: ["表格", "Table"] }, { id: "columns", label: ["分栏", "Columns"] },
+              { id: "graph", label: ["依赖关系图", "Dependency graph"] },
+            ],
+          },
+          find: { label: ["搜索任务", "Search tasks"], value: query },
+          tools: [tool("filter", "list-filter", "筛选", "Filter"), tool("display", "sliders-horizontal", "显示", "Display"), tool("inbox", "inbox", "收件箱", "Inbox"), tool("share", "share-2", "分享", "Share")],
+          act: { label: ["添加任务", "Add tasks"], icon: "plus", tone: "main", onPress: () => {} },
+          more: [{ id: "refresh", label: ["刷新", "Refresh"], icon: "refresh-cw", onPress: () => {} }],
+        }));
+      }, "width:700px;height:300px");
+    }, id, start);
+    const atRest = { fold: 0, cut: false, guide: false, tools: 4, more: true };
+    await stand("late", false);
+    await screen.rest(60);
+    assert.deepEqual(await look(), atRest, "without the guide the page stands at once");
+    await screen.run(() => { (window as unknown as { ready: { value: boolean } }).ready.value = true; });
+    await screen.rest(60);
+    const folded = { fold: 1, cut: false, guide: false, tools: 4, more: true };
+    const late = await look();
+    assert.deepEqual(late, folded, "with the guide arriving late the title keeps its words and the guide stands in More: " + JSON.stringify(late));
+    const counted = await screen.run(() => {
+      const top = document.querySelector<HTMLElement>(".orbit-page-top")!;
+      const original = document.createRange.bind(document), count = { ranges: 0 };
+      document.createRange = () => { count.ranges += 1; return original(); };
+      Object.assign(window, { spy: { count, restore: () => { document.createRange = original; } } });
+      (window as unknown as { tick: { value: number } }).tick.value += 1;
+      return top.dataset.fold;
+    });
+    await screen.rest(60);
+    const unchanged = await screen.run(() => {
+      const spy = (window as unknown as { spy: { count: { ranges: number }; restore: () => void } }).spy;
+      spy.restore();
+      return { ranges: spy.count.ranges, fold: document.querySelector<HTMLElement>(".orbit-page-top")!.dataset.fold };
+    });
+    assert.deepEqual([counted, unchanged], ["1", { ranges: 0, fold: "1" }], "a second fold without a change returns early");
+    await screen.click(await screen.at(".orbit-page-more button"));
+    await screen.rest(40);
+    const lines = await screen.run(() => [...document.querySelectorAll(".orbit-layer:not([data-leaving])")].map(one => one.textContent ?? "").join(" "));
+    assert.ok(lines.includes("How this works"), "the guide that does not fit stands in More: " + lines.slice(0, 200));
+    await screen.key("Escape");
+    await screen.rest(40);
+    await screen.run(() => { orbit.clear(); });
+    await stand("early", true);
+    await screen.rest(60);
+    const early = await look();
+    assert.deepEqual(early, late, "with the guide from the start the page folds to the same step: " + JSON.stringify({ late, early }));
+  } },
   { name: "in a narrow place the search keeps its words through closing and opening again, Escape empties it before it closes, and what stands beside it stays where it was", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");

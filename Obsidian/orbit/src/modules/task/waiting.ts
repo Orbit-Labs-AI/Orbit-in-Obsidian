@@ -6,8 +6,9 @@ import type { Day as KernelDay, Eye, Stamp } from "../../kernel/index.ts";
 import { authorOf, samePerson, writtenAt } from "../../shared/author.ts";
 import type { Day } from "../../shared/day.ts";
 import { beginningOf, nextStage, stageOf } from "../../shared/due.ts";
-import { accepted, acceptorOf, address, identities, type Who } from "../../shared/held.ts";
+import { accepted, acceptorOf, address, type Who } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
+import { isCredited, proofWho } from "../../shared/record-credit.ts";
 import { rights } from "./rights.ts";
 import type { Work } from "./work.ts";
 
@@ -36,9 +37,13 @@ const fromAuthor = (stamp: Stamp | null, solo: boolean) => {
   return { person: author.person, agent, ...(author.agent?.model ? { model: author.agent.model } : {}) };
 };
 
+const creditedFrom = (work: Work, stamp: Stamp | null, solo: boolean, secret: boolean) => {
+  return stamp && isCredited(stamp, { workspace: work.context.workspace.kind, private: secret, identity: work.identity }) ? fromAuthor(stamp, solo) : null;
+};
+
 export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
   read(look: Eye) {
-    const { context, today } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device, { old: true });
+    const { context, today } = work, { me } = context, solo = context.workspace.kind === "solo";
     const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     let next: Day | null = null;
     const changes = (day: Day | null) => { if (day && (!next || day < next)) next = day; };
@@ -56,7 +61,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
           where: row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null,
           since: writtenAt(row.$.last),
           due: row.due,
-          from: fromAuthor(row.$.last, solo),
+          from: creditedFrom(work, row.$.last, solo, Boolean(row.$.private)),
           revision: row.$.revision,
           private: Boolean(row.$.private),
           hold,
@@ -67,7 +72,8 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
       if (row.due && !closed(row)) changes(nextStage(row.due, today));
       const asked = accepted(row, index.openBelow(row.key)), calls = asked === "asked" || asked === "again";
       if (!calls && (closed(row) || solo && stage === null)) continue;
-      const { held } = rights(context, look, look.by, row), accepts = acceptorOf(held) === me;
+      const { held } = rights(context, look, look.by, row, false, work.identity), accepts = acceptorOf(held) === me;
+      const who = proofWho(context.workspace.kind, me, context.device, work.identity, { old: true, private: Boolean(row.$.private) });
       const own = held.assignees.some(one => one.to === "person" && one.person === me), nobody = !held.assignees.length && accepts;
       const near = stage !== null && (own || nobody || solo);
       const stamp = (calls ? look.wrote(tasks, row.key, "status") : own && !near ? assignedStamp(look, row, who, me) : look.wrote(tasks, row.key, "due")) ?? row.$.last;
@@ -79,7 +85,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
         entry: `${kind}/${row.key}`, round: kind === "due" ? `${row.due} ${stage}` : contentRound(look, row.key, stamp.act), kind,
         item: row.key, title: row.title, line: priorityLine, where: row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null,
         since: kind === "due" ? null : writtenAt(stamp), due: row.due,
-        from: kind !== "due" && author && (agent || !solo) ? { person: author.person, agent, ...(author.agent?.model ? { model: author.agent.model } : {}) } : null,
+        from: kind !== "due" ? creditedFrom(work, stamp, solo, Boolean(row.$.private)) : null,
         revision: row.$.revision,
         private: Boolean(row.$.private),
       });
@@ -95,7 +101,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
     if (hold) return null;
     const key = item as TaskKey, row = stay.get(tasks, key);
     if (!row || row.archived || closed(row)) return null;
-    if (!rights(work.context, stay, stay.by, row).may("update")) return null;
+    if (!rights(work.context, stay, stay.by, row, false, work.identity).may("update")) return null;
     return {
       value: row.due ?? "",
       today: work.today,
@@ -111,11 +117,12 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
 
 export const progressTasks = (work: Work): WaitingSource => ({
   read(look: Eye) {
-    const { context } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device, { old: true });
+    const { context } = work, { me } = context, solo = context.workspace.kind === "solo";
     const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     for (const row of index.rows.values()) {
       if (row.archived || row.status === "canceled") continue;
-      const { held } = rights(context, look, look.by, row);
+      const { held } = rights(context, look, look.by, row, false, work.identity);
+      const who = proofWho(context.workspace.kind, me, context.device, work.identity, { old: true, private: Boolean(row.$.private) });
       const where = row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null;
       if (row.status === "done") {
         const stamp = statusStamp(row, look.wrote(tasks, row.key, "status") ?? row.$.last);
@@ -134,7 +141,7 @@ export const progressTasks = (work: Work): WaitingSource => ({
           where,
           since: writtenAt(stamp),
           due: row.due,
-          from: fromAuthor(stamp, solo),
+          from: creditedFrom(work, stamp, solo, Boolean(row.$.private)),
           revision: row.$.revision,
           private: Boolean(row.$.private),
         });
@@ -153,7 +160,7 @@ export const progressTasks = (work: Work): WaitingSource => ({
             where,
             since: writtenAt(assigned),
             due: row.due,
-            from: fromAuthor(assigned, false),
+            from: creditedFrom(work, assigned, false, Boolean(row.$.private)),
             revision: row.$.revision,
             private: Boolean(row.$.private),
           });

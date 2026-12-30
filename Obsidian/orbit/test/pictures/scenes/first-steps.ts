@@ -20,12 +20,29 @@ async function blockIntervals(stage: Stage, selector: string): Promise<{ interva
   return stage.hand.run((sel: string) => {
     const root = [...document.querySelectorAll<HTMLElement>(sel)].filter(e => e.getClientRects().length).at(-1)!;
     const rr = root.getBoundingClientRect(), intervals: { t: number; b: number }[] = [];
-    for (const el of root.querySelectorAll<HTMLElement>("p, h1, h2, h3, button, .orbit-list-line, [role='row'], .orbit-disclosure-line")) {
-      if (!el.getClientRects().length || el.children.length === 0 && !el.textContent?.trim()) continue;
-      if (!el.textContent?.trim()) continue;
-      if (el.querySelector("p, h1, h2, h3, button")) continue;
+    const push = (r: DOMRect) => { if (r.width > 0 && r.height > 0) intervals.push({ t: r.top, b: r.bottom }); };
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const p = node.parentElement;
+      if (!p || !p.getClientRects().length) continue;
+      const cs = getComputedStyle(p);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) push(r);
+    }
+    for (const el of root.querySelectorAll<HTMLElement>("*")) {
+      if (!el.getClientRects().length) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
       const r = el.getBoundingClientRect();
-      if (r.height > 0 && r.height < 120) intervals.push({ t: r.top, b: r.bottom });
+      if (r.height < 16 || r.height > 120 || r.width < 24) continue;
+      if (!(el.textContent ?? "").trim()) continue;
+      const kids = [...el.children].filter(c => c.getClientRects().length && (c.textContent ?? "").trim().length > 0);
+      const direct = [...el.childNodes].some(n => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0);
+      if (kids.length >= 2 || (kids.length === 0 && direct) || el.matches("p, h1, h2, h3, button, a, li, [role='row'], .orbit-list-line, .orbit-disclosure-line, .orbit-card")) push(r);
     }
     return { intervals, rect: { x: Math.round(rr.left), y: Math.round(rr.top), width: Math.round(rr.width), height: Math.round(rr.height) } };
   }, selector);
@@ -46,6 +63,17 @@ export default async function firstSteps(stage: Stage): Promise<void> {
   }
   const guideNatural = (await stage.rect(VIEW)).height;
   const gm = await blockIntervals(stage, VIEW);
+  const guideLines = await measureIntervals(stage, VIEW);
+  const gapAt = (h: number): boolean => {
+    const edge = guideLines.rect.y + h;
+    let above = -Infinity, below = Infinity;
+    for (const { t, b } of guideLines.intervals) {
+      if (b <= edge + 0.5) above = Math.max(above, b);
+      else if (t >= edge - 0.5) below = Math.min(below, t);
+      else return false;
+    }
+    return edge - above >= 8 && below - edge >= 8;
+  };
   const groupBottom = await stage.hand.run(({ sel, words }: { sel: string; words: string[] }) => {
     const root = document.querySelector<HTMLElement>(sel)!;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -57,7 +85,9 @@ export default async function firstSteps(stage: Stage): Promise<void> {
     }
     return bottom;
   }, { sel: VIEW, words: [stage.say("出了问题", "When something is wrong")] });
-  const targetH = groupBottom ? Math.round(groupBottom - gm.rect.y + 22) : 800;
+  let reachBottom = groupBottom ?? 0;
+  for (const { t, b } of guideLines.intervals) if (groupBottom && t >= groupBottom - 2 && t < groupBottom + 120) reachBottom = Math.max(reachBottom, b);
+  const targetH = groupBottom ? Math.round(reachBottom - gm.rect.y + 22) : 800;
   console.log("first-steps target H from group bottom " + targetH);
   console.log("first-steps guide natural height " + guideNatural + " rect " + JSON.stringify(gm.rect));
 
@@ -92,13 +122,15 @@ export default async function firstSteps(stage: Stage): Promise<void> {
   for (let h = targetH; h <= Math.min(1100, targetH + 120); h += 1) candidates.push(h);
   let H = 0;
   for (const h of candidates) {
+    if (!gapAt(h)) continue;
     if (!cleanAt(gm.intervals, gm.rect.x, gm.rect.y, 570, h)) continue;
     if (!cleanAt(pIv, pm.rect.x, pm.rect.y, 570, h)) continue;
     if (!(cardR.x >= pm.rect.x + 4 && cardR.x + cardR.width <= pm.rect.x + 570 - 8 && cardR.y >= pm.rect.y + 4 && cardR.y + cardR.height <= pm.rect.y + h - 10)) continue;
     H = h;
     break;
   }
-  if (!H) { for (let h = 600; h <= 950; h += 1) { if (cleanAt(gm.intervals, gm.rect.x, gm.rect.y, 570, h) && cleanAt(pIv, pm.rect.x, pm.rect.y, 570, h) && cardR.y + cardR.height <= pm.rect.y + h - 10) { H = h; break; } } }
+  if (!H) { for (let h = targetH - 1; h >= 600; h -= 1) { if (gapAt(h) && cleanAt(gm.intervals, gm.rect.x, gm.rect.y, 570, h) && cleanAt(pIv, pm.rect.x, pm.rect.y, 570, h) && cardR.y + cardR.height <= pm.rect.y + h - 10) { H = h; break; } } }
+  if (!H) H = targetH;
   if (!H) throw new Error("no common clean height for guide and progress");
   console.log("first-steps chosen H " + H + " total plate " + (H + 40));
 

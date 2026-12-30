@@ -3,7 +3,8 @@ import { type FileKey } from "../../contracts/document.ts";
 import { lifecycleModule, moves, outcomes } from "../../contracts/lifecycle.ts";
 import { reviewLimits, reviewModule, type ReviewRequest, type ReviewStep } from "../../contracts/review.ts";
 import type { Context, Implementation } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { writtenAt } from "../../shared/author.ts";
+import { creditedAuthor } from "../../shared/record-credit.ts";
 import { canonicalFileKey, readVaultFile, refuse, resolveTarget } from "./state.ts";
 import type { Reviews } from "./read.ts";
 
@@ -26,6 +27,7 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
       const read = path && target.fileState === "here" ? await readVaultFile(path, eye, register, vault) : null;
       const version = read?.is === "ok" ? read.note.version : null;
       const { held, evaluation } = reads.standing(eye, target.rows, version), roundNow = evaluation.round, reviewKey = target.review;
+      const credit = { workspace: context.workspace.kind, identity: reads.identity };
       const missing: { source: string; why: string }[] = [];
 
       missing.push({
@@ -69,10 +71,9 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
           for (const thread of threadRows) {
             const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
             for (const [index, comment] of visible.entries()) {
-              const author = authorOf(comment.$.made), at = writtenAt(comment.$.made);
-              if (!author) continue;
+              const author = creditedAuthor(comment.$.made, comment.$.last, { ...credit, private: comment.$.private }), at = writtenAt(comment.$.made);
               add({
-                id: `comment:${comment.comment}`, kind: comment.after || index > 0 ? "reply" : "comment", at, person: author.person, agent: author.agent?.id ?? null,
+                id: `comment:${comment.comment}`, kind: comment.after || index > 0 ? "reply" : "comment", at, person: author?.person ?? null, agent: author?.agent ?? null,
                 round: roundAt(at), words: cut(comment.said.text, reviewLimits.reason), version: null, opens: thread.thread, counts: false,
               });
             }
@@ -81,13 +82,13 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
         if (context.isOn(lifecycleModule)) for (const move of eye.all(moves)) {
           const matches = move.file ? canonicalFileKey(register, move.file, eye) === file : Boolean(path && move.path === path);
           if (!matches) continue;
-          const author = authorOf(move.$.made), at = writtenAt(move.$.made), outcome = eye.get(outcomes, move.ticket);
+          const author = creditedAuthor(move.$.made, move.$.last, { ...credit, private: move.$.private }), at = writtenAt(move.$.made), outcome = eye.get(outcomes, move.ticket);
           const where = outcome?.destination || move.destination || move.path;
           const words = move.action === "archive"
             ? context.say({ zh: "移到归档：" + where, en: "Moved to archive: " + where })
             : context.say({ zh: "删除：" + move.path, en: "Deleted: " + move.path });
           add({
-            id: `move:${move.ticket}`, kind: "file", at, person: author?.person ?? null, agent: author?.agent?.id ?? null,
+            id: `move:${move.ticket}`, kind: "file", at, person: author?.person ?? null, agent: author?.agent ?? null,
             round: roundAt(at), words: cut(words, reviewLimits.reason), version: null, opens: null, counts: false,
           });
         }

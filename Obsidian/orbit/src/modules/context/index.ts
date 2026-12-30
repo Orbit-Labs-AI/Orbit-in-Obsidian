@@ -3,7 +3,9 @@ import { beside, contextModule, privacy, type Visibility } from "../../contracts
 import { noteMoments } from "../../contracts/docmodel.ts";
 import { fileRegister } from "../../contracts/document.ts";
 import { transferGuard } from "../../contracts/guard.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { implement, Refusal, type Item, type Point, type Words } from "../../kernel/index.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { discussions, recordOf } from "./format.ts";
 import { classifier, isCurrent, pack, type Moments } from "./pack.ts";
 import { checkStanding } from "./standing.ts";
@@ -41,6 +43,9 @@ export default implement(contextModule, async context => {
     return registers()[0]?.code?.privacy(path, context) ?? "unknown";
   }
 
+  let identity: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+
   const standingDeps = {
     context,
     classify: classifier(context, classifiers),
@@ -48,12 +53,13 @@ export default implement(contextModule, async context => {
     moments: () => optional(moments),
     anchors: () => optional(engines),
     guard: () => optional(guards),
+    identity: () => identity,
   };
 
   return {
     operations: {
       checkSources: async ({ sources }, eye) => ({ sources: await checkStanding(standingDeps, eye, sources) }),
-      readDiscussion: ({ on }, eye) => discussions(context, eye, on),
+      readDiscussion: ({ on }, eye) => discussions(context, eye, on, identity),
       recordPrivacy: ({ keys }, eye) => keys.map(key => recordOf(eye, key)?.$.private ?? null),
     },
     gives: {

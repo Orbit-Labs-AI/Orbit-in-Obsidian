@@ -7,6 +7,7 @@ import { privateFolder } from "../../../src/contracts/guard.ts";
 import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { contract, give, implement, updateSettings, views, type Draw, type Json, type Module, type Operation, type Screen, type Stay } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { anchorStand } from "./anchor-stand.ts";
@@ -17,10 +18,11 @@ export const TEXTS = { [A]: "# Harbour\n\nThe fee is 40 crowns.\n", [B]: "# Tide
 
 const harbour = { kind: "team", name: "Harbour Team" } as const;
 const whoIsWho = contract({ id: "who-is-who", gives: [give(identityReads, { id: "who-is-who.reads", feature: "identity.me", data: {} })] });
-const reads: Pick<IdentityReads, "byline" | "mine" | "localAgents" | "places" | "author"> = {
+const reads: Pick<IdentityReads, "byline" | "mine" | "localAgents" | "places" | "author" | "proof"> = {
   byline: ({ by }) => ({ you: by?.person === "me", name: by?.person === "lin" ? "Lin Qiao" : "Me", person: by?.person ?? null, agent: null, sure: "known" }),
   author: ({ by }) => by?.person ?? null,
   mine: () => ["me"], localAgents: () => [], places: () => [],
+  proof: proofStandIn("proven"),
 };
 /** A team of two, in which this person knows Lin. */
 export const TEAM: HarnessOptions = {

@@ -47,9 +47,9 @@ export const recordsSource = (context: Context, things: Things): HappenedSource 
     }
     return {
       lines: told.sort(inOrder).slice(0, most).map(({ of, key, row, event, stamp, at, line, mine }) => {
-        const author = authorOf(stamp), by = author && (context.workspace.kind === "team" || author.agent || things.isMine(author.person)) ? things.by(author) : null;
+        const author = authorOf(stamp), named = Boolean(author && (context.workspace.kind === "team" || author.agent || things.isMine(author.person))), by = named ? things.by(stamp) : null;
         return {
-          ...things.thing(seen, of, key, row, false), ...mine && { private: true }, line, at, by, from: !by ? "away" : things.isMine(by.person) ? "here" : "others", event: event.id, says: event.name,
+          ...things.thing(seen, of, key, row, false), ...mine && { private: true }, line, at, by, from: !named ? "away" : by && things.isMine(by.person) ? "here" : "others", event: event.id, says: event.name,
           times: 1, first: null, concerns: things.concerns(seen, of, row, by), fresh: false,
         };
       }),

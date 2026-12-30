@@ -1,4 +1,5 @@
-import { watchItems } from "../../shared/points.ts";
+import { watchItems, watchPoint } from "../../shared/points.ts";
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import {
   clock, kinds, limits, progress, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type Markable, type SettledEntry, type Waiting, type WaitingSource,
@@ -141,20 +142,29 @@ export class Entries {
 
   constructor(context: Context) {
     this.#context = context;
+    const ringNow = (key: string, caller?: Speaker) => {
+      context.work.once(key, "now", async from => {
+        await from.call(ring, { at: new Date(context.now()).toISOString() });
+      }, caller);
+    };
     const watch = (pt: typeof waiting | typeof progress, key: string) => watchItems<Source, Speaker>(
       context.signal,
       tell => context.items(pt, tell),
       (sources, before, caller) => {
         const ids = (all: readonly Source[]) => all.map(one => one.id).join();
-        if (ids(before) !== ids(sources)) {
-          context.work.once(key, "now", async from => {
-            await from.call(ring, { at: new Date(context.now()).toISOString() });
-          }, caller);
-        }
+        if (ids(before) !== ids(sources)) ringNow(key, caller);
       },
     );
     this.#sources = watch(waiting, "inbox.sources");
     this.#progressSources = watch(progress, "inbox.progress-sources");
+    let ready = false;
+    const again = () => { if (ready) ringNow("inbox.identity", context.own); };
+    if (context.workspace.kind === "team") {
+      const watch = watchPoint(context, identityReads, again);
+      ready = true;
+      context.defer(watch.dispose);
+      context.hear(identityChanged, again);
+    }
   }
 
   #wake(key: string, next: number) {

@@ -56,7 +56,7 @@ test("repository check:registry passes cleanly and leaves every feature unproven
   const releaseRes = await loadRepoRegistry(repoRoot, { release: true });
   assert.ok(releaseRes.errors.length > 0);
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
-  assert.match(releaseRes.errors.join("\n"), /released and gone/);
+  assert.doesNotMatch(releaseRes.errors.join("\n"), /released and gone|retire it with why/);
   assert.equal(res.summary.platformsMissing, 0);
 });
 
@@ -98,7 +98,7 @@ test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 coun
   const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 45_000 });
   assert.equal(rel.status, 1, `error=${rel.error?.message ?? ""} signal=${rel.signal ?? ""} stderr=${rel.stderr}`);
   assert.match(rel.stderr, /no passing test proves it/);
-  assert.match(rel.stderr, /released and gone/);
+  assert.doesNotMatch(rel.stderr, /released and gone|retire it with why/);
   assert.doesNotMatch(rel.stderr, /give platforms.*before release/);
 });
 

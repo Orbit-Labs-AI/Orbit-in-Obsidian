@@ -9,10 +9,12 @@ import { countPanels, countWaiting, inboxModule, listWaiting, readMarkState, upd
 import {
   createMessage, listMessages, markedAs, messageModule, messages, withdrawMessage, type Message, type MessageKey,
 } from "../../../src/contracts/message.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
-import { files, offer, undo, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
+import { contract, files, give, implement, offer, undo, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { waitingMessages } from "../../../src/modules/message/waiting.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
@@ -27,11 +29,25 @@ const allModules: readonly Module[] = [
   { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
 ];
 
+const provenContract = contract({ id: "proven-identity-stub", gives: [give(identityReads, { id: "proven-identity-stub.reads", feature: "identity.me", data: {} })] });
+const provenReads = {
+  here: () => ({ device: "dev-test", key: null, code: null, person: "me", called: "Me", name: "Mac", agents: [], stoppedBy: [], stoppedKeys: [], restoredConflict: false, waiting: 0, others: [] }),
+  localAgents: () => [],
+  owner: () => null,
+  byline: ({ by }: any) => ({ you: by?.person === "me", name: by?.person ?? "", person: by?.person ?? null, agent: by?.agent ? { name: by.agent.id, model: null, mine: false } : null, sure: "known" }),
+  who: (id: string) => id,
+  author: ({ by }: any) => by?.person ?? null,
+  mine: () => ["me"],
+  places: () => [],
+  proof: proofStandIn("proven"),
+} as unknown as IdentityReads;
+const provenIdentity: Module = { of: provenContract, load: async () => ({ default: implement(provenContract, () => ({ gives: { "proven-identity-stub.reads": provenReads } })) }) };
+
 class InboxDevice extends Device {
   readonly vault: VaultFiles;
   readonly #workspace: "solo" | "team";
   constructor(world: World, person = "ada", workspace: "solo" | "team" = "solo") {
-    super(world, allModules, person, workspace === "team" ? { privacy: { tell: () => {} } } : {});
+    super(world, [...allModules, provenIdentity], person, workspace === "team" ? { privacy: { tell: () => {} } } : {});
     this.#workspace = workspace;
     this.vault = new VaultFiles(() => world.now, () => {});
   }
