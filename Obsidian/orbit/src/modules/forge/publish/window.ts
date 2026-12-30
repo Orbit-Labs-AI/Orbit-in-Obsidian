@@ -217,10 +217,10 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
           return stops.map(id => {
             const reason = pair(stopText[id]);
             const connect = id === "signed-out" || id === "read-only";
-            return h(AlertBar, {
-              key: id, tone: "warn", text: reason,
-              ...(connect && { body: h(ActionRow, { label: reason, end: h(Button, { label: words.connect, onPress: () => stay.call(openGitHub, {}) }) }) }),
-            });
+            return h(ActionRow, {
+              key: id, label: reason,
+              ...(connect && { end: h(Button, { label: words.connect, onPress: () => stay.call(openGitHub, {}) }) }),
+            }, sentence(reason, {}, "side"));
           });
         }
         if (sameAs) return banner(fill(words.sameAsPrompt, { repo, n: sameAs.number }), "ink", [

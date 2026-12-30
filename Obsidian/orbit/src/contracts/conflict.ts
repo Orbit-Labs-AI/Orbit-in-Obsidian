@@ -155,7 +155,7 @@ export const conflictHistory = give(oldKinds, {
 });
 export const conflictNotes = give(managedNotes, { id: "sync.conflict-notes", feature: "sync.conflict-safe-choice", data: {} });
 export const conflictDialog = dialog({
-  id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "small", input: showConflicts.input,
+  id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
 });
 export const conflictWays = [
   way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName }),

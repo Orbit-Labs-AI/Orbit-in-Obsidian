@@ -81,13 +81,13 @@ test("a stopped publish lists every reason with its own act at the edge", async 
   const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
   await settle();
   assert.deepEqual(dom.errors.map(String), []);
-  const bars = [...body.querySelectorAll<HTMLElement>(".orbit-alert-bar")];
-  assert.equal(bars.length, 2, "each stop reason stands in a bar of its own");
+  const bars = [...body.querySelectorAll<HTMLElement>(".orbit-action-row")].filter(row => row.textContent?.includes("Connect to GitHub first") || row.textContent?.includes("no GitHub repository yet"));
+  assert.equal(bars.length, 2, "each stop reason has a row of its own");
   assert.match(bars[0]!.textContent!, /Connect to GitHub first/);
   assert.match(bars[1]!.textContent!, /no GitHub repository yet/);
-  assert.doesNotMatch(body.textContent!, /more\)|另有/);
+  assert.doesNotMatch(body.textContent!, /\+\d+ more|另有/);
   assert.ok(bars[0]!.querySelector(".orbit-action-row-end button"), "the connect act ends at the edge of its reason");
-  assert.equal(bars[1]!.querySelector("button"), null, "a reason without an act keeps its bar plain");
+  assert.equal(bars[1]!.querySelector("button"), null, "a reason without an act keeps its row plain");
 });
 
 test("publish window keeps its folds when a property, a file and an embedded note can be ticked", async t => {
