@@ -129,7 +129,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 The read-only `build` job runs on `ubuntu-latest` with Node.js 26 and:
 
 1. runs `node scripts/release-draft.mjs source "$GITHUB_REF_NAME"` before installing dependencies;
-2. installs with `npm ci --ignore-scripts --no-audit --no-fund` and runs `npm run check:public`, `npm run check:notices`, `npm run typecheck`, `npm run check:boundaries`, `npm run check:craft`, and `npm run check:budgets`;
+2. installs with `npm ci --ignore-scripts --no-audit --no-fund` and runs `npm run check:public`, `npm run check:notices`, `npm run typecheck`, `npm run check:boundaries`, `npm run check:registry`, `npm run check:craft`, and `npm run check:budgets`;
 3. builds with `npm run build -- --out "$BUILD_DIR"` into a runner temp directory, packages with `package-release.mjs --edition orbit`, and verifies the exact output with `node scripts/release-draft.mjs files "$GITHUB_REF_NAME" "$RELEASE_DIR"`.
 
 What happens next depends on repository visibility in GitHub's API (`github.event.repository.private`), exactly as written in the workflow:

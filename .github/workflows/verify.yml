@@ -5,7 +5,7 @@ on:
     branches: [ci/next]
   pull_request:
     branches: [next]
-    types: [labeled]
+    types: [opened, reopened, synchronize, ready_for_review, labeled]
 
 permissions:
   contents: read
@@ -19,10 +19,12 @@ concurrency:
   group: >-
     verify-${{
       ((github.event_name == 'push' && !github.event.deleted && !github.event.forced)
-      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
-          && github.event.label.name == 'ci: cross-platform'
-          && !github.event.pull_request.draft
-          && contains(github.event.pull_request.labels.*.name, 'state: ready')))
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (github.event.action == 'opened' || github.event.action == 'reopened'
+              || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'
+              || (github.event.action == 'labeled'
+                  && github.event.label.name == 'ci: cross-platform'
+                  && contains(github.event.pull_request.labels.*.name, 'state: ready')))))
       && github.ref || format('noop-{0}', github.run_id)
     }}
   cancel-in-progress: true
@@ -32,10 +34,12 @@ jobs:
     name: Fast checks
     if: >-
       (github.event_name == 'push' && !github.event.deleted && !github.event.forced)
-      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
-          && github.event.label.name == 'ci: cross-platform'
-          && !github.event.pull_request.draft
-          && contains(github.event.pull_request.labels.*.name, 'state: ready'))
+      || (github.event_name == 'pull_request' && !github.event.pull_request.draft
+          && (github.event.action == 'opened' || github.event.action == 'reopened'
+              || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'
+              || (github.event.action == 'labeled'
+                  && github.event.label.name == 'ci: cross-platform'
+                  && contains(github.event.pull_request.labels.*.name, 'state: ready'))))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
@@ -100,7 +104,9 @@ jobs:
     name: Windows
     needs: [fast]
     if: >-
-      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
+      github.event_name == 'pull_request'
+      && (needs.fast.outputs.windows_checks == 'true'
+          || contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -119,7 +125,8 @@ jobs:
     name: macos-latest
     needs: [fast]
     if: >-
-      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
+      github.event_name == 'pull_request'
+      && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')
     runs-on: macos-latest
     timeout-minutes: 6
     steps:
@@ -152,7 +159,8 @@ jobs:
           WINDOWS_CHECKS: ${{ needs.fast.outputs.windows_checks }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
           CROSS_PLATFORM_REQUESTED: >-
-            ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform' }}
+            ${{ github.event_name == 'pull_request'
+            && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform') }}
         run: |
           if [ "$FAST_RESULT" != "success" ]; then
             echo "Fast checks did not succeed: $FAST_RESULT" >&2

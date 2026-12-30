@@ -129,7 +129,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 只读构建任务 `build` 在 `ubuntu-latest` 上使用 Node.js 26 执行以下步骤：
 
 1. 安装依赖前先运行 `node scripts/release-draft.mjs source "$GITHUB_REF_NAME"`；
-2. 使用 `npm ci --ignore-scripts --no-audit --no-fund` 安装，再运行 `npm run check:public`、`npm run check:notices`、`npm run typecheck`、`npm run check:boundaries`、`npm run check:craft` 和 `npm run check:budgets`；
+2. 使用 `npm ci --ignore-scripts --no-audit --no-fund` 安装，再运行 `npm run check:public`、`npm run check:notices`、`npm run typecheck`、`npm run check:boundaries`、`npm run check:registry`、`npm run check:craft` 和 `npm run check:budgets`；
 3. 用 `npm run build -- --out "$BUILD_DIR"` 构建到运行器临时目录，调用 `package-release.mjs --edition orbit` 打包，最后用 `node scripts/release-draft.mjs files "$GITHUB_REF_NAME" "$RELEASE_DIR"` 核对精确产物。
 
 随后发生什么取决于 GitHub API 返回的仓库私有标志（`github.event.repository.private`），与 YAML 中写的完全一致：

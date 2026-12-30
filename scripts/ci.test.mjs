@@ -1512,8 +1512,10 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.deepEqual(cancellations, ["true"]);
   assert.match(workflow, /format\('noop-\{0\}', github\.run_id\)/);
 
-  assert.match(workflow, /push:\n\s+branches:\s*\[ci\/next\]/);
-  assert.match(workflow, /pull_request:\n\s+branches:\s*\[next\]\n\s+types: \[labeled\]/);
+  assert.equal(
+    workflow.match(/^on:\n(?:  .*\n)+/m)?.[0],
+    "on:\n  push:\n    branches: [ci/next]\n  pull_request:\n    branches: [next]\n    types: [opened, reopened, synchronize, ready_for_review, labeled]\n"
+  );
   assert.match(workflow, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha \|\| github\.event\.before\s*\}\}/);
   assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /PR_TITLE:\s*\$\{\{\s*github\.event\.pull_request\.title\s*\}\}/);
@@ -1552,9 +1554,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.windows, /fetch-depth:\s*0/);
   assert.match(jobBlocks.windows, /run:\s*node scripts\/ci\.mjs --phase windows/);
 
+  assert.match(jobBlocks.windows, /needs\.fast\.outputs\.windows_checks == 'true'/);
+  assert.match(jobBlocks.windows, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
   assert.match(jobBlocks["cross-platform"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["cross-platform"], /runs-on:\s*macos-latest/);
-  assert.match(jobBlocks["cross-platform"], /github\.event\.label\.name == 'ci: cross-platform'/);
+  assert.match(jobBlocks["cross-platform"], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
+  assert.doesNotMatch(jobBlocks["cross-platform"], /windows_checks/);
 
   assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
   assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
@@ -1564,6 +1569,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.verify, /WINDOWS_RESULT:\s*\$\{\{\s*needs\.windows\.result\s*\}\}/);
   assert.match(jobBlocks.verify, /WINDOWS_CHECKS:\s*\$\{\{\s*needs\.fast\.outputs\.windows_checks\s*\}\}/);
   assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
+  assert.match(jobBlocks.verify, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
 
   const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
   assert.doesNotMatch(linuxOnly, /windows-latest|macos-latest/);
@@ -1799,15 +1805,38 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   const allGroupsJson = JSON.stringify(PACKAGE_TEST_GROUPS);
   const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2", "ui-3"]);
+  const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
+  const shBin = process.platform === "win32"
+    ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
+    : "sh";
+  const checkGate = (FAST_RESULT, TEST_MODE, TEST_GROUPS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
+    const res = spawnSync(shBin, ["-c", verifyScript], {
+      env: {
+        PATH: process.env.PATH,
+        FAST_RESULT,
+        TEST_MODE,
+        TEST_GROUPS,
+        TESTS_RESULT,
+        WINDOWS_CHECKS,
+        WINDOWS_RESULT,
+        CROSS_PLATFORM_REQUESTED,
+        CROSS_PLATFORM_RESULT
+      },
+      encoding: "utf8"
+    });
+    assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
+    return res.status;
+  };
   const simulateWorkflow = ({
     eventName = "pull_request",
+    ref = undefined,
+    runId = "9001",
     draft = false,
     deleted = false,
     forced = false,
     action,
     label = undefined,
-    labels = ["state: ready"],
-    changes = {},
+    labels = [],
     testGroups = "[]",
     testMode = "inline",
     windowsChecks = "false",
@@ -1819,14 +1848,13 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   }) => {
     const github = {
       event_name: eventName,
-      ref: eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge",
-      run_id: "9001",
+      ref: ref ?? (eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge"),
+      run_id: runId,
       event: {
         deleted,
         forced,
         action,
         label: label ? { name: label } : undefined,
-        changes,
         pull_request: eventName === "push" ? undefined : { number: 42, draft, labels: labels.map(name => ({ name })) }
       }
     };
@@ -1852,7 +1880,19 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     const verifyName = evalTemplate(verifyNameExpr, { github, needs, cancelled });
     const verifyRuns = evalJobIf(verifyIf, { github, needs, cancelled });
     const crossPlatformRequested = verifyRuns ? evalTemplate(crossPlatformRequestedExpr, { github, needs, cancelled }) : "false";
-    return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, crossPlatformRequested };
+    const answer = !verifyRuns
+      ? "skipped"
+      : checkGate(
+          fast.result,
+          fast.outputs.test_mode,
+          fast.outputs.test_groups,
+          packageTests.result,
+          fast.outputs.windows_checks,
+          windows.result,
+          crossPlatformRequested,
+          crossPlatform.result
+        ) === 0 ? "pass" : "fail";
+    return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, answer };
   };
 
   const skipped = {
@@ -1863,74 +1903,95 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     crossPlatformRuns: false,
     verifyName: "Verify (no-op)",
     verifyRuns: false,
-    crossPlatformRequested: "false"
+    answer: "skipped"
   };
-  const real = {
-    group: "verify-refs/heads/ci/next",
+  const normal = {
+    group: "verify-refs/pull/42/merge",
     fastRuns: true,
     packageTestsRuns: false,
     windowsRuns: false,
     crossPlatformRuns: false,
     verifyName: "Verify",
     verifyRuns: true,
-    crossPlatformRequested: "false"
+    answer: "pass"
   };
-  const cross = {
-    ...real, group: "verify-refs/pull/42/merge", windowsRuns: true, crossPlatformRuns: true, crossPlatformRequested: "true"
+  const pushed = {
+    ...normal,
+    group: "verify-refs/heads/ci/next"
   };
-  const both = ["state: ready", "ci: cross-platform"];
-  const request = { action: "labeled", label: "ci: cross-platform", labels: both };
+  const wide = {
+    ...normal,
+    windowsRuns: true,
+    crossPlatformRuns: true
+  };
+  const windowsOnly = {
+    ...normal,
+    windowsRuns: true
+  };
   const full = { testGroups: allGroupsJson, testMode: "full" };
   const affected = { testGroups: changedGroupsJson, testMode: "changed" };
+  const readyAndCross = ["state: ready", "ci: cross-platform"];
+  const crossRequest = { action: "labeled", label: "ci: cross-platform", labels: readyAndCross };
+
   for (const event of [
-    { ...request, draft: true },
-    { ...request, labels: ["state: review", "ci: cross-platform"] },
-    { ...request, labels: ["ci: cross-platform"] },
-    { action: "labeled", label: "state: ready", labels: both },
-    { action: "labeled", label: "bug", labels: ["bug"] },
-    { action: "labeled", label: "bug", labels: [...both, "bug"] },
-    { action: "edited", changes: { body: { from: "old" } }, labels: both },
-    { action: "edited", changes: { title: { from: "old" } }, labels: both },
-    { action: "edited", changes: { base: { ref: { from: "main" } } }, labels: both },
-    ...["opened", "reopened", "ready_for_review", "synchronize"].map(action => ({ action, labels: both })),
+    { action: "opened", draft: true, labels: readyAndCross },
+    { action: "reopened", draft: true, labels: readyAndCross },
+    { action: "synchronize", draft: true, labels: readyAndCross },
+    { action: "ready_for_review", draft: true, labels: readyAndCross },
+    { ...crossRequest, draft: true },
+    { ...crossRequest, labels: ["ci: cross-platform"] },
+    { ...crossRequest, labels: ["state: review", "ci: cross-platform"] },
+    ...["zone: repo", "kind: fix", "risk: low", "size: M", "state: ready", "state: review"].map(name => ({
+      action: "labeled", label: name, labels: [...readyAndCross, name]
+    })),
+    { action: "edited", changes: { body: { from: "old" } }, labels: readyAndCross },
+    { action: "edited", changes: { title: { from: "old" } }, labels: readyAndCross },
+    { action: "edited", changes: { base: { ref: { from: "main" } } }, labels: readyAndCross },
     { eventName: "push", deleted: true },
     { eventName: "push", forced: true }
   ]) {
     assert.deepEqual(simulateWorkflow(event), skipped, JSON.stringify(event));
   }
-  assert.deepEqual(simulateWorkflow(request), cross);
-  assert.deepEqual(simulateWorkflow({ ...request, ...full }), { ...cross, packageTestsRuns: true });
-  assert.deepEqual(simulateWorkflow({ ...request, ...affected, windowsChecks: "true", crossPlatformResult: "failure" }),
-    { ...cross, packageTestsRuns: true });
-  assert.equal(simulateWorkflow({ ...request, cancelled: true }).verifyRuns, false);
-  assert.deepEqual(simulateWorkflow({ eventName: "push" }), real);
-  for (const mode of [full, affected]) {
-    assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...real, packageTestsRuns: true });
-  }
-  assert.deepEqual(simulateWorkflow({ eventName: "push", fastResult: "failure" }), real);
 
-  const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
-  const shBin = process.platform === "win32"
-    ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
-    : "sh";
-  const checkGate = (FAST_RESULT, TEST_MODE, TEST_GROUPS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
-    const res = spawnSync(shBin, ["-c", verifyScript], {
-      env: {
-        PATH: process.env.PATH,
-        FAST_RESULT,
-        TEST_MODE,
-        TEST_GROUPS,
-        TESTS_RESULT,
-        WINDOWS_CHECKS,
-        WINDOWS_RESULT,
-        CROSS_PLATFORM_REQUESTED,
-        CROSS_PLATFORM_RESULT
-      },
-      encoding: "utf8"
-    });
-    assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
-    return res.status;
-  };
+  for (const action of ["opened", "reopened", "synchronize", "ready_for_review"]) {
+    assert.deepEqual(simulateWorkflow({ action }), normal, action);
+    assert.deepEqual(simulateWorkflow({ action, ...affected }), { ...normal, packageTestsRuns: true }, action);
+    assert.deepEqual(simulateWorkflow({ action, ...full }), { ...normal, packageTestsRuns: true }, action);
+  }
+  assert.deepEqual(simulateWorkflow({ action: "opened", windowsChecks: "true" }), windowsOnly);
+  assert.deepEqual(simulateWorkflow({ action: "opened", windowsChecks: "true", labels: readyAndCross }), wide);
+  assert.deepEqual(simulateWorkflow({ action: "opened", labels: readyAndCross }), wide);
+  assert.deepEqual(simulateWorkflow({ action: "opened", labels: ["ci: cross-platform"] }), wide);
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"] }), wide);
+  assert.deepEqual(simulateWorkflow(crossRequest), wide);
+  assert.deepEqual(simulateWorkflow({ ...crossRequest, ...full }), { ...wide, packageTestsRuns: true });
+  assert.deepEqual(simulateWorkflow({ ...crossRequest, ...affected, windowsChecks: "true" }), { ...wide, packageTestsRuns: true });
+
+  assert.deepEqual(simulateWorkflow({ action: "opened", fastResult: "failure" }), { ...normal, answer: "fail" });
+  assert.equal(simulateWorkflow({ action: "opened", ...full, testsResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", ...affected, testsResult: "cancelled" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", windowsChecks: "true", windowsResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", windowsChecks: "true", windowsResult: "skipped" }).answer, "fail");
+  assert.equal(simulateWorkflow({ ...crossRequest, crossPlatformResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ ...crossRequest, windowsResult: "skipped" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", cancelled: true }).verifyRuns, false);
+
+  assert.deepEqual(simulateWorkflow({ eventName: "push" }), pushed);
+  for (const mode of [full, affected]) {
+    assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...pushed, packageTestsRuns: true });
+  }
+  assert.deepEqual(simulateWorkflow({ eventName: "push", fastResult: "failure" }), { ...pushed, answer: "fail" });
+  assert.equal(simulateWorkflow({ eventName: "push", windowsChecks: "true", labels: readyAndCross }).windowsRuns, false);
+  assert.equal(simulateWorkflow({ eventName: "push", windowsChecks: "true", labels: readyAndCross }).crossPlatformRuns, false);
+
+  const opened = simulateWorkflow({ action: "opened", runId: "9001" });
+  const synced = simulateWorkflow({ action: "synchronize", runId: "9002" });
+  assert.equal(opened.group, "verify-refs/pull/42/merge");
+  assert.equal(synced.group, opened.group);
+  assert.equal(simulateWorkflow({ action: "opened", ref: "refs/pull/43/merge" }).group, "verify-refs/pull/43/merge");
+  assert.equal(simulateWorkflow({ action: "labeled", label: "kind: fix", labels: ["kind: fix"], runId: "9002" }).group, "verify-noop-9002");
+  assert.equal(simulateWorkflow({ action: "opened", draft: true, runId: "9003" }).group, "verify-noop-9003");
+  assert.equal(simulateWorkflow({ ...crossRequest, runId: "9004" }).group, opened.group);
   assert.equal(checkGate("success", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"), 0);
   assert.equal(checkGate("success", "full", allGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
   assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
