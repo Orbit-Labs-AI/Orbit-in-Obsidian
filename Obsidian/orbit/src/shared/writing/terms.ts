@@ -1,3 +1,4 @@
+import { bounded, lazy } from "../memo.ts";
 import { addresses, CJK, hides, Kind, kindOf, mayHaveAddress } from "./words.ts";
 
 const generic = new Set((
@@ -32,19 +33,13 @@ const fenced = /(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?(?:\n[ \t]*\2[`~]*
 const handles = /(^|[^\p{L}\p{N}_@/\\.+-])@(?:\{[^{}\r\n]*\}|[\p{L}\p{N}_-]+)/gu, callouts = /\[![^\]\n]*\][+-]?/g, ids = /(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g;
 const version = /^v?\d[\d._]*$/, runs = new RegExp(`[${CJK}]+|[\\p{L}\\p{N}\\p{M}_'’\\-]+`, "gu");
 
-const kept = new Map<string, boolean>();
 /** A word that can say what somebody writes about: no number, no version, no hash, nothing that fits any subject. */
-export function tells(word: string): boolean {
+export const tells = bounded(16_384, (word: string): boolean => {
   if (generic.has(word)) return false;
-  const seen = kept.get(word);
-  if (seen !== undefined) return seen;
   const letters = Array.from(word), kinds = letters.map(one => kindOf(one.codePointAt(0)!)), digits = letters.filter(one => one >= "0" && one <= "9").length;
   const isPlain = kinds.every(kind => kind & Kind.digit) || version.test(word) || (letters.length >= 7 && digits > 0 && /^[0-9a-f]+$/.test(word)) || (digits > 0 && (word.includes("_") || digits * 2 >= letters.length));
-  const fits = letters.length <= 32 && !isPlain && (kinds.some(kind => kind & Kind.single) ? letters.length > 1 : letters.length >= 3 && kinds.some(kind => kind & Kind.letter));
-  if (kept.size >= 16_384) kept.clear();
-  kept.set(word, fits);
-  return fits;
-}
+  return letters.length <= 32 && !isPlain && (kinds.some(kind => kind & Kind.single) ? letters.length > 1 : letters.length >= 3 && kinds.some(kind => kind & Kind.letter));
+});
 
 function prose(text: string): string {
   const { comments, embeds, wikilinks, links, tags, leaf } = hides;
@@ -53,10 +48,10 @@ function prose(text: string): string {
   return rest.replace(embeds, " ").replace(wikilinks, (_, target: string, alias?: string) => ` ${alias ?? leaf(target)} `).replace(callouts, " ").replace(links, " $1 ").replace(handles, "$1 ").replace(tags, " ").replace(ids, "$1");
 }
 
-let segmenter: Intl.Segmenter | null | undefined;
+const wordSegmenter = lazy(() => typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh", { granularity: "word" }) : null);
 /** The words of a text that tell what it is about. Chinese is cut into words by the system; without that, a run of characters counts as one. */
 export function termsIn(text: string): Set<string> {
-  segmenter ??= typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh", { granularity: "word" }) : null;
+  const segmenter = wordSegmenter();
   const clean = prose(text), found = new Set<string>();
   const words = segmenter ? Array.from(segmenter.segment(clean)).filter(one => one.isWordLike).map(one => one.segment) : Array.from(clean.matchAll(runs), one => one[0].replace(/^['’_-]+|['’_-]+$/g, ""));
   for (const word of words) { const term = word.toLowerCase(); if (tells(term)) found.add(term); }
