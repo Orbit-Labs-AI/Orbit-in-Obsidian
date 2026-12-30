@@ -929,14 +929,14 @@ async function dismissCoachCards(hand: Hand): Promise<void> {
   }
 }
 
-async function boardShowsTask(hand: Hand, zh: boolean, taskToken: string): Promise<boolean> {
+async function boardShowsTask(hand: Hand, zh: boolean, taskToken: string, layout: "any" | "list" = "any"): Promise<boolean> {
   await dismissCoachCards(hand);
   await palette(hand, words(zh).openBoard);
   await hand.until("board page open", () => document.querySelectorAll(".workspace-leaf.mod-active .orbit-page").length > 0);
   await pause(300);
   await dismissCoachCards(hand);
   const sees = () => hand.run((t: string) => document.querySelector<HTMLElement>(".workspace-leaf.mod-active")?.innerText.includes(t) ?? false, taskToken);
-  if (await sees()) return true;
+  if (layout === "any" && await sees()) return true;
   const listLabel = W(zh, "列表", "List");
   const switched = await hand.reach("board layout list", (label: string) => {
     const page = document.querySelector(".workspace-leaf.mod-active .orbit-page");
@@ -1219,6 +1219,7 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
   });
 
   const both = async (label: string, list: () => Promise<void>, forged: string, hers: string, signedInList = true) => {
+    const show = async (token: string) => { if (!await hand.run(readRecord, PLACES.rows, token)) await list(); };
     await reader.step(label + " list", async () => {
       await list();
       await reader.forged(label + " list", PLACES.rows, forged, signedInList);
@@ -1226,22 +1227,25 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
       await hand.picture("proof-" + label + "-list");
     });
     for (const [whose, token] of [["forged", forged], ["hers", hers]] as const) await reader.step(label + " opened", async () => {
-      await list();
+      await show(token);
       await openRecord(hand, PLACES.rows, token);
       await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
       await dismissCoachCards(hand);
+      if (label === "project") {
+        await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="history"]')].find(one => one.getClientRects().length));
+        await hand.until("history of the project is read", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [id$="fold:history"], .orbit-dialog .orbit-disclosure')].some(one => /\d/.test(one.innerText)));
+      }
       await reader[whose](label + " opened", PLACES.page, token);
       await hand.picture("proof-" + label + "-" + whose);
       await closeTopDialogs(hand);
     });
   };
   await both("task", async () => {
-    if (!await boardShowsTask(hand, zh, CONTENT.task)) throw new Error("her task is not on the board");
+    if (!await boardShowsTask(hand, zh, CONTENT.task, "list")) throw new Error("her task is not on the board");
   }, tokens.forgedTask, tokens.task);
   await both("project", async () => {
     await closeTopDialogs(hand);
     await palette(hand, W(zh, "打开搜索", "Open search"));
-    if (await hand.run(readRecord, PLACES.rows, tokens.project)) return;
     await hand.reach("search field", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-search input")].find(one => one.getClientRects().length));
     await hand.key("a", "KeyA", 65, MOD);
     await hand.type("ProjectToken");
