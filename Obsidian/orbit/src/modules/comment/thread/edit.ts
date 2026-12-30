@@ -7,6 +7,7 @@ import {
 import { namesOf } from "../../../contracts/mention.ts";
 import { Refusal, type Of, type Rec, type Revision } from "../../../kernel/index.ts";
 import { diffHunks } from "../../../shared/hunks.ts";
+import { pickStands } from "../../../shared/pick.ts";
 import { asWritten, Button, h, Native, sentence, state, Time, toast, type Life } from "../../../ui/index.ts";
 import { checkEditRight } from "../rules.ts";
 import { reasonOf, words } from "../window/words.ts";
@@ -17,6 +18,7 @@ const baseOf = (row: Comment): DraftBase => ({ revision: row.$.revision, text: r
 function keptNames(before: Said, text: string, picked: Said["names"]): Said["names"] {
   if (!before.names.length) return picked;
   const changes = diffHunks(before.text, text);
+  const doc = { length: text.length, sliceString: text.slice.bind(text) };
   const kept = before.names.flatMap(name => {
     let offset = 0;
     for (const change of changes) {
@@ -25,6 +27,7 @@ function keptNames(before: Said, text: string, picked: Said["names"]): Said["nam
       offset += change.insert.length - (change.to - change.from);
     }
     const from = name.from + offset, to = name.to + offset;
+    if (!pickStands(doc, { from, to, text: before.text.slice(name.from, name.to) })) return [];
     return picked.some(pick => pick.from < to && pick.to > from) ? [] : [{ ...name, from, to }];
   });
   return [...kept, ...picked].sort((a, b) => a.from - b.from);

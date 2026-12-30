@@ -1,6 +1,6 @@
 import { comments, reactTo } from "../../../contracts/comment.ts";
+import { isCreditedTo } from "../../../shared/record-credit.ts";
 import { asWritten, h, Icon, popover, sentence } from "../../../ui/index.ts";
-import { isCreditedTo } from "../proof.ts";
 import { reactionsOf } from "../read/match.ts";
 import { myIdsFor, resolveIdentity } from "../rules.ts";
 import { words } from "../window/words.ts";
