@@ -1,5 +1,6 @@
 import { copyBrowser, listKept, restoreKept, showKept, type Version } from "../../contracts/guard.ts";
 import { Refusal, type Draw, type Gesture, type Of } from "../../kernel/index.ts";
+import { localDay, stampWords } from "../../shared/day.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, confirm, Excerpt, fill, h, lastPress, list, LoadingState, mount, pair,
   PlainField, SettingIntro, SettingSheet, state, toast, type From, type RowStay, type Words,
@@ -65,9 +66,9 @@ export const browseCopies: Draw = (screen, stay) => {
         h(SettingIntro, { text: ["显示本机保留的文件名和路径。选中副本即可预览，不会更改文件。", "Show the names and paths of files kept on this device. Select a copy to preview it without changing the file."] }), error);
 
       const locale = ground.host.language.value === "zh" ? "zh-CN" : "en";
-      const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
+      const today = localDay(stay.now());
       const details = (info: Version) => fill(["{date} · {n} 字节", info.bytes === 1 ? "{date} · {n} byte" : "{date} · {n} bytes"], {
-        date: date.format(new Date(info.at)), n: info.bytes.toLocaleString(locale),
+        date: stampWords(info.at, today), n: info.bytes.toLocaleString(locale),
       });
       if (chosen) {
         const { info, text } = chosen, when = details(info);

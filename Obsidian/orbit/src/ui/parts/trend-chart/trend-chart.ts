@@ -24,6 +24,7 @@ export type TrendPoint = {
   readonly key: string;
   readonly label: Words;
   readonly short?: Words;
+  readonly running?: boolean;
 };
 
 export type TrendSeries = {
@@ -41,10 +42,16 @@ const WORDS = {
   latest: ["最新", "Latest"],
 } as const satisfies Record<string, Words>;
 
-function buildPath(coords: readonly (readonly [number, number] | null)[]): string {
+type Coords = readonly (readonly [number, number] | null)[];
+
+function isolated(coords: Coords, points: readonly TrendPoint[], i: number) {
+  return points[i]?.running || ((!coords[i - 1] || points[i - 1]?.running) && (!coords[i + 1] || points[i + 1]?.running));
+}
+
+function buildPath(coords: Coords, points: readonly TrendPoint[]): string {
   let d = "", open = false;
-  for (const pt of coords) {
-    if (!pt) { open = false; continue; }
+  for (const [index, pt] of coords.entries()) {
+    if (!pt || points[index]?.running) { open = false; continue; }
     d += `${open ? "L" : "M"}${round1(pt[0])} ${round1(pt[1])}`;
     open = true;
   }
@@ -155,8 +162,11 @@ export const TrendChart = component({
               height: SPARK_H,
               "aria-hidden": "true",
             },
-              n > 1 && createElement("path", { d: buildPath(coords), fill: "none", stroke: tone, "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }),
-              shownIdx !== null && coords[shownIdx] && createElement("circle", { cx: round1(coords[shownIdx]![0]), cy: round1(coords[shownIdx]![1]), r: 3, fill: tone })))
+              n > 1 && createElement("path", { d: buildPath(coords, points), fill: "none", stroke: tone, "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+              ...coords.map((xy, i) => xy && (i === shownIdx || isolated(coords, points, i)) && createElement("circle", {
+                key: i, cx: round1(xy[0]), cy: round1(xy[1]), r: 3,
+                fill: points[i]?.running ? "var(--orbit-ground)" : tone, stroke: points[i]?.running ? tone : undefined,
+              }))))
           : createElement("span", ui.at("spark-empty"), "—"),
         activePoint && createElement("span", { ...ui.at("spark-readout"), "aria-live": "polite" },
           `${inLanguage(activePoint.short ?? activePoint.label, lang)} ${fmtVal(activeVal)}${unit ? ` ${ui.say(unit)}` : ""}`));
@@ -284,7 +294,7 @@ export const TrendChart = component({
             const showDots = n <= 8;
             return createElement("g", { key: sItem.id, opacity },
               n > 1 && createElement("path", {
-                d: buildPath(coords),
+                d: buildPath(coords, points),
                 fill: "none",
                 stroke: color,
                 "stroke-width": 2,
@@ -294,16 +304,17 @@ export const TrendChart = component({
               }),
               ...coords.map((pt, pIdx) => {
                 if (!pt) return null;
-                const isolated = (!coords[pIdx - 1] && !coords[pIdx + 1]);
+                const running = points[pIdx]?.running;
+                const alone = isolated(coords, points, pIdx);
                 const isFocus = idx === pIdx;
                 const isSel = selectedIdx === pIdx;
-                if (!showDots && !isolated && !isFocus && !isSel) return null;
+                if (!showDots && !alone && !isFocus && !isSel) return null;
                 return createElement("path", {
                   key: `p-${pIdx}`,
-                  d: markerPath(sItem.shape, pt[0], pt[1], isFocus || isSel ? 4.4 : isolated ? 4 : 2.8),
-                  fill: color,
-                  stroke: isSel ? "var(--orbit-ground)" : undefined,
-                  "stroke-width": isSel ? 1.5 : undefined,
+                  d: markerPath(sItem.shape, pt[0], pt[1], isFocus || isSel ? 4.4 : alone ? 4 : 2.8),
+                  fill: running ? "var(--orbit-ground)" : color,
+                  stroke: running ? color : isSel ? "var(--orbit-ground)" : undefined,
+                  "stroke-width": running || isSel ? 1.5 : undefined,
                 });
               }));
           }),

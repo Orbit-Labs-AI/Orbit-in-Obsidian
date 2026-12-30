@@ -5,6 +5,35 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const finger: readonly Proof[] = [
+  { name: "a note or file attached to a question has its own reachable remove action on touch and desktop", tags: ["alphaino.attach"], async run({ screen }) {
+    for (const width of [390, 768, 1100]) {
+      const touch = width < 1000;
+      await screen.size(width, 800, touch);
+      await screen.run(() => {
+        orbit.clear();
+        const attached = orbit.state(true);
+        orbit.stand("attachment", () => attached.value && orbit.h(orbit.ActionRow, { label: ["附件", "Attachments"] },
+          orbit.sentence(["{chip}{take}", "{chip}{take}"], {
+            chip: orbit.h(orbit.Chip, { label: ["Guide.pdf", "Guide.pdf"] }),
+            take: orbit.h(orbit.UnfoldingAction, { icon: "x", words: "icon", label: ["移除 Guide.pdf", "Remove Guide.pdf"], onPress: () => { attached.value = false; } }),
+          }, "side")));
+        document.querySelector("#attachment")!.classList.add("orbit-thread-foot");
+      });
+      const selector = "#attachment .orbit-unfolding-action";
+      const [w, h, beside] = await screen.run(selector => {
+        const action = document.querySelector(selector)!.getBoundingClientRect();
+        const value = document.querySelector("#attachment .orbit-chip")!.getBoundingClientRect();
+        return [action.width, action.height, action.left >= value.right && action.top < value.bottom && action.bottom > value.top] as const;
+      }, selector);
+      assert.ok(w >= (touch ? 44 : 24) && h >= (touch ? 44 : 24) && beside, `${width}: ${w} by ${h}, beside: ${beside}`);
+      const at = await screen.at(selector);
+      if (touch) {
+        await screen.touch("touchStart", at);
+        await screen.touch("touchEnd");
+      } else await screen.click(at);
+      assert.equal(await screen.run(() => !!document.querySelector("#attachment .orbit-chip")), false);
+    }
+  } },
   { name: "a long press opens just the menu without selecting the row's words", async run({ screen }) {
     for (const width of [360, 820, 540]) {
       await screen.size(width, 900, true);

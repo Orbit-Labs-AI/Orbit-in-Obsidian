@@ -334,7 +334,7 @@ export interface AskedPassages { mark(passages: readonly AskedPassage[]): () => 
 
 /** Without an input: Obsidian writes that into the layout of the vault, and which private chat stands there is nobody else's business. The device remembers it. */
 export const chatView = view({
-  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit-agent", place: "side", rank: 20,
+  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit-agent", place: "side", rank: 25,
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });

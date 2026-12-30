@@ -52,14 +52,14 @@ export function hasCourse(widgets: readonly Widget[], seenBy: SeenBy, centre: St
   return Boolean(seen && some(seen, main));
 }
 
-function trace(widget: FigureWidget, seen: Seen, annual: boolean, table: State<boolean>, change: Words | undefined) {
+function trace(widget: FigureWidget, seen: Seen, annual: boolean, table: State<boolean>, change: Words | undefined, coverage?: Words) {
   if (!seen.period.days || annual && !seen.year?.days) return h(LoadingState, { kind: "inline" });
   const metric = widget.title ? { ...seen.metric, name: { zh: widget.title[0], en: widget.title[1] } } : seen.metric;
   const view = { ...seen, metric, period: course(seen.period, widget), year: annual && seen.year ? course(seen.year, widget) : null };
-  return (annual ? drawYear : drawTrend)(view, { table, change });
+  return (annual ? drawYear : drawTrend)(view, { table, change, coverage });
 }
 
-export function front(place: string, widgets: readonly Widget[], seenBy: SeenBy, centre: State<string>, annual: boolean, table: State<boolean>) {
+export function front(place: string, widgets: readonly Widget[], seenBy: SeenBy, centre: State<string>, annual: boolean, table: State<boolean>, coverage?: Words) {
   const { all, main, row } = chosenOf(widgets, centre), seen = main && seenBy(main);
   if (!seen || !main) return h(LoadingState, { kind: "inline" });
   const overview = widgets.find(one => one.id === "overview"), daily = widgets.find(one => one.id === "daily");
@@ -72,7 +72,7 @@ export function front(place: string, widgets: readonly Widget[], seenBy: SeenBy,
         return one === main ? [h(Metric, { key: one.id, ...summary, chosen: true })]
           : seen ? [h(Metric, { key: one.id, ...one.summary(seen), chosen: false, onPress: () => { centre.value = one.id; } })] : [];
       })),
-      some(seen, main) ? trace(main, seen, annual, table, change) : sentence(words.later, {}, "side"),
+      some(seen, main) ? trace(main, seen, annual, table, change, coverage) : sentence(words.later, {}, "side"),
     ],
     overview && now && h(Native, { key: "overview-tune", mount: (el: HTMLElement) => {
       el.hidden = true;

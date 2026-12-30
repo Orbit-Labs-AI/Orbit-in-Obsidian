@@ -408,8 +408,9 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
         const idReads = identityNow.peek();
         const textCalled = textCalledAgents();
         const recipientCalled = callableRecipientAgents();
+        const recipients = currentRecipients();
         const allReaders = dedupeRecipients([
-          ...currentRecipients(), ...asked.peek(), ...invited.peek(),
+          ...recipients, ...asked.peek(), ...invited.peek(),
           ...textCalled.map(({ agent }) => ({ to: "agent" as const, person: agent.person, agent: agent.agent })),
         ], alone);
         if (noteEl) {
@@ -421,12 +422,18 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
             nameOf: key => stay.nameOf(key),
           };
           const idx = lang === "zh" ? 0 : 1;
+          const starts = textCalled.length + recipientCalled.length > 0;
           if (!allReaders.length) {
             noteEl.textContent = words.noRecipientsSummary[idx];
+          } else if (allReaders.length === recipients.length) {
+            const muted = !starts && recipients.some(one => one.to === "agent");
+            noteEl.textContent = muted
+              ? fill(["{readers}{state}。", "{readers} {state}."], { readers: words.readsRecipients, state: words.noWake })[idx]
+              : words.readsRecipients[idx];
           } else {
             const sep = lang === "zh" ? "、" : ", ";
             const readersText = allReaders.map(one => readerLabel(one, naming)[idx]).join(sep);
-            const template = textCalled.length + recipientCalled.length > 0 ? words.readsLine : words.readsOnly;
+            const template = starts ? words.readsLine : words.readsOnly;
             noteEl.textContent = template[idx].replace("{readers}", readersText);
           }
         }

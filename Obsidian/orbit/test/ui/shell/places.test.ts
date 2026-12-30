@@ -47,7 +47,7 @@ const place = (id: string, rank: number | undefined, when?: When, side = false):
   return { module: { of, load: async () => ({ default: implement(of, () => ({ operations: { open: () => {} }, gives: { [main.id]: () => {} } }) as never) }) }, view: { module: id, what: main }, open: open.id };
 };
 async function open(setup: Setup) {
-  const all = [place("decisions", 30), place("inbox", 10, undefined, true), place("board", 10), place("bot", 20, undefined, true), place("detail", undefined), place("messages", 40, { alone: { id: "bot" } }), place("votes", 50, { workspace: "team" })];
+  const all = [place("decisions", 30), place("inbox", 5, undefined, true), place("board", 10), place("bot", 20, undefined, true), place("detail", undefined), place("messages", 40, { alone: { id: "bot" } }), place("votes", 50, { workspace: "team" })];
   const modules = all.map(one => one.module), world = new World(5), mac = new Device(world, modules);
   const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), services: [offer(screens, {} as Screens)], ...setup }));
   let given: Parameters<typeof goes>[1][] = [];
@@ -63,15 +63,15 @@ async function open(setup: Setup) {
 }
 test("title menu, command and restored tab give one answer: alone, the message board is there only with an agent to write to", { tags: ["ui.places", "ui.solo-copy-guard"] }, async () => {
   const { line, offered, hidden, turn } = await open({ workspace: { kind: "solo", name: "" } });
-  assert.deepEqual(line(), ["board", "decisions", "messages", "inbox", "bot"]);
+  assert.deepEqual(line(), ["inbox", "board", "bot", "decisions", "messages"]);
   assert.deepEqual([offered(), hidden()], [["board", "bot", "decisions", "detail", "inbox", "messages"], ["votes"]]);
   await turn("bot", false);
-  assert.deepEqual([line(), offered(), hidden()], [["board", "decisions", "inbox"], ["board", "decisions", "detail", "inbox"], ["messages", "votes"]]);
+  assert.deepEqual([line(), offered(), hidden()], [["inbox", "board", "decisions"], ["board", "decisions", "detail", "inbox"], ["messages", "votes"]]);
 });
 test("in a team the message board needs no agent", async () => {
   const { line, hidden, turn } = await open({ workspace: { kind: "team", name: "Crew" } });
   await turn("bot", false);
-  assert.deepEqual([line(), hidden()], [["board", "decisions", "messages", "votes", "inbox"], []]);
+  assert.deepEqual([line(), hidden()], [["inbox", "board", "decisions", "messages", "votes"], []]);
 });
 test("until the workspace is known, what needs somebody else has no name", () => {
   assert.equal(belongs(undefined, () => undefined, "messages", { alone: { id: "bot" } }), undefined);

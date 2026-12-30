@@ -7,26 +7,37 @@ import { amountOf, dayOf, spanOf } from "../words.ts";
 const choice = ["metrics.words", "metrics.agent-words", "metrics.outside-words", "metrics.notes", "metrics.changes", "task.done", "comment.written"] as const;
 const short = (day: string): Words => dateWords(day, { year: false });
 
-function finding({ period, metric }: Seen, values: readonly (number | null)[]): Words {
-  const measured = values.filter(value => value !== null), count = measured.length, days = values.length;
-  if (!count) return ["这段时间没有统计到", "Nothing was measured in this time"];
+function finding({ period, metric, today }: Seen, values: readonly (number | null)[]): Words {
+  const running = today !== undefined && period.days?.at(-1) === today;
+  const measured = (running ? values.slice(0, -1) : values).filter(value => value !== null);
+  const count = measured.length, days = values.length;
+  if (!count) {
+    const latest = running ? values.at(-1) : null;
+    return latest == null ? ["这段时间没有统计到", "Nothing was measured in this time"]
+      : fill(["今天截至目前：{amount}", "Today so far: {amount}"], { amount: amountOf(latest, metric.unit) });
+  }
 
   const most = Math.max(...measured), peak = { day: dayOf(period.days![values.indexOf(most)]!), amount: amountOf(most, metric.unit) };
+  if (count === 1 && running) return fill(["仅 1 天有完整记录：{day}，{amount}", "One full day recorded: {day}, {amount}"], peak);
   if (count === 1) return fill(days === 1
     ? ["{day}：{amount}", "{day}: {amount}"]
     : ["{days} 天中仅 1 天有记录：{day}，{amount}", "Data for 1 of {days} days: {day}, {amount}"], { days, ...peak });
 
   const mean = measured.reduce((sum, one) => sum + one, 0) / count;
   const average = amountOf(mean < 10 ? Math.round(mean * 10) / 10 : Math.round(mean), metric.unit);
-  const summary = count === days
-    ? fill(["{span}内日均 {average}", "Daily average over {span}: {average}"], { average, span: days === 365 ? ["一年", "a year"] : spanOf(days) })
-    : fill(["{days} 天中 {count} 天有记录，日均 {average}", "Daily average ({count} of {days} days recorded): {average}"], { average, count, days });
+  const summary = running
+    ? fill(["已统计 {count} 个完整日，日均 {average}", "Daily average over {count} completed days: {average}"], { average, count })
+    : count === days
+      ? fill(["{span}内日均 {average}", "Daily average over {span}: {average}"], { average, span: days === 365 ? ["一年", "a year"] : spanOf(days) })
+      : fill(["{days} 天中 {count} 天有记录，日均 {average}", "Daily average ({count} of {days} days recorded): {average}"], { average, count, days });
   return most === 0 ? summary : fill(["{summary}，{day}最多：{amount}", "{summary}. Peak on {day}: {amount}"], { summary, ...peak });
 }
 
-export function drawTrend(seen: Seen, { table, change }: Led = {}) {
+export function drawTrend(seen: Seen, { table, change, coverage }: Led = {}) {
   const { period, metric } = seen, values = eachDay(period, metric.id);
-  return dayChart(seen, led(change, finding(seen, values)), pair(metric.unit), [
+  const result = led(change, finding(seen, values));
+  const title = coverage ? fill(["{coverage}{result}", "{coverage} {result}"], { coverage, result }) : result;
+  return dayChart(seen, title, pair(metric.unit), [
     { id: metric.id, name: pair(metric.name), values, tone: "here" },
   ], short, table);
 }

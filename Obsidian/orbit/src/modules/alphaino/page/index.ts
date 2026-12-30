@@ -335,7 +335,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       ...list && !listing.value && { back: { label: words.all, onPress: () => { view.value = "list"; } } },
       ...team && (listing.value || now !== NEW_TEAM) && { tools: [{ id: "alphaino.new-team", icon: "users", label: words.newTeam, onPress: () => { open(NEW_TEAM); focus(); } }] },
       ...row?.$.private && !listing.value && { turns: [{ id: "alphaino.rename", label: words.rename, icon: "pencil", onPress: renaming(stay, row.chat, row.title) }] },
-      ...(listing.value || now !== NEW) && { act: { icon: "square-pen", label: team ? words.newPrivate : words.fresh, onPress: () => { open(NEW); focus(); } } },
+      ...(listing.value || now !== NEW) && { act: { icon: "square-pen", tone: "quiet", label: team ? words.newPrivate : words.fresh, onPress: () => { open(NEW); focus(); } } },
     }, listing.value && list ? list.draw() : isNew || row ? thread(now, title) : deleted(now));
   };
 }
