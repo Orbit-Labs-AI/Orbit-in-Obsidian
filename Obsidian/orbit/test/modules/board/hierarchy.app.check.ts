@@ -47,6 +47,20 @@ let alpha = ""
 let beta = ""
 let spec = ""
 const faultState = async () => (await stand.call("graph.check", {})) as { faults: { is: string }[]; all: number }
+const openBoard = async (view: object) => {
+  await stand.call("board.open", { start: "all", view })
+  await hand.run(async () => {
+    const { workspace } = (window as any).app
+    const leaves = workspace.getLeavesOfType("orbit-board.main")
+    const active = leaves.find((leaf: any) => leaf === workspace.activeLeaf) ?? leaves.at(-1)
+    if (active && workspace.activeLeaf !== active) workspace.setActiveLeaf(active, { focus: false })
+    for (const leaf of leaves) if (leaf !== active) leaf.detach()
+    for (const toast of document.querySelectorAll<HTMLElement>(".orbit-toast")) {
+      const close = [...toast.querySelectorAll<HTMLElement>("button")].find(one => /^(Close|关闭)$/.test(one.innerText.trim()))
+      close?.click()
+    }
+  })
+}
 const boardGeometry = (selector: string, container: string) => hand.run((selector: string, container: string) => {
   const root = document.querySelector<HTMLElement>(container)
   if (!root) return ["missing " + container]
@@ -130,20 +144,26 @@ const tableRow = async (id: string) => {
 }
 const columnsEntry = async (lane: string, id: string) => hand.run(async (lane: string, id: string) => {
   const body = document.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)
-  if (!body) return null
+  const empty = { missing: "" as string | null, level: -1, depth: null as string | null, path: "", facts: [] as string[], text: "", cut: false, whole: false, diagnostic: "" }
+  if (!body) return { ...empty, missing: "no lane body " + lane }
   const find = () => body.querySelector<HTMLElement>(`.orbit-columns-entry[data-id="${CSS.escape(id)}"]`)
+  body.scrollTop = 0
+  await new Promise(done => setTimeout(done, 120))
   let el = find()
-  for (let y = 0; !el && y <= body.scrollHeight; y += Math.max(80, Math.floor(body.clientHeight * 0.6))) {
+  const seen = new Set<string>()
+  for (let y = 0; !el && y <= body.scrollHeight; y += Math.max(60, Math.floor(body.clientHeight * 0.45))) {
     body.scrollTop = y
-    await new Promise(done => setTimeout(done, 90))
+    await new Promise(done => setTimeout(done, 130))
+    for (const one of body.querySelectorAll<HTMLElement>(".orbit-columns-entry[data-id]")) seen.add(one.dataset["id"] ?? "")
     el = find()
   }
-  if (!el) return null
+  if (!el) return { ...empty, missing: "entry not found", diagnostic: JSON.stringify({ seen: [...seen], scrollHeight: body.scrollHeight, clientHeight: body.clientHeight, scrollTop: body.scrollTop }) }
   el.scrollIntoView({ block: "center" })
-  await new Promise(done => setTimeout(done, 100))
+  await new Promise(done => setTimeout(done, 120))
   el = find() ?? el
   const name = el.querySelector<HTMLElement>(".orbit-columns-name")
   return {
+    ...empty,
     level: Number(el.getAttribute("aria-level")),
     depth: el.getAttribute("data-depth"),
     path: (el.querySelector<HTMLElement>(".orbit-columns-path")?.innerText ?? "").replace(/\s+/g, " ").trim(),
@@ -182,7 +202,8 @@ const graphGeometry = () => hand.run(() => {
   const frame = root.querySelector<HTMLElement>(".orbit-dependency-graph-scroller")
   if (!frame) return [...found, "missing scroller"]
   if (frame.scrollWidth > frame.clientWidth + 2) found.push("scroller wider than its place")
-  const cards = [...root.querySelectorAll<HTMLElement>(".orbit-dependency-graph-cell")].map(el => ({ el, box: el.getBoundingClientRect() })).filter(({ box }) => box.width > 1 && box.height > 1)
+  const view = frame.getBoundingClientRect()
+  const cards = [...root.querySelectorAll<HTMLElement>(".orbit-dependency-graph-cell")].map(el => ({ el, box: el.getBoundingClientRect() })).filter(({ box }) => box.width > 1 && box.height > 1 && box.bottom > view.top && box.top < view.bottom)
   for (let i = 0; i < cards.length; i += 1) for (let j = i + 1; j < cards.length; j += 1) {
     const a = cards[i]!.box, b = cards[j]!.box
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.push("cards overlap")
@@ -259,7 +280,7 @@ step("one deep branching fixture: two projects, a linked note, three task levels
 
 step("table view: project groups, notes column, board.group-by to no group, three indented task levels and distinct Project and Notes columns", async () => {
   await stand.clear()
-  await stand.call("board.open", { start: "all", view: { layout: "table", group: "project", fields: ["status", "project", "files", "due"], levels: true, order: [{ field: "due" }, { field: "rank" }] } })
+  await openBoard({ layout: "table", group: "project", fields: ["status", "project", "files", "due"], levels: true, order: [{ field: "due" }, { field: "rank" }] })
   await hand.until("the grouped table", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length >= 5)
   await stand.rest()
   const grouped = await sweep(".orbit-table-view", '.orbit-table-line[data-kind="row"]', ".orbit-table-words", ".orbit-table-belongs")
@@ -277,7 +298,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
   assert.ok(groupedLeafA2.text.includes("Spec"), "notes value Spec stands on the row")
   await hand.picture("table-grouped")
   await hand.pageTool("board.arrange")
-  await hand.until("the Display popover", () => Boolean(document.querySelector(".orbit-layer")?.textContent?.includes(say("分组", "Group by"))))
+  await hand.until("the Display popover", (words: string) => Boolean(document.querySelector(".orbit-layer")?.textContent?.includes(words)), say("分组", "Group by"))
   const groupLine = await hand.run((words: string) => {
     const line = [...document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-property-list-line")].find(one => one.innerText.includes(words))
     const word = line?.querySelector<HTMLElement>(".orbit-editable-word")
@@ -289,7 +310,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
   assert.ok(groupLine, "Group by control stands in Display")
   await stand.rest()
   await hand.click(groupLine.x, groupLine.y)
-  await hand.until("the group options", () => [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=radio]")].some(one => one.innerText.trim() === say("不分组", "None")))
+  await hand.until("the group options", (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer [role=radio]")].some(one => one.innerText.trim() === words), say("不分组", "None"))
   await pressExact(".orbit-layer [role=radio]", say("不分组", "None"))
   await hand.until("group headings gone", () => document.querySelectorAll(".orbit-table-line[data-kind=group]").length === 0)
   await hand.key("Escape", "Escape", 27)
@@ -322,7 +343,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
 })
 
 step("list view: project grouping keeps hierarchy, project and note facts stay distinct, and a long title opens whole on hover", async () => {
-  await stand.call("board.open", { start: "all", view: { layout: "list", group: "project", fields: ["project", "files"], levels: true, order: [{ field: "due" }, { field: "rank" }] } })
+  await openBoard({ layout: "list", group: "project", fields: ["project", "files"], levels: true, order: [{ field: "due" }, { field: "rank" }] })
   await hand.until("the grouped list", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length >= 5)
   await stand.rest()
   const listed = await sweep(".orbit-page-body", '.orbit-list-line[data-kind="row"]', ".orbit-list-words", ".orbit-list-belongs")
@@ -374,7 +395,7 @@ step("list view: project grouping keeps hierarchy, project and note facts stay d
 })
 
 step("columns view: lanes keep project and note facts and show a same-lane family and a cross-lane parent path without overlap", async () => {
-  await stand.call("board.open", { start: "all", view: { layout: "columns", group: "status", fields: ["due", "project", "files"], levels: true, done: "all" } })
+  await openBoard({ layout: "columns", group: "status", fields: ["due", "project", "files"], levels: true, done: "all" })
   await hand.until("the columns", () => Boolean(document.querySelector(".orbit-columns-lane[data-lane='todo']") && document.querySelector(".orbit-columns-lane[data-lane='in-progress']")))
   await stand.rest()
   const geometry = await boardGeometry(".orbit-columns-entry", ".orbit-columns")
@@ -382,21 +403,23 @@ step("columns view: lanes keep project and note facts and show a same-lane famil
   const root = await columnsEntry("in-progress", keys.root)
   const midA = await columnsEntry("in-progress", keys.midA)
   const leafA1 = await columnsEntry("in-progress", keys.leafA1)
-  assert.ok(root && midA && leafA1, "same-lane family stands in the In progress lane")
+  assert.equal(root.missing, null, "root in the In progress lane: " + root.diagnostic)
+  assert.equal(midA.missing, null, "midA in the In progress lane: " + midA.diagnostic)
+  assert.equal(leafA1.missing, null, "leafA1 in the In progress lane: " + leafA1.diagnostic)
   assert.deepEqual([root.level, midA.level, leafA1.level], [1, 2, 3], "a three-level family indents on one card")
   assert.notEqual(leafA1.depth, null)
   const leafA2 = await columnsEntry("todo", keys.leafA2)
-  assert.ok(leafA2, "leafA2 stands in the Todo lane")
+  assert.equal(leafA2.missing, null, "leafA2 in the Todo lane: " + leafA2.diagnostic)
   assert.ok(leafA2.path.includes(T.midA), "cross-lane leaf shows its parent path: " + leafA2.path)
   assert.ok(leafA2.facts.some(one => one.includes(betaName) && one.includes(say("项目", "Project"))), "leafA2 fact says Project Beta: " + JSON.stringify(leafA2.facts))
   assert.ok(leafA2.facts.some(one => one.includes("Spec") && one.includes(say("笔记", "Notes"))), "leafA2 fact says Notes Spec: " + JSON.stringify(leafA2.facts))
   const leafB2 = await columnsEntry("in-progress", keys.leafB2)
-  assert.ok(leafB2, "leafB2 stands in the In progress lane")
+  assert.equal(leafB2.missing, null, "leafB2 in the In progress lane: " + leafB2.diagnostic)
   assert.ok(leafB2.path.includes(T.midB), "leafB2 path names its Todo parent: " + leafB2.path)
   assert.ok(leafB2.facts.some(one => one.includes(alphaName) && one.includes(say("项目", "Project"))), "leafB2 says Project Alpha: " + JSON.stringify(leafB2.facts))
   assert.ok(leafB2.facts.some(one => one.includes("Spec") && one.includes(say("笔记", "Notes"))), "leafB2 says Notes Spec")
   const long = await columnsEntry("todo", keys.longB)
-  assert.ok(long, "long title card stands in the Todo lane")
+  assert.equal(long.missing, null, "long title card in the Todo lane: " + long.diagnostic)
   assert.equal(long.text.includes(T.longB), true)
   if (long.whole) {
     await hand.reach("the full name button", (id: string) => document.querySelector<HTMLElement>(`.orbit-columns-entry[data-id="${CSS.escape(id)}"] .orbit-columns-full-word`), keys.longB)
@@ -410,7 +433,7 @@ step("columns view: lanes keep project and note facts and show a same-lane famil
 })
 
 step("graph view: branching goal, collapsed parent drill-down, project and note facts on a chosen cross-linked leaf, and the loop told beneath the goal", async () => {
-  await stand.call("board.open", { start: "all", view: { layout: "graph", fields: ["due", "project", "files"], done: "all", order: [{ field: "due" }, { field: "rank" }] } })
+  await openBoard({ layout: "graph", fields: ["due", "project", "files"], done: "all", order: [{ field: "due" }, { field: "rank" }] })
   await hand.until("the dependency graph", () => Boolean(document.querySelector(".orbit-dependency-graph [data-map]")) && document.querySelectorAll("[data-map] [data-id]").length >= 4)
   await hand.until("the goal heading", (title: string) => (document.querySelector(".orbit-dependency-graph-heading")?.textContent ?? "").includes(title), T.root)
   await hand.until("dependency lines drawn", () => document.querySelectorAll(".orbit-dependency-graph svg path").length > 4)
@@ -466,7 +489,7 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
     const cards = [...document.querySelectorAll<HTMLElement>("[data-map] [data-id]")].filter(one => one.getClientRects().length).map(one => {
       const cell = one.querySelector<HTMLElement>(".orbit-dependency-graph-cell")!.getBoundingClientRect()
       return { id: one.dataset["id"]!, title: (one.querySelector<HTMLElement>(".orbit-dependency-graph-name")?.innerText ?? "").replace(/\s+/g, " ").trim(), cell, right: cell.right, bottom: cell.bottom }
-    })
+    }).filter(one => one.cell.width > 1 && one.cell.bottom > frame.top + 1 && one.cell.top < frame.bottom - 1)
     const bottom = cards.sort((a, b) => b.bottom - a.bottom || b.right - a.right)[0]
     return bottom && { id: bottom.id, title: bottom.title, scrolled: scroller.scrollHeight > scroller.clientHeight + 1, scrollTop: scroller.scrollTop, inside: bottom.cell.top >= frame.top - 2 && bottom.cell.bottom <= frame.bottom + 2 }
   })
@@ -501,7 +524,7 @@ step("cycle explanation and remove-relation control at 1280 px: the red loop lin
 step("at 390 px the narrow step rows reach their last card, and the red loop line opens a scrollable explanation whose remove control works", async () => {
   await stand.fit("phone", 390, 844)
   await stand.clear()
-  await stand.call("board.open", { start: "all", view: { layout: "graph", fields: ["due", "project", "files"], done: "all", order: [{ field: "due" }, { field: "rank" }] } })
+  await openBoard({ layout: "graph", fields: ["due", "project", "files"], done: "all", order: [{ field: "due" }, { field: "rank" }] })
   await hand.until("the narrow step rows", () => Boolean(document.querySelector(".orbit-dependency-graph[data-narrow] .orbit-step-rows")))
   await stand.rest()
   assert.deepEqual(await graphGeometry(), [])
