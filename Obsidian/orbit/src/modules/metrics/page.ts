@@ -3,7 +3,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { ActionRow, AlertBar, Button, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, h, LoadingState, menu, mount, Page, pair, popover, sentence, state, toast, UnfoldingAction, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, Button, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, h, LoadingState, choiceMenu, mount, Page, pair, popover, sentence, state, toast, UnfoldingAction, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
@@ -147,12 +147,14 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     /** A day that the period no longer holds goes with it. */
     life.effect(() => { const span = Number(days.value), at = day.peek(); if (at && daysBetween(at, now.peek()) >= span) day.value = null; });
     const spans = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => { const [zh, en] = spanOf(one); return { id: String(one), label: [zh, en.charAt(0).toUpperCase() + en.slice(1)] as Words }; });
-    const scopeChoices = (): readonly Line[] => {
+    const scopeTool = derived((): readonly Tool[] => {
+      if (!together) return [];
       const people = allowed.value ? roster.value.value?.people ?? [] : [];
       const choices = new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)]);
-      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, onPress: () => { who.value = id; } }));
-    };
-    const scopeTool: readonly Tool[] = together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(scopeChoices) }] : [];
+      return [{ id: "metrics.who", label: words.whose, icon: "users", onPress: choiceMenu(words.whose, [...choices], id => ({
+        id: `metrics.who.${id}`, label: label(id), current: who.value === id, onPress: () => { who.value = id; },
+      })) }];
+    });
     const shownTiles = () => standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
     const tableTool = () => !grid.value && hasCourse(shownTiles(), seenBy, centre) ? { label: table.value ? words.chart : words.table, icon: table.value ? "chart-column" : "table-2", onPress: () => { table.value = !table.peek(); } } : null;
     const more = (): readonly Line[] => {
@@ -170,8 +172,8 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
         layer.moreLine(),
       ];
     };
-    const tools = (): readonly Tool[] => !grid.value ? scopeTool : [
-      ...scopeTool,
+    const tools = (): readonly Tool[] => !grid.value ? scopeTool.value : [
+      ...scopeTool.value,
       ...arranging.value ? [] : [{ id: "metrics.back", icon: "arrow-left", label: words.return, onPress: () => { grid.value = false; } }],
       { id: "metrics.arrange", icon: arranging.value ? "check" : "settings-2", label: arranging.value ? words.done : words.arrange, onPress: () => { arranging.value = !arranging.peek(); } },
     ];

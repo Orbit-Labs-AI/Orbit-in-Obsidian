@@ -1,7 +1,8 @@
 import { openItem } from "../../../contracts/detail.ts";
-import { openPlace, type Found, type Place } from "../../../contracts/search.ts";
-import type { Of, Stay } from "../../../kernel/index.ts";
-import { asWritten, Chip, fill, h, list, Native, pair, type From, type Words } from "../../../ui/index.ts";
+import { openPlace, type Found, type ItemSource, type Place } from "../../../contracts/search.ts";
+import type { AnyCollection, Key, Of, Stay } from "../../../kernel/index.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
+import { asWritten, Chip, fill, h, list, Native, needsUnprovenSign, pair, ProofMark, sentence, type From, type Words } from "../../../ui/index.ts";
 
 export type Row = { id: string; parent: string | null; found: Found; place?: Place | undefined };
 export type Kind = { readonly name: Words; readonly icon: string };
@@ -99,14 +100,24 @@ function excerpt(place: Place) {
   });
 }
 
+/** A module that can't load costs only the signs of its own finds. */
+export async function tablesOf(sources: readonly { load(): Promise<ItemSource> }[]): Promise<readonly AnyCollection[]> {
+  const loaded = await Promise.allSettled(sources.map(source => source.load()));
+  return [...new Set(loaded.flatMap(one => one.status === "fulfilled" ? one.value.tables : []))];
+}
+
 const name = ({ found }: Row) => found.title || found.file || found.item || found.kind;
 const label: Words = ["搜索结果", "Search results"];
 
-export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, from?: From) => void, kinds: Kinds) {
+export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, from?: From) => void, kinds: Kinds, proofOf: (item: Key) => RecordProof | null = () => null) {
   return list<Row>({
     label, place: "search.main", rows, id: row => row.id, parent: row => row.parent,
     name, title: row => row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row)),
-    after: ({ found }) => found.reached ? pair(found.reached) : found.state && pair(found.state),
+    after: ({ found, parent }) => {
+      const state = found.reached ? pair(found.reached) : found.state && pair(found.state), proof = !parent && found.item ? proofOf(found.item) : null;
+      return proof && needsUnprovenSign(proof)
+        ? sentence(["{state}{sign}", "{state}{sign}"], { state: state ?? null, sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) }) : state;
+    },
     sign: row => { const kind = kindOf(row, kinds); return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" }); },
     facts: [{ id: "search.place", name: ["位置", "Place"], width: 144, end: true, draw: factOf }],
     belongs: ({ place, found }) => {

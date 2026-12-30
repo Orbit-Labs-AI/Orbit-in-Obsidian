@@ -78,7 +78,7 @@ async function teamSetup(withSecrets: boolean) {
     { of: agentContract, load: async () => ({ default: implement(agentContract, context => { agents = context; return {}; }) }) },
     { of: commentSourceContract, load: async () => ({
       default: implement(commentSourceContract, () => ({
-        gives: { [commentSourceId]: { entries: commentEntries, watch: () => () => {} } },
+        gives: { [commentSourceId]: { tables: [], entries: commentEntries, watch: () => () => {} } },
       })),
     }) },
   ];

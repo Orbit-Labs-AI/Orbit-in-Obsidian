@@ -68,13 +68,13 @@ export function local(db: IDBDatabase, image: string, failed: (error: unknown) =
     keys(start) {
       return run("readonly", records => {
         const keys: string[] = [];
-        const request = records.openKeyCursor(IDBKeyRange.lowerBound(prefix + start));
+        const lower = prefix + start;
+        let last = lower.length - 1;
+        while (lower.charCodeAt(last) === 0xffff) last--;
+        const upper = lower.slice(0, last) + String.fromCharCode(lower.charCodeAt(last) + 1);
+        const request = records.getAllKeys(IDBKeyRange.bound(lower, upper, false, true));
         request.onsuccess = () => {
-          const cursor = request.result;
-          if (cursor && typeof cursor.key === "string" && cursor.key.startsWith(prefix + start)) {
-            keys.push(cursor.key.slice(prefix.length));
-            cursor.continue();
-          }
+          for (const key of request.result) if (typeof key === "string") keys.push(key.slice(prefix.length));
         };
         return keys;
       });

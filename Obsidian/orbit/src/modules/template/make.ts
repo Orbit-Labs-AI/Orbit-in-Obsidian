@@ -10,8 +10,8 @@ import {
 import { digest, Refusal, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
-import { fillTemplate, mergeFrontmatterForInsert, TOO_LARGE, type FilledTemplate } from "./fill.ts";
-import { cleanPath, getTemplateHost, loadTemplate, mayCopyTemplate, readRegister, type LoadedTemplate } from "./list.ts";
+import { mergeFrontmatterForInsert, TOO_LARGE, type FilledTemplate } from "./fill.ts";
+import { cleanPath, loadTemplate, mayCopyTemplate, readRegister, templateBaseName, type LoadedTemplate } from "./list.ts";
 import { sanitizeFileName } from "./read.ts";
 
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
@@ -151,14 +151,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
     const run = runIdOf(context, turn.key);
     const existing = context.own.get(templateRuns, run);
     const loaded = await loadTemplate(context, turn, input.template);
-    const host = getTemplateHost(context);
-    const filled = fillTemplate(loaded.raw, {
-      host,
-      now: context.now(),
-      ...(input.title ? { title: input.title } : {}),
-      ...(input.answers ? { answers: input.answers } : {}),
-      loadInclude: loaded.loadInclude,
-    });
+    const filled = loaded.fill(input.title, input.answers);
 
     if (existing?.state === "done") {
       return {
@@ -261,15 +254,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
     const existing = context.own.get(templateRuns, run);
     const loaded = await loadTemplate(context, turn, input.template);
     const targetPath = existing?.path ?? resolveNotePath(context, input.file, turn);
-    const noteTitle = targetPath.replace(/^.*\//, "").replace(/\.md$/i, "");
-    const host = getTemplateHost(context);
-    const filled = fillTemplate(loaded.raw, {
-      host,
-      now: context.now(),
-      title: noteTitle,
-      ...(input.answers ? { answers: input.answers } : {}),
-      loadInclude: loaded.loadInclude,
-    });
+    const filled = loaded.fill(templateBaseName(targetPath), input.answers);
 
     if (existing?.state === "done") {
       return {

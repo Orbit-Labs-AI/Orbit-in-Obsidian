@@ -238,7 +238,7 @@ Orbit merges independent changes field by field. In the example below, the new s
 
 A locked file is not empty. Orbit retries after 1 second, increases the interval to at most 5 minutes and tries again on the next file event. Damaged or newer-format records wait separately with the author and reason. Orbit loads them automatically when readable.
 
-**Maintenance** shows readiness, missing changes, records set aside and remaining log capacity. A capacity warning still allows closing decisions and resolving comments. If a lost device held the only copy of a change, you or an agent can stop waiting for it. Orbit shows and marks dependent records.
+**Maintenance** shows whether records are ready, which changes have not arrived, which records were set aside and how close an active log is to its limit. A capacity warning still allows closing decisions and resolving comments. If the device that holds a missing change will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows later changes without the missing ones, and the item stays marked incomplete. An agent needs your approval to do this.
 
 ### Deleting and erasing
 
@@ -313,6 +313,8 @@ At startup, Orbit copies recognized records from `Orbit/` to `Orbit-Ob/`, leavin
 
 For a manual import, **Check only** counts old records. **Import records** preserves authors and dates without changing the source. **Stop import** pauses the work; checking again resumes without duplicates. Orbit does not track later edits by old plugins.
 
+When team members import the same shared note before syncing, Orbit uses the same key on each device if the path matches and neither copy has a key yet. Existing keys stay in use. Private notes keep separate keys that cannot be inferred from the path.
+
 Orbit reads old Markdown task lists, quarterly archives, earlier task fields and damaged thread histories individually. For an unreadable note it reports the path, line and reason and keeps the last known tasks available. In **Needs review**, **Reviewed, leave unchanged** dismisses a remark without editing the file.
 
 **Import old drafts on this device** recovers unsent comments, replies and drafts for the current account. It preserves newer text and never sends queued messages. Phones and tablets use Obsidian's own plugin list and receive records by sync from a computer.
@@ -334,9 +336,9 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 
 ## Usage data (`telemetry`)
 
-The community build omits the usage data sender, setting and address. The build check rejects a community package that includes the sender. In builds that include it, **Send usage data** under **Maintenance** is off by default. Counting and sending start only after you see the switch on the first page and enable it.
+The community build omits the usage data sender, setting and address. The build check rejects a community package that includes the sender. Only a direct build made with `--usage` and an explicit HTTPS receiver includes the sender. **Send usage data** under **Maintenance** is off by default, and counting and sending start only after you see the switch on the first page and enable it.
 
-The current sender targets `http://127.0.0.1:8411`, a listener on this device. It cannot reach a remote server and does not follow redirects. The setting follows your account across devices in either workspace. An agent must ask you before changing it. Turning it off cancels the current request and clears unsent data before another delivery can start.
+The sender uses the HTTPS address specified when the direct build was made. There is no default receiver. It does not follow redirects. The setting follows your account across devices in either workspace. An agent must ask you before changing it. Turning it off stops counting, cancels a transfer in progress and deletes counts not yet included in a message.
 
 ### What is counted
 
@@ -348,7 +350,7 @@ Orbit closes each day once and records acknowledged counts in a receipt. After a
 
 **See what was sent** shows the last 30 days. Besides uncertain deliveries, the list distinguishes **Still counting**, **Waiting to be sent**, **Sent** and **Not taken by the server**. Open a day to see modules, operations, counts and duration ranges. Expand **Message body** to read or copy the exact message.
 
-[Privacy and data](../privacy.md) lists the fields, retry limit and provider addresses. The receiver's build description and source map are distributed separately on request.
+[Privacy and data](../privacy.md) lists the fields, retry rules and retention periods for messages. The receiver's build description and source map are distributed separately on request.
 
 ### What an agent can do
 

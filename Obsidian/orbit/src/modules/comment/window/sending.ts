@@ -1,11 +1,11 @@
-import { commentOf, comments, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, comments, createComment, draftOf, replyTo, visibleThread, type CommentKey, type Said, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { SelectionRow, Selections } from "../selections.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
 import { namesOf, type AskingField, type Handle } from "../../../contracts/mention.ts";
-import { Refusal, type Json, type Key, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Key, type Stay } from "../../../kernel/index.ts";
 import { reasonOf } from "./words.ts";
 
-type Said = { readonly text: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[]; readonly comment: CommentKey };
+type Message = Said & { readonly comment: CommentKey };
 export type Writes = Pick<ComposerOptions, "draft" | "send">;
 export interface Asks {
   fileOf(path: string): Promise<Key<"file">>;
@@ -17,12 +17,12 @@ const here = (key: Key): Handle => ({
   seen: null, words: null, why: "here",
 });
 
-function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Said, key: string) => Promise<ThreadKey | void>, started?: (thread: ThreadKey) => void): Writes["send"] {
+function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Message, key: string) => Promise<ThreadKey | void>, started?: (thread: ThreadKey) => void): Writes["send"] {
   const field: AskingField = {
     source: commentOf,
     about: () => on().flatMap(key => key ? [here(key)] : []),
     otherwise: () => null,
-    write: ({ words, names, source }, key) => write({ text: words, names: names as unknown as Said["names"], comment: source as CommentKey }, key),
+    write: ({ words, names, source }, key) => write({ text: words, names, comment: source as CommentKey }, key),
   };
   const plain: Writes["send"] = async (text, { key, picks }) => {
     const comment = commentOf(key);

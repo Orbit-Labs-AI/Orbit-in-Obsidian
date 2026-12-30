@@ -1,8 +1,9 @@
-import { passages, seen, setSeen, type AnchorKey, type FileKey, type PassageRow, type SeenRow, type Shown, type Span, type Step, type Version, type VersionsNeed } from "../../contracts/anchor.ts";
+import { passages, rivalChoices, seen, setSeen, type AnchorKey, type FileKey, type PassageRow, type SeenRow, type Shown, type Span, type Step, type Version, type VersionsNeed } from "../../contracts/anchor.ts";
 import { leaving, Refusal, type Context, type Eye, type Speaker, type Stop, type Tx } from "../../kernel/index.ts";
+import { choicesOf, projectWas, type NameOf } from "../../shared/passage/report.ts";
 import { limits } from "../../shared/passage/index.ts";
 import type { AnchorNoteManager } from "./notes.ts";
-import { choicesOf, projectWas, toStoredStep } from "./rules.ts";
+import { toStoredStep } from "./rules.ts";
 import { basisOf, type shareSteps } from "./share.ts";
 
 type Show = (all: ReadonlyMap<AnchorKey, Shown>) => void;
@@ -44,7 +45,7 @@ function unchanged(before: SeenRow | undefined, data: Outcome): boolean {
 
 export function keepPlaces(
   context: Context, notes: AnchorNoteManager, sharing: ReturnType<typeof shareSteps>,
-  provider: () => VersionsNeed | undefined, judge: (keys: readonly AnchorKey[]) => Promise<readonly Judged[]>,
+  provider: () => VersionsNeed | undefined, nameOf: NameOf, judge: (keys: readonly AnchorKey[]) => Promise<readonly Judged[]>,
 ) {
   const watching = new Map<FileKey, Entry>();
   const pending = new Map<FileKey, Map<AnchorKey, Plan>>();
@@ -143,7 +144,7 @@ export function keepPlaces(
       result.set(row.key, {
         standing: { is: "looking" }, at: null, target: null, version: memory.checked,
         span: memory.is === "here" ? memory.span ?? null : null,
-        choices: choicesOf(row, context.wrote(passages, row.key, "chosen")), was: projectWas(row),
+        choices: choicesOf(row, context.wrote(passages, row.key, "chosen"), rivalChoices(row), nameOf), was: projectWas(row, nameOf),
         now: memory.is === "gone" ? { is: "gone", version: memory.checked } : { is: "unknown" },
       });
     }

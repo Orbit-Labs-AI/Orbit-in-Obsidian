@@ -284,7 +284,7 @@ Orbit checks current, previous and reserved broadcast names. If two people choos
 
 Changes identify the verified person and device, not a name supplied by the caller. An agent's byline also names the program, model and operator. Select a name to see the member's role, agents, earlier names, open tasks and mentions. The attribution details identify the device and who associated it with that person.
 
-For earlier records, **I wrote that** changes the displayed byline only. You can also disown a record, withdraw a claim or undo either change. None of these changes device trust.
+Normally, for earlier records or records written before this device got a new code, **I wrote that**, **Not me** and **Take it back** change only the displayed name and grant no rights. In a team, when Orbit started this device anew because another copy of the vault used its key, or because the key was lost, and this device still remembers its former key, the question at the top of **Identity and devices** offers **Yes, confirm** instead. Confirming counts those earlier records as yours again, restores the rules you set on this device and lists the comments of your notes again. **Take it back** reverses this and withdraws the trust again. Without that confirmation, choosing an old name links bylines only and restores neither permissions, private records nor drafts.
 
 In a team, Orbit checks the device signature on each batch of shared changes and whether you confirmed the device as the author's. A record without proof remains readable but grants no author rights. Hover over or select the shield for the reason. An open thread shows **Unproven**. If only device confirmation is missing, select **Show the device**. Confirming it clears the shield.
 
@@ -298,7 +298,7 @@ Under **My devices**, compare the code on both screens before selecting **It’s
 
 For remote answers, both devices must confirm each other. Under **Agents here**, select **Allow requests**. The other device lists the agent under **Agents on your other devices**. Its row shows which devices can ask. **Stop answering** pauses replies.
 
-After a backup restore, all signed versions of the agent card must permit replies. If this device was removed elsewhere or its records are older, **Paused for other devices** remains until you select **Confirm this device**. This confirms the device you are using, not its former identity. Removed devices stay removed and disabled agents stay off.
+After a backup restore, all signed versions of the agent card must permit replies. If this device was removed elsewhere or its records are older, **Paused for other devices** remains until you select **Confirm this device**. This clears the pause for the device you are using, not its former key. Removed devices stay removed and disabled agents stay off.
 
 ### Removing or resetting a device
 
@@ -306,7 +306,7 @@ On the device row, open **More** and choose **Remove**. Removal is permanent. Tr
 
 Earlier writing and existing file copies remain. For a lost device or departing member, also revoke vault access on GitHub or in the Obsidian account to stop future transfers. Restoring a name cannot undo removal.
 
-Starting this device anew under **Advanced** gives it a new key and comparison code. Your writing and device list remain. Other devices must confirm it again. In a team, after key loss, choosing your old name reconnects bylines but restores neither permissions, private records nor drafts. Ask another member to compare the new code. After a vault copy or backup restore, **Identity and devices** does not yet offer a way to confirm a former device. **I wrote that** changes the byline only.
+Starting this device anew under **Advanced** gives it a new key and comparison code. Your writing and device list remain. Other devices must confirm it again; ask another member to compare the new code. In a team, if this device remembers its former key, the page separately offers to confirm it, as described under [Names and authorship](#names-and-authorship).
 
 After local storage is cleared, choose your earlier identity or **Somebody new**, then **Continue**. Orbit waits for your choice before writing. In a personal workspace, choosing your earlier identity reopens your private records on this device. Local drafts may already be lost. On shared computers, each person's drafts and private records stay separate. The first sign-in can claim the existing area.
 

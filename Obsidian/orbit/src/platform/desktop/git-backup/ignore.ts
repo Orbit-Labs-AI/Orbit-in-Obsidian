@@ -10,7 +10,7 @@ const safe = (name: unknown): name is string => typeof name === "string" && !!na
 
 function block(directory: string, plugins: readonly string[], appearance: Record<string, unknown>, eol: string) {
   const d = quote(directory), lines = [begin, ...privateFolders.map(folder => "/" + folder), d + "/*"];
-  for (const name of ["app", "appearance", "community-plugins", "core-plugins", "types"]) lines.push("!" + d + "/" + name + ".json");
+  for (const name of ["app", "appearance", "core-plugins", "types"]) lines.push("!" + d + "/" + name + ".json");
   if (plugins.length) lines.push("!" + d + "/plugins/", d + "/plugins/*");
   for (const id of [...new Set(plugins)].sort()) {
     const plugin = d + "/plugins/" + id;

@@ -490,11 +490,12 @@ function isValidMoment(value: unknown): value is string {
   return Number.isFinite(Date.parse(value)) && new Date(day).toISOString().startsWith(day);
 }
 
-export function extractDeletionMeta(stamp: Stamp | null | undefined): DeletionMeta {
+type NameOf = (stamp: Stamp) => string | null;
+
+export function extractDeletionMeta(stamp: Stamp | null | undefined, nameOf: NameOf): DeletionMeta {
   if (!stamp) return {};
   const at = isValidMoment(stamp.at) ? stamp.at : undefined;
-  const person = typeof stamp.by?.person === "string" ? stamp.by.person.trim().slice(0, 200) : "";
-  const by = person || undefined;
+  const by = nameOf(stamp)?.trim().slice(0, 200) || undefined;
   return {
     ...(at !== undefined ? { at } : {}),
     ...(by !== undefined ? { by } : {}),
@@ -549,6 +550,7 @@ export function resolveLifecycleByPath(
   moveRows: Iterable<LifecycleMoveRow>,
   outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
   startPath: string,
+  nameOf: NameOf,
 ): LifecycleResolution | undefined {
   const applied = collectAppliedMoves(moveRows, outcomeOf);
   if (!applied.length) return undefined;
@@ -585,7 +587,7 @@ export function resolveLifecycleByPath(
   }
 
   if (lastDeleted) {
-    const meta = extractDeletionMeta(lastDeleted.stamp);
+    const meta = extractDeletionMeta(lastDeleted.stamp, nameOf);
     return { is: "deleted", path: lastDeleted.path, file: lastDeleted.file, ...meta };
   }
   if (moved) {
@@ -598,6 +600,7 @@ export function resolveLifecycleByKey(
   moveRows: Iterable<LifecycleMoveRow>,
   outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
   keys: readonly FileKey[],
+  nameOf: NameOf,
 ): LifecycleResolution | undefined {
   const keySet = new Set(keys);
   if (!keySet.size) return undefined;
@@ -614,11 +617,11 @@ export function resolveLifecycleByKey(
   if (!latest) return undefined;
   const movePath = normalizePath(latest.move.path);
   if (latest.move.action === "delete") {
-    const meta = extractDeletionMeta(latest.move.$.made);
+    const meta = extractDeletionMeta(latest.move.$.made, nameOf);
     return { is: "deleted", path: movePath, file: latest.move.file, ...meta };
   }
   if (latest.dest && !samePath(latest.dest, movePath)) {
-    const chained = resolveLifecycleByPath(moveRows, outcomeOf, latest.dest);
+    const chained = resolveLifecycleByPath(moveRows, outcomeOf, latest.dest, nameOf);
     if (chained) return { ...chained, file: chained.file ?? latest.move.file };
     return { is: "moved", from: movePath, to: latest.dest, file: latest.move.file };
   }
@@ -631,6 +634,7 @@ export function findLifecycleDeletionMeta(
   keys: readonly FileKey[],
   deletedPath: string | null,
   goneStamp: Stamp | null | undefined,
+  nameOf: NameOf,
 ): DeletionMeta {
   const keySet = new Set(keys);
   const clean = deletedPath ? normalizePath(deletedPath) : "";
@@ -644,8 +648,8 @@ export function findLifecycleDeletionMeta(
   }
   if (matched) {
     const moveStamp = matched.move.$.made;
-    const moveMeta = extractDeletionMeta(moveStamp);
-    const goneMeta = extractDeletionMeta(goneStamp);
+    const moveMeta = extractDeletionMeta(moveStamp, nameOf);
+    const goneMeta = extractDeletionMeta(goneStamp, nameOf);
     const moveMs = moveMeta.at ? Date.parse(moveMeta.at) : NaN;
     const goneMs = goneMeta.at ? Date.parse(goneMeta.at) : NaN;
     const preferMove = !goneMeta.at
@@ -660,5 +664,5 @@ export function findLifecycleDeletionMeta(
       };
     }
   }
-  return extractDeletionMeta(goneStamp);
+  return extractDeletionMeta(goneStamp, nameOf);
 }

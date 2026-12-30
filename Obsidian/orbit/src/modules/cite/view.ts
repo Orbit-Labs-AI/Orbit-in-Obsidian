@@ -1,7 +1,7 @@
 import * as c from "../../contracts/cite.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { undo, type Context, type Draw, type Key, type Of } from "../../kernel/index.ts";
-import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, WritingField, toast, Toolbar,
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, find as findOnPage, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, WritingField, toast, Toolbar,
   type Entries, type Fact, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
 import { parseFile } from "./files.ts";
 import { insert } from "./interact.ts";
@@ -33,7 +33,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     const bib=args?.text?.startsWith("@")?parseFile(args.text).rows[0]:undefined;
     const kept=(screen.look??{}) as {readonly query?:unknown;readonly unconfirmed?:unknown;readonly dupes?:unknown};
     const query=state(bib?.title??args?.text??(typeof kept.query==="string"?kept.query:"")), candidates=state<readonly c.Candidate[]>([]), last=state(""),report=state("");
-    const title=pair(cite?c.citeDialog.name:c.referencesView.name);
+    const title=pair(cite?c.citeDialog.name:c.referencesView.name), needsQuery=state(false);
     const filter=state(kept.unconfirmed===true),dupes=state(kept.dupes===true),narrow=state(true),dest=state("References.bib");
     const picked=c.openReferences.input.check(screen.input);
     if(!cite && picked.ok && picked.value.reference) void ui.open(c.referenceDialog,{reference:picked.value.reference});
@@ -45,7 +45,13 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     }
     async function lookup({event}:From) {
       const text=query.peek().trim();
-      if(!text) return;
+      if(!text) {
+        query.value="";
+        if(cite) screen.el.querySelector<HTMLElement>("[data-first]")?.focus();
+        else findOnPage(screen.el);
+        needsQuery.value=true;
+        return;
+      }
       const {out}=await stay.call(c.listCandidates,{text},{press:ui.pressed(event)});
       last.value=text;
       candidates.value=out.candidates;
@@ -53,6 +59,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     }
     mount(screen,stay,surface=>{
       surface.title(title);
+      surface.life.on(screen.el,"focusout",()=>{needsQuery.value=false;});
       if(!cite) surface.life.effect(()=>{screen.keep?.({query:query.value,unconfirmed:filter.value,dupes:dupes.value});});
       surface.life.size(screen.el,box=>{narrow.value=box.width<510;});
       const all=surface.live<Ref>(c.references,{where:(row:Ref)=>!row.into});
@@ -81,6 +88,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
             toast(ui.here,{text:fill(["已导出到 {path}","Exported to {path}"],{path:out.path})});
           }})),
         ]})});
+        const prompt:Words=needsQuery.value&&!query.value?["请输入标题或编号","Enter a title or identifier"]:search;
         const results=last.value===query.value.trim()?candidates.value:[];
         const addManual=()=>ui.open(c.referenceDialog,{...cite && path?{path}:{},title:query.peek()});
         const unconfirmed=rows.filter(r=>!r.confirmed).length;
@@ -97,9 +105,9 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
             :local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
         ];
         if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual}),beside:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})},
-          h(PlainField,{label:findLabel,placeholder:search,value:query,kind:"words",icon:"search",clearable:true,first:true}),
+          h(PlainField,{label:findLabel,placeholder:prompt,value:query,kind:"words",icon:"search",clearable:true,first:true}),
           ...content);
-        return h(Page,{title,find:{label:search,value:query},tools,
+        return h(Page,{title,find:{label:prompt,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},
           ...!cite&&counts.length?{counts}:{}},
           ...content);

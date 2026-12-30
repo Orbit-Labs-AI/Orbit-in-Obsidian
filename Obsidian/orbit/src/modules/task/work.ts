@@ -180,7 +180,7 @@ export function inTaskOrder(rows: readonly Task[]): Task[] {
     .map(one => one.row);
 }
 
-export function goingWith(row: Task, index: TaskIndex<Task, Task>, may: (row: Task, action: TaskAction) => boolean) {
+export function goingWith(row: Task, index: Pick<TaskIndex<Task, Task>, "rows" | "children">, may: (row: Task, action: TaskAction) => boolean) {
   const along: Task[] = [], stays: Task[] = [], met = new Set([row.key]), next = [row];
   for (let above = next.pop(); above; above = next.pop()) {
     if (above !== row) along.push(above);

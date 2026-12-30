@@ -81,7 +81,9 @@ export function joinShares(parts: readonly Kept[], files: readonly string[]): Ke
   };
 }
 
-export const isGood = ({ files, unjudged }: Round) => !unjudged.length && files.every(({ status }) => status !== "fail");
+const noneExecuted = ({ files }: Round) => files.length > 0 && !files.some(({ cases, skipped }) => cases > skipped);
+
+export const isGood = (round: Round) => !round.unjudged.length && !noneExecuted(round) && round.files.every(({ status }) => status !== "fail");
 
 export function report(round: Round): string {
   const red = round.files.flatMap(({ file, red = [] }) => red.map(one => ({ ...one, at: one.at.startsWith(`${file}:`) ? one.at : `${file}: ${one.at}` }))), slow = round.files.filter(({ status }) => status === "slow");
@@ -90,6 +92,7 @@ export function report(round: Round): string {
   return [
     ...red.length ? ["✖ failing tests:", ...red.map(({ at, name, cause, text }) =>
       `\ntest at ${at}\n✖ ${name}${cause === "hung" ? " (hangs, also alone)" : ""}\n${text.replace(/^/gm, "  ")}`), ""] : [],
+    ...noneExecuted(round) ? ["✖ Incomplete: no tests executed."] : [],
     `ℹ tests ${cases}`, `ℹ pass ${cases - skipped - red.length}`, `ℹ fail ${red.length}`, `ℹ skipped ${skipped}`,
     ...slow.map(({ file, slow = [] }) => `ℹ slow, good alone: ${file}: ${slow.join("; ")}`),
     ...round.unjudged.map(file => `ℹ not judged: ${file}`),

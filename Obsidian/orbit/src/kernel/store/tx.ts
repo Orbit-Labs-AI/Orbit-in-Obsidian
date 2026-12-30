@@ -35,6 +35,7 @@ export class Tx {
   readonly by: By;
   readonly now: string;
   readonly via: string;
+  readonly importing: boolean;
   words = "";
   old?: string;
   readonly #expect = new Map<string, Viewed>();
@@ -58,13 +59,14 @@ export class Tx {
   readonly #saved: (() => void)[];
   readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window", authorize?: (operation: Operation, input?: unknown) => void) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window", authorize?: (operation: Operation, input?: unknown) => void, importing = false) {
     this.#shared = shared;
     this.#saved = saved;
     this.#shown = shown;
     this.#store = store;
     this.by = by;
     this.via = via;
+    this.importing = importing;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
     this.#seed = seed;
     this.#random = random;

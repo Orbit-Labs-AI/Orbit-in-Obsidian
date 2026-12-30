@@ -20,11 +20,13 @@ If Orbit can't place a selection inside the note, press **Comment on the whole n
 
 ## Find your comments again
 
-Run **Show comments in the sidebar**, or choose it from the menu of a note. The list stands beside the note, follows you from note to note, and is the right drawer on a phone.
+Run **Show comments in the sidebar**, or choose it from the menu of a note. The list stands beside the note, follows you from note to note, and is the right drawer on a phone. Mentions show the same names here, on folded cards in the margin and in the open thread.
 
 Threads that are not resolved stand there in the order of the text, each with its first words, the passage it points at, who wrote last and when, and what was said last. Use the counts above the list to switch between **Open**, **Not sent yet**, **Resolved** and **Deleted**. Only groups with entries appear. Press a thread to read and answer it there: the note moves to its passage while the keyboard stays in the list. Each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to go to that spot in the note, and **All threads** beside it, or Escape, to return to the list. A thread that you leave open is open again when you come back to its note, with the reply you had begun. Renaming a note keeps its threads attached.
 
 To find a comment, press `/` and type a word from the comments, the passage or the name of the note. **More** also narrows the list to **Resolved**, **Mine**, **With agents** or **Passage not found**. One line below the title says what is in effect, and **Clear the filter** lifts it. **Everywhere** lists the threads of all notes and items below their names, those with the latest comment first; the threads of a deleted note can still be read there. When nothing fits, the list says which choice hides how many threads.
+
+If Orbit cannot tell which note this is yet, the sidebar says so. If a former device is waiting for confirmation, choose **Show the devices** to review it under **Identity and devices**. When Orbit can identify the note again, its comments reappear without reopening the sidebar.
 
 While the sidebar is closed, a mark in the note or a link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
 
@@ -35,6 +37,14 @@ Reply inside a thread when you want follow-up thoughts to stay beside the origin
 When a thread points to several passages, press the passage count beside the comment count to see them. In an item, the **Comments** tab shows the count. In the note margin, choose **More** and **Show resolved threads too** to include resolved threads. Remove **With resolved** to hide them again.
 
 Open the thread and type in **Write a reply**. The underline changes color when the box has focus. When the draft is ready to send, the **Reply** button fills with color. Press it to send. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
+
+In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
+
+Open the menu on your own comment and choose **Edit**. On a phone, press and hold the comment. With a keyboard, focus the comment and press Shift+F10. **Save** replaces the text. If someone changed the same words, compare the two versions before saving. Press **Edited** to read earlier versions.
+
+**Cancel** keeps unfinished changes on this device. In the same menu, choose **Resume editing** or **Discard edit**. If you discard a draft by mistake, press **Undo** in the message that appears.
+
+Press **Like** or **Dislike** below a comment. Press the same button again to remove your reaction, or the other button to switch. In a shared thread, **Who reacted** lists the names behind the counts. In a personal workspace, only your own choice appears, without numbers.
 
 ## Resolve, reopen or delete
 

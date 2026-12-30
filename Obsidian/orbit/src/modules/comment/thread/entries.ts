@@ -6,7 +6,7 @@ import type { AnchorKey } from "../../../contracts/anchor.ts";
 import { openIdentity } from "../../../contracts/identity.ts";
 import type { Item, Key } from "../../../kernel/index.ts";
 import {
-  h, inlay, Native, ProofMark, state,
+  Button, h, inlay, Native, ProofMark, state, UnfoldingAction,
   type Child, type Life, type Live, type ThreadEntry, type ThreadEntryAction,
 } from "../../../ui/index.ts";
 import { linesOf } from "../rules.ts";
@@ -37,7 +37,7 @@ export function createThreadEntries(
 ): ThreadEntries {
   const { stay, host, fields } = env;
   const own = threadGround.life;
-  const parts: readonly CommentPart[] = partsOf(threadGround);
+  const parts: readonly CommentPart[] = partsOf({ ...threadGround, around: env.around });
   const others = state<readonly Item<unknown, BelowCode>[]>([]);
   own.own(stay.items(below, found => { others.value = found; }));
   const acts = state<ReadonlyMap<string, ReadonlyMap<Key, readonly CommentAct[]>>>(new Map());
@@ -97,6 +97,9 @@ export function createThreadEntries(
     }
     const folded = body ? null : foldCommentText(row.said.text);
     const reactions = parts.flatMap(part => part.reactions?.(row) ?? []);
+    const notes = parts.flatMap(part => part.notes?.(row, reactions) ?? []).map(({ id, words, icon, onPress }) =>
+      icon ? h(UnfoldingAction, { key: id, icon, label: words, words: "icon", onPress })
+        : h(Button, { key: id, label: words, onPress }));
     const named = env.whoOf(row.$.made, [row.$.last], row.$.private);
     const author = named.proof
       ? { ...named.author, mark: h(ProofMark, { key: "proof", proof: named.proof, mode: "badge", onInspect: (key: string) => { void env.stay.call(openIdentity, { source: key }).then(undefined, error => env.host.report(error)); } }) }
@@ -115,6 +118,7 @@ export function createThreadEntries(
       author,
       actions,
       ...(reactions.length > 0 ? { reactions } : {}),
+      ...(notes.length > 0 && { notes }),
       block: beneath(row),
       ...(row.about && quotes.has(row.about) ? { anchor: { passage: drawnQuote(quotes.get(row.about)!), onJump: jump(row.about) } } : {}),
     };
