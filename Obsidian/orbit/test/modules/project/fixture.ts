@@ -17,7 +17,7 @@ import { VaultFiles } from "../document/harness.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
 
-export async function open({ team = false, person = "ada", world = new World(5), notes = {}, verified }: { readonly verified?: ReadonlySet<string>; readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>> } = {}) {
+export async function open({ team = false, person = "ada", world = new World(5), notes = {}, verified, without = [] }: { readonly verified?: ReadonlySet<string>; readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>>; readonly without?: readonly string[] } = {}) {
   let emit: (change: FileChange) => void = () => {};
   const vault = new VaultFiles(() => world.now, change => emit(change));
   for (const [path, changed] of Object.entries(notes)) if (path.endsWith("/")) vault.seedFolder(path.slice(0, -1)); else vault.seed(path, "", changed);
@@ -32,11 +32,12 @@ export async function open({ team = false, person = "ada", world = new World(5),
     };
     return { gives: { "test-vault.roles": roles } };
   }) }) };
-  const device = new Device(world, [...modules, signals], person), setup = device.setup.bind(device);
+  const loaded = modules.filter(({ of }) => !without.includes(of.id));
+  const device = new Device(world, [...loaded, signals], person), setup = device.setup.bind(device);
   device.setup = () => { const one = setup(); return { ...one, ...team && { workspace: { kind: "team", name: "Press" } }, services: [...one.services ?? [], offer(files, vault.service)] }; };
   const orbit: Orbit = await device.open(), end = new AbortController(), { me } = orbit;
-  for (const { of } of [...modules.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
-  for (const name of ["document", "project", "task", "decision", "detail", "board"]) await world.finish(orbit.part(name).start());
+  for (const { of } of [...loaded.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
+  for (const name of ["document", "project", "task", "decision", "detail", "board"].filter(name => loaded.some(({ of }) => of.id === name))) await world.finish(orbit.part(name).start());
   if (team && !me.setting(privateFolder)) {
     orbit.setRole("maintainer");
     await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }, { press: orbit.press() }));
