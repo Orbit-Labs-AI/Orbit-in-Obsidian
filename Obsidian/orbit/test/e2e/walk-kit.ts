@@ -70,6 +70,49 @@ export async function foundBytes(roots: readonly string[], skip: (path: string) 
   return hits.sort();
 }
 
+export interface IdbHit { readonly database: string; readonly store: string; readonly key: string; readonly word: string }
+
+export function indexedDbHoldings(hand: Hand, words: readonly string[]): Promise<IdbHit[]> {
+  return hand.run(async (words: readonly string[]) => {
+    const textOf = (value: unknown): string[] => {
+      const out: string[] = [];
+      const visit = (v: unknown) => {
+        if (typeof v === "string") { out.push(v); return; }
+        if (v instanceof ArrayBuffer) { const bytes = new Uint8Array(v); out.push(new TextDecoder().decode(bytes), new TextDecoder("utf-16le").decode(bytes)); return; }
+        if (ArrayBuffer.isView(v)) { const bytes = new Uint8Array(v.buffer as ArrayBuffer, v.byteOffset, v.byteLength); out.push(new TextDecoder().decode(bytes), new TextDecoder("utf-16le").decode(bytes)); return; }
+        if (Array.isArray(v)) { for (const item of v) visit(item); return; }
+        if (v && typeof v === "object") for (const [k, item] of Object.entries(v)) { out.push(k); visit(item); }
+      };
+      visit(value);
+      return out;
+    };
+    const list = typeof (indexedDB as any).databases === "function" ? await (indexedDB as any).databases() as { name?: string }[] : [];
+    const hits: { database: string; store: string; key: string; word: string }[] = [];
+    for (const info of list) {
+      if (!info.name) continue;
+      const db = await new Promise<IDBDatabase>((resolve, reject) => { const req = indexedDB.open(info.name!); req.onerror = () => reject(req.error ?? new Error("indexedDB open failed")); req.onsuccess = () => resolve(req.result); });
+      try {
+        for (const storeName of [...db.objectStoreNames]) {
+          await new Promise<void>(resolve => {
+            let tx: IDBTransaction;
+            try { tx = db.transaction(storeName, "readonly"); } catch { resolve(); return; }
+            const req = tx.objectStore(storeName).openCursor();
+            req.onerror = () => resolve();
+            req.onsuccess = () => {
+              const cursor = req.result;
+              if (!cursor) { resolve(); return; }
+              const hay = [String(cursor.key), ...textOf(cursor.value)].join("\n");
+              for (const word of words) if (hay.includes(word)) hits.push({ database: info.name!, store: storeName, key: String(cursor.key), word });
+              cursor.continue();
+            };
+          });
+        }
+      } finally { db.close(); }
+    }
+    return hits;
+  }, words);
+}
+
 export async function snapshotFiles(root: string, skip: (path: string) => boolean): Promise<string[]> {
   const out: string[] = [];
   const visit = async (rel: string) => {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
-import { call, closeOrbitLayers, findButton, foundBytes, git, makeHand, needles, ready, skipState, snapshotFiles, still, waitFor } from "../../e2e/walk-kit.ts";
+import { call, closeOrbitLayers, findButton, foundBytes, git, indexedDbHoldings, makeHand, needles, ready, skipState, snapshotFiles, still, waitFor } from "../../e2e/walk-kit.ts";
 
 export const appParts = ["git-on"] as const;
 const { shots } = appCheckArgs(appParts);
@@ -47,7 +47,7 @@ const openErase = async () => {
   await hand.reach("all actions in detail dialog", findButton, ".orbit-dialog", "全部操作");
   await hand.until("the menu carries erase", () => [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line="store.erase-menu"]')].some(one => one.getClientRects().length > 0 && !one.closest("[inert]")));
   const menu = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]")).map(one => ({ id: one.dataset.line ?? "", words: one.innerText.trim(), danger: one.hasAttribute("data-danger") })));
-  const erase = menu.findIndex(one => one.words === "彻底删除…"), del = menu.findIndex(one => one.words === "删除");
+  const erase = menu.findIndex(one => one.words === "彻底抹除…"), del = menu.findIndex(one => one.words === "删除");
   assert.ok(erase >= 0, "erase entry present: " + JSON.stringify(menu));
   assert.equal(del, erase + 1, "erase stands just before Delete: " + JSON.stringify(menu));
   assert.equal(erase, menu.length - 2, "erase and Delete close the menu");
@@ -102,10 +102,12 @@ try {
   await syncUntil("task and comment words reach the remote", async () => await git(server, "grep", "-F", GIT_PHRASE, "main", "--").then(t => t.length > 0, () => false) && await git(server, "grep", "-F", COMMENT_PHRASE, "main", "--").then(t => t.length > 0, () => false));
 
   await searchShows(GIT_PHRASE, TITLE, true);
+  const idbWords = [GIT_PHRASE, COMMENT_PHRASE, TITLE];
+  console.log("IndexedDB before erasing: " + JSON.stringify(await indexedDbHoldings(hand, idbWords)));
   await board();
   await detail(target);
   await openErase();
-  await hand.press("erase", "彻底删除…");
+  await hand.press("erase", "彻底抹除…");
   await eraseDialog(TITLE, ["与“删除”不同", "移到回收站", "Orbit 无法清除已进入 Git 历史或 GitHub 中的旧副本。"]);
   await hand.picture("git-on-dialog");
   const before = await snapshotFiles(session.vault, skipState);
@@ -115,7 +117,7 @@ try {
 
   await detail(target);
   await openErase();
-  await hand.press("erase", "彻底删除…");
+  await hand.press("erase", "彻底抹除…");
   await eraseDialog(TITLE, ["彻底抹除"]);
   await hand.press("erase for good", "彻底抹除");
   await waitFor("the task is gone from the list", async () => (await call(hand, "task.list", { search: GIT_PHRASE })).tasks.length === 0, 15_000);
@@ -123,6 +125,7 @@ try {
   await syncUntil("the remote main tree loses the phrase and the comment", async () => (await git(server, "grep", "-F", GIT_PHRASE, "main", "--").catch(() => "")) === "" && (await git(server, "grep", "-F", COMMENT_PHRASE, "main", "--").catch(() => "")) === "");
 
   assert.deepEqual(await foundBytes([session.vault], skipState, phrases), [], "working files and Orbit store no longer hold the phrase or its comment");
+  assert.deepEqual(await indexedDbHoldings(hand, idbWords), [], "IndexedDB holds no live record with the erased words");
   assert.equal(await git(server, "grep", "-F", GIT_PHRASE, "main", "--").catch(() => ""), "", "remote current tree no longer holds the phrase");
   assert.equal(await git(server, "grep", "-F", COMMENT_PHRASE, "main", "--").catch(() => ""), "", "remote current tree no longer holds the comment");
   const history = await git(server, "log", "--all", "-S", GIT_PHRASE, "--oneline");
@@ -135,6 +138,7 @@ try {
   await board();
   const text = await hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.body).innerText);
   assert.ok(!text.includes(TITLE), "still gone after restart");
+  assert.deepEqual(await indexedDbHoldings(hand, idbWords), [], "IndexedDB still holds no live record with the erased words after restart");
   await hand.picture("git-on-after-restart");
   console.log("PASS erase-git: search sees the task before and not after; working files and remote main cleaned; Git history kept the old copy (as warned); cancel wrote nothing");
 } catch (error) {

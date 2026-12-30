@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
-import { call, closeOrbitLayers, foundBytes, makeHand, needles, ready, skipState, snapshotFiles, still, waitFor } from "../../e2e/walk-kit.ts";
+import { call, closeOrbitLayers, foundBytes, indexedDbHoldings, makeHand, needles, ready, skipState, snapshotFiles, still, waitFor } from "../../e2e/walk-kit.ts";
 
 export const appParts = ["chat"] as const;
 const { shots } = appCheckArgs(appParts);
@@ -22,7 +22,7 @@ const eraseDialog = async (title: string, expected: readonly string[]) => {
 };
 function rowErase(title: string): Element | null {
   const row = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title));
-  return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].find(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "彻底删除…") ?? null;
+  return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].find(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "彻底抹除…") ?? null;
 }
 function rowMore(title: string): Element | null {
   const row = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title));
@@ -54,6 +54,8 @@ try {
   const allWords = [...attachmentWords, ...listWords];
   const before = await foundBytes([session.vault], skipState, allWords);
   for (const kind of ["private-bytes", "hash", "title", "question"]) assert.ok(before.some(hit => hit.includes(kind)), "positive control: the vault holds the " + kind + " words before erasing: " + JSON.stringify(before));
+  const idbWords = [TITLE, QUESTION, PRIVATE_BYTES, privateFile];
+  console.log("IndexedDB before erasing: " + JSON.stringify(await indexedDbHoldings(hand, idbWords)));
 
   await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:alphaino.open"); });
   await hand.until("the chat page", () => !!document.querySelector(".workspace-leaf.mod-active .orbit-page"));
@@ -67,17 +69,17 @@ try {
       const row = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title));
       row?.focus();
       const buttons = [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].filter(one => one.getClientRects().length > 0);
-      return { direct: buttons.some(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "彻底删除…"), more: buttons.some(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "更多"), names: buttons.map(one => one.getAttribute("aria-label") ?? one.innerText.trim()) };
+      return { direct: buttons.some(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "彻底抹除…"), more: buttons.some(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "更多"), names: buttons.map(one => one.getAttribute("aria-label") ?? one.innerText.trim()) };
     }, TITLE);
     assert.ok(actions.direct || actions.more, "the chat row exposes erase or its more menu: " + JSON.stringify(actions));
     if (actions.more) {
       await hand.reach("row more menu", rowMore, TITLE);
-      await hand.until("row menu open", () => [...document.querySelectorAll<HTMLElement>("[role=menuitem], .orbit-menu-line, .orbit-layer button")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === "彻底删除…"));
+      await hand.until("row menu open", () => [...document.querySelectorAll<HTMLElement>("[role=menuitem], .orbit-menu-line, .orbit-layer button")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === "彻底抹除…"));
       const order = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem], .orbit-menu-line, .orbit-layer button")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]")).map(one => one.innerText.trim()).filter(Boolean));
-      const erase = order.indexOf("彻底删除…"), del = order.findIndex(word => word.startsWith("删除"));
+      const erase = order.indexOf("彻底抹除…"), del = order.findIndex(word => word.startsWith("删除"));
       assert.ok(erase >= 0 && del === erase + 1, "erase stands just before Delete in the chat row menu: " + JSON.stringify(order));
       await hand.picture("chat-row-menu");
-      await hand.press("erase", "彻底删除…");
+      await hand.press("erase", "彻底抹除…");
     } else {
       await hand.reach("erase directly on row", rowErase, TITLE);
     }
@@ -99,6 +101,8 @@ try {
 
   const vaultHits = await foundBytes([session.vault], skipState, allWords);
   assert.deepEqual(vaultHits, [], "every word of the conversation and its attachment is gone from the vault: " + vaultHits.join(", "));
+  const idbAfter = await indexedDbHoldings(hand, idbWords);
+  assert.deepEqual(idbAfter, [], "IndexedDB holds no live record with the conversation words: " + JSON.stringify(idbAfter));
   const deviceClean = async (when: string) => {
     const hits = await foundBytes([session.userdata], () => false, allWords);
     const outsideWal = hits.filter(hit => !/\.indexeddb\.leveldb\/[^/]+\.log /.test(hit));
@@ -112,6 +116,7 @@ try {
   await settle();
   assert.equal((await call(hand, "alphaino.list-chats", { words: TITLE })).chats.length, 0, "chat still gone after restart");
   assert.deepEqual(await foundBytes([session.vault], skipState, allWords), [], "still no words or attachment bytes in the vault after restart");
+  assert.deepEqual(await indexedDbHoldings(hand, idbWords), [], "IndexedDB still holds no live record with the conversation words after restart");
   await deviceClean("after restart");
   await hand.picture("chat-after-restart");
   const errors = session.host.consoleErrors.filter(one => /orbit/i.test(one));
