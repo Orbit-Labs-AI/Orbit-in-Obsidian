@@ -288,9 +288,9 @@ test("a dry run prints all three package plans with billed minutes", () => {
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
   assert.match(result.stdout, /=== ci\/package-all ===/);
-  assert.match(result.stdout, /ubuntu-latest 1\/13: 8 cases, 187\.1 s, step 7\.81 min, job 8\.81 min, billed 9/);
-  assert.match(result.stdout, /windows-latest 1\/13: 8 cases, 187\.1 s, step 15\.00 min, job 16\.00 min, billed 32/);
-  assert.match(result.stdout, /total expected billed: 372 \(build 1 \+ shares 365 \+ installer 6\)/);
+  assert.match(result.stdout, /ubuntu-latest 1\/13: 10 cases, 207\.6 s, step 8\.32 min, job 9\.32 min, billed 10/);
+  assert.match(result.stdout, /windows-latest 1\/13: 10 cases, 207\.6 s, step 15\.98 min, job 16\.98 min, billed 34/);
+  assert.match(result.stdout, /total expected billed: 399 \(build 1 \+ shares 392 \+ installer 6\)/);
 });
 
 test("an empty package selection cannot be green", t => {
