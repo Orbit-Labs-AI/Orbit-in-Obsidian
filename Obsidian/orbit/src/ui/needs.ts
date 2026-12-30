@@ -17,11 +17,11 @@ export type Needs = {
 /** A fact as its owner wrote it, with words that are not blank in either language. */
 export type CheckedFacts<T, F extends Fact<T>> = F extends Fact<T> ? Omit<F, "name"> & { readonly name: NonEmptyWords<F["name"]> } : F;
 
-/** Columns take no more than their entries need, so the name gets the rest. They only grow while one scrolls, and begin anew in another language. */
+/** Columns take no more than their entries need, so the name gets the rest. They only grow while one scrolls, and begin anew when the language or the font changes. */
 export function needing({ life, host }: { readonly life: Life; readonly host: Host }, root: RefObject<HTMLElement | null>, em: Live<number>, facts: () => readonly Fact<Row>[], more = 0): Needs {
   assertFacts(facts(), "needs.facts");
   const needs = state<Readonly<Record<string, number>>>({});
-  life.effect(() => { host.language.value; needs.value = {}; });
+  life.effect(() => { host.language.value; host.css?.value; needs.value = {}; });
   return {
     widthOf: fact => Math.min(fact.width / TEXT_PX, needs.value[fact.id] ?? Infinity),
     measure() {

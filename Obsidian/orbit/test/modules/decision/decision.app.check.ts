@@ -30,7 +30,7 @@ const size = async (width: number) => {
 };
 const wider: string[] = [];
 const matrix = async (name: string) => {
-  for (const width of [1100, 360]) {
+  for (const width of [1100, 390, 360]) {
     await size(width);
     await hand.picture(name + "-" + width);
     const { text, overflow } = await hand.run(() => {
@@ -139,7 +139,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await hand.type(reason);
   const decision = row.key;
   const lead = say("用再生纸。", "Use recycled paper.");
-  const extra = lead + say("先试印。\n\n| 纸张 | 克重 |\n| --- | --- |\n| 再生纸 | 100 |\n\n- 先核对颜色", "Print a proof first.\n\n| Paper | Weight |\n| --- | --- |\n| Recycled | 100 |\n\n- Check the colours");
+  const extra = lead + say("先试印。\n\n| 纸张 | 克重 |\n| --- | --- |\n| 再生纸 | 100 |\n\n- 先核对颜色", " Print a proof first.\n\n| Paper | Weight |\n| --- | --- |\n| Recycled | 100 |\n\n- Check the colours");
   const renamed = say("再生书纸", "Recycled book paper");
   await call("decision.update", { decision, options: { add: [{ words: extra }] } });
   await hand.until("a new option clears the choice", (s, c) => document.querySelectorAll(s).length === 4 && !document.querySelector(c), choice, composer);
@@ -161,6 +161,14 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
     return button.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2));
   }, say("作出决定", "Decide"));
   await pick(1);
+  await hand.run(() => document.body.classList.replace("theme-dark", "theme-light"));
+  await hand.press("save private suggestion", say("私下保存", "Save privately"));
+  await hand.until("saved privately, still editable", (selector, text, credit) => document.querySelector<HTMLElement>(selector)?.innerText.trim() === text && document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(credit), composer, reason, say("你拟好", "prepared by you"));
+  const saved = await call("decision.get", { decision });
+  assert.equal(saved.outcome, null);
+  assert.deepEqual(saved.proposal.outcome, [saved.options[1].id]);
+  assert.equal(saved.proposal.reason, reason);
+  assert.equal((await call("task.get", { task })).facts.ready, false);
   await into(composer);
   await hand.press("review day", say("不设复盘日期", "no day to look again"));
   await hand.until("review day picker", () => !!document.querySelector("button[data-day][aria-current=date]"));

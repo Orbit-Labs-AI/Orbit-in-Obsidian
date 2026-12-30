@@ -97,7 +97,11 @@ Find **Window layout and tabs** under **General** in **Advanced settings**. On a
 
 The status bar lists enabled modules’ actions in order and puts overflow under **More**. In **General**, use the advanced **Status bar items** setting to hide entries on this device. Their commands remain available in the command palette. Disabling a module removes its ribbon icons. The status bar still works with a keyboard if Window layout is off.
 
-Your startup list opens the notes and views you choose. In a team workspace, your list stays on this device. A maintainer sets the team list, while your personal startup list still opens independently. The team list opens automatically only if Obsidian has not saved a layout for the vault. Otherwise, open it from **Window layout and tabs**. On a computer without a saved layout, Orbit also adds right sidebar views that need no input once. You can undo a sidebar reset.
+In **General**, expand **Advanced settings** and find **Window**. Under **My startup views and notes**, choose which notes and views open at startup, in what order and where. In a team workspace, your list stays on this device.
+
+Only maintainers can edit **Team startup recommendation**. Your personal startup list still opens independently. The team list opens automatically only on first use if Obsidian has not saved a layout for the vault. Otherwise, open the team list in **Window**, alongside **Window layout and tabs**.
+
+On a computer without a saved layout, Orbit also adds right sidebar views that need no input once. **Default right sidebar tabs** lets you review and reset the default tabs. You can undo this reset without applying a previous layout.
 
 ### Team layouts and personal tabs
 
@@ -129,6 +133,8 @@ The split view is the file list of Orbit. It stacks Obsidian's own file lists in
 ### Human and Agent file sections
 
 Every file belongs to one of two sections, **Human section** or **Agent section**, and the panes and the sidebar use the same assignment. The commands **Put this file into the Agent file section** and **Put this file into the Human file section** change it without moving the file. Several selected items change in one step, which can be undone. Agent logs and Agent notes stay collapsed in the Human panes until **Show or hide Agent logs** or **Show or hide Agent notes** reveals them, for a pane or for a folder.
+
+Choose **Why this file section?** in the Orbit menu of a file or folder to see the section and the reason that applies to this item. The explanation distinguishes a choice or rule on this device from one for the entire vault. It leaves the item and the rules unchanged.
 
 Rules decide the rest. **Device section rules** sends matching paths to the Agent section; a leading `!` sends them to the Human section. `AGENTS.md` is the rule a new device starts with. Rules only control where a path is listed; they do not move files. **Where file section moves save** decides whether a change becomes a vault rule that every device follows or stays on this device. A path that is not confirmed as shareable stays on this device in any case.
 

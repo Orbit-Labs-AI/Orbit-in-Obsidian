@@ -1,4 +1,4 @@
-// Layout in the real Obsidian: node test/modules/layout/obsidian.app.check.ts [all|alone|bar|menus|sidebar|startup|unload] [folder for pictures]
+// Layout in the real Obsidian: node test/modules/layout/obsidian.app.check.ts [all|alone|bar|menus|sidebar|startup|window|unload] [folder for pictures]
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-export const appParts = ["all", "alone", "bar", "menus", "sidebar", "startup", "unload"] as const;
+export const appParts = ["all", "alone", "bar", "menus", "sidebar", "startup", "window", "unload"] as const;
 const { part, shots } = appCheckArgs(appParts);
 const seedFiles: Record<string, string> = {
+  "Notes/Field recordings from the estuary — equipment, observations and a checklist for the next survey.md": "# Field recordings\n",
   "Notes/plain.md": "# Plain note\n\nOrdinary body text for readable width checks.\n",
   "Notes/Weekly plan.md": "# Weekly plan\n\nMonday: count the waders.\n",
   "Notes/wide.md": "---\neditor-width: 60\n---\n# Wide note\n\nPer-note width override set to 60 (1300 px).\n",
@@ -409,6 +410,74 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
       assert.equal(await handedOn(), alone, "in a team no open tab goes into the shared log, also not after leaving and starting again");
     } else await closeDialogs();
   }
+});
+
+step("window: review a first offer, edit a startup list and reset the right sidebar from General", async () => {
+  if (part === "window") {
+    await mkdir(join(session.vault, "Collaboration", "team"), { recursive: true });
+    await writeFile(join(session.vault, "Collaboration", "team", "marker.json"), "{}");
+    await session.relaunch();
+    await ready();
+  }
+  await hand.run(async () => {
+    const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+    app.vault.setConfig("settingsPopoutWindow", false);
+    await orbit.part("orbit").start();
+    await orbit.still();
+    if (!(await orbit.me.call(orbit.named("guard.team-status"), {})).out.verified)
+      await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+    await orbit.still();
+  });
+  await hand.until("verified maintainer", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
+  const general = async (zh: boolean) => {
+    await hand.run(async zh => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.setting.close();
+      app.changeTheme(zh ? "moonstone" : "obsidian");
+      await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": zh ? "zh-CN" : "en" }, for: "person" });
+      await orbit.me.call(orbit.named("config.open"), { page: "general" });
+    }, zh);
+    await hand.until("General settings", () => document.querySelector(".orbit-setting-fold"));
+    if (await hand.run(() => !!document.querySelector('.orbit-setting-fold[aria-expanded="false"]')))
+      await hand.reach("Advanced", () => document.querySelector(".orbit-setting-fold"));
+  };
+  await general(true);
+  await hand.pressRow("向团队推荐侧边栏布局");
+  await hand.until("projected sidebar preview", () => document.querySelector(".orbit-window-sketch"));
+  await checkDialogLayout("offer-zh-light", 1280, false, false);
+  await hand.press("cancel without publishing", "取消");
+  await hand.until("preview closed", () => !document.querySelector(".orbit-dialog"));
+  await general(true);
+  await hand.pressRow("我的启动视图和笔记");
+  await hand.press("choose a note", "添加笔记");
+  await hand.reach("long note", () => document.querySelector('[data-opt*="Field recordings"]'));
+  await hand.press("take the choice", "完成");
+  await hand.until("note in the draft", () => document.querySelector(".orbit-setting-item-name")?.textContent?.includes("Field recordings"));
+  await checkDialogLayout("startup-zh-light", 1280, false, false);
+  await hand.press("save personal startup", "保存");
+  await hand.until("startup editor closed", () => !document.querySelector(".orbit-dialog"));
+  await general(false);
+  await hand.pressRow("My startup views and notes");
+  await hand.until("saved note restored", () => document.querySelector(".orbit-setting-item-name")?.textContent?.includes("Field recordings"));
+  await checkDialogLayout("startup-en-dark", 390, true, false);
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("editor closed", () => !document.querySelector(".orbit-dialog"));
+  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+  await general(false);
+  await hand.run(() => {
+    for (const leaf of (window as any).app.workspace.getLeavesOfType("orbit-inbox.main")) leaf.detach();
+  });
+  await hand.pressRow("Default right sidebar tabs");
+  await hand.until("reset explanation", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Reset tabs"));
+  await checkDialogLayout("reset-en-dark", 390, true, false);
+  const before = await inRight();
+  await hand.press("reset right sidebar", "Reset tabs");
+  await hand.until("missing default tab restored", () => (window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length === 1);
+  await hand.reach("undo reset", () => [...document.querySelectorAll(".orbit-toast-card")]
+    .find(card => card.querySelector(".orbit-toast-text")?.textContent?.includes("Reset the sidebar"))?.querySelector(".orbit-toast-actions button"));
+  await hand.until("removed default tab stays closed after undo", () => !(window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length);
+  assert.deepEqual(await inRight(), before);
+  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
 });
 
 await walk(session, hand, "layout", ready, steps.filter(([name]) => part === "all" || name.startsWith(`${part}:`)));

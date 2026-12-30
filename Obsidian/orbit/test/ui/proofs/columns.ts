@@ -34,6 +34,111 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
+  { name: "a cut card fact or path gives its words on hover, focus and hold without taking the menu", async run({ screen }) {
+    const note = "Species-page-style-guide-for-the-second-printing", who = "AlphainO 长江口海岸候鸟手册校对助手", path = "Spring count and ringing records for the entire Yangtze Estuary";
+    const mount = (note: string, who: string, path: string, movesOnly = false) => {
+      orbit.clear();
+      orbit.speak("en");
+      Object.assign(window, { held: { log: [] } });
+      orbit.stand("clipped", () => orbit.columns<string>({
+        label: ["卡片", "Cards"], empty: ["空", "Empty"], place: "clipped", rows: ["facts", "path"], id: id => id, name: id => id,
+        lanes: [{ id: "todo", name: ["待处理", "Todo"] }], lane: () => "todo", onOpen: id => held.log.push(id),
+        ...movesOnly ? { moves: { means: () => ["移动", "Move"] as const, onMove: () => held.log.push("moved") } } : { onMove() {} },
+        group: () => "group", groups: [{ id: "group", name: [path, path] }],
+        facts: [
+          { id: "note", name: ["笔记", "Note"], width: 200, draw: id => id === "facts" && orbit.h(orbit.ItemLink, { to: "note", title: note, onOpen: () => held.log.push("note") }) },
+          { id: "person", name: ["负责人", "Assignee"], width: 150, draw: id => id === "facts" && orbit.h(orbit.PersonMark, { name: who, kind: "person" }) },
+          { id: "day", name: ["日期", "Day"], width: 80, end: true, draw: id => id === "facts" ? "Today" : null },
+        ],
+      }), "width:300px;height:540px;margin:0 16px");
+    };
+    const item = '#clipped [data-id="facts"]', parent = '#clipped [data-id="path"] .orbit-path-step';
+    const facts = [item + " .orbit-columns-fact", item + " .orbit-columns-fact:nth-child(2)", parent];
+    const hint = () => [...document.querySelectorAll('.orbit-layer[data-kind="hint"]')].map(el => el.textContent!);
+    await screen.size(760, 720, false);
+    await screen.run(mount, note, who, path);
+    await screen.rest(80);
+    const signGap = () => {
+      const link = document.querySelector<HTMLElement>("#clipped .orbit-item-link")!;
+      const icon = link.querySelector(".orbit-item-link-sign .orbit-icon")!.getBoundingClientRect();
+      const text = link.querySelector(".orbit-item-link-title")!.firstChild!, first = document.createRange();
+      first.setStart(text, 0); first.setEnd(text, 1);
+      return first.getBoundingClientRect().left - icon.right;
+    };
+    const pointerGap = await screen.run(signGap);
+    const available = await screen.run((title: string) => {
+      const live = document.querySelector<HTMLElement>("#clipped .orbit-columns")!;
+      const copy = live.cloneNode(true) as HTMLElement;
+      live.after(copy);
+      const edge = document.querySelector("#clipped")!.getBoundingClientRect();
+      const opts = { edge, page: getComputedStyle(document.body).getPropertyValue("--background-primary") };
+      const el = copy.querySelector<HTMLElement>(".orbit-item-link-title")!;
+      const registered = orbit.orbitFullTextOf(live.querySelector(".orbit-item-link-title")!)?.includes(title);
+      const unregistered = orbit.orbitFullTextOf(el);
+      const cut = orbit.faults(copy, opts).wrong.some(issue => issue.includes("cut off") && issue.includes("orbit-item-link-title"));
+      const missing = orbit.inspect(copy, orbit.orbitInspectOptions({ checks: ["unreachable-clipping"] })).some(hit => hit.code === "truncated-without-reveal");
+      copy.remove();
+      const link = live.querySelector<HTMLElement>(".orbit-item-link")!;
+      link.style.transform = "translateX(100vw)";
+      const beyond = orbit.faults(live, opts).wrong.some(issue => issue.includes("runs over") && issue.includes("orbit-item-link"));
+      link.style.removeProperty("transform");
+      return { registered, unregistered, cut, missing, beyond };
+    }, note);
+    assert.deepEqual(available, { registered: true, unregistered: null, cut: true, missing: true, beyond: true });
+    for (const [i, word] of [note, who, path].entries()) {
+      const sel = facts[i]!;
+      assert.ok(await screen.run(sel => { const field = document.querySelector<HTMLElement>(sel)!, el = field.querySelector<HTMLElement>(".orbit-item-link-title, .orbit-person-mark-name") ?? field; return el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1; }, sel), sel);
+      await screen.move(await screen.at(sel));
+      await screen.rest(520);
+      const shown = await screen.run(hint);
+      assert.ok(shown.length === 1 && shown[0]!.includes(word), JSON.stringify({ word, shown }));
+    }
+    await screen.move({ x: 600, y: 600 });
+    await screen.key("Tab");
+    await screen.run(sel => document.querySelector<HTMLElement>(sel)!.focus(), item);
+    await screen.rest();
+    const full = await screen.run(hint);
+    assert.ok(full.length === 1 && full[0]!.includes(note) && full[0]!.includes(who), JSON.stringify(full));
+    await screen.run(() => document.querySelector<HTMLElement>('#clipped [data-id="path"]')!.focus());
+    await screen.rest();
+    assert.deepEqual(await screen.run(hint), [path]);
+    await screen.run(sel => document.querySelector<HTMLElement>(sel)!.focus(), item + " .orbit-item-link");
+    await screen.key("Enter");
+    assert.deepEqual(await screen.run(log), ["note"]);
+    await screen.size(360, 740, true);
+    await screen.run(mount, note, who, path);
+    await screen.rest(80);
+    for (const [selector, words] of [[facts[1]!, [note, who]], [parent, [path]]] as const) {
+      await screen.touch("touchStart", await screen.at(selector));
+      await screen.rest(510);
+      await screen.touch("touchEnd");
+      await screen.rest(65);
+      const menu = await screen.run(() => document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent ?? "");
+      assert.ok(menu.includes("Move") && words.every(word => menu.includes(word)), menu);
+      assert.deepEqual(await screen.run(hint), []);
+      await screen.key("Escape");
+      await screen.rest(80);
+    }
+    assert.deepEqual(await screen.run(log), []);
+    const link = item + " .orbit-item-link";
+    const target = await screen.run(sel => {
+      const el = document.querySelector<HTMLElement>(sel)!, box = el.getBoundingClientRect(), owner = el.closest(".orbit-columns-fact")!.getBoundingClientRect();
+      return { width: box.width, height: box.height, right: box.right - owner.right };
+    }, link);
+    assert.ok(target.width >= 44 && target.height >= 44 && target.right <= 1, JSON.stringify(target));
+    const touchGap = await screen.run(signGap);
+    await screen.touch("touchStart", await screen.at(link)); await screen.touch("touchEnd"); await screen.rest(80);
+    assert.deepEqual(await screen.run(log), ["note"]);
+    await screen.run(mount, note, who, path, true);
+    await screen.rest(80);
+    await screen.touch("touchStart", await screen.at(facts[1]!));
+    await screen.rest(510);
+    await screen.touch("touchEnd");
+    await screen.rest(65);
+    const stationary = await screen.run(() => document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent ?? "");
+    assert.ok(pointerGap > 0 && touchGap > 0 && stationary.includes(note) && stationary.includes(who), JSON.stringify({ pointerGap, touchGap, stationary }));
+    assert.deepEqual(await screen.run(log), []);
+  } },
   { name: "a long swimlane counts every subtask without mounting all the cards; each family and the last item remain reachable", async run({ screen }) {
     await screen.size(1100, 800);
     await screen.run(() => {
