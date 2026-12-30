@@ -301,6 +301,32 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await page.clean();
   });
 
+  test("the verified role fits the member row and stays under the name on a phone", { tags: ["identity.members"] }, async t => {
+    const screen = await chrome.page(`${files.url}/test/ui/gallery/index.html?bare&lang=en`), page = new Page(screen, "en");
+    t.after(() => screen.close());
+    await page.until("the gallery", () => "orbit" in window);
+    await screen.run(async () => {
+      const load = (path: string) => import(path);
+      const { memberPage } = await load("/src/modules/identity/team/members/page.ts");
+      const orbit = (window as unknown as { orbit: import("../../ui/gallery/bench.ts").Bench }).orbit;
+      const members = [{ key: "ada", name: "Alexander Hoffmann-Lindqvist", me: true, stands: "confirmed" }, { key: "bob", name: "Bob", stands: "nobody" }];
+      const page = memberPage({ stay: { get: () => undefined } }, { list: () => members, note: () => null }, {
+        maintains: () => false, invite: () => undefined, role: (row: typeof members[number]) => row.me ? "administrator" : null,
+      });
+      orbit.stand("members", () => page.draw({ title: ["成员", "Members"] }), "width:100vw");
+    });
+    for (const width of [700, 390]) {
+      await screen.size(width, 800, width === 390);
+      await page.settled();
+      const facts = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#members .orbit-list-line")].map(row => {
+        const under = row.querySelector(".orbit-list-under > *"), name = row.querySelector(".orbit-list-words")!;
+        return { text: row.innerText, indent: under ? Math.round(under.getBoundingClientRect().left - name.getBoundingClientRect().left) : null };
+      }));
+      assert.match(facts[0]!.text, /Super administrator/);
+      assert.deepEqual(facts.map(row => row.indent), width === 700 ? [null, null] : [0, 0], JSON.stringify(facts));
+    }
+  });
+
   for (const language of ["zh", "en"] as const) test(`people stand in the middle, one fact each, and one act is filled (${language})`, { timeout: 40_000, tags: ["identity.members", "identity.avatar"] }, async t => {
     const page = await Page.open(t, language, "&team"), { screen } = page, w = M[language];
     await screen.run(async () => {
