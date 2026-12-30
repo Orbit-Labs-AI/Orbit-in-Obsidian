@@ -10,7 +10,11 @@ Choose the magnifier on the left. On a phone, open the left drawer and tap the m
 
 Type `ferry fare`. Orbit looks for both words and updates the results as you type. It checks note names, headings, paragraphs and table rows, as well as tasks, comments, projects and decisions you can read. For an exact phrase, type `"ferry fare"`.
 
-A photo of the timetable counts, too. On macOS and Windows computers, Orbit reads words in PNG, JPEG, WebP and HEIC pictures and on PDF pages without text of their own, such as scans, and opens the file at that page. The computer's own text recognition does this, and nothing is sent away: macOS reads Chinese and English out of the box, while Windows needs the matching recognition language packs and WebP or HEIC codecs installed. On Linux, phones and tablets, or when Windows lacks a language pack or codec, such files are found by name only, and the search says what it could not read.
+Before typing, choose **What can I find in attachments?** at the bottom of the search pane. Computers search inside PDF, DOCX, Canvas and text files such as CSV and TSV, up to 50 MB per file. Phones and tablets search attachment names only. You can still ask an agent to read one supported file up to 20 MB on demand.
+
+To find a photo of the timetable, try a stop name printed on it. On macOS and Windows, Orbit reads text in PNG, JPEG, WebP, HEIC and BMP images and on up to 40 scanned pages per PDF. Recognition runs on your computer without uploading the image. macOS can read Chinese and English. Windows needs the matching recognition language packs and the codecs for WebP and HEIC.
+
+Orbit does not match images by appearance. Search by filename if a picture has no readable words, its format is unsupported or your device lacks text recognition, as on Linux. The note count at the bottom shows what Orbit could not read.
 
 Try another name you gave the note. For a Chinese name, you can also type pinyin or just the initials. A small typo can still match a name. To start with words in a note, select them and choose **Search selected text** from the editor menu.
 

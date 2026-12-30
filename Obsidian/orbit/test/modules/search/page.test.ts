@@ -58,7 +58,7 @@ test("a find keeps its identity when results move and a second passage opens at 
 });
 
 const footButtons = (answer: Answer, status?: Parameters<typeof foot>[3]) =>
-  (foot(answer, () => {}, undefined, status) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
+  (foot(answer, () => {}, undefined, status ?? { form: "computer", meaning: undefined }) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
 const footLabel = (answer: Answer): Words => footButtons(answer)[0]!.props.label;
 
 test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
@@ -95,6 +95,9 @@ test("counts without a what name their noun in both languages, and real omission
     assert.ok(!one[1].includes(`1 ${enMany}:`), one[1]);
   }
 
+  const files = coverage({ ...empty, left: [{ count: 1, what: "picture", why: "no-text" }, { count: 2, what: "psd", why: "names-only" }] });
+  assert.match(files[0], /1 张图片：没有找到可搜索的文字.*2 个 PSD 文件：只查了名称/);
+  assert.match(files[1], /1 picture: No searchable text found.*2 PSD files: Searched filenames only/);
   const withPrivate = (left: Answer["left"]): Answer => ({ ...empty, complete: true, left: [{ count: null, what: null, why: "private" }, ...left] });
   assert.deepEqual(footLabel(withPrivate([{ count: 2, what: "PDF", why: "names-only" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
   assert.deepEqual(footLabel(withPrivate([{ count: 2, what: null, why: "unread" }])), ["已查找 38/200 篇笔记，有内容没有查找", "Searched 38 of 200 notes, some content was left out"]);
@@ -148,6 +151,41 @@ test("the kind picker offers every kind of file in the order of the contract, th
     const chosen = await chooseKind({ words: "lantern" }, kind);
     assert.deepEqual(chosen.question, { words: "lantern", kinds: [kind] });
   }
+});
+
+test("attachment coverage distinguishes local OCR, document text and names without changing the query", { tags: ["search.files"] }, async t => {
+  const env = domHost(), doc = env.win.document;
+  t.after(env.dispose);
+  const words = state("港口");
+  for (const [platform, answer] of [["mac", empty], ["windows", null], ["linux", null], ["phone", null]] as const) {
+    const root = doc.createElement("div");
+    doc.body.append(root);
+    const mounted = mount(env.host, root, () => h(Page, {
+      title, find: { label: title, value: words, stays: true },
+      foot: foot(answer, () => {}, undefined, { form: platform === "phone" ? "phone" : "computer", platform, meaning: null }),
+    }));
+    env.flushFrames();
+    const details = root.querySelector<HTMLElement>(".orbit-foot-line .orbit-button");
+    assert.ok(details, "the coverage button is available on " + platform);
+    details.click();
+    await new Promise(setImmediate);
+    env.flushFrames();
+    const text = doc.querySelector(".orbit-popover")?.textContent ?? "";
+    assert.match(text, /DOCX/);
+    assert.match(text, platform === "phone" ? /20 MB/ : /50 MB/);
+    if (platform === "mac" || platform === "windows") {
+      assert.match(text, /BMP/);
+      assert.match(text, /40/);
+      assert.match(text, /can’t match visually similar images/);
+    } else {
+      assert.doesNotMatch(text, /BMP/);
+      assert.match(text, /name/i);
+    }
+    assert.equal(root.querySelector<HTMLInputElement>(".orbit-page-find input")!.value, "港口");
+    mounted.end();
+    root.remove();
+  }
+  assert.deepEqual(env.errors, []);
 });
 
 test("the foot line says in one button how the search was made and what it covered", { tags: ["search.meaning"] }, () => {
