@@ -12,6 +12,7 @@ import {
   acknowledgeMessage, askPeople, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
@@ -20,6 +21,7 @@ import { readOps } from "../../../src/modules/message/read.ts";
 import { boardUpdateEntries } from "../../../src/modules/message/board.ts";
 import { discoverSoloRecipients, discoverTeamRecipients } from "../../../src/modules/message/recipients.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
@@ -34,10 +36,24 @@ const extraModules: readonly Module[] = [
   { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
 ];
 
+const provenContract = contract({ id: "proven-identity-stub", gives: [give(identityReads, { id: "proven-identity-stub.reads", feature: "identity.me", data: {} })] });
+const provenReads = {
+  here: () => ({ device: "dev-test", key: null, code: null, person: "me", called: "Me", name: "Mac", agents: [], stoppedBy: [], stoppedKeys: [], restoredConflict: false, waiting: 0, others: [] }),
+  localAgents: () => [],
+  owner: () => null,
+  byline: ({ by }: any) => ({ you: by?.person === "me", name: by?.person ?? "", person: by?.person ?? null, agent: by?.agent ? { name: by.agent.id, model: null, mine: false } : null, sure: "known" }),
+  who: (id: string) => id,
+  author: ({ by }: any) => by?.person ?? null,
+  mine: () => ["me"],
+  places: () => [],
+  proof: proofStandIn("proven"),
+} as unknown as IdentityReads;
+const provenIdentity: Module = { of: provenContract, load: async () => ({ default: implement(provenContract, () => ({ gives: { "proven-identity-stub.reads": provenReads } })) }) };
+
 class WorkspaceDevice extends BaseVaultDevice {
   readonly #kind: "solo" | "team";
   constructor(world: World, kind: "solo" | "team", person: string, more: readonly Module[] = []) {
-    super(world, [...extraModules, ...more], person);
+    super(world, [...extraModules, provenIdentity, ...more], person);
     this.#kind = kind;
   }
   override setup(): Setup {

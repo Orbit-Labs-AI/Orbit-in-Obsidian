@@ -1,7 +1,8 @@
+import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient, type ReplyWait } from "../../contracts/message.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { concernOf, limits, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
+import { isCreditedTo, messageProof, proofNeedsSign } from "./proof.ts";
 import type { Language, Words } from "../../ui/index.ts";
 
 export const words = {
@@ -43,6 +44,9 @@ export const words = {
   undo: ["撤销", "Undo"],
   undoPartly: ["有些改动无法撤销。", "Some changes could not be undone."],
   from: ["来自", "From"],
+  senderOnly: ["{who}{proof}", "{who}{proof}"],
+  senderTo: ["{who}{proof} → {to}", "{who}{proof} → {to}"],
+  toOnly: ["给 {to}{proof}", "To {to}{proof}"],
   when: ["时间", "Time"],
   today: ["今天", "Today"],
   yesterday: ["昨天", "Yesterday"],
@@ -133,12 +137,49 @@ export function messageConcern(
   mine: Mine,
   look: Pick<Eye, "get">,
   alone: boolean,
+  waitCounts?: (wait: ReplyWait, message: Message) => boolean,
+  proofCtx?: { readonly identity?: IdentityReads | undefined; readonly workspace: "solo" | "team" },
 ): Concern | null {
-  const base = concernOf(row, by, mine);
+  const ctx = { workspace: proofCtx?.workspace ?? (alone ? "solo" as const : "team" as const), private: row.$.private, identity: proofCtx?.identity };
+  const made = row.$.made;
+  const author = made.by;
+  const owned = author !== undefined && mine(author.person, made) &&
+    isCreditedTo([made], { person: author.person, ...(author.agent?.id ? { agent: author.agent.id } : {}) }, ctx);
+  const base = owned ? concernOf(row, by, mine) : recipientConcern(row, by, mine);
   if (base !== null) return base;
-  if (!alone && !by.agent && look.get(replyWaits, waitOf(row.message, by.person)) !== undefined) return "to-me";
+  if (!alone && !by.agent) {
+    const wait = look.get(replyWaits, waitOf(row.message, by.person));
+    if (wait !== undefined && (!waitCounts || waitCounts(wait, row as Message))) return "to-me";
+  }
   return null;
 }
+
+function recipientConcern(
+  row: Pick<Message, "to" | "automatic" | "coSenders" | "$"> & { readonly askReply?: readonly string[] | null | undefined },
+  by: By,
+  mine: Mine,
+): Concern | null {
+  const { made } = row.$, written = made.by?.agent?.id, reads = by.agent?.id;
+  const toAgent = (id?: string) => row.to.some(one => (one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id)) || (one.to === "agents-of" && mine(one.person, made)));
+  const coAgent = (id?: string) => Boolean(row.coSenders?.some(one => one.to === "agent" && mine(one.person, made) && (id === undefined || one.agent === id)));
+  const coPerson = Boolean(row.coSenders?.some(one => one.to === "person" && mine(one.person, made)));
+  const asked = Boolean(row.askReply?.some(one => mine(one, made)));
+  if (reads !== undefined) return made.old ? null : (toAgent(reads) || coAgent(reads)) ? "to-me" : null;
+  if (coPerson || asked || row.to.some(one => one.to === "everyone" || one.to === "person" && mine(one.person, made))) return "to-me";
+  return toAgent() || coAgent() ? "to-my-agents" : null;
+}
+
+export const mayWithdrawBy = (
+  row: Pick<Message, "$">,
+  by: By,
+  workspace: "solo" | "team",
+  identity?: IdentityReads,
+): boolean => {
+  const mine = mineOf(workspace, by.person, identity);
+  const owned: Mine = (person, written) => mine(person, written) &&
+    isCreditedTo([written], { person, ...(written.by?.agent?.id ? { agent: written.by.agent.id } : {}) }, { workspace, private: row.$.private, identity });
+  return mayWithdraw(row, by, owned);
+};
 
 export function clip(raw: string, most: number): string {
   const clean = raw.replace(/\s+/g, " ").trim();
@@ -178,7 +219,8 @@ export function senderWords(row: Pick<Message, "automatic" | "asWritten" | "$">,
     const dev = deviceLabel(row.$.made.device, ctx.identity);
     return dev ? [`Orbit（${dev}）`, `Orbit (${dev})`] : words.orbit;
   }
-  const base = authorLabel(nameAuthor(row.$.made, {
+  const proof = messageProof(row, { workspace: ctx.workspace, private: row.$.private, identity: ctx.identity });
+  const base = authorLabel(nameAuthor(proofNeedsSign(proof) ? null : row.$.made, {
     me: ctx.me,
     workspace: ctx.workspace,
     device: ctx.device,

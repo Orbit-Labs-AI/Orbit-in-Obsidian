@@ -1,9 +1,10 @@
 import { normalizeVaultPath as normalizePath, noteTitle as noteNameOf } from "../../../shared/path.ts";
 import type { ItemRule } from "../../../contracts/comment-items.ts";
 import type { Comment, CommentRead } from "../../../contracts/comment.ts";
-import type { IdentityReads } from "../../../contracts/identity.ts";
+import type { IdentityReads, RecordProof } from "../../../contracts/identity.ts";
 import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import { creditsProof, proofNeedsSign, proofOf as proofOfStamps } from "../proof.ts";
 import { authorPerson, commentAuthor, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
 
 export interface Writer {
@@ -18,6 +19,7 @@ export interface AuthorTools {
   readonly device: string | null;
   readonly identity: AuthorIdentity | null;
   readonly personOf: (stamp: Stamp) => string | null;
+  readonly proofOf: (stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean) => RecordProof | undefined;
   readonly say: Context["say"];
   readonly nameOf: (id: string) => string;
 }
@@ -132,6 +134,7 @@ function foreignIdentity(reads: IdentityReads, caller: string): AuthorIdentity {
       };
     },
     places: () => reads.places(),
+    ...(reads.proof ? { proof: wrote => reads.proof!(wrote) } : {}),
   };
 }
 
@@ -141,20 +144,33 @@ export function authorToolsFor(eye: Eye, env: AuthorEnv, reads: IdentityReads | 
   const fallback = env.identityOption;
   const identity = sameOwner ? reads ?? commentAuthor(fallback) : (reads ? foreignIdentity(reads, eye.by.person) : null);
   const credit = creditFor(eye.by, device, reads ?? fallback);
+  const proofOf = (stamps: Stamp | readonly (Stamp | null | undefined)[], privateRow?: boolean): RecordProof | undefined =>
+    proofOfStamps(stamps, { workspace: env.context.workspace.kind, private: privateRow, identity });
   return {
     me: eye.by.person,
     workspace: env.context.workspace.kind,
     device,
     identity,
     personOf: stamp => identity ? identity.byline(stamp).person : authorPerson(stamp, credit),
+    proofOf,
     say: env.context.say.bind(env.context),
     nameOf: id => eye.nameOf(id),
   };
 }
 
-export function writerOf(stamp: Stamp | null | undefined, tools: AuthorTools): Writer | null {
+export function writerOf(
+  stamp: Stamp | null | undefined,
+  tools: AuthorTools,
+  more?: { readonly stamps?: readonly (Stamp | null | undefined)[]; readonly private?: boolean },
+): Writer | null {
   const raw = authorOf(stamp);
   if (!raw || !stamp) return null;
+  const proof = tools.proofOf([stamp, ...(more?.stamps ?? [])], more?.private);
+  if (proofNeedsSign(proof)) {
+    const neutral = nameAuthor(null, { me: tools.me, workspace: tools.workspace, device: tools.device, identity: tools.identity, nameOf: tools.nameOf });
+    const words = authorLabel(neutral);
+    return { name: sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300), person: null, agent: null };
+  }
   const named = nameAuthor(stamp, {
     me: tools.me,
     workspace: tools.workspace,
@@ -164,7 +180,7 @@ export function writerOf(stamp: Stamp | null | undefined, tools: AuthorTools): W
   });
   const words = authorLabel(named);
   const label = sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300);
-  const resolvedPerson = tools.personOf(stamp);
+  const resolvedPerson = proof && !creditsProof(proof) ? null : tools.personOf(stamp);
   return {
     name: label,
     person: resolvedPerson ? sliceSafe(resolvedPerson, 80) : null,

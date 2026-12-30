@@ -3,9 +3,10 @@ import {
   type BelowCode, type BelowComment, type Comment, type CommentAct, type CommentKey, type Thread,
 } from "../../../contracts/comment.ts";
 import type { AnchorKey } from "../../../contracts/anchor.ts";
+import { openIdentity } from "../../../contracts/identity.ts";
 import type { Item, Key } from "../../../kernel/index.ts";
 import {
-  h, inlay, Native, state,
+  h, inlay, Native, ProofMark, state,
   type Child, type Life, type Live, type ThreadEntry, type ThreadEntryAction,
 } from "../../../ui/index.ts";
 import { linesOf } from "../rules.ts";
@@ -96,6 +97,10 @@ export function createThreadEntries(
     }
     const folded = body ? null : foldCommentText(row.said.text);
     const reactions = parts.flatMap(part => part.reactions?.(row) ?? []);
+    const named = env.whoOf(row.$.made, [row.$.last], row.$.private);
+    const author = named.proof
+      ? { ...named.author, mark: h(ProofMark, { key: "proof", proof: named.proof, mode: "badge", onInspect: (key: string) => { void env.stay.call(openIdentity, { source: key }).then(undefined, error => env.host.report(error)); } }) }
+      : named.author;
     return {
       id: row.comment,
       at: row.$.made.at ?? "",
@@ -107,7 +112,7 @@ export function createThreadEntries(
         key: row.$.revision + ":fold",
         draw: (element, sub) => { fields(sub).show(element, { text: folded, shape: "short", note: env.path }); },
       } },
-      author: threadGround.author(row.$.made),
+      author,
       actions,
       ...(reactions.length > 0 ? { reactions } : {}),
       block: beneath(row),

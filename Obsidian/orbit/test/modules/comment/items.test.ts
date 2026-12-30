@@ -6,7 +6,7 @@ import { createProject } from "../../../src/contracts/project.ts";
 import { resolveConflict, undo } from "../../../src/kernel/index.ts";
 import { desk as decisions } from "../decision/fixture.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
-import { taskModules } from "../task/fixture.ts";
+import { proven, taskModules } from "../task/fixture.ts";
 import { workspace } from "./item-fixture.ts";
 
 test("a team task question reaches the local agent and its one answer stays in the original shared discussion", { tags: ["comment.in-item", "agent.answer-in-note"] }, async () => {
@@ -58,7 +58,7 @@ test("only the owner can resolve both decision discussions at once, never anothe
 });
 
 test("neither undo nor choosing a wording can change a discussion whose item was withdrawn", { tags: ["comment.in-item", "comment.resolve"] }, async t => {
-  const { device, task, call } = await workspace(t);
+  const { device, task, call } = await workspace(t, [proven("ann")]);
   const { me } = device.orbit;
   const item = await task();
   const first = await call(createComment, { on: { item }, text: "Paper?" });
