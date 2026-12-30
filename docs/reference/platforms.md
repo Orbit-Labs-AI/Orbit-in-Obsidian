@@ -33,7 +33,8 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`embed`](embed.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
 | [`export`](export.md) | 17 | 7 | 10 | 0 |
-| [`flow`](flow.md) | 2 | 2 | 0 | 0 |
+| [`flow`](flow.md) | 6 | 6 | 0 | 0 |
+| [`flow-gate`](flow-gate.md) | 1 | 1 | 0 | 0 |
 | [`forge`](forge.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
@@ -51,7 +52,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`memory`](memory.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.md) | 21 | 21 | 0 | 0 |
-| [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
+| [`metrics`](metrics.md) | 42 | 39 | 3 | 0 |
 | [`model`](model.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.md) | 20 | 14 | 6 | 0 |
 | [`obsidian-sync`](obsidian-sync.md) | 4 | 4 | 0 | 0 |
@@ -71,7 +72,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1067 | 880 | 187 | 0 |
+| Total | 1074 | 887 | 187 | 0 |
 
 ## Differences by module
 

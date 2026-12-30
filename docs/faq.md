@@ -35,11 +35,11 @@ Full steps are in [Update and migrate](update.md) and [Come from an earlier Orbi
 
 Orbit in Obsidian is free software under the [MIT License](../LICENSE). Model requests to hosted providers, GitHub usage beyond plan limits, or paid sync services can cost money under those providers' terms. Before any prompt is sent, Orbit shows which provider and account receive it, the price estimate, and your monthly limit, and requires your agreement.
 
-## Can I use a Claude, ChatGPT, or Google AI Ultra subscription directly for AlphainO?
+## Can I use a Claude, ChatGPT, or Google AI Ultra subscription for AlphainO?
 
-Not inside AlphainO itself today. AlphainO's direct model accounts accept API keys only (`auth.accounts` allows method `api-key`) or a model server of your own. Anthropic's plan row states that Anthropic does not allow other programs to sign in with a Claude subscription, and Orbit is not registered for direct ChatGPT or Google AI Ultra sign-in in `src/modules/auth/providers.ts`.
+ChatGPT (Codex), GitHub Copilot and Google AI Ultra: yes, on a computer, through your own [Pi](https://pi.dev). Add a Pi profile under **Other agent programs**, sign in with Pi's own command, press **Connect**, and pick one of its models under **Choose a model**, where they form a group of their own. AlphainO then answers your own questions on this computer with that subscription. Questions from other members never use it. A Claude subscription doesn't work, because Anthropic does not allow other programs to sign in with one. On phones and tablets AlphainO needs an API key.
 
-On a computer (tested with Pi 1.12), you can separately add a Pi profile under **Other agent programs** for ChatGPT (Codex), GitHub Copilot, or Google AI Ultra and use it when addressing `@Pi`. That Pi profile signs in with Pi's own command in a directory outside your vault. It does not sign AlphainO in, never passes a token to AlphainO, and never falls back to spending an API key when Pi is signed out. Details are in [Choose models and limit the cost](guide/models.md).
+The same profile (tested with Pi 1.12) also answers when you address `@Pi`. Its sign-in stays in a directory outside your vault; Orbit starts Pi and never reads or stores the token. When Pi is signed out, Orbit says so and never falls back to spending an API key. Details are in [Choose models and limit the cost](guide/models.md).
 
 ## Does Orbit work offline?
 
@@ -69,7 +69,7 @@ The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declare
 
 ## Can an agent approve a review, cast a binding vote, or grant permission to send my notes to a model?
 
-No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request.
+No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request. In a review with **Sign-off seats**, the round's submitter, the person whose agent submitted it and agents fill no seat.
 
 ## How do Claude Code, Codex, or another external agent connect through MCP?
 

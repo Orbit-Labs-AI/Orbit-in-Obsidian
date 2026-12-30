@@ -62,7 +62,7 @@ Before replacing or removing an existing file, await `guard.beforeWrite(path, pr
 
 `privacyReady` tells a module whether the private folder policy is settled. A missing or false value blocks team-wide writing counts. It never grants permission to share a particular path.
 
-Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review.
+Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review. When `privacy(path)` stays `unknown` for a path Git has not scanned yet, await `privacyLive(path, signal)` before refusing: it asks Git’s live answer for at most two seconds, and `unknown` stays `unknown`. Nothing may be written as shared while waiting.
 
 Call `going` and `coming` with the entire proposed change in each direction, even if empty. Pass the blob ID as `version` for both arrivals and removals. Mark a new destination with `created` and an outgoing return to an earlier version with `earlier`. Check Git ignores without consulting the index. Pass `ignored: null` on a refused check, a warning on stderr or unreadable rules, including nested `.gitignore` files and `.git/info/exclude`. Install the current lookup with `ignoresChanged`; replace it when rules change and detach it when Git stops. Check again on `policyChanged` and `deletionDecided`. Discard a transfer plan if `generation` changes.
 

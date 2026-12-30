@@ -185,6 +185,8 @@ export type Work = "answers" | "vectors" | "ranking";
 /** Without `work` it is an answer. */
 export interface ModelWanted { readonly work?: Work | undefined; readonly model?: string | undefined; readonly level?: string | undefined }
 export interface ModelDoor {
+  /** What the person has chosen to answer, also where that model is not behind this door. */
+  chosen(): { readonly model: string; readonly level: string | null } | null;
   terms(wanted: ModelWanted, signal: AbortSignal): Promise<Terms>;
   open(answer: ModelWanted & {
     readonly pictures?: number;

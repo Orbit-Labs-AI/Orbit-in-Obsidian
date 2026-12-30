@@ -60,6 +60,12 @@ const APPROVED_SOLO_SHARED_COLLECTIONS = new Set([
   "decision.decisions",
   "delivery.letters",
   "document.files",
+  "flow.actions",
+  "flow.bindings",
+  "flow.exceptions",
+  "flow.notices",
+  "flow.rules",
+  "flow.templates",
   "forge.publications",
   "git.receipts",
   "graph.places",
@@ -112,6 +118,7 @@ const TEAM_ONLY_SHARED_COLLECTIONS = new Set([
   "message.co-senders",
   "message.messages",
   "message.reply-waits",
+  "metrics.pages",
 ]);
 
 function memoryLocal(): Local {

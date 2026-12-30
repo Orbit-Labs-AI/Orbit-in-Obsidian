@@ -201,6 +201,7 @@ export const updateRule = operation({
   uses: [files],
   refuses: { "no-place": noRule, "no-file": { zh: "找不到这个文件夹或这篇笔记。", en: "There is no such folder or note." } },
   says: ({ path }, language, nameOf) => language === "zh" ? `设置谁能修改${named(path, nameOf)}` : `Set who can edit ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/access.set"],
   example: { input: { path: "Finance", edits: "owners", duty: "Budget and invoices" } },
 });
@@ -211,6 +212,7 @@ export const deleteRule = operation({
   input: shape({ path: place }), writes: [writes(places, { fields: ["owners", "edits", "editors", "duty"] })], uses: [files],
   refuses: { missing: { zh: "这里没有设置规则。", en: "No rule is set here." } },
   says: ({ path }, language, nameOf) => language === "zh" ? `移除${named(path, nameOf)}的规则` : `Remove the rule of ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/access.remove"],
 });
 export const protectPlace = operation({
@@ -236,6 +238,7 @@ export const setPriority = operation({
   uses: [files],
   refuses: { "no-place": { zh: "只有笔记有优先级。", en: "Only notes have a priority." }, "no-file": updateRule.refuses!["no-file"]! },
   says: ({ path }, language, nameOf) => language === "zh" ? `设置${named(path, nameOf)}的优先级` : `Set the priority of ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/document.update"],
   example: { input: { path: "Projects/Delta.md", priority: "high" } },
 });

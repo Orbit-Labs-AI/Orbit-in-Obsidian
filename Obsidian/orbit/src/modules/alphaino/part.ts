@@ -1,7 +1,7 @@
 import { BUILT_IN, cannot, type Terms } from "../../contracts/agent.ts";
 import { without } from "../../contracts/agent-state.ts";
 import type { Wish } from "../../contracts/ask.ts";
-import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
+import { crewLimits, piModelOf, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
 import { workers, type WorkerChannel } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
@@ -15,6 +15,12 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
+export const SWARM_NEEDS_API = new Refusal("not-allowed", {
+  zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
+  en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
+});
+const WAITING_WORKER = { zh: "等待空闲工作线程", en: "Waiting for a free worker" } as const;
+const ANSWERING_WITH = { zh: "正在使用 {model} 回答", en: "Answering with {model}" } as const;
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -89,8 +95,10 @@ function spent(was: CostRecord | null, one: CostRecord): CostRecord {
  */
 export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWorker {
   const permits = (input: Assignment): boolean => {
+    if (input.agent !== BUILT_IN) return false;
     const terms = gate.terms(), model = terms ? terms.model : wish.model, thinking = terms ? terms.thinking : wish.thinking;
-    return input.agent === BUILT_IN && sound(input.title) && sound(input.prompt)
+    if (piModelOf(input.model ?? model)) throw SWARM_NEEDS_API;
+    return sound(input.title) && sound(input.prompt)
       && (input.model == null || input.model === model) && (input.thinking == null || input.thinking === thinking);
   };
   return { owner: context.me, permits, work: part => answer(context, gate, part) };
@@ -109,8 +117,8 @@ async function workerFor(context: Context, gate: PartGate, part: PartWork, life:
       try { return context.use(workers).start("alphaino", over); }
       catch (error) {
         if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
-        await part.progress("Waiting for a free worker");
-        await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve()); });
+        await part.progress(context.say(WAITING_WORKER));
+        await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve(), context.own); });
       }
     }
   } finally {
@@ -125,10 +133,11 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
   if (!(await gate.may(part))) throw cannot("rule");
   const terms = gate.terms();
   if (!terms) throw cannot("rule");
+  if (piModelOf(terms.model)) throw SWARM_NEEDS_API;
   const model = await gate.door();
-  const activity = `Answering with ${terms.model}`.slice(0, crewLimits.maxActivity);
+  const activity = context.say(ANSWERING_WITH, { model: terms.model }).slice(0, crewLimits.maxActivity);
   const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {
-    if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; });
+    if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; }, context.own);
   };
   let now: Talk | undefined, closed: Promise<void> | undefined, cost: CostRecord | null = null, forbidden = false;
   const opened = await model.open({ request, seal: terms.seal, signal, model: terms.model, level: terms.thinking ?? undefined, reply: message => now?.reply(message) });
@@ -179,7 +188,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
     signal.onabort = null;
     now?.close();
     if (context.signal.aborted) over.abort();
-    else context.work.after(LEAVES, close, () => over.abort());
+    else context.work.after(LEAVES, close, () => over.abort(), context.own);
     await closed;
     context.work.forget(close);
     over.abort();

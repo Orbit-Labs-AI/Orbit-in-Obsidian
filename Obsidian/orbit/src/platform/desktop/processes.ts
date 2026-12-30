@@ -10,6 +10,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
+import { fetchedBuilds } from "./local-embeddings.ts";
 import { EmbeddingPrograms, entry, OcrPrograms } from "./program.ts";
 import { jobFailureReason, jobsAvailable, windowsJob } from "./windows-job.ts";
 
@@ -328,6 +329,7 @@ async function ownFolder(files: ProcessOpenCommand["files"] = {}): Promise<strin
   }
 }
 
+
 /** The end of what a program says beside its answer. A character that arrives in two pieces stays whole. */
 function lastWords() {
   const decoder = new StringDecoder("utf8");
@@ -345,7 +347,7 @@ export function createDesktopProcesses(options: {
   readonly state?: string;
   readonly told?: (words: Words) => void;
 }): ProcessesController & { programs: EmbeddingPrograms; reap(): Promise<void>; ocrCommand: OcrPrograms["command"]; ocrBinary: string } {
-  const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
+  const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]), undefined, options.vault ? () => fetchedBuilds(options.vault!) : undefined);
   const ocr = new OcrPrograms(AbortSignal.any([options.signal, end.signal]));
   const record = process.platform === "win32" ? undefined
     : options.state !== undefined ? join(options.state, "processes.json")
@@ -455,12 +457,37 @@ export function createDesktopProcesses(options: {
       return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err: err.end(), program: at };
     },
     async open(command, signal, receive) {
-      const words = lastWords();
-      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
+      const words = lastWords(), chunks: Buffer[] = [], waiting: (() => void)[] = [];
+      let closed = false, readers = 0;
+      const wake = () => { for (const run of waiting.splice(0)) run(); };
+      const stderr = (chunk: Buffer) => {
+        words.take(chunk);
+        if (!readers) return;
+        chunks.push(Buffer.from(chunk));
+        wake();
+      };
+      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), stderr);
+      const finish = () => { closed = true; chunks.length = 0; wake(); };
+      const errStream: AsyncIterable<Uint8Array> = {
+        async *[Symbol.asyncIterator]() {
+          readers++;
+          try {
+            for (;;) {
+              while (chunks.length) yield chunks.shift()!;
+              if (closed) return;
+              await new Promise<void>(resolve => waiting.push(resolve));
+            }
+          } finally {
+            readers--;
+            if (!readers) chunks.length = 0;
+          }
+        },
+      };
       return {
         ended,
         folder: Promise.resolve(folder),
-        err: ended.then(words.end, words.end),
+        err: ended.then(() => { finish(); return words.end(); }, () => { finish(); return words.end(); }),
+        errStream,
         async write(data) {
           if (signal.aborted || !child.stdin.writable) throw stoppedProcess();
           await new Promise<void>((resolve, reject) => {
@@ -476,11 +503,12 @@ export function createDesktopProcesses(options: {
     },
   });
   const dispose = controller.dispose;
-  return Object.assign(controller, {
+  const result = Object.assign(controller, {
     programs: embeddings,
     reap() { return reaping ??= record ? reapAll(running, options.told).catch(() => undefined) : Promise.resolve(); },
     ocrCommand: ocr.command,
     ocrBinary: ocr.binary,
     dispose() { end.abort(); return dispose(); },
   });
+  return result;
 }

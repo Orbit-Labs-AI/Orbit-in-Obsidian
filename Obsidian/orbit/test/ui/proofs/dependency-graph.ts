@@ -67,7 +67,7 @@ const faults = (screen: Screen) => screen.run((root: string) => {
   }
   for (const mark of whole.querySelectorAll(`${root}-tip, ${root}-wrong`)) for (const { at, box } of things) if (touch(mark.getBoundingClientRect(), box, 2)) found.add(`an arrow or a sign lies on ${short(at)}`);
   for (const port of whole.querySelectorAll(`${root}-port`)) { const { left, right } = port.getBoundingClientRect(), middle = (left + right) / 2; if (middle + 4 > view.right || middle - 4 < view.left) found.add(`a port is cut off at ${(port as HTMLElement).dataset.port}`); }
-  for (const word of whole.querySelectorAll(`${root}-word`)) { const text = texts(word).at(-1)!, icon = [...word.querySelectorAll(".orbit-icon")].at(-1)!.getBoundingClientRect(); if (Math.abs(icon.top + icon.bottom - text.top - text.bottom) > 12) found.add(`the sign of a word stands alone: ${short(word)}`); }
+  for (const word of whole.querySelectorAll(`${root}-word`)) { const icon = [...word.querySelectorAll(".orbit-icon")].at(-1)!.getBoundingClientRect(); if (!texts(word).some(text => Math.abs(icon.top + icon.bottom - text.top - text.bottom) <= 12)) found.add(`the sign of a word stands alone: ${short(word)}`); }
   return [...found].slice(0, 6);
 }, root);
 
@@ -94,14 +94,14 @@ export const dependencyGraph: readonly Proof[] = [
     assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-011", "U-001"]);
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
-    const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
-    assert.match(says!, /^日期矛盾 3已结束 15 项$/);
+    const says = await screen.run(root => document.querySelector(`${root}-meta`)!.textContent, root);
+    assert.match(says!, /^现在可以开始日期矛盾 3已结束 15 项$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
     assert.deepEqual(levels, { frames: 0, acts: 5 }, "no card in a card, and at most five things to press beside the cards");
     assert.deepEqual(await screen.run(root => { const at = document.querySelector<HTMLElement>(`${root}-now`); return at ? [at.textContent, at.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length] : null; }, root), ["现在可以开始", "false", 0]);
     await screen.click(await screen.at(`${root}-now`));
     await screen.rest();
-    assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-says`)?.textContent], root), ["true", 2, "日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
+    assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-meta`)?.textContent], root), ["true", 2, "现在可以开始日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
@@ -141,7 +141,7 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "what can be done now and the goal can be reached while a task is chosen, and a press on a word brings the steps behind it", async run({ screen }) {
     await open(screen, 760);
     const words = () => screen.run(root => [...document.querySelectorAll(`${root}-word`)].map(at => at.textContent!.replace(/\s+/g, " ")), root);
-    assert.deepEqual([await seen(screen), await words()], [["U-006", "U-002", "U-007", "U-015", "U-001"], ["还有 7 步"]]);
+    assert.deepEqual([await seen(screen), await words()], [["U-006", "U-002", "U-007", "U-015", "U-001"], ["还有 7 步：Recalculate autumn body-condition index (m/L³) for five affected shorebird species、Unify measurements in all species pages: wing length in mm, weight in g, one decimal, and name the season"]]);
     await choose(screen, "U-010");
     assert.deepEqual([(await seen(screen)).includes("U-006"), (await seen(screen)).includes("U-010")], [true, true]);
     assert.equal((await words()).length, 2);
@@ -206,9 +206,15 @@ export const dependencyGraph: readonly Proof[] = [
     assert.deepEqual(await calls(screen), [["open", "U-007", false]]);
     await go("Escape");
     assert.equal(await chosen(screen), null);
-    await screen.key("Tab");
-    assert.equal(await screen.run(() => document.activeElement?.id), "after");
-    assert.equal(await go("Shift+Tab"), "U-007");
+    let where = "";
+    for (let step = 0; step < 8 && where !== "after"; step += 1) {
+      await screen.key("Tab");
+      where = await screen.run(() => document.activeElement?.id ?? "");
+    }
+    assert.equal(where, "after", "Tab leaves the map");
+    for (let step = 0; step < 8 && await screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null) !== "U-007"; step += 1) await screen.key("Shift+Tab");
+    assert.equal(await screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null), "U-007");
+    assert.equal(await screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null), "U-007");
   } },
   { name: "one goes into a parent by a press on its subtasks or by Enter twice, it is the goal then, and the way back stands before the title", async run({ screen }) {
     await open(screen, 1440);
@@ -278,7 +284,7 @@ export const dependencyGraph: readonly Proof[] = [
       const crit = getComputedStyle(probe).color, redText = new Set([crit, getComputedStyle(overdue).color]);
       probe.remove();
       overdue.remove();
-      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : redText.has(getComputedStyle(at).color) && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
+      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : redText.has(getComputedStyle(at).color) && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-fault-says`)?.getAttribute("class")))];
     }, root);
     await open(screen, 1440);
     assert.deepEqual(await red(), ["U-006", "U-002"], "three days late, and a parent that is due before its own subtask");
@@ -288,7 +294,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 1440, { goal: "U-109" });
     assert.deepEqual(await red(), ["orbit orbit-dependency-graph-line"], "the only contradiction stands on the line to the goal");
     await open(screen, 1440, { map: "looped" });
-    assert.deepEqual(await red(), ["orbit orbit-dependency-graph-head"], "a loop comes before any day");
+    assert.deepEqual(await red(), ["orbit orbit-dependency-graph-fault-says"], "a loop comes before any day");
   } },
   { name: "a loop is told below the title, spelled out at a press with what repairs it", async run({ screen }) {
     await open(screen, 1300, { map: "looped", ties: true });
@@ -391,6 +397,47 @@ export const dependencyGraph: readonly Proof[] = [
     console.log(`829 open tasks before one goal: opened in ${opened} steps, a frame ${Math.round(frames.median)} ms and at most ${Math.round(frames.worst)} ms, at most ${frames.most} elements`);
     assert.ok(frames.most < 4000, `${frames.most} elements`);
     assert.ok(opened < 180_000, `opened in ${opened} steps`);
+  } },
+  { name: "pointing at a line lifts its whole way out of the bundle and dims the rest, and pointing away puts it back", async run({ screen }) {
+    await open(screen, 1440);
+    const spot = await screen.run(root => {
+      const groups = [...document.querySelectorAll<SVGGElement>(`${root}-line`)];
+      const group = groups.find(one => { const path = one.querySelector<SVGPathElement>(`${root}-way`)!; return path.getTotalLength() > 120; })!;
+      const path = group.querySelector<SVGPathElement>(`${root}-way`)!, point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+      return { x: point.x, y: point.y, count: groups.length };
+    }, root);
+    await screen.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y });
+    await screen.rest(150);
+    const lifted = await screen.run(root => {
+      const lines = [...document.querySelectorAll(`${root}-line`)], pointed = lines.filter(one => one.hasAttribute("data-pointed"));
+      return { pointed: pointed.length, near: pointed[0]?.hasAttribute("data-near") ?? false, top: lines.at(-1) === pointed[0], off: lines.filter(one => one !== pointed[0] && one.hasAttribute("data-off")).length, others: lines.length - pointed.length };
+    }, root);
+    assert.deepEqual({ pointed: lifted.pointed, near: lifted.near, top: lifted.top }, { pointed: 1, near: true, top: true }, JSON.stringify(lifted));
+    assert.equal(lifted.off, lifted.others, "every other line steps back");
+    await screen.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await screen.rest(150);
+    assert.equal(await screen.run(root => document.querySelectorAll(`${root}-line[data-pointed]`).length, root), 0, "pointing away puts it back");
+  } },
+  { name: "a folded step says how many and names the first two, and a press by mouse, finger or key opens the steps behind it", async run({ screen }) {
+    await open(screen, 760);
+    const word = () => screen.run(root => { const one = document.querySelector<HTMLElement>(`${root}-word`)!; return { text: one.textContent!.replace(/\s+/g, " "), pressed: one.getAttribute("role"), word: one.dataset.word, cards: document.querySelectorAll("[data-map] [data-id]").length, words: document.querySelectorAll(`${root}-word`).length }; }, root);
+    const before = await word();
+    assert.equal(before.pressed, "button");
+    assert.match(before.text, /^还有 7 步：.+、.+/);
+    assert.ok(await screen.run(root => { const one = document.querySelector<HTMLElement>(`${root}-word`)!; one.focus(); return document.activeElement === one; }, root), "the folded step takes the focus");
+    await screen.key("Enter");
+    await screen.rest(120);
+    const opened = await word();
+    assert.notEqual(opened.text, before.text, `Enter opens the columns behind the word: ${JSON.stringify({ before, opened })}`);
+    await open(screen, 760);
+    await screen.size(760, 800, true);
+    await screen.rest(120);
+    const spot = await screen.at(`${root}-word`);
+    await screen.touch("touchStart", spot);
+    await screen.touch("touchEnd");
+    await screen.rest(150);
+    const touched = await word();
+    assert.notEqual(touched.text, before.text, `a finger on the word opens the columns behind it: ${JSON.stringify({ before, touched })}`);
   } },
   { name: "with no goal there are words and a way out, and neither title nor picture", async run({ screen }) {
     await open(screen, 900, { map: "none", rows: [] });

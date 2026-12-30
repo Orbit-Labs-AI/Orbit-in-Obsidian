@@ -70,6 +70,12 @@ function describe(commit: VaultCommit, context: Context, scope: Scope, eye: Eye,
 const unread = () => new Refusal("unread", runCount.refuses!.unread!);
 const rewritten = (error: unknown) => error === "rewritten" || error instanceof Error && error.message === "rewritten"
   || typeof error === "object" && error && "code" in error && error.code === "rewritten";
+const gitKind = (error: unknown) => {
+  if (!(error instanceof Error) || error.name !== "GitError") return null;
+  const { kind } = error as Error & { readonly kind?: unknown };
+  return typeof kind === "string" ? kind : null;
+};
+const noRepository = new Set(["not-repository", "subfolder", "no-git", "too-old"]);
 
 export async function* countHistory(context: Context, local: Counting | undefined, input: Of<typeof runCount.input>, turn: Eye & Speaker) {
   if (!local || local.reading) throw unread();
@@ -83,6 +89,7 @@ export async function* countHistory(context: Context, local: Counting | undefine
   local.history = "reading";
   report(0, 0);
   try {
+    if (!context.has(vaultHistory)) { local.history = "none"; return none; }
     const history = context.use(vaultHistory, turn), { signal } = turn, head = await history.head(signal);
     if (!head) { local.history = "none"; return none; }
     await scope.ready;
@@ -132,7 +139,9 @@ export async function* countHistory(context: Context, local: Counting | undefine
     await counter.ask("publish", { head });
     local.history = "read";
     return { commits: done, days: new Set(visible.map(row => row.day)).size, from };
-  } catch {
+  } catch (error) {
+    const kind = gitKind(error);
+    if (kind !== null && noRepository.has(kind)) { local.history = "none"; return none; }
     local.history = "failed";
     throw unread();
   } finally {

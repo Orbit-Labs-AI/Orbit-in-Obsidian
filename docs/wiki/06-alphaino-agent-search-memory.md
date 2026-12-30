@@ -127,7 +127,7 @@ Under **Other agent programs**, Claude Code, Codex, Antigravity and Pi answer as
 | Codex | Tools close by name (extra tools in new versions cannot be guaranteed off); team answers for others wait for you. |
 | Antigravity | Own permission settings; Orbit refuses every request and stops it if it acts unasked; team answers for others wait for you. |
 
-An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices).
+An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices). After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
 
 ### What an agent can do
 
@@ -166,7 +166,7 @@ Press **Agree** to send; any change to account, key, model, address, price or wo
 
 On a computer, **Own model server** adds Ollama, LM Studio, vLLM or llama.cpp (https across the internet; http local or private). Keyless servers get a no-key account; keyed ones bind keys to the address. Only you check the model list (no note text, free, no consent). Removing leaves the server running; changing address, key setting or model list ends consent even if restored.
 
-For local meaning search with llama.cpp's embedding program, **Check the local search model** opens **Find by meaning on this device** for EmbeddingGemma 2. **Check download details** fetches metadata only. **Agree and download** checks licence, size, free space and SHA-256, runs a two-text test and saves outside the vault (no bundled weights; vault caches and symlinks are refused). **Turn off** or **Remove the local model** keeps the file while another member uses it.
+For local meaning search with llama.cpp's embedding program, **Check the local search model** opens **Find by meaning on this device** for EmbeddingGemma 2. **Check size on Hugging Face** fetches metadata only. Where the computer has no llama.cpp, Orbit downloads the official build llama.cpp b13805 (MIT) together with the model, checks its SHA-256 and keeps it in its cache outside the vault; the build never updates itself, and a computer with no build for its system is told that the local model cannot run. **Agree and download** checks licence, size, free space and SHA-256, runs a two-text test and saves outside the vault (no bundled weights; vault caches and symlinks are refused). While another member uses the model, **Turn off** or **Remove the local model** only clears your choice and keeps the model file and the build; otherwise removing the local model deletes the model file and any llama.cpp build Orbit downloaded on this computer.
 
 You can instead pick own-server or Google vector or ranking models on a computer. Local runs need no account or network. Remote vectors send permitted non-private, non-excluded passages and query; ranking sends query and up to 20 summaries. Each member approves each use and account; switching payers stops searches, and changing or disabling a model revokes consent without auto-restore ([Search](#search-search)).
 
