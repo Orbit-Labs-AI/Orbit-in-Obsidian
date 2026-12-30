@@ -213,9 +213,9 @@ Agent 修改 `model.month-limit` 或 `model.longest-answer` 须经你同意。�
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/search-pipeline-zh-dark.svg">
-    <img src="../assets/readme/search-pipeline-zh-light.svg" alt="使用本地模型时，搜“水有多咸”能找到写着“盐度 31.2”的记录。若启用重排，除图中的标题和摘录外，模型还会收到搜索词和小标题。" width="100%">
+    <img src="../assets/readme/search-pipeline-zh-light.svg" alt="使用本地模型时，搜“水有多咸”能找到写着“盐度 31.2”的记录。经你同意后，重排模型会收到搜索词，以及最多 20 条结果的标题、小标题和摘录。" width="100%">
   </picture><br>
-  <em>图中使用的是本地搜索模型。若启用重排，重排模型会收到搜索词和最多 20 条摘要，其中包括标题、小标题和摘录。</em>
+  <em>本地模型能把“咸”和“盐度”联系起来。将结果发送给重排模型还需单独授权。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

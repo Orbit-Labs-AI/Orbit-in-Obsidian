@@ -213,9 +213,9 @@ In **Filter and sort**, **Go on from the finds** extends results by one or two s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/search-pipeline-en-dark.svg">
-    <img src="../assets/readme/search-pipeline-en-light.svg" alt="With a local model, “how salty is it” finds a field log that says “salinity 31.2”. Optional ranking also receives your query and headings in addition to the titles and excerpts pictured." width="100%">
+    <img src="../assets/readme/search-pipeline-en-light.svg" alt="With a local model, “how salty is it” finds a field log that says “salinity 31.2”. With consent, the ranking model receives the query, titles, headings and excerpts for up to 20 results." width="100%">
   </picture><br>
-  <em>In this example the search model runs locally. Optional ranking uses your query and up to 20 summaries, including titles, headings and excerpts.</em>
+  <em>The local model matches “salty” to “salinity”. Sending results to a ranking model requires separate consent.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
