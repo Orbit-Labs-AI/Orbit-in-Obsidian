@@ -591,7 +591,7 @@ export interface EraseDependentResolver {
   dependents(keys: readonly string[]): Promise<readonly TargetRef[]> | readonly TargetRef[];
   attachments?(keys: readonly string[]): Promise<readonly string[]> | readonly string[];
   describeStaying?(targets: readonly TargetRef[]): Promise<readonly EraseStayingDetail[]> | readonly EraseStayingDetail[];
-  staying?(keys: readonly string[], erasing: ReadonlySet<string>): Promise<readonly EraseOwnStaying[]> | readonly EraseOwnStaying[];
+  staying?(keys: readonly string[], erasing: ReadonlySet<string>, allowPrivate?: boolean): Promise<readonly EraseOwnStaying[]> | readonly EraseOwnStaying[];
 }
 
 export const eraseDependents = point<EraseDependentData, EraseDependentResolver>({

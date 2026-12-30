@@ -94,12 +94,12 @@ export function createCommentEraseDependents(
       return details;
     },
 
-    staying(keys, erasing) {
+    staying(keys, erasing, allowPrivate = true) {
       const keySet = new Set(keys);
       if (!keySet.size) return [];
       const notes = new Set<string>();
       for (const thread of allThreads(context).values()) {
-        if (!keySet.has(thread.thread)) continue;
+        if (!keySet.has(thread.thread) || (!allowPrivate && thread.$.private)) continue;
         if (thread.on.startsWith("file:") && !erasing.has("document.files/" + thread.on)) {
           notes.add(thread.on);
         }

@@ -681,3 +681,65 @@ test("mixed-scope comment stays named, subtasks/linked tasks/notes stay named, >
     },
   );
 });
+
+test("previewErase without private access hides private comments and private subtasks completely while the person still sees them as staying", { tags: ["store.erase-dialog"] }, async t => {
+  const open = teamWorld(t);
+  const ann = await open("ann", { admin: "admin" });
+  const taskTable = ann.orbit.store.table(tasks);
+  const threadTable = ann.orbit.store.table(threads);
+  const commentTable = ann.orbit.store.table(comments);
+
+  await ann.orbit.store.commit({
+    by: { person: "ann" },
+    via: "window",
+    op: "tasks.create",
+    do: [taskTable.change("task:shared-mix", { title: "SHARED-TASK-MIX", ...taskBase }, true)],
+  });
+  await ann.orbit.store.commit({
+    by: { person: "ann" },
+    via: "window",
+    op: "comment.create",
+    do: [
+      threadTable.change("thread:shared-mix", { on: "task:shared-mix", anchors: [], last: "comment:shared-mix", covered: {} }, true),
+      commentTable.change("comment:shared-mix", { thread: "thread:shared-mix", after: null, said: { text: "SHARED-VISIBLE-COMMENT", names: [] } }, true),
+    ],
+  });
+  await ann.orbit.store.commit({
+    by: { person: "ann" },
+    via: "window",
+    op: "comment.create",
+    do: [
+      threadTable.change("thread:priv-mix", { on: "task:shared-mix", anchors: [], last: "comment:priv-mix", covered: {} }, true),
+      commentTable.change("comment:priv-mix", { thread: "thread:priv-mix", after: null, said: { text: "PRIVATE-SECRET-COMMENT", names: [] } }, true),
+    ],
+  }, undefined, undefined, true);
+  await ann.orbit.store.commit({
+    by: { person: "ann" },
+    via: "window",
+    op: "tasks.create",
+    do: [taskTable.change("task:priv-sub", { title: "PRIVATE-SUBTASK", parent: "task:shared-mix", ...taskBase }, true)],
+  }, undefined, undefined, true);
+  await ann.orbit.still();
+
+  const noPrivateCaller = ann.orbit.as({ person: "admin" }, "window");
+  const restrictedPreview = (await noPrivateCaller.call(previewErase, { targets: [{ of: tasks.id, key: "task:shared-mix" }] })).out;
+  deepStrictEqual(restrictedPreview.items.map(i => i.key).sort(), ["comment:shared-mix", "task:shared-mix", "thread:shared-mix"]);
+  strictEqual(restrictedPreview.staying, undefined, "no private comment count, author or private subtask leaks");
+  deepStrictEqual(restrictedPreview.stayingTargets, [], "no private keys leak in stayingTargets");
+  const serialized = JSON.stringify(restrictedPreview);
+  strictEqual(serialized.includes("priv-mix"), false);
+  strictEqual(serialized.includes("priv-sub"), false);
+  strictEqual(serialized.includes("Ann"), false);
+
+  const agentCaller = ann.orbit.as({ person: "ann", agent: { id: "helper" } }, "agent");
+  await rejects(
+    Promise.resolve(agentCaller.call(previewErase, { targets: [{ of: tasks.id, key: "task:shared-mix" }] })),
+    { code: "not-allowed" },
+  );
+
+  const personPreview = (await ann.orbit.me.call(previewErase, { targets: [{ of: tasks.id, key: "task:shared-mix" }] })).out;
+  deepStrictEqual(personPreview.items.map(i => i.key).sort(), ["comment:shared-mix", "task:shared-mix", "thread:shared-mix"]);
+  ok(personPreview.staying?.some(s => s.kind === "comments" && s.why === "scope" && s.count === 1));
+  ok(personPreview.staying?.some(s => s.kind === "subtasks" && s.why === "own" && s.count === 1));
+  ok(personPreview.stayingTargets?.some(s => s.key === "comment:priv-mix"));
+});

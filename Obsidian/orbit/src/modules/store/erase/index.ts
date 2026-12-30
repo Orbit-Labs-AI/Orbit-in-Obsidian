@@ -155,7 +155,7 @@ export function createStoreErase(context: Context) {
     return details;
   };
 
-  const collectOwnStaying = async (targets: readonly TargetRef[], erasing: ReadonlySet<string>): Promise<readonly EraseOwnStaying[]> => {
+  const collectOwnStaying = async (targets: readonly TargetRef[], erasing: ReadonlySet<string>, allowPrivate: boolean): Promise<readonly EraseOwnStaying[]> => {
     const out: EraseOwnStaying[] = [];
     const byCollection = groupByCollection(targets);
     for (const item of dependentItems) {
@@ -163,7 +163,7 @@ export function createStoreErase(context: Context) {
       if (!keys.length) continue;
       const resolver = item.code ?? await item.load();
       if (!resolver.staying) continue;
-      for (const entry of await resolver.staying(keys, erasing)) {
+      for (const entry of await resolver.staying(keys, erasing, allowPrivate)) {
         if (entry.count > 0) out.push(entry);
       }
     }
@@ -283,6 +283,10 @@ export function createStoreErase(context: Context) {
       if (kernel.isErased(dep.of, dep.key)) continue;
       const checked = await inspectOne(dep, eye.by, allowPrivate);
       if (!checked.ok) {
+        if (!allowPrivate) {
+          const probe = await inspectOne(dep, { person: context.me }, true);
+          if (probe.ok && probe.item.scope === "private") continue;
+        }
         stayingRaw.push({ of: dep.of, key: dep.key, why: "rights" });
       } else if (checked.item.scope !== scope) {
         stayingRaw.push({ of: dep.of, key: dep.key, why: "scope" });
@@ -340,7 +344,7 @@ export function createStoreErase(context: Context) {
       if (detail?.skipCount) continue;
       addStaying(detail?.kind ?? "items", entry.why, 1, detail?.by);
     }
-    for (const own of await collectOwnStaying(targetRefs, erasingIds)) {
+    for (const own of await collectOwnStaying(targetRefs, erasingIds, allowPrivate)) {
       addStaying(own.kind, "own", own.count);
     }
     const staying: EraseStayingNotice[] = [...stayingGroups.values()].map(group => ({
