@@ -21,7 +21,7 @@ import { mount, state, type Line, type Live, type MarginOwner, type NoteMargin }
 import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
-import { A, C, side, TEAM, TEXTS } from "./side-stand.ts";
+import { A, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
 
 const located = (from: number, to: number): Shown => ({
   standing: { is: "here", proven: true, words: "same", at: { words: "same" } },
@@ -583,7 +583,7 @@ test("a touch menu in an open margin card keeps a solo edit through a new reply"
   assert.ok(h.dom.win.document.activeElement === box.area);
   box.options.onCancel!();
   await h.settle();
-  const vote = entry.querySelector<HTMLButtonElement>('.orbit-thread-reaction[aria-label="Dislike"]')!;
+  const vote = reactionButton(entry, "Dislike");
   vote.click();
   await h.settle();
   assert.equal(vote.getAttribute("aria-pressed"), "true");

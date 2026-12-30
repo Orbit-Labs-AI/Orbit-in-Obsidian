@@ -470,6 +470,7 @@ export const Thread = component({
     const stepsOpen = Boolean(openSteps.value[id]), summaryOpen = Boolean(openSummaries.value[id]);
     const expanded = Boolean(openBodies.value[id]), activeBody = fold && !expanded ? fold : entry.body;
     const authorId = author ? elementId(`by-${id}`) : undefined, stepsId = steps && elementId(`steps-${id}`);
+    const reactionLabel = (r: ThreadReaction) => elementId(`reaction-${id}-${r.id}`);
     return createElement("div", {
       ...part("item", { away: away !== null, first: id === entries[0]?.id }),
       style: { insetBlockStart: away === null ? null : `${away}px` },
@@ -533,13 +534,14 @@ export const Thread = component({
         ...part("reaction", { mine: Boolean(r.mine) }),
         key: r.id,
         type: "button",
-        "aria-label": r.label && say(r.label),
+        "aria-labelledby": r.label && reactionLabel(r),
         "aria-pressed": Boolean(r.mine),
-        "aria-description": r.title && [r.count, r.title].join(" · "),
+        "aria-description": r.label && ([r.count, r.title].filter(value => value !== undefined).join(" · ") || undefined),
         title: r.title ?? (r.label && say(r.label)),
         disabled: !r.onToggle,
         onClick: r.onToggle && run(r.onToggle),
-      }, r.mark, r.count)), entry.notes)));
+      }, r.mark, r.count)),
+      reactions?.map(r => r.label && unseen(reactionLabel(r), say(r.label))), entry.notes)));
   };
 
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {

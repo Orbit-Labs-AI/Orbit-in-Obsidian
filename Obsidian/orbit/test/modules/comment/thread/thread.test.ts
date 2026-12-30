@@ -17,6 +17,7 @@ import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import type { CommentIdentity } from "../../../../src/modules/comment/rules.ts";
 import { proofStandIn } from "../../../../src/shared/record-proof.ts";
 import { start } from "../peers.ts";
+import { reactionButton } from "../side-stand.ts";
 import { partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import { createBox } from "../../../../src/modules/mention/box.ts";
@@ -299,7 +300,7 @@ test("a keyboard edit keeps its base, opens earlier wordings and reaches the oth
   await settle(world, dom);
   assert.match(entry(comment).textContent!, /Low tide/);
   assert.equal(entry(comment).textContent!.match(/Tide at two/g)?.length, 1, "history does not repeat the current wording");
-  const like = () => entry(reply).querySelector<HTMLButtonElement>('.orbit-thread-reaction[aria-label="Like"]')!;
+  const like = () => reactionButton(entry(reply), "Like");
   like().click();
   await settle(world, dom);
   assert.equal(like().getAttribute("aria-pressed"), "true");
@@ -350,8 +351,7 @@ test("in a personal thread the same buttons change or withdraw my reaction witho
   t.after(view.dispose);
   await settle(world, dom);
   for (const [name, expected] of [["Like", "like"], ["Dislike", "dislike"], ["Dislike", null]] as const) {
-    const press = view.root.querySelector<HTMLButtonElement>(`.orbit-thread-reaction[aria-label="${name}"]`);
-    assert.ok(press, name);
+    const press = reactionButton(view.root, name);
     press.click();
     await settle(world, dom);
     assert.equal(one.comment(comment)!.reactions.me ?? null, expected);

@@ -1,6 +1,6 @@
 import type { PickedItem } from "../contracts/editor.ts";
 
-type PickedSpan = Pick<PickedItem, "from" | "to" | "text">;
+type PickedSpan = Pick<PickedItem, "from" | "to" | "text"> & Partial<PickedItem>;
 
 interface PickText {
   readonly length: number;

@@ -7,7 +7,7 @@ import { asking, type Asker, type AskingBox } from "../../../src/contracts/menti
 import { contract, give, implement } from "../../../src/kernel/index.ts";
 import { asWritten, mount, sentence } from "../../../src/ui/index.ts";
 import { proofSeat } from "../task/fixture.ts";
-import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
+import { A, B, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
 
 test("a Git check in a personal workspace never sends the reader to the device list", { tags: ["comment.side-view"] }, async t => {
   const h = await side(t, { withGuard: true });
@@ -234,13 +234,14 @@ test("the narrow sidebar removes my second Like but keeps a colleague's count an
   const view = await h.open();
   view.row(thread).click();
   await h.settle();
-  const like = () => view.el.querySelector<HTMLButtonElement>('.orbit-thread-reaction[aria-label="Like"]')!;
+  const like = () => reactionButton(view.el, "Like");
   assert.equal(like().textContent?.trim(), "1");
   for (const [count, pressed] of [["2", "true"], ["1", "false"]] as const) {
     like().click();
     await h.settle();
     assert.equal(like().getAttribute("aria-pressed"), pressed);
     assert.equal(like().textContent?.trim(), count);
+    assert.equal(like().getAttribute("aria-description")?.split(" · ")[0], count);
     assert.match(like().title, /Lin Qiao/);
   }
   await view.press("Who reacted");
