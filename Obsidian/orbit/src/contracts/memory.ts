@@ -168,6 +168,7 @@ export const createEntry = operation({
   writes: [writes(entries, { create: true }), writes(forgotten, { fields: ["lifted"] })],
   refuses: refuses("empty", "backwards", "secret", "alone", "own-act", "private-source", ...namesOf, ...agentRules),
   says: ({ text }, language) => language === "zh" ? `记住${quoted(text, language)}` : `Remember ${quoted(text, language)}`,
+  saysField: "text",
   example: { input: { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04", sources: [{ at: "comment:72a294ccff2e740bb22a", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] } },
 });
 
@@ -196,6 +197,7 @@ export const replaceEntry = operation({
   writes: [writes(entries, { create: true, fields: ["until", "replaces", "about", "sources"] }), writes(forgotten, { fields: ["lifted"] })],
   refuses: refuses("empty", "backwards", "not-before", "two-versions", "secret", "private-source", ...namesOf, ...agentRules),
   says: ({ entry, text }, language, nameOf) => language === "zh" ? `把${quoted(nameOf(entry), language)}改为现在的情况${quoted(text, language)}` : `Instead of ${quoted(nameOf(entry), language)} it now holds that ${quoted(text, language)}`,
+  saysField: "text",
   example: { input: { entry: example, text: "Ann leads Atlas.", since: "2027-01-01" } },
 });
 

@@ -138,6 +138,7 @@ export const moveFiles = operation({
     const { items, folder } = pathWords(paths.length, into, language);
     return language === "zh" ? `把 ${items}移到“${folder}”` : `Move ${items} to "${folder}"`;
   },
+  saysField: "into",
   example: { input: { paths: ["Notes/Plan.md", "Notes/Pictures"], into: "Projects/Harbour" } },
 });
 
@@ -154,6 +155,7 @@ export const copyFiles = operation({
     const { items, folder } = pathWords(paths.length, into, language);
     return language === "zh" ? `把 ${items}复制到“${folder}”` : `Copy ${items} to "${folder}"`;
   },
+  saysField: "into",
   example: { input: { paths: ["Notes/Plan.md"], into: "Archive drafts" } },
 });
 

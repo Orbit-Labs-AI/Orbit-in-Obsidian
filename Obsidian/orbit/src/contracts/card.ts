@@ -338,6 +338,7 @@ export const getCard = operation({
   what: { zh: "按需抓取或从本机缓存读取一张链接卡片的纯数据。", en: "Load plain facts for one link card from device cache or the web on demand." },
   input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `加载链接卡片：${url}` : `Load link card: ${url}`),
+  saysField: "url",
 });
 export const fetchCard = operation({
   id: "card.fetch", feature: "card.load-policy", does: "reach", agent: "may", uses: [web],
@@ -345,6 +346,7 @@ export const fetchCard = operation({
   what: { zh: "通过公开网页通道联网获取一张链接卡片的最新数据。", en: "Fetch fresh link card data over the public web channel." },
   input: cardInput, output: cardOutput, refuses: { "not-in-note": notInNote }, example: { input: { url: "https://example.com/guide", titled: true, path: "Reading/Links.md" } },
   says: ({ url }, language) => (language === "zh" ? `联网加载链接卡片：${url}` : `Fetch link card online: ${url}`),
+  saysField: "url",
 });
 export const takeOver = operation({
   id: "card.take-over", feature: "card.cache", does: "reach", agent: "asks", uses: [oldDevice],
@@ -388,6 +390,7 @@ export const checkCards = operation({
     const name = note.startsWith("file:") ? nameOf(note) : note;
     return language === "zh" ? `检查“${name}”的链接卡片` : `Check link cards of "${name}"`;
   },
+  saysField: "note",
 });
 export const copyLink = operation({
   id: "card.copy-link", feature: "card.menu", does: "read", agent: "never", uses: [clipboard],
@@ -425,6 +428,7 @@ export const refreshCards = operation({
   refuses: { "no-note": noNote }, example: { input: { path: "Reading/Links.md" } },
   replaces: ["personal/orbit-tweet-card/operation/cards.refresh", "team/orbit-tweet-card/operation/cards.refresh"],
   says: ({ path }, language, nameOf) => { const name = path.startsWith("file:") ? nameOf(path) : path; return language === "zh" ? `更新“${name}”的链接卡片` : `Renew the link cards of "${name}"`; },
+  saysField: "path",
 });
 export const setOnline = operation({
   id: "card.set-online", feature: "card.offline", does: "reach", agent: "asks",
