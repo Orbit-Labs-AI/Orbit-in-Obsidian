@@ -204,6 +204,21 @@ test("solo shows only my agents, never names or clears hidden values, and shows 
     chosen: () => [], nameOf: String, onApply: () => assert.fail() }, "solo"));
 });
 
+test("a member with a delivery note is still selectable", { tags: ["ui.member-picker"] }, async () => {
+  const changes: unknown[] = [];
+  const list = choices({
+    label: { zh: "收件人", en: "Recipients" }, takes: "several",
+    people: () => [{ value: "gh-lin", name: "Lin", face: { kind: "person" }, note: { zh: "确认后就能收到。", en: "Delivered after confirmation." } }],
+    chosen: () => [], nameOf: String, onApply: change => changes.push(change),
+  }, "team")!;
+  const option = list.options[0]!;
+  assert.deepEqual(option.note, ["确认后就能收到。", "Delivered after confirmation."]);
+  assert.equal(option.refused, undefined);
+  list.draft.pick(option.id);
+  assert.ok(await list.draft.finish(new Event("keydown")));
+  assert.deepEqual(changes, [{ add: ["gh-lin"], remove: [] }]);
+});
+
 test("a single choice replaces, clears only through Unassigned and keeps the slip on false", { tags: ["ui.member-picker"] }, async () => {
   const calls: unknown[] = [], event = new Event("keydown");
   const draft = new PickerDraft({ selected: ["a"], multiple: false, nobody: "none",

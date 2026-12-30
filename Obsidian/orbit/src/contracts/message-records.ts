@@ -22,7 +22,23 @@ export const coSender = either(
   shape({ to: one(["agent"]), person: messagePerson, agent: messageAgent }),
 );
 export type CoSender = Of<typeof coSender>;
-export const coSenderKey = (one: CoSender): string => one.to === "person" ? `person:${one.person}` : `agent:${one.person}:${one.agent}`;
+export function recipientKey(one: Recipient, alone: boolean, listed?: ReadonlyMap<string, string>): string {
+  if (one.to === "everyone") return "everyone";
+  const person = alone ? "" : listed?.get(one.person) ?? one.person;
+  return one.to === "agent" ? `agent:${person}:${one.agent}` : `${one.to}:${person}`;
+}
+
+export const coSenderKey = (one: CoSender): string => recipientKey(one, false);
+
+export function dedupeRecipients<T extends Recipient>(list: readonly T[], alone: boolean, listed?: ReadonlyMap<string, string>): T[] {
+  const seen = new Set<string>();
+  return list.filter(one => {
+    const key = recipientKey(one, alone, listed);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export const messageDays = whole(1, limits.days, { zh: "在消息板上显示几天；不写则为 30 天", en: "For how many days it stands on the board; 30 without it" });
 
@@ -77,6 +93,12 @@ export function concernOf(
   return own || toAgent() || coAgent() ? "to-my-agents" : null;
 }
 
+export function addressKeys(person: string, listed?: ReadonlyMap<string, string>): string[] {
+  const keys = [person];
+  if (listed) for (const [id, target] of listed) if (target === person && id !== person) keys.push(id);
+  return keys;
+}
+
 export const seesMessage = (msg: Message, by: Actor, waitingFor: (person: string) => boolean): boolean => {
   const origin = msg.$.made.old;
   if (origin) {
@@ -85,7 +107,8 @@ export const seesMessage = (msg: Message, by: Actor, waitingFor: (person: string
     return origin.edition === "team" && !by.solo && !msg.$.private && msg.asWritten?.sure === true &&
       msg.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
   }
-  const mine: Mine = by.solo ? () => true : person => person === by.person;
+  const listed = !by.solo ? by.listed?.(msg.$.made) : undefined;
+  const mine: Mine = by.solo ? () => true : person => person === by.person || listed?.get(person) === by.person;
   if (concernOf(msg, by, mine) !== null) return true;
-  return !by.agent && !by.solo && waitingFor(by.person);
+  return !by.agent && !by.solo && addressKeys(by.person, listed).some(waitingFor);
 };

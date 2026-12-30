@@ -8,7 +8,7 @@ import { ensureFile, fileKey } from "./document.ts";
 import { decisions } from "./decision.ts";
 import { kinds } from "./component.ts";
 import type { IncomingHoldInfo, Moving, OutgoingBatch, SentChange } from "./guard.ts";
-import { known } from "./identity.ts";
+import { known, type IdentityReads } from "./identity.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
@@ -16,6 +16,7 @@ import { createTask, tasks } from "./task.ts";
 export { placeRules, touches, touching, type Deed, type PlaceRule, type Touch, type Touches } from "./access-touches.ts";
 
 export interface Actor extends By {
+  readonly listed?: IdentityReads["listed"];
   readonly device: NonNullable<Stamp["device"]>;
   readonly maintains: boolean;
   readonly solo: boolean;
