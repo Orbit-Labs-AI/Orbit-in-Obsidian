@@ -9,5 +9,5 @@ export const features = [
   {"id":"genui.form","zh":"笔记里的表单","en":"Form in a note","what":"A few fields add a row to a table in the note, create a task or run another operation that its module opens to notes; the fields come from the table or the operation. No submit action appears until the destination is known.","platforms":"all"},
   {"id":"genui.insert","zh":"插入交互块","en":"Insert a block","what":"The slash menu inserts the first readable example of an enabled block kind.","platforms":"all"},
   {"id":"genui.numbers","zh":"并排显示几个数","en":"Numbers side by side","what":"Up to six numbers from a table or the statistics stand side by side, each with its definition and an optional goal for a single number.","platforms":"all"},
-  {"id":"genui.skill","zh":"教 Agent 写交互块","en":"Skill for writing blocks","what":"Agents learn from a declared example and the available kinds, lines and operations returned by component.list-kinds.","platforms":"all"},
+  {"id":"genui.skill","code":"src/modules/genui/insert.ts#examples","zh":"教 Agent 写交互块","en":"Skill for writing blocks","what":"Agents learn from a declared example and the available kinds, lines and operations returned by component.list-kinds.","platforms":"all"},
 ] as const satisfies readonly Feature<"genui">[];

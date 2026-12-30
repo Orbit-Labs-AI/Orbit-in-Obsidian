@@ -34,7 +34,7 @@ type TypeLike = {
   readonly either?: readonly TypeLike[];
   readonly keys?: readonly string[];
   readonly of?: TypeLike;
-  readonly kind?: "flag" | "whole" | "text" | "one" | "list";
+  readonly kind?: "flag" | "whole" | "text" | "one" | "list" | "folder-templates";
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
@@ -153,7 +153,7 @@ type NormalizedSetting = {
   readonly feature?: string;
   readonly name: Words;
   readonly what?: Words;
-  readonly typeKind: "flag" | "whole" | "number" | "text" | "one" | "list" | "unknown";
+  readonly typeKind: "flag" | "whole" | "number" | "text" | "one" | "list" | "folder-templates" | "unknown";
   readonly nullable: boolean;
   readonly min?: number;
   readonly max?: number;
@@ -674,6 +674,8 @@ function formatSettingTypeAndLimits(setting: NormalizedSetting, lang: Lang): str
         : "";
       return opts || `\`enum${nullSuffix}\``;
     }
+    case "folder-templates":
+      return lang === "en" ? `Folder and template paths (up to ${setting.max} pairs)` : `文件夹路径和模板路径（最多 ${setting.max} 对）`;
     case "list": {
       const item = setting.itemType ?? "string";
       const lim = setting.maxItems !== undefined ? ` (<= ${setting.maxItems})` : "";
@@ -737,8 +739,9 @@ function renderSettingValueRows(setting: NormalizedSetting): readonly { readonly
     }
     return rows;
   }
-  if (setting.typeKind === "list") {
-    if (setting.says["none"]) pushRow("`[]`", "`[]`", "none", []);
+  if (setting.typeKind === "list" || setting.typeKind === "folder-templates") {
+    const empty = setting.typeKind === "list" ? "`[]`" : "`{}`";
+    if (setting.says["none"]) pushRow(empty, empty, "none", []);
     if (setting.says["one"]) pushRow("1 item", "1 项", "one", ["A"]);
     if (setting.says["some"]) {
       const sample = ["A", "B", "C"];

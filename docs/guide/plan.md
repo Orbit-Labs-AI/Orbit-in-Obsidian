@@ -18,7 +18,7 @@ Press ArrowLeft and ArrowRight to step between what a task waits for and what wa
 
 The leftmost column lists every task you can start right away. When something can start now, **Ready now** stands above that column; press it to pick those tasks out.
 
-When you want a ranked queue across projects, the board's **Today** view groups **Overdue**, **Go on with**, **Ready**, **Waiting** and **Backlog** work (see [Keep track of tasks](tasks.md)), and asking an agent what to do next returns the same ready tasks ordered by overdue status, due date, whether they decide the end, and how many tasks they unlock, each with its reason.
+Asking an agent what to do next (`graph.list-next`) returns the tasks from the map’s “Now” column — what can start now plus tasks already under way and tasks awaiting acceptance — most worth doing first, each with its reasons (overdue, due soon, determines the finish date, how many tasks it unblocks, in progress, awaiting acceptance or ready). Only a person can accept a task awaiting acceptance. The board’s **Today** view groups **Overdue**, **Go on with**, **Ready**, **Waiting** and **Backlog** work (see [Keep track of tasks](tasks.md)), with backlog on its last line.
 
 ## See what a task holds up
 

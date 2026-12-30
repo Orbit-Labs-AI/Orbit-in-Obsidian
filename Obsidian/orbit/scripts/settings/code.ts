@@ -8,6 +8,7 @@ function typeCode(type: RegisterSetting["type"]): string {
     case "whole": return `whole(${type.min}, ${type.max})`;
     case "text": return `text(${type.max})`;
     case "list": return `list(${typeCode(type.of!)}, ${type.max})`;
+    case "folder-templates": return `{ ...named(${typeCode(type.of!)}, ${type.max}, ${typeCode(type.names!)}), kind: "folder-templates" as const, max: ${type.max} }`;
   }
 }
 

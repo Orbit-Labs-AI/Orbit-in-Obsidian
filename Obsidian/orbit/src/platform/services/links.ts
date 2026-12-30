@@ -1,6 +1,7 @@
 import type { EventRef } from "obsidian";
 import type { NoteLinks } from "../../contracts/lifecycle.ts";
 import type { Clock, Stop } from "../../kernel/index.ts";
+import { htmlSpace as isWs, HtmlTags, insideHtmlCode } from "../../shared/markdown/html.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import { normalizeVaultPath } from "./files.ts";
@@ -62,12 +63,6 @@ const LINK_ATTRS: Readonly<Record<string, readonly string[]>> = {
   track: ["src"],
 };
 
-const isWs = (ch: string | undefined): boolean =>
-  ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
-const isAsciiLetter = (ch: string | undefined): boolean =>
-  ch !== undefined && ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z"));
-const isTagChar = (ch: string | undefined): boolean =>
-  isAsciiLetter(ch) || (ch !== undefined && ((ch >= "0" && ch <= "9") || ch === "-" || ch === ":"));
 const isAttrChar = (ch: string | undefined): boolean =>
   ch !== undefined && !isWs(ch) && ch !== "=" && ch !== ">" && ch !== "/" && ch !== '"' && ch !== "'" && ch !== "<";
 
@@ -125,98 +120,14 @@ function splitSrcset(raw: string): string[] {
   return out;
 }
 
-function findClosingTag(text: string, from: number, tagName: string): number {
-  const needle = "</" + tagName;
-  const lower = text.toLowerCase();
-  let pos = from;
-  while (pos < text.length) {
-    const idx = lower.indexOf(needle, pos);
-    if (idx < 0) return text.length;
-    let j = idx + needle.length;
-    while (j < text.length && isWs(text[j])) j++;
-    if (text[j] === ">") return j + 1;
-    pos = idx + 2;
-  }
-  return text.length;
-}
-
-export function findHtmlCodeSpans(text: string, baseOffset = 0): Span[] {
-  if (!text.includes("<")) return [];
-  const spans: Span[] = [];
-  const len = text.length;
+function scanHtmlLinks(tags: HtmlTags, out: Set<string>): void {
+  const { text } = tags, len = text.length;
   let i = 0;
   while (i < len) {
-    const lt = text.indexOf("<", i);
-    if (lt < 0) break;
-    if (text.startsWith("<!--", lt)) {
-      const end = text.indexOf("-->", lt + 4);
-      i = end < 0 ? len : end + 3;
-      continue;
-    }
-    if (!isAsciiLetter(text[lt + 1])) {
-      i = lt + 1;
-      continue;
-    }
-    let j = lt + 2;
-    while (j < len && isTagChar(text[j])) j++;
-    const tag = text.slice(lt + 1, j).toLowerCase();
-    let selfClosing = false;
-    let closed = false;
-    while (j < len) {
-      const ch = text[j];
-      if (ch === '"' || ch === "'") {
-        const endQuote = text.indexOf(ch, j + 1);
-        if (endQuote < 0) {
-          j = len;
-          break;
-        }
-        j = endQuote + 1;
-        continue;
-      }
-      if (ch === "/" && text[j + 1] === ">") {
-        selfClosing = true;
-        closed = true;
-        j += 2;
-        break;
-      }
-      if (ch === ">") {
-        closed = true;
-        j++;
-        break;
-      }
-      j++;
-    }
-    if (!closed) break;
-    if (!selfClosing && (tag === "code" || tag === "pre")) {
-      const closeEnd = findClosingTag(text, j, tag);
-      spans.push({ from: baseOffset + lt, to: baseOffset + closeEnd });
-      i = closeEnd;
-      continue;
-    }
-    i = j;
-  }
-  return spans;
-}
-
-function scanHtmlLinks(text: string, out: Set<string>): void {
-  if (!text.includes("<")) return;
-  const len = text.length;
-  let i = 0;
-  while (i < len) {
-    const lt = text.indexOf("<", i);
-    if (lt < 0) break;
-    if (text.startsWith("<!--", lt)) {
-      const end = text.indexOf("-->", lt + 4);
-      i = end < 0 ? len : end + 3;
-      continue;
-    }
-    if (!isAsciiLetter(text[lt + 1])) {
-      i = lt + 1;
-      continue;
-    }
-    let j = lt + 2;
-    while (j < len && isTagChar(text[j])) j++;
-    const tag = text.slice(lt + 1, j).toLowerCase();
+    const head = tags.next(i);
+    if (!head) break;
+    const { tag } = head;
+    let j = head.end;
     const wanted = LINK_ATTRS[tag];
     let selfClosing = false;
     let closed = false;
@@ -267,7 +178,7 @@ function scanHtmlLinks(text: string, out: Set<string>): void {
     }
     if (!closed) break;
     if (!selfClosing && SKIP_HTML_TAGS.has(tag)) {
-      i = findClosingTag(text, j, tag);
+      i = tags.close(tag, j);
       continue;
     }
     for (const [attrName, value] of found) {
@@ -280,13 +191,6 @@ function scanHtmlLinks(text: string, out: Set<string>): void {
     }
     i = j;
   }
-}
-
-function insideAny(from: number, to: number, spans: readonly Span[]): boolean {
-  for (const span of spans) {
-    if (from >= span.from && to <= span.to) return true;
-  }
-  return false;
 }
 
 function maskSpans(text: string, baseOffset: number, spans: readonly Span[]): string {
@@ -322,7 +226,7 @@ function extractMarkdownLinks(text: string, includeStandard: boolean): string[] 
       continue;
     }
     if (block.kind === "html") {
-      scanHtmlLinks(tree.source(block), out);
+      scanHtmlLinks(new HtmlTags(tree.source(block), "links"), out);
       continue;
     }
     if (block.kind !== "paragraph" && block.kind !== "cell" && block.kind !== "heading" && block.kind !== "callout") {
@@ -338,26 +242,25 @@ function extractMarkdownLinks(text: string, includeStandard: boolean): string[] 
       }
     }
     const unmasked = maskSpans(blockText, loc.from, ignored);
-    const htmlCode = findHtmlCodeSpans(unmasked, loc.from);
+    const tags = unmasked.includes("<") ? new HtmlTags(unmasked, "links") : undefined;
+    const htmlCode = tags?.codeSpans(loc.from);
     for (const part of inlines) {
+      if (htmlCode?.length && insideHtmlCode(part, htmlCode)) continue;
       if (part.kind === "reference") {
-        if (insideAny(part.from, part.to, htmlCode)) continue;
         const addr = defs.get(normalizeLabel(part.reference));
         if (addr) {
           const cleaned = cleanTarget(addr);
           if (cleaned) out.add(cleaned);
         }
       } else if (includeStandard && part.kind === "wikilink") {
-        if (insideAny(part.from, part.to, htmlCode)) continue;
         const cleaned = cleanTarget(part.target);
         if (cleaned) out.add(cleaned);
       } else if (includeStandard && part.kind === "link") {
-        if (insideAny(part.from, part.to, htmlCode)) continue;
         const cleaned = cleanTarget(part.address);
         if (cleaned) out.add(cleaned);
       }
     }
-    if (unmasked.includes("<")) scanHtmlLinks(unmasked, out);
+    if (tags) scanHtmlLinks(tags, out);
   }
   return [...out];
 }
