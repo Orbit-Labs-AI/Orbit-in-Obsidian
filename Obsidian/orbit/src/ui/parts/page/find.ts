@@ -41,8 +41,11 @@ export type FindBar = {
 /** The search of a dialog: only the magnifier at rest; a press opens the field over its line, and closing empties it. */
 export function findBar(options: { readonly label: Words; readonly value: State<string>; readonly life: Life; readonly placeholder?: Words }): FindBar {
   const open = state(false), box = createRef<HTMLDivElement>();
-  const focus = () => options.life.frame(() => box.current?.querySelector<HTMLInputElement>("input")?.focus());
-  const seek = () => { open.value = true; focus(); };
+  const focus = () => options.life.frame(() => {
+    const input = box.current?.querySelector<HTMLInputElement>("input");
+    if (input) input.focus();
+  });
+  const seek = () => { open.value = true; return focus(); };
   const close = () => { options.value.value = ""; open.value = false; };
   const byKey = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.isComposing) return;
