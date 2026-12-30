@@ -6,7 +6,7 @@ This page covers what a maintainer sets up when sharing a vault with a team. For
 
 ## Start team setup
 
-Begin with your own vault, new or in use. A clone of a team’s repository opens as a team space when it contains the team records; for that, go on with [how the vault is shared](#choose-how-the-vault-is-shared). The vault of a team that used an earlier Team version cannot be taken over yet. Stay on that version until a later one can do it, or set the team up anew in a new vault and install Orbit freshly on every computer.
+Begin with your own vault, new or in use. A clone of a team’s repository opens as a team space when it contains the team records; for that, go on with [how the vault is shared](#choose-how-the-vault-is-shared). A team that used an earlier Team version cannot switch in place: deleting the maintainer list does not erase it from Git history. To start again, keep the old Git repository as an archive, copy only the notes you want to share into a new Git repository and install Orbit afresh on each computer.
 
 On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** beside **Personal workspace**. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
 
@@ -15,7 +15,7 @@ On a computer, open Orbit's settings, go to **General** and press **Set up a tea
 3. Under **Advanced settings**, name an additional private folder if you need one, or leave it blank for none.
 4. Press **Set up a team workspace**. Orbit starts anew, and you become the first super administrator. You can then appoint several maintainers.
 
-If the remote already holds a team, clone it and [join that team](join.md) instead. If a list of maintainers already exists, or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. If two people set up the same team separately, the roster diverges; the super administrator must resolve it before appointments count.
+If the remote already holds a team, clone it and [join that team](join.md) instead. If Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. If two people set up the same team separately, the roster diverges; the super administrator must resolve it before appointments count.
 
 ## Choose how the vault is shared
 

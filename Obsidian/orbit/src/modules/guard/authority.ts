@@ -41,6 +41,7 @@ export interface RosterTerm {
 export interface ResolvedRoster {
   readonly needsAppointment?: boolean;
   readonly waitingForRoster?: "team" | "takeover";
+  readonly earlierMaintainers?: readonly string[];
   readonly founders?: readonly string[];
   readonly administrator: string | null;
   readonly verified: boolean | null;
@@ -137,8 +138,10 @@ export function resolveRoster(
   gitSnapshot?: GitMaintainerSnapshot | null,
 ): ResolvedRoster {
   if (!record) {
-    if (gitSnapshot?.orbit) return { ...emptyRoster(), waitingForRoster: gitSnapshot.orbit === "mixed" ? "takeover" : "team" };
-    return legacyRoster(gitSnapshot);
+    const roster: ResolvedRoster = gitSnapshot?.orbit
+      ? { ...emptyRoster(), waitingForRoster: gitSnapshot.orbit === "mixed" ? "takeover" : "team" }
+      : legacyRoster(gitSnapshot);
+    return gitSnapshot?.earlierMaintainers ? { ...roster, earlierMaintainers: gitSnapshot.earlierMaintainers } : roster;
   }
   if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
     return emptyRoster(record.genesis ?? null, {
