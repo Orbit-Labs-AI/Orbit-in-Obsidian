@@ -1,3 +1,4 @@
+import type { Anchors, FileKey } from "../../contracts/anchor.ts";
 import { parse } from "../markdown/parser.ts";
 import { Moves, type Shift } from "../markdown/place.ts";
 import { limits } from "./rules.ts";
@@ -97,6 +98,44 @@ export function drawnQuote(quote: string): string {
 export interface MarkEditStepLike extends Shift {
   readonly origin?: "editor" | "disk";
   readonly invertedDesc: MarkEditStepLike;
+}
+
+export function passageWatcher<T>(need: {
+  readonly signal: { readonly aborted: boolean };
+  readonly readers: Set<() => void>;
+  anchorsNow(): Promise<Anchors | undefined>;
+  textOf(file: FileKey): Promise<string | null>;
+  watch(anchors: Pick<Anchors, "watch">, file: FileKey, show: (rows: readonly T[]) => void): () => void;
+}) {
+  const seen = (engine: Anchors): Pick<Anchors, "watch"> => ({
+    watch(note, tell) {
+      let stop: (() => void) | undefined, ended = false;
+      void need.textOf(note).then(text => {
+        if (ended || need.signal.aborted) return;
+        if (text !== null) engine.see(note, text);
+        stop = engine.watch(note, tell);
+      });
+      return () => { ended = true; stop?.(); };
+    },
+  });
+  return {
+    watch(file: FileKey, show: (rows: readonly T[]) => void) {
+      let stop: (() => void) | undefined, turn = 0;
+      const restart = () => {
+        const mine = ++turn;
+        stop?.();
+        stop = undefined;
+        void need.anchorsNow().then(engine => {
+          if (mine !== turn || need.signal.aborted) return;
+          if (!engine) return show([]);
+          stop = need.watch(seen(engine), file, show);
+        });
+      };
+      need.readers.add(restart);
+      restart();
+      return () => { need.readers.delete(restart); turn++; stop?.(); };
+    },
+  };
 }
 
 export interface MarkHostLike<M extends PassageSpan> {

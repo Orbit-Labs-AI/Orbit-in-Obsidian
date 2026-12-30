@@ -301,6 +301,7 @@ export const mentionLinkKey = (source: string, person: string): string =>
 
 /** Synchronous/in-memory reading and writing of mentions, shared by notes, comments, tasks, decisions, inbox and lint. */
 export interface MentionReads {
+  withDisplayNames(text: string): string;
   names(text: string): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
   written(target: Address, everyone?: string): string;
   writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };

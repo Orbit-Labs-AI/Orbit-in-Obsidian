@@ -21,23 +21,27 @@ If Orbit can’t locate your selection, select it again in the editor or press *
 
 ## Find your comments again
 
-Run **Show comments in the sidebar** from the command palette or note menu. The sidebar follows the current note. On a phone it opens on the right. A margin mark or link opens its thread. The comment window also shows the list.
+Run **Show comments in the sidebar** from the command palette or note menu. The sidebar follows the current note. On a phone it opens on the right. Mentions show the same names here, on folded cards in the margin and in the open thread.
 
 Whole-note threads come first, then passages in reading order, then passages Orbit couldn’t find. Each row shows the opening words, the passage, the latest comment, its author and time. Switch lists with the counts for **Open**, **Not sent yet**, **Resolved** and **Deleted**. Empty groups stay hidden, as does the switcher if only open threads are listed.
 
-Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads.
+Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads. A margin mark or link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
 
 Press `/` to search comments, passages and note names. Under **More**, filter by status, **Mine**, **With agents** or **Passage not found**. Remove the filter above the list to clear it. If nothing matches, check how many threads each filter hides and press **Clear the filter** to reset them all.
 
 Switch from **This note** to **Everywhere** to group threads by note or item, most recent comments first. You can still read threads from deleted notes here.
 
+If Orbit cannot tell which note this is yet, the sidebar says so. If a former device is waiting for confirmation, choose **Show the devices** to review it under **Identity and devices**. When Orbit can identify the note again, its comments reappear without reopening the sidebar.
+
 ## Answer, change and react
 
-Open the thread and type in **Write a reply**. The underline changes color when the field has focus. When **Reply** fills with color, press it to post in time order. For a resolved thread the button reads **Reply and reopen**.
+Open the thread and type in **Write a reply**. The underline changes color when the field has focus. When **Reply** fills with color, press it to post in time order. For a resolved thread the button reads **Reply and reopen**. In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
 
 For a task, project, decision or review, open **Comments** beside the count. In a thread, press the passage count beside the comment count to see all passages. In the note margin, choose **More**, then **Show resolved threads too**. Remove **With resolved** to hide them again.
 
 In a comment’s menu, choose **Copy as Markdown**. If you can share the comment and create tasks, **Make a task of it** starts a [new task](tasks.md). See the [comment reference](../reference/comment.md) for changing your own words or adding and withdrawing a reaction.
+
+In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
 
 ## Resolve, reopen or delete
 

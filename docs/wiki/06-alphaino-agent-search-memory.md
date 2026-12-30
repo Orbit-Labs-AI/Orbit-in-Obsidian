@@ -38,7 +38,7 @@ On this device, [Search](#search-search) finds earlier station notes by words an
 
 Above **Send**, the terms line names the agent, model, thinking level, paying account and destination. [Models](#models-model) checks consent and reserves the highest estimated cost against your monthly limit. If you have not approved this receiver, **Who receives what you ask** opens first, and nothing leaves until you agree.
 
-Before writing, AlphainO records which sources and versions went to the model. **What was read** links each cited passage and flags any that changed (**Changed since it was read**), vanished or lost your access. Press **Put into the note** to reuse the answer without asking again. A question in a note goes through [Agent](#agent-agent), landing below an unchanged passage or waiting under **Waits for your decision**. Further edits follow [Tools](#tools-tool), **Undo the answer** reverts unchanged work, [Memory](#memory-memory) may save one sourced private fact, and [Logs and state](#logs-and-state-logs) keeps the run and settled cost in **What models used this month**.
+Before writing, AlphainO records which sources and versions went to the model. **What was read** links each cited passage and flags any that changed (**Changed since it was read**), vanished or lost your access. Press **Put into the note** to reuse the answer without asking again. A question in a note goes through [Agent](#agent-agent), landing below an unchanged passage or waiting under **Waits for your decision**. Further edits follow [Tools](#tools-tool), **Undo the answer** reverts unchanged work, [Memory](#memory-memory) may save one sourced private fact, and [Logs and state](#logs-and-state-logs) keeps the run and settled cost in **This month’s usage**.
 
 ```mermaid
 sequenceDiagram
@@ -127,7 +127,7 @@ Under **Other agent programs**, Claude Code, Codex, Antigravity and Pi answer as
 | Codex | Tools close by name (extra tools in new versions cannot be guaranteed off); team answers for others wait for you. |
 | Antigravity | Own permission settings; Orbit refuses every request and stops it if it acts unasked; team answers for others wait for you. |
 
-An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices). After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
+An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** limits automatic replies to other members to 20 a day by default. At 0, each request needs your approval. The count resets at local midnight and excludes your own devices. After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
 
 ### What an agent can do
 
@@ -142,11 +142,11 @@ Agents stop runs and parts, read Swarm and kept answers, and split active own re
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-Alone, only you and your devices ask your agents, without other names. In a team, **What agents may do** trusts a device for shared comment replies (withdrawal stops runs); finer per-member rules are not yet offered. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm runs AlphainO locally or asks your computer. Run-only operations and refusal codes are in the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents, without other names. **What agents may do** explains when local agents can use tools without asking. In a team, remote requests can ask for replies in shared comments. Withdrawing permission stops the run. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm runs AlphainO locally or asks your computer. Run-only operations and refusal codes are in the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 
-Models decides which model, account and limits apply. Every call passes through its single door (a service, not an operation, uncallable by agents or tools). Meet it in **Model and accounts** at the top of **Agents** settings, where one sentence names any blocker beside actions like **Connect an account**, **Check again**, **Change the limit**, **Read and decide** or **Choose a model**. Steps are in [Choose models and limit the cost](../guide/models.md).
+Models decides which model, account and limits apply. Every call passes through its single door (a service, not an operation, uncallable by agents or tools). Meet it in **Model and accounts** at the top of **Agents** settings, where one sentence names any blocker beside actions like **Connect an account**, **Check again**, **Change limit**, **Read and decide** or **Choose a model**. Steps are in [Choose models and limit the cost](../guide/models.md).
 
 Choices, payers, consents, usage and servers stay separate per member (hidden on switch; pre-claim records join your team identity on claim). **Choose a model** lists bundled-worker models (Anthropic, Google and OpenAI first), lets you pick one missing only an account, and shows why unusable ones fail first. **Thinking level** lists only supported levels, and **Account that pays** never falls back. API keys live in the system keychain via [Accounts](02-sync-history-security.md#accounts-auth), read only at send; removing an active account stops its requests.
 
@@ -159,7 +159,7 @@ Press **Agree** to send; any change to account, key, model, address, price or wo
 | Limit or report | Rule |
 | --- | --- |
 | **Monthly cost limit (estimated)** | In **Answers and spending**: 20 US dollars default, 0 unlimited (agents ask first). Reserves highest published estimate before send; interrupted or incomplete runs keep highest, unsent count 0, and restarts keep reservations. Unknown prices add 0 yet stop at the cap; own servers are exempt. Without a device limit, a stricter historical team limit applies. |
-| **What models used this month** | Breaks this device's estimate down by model and account (not the provider's bill). Balance or rate refusals mark an account used up until a request succeeds; Orbit cannot read remaining balance. |
+| **This month’s usage** | Breaks this device's estimate down by model and account (not the provider's bill). Balance or rate refusals mark an account used up until a request succeeds; Orbit cannot read remaining balance. |
 | **Maximum tokens per answer** | In advanced **Run limits**: 16,000 tokens default including thinking, 0 model decides. Nothing sends if a model cannot enforce it; `model.status` refuses caps too low for thinking with the smallest workable value. |
 
 ### Use your own server or search models
