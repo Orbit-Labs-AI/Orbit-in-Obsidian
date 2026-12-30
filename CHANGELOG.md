@@ -16,6 +16,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ### Fixed
 
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
+- A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
