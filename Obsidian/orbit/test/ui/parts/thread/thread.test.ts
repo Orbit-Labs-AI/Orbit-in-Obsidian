@@ -19,6 +19,26 @@ test("an empty exchange without starters says its hint and nothing else", async 
   mounted.end();
 });
 
+test("a message without edit or reactions still offers its own action and no empty reaction row", async t => {
+  const env = domHost();
+  t.after(env.dispose);
+  const root = env.win.document.createElement("div");
+  env.win.document.body.append(root);
+  let presses = 0;
+  const panel = mount(env.host, root, () => createElement(Thread, {
+    label: ["消息", "Messages"], look: "exchange", entries: [{ id: "message", body, actions: [
+      { id: "copy", label: ["复制", "Copy"], icon: "copy", onPress: () => { presses++; } },
+    ] }],
+  }));
+  env.flushFrames();
+  assert.match(root.textContent!, /Reply/);
+  assert.equal(root.querySelector(".orbit-thread-reactions"), null);
+  root.querySelector<HTMLButtonElement>('.orbit-thread-entry-actions button')!.click();
+  await new Promise(done => setImmediate(done));
+  assert.equal(presses, 1);
+  panel.end();
+});
+
 test("a passage folds only when it carries more words than it shows, and its full text unfolds in place", async t => {
   const env = domHost();
   t.after(env.dispose);
