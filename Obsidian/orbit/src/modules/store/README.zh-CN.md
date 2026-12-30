@@ -11,6 +11,7 @@
 ## 操作
 
 - `store.status`（`store.held-records`、`store.capacity-limits`）：报告暂不可读记录（`aside`）、等待前序记录的因果缺口（`missing`）、同步受阻文件（`held`）、75% 提前预警的活动日志容量状态（并始终允许结束决策与解决评论）以及未就绪记录集。绝不泄露私密文件名或内容，个人仓库中也绝不提及团队、成员或维护者。
+- `store.stop-waiting`：只有确定那台设备再也无法同步时，才在受影响的条目上点**不再等待**并确认。所有设备都会跳过缺失的修改，显示后续修改。条目仍会标为不完整。
 - `store.catalog`（`store.catalog`）：根据已声明的模块契约实时生成存储记录集目录。
 - `store.layout`（`store.layout-status`、`store.collection-readiness`）：报告当前 `Orbit-Ob/` 统一存储布局、工作区模式、检测到的旧版目录以及各记录集就绪状态。
 - `store.ensure-readme`（`store.readme`）：生成双语说明笔记 `Orbit-Ob/README.md`，且不会覆盖已有文件。

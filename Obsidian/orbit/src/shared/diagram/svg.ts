@@ -61,9 +61,14 @@ export function normalizeSvgMarkup(svgText: string): { readonly markup: string; 
   return { markup: raw.slice(0, open.index) + tag + raw.slice(open.index + open[0].length), width: w, height: h };
 }
 
-let idCounter = 0;
+export function svgIsolator(prefix: string) {
+  let serial = 0;
+  return (svg: string, tag = `${prefix}${++serial}`) => isolate(svg, tag);
+}
 
-export function isolateSvgIds(svg: string, tag = `orbit-diagrams-c${++idCounter}`): string {
+export const isolateSvgIds = svgIsolator("orbit-diagrams-c");
+
+function isolate(svg: string, tag: string): string {
   const map = new Map<string, string>();
   const out = svg.replace(/(<[^>]*?\s)id=(["'])([^"']+)\2/g, (_m, pre: string, q: string, id: string) => {
     const next = id.startsWith(`${tag}-`) ? id : `${tag}-${id}`;
@@ -77,7 +82,7 @@ export function isolateSvgIds(svg: string, tag = `orbit-diagrams-c${++idCounter}
     .replace(/(\baria-(?:labelledby|describedby)=["'])([^"']+)(["'])/g, (_m, a: string, v: string, b: string) => `${a}${v.split(/\s+/).map(id => map.get(id) ?? id).join(" ")}${b}`)
     .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, a: string, css: string, b: string) => {
       let s = css;
-      for (const [f, t] of map) s = s.replace(new RegExp(`#${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "g"), `#${t}`);
+      for (const [f, t] of map) if (f !== t) s = s.replace(new RegExp(`#${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "g"), `#${t}`);
       return `${a}${s}${b}`;
     });
 }

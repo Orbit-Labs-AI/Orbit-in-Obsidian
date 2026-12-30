@@ -381,13 +381,13 @@ const focusField = (host: Dialogs, selector: string) => host.hand.run((selector:
   return Boolean(field);
 }, selector);
 
-async function measure(host: Dialogs, selector: string, kind: string, keyboard: number, first: boolean) {
-  return host.hand.run(({ selector, kind, touch, keyboard, first }) => {
+async function measure(host: Dialogs, id: string, selector: string, kind: string, keyboard: number, first: boolean) {
+  return host.hand.run(({ id, selector, kind, touch, keyboard, first }) => {
     const vis = (window as any).__orbitVisual;
     const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== "hidden"; };
     const surface = [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).at(-1);
     if (!surface) return { missing: true, issues: [] as string[] };
-    const issues: string[] = [];
+    const issues: string[] = vis.orbitFailureIssues(surface, id);
     const vw = innerWidth, vh = innerHeight, floor = vh - keyboard;
     const n = (value: number) => Math.round(value);
     const describe = (el: Element) => { const r = el.getBoundingClientRect(); return `[${n(r.left)},${n(r.top)},${n(r.right)},${n(r.bottom)}]`; };
@@ -402,7 +402,7 @@ async function measure(host: Dialogs, selector: string, kind: string, keyboard: 
     const found = vis.inspect(surface, vis.orbitInspectOptions({ mode: touch ? "touch" : "desktop", maxFindings: 40, maxPerCode: 8, maxElements: 6000 }));
     for (const f of found) issues.push(`${f.code}: ${f.message}`);
     if (kind !== "settings") {
-      const title = surface.querySelector<HTMLElement>(".orbit-dialog-title, .orbit-confirm-title");
+      const title = surface.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-button") ?? surface.querySelector<HTMLElement>(".orbit-dialog-title, .orbit-confirm-title");
       if (!title) issues.push("no title in the dialog");
       else {
         const t = title.getBoundingClientRect();
@@ -440,7 +440,45 @@ async function measure(host: Dialogs, selector: string, kind: string, keyboard: 
       }
     }
     return { missing: false, issues };
-  }, { selector, kind, touch: form === "phone", keyboard, first });
+  }, { id, selector, kind, touch: form === "phone", keyboard, first });
+}
+
+async function readWhileWriting(selector: string, thread: boolean) {
+  const issues: string[] = [];
+  const read = (part: "title" | "reply" | "end") => at.hand.run((selector: string, part: string) => {
+    const dialog = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length).at(-1)!;
+    const page = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+    const title = part === "title";
+    if (part === "end" && (page.scrollTop < 1 || page.scrollTop + page.clientHeight < page.scrollHeight - 1)) return false;
+    const words = title ? dialog.querySelector(".orbit-dialog-title :is(.orbit-dialog-words, .cm-content, input, textarea)") ?? dialog.querySelector(".orbit-dialog-title")
+      : [...dialog.querySelectorAll(".orbit-thread-entry-body")].at(-1);
+    if (!words) return false;
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    const lines = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1);
+    const hit = (line: DOMRect) => words.contains(document.elementFromPoint(line.right - Math.min(3, line.width / 2), line.top + line.height / 2));
+    if (!hit(lines.at(-1) ?? words.getBoundingClientRect())) return false;
+    return title || words.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(words).lineHeight) + 1 || lines.every(hit);
+  }, selector, part);
+  if (thread) {
+    if (!await read("reply")) issues.push("the last comment is covered when Reply opens");
+    const swipe = (type: string, y?: number) => at.app.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 160, y, id: 1 }] });
+    await swipe("touchStart", 260);
+    for (let i = 1; i <= 9; i++) { await swipe("touchMove", 260 - i * 17); await pause(24); }
+    await swipe("touchEnd");
+    await pause(390);
+    await at.rest();
+    if (!await read("end")) issues.push("a swipe did not reach the end and reveal the last comment");
+    await at.hand.picture("comment-swipe");
+  }
+  await at.hand.run((selector: string) => {
+    const dialog = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length).at(-1)!;
+    dialog.querySelector<HTMLButtonElement>(".orbit-dialog-controls > .orbit-button")?.click();
+  }, selector);
+  await at.rest();
+  if (!await read("title")) issues.push("the last word of the title cannot be read above the keyboard");
+  if (thread) await at.hand.picture("comment-title");
+  return issues;
 }
 
 async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" | "settings", open: () => Promise<unknown> | null) {
@@ -477,7 +515,7 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
     await pause(60);
     let result: { missing: boolean; issues: string[] };
     try {
-      result = await measure(at, surface, kind, form === "phone" && field ? KEYBOARD_PX : 0, index === 0);
+      result = await measure(at, entry.id, surface, kind, form === "phone" && field ? KEYBOARD_PX : 0, index === 0);
     } catch (error) {
       failures.push({ id: entry.id, owner: entry.owner, dress: dressName(dress), issue: "measure failed: " + String(error).slice(0, 200) });
       broken = true;
@@ -497,6 +535,9 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
       const name = slug(entry.id) + "-" + dressName(dress);
       await at.hand.picture(name);
       pictures.push({ name, label: `${entry.id} ${dressName(dress)}` });
+    }
+    if (field && kind === "dialog" && index === DRESSES.length - 1) {
+      for (const issue of await readWhileWriting(surface, entry.id === "dialog/comment")) failures.push({ id: entry.id, owner: entry.owner, dress: dressName(dress), issue });
     }
   }
 }

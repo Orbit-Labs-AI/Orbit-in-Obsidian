@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { keyRanges, listKeys } from "./profile.ts";
 import fs, { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -39,17 +40,7 @@ function profile(t: TestContext) {
     put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
     delete: (key: string) => { rows.delete(key); },
     transaction: { commit() {} },
-    openKeyCursor(start: string) {
-      const keys = [...rows.keys()].filter(key => key >= start).sort();
-      const one: { result: unknown; onsuccess?: () => void } = { result: null };
-      const step = () => {
-        const key = keys.shift();
-        one.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
-        one.onsuccess?.();
-      };
-      queueMicrotask(step);
-      return one;
-    },
+    getAllKeys: listKeys(rows),
   };
   const db = {
     onclose: undefined as (() => void) | undefined,
@@ -60,7 +51,7 @@ function profile(t: TestContext) {
       return tx;
     },
   };
-  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: keyRanges });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
   return { rows, store, disconnect: () => db.onclose?.() };
 }
@@ -343,6 +334,22 @@ test("a team sign and a Sync update while open stop writes without waiting for a
     state.arrived(path);
     assert.equal(state.paused(), true);
   }
+});
+
+test("a first save waits for the check caused by creating the Orbit folder and publishes once", async () => {
+  const vault = obsidian(), clock = new Time(), state = location.monitor(vault, ".obsidian", "Notes", clock, () => assert.fail("still personal"));
+  await state.open();
+  const mkdir = vault.mkdir, rename = vault.rename;
+  let published = 0;
+  vault.mkdir = async path => { await mkdir(path); state.arrived(path); };
+  vault.rename = async (from, to) => { published++; await rename(from, to); };
+  const storage = guarded(phone(vault), () => true, () => assert.fail("not a device failure"), state.paused);
+  const disk = await recover(storage, projection(), () => assert.fail("no earlier changes"), "solo");
+  state.arrived();
+  await disk.write("log/me/first.jsonl", "first");
+  assert.equal(await disk.read("log/me/first.jsonl"), "first");
+  assert.equal(published, 1);
+  assert.equal(clock.due.size, 0);
 });
 
 test("a desktop write staged before the first sign cannot publish after it", async t => {
@@ -687,6 +694,7 @@ test("after sleep a late folder check resumes personal saves without a reload", 
   assert.equal(await storage.read(path), undefined);
   resume.resolve();
   await scan;
+  assert.equal(await storage.read(path), undefined, "finishing the check must not publish the timed-out edit");
   await storage.write(path, "next edit");
   assert.equal(await storage.read(path), "next edit");
 });

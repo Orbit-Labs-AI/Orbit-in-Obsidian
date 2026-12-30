@@ -34,7 +34,9 @@ Why did the mussel count fall? Use [Search](#search-search) to find the field lo
 
 Before sending, check the agent, model, thinking level, account and destination above **Send**. If consent is missing, use **Set up** beside the request. [Approving a model](#models-model) saves permission. You still need to send the question.
 
-Open **What was read** to check the answer against the logs before you use it. [Logs and state](#logs-and-state-logs) shows what happened during that run. For an estimate across runs, open **What models used this month** in the model settings.
+Before sending, check the agent, model, thinking level, paying account and destination above **Send**. If consent is missing, choose **Set up** beside the request or **Read and decide** in Agents settings. [Approving a model](#models-model) saves permission. You still need to send the question. [Models](#models-model) reserves the highest estimated cost against your monthly limit before sending.
+
+Open **What was read** to check the answer against the logs before you use it. [Logs and state](#logs-and-state-logs) shows what happened during that run. For an estimate across runs, open **This month’s usage** in the model settings.
 
 ```mermaid
 sequenceDiagram
@@ -136,9 +138,9 @@ Orbit passes permitted context through standard input in a temporary empty folde
 | Codex | Orbit disables tools by name. New tools may remain available. Check replies for other members before sharing. |
 | Antigravity | Orbit refuses its permission requests, but the program’s own permissions may still let it read other files. Check replies for other members before sharing. |
 
-Swarm can split your own running request into up to 12 parts across 2 levels. **Parallel Swarm subtasks** accepts 1 to 8 (default 2), but at most 4 parts run at once across this device. A Pi subscription cannot power Swarm subtasks. Choose an API model for AlphainO instead.
+Swarm can split your own running request into up to 12 parts across 2 levels. **Parallel Swarm subtasks** accepts 1 to 8 (default 2), but at most 4 run at once across this device. A Pi subscription cannot power Swarm subtasks. Choose an API model for AlphainO instead.
 
-**Swarm progress** combines results and costs without counting a part twice. After a restart, queued parts for connected programs can continue. Parts already running are marked interrupted.
+**Swarm progress** combines results and costs without counting a part twice. After a restart, queued parts for connected programs can continue; running parts are marked interrupted. **Daily remote requests** allows up to 20 automatic replies to other members per day by default and resets at local midnight. At 0, each request needs your approval. Your own devices don’t count.
 
 ### What an agent can do
 
@@ -153,11 +155,11 @@ Agents can inspect and stop runs or subtasks, read held answers and split your a
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-A personal workspace lists only your agents and devices. In a team, **What agents may do** controls device trust for shared replies, not per-member rules. Revoking trust stops runs. On a phone, AlphainO runs on the device; [remote requests](#remote-requests-delivery) let it ask your computer, including for Swarm. See the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents; other people’s names aren’t shown. **What agents may do** controls when local agents with tools can make reversible changes without asking. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including zero, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 
-In **Agents** settings, **Model and accounts** shows what needs attention and offers the next action. [Choose a model and account](../guide/models.md) before sending. Orbit’s estimated monthly limit covers hosted API calls on this device. A Pi subscription uses its own account outside that limit, only for questions you ask directly on the signed-in computer. Connected programs use their own accounts.
+In **Agents** settings, **Model and accounts** shows what needs attention and offers the next action. [Choose a model and account](../guide/models.md) before sending. Orbit’s estimated monthly limit covers hosted API calls on this device. A Pi subscription uses its own account outside that limit and only answers questions you ask directly on the signed-in computer. Connected programs use their own accounts. Model settings also show **This month’s usage** and **Change limit**.
 
 **Choose a model** lists supported models, starting with Anthropic, Google and OpenAI. You can select a model before adding its account. Unavailable models say why. **Thinking level** offers only supported choices. Orbit never substitutes another **Account that pays**.
 
@@ -174,7 +176,7 @@ For hosted API calls, Orbit controls the address, account and key. It follows no
 | Limit or report | Rule |
 | --- | --- |
 | **Monthly cost limit (estimated)** | Under **Answers and spending**, the default is 20 US dollars. Set 0 for no limit. Without a device setting, a stricter limit from an earlier team setup applies. |
-| **What models used this month** | This device’s estimates by model and account, not a provider bill. A balance or rate refusal marks the account exhausted until a request succeeds. Orbit cannot see the remaining balance. |
+| **This month’s usage** | This device’s estimates by model and account, not a provider bill. A balance or rate refusal marks the account exhausted until a request succeeds. Orbit cannot see the remaining balance. |
 | **Maximum tokens per answer** | Under **Run limits**, the default is 16,000 including thinking, tool calls and retries. Set 0 to let the model decide. If a model cannot enforce the limit, nothing is sent. `model.status` gives the minimum if thinking needs more. |
 
 Before sending, Orbit reserves the highest estimate based on published prices. Sent calls without complete usage counts keep that estimate even after restart. Unsent calls and unknown prices add 0 to the estimate, but unknown-price calls stop at the limit. This cannot cap the provider’s bill across devices or cover unknown charges. Your own servers are exempt.

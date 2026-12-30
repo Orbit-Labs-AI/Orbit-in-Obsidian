@@ -44,6 +44,17 @@ test("errors are actionable without echoing Git output, arguments or local filen
   }
 });
 
+test("a fetch reporting an existing destination ref means a lock only for the requested tracking ref", () => {
+  const ref = "refs/remotes/orbit/0123456789abcdef";
+  const message = "error: fetching ref " + ref + " failed: reference already exists";
+  const args = ["fetch", "orbit", "+refs/heads/main:" + ref];
+  const locked = failure(message, args, 1);
+  assert.equal(locked.kind, "locked");
+  assert.ok(!locked.message.includes(ref));
+  assert.equal(failure(message, ["fetch", "orbit", "+refs/heads/main:refs/remotes/orbit/other"], 1).kind, "failed");
+  assert.equal(failure("remote: " + message, args, 1).kind, "failed");
+});
+
 test("missing Git, a deadline, too much output and early stdin close are different failures", async t => {
   const { root } = await lab(t);
   const missing = new GitProcess(root, { binary: root + "/missing" });

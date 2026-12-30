@@ -1,11 +1,10 @@
 import { createElement } from "preact";
 import type { Child, State, Ui } from "../../component.ts";
-import { drawCell, isNothing, type Fact, type Row, type Verdict } from "../../entries.ts";
+import type { Row, Verdict } from "../../entries.ts";
 import { Icon } from "../../icon.ts";
-import { inLanguage, type Language, type Words } from "../../words.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import type { Words } from "../../words.ts";
 import type { Lane } from "./columns.ts";
-import type { Card, Part } from "./layout.ts";
+import { STRIP, type Card } from "./layout.ts";
 
 export interface BandMoving {
   readonly id: string;
@@ -16,182 +15,58 @@ export interface BandMoving {
   readonly verdict: Verdict | null;
 }
 
-export interface BandViewProps {
+interface BandViewProps {
   readonly at: Ui<{}, {}>["at"];
   readonly say: (words: Words) => string;
-  readonly language: Language;
   readonly single: boolean;
-  readonly openLanes: readonly Lane[];
+  readonly lanes: readonly Lane[];
   readonly bands: readonly Lane[];
-  readonly bandOf: (row: Row) => string;
-  readonly cardsIn: (laneId: string) => readonly Card<Row>[];
-  readonly folds: ReadonlyMap<string, boolean>;
-  readonly toggleBand: (bandId: string) => void;
-  readonly name: (row: Row) => string;
-  readonly sign?: ((row: Row) => Child) | undefined;
-  readonly facts: readonly Fact<Row>[];
-  readonly chosen?: State<ReadonlySet<string>> | undefined;
+  readonly open: readonly {
+    readonly lane: Lane;
+    readonly sections: readonly { readonly rows: number; readonly tracks: readonly (readonly Card<Row>[])[] }[];
+  }[];
+  readonly widths: readonly number[];
   readonly moving: BandMoving | null;
-  readonly canAct: boolean;
-  readonly moreLabel: Words;
-  readonly onOpen?: ((row: Row, beside: boolean) => unknown) | undefined;
-  readonly onMenu: (id: string) => void;
-  readonly onToggleChosen?: ((id: string, shift: boolean) => void) | undefined;
+  readonly folded: (band: Lane) => boolean;
+  readonly toggle: (band: Lane) => void;
+  readonly header: (lane: Lane) => Child;
+  readonly track: (lane: Lane, cards: readonly Card<Row>[], track: number) => Child;
 }
 
-const isRefused = (verdict: Verdict): verdict is { readonly refused: Words } => !Array.isArray(verdict);
 export const bandKey = (id: string) => "band\n" + id;
 
-function renderBandPart({ row, id }: Part<Row>, props: BandViewProps): Child {
-  const isChosen = props.chosen?.value.has(id) ?? false;
-  const isLifted = props.moving?.id === id;
-  const shownFacts = props.facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
-
-  return createElement("div", { ...props.at("card"), key: id },
-    createElement("div", {
-      ...props.at("entry", { lifted: isLifted, chosen: isChosen }),
-      "data-id": id,
-      role: "row",
-      tabIndex: 0,
-      onClick: (event: MouseEvent) => {
-        if ((event.target as Element).closest("button")) return;
-        if (props.chosen && (event.shiftKey || props.chosen.peek().size > 0)) {
-          event.preventDefault();
-          props.onToggleChosen?.(id, event.shiftKey);
-          return;
-        }
-        props.onOpen?.(row, event.metaKey || event.ctrlKey);
-      },
-    },
-      createElement("div", props.at("line"),
-        props.sign && createElement("span", props.at("sign"), props.sign(row)),
-        createElement("span", props.at("name"), props.name(row)),
-        props.canAct && createElement(UnfoldingAction, {
-          icon: "ellipsis",
-          label: props.moreLabel,
-          words: "icon",
-          toward: "start",
-          onPress: () => props.onMenu(id),
-        }),
-      ),
-      shownFacts.length > 0 && createElement("div", props.at("main"),
-        shownFacts.map(([fact, cell]) => createElement("span", { ...props.at("fact", { end: fact.end === true }), key: fact.id }, drawCell(w => inLanguage(w, props.language), cell))),
-      ),
-    ),
-  );
-}
-
-export function drawBands(props: BandViewProps): Child {
-  const { at, say, single, openLanes, bands, bandOf, cardsIn, folds, toggleBand, moving } = props;
-  const laneList = openLanes;
-
-  const partsFor = (laneId: string, bandId: string): readonly Part<Row>[] =>
-    cardsIn(laneId).flatMap(card => card.parts).filter(part => bandOf(part.row) === bandId);
-
-  const countBand = (bandId: string): number =>
-    laneList.reduce((sum, lane) => sum + partsFor(lane.id, bandId).length, 0);
-
-  const cellTarget = (laneId: string, bandId: string): "yes" | "no" | null => {
-    if (!moving || moving.verdict === null) return null;
-    if (moving.to !== laneId || moving.toBand !== bandId) return null;
-    if (moving.from === laneId && moving.fromBand === bandId) return null;
-    return isRefused(moving.verdict) ? "no" : "yes";
-  };
-
-  if (single) {
-    const lane = laneList[0];
-    if (!lane) return null;
-    return createElement("div", { ...at("band-single"), "data-lane": lane.id },
-      bands.map(band => {
-        const stored = folds.get(bandKey(band.id));
-        const folded = stored === undefined ? Boolean(band.folded) : !stored;
-        const parts = partsFor(lane.id, band.id);
-        const target = cellTarget(lane.id, band.id);
-        return createElement("section", {
-          ...at("band", { folded, target }),
-          key: band.id,
-          "data-lane": lane.id,
-          "data-band": band.id,
+export function drawBands({ at, say, single, lanes, bands, open, widths, moving, folded, toggle, header, track }: BandViewProps): Child {
+  const positions = open.map(({ lane }) => single ? 1 : lanes.indexOf(lane) + 1);
+  const start = positions[0] ?? 1, region = `${start} / ${(positions.at(-1) ?? start) + 1}`;
+  const gridTemplateColumns = single ? "minmax(0, 1fr)" : lanes.map((_, index) => {
+    const order = positions.indexOf(index + 1);
+    return order < 0 ? `${STRIP}em` : `minmax(0, ${widths[order]}fr)`;
+  }).join(" ");
+  return createElement("div", { ...at("bands"), style: { gridTemplateColumns, gridTemplateRows: single ? undefined : `auto repeat(${bands.length}, max-content) minmax(0, 1fr)` } },
+    !single && lanes.map(header),
+    open.length > 0 && bands.map((band, index) => {
+      const closed = folded(band), tracks = open.map(({ sections }) => sections[index]!.tracks);
+      const total = open.reduce((sum, lane) => sum + lane.sections[index]!.rows, 0);
+      return createElement("section", {
+        ...at("band", { folded: closed }), key: band.id, style: { gridColumn: region }, "data-band": band.id, "data-lane": single ? open[0]!.lane.id : undefined,
+      }, createElement("div", {
+        ...at("band-head"), role: "button", tabIndex: 0, "aria-expanded": !closed,
+        onClick: () => toggle(band),
+        onKeyDown: (event: KeyboardEvent) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(band); }
         },
-          createElement("div", {
-            ...at("band-head"),
-            role: "button",
-            tabIndex: 0,
-            "aria-expanded": !folded,
-            onClick: () => toggleBand(band.id),
-            onKeyDown: (event: KeyboardEvent) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggleBand(band.id);
-              }
-            },
-          },
-            createElement("span", at("fold"), createElement(Icon, { name: folded ? "chevron-right" : "chevron-down" })),
-            band.sign && createElement("span", at("sign"), band.sign),
-            createElement("span", at("title"), say(band.name)),
-            createElement("span", at("count"), parts.length),
-          ),
-          !folded && parts.length > 0 && createElement("div", at("band-cards"),
-            parts.map(part => renderBandPart(part, props)),
-          ),
-        );
-      }),
-    );
-  }
-
-  return createElement("div", at("bands"),
-    createElement("div", {
-      ...at("band-columns"),
-      style: { gridTemplateColumns: "repeat(" + Math.max(1, laneList.length) + ", minmax(12em, 1fr))" },
-    },
-      laneList.map(lane => createElement("div", { ...at("band-col-head"), key: lane.id, "data-lane": lane.id },
-        lane.sign && createElement("span", at("sign"), lane.sign),
-        createElement("span", at("title"), say(lane.name)),
-        createElement("span", at("count"), cardsIn(lane.id).reduce((n, c) => n + c.parts.length, 0)),
-      )),
-    ),
-    bands.map(band => {
-      const stored = folds.get(bandKey(band.id));
-      const folded = stored === undefined ? Boolean(band.folded) : !stored;
-      const total = countBand(band.id);
-      return createElement("section", { ...at("band", { folded }), key: band.id, "data-band": band.id },
-        createElement("div", {
-          ...at("band-head"),
-          role: "button",
-          tabIndex: 0,
-          "aria-expanded": !folded,
-          onClick: () => toggleBand(band.id),
-          onKeyDown: (event: KeyboardEvent) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              toggleBand(band.id);
-            }
-          },
-        },
-          createElement("span", at("fold"), createElement(Icon, { name: folded ? "chevron-right" : "chevron-down" })),
-          band.sign && createElement("span", at("sign"), band.sign),
-          createElement("span", at("title"), say(band.name)),
-          createElement("span", at("count"), total),
-          !isNothing(band.more) && createElement("span", at("late"), drawCell(say, band.more)),
-        ),
-        !folded && createElement("div", {
-          ...at("band-cells"),
-          style: { gridTemplateColumns: "repeat(" + Math.max(1, laneList.length) + ", minmax(12em, 1fr))" },
-        },
-          laneList.map(lane => {
-            const parts = partsFor(lane.id, band.id);
-            const target = cellTarget(lane.id, band.id);
-            return createElement("div", {
-              ...at("band-cell", { empty: parts.length === 0, target }),
-              key: lane.id,
-              "data-lane": lane.id,
-              "data-band": band.id,
-            }, parts.map(part => renderBandPart(part, props)));
-          }),
-        ),
-      );
-    }),
-  );
+      }, createElement("span", at("fold"), createElement(Icon, { name: closed ? "chevron-right" : "chevron-down" })),
+      band.sign && createElement("span", at("sign"), band.sign),
+      createElement("span", at("title"), say(band.name)),
+      createElement("span", at("count"), total)),
+      !closed && open.map(({ lane }, i) => {
+        const lists = tracks[i]!, target = moving?.verdict && moving.to === lane.id && moving.toBand === band.id && (moving.from !== lane.id || moving.fromBand !== band.id) ? Array.isArray(moving.verdict) ? "yes" : "no" : null;
+        return createElement("div", {
+          ...at("band-cell", { target }), key: lane.id, "data-lane": lane.id, "data-band": band.id,
+          style: { gridColumn: String(positions[i]! - start + 1), gridRow: "2", gridTemplateColumns: `repeat(${lists.length}, minmax(0, 1fr))` },
+        }, lists.map((list, index) => track(lane, list, index)));
+      }));
+    }));
 }
 
 export function toggleChosenSet(

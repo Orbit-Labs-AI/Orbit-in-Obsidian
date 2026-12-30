@@ -30,7 +30,7 @@ Each request runs at most this many Swarm subtasks at once; on this device all r
 
 ### Daily remote requests (`agent.daily-remote`)
 
-The limit on this device resets at local midnight and excludes your own devices; zero blocks all requests from other people.
+The daily limit on automatic replies resets at local midnight on this device. Your own devices don’t count. At 0, each request from someone else needs your approval.
 
 | Property | Value |
 | --- | --- |
@@ -42,7 +42,8 @@ The limit on this device resets at local midnight and excludes your own devices;
 
 | Value | Sentence |
 | --- | --- |
-| `20` | Accept at most 20 requests per day from other people on this device. |
+| `0` | This device waits for your approval before answering each request from someone else. |
+| `20` | This device automatically answers up to 20 requests per day from other people. |
 
 ### Allow my agents to edit directly (`agent.full-access`)
 

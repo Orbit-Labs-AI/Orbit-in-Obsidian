@@ -250,6 +250,60 @@ ${expandedText}`)
       strictEqual(afterText, targetProject.text, "project total done and overdue stay truthful even when hidden by filter")
     }))
 
+  test("at 700 px a missing assignee takes no line but a person has one", async () => {
+    await open({ data: "order", team: true, size: [700, 800], view: { layout: "list", fields: ["status", "assignees", "due"] } }, async screen => {
+      const ids = await screen.run(async () => {
+        document.getElementById("place")!.style.marginInlineStart = "44px"
+        const empty = await board.make({ title: "Print the guide", due: "2027-02-02" })
+        const assigned = await board.make({ title: "Check the plates", due: "2027-02-02", assignees: [{ to: "person", person: "Alexander Hoffmann-Lindqvist" }] })
+        return [empty, assigned]
+      })
+      await screen.rest(100)
+      const rows = await screen.run((ids: string[]) => ids.map(id => {
+        const row = document.querySelector<HTMLElement>(`.orbit-list-line[data-id="${id}"]`)!
+        return { height: row.offsetHeight, second: row.querySelector(".orbit-list-under")?.textContent ?? "" }
+      }), ids)
+      deepStrictEqual(rows.map(row => row.height), [36, 56], JSON.stringify(rows))
+      strictEqual(rows[0]!.second, "")
+      ok(rows[1]!.second.includes("Assignee"), JSON.stringify(rows))
+    })
+  })
+
+  test("only unusual task facts take a line below the name when columns no longer fit", async () => {
+    await open({ data: "order", lang: "zh", team: true, view: { layout: "list", group: "project", fields: ["status", "priority", "assignees", "due"] } }, async (screen, keys) => {
+      await screen.run(async () => {
+        await board.change("print", { due: null })
+        await board.change("send", { due: null })
+      })
+      for (const width of [1100, 700, 390]) {
+        await screen.size(width, 800, width === 390)
+        await screen.rest(100)
+        const seen = await screen.run((todo: string, active: string) => [todo, active].map(key => {
+          const row = document.querySelector<HTMLElement>(`.orbit-list-line[data-id="${key}"]`)!
+          return { second: row.querySelector(".orbit-list-under")?.textContent ?? "", column: Boolean(row.querySelector('[data-fact="status"]')), height: row.offsetHeight }
+        }), keys.get("print")!, keys.get("send")!)
+        if (width === 1100) ok(seen.every(row => row.column))
+        else {
+          strictEqual(seen[0]!.second, "")
+          ok(seen[1]!.second.includes("进行中"), JSON.stringify(seen))
+          ok(seen[1]!.height > seen[0]!.height, JSON.stringify(seen))
+        }
+      }
+    })
+  })
+
+  test("a second line keeps urgency instead of repeating the state sign when only one fact fits", async () => {
+    await open({ data: "order", lang: "zh", view: { layout: "list", group: "project", fields: ["priority", "status", "due"] } }, async (screen, keys) => {
+      await screen.run(() => board.change("send", { due: null, priority: "urgent" }))
+      for (const width of [390, 280]) {
+        await screen.size(width, 800, true)
+        await screen.rest(100)
+        const under = await screen.run(key => document.querySelector(`.orbit-list-line[data-id="${key}"] .orbit-list-under`)!.textContent!, keys.get("send")!)
+        ok(under.includes("紧急"), under)
+      }
+    })
+  })
+
   test("in-place & narrow: default list row has at most two facts, at 360px the row is what a finger presses and its menu holds the changes, card edits work, and narrow columns show one column with tabs", { timeout: 55_000, tags: ["board.in-place", "board.narrow", "board.menu"] }, async () => {
     // 1. Narrow 360x740 touch: list facts below title, at most 2 default facts, the row of >= 44px takes the press, its menu changes the facts; columns shows 1 column + tabs
     await open({ data: "solo", view: { layout: "list" }, size: [360, 740, true] }, async (screen, keys) => {

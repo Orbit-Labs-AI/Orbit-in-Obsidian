@@ -427,7 +427,7 @@ export const propertyModule = contract({
     tidyDialog,
   ],
   skill: {
-    zh: "改属性用 property.update，不要用 docmodel.patch。整理多篇时先用 property.list-changes 查看，再把其中的 choice 原样传给 property.tidy-all，不必先问；做完用一句话说明改了几篇、可以撤销，并列出保持原样的笔记。他没有要求时，不要去掉建议之外的标签和属性。撤销前先用 property.list-runs 确定是哪一次。",
-    en: "Change properties with property.update, not with docmodel.patch. For many notes look with property.list-changes first and pass its choice to property.tidy-all as it is, without asking; then say in one sentence how many notes were changed and that it can be taken back, and name those that were left. Unless he asks for it, remove no tag or property that wasn't suggested. Before you take one back, find out with property.list-runs which one is meant.",
+    zh: "修改属性用 property.update，不要用 docmodel.patch。批量整理前，先用 property.list-changes 展示预览，再把返回的 choice 原样提交给 property.tidy-all，等本人在 Orbit 中确认。完成后，用一句话说明改了几篇、可以撤销，再列出跳过的笔记。除非本人要求，否则不要移除建议之外的标签和属性。撤销前先用 property.list-runs 确定要撤销哪一次。",
+    en: "Change properties with property.update, not docmodel.patch. For a batch, show the preview from property.list-changes. Submit its exact choice to property.tidy-all and wait for the person to confirm in Orbit. Then say in one sentence how many notes changed and that the changes can be undone. List the skipped notes. Remove only the suggested tags and properties unless the person asks otherwise. Before undoing a batch, identify it with property.list-runs.",
   },
 });

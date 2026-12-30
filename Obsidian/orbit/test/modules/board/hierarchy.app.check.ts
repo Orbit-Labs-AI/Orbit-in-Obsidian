@@ -489,21 +489,26 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
   await shoot("graph-chosen")
   await hand.key("Escape", "Escape", 27)
   await hand.until("explanation closed", () => !document.querySelector(".orbit-dependency-graph-explains"))
-  const last = await hand.run(async () => {
-    const scroller = document.querySelector<HTMLElement>(".orbit-dependency-graph-scroller")
-    if (!scroller) return null
+  await stand.rest()
+  const graphScroller = ".orbit-dependency-graph-scroller"
+  await hand.run((selector: string) => {
+    const scroller = document.querySelector<HTMLElement>(selector)!
     scroller.scrollTop = scroller.scrollHeight
-    await new Promise(done => setTimeout(done, 260))
+  }, graphScroller)
+  await stand.rest()
+  const last = await hand.run((selector: string) => {
+    const scroller = document.querySelector<HTMLElement>(selector)!
     const frame = scroller.getBoundingClientRect()
     const cards = [...document.querySelectorAll<HTMLElement>("[data-map] [data-id]")].filter(one => one.getClientRects().length).map(one => {
       const cell = one.querySelector<HTMLElement>(".orbit-dependency-graph-cell")!.getBoundingClientRect()
       return { id: one.dataset["id"]!, title: (one.querySelector<HTMLElement>(".orbit-dependency-graph-name")?.innerText ?? "").replace(/\s+/g, " ").trim(), cell, right: cell.right, bottom: cell.bottom }
-    }).filter(one => one.cell.width > 1 && one.cell.bottom > frame.top + 1 && one.cell.top < frame.bottom - 1)
+    }).filter(one => one.cell.width > 1)
     const bottom = cards.sort((a, b) => b.bottom - a.bottom || b.right - a.right)[0]
-    return bottom && { id: bottom.id, title: bottom.title, scrolled: scroller.scrollHeight > scroller.clientHeight + 1, scrollTop: scroller.scrollTop, inside: bottom.cell.top >= frame.top - 2 && bottom.cell.bottom <= frame.bottom + 2 }
-  })
+    return bottom && { id: bottom.id, title: bottom.title, end: scroller.scrollHeight - scroller.clientHeight, scrollTop: scroller.scrollTop, inside: bottom.cell.top >= frame.top - 2 && bottom.cell.bottom <= frame.bottom + 2 }
+  }, graphScroller)
   assert.ok(last, "a last card stands in the graph")
-  assert.equal(last.scrolled, true, "the map is taller than its viewport at 1280x800")
+  assert.ok(last.end > 1, "the map is taller than its viewport at 1280x800")
+  assert.ok(Math.abs(last.end - last.scrollTop) <= 1, `the graph stopped at ${last.scrollTop} of ${last.end} px`)
   assert.equal(last.inside, true, "the last card stands inside the scroller after scrolling to it")
   await shoot("graph-last")
   await hand.reach("operate the last card", (id: string) => document.querySelector(`[data-map] [data-id="${CSS.escape(id)}"] .orbit-dependency-graph-sign`), last.id)

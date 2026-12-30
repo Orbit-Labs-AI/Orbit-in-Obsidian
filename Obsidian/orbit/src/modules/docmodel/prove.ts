@@ -1,24 +1,15 @@
-import { between, climbQuotes, edgesOf, find, findWords, hashOf, idOf, placeOf, quoteDepth, read, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
-import type { FileKey, Moves, Place, Point, Spot, Step } from "../../shared/markdown/place.ts"
-import { cellByColumn, columnName, columnOf } from "../../shared/markdown/table.ts"
+import { between, climbQuotes, edgesOf, find, followCell, hashOf, idOf, placeOf, quoteDepth, read, resolvePlace, siblings, spanOf, spotOf, unresolved } from "../../shared/markdown/place.ts"
+import type { FileKey, LocatedSpot, Moves, Place, Point, PointHit, Spot, Step } from "../../shared/markdown/place.ts"
+import { cellByColumn } from "../../shared/markdown/table.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { byWhole, hash, isLandmark, isUnit, unitsOf, wholeOf } from "../../shared/markdown/units.ts"
 import type { Units } from "../../shared/markdown/units.ts"
 import type { Candidate, Proven } from "./types.ts"
 
 
-type PlainProven =
-  | { readonly state: "same" | "edited"; readonly at: Spot; readonly by: "edits" | "id" }
-  | { readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
-  | { readonly state: "gone"; readonly near: Block | null }
-
-export const asProven = (value: PlainProven): Proven => value as Proven
+export const asProven = (value: LocatedSpot<"edits" | "id", "edited">): Proven => value as Proven
 const goneP = (near: Block | null): Proven => asProven({ state: "gone", near })
-const unsureP = (blocks: readonly Block[]): Proven => {
-  const [first, ...rest] = blocks
-  return first ? asProven({ state: "unsure", candidates: [spotOf([first]), ...rest.map(block => spotOf([block]))] }) : goneP(null)
-}
-const unsureSpotsP = (candidates: readonly [Spot, ...Spot[]]): Proven => asProven({ state: "unsure", candidates })
+const unsureP = (blocks: readonly Block[]): Proven => asProven(unresolved(blocks))
 
 export const HERE = "" as FileKey
 export const WHOLE_NOTE = HERE as string as Place
@@ -76,34 +67,10 @@ export function candidatesFor(tree: MarkdownTree, place: Place): Candidate[] {
 export function proveById(tree: MarkdownTree, place: Place): Proven | null {
   const written = read(place)
   if (!written?.first?.id || written.last || written.wrap) return null
-  const named = tree.named(written.first.id)
-  if (!named.length) return goneP(null)
-  if (named.length > 1) return unsureP(named)
-  const block = named[0]!
-  if (written.cell !== null) {
-    const looked = cellByColumn(tree, block, written.cell)
-    if (looked.state === "missing") return goneP(block)
-    if (looked.state === "duplicate") return looked.cells.length ? unsureP(looked.cells) : goneP(block)
-    const cell = looked.cell, spot = spotOf([cell])
-    if (written.words) {
-      const [here, more] = findWords(tree, spanOf(tree, spot), written.words)
-      if (!here) return goneP(cell)
-      return more ? unsureSpotsP([spotOf([cell], false, here), spotOf([cell], false, more)]) : asProven({ state: "same", at: spotOf([cell], false, here), by: "id" })
-    }
-    return asProven({ state: written.whole !== null && wholeOf(tree, cell) === written.whole ? "same" : "edited", at: spot, by: "id" })
-  }
-  const spot = spotOf([block])
-  if (written.words) {
-    const [here, more] = findWords(tree, spanOf(tree, spot), written.words)
-    if (!here) return goneP(block)
-    return more ? unsureSpotsP([{ ...spot, words: here }, { ...spot, words: more }]) : asProven({ state: "same", at: { ...spot, words: here }, by: "id" })
-  }
-  return asProven({ state: written.whole !== null && wholeOf(tree, block) === written.whole ? "same" : "edited", at: spot, by: "id" })
+  return asProven(resolvePlace(tree, written, resolveInSourcePoint, "edited"))
 }
 
-type ExactHit = { state: "same" | "edited"; block: Block; by: "edits" | "id" } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
-
-function resolveInSourcePoint(tree: MarkdownTree, point: Point, expectedWhole: string | null): ExactHit {
+function resolveInSourcePoint(tree: MarkdownTree, point: Point, expectedWhole: string | null): PointHit<"edits" | "id"> {
   if (point.id !== undefined) {
     const named = tree.named(point.id)
     if (!named.length) return { state: "gone", near: null }
@@ -138,32 +105,7 @@ export function proveInSource(tree: MarkdownTree, place: Place): Proven {
     return exact.length === 1 ? asProven({ state: "same", at: spotOf([exact[0]!.block]), by: "edits" }) : exact.length ? unsureP(exact.map(u => u.block)) : goneP(null)
   }
   if (written.first.id !== undefined && !written.last && !written.wrap) return proveById(tree, place)!
-  const a = resolveInSourcePoint(tree, written.first, written.last || written.cell !== null || written.wrap ? null : written.whole)
-  const b = written.last ? resolveInSourcePoint(tree, written.last, null) : a
-  for (const hit of [a, b]) if (hit.state === "gone") return goneP(hit.near)
-  for (const hit of [a, b]) if (hit.state === "unsure") return unsureP(hit.among)
-  if (!("block" in a) || !("block" in b)) return goneP(null)
-  if (written.cell !== null) {
-    const looked = cellByColumn(tree, a.block, written.cell)
-    if (looked.state === "missing") return goneP(a.block)
-    if (looked.state === "duplicate") return looked.cells.length ? unsureP(looked.cells) : goneP(a.block)
-    const cell = looked.cell, spot = spotOf([cell]), same = written.whole !== null && wholeOf(tree, cell) === written.whole
-    if (!written.words) return asProven({ state: same ? "same" : "edited", at: spot, by: a.by })
-    const [here, more] = findWords(tree, spanOf(tree, spot), written.words)
-    if (!here) return goneP(cell)
-    return more ? unsureSpotsP([spotOf([cell], false, here), spotOf([cell], false, more)]) : asProven({ state: "same", at: spotOf([cell], false, here), by: a.by })
-  }
-  const run = between(tree, ...siblings(tree, a.block, b.block))
-  if (!run) return unsureP([a.block, b.block])
-  const wrapped = written.wrap ? climbQuotes(tree, run[0]!, written.wrap) : null
-  if (written.wrap && !wrapped) return goneP(run[0]!)
-  const spot = wrapped ? spotOf([wrapped]) : spotOf(run, written.first.id === undefined && a.block.kind === "heading" && !written.last && written.whole !== null)
-  const more = spot.section || run.length > 1 || (a.block.kind !== "heading" && a.block.children.length > 0)
-  const same = a.state === "same" && b.state === "same" && (more || written.whole !== null ? hashOf(tree, spot) === written.whole : true)
-  if (!written.words) return asProven({ state: same ? "same" : "edited", at: spot, by: a.by })
-  const [here, other] = findWords(tree, spanOf(tree, spot), written.words)
-  if (!here) return goneP(a.block)
-  return other ? unsureSpotsP([{ ...spot, words: here }, { ...spot, words: other }]) : asProven({ state: "same", at: { ...spot, words: here }, by: a.by })
+  return asProven(resolvePlace(tree, written, resolveInSourcePoint, "edited"))
 }
 
 function cellSlot(tree: MarkdownTree, row: Block, index: number): Span {
@@ -177,19 +119,9 @@ function cellSlot(tree: MarkdownTree, row: Block, index: number): Span {
 export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves<Step>): Proven {
   if (before === after && !moves.steps.length) return asProven({ state: "same", at: spot, by: "edits" })
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
-    const cell = spot.blocks[0], row = before.locate(cell).parent
-    if (!row) return goneP(null)
-    const col = columnOf(before, cell)
-    if (!col) {
-      const raw = columnName(before, cell), dup = raw ? cellByColumn(before, row, raw) : null
-      return dup?.state === "duplicate" && dup.cells.length ? unsureP(dup.cells) : goneP(null)
-    }
-    const followedRow = proveFollow(before, after, spotOf([row]), moves)
-    if (!("at" in followedRow)) return followedRow
-    const afterRow = followedRow.at.blocks[0], looked = cellByColumn(after, afterRow, col)
-    if (looked.state === "missing") return goneP(afterRow)
-    if (looked.state === "duplicate") return looked.cells.length ? unsureP(looked.cells) : goneP(afterRow)
-    const afterCell = looked.cell, cellSpan = after.locate(afterCell)
+    const cell = spot.blocks[0], followed = followCell(before, after, cell, row => proveFollow(before, after, row, moves))
+    if (!("cell" in followed)) return asProven(followed)
+    const { row: afterRow, cell: afterCell, by } = followed, cellSpan = after.locate(afterCell)
     const own = before.locate(cell).own, mapped = own.to > own.from ? moves.words(before.text, own) : null
     if (mapped) {
       if (mapped.from < cellSpan.from || mapped.to > cellSpan.to) {
@@ -208,9 +140,9 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
       const nowWords = moves.words(before.text, spot.words)
       if (!nowWords || nowWords.from < cellSpan.from || nowWords.to > cellSpan.to) return goneP(afterCell)
       const sameW = after.text.slice(nowWords.from, nowWords.to) === before.text.slice(spot.words.from, spot.words.to)
-      return asProven({ state: sameW ? "same" : "edited", at: spotOf([afterCell], false, nowWords), by: followedRow.by })
+      return asProven({ state: sameW ? "same" : "edited", at: spotOf([afterCell], false, nowWords), by })
     }
-    return asProven({ state: wholeOf(after, afterCell) === wholeOf(before, cell) ? "same" : "edited", at: spotOf([afterCell]), by: followedRow.by })
+    return asProven({ state: wholeOf(after, afterCell) === wholeOf(before, cell) ? "same" : "edited", at: spotOf([afterCell]), by })
   }
   const tracked = spot.words && spot.blocks.length > 2 ? [spot.blocks[0], spot.blocks.at(-1)!] : spot.blocks
   const parts = tracked.flatMap(block => (isUnit(before, block) ? [block] : [...before.blocks(before.locate(block).from, before.locate(block).to)].filter(inner => isUnit(before, inner))))

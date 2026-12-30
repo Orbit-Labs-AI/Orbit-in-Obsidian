@@ -1,4 +1,5 @@
 import { noteTitle as noteNameOf } from "../../shared/path.ts";
+import { passageWatcher } from "../../shared/passage/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence, type Span } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentSideView, commentWindowDialog, discussionPrivacy, mostPassages, openNew, openOnBlock, openThread, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
@@ -6,8 +7,8 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey, type FileRegis
 import { askingAgain, livePrivacy, transferGuard } from "../../contracts/guard.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { fields } from "../../contracts/editor.ts";
-import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
+import { asking as askingPoint, mentionReads, type Asker, type MentionReads } from "../../contracts/mention.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Host, type Picked, type Screens } from "../../ui/host.ts";
 import { selectionAction } from "../../ui/selection.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
@@ -37,6 +38,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const readers = new Set<() => void>();
   const registerTick = state(0);
   const identityTick = state(0);
+  const mentions = state<MentionReads | undefined>(undefined);
+  watchPoint(context, mentionReads, code => { mentions.value = code; });
   const asker = state<Asker | null>(null);
   watchPoint(context, askingPoint, code => { asker.value = code ?? null; });
   const identityPoint = watchPoint(context, identityReads, () => { identityTick.value += 1; });
@@ -142,34 +145,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return path === undefined ? null : getScreens().notes.text(path);
   };
 
-  /** The text is read, and told to anchor, only for a note that has passages. */
-  const watchSeen: (engine: Anchors, ...of: Parameters<Anchors["watch"]>) => Stop = (engine, file, show) => {
-    let stop: Stop | undefined, ended = false;
-    void (context.has(screens) ? textOf(file) : Promise.resolve(null)).then(text => {
-      if (ended || context.signal.aborted) return;
-      if (text !== null) engine.see(file, text);
-      stop = engine.watch(file, show);
-    });
-    return () => { ended = true; stop?.(); };
-  };
-
-  const passages: CommentPassages = {
-    watch(file, show) {
-      let stop: (() => void) | undefined, turn = 0;
-      const restart = () => {
-        stop?.();
-        const mine = ++turn;
-        void anchorsNow().then(engine => {
-          if (mine !== turn || context.signal.aborted) return;
-          if (!engine) return show([]);
-          stop = watchPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) }, same, file, show);
-        });
-      };
-      readers.add(restart);
-      restart();
-      return () => { readers.delete(restart); turn++; stop?.(); };
-    },
-  };
+  const passages: CommentPassages = passageWatcher({
+    signal: context.signal, readers, anchorsNow,
+    textOf: file => context.has(screens) ? textOf(file) : Promise.resolve(null),
+    watch: (engine, file, show) => watchPassages(context, engine, same, file, show),
+  });
 
   const marks = noteMarksOf(context, {
     passages,
@@ -316,6 +296,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       host: screen.host ?? ui.host,
       fields: boundFields,
       asker,
+      mentions,
       about,
       same,
       device: context.device,
@@ -341,11 +322,15 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     };
   };
   const draw: Draw = (screen, stay) => drawWindow(around(screen, stay))(screen, stay);
+  const keyOf = (path: string) => { void registerTick.value; return register.now?.keyOf(path, context); };
   const side: Draw = (screen, stay) => {
     const ui = getScreens();
     return drawSide({
       around: around(screen, stay), note: ui.note, enter,
-      keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
+      noteAt(path) {
+        const key = keyOf(path) ?? null;
+        return { path, key, unidentified: !key && (!register.now || register.now.privacy(path, context) === "unknown") };
+      },
       isHere: element => element.ownerDocument.defaultView === ui.here.win.peek(),
     })(screen, stay);
   };
@@ -356,7 +341,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!ui.noteMargin) return null;
     const made = new Margins({
       ui, stay: getStay(ui), around: host => around({ host }, getStay(ui)),
-      keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
+      keyOf,
       watch: passages.watch,
       listed: derived(() => { void sideTick.value; return [...sides].some(side => side.seen.value); }),
       enter: place => { marginPlaces.add(place); return () => { marginPlaces.delete(place); }; },
