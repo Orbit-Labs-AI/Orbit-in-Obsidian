@@ -2658,6 +2658,7 @@
     {
       "id": "find",
       "group": "see",
+      "walked": "f1fb902887b0",
       "en": "Find something again",
       "zh": "找回以前写的内容",
       "question": {
