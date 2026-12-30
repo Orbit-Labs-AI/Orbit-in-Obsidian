@@ -10,8 +10,8 @@ English | [简体中文](tutorials.zh-CN.md)
 | [2. Check an AlphainO answer against its sources](#2-check-an-alphaino-answer-against-its-sources) | A model provider's API key | 15 minutes |
 | [3. Sync two devices and back up with Git](#3-sync-two-devices-and-back-up-with-git) | Obsidian Sync and a Git remote | 20 minutes |
 | [4. Check a report before sharing PDF and Word files](#4-check-a-report-before-sharing-pdf-and-word-files) | A computer with PDF export | 15 minutes |
-| [5. Review a note and hold a vote](#5-review-a-note-and-hold-a-vote) | Two people, two computers and a shared Git repository | 25 minutes |
-| [6. Connect and disconnect an external agent](#6-connect-and-disconnect-an-external-agent) | An MCP client on this computer | 15 minutes |
+| [5. A small team space with review and a decision](#5-a-small-team-space-with-review-and-a-decision) | Two people, two computers and a shared Git repository | 25 minutes |
+| [6. Connecting and disconnecting an outside agent](#6-connecting-and-disconnecting-an-outside-agent) | An MCP client on this computer | 15 minutes |
 
 ## 1. Take a note to the board
 
@@ -77,7 +77,7 @@ Use only text you are willing to send to the provider. These steps use an API ke
 </p>
 <!-- markdownlint-enable MD033 -->
 
-7. Expand the sources if listed. Open an available note and check whether the passage supports the answer. If a source is missing, changed or inaccessible, verify the claim independently. If you applied an edit, try **Undo** on the notice when offered and check what was restored.
+7. Expand the sources if listed. Open an available note and check whether the passage supports the answer. If a source is missing, changed or inaccessible, verify the claim independently. If you applied an edit, choose **Undo** on the notice or **Take back this change** in the completed plan when offered, and check what was restored.
 8. Place the cursor after a claim, run **Cite…** or type `[^`, and choose or enter a reference you checked. Inspect the footnote and bibliography entry. Formatting a reference does not verify it.
 9. Select a fact in the note, run **Remember this** and press **Remember**. Run **Open Memory**, open the new entry and check **Sources** for the excerpt and link back. If **Needs a look** appears, use it to find entries to verify. Choose **Still true** only after checking the source.
 
@@ -157,7 +157,7 @@ If export stops for privacy reasons, check the source, destination and any linke
 
 If Obsidian's own PDF dialog opens, run **Find in settings** and check Orbit's PDF export option. For missing Chinese, Japanese or Korean characters on Windows or Linux, select an installed font that supports them in **Options**. Native mobile PDF export lacks bookmarks, page ranges and batch export. See [Note checks](../guide/check-note.md) and [Export settings, headers and Markdown bundles](../guide/export.md).
 
-## 5. Review a note and hold a vote
+## 5. A small team space with review and a decision
 
 Use two computers with Git. Each person needs a separate clone of the same disposable test repository. A team workspace requires Git. Disconnect Obsidian Sync for this vault first. Check the shared files and Git history before giving anyone access. Never convert a working personal vault for this exercise.
 
@@ -205,7 +205,7 @@ An outstanding request for changes takes precedence over another reviewer's appr
 
 See [Team setup](../guide/lead-start.md), [Edit rules](../guide/lead-rules.md), [Review](../guide/review.md) and [Voting rules](../guide/vote.md).
 
-## 6. Connect and disconnect an external agent
+## 6. Connecting and disconnecting an outside agent
 
 Use an MCP client you trust on the same computer. It can read permitted content and make some changes without prompting. Use a test vault with no sensitive material. A [command-line script](api-operations-index.md#try-it-in-a-test-vault) uses the Obsidian CLI instead and needs no MCP connection.
 
