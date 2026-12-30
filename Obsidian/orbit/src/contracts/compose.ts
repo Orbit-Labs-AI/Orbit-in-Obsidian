@@ -288,6 +288,12 @@ export const openCompose = operation({
   name: { zh: "重组笔记", en: "Rearrange notes" },
   what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Choose a destination or notes to split or join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),
+  refuses: {
+    "no-note": noNote, changed: refuses.changed,
+    empty: { zh: "请先选中内容，或把光标放进那一段。", en: "Select text first, or put the cursor in the paragraph." },
+    "one-block": { zh: "一次只能显示一段，请只选一段。", en: "Only one paragraph can be shown at a time. Select just one." },
+    "no-headings": { zh: "这篇笔记没有小标题，无法拆分。", en: "This note has no headings to split at." },
+  },
 });
 const icon = { move: "corner-up-right", split: "scissors", join: "combine", show: "copy-plus" } as const;
 export const composeDialog = dialog({ id: "compose.window", feature: "compose.choose", name: { zh: "重组笔记", en: "Rearrange notes" }, icon: "scissors", size: "medium", input: openCompose.input });
