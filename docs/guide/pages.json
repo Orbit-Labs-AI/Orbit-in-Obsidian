@@ -1451,6 +1451,7 @@
     {
       "id": "board",
       "group": "work",
+      "walked": "b12d93c03523",
       "en": "Arrange the board",
       "zh": "安排看板的显示方式",
       "question": {
