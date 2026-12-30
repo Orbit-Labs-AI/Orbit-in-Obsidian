@@ -1,7 +1,8 @@
 @layer orbit.parts {
   /* One edge at the left and one at the right for the line above, the content and what stands below it. */
   .orbit-page {
-    --orbit-page-edge: 32px;
+    --orbit-page-inset: 32px;
+    --orbit-page-edge: var(--orbit-page-inset);
     --orbit-page-width: 960px;
     --orbit-page-side: max(var(--orbit-page-edge), calc((100cqi - var(--orbit-page-width)) / 2));
     --orbit-page-bottom: var(--view-bottom-spacing, 0px);
@@ -29,8 +30,11 @@
     padding: 8px var(--orbit-page-side) 16px;
   }
 
+  /* The title clears the list controls, but the open search spans their space too. */
   .orbit-page-bar {
     min-block-size: var(--orbit-control);
+    margin-inline: calc(var(--orbit-page-inset) - var(--orbit-page-edge));
+    padding-inline: calc(var(--orbit-page-edge) - var(--orbit-page-inset));
   }
 
   .orbit-page-bar > button.orbit-button {
@@ -359,13 +363,13 @@
     }
 
     .orbit-page {
-      --orbit-page-edge: 24px;
+      --orbit-page-inset: 24px;
     }
   }
 
   @container orbit (inline-size < 510px) {
     .orbit-page {
-      --orbit-page-edge: 16px;
+      --orbit-page-inset: 16px;
     }
 
     .orbit-page-top {
