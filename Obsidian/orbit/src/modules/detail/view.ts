@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { copyLinkMenu, history, tabs, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole } from "../../contracts/detail.ts";
+import { copyLinkMenu, history, tabs, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type SplitPart, type Step, type Text, type Values, type Whole } from "../../contracts/detail.ts";
 import type { ComposerHandle } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, openIdentity, type IdentityReads, type KeyText, type RecordProof } from "../../contracts/identity.ts";
 import { Refusal } from "../../kernel/index.ts";
@@ -9,7 +9,7 @@ import { localDay } from "../../shared/day.ts";
 import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, confirm, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, Chip, claimKeys, confirm, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction, WritingField,
   type Child, type Fold, type From, type Half, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import type { DraftTarget, SavedDraft } from "./drafts.ts";
@@ -34,10 +34,11 @@ function mainOf(page: Page): Part | undefined {
   const now = page.now.value;
   return now?.fate === "here" && !now.next ? page.parts.find(({ name, data }) => data.place === "centre" && data.add && page.may(name)) : undefined;
 }
+const splitSlot = (name: string) => `add:split:${name}`;
 function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>, begun?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
   const filled = new Set(page.parts.filter(({ name, data }) => {
-    if (drafts?.has(`add:${name}`)) return true;
+    if (drafts?.has(`add:${name}`) || drafts?.has(splitSlot(name))) return true;
     if (data.as === "text") return Boolean(page.text(name)?.text || drafts?.has(name) || begun?.has(name));
     const rows = page.rows[name];
     return rows ? (rows.value?.length ?? 0) > 0 : data.as === "own" && page.says[name]?.value !== null;
@@ -88,7 +89,7 @@ export class PageView extends View {
       if (name && page.parts.some(part => part.name === name)) return tabOf(name);
       const { folded, facts, advanced } = this.arranged.value;
       if (name && [...facts, ...advanced].includes(name)) return "facts";
-      const draftPart = folded.find(part => this.restoredDraft(`add:${part}`));
+      const draftPart = folded.find(part => this.restoredDraft(`add:${part}`) || this.restoredDraft(splitSlot(part)));
       return draftPart ? tabOf(draftPart) :
         ([...facts, ...advanced].some(field => this.restoredDraft(field) || this.restoredDraft(`add:${field}`)) ? "facts" : undefined);
     });
@@ -119,6 +120,8 @@ export class PageView extends View {
     if (!draft.sending) return false;
     const { stay } = this.screen.desk.ports;
     const seen = this.page.item ?? { key: this.page.key, title: "", revision: "" as Revision };
+    const split = this.page.parts.find(part => splitSlot(part.name) === draft.slot)?.code?.split;
+    if (split) return (await stay.became(split.act(seen, []).by, draft.sending)).is === "done";
     if (draft.slot.startsWith("add:")) {
       const name = draft.slot.slice(4), part = this.page.parts.find(one => one.name === name)?.data;
       if (part?.add?.typed) {
@@ -574,7 +577,7 @@ export class PageView extends View {
   }
   /** What a word of the folded line says about its part. */
   says({ name, data }: Part): Words {
-    if (this.restoredDraft(`add:${name}`)) return fill(words.draftFold, { name: pair(data.name) });
+    if (this.restoredDraft(`add:${name}`) || this.restoredDraft(splitSlot(name))) return fill(words.draftFold, { name: pair(data.name) });
     const all = this.page.rows[name]?.value ?? [], own = this.page.says[name]?.value;
     if (own || !this.page.rows[name]) return pair(own ?? data.name);
     const active = data.waits ? all.filter(row => row.mark !== "canceled") : all;
@@ -624,10 +627,16 @@ export class PageView extends View {
   }
   #tabAdd(addable: readonly Part[], key: string, atEnd = false): Child {
     if (!addable.length) return null;
-    const button = (label: Words, onPress: (from: From) => unknown) => atEnd ? h(UnfoldingAction, { key, icon: "plus", label, toward: "start", onPress }) : h(Button, { key, icon: "plus", label, onPress });
+    const button = (label: Words, onPress: (from: From) => unknown, icon = "plus") => {
+      const props = { key: `${key}:${icon}`, icon, label, onPress };
+      return atEnd ? h(UnfoldingAction, { ...props, toward: "start" }) : h(Button, props);
+    };
     if (addable.length === 1) {
-      const only = addable[0]!;
-      return button(pair(only.data.add!.name), popover({ title: pair(only.data.add!.name), head: "heard", draw: close => this.add(only, close) }));
+      const only = addable[0]!, split = only.code?.split, item = this.page.item;
+      return [
+        split && item && this.page.stay.may(split.act(item, []).by).yes && button(pair(split.name), from => this.#split(only.name, split, from), "list-tree"),
+        button(pair(only.data.add!.name), popover({ title: pair(only.data.add!.name), head: "heard", draw: close => this.add(only, close) })),
+      ];
     }
     return button(words.add, menu(() => addable.map(one => ({ id: `detail.tab-add.${one.name}`, label: pair(one.data.add!.name), onPress: (from: From) => popover({ title: pair(one.data.add!.name), head: "heard", draw: close => this.add(one, close) })(from) }))));
   }
@@ -689,6 +698,57 @@ export class PageView extends View {
     }
     return all;
   }
+  #split(name: string, split: SplitPart, from: From) {
+    const { page } = this, slot = splitSlot(name), source = page.text(split.field);
+    const titleHint: Words = ["每行一个子任务标题", "One subtask title per line"];
+    const choices = split.steps(source?.text ?? "").map(item => ({ item, checked: state(false) }));
+    return popover({ title: pair(split.name), draw: close => h(Opened, {
+      hold: life => {
+        const held = this.holdSlip(name, slot, "split");
+        let previous = held.typed.peek();
+        life.effect(() => {
+          const raw = held.typed.value;
+          if (previous === raw) return;
+          previous = raw;
+          held.draft = this.recordDraft(slot, raw, null, held.draft);
+        });
+        return held;
+      },
+      onLeave: () => this.leaveSlip(slot, name),
+      draw: held => {
+        const titles = held.typed.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        const selected = choices.filter(one => one.checked.value).map(one => one.item);
+        const into = [...selected, ...titles.map(title => ({ title }))];
+        const count = into.length;
+        const blocked: Words | undefined = !count ? ["请填写标题或选择清单中的步骤。", "Enter a title or choose a checklist step."]
+          : count > split.limit ? fill(["一次最多创建 {n} 个子任务。", "Create up to {n} subtasks at a time."], { n: split.limit })
+          : selected.length && (source?.revision !== held.seen?.revision || this.hasDraft(split.field))
+            ? ["请先保存任务说明，再重新选择步骤。", "Save the description first, then select the steps again."] : undefined;
+        const save = async ({ event }: From) => {
+          const target = held.draft, seen = held.seen;
+          await this.drafts.settle();
+          if (!seen || target !== held.draft) return;
+          const draft = this.drafts.get(slot);
+          if (target && target.text !== draft?.text) { held.problem.value = words.notSaved; return; }
+          const key = target ? draft?.sending ?? undefined : undefined;
+          await this.apply(name, () => page.split(name, split, seen, into, event, key), held, () => {
+            this.drafts.clear(slot, target);
+            close();
+          });
+        };
+        return [
+          h(WritingField, { value: held.typed, label: titleHint, placeholder: titleHint, place: "slip", first: true }),
+          choices.length > 0 && sentence(["选中的步骤将从任务说明移到子任务中。", "Selected steps move from the description to Subtasks."], {}, "side"),
+          ...choices.map(({ item, checked }) => h(Checkbox, { key: item.step, label: asWritten(item.title), checked })),
+          held.problem.value && h(AlertBar, { tone: "warn", text: held.problem.value }),
+          h(ActionRow, { label: pair(split.name), end: h(Button, {
+            label: !count ? ["创建子任务", "Create subtasks"] : count === 1 ? ["创建 1 个子任务", "Create 1 subtask"] : fill(["创建 {n} 个子任务", "Create {n} subtasks"], { n: count }),
+            tone: "main", blocked, onPress: save,
+          }) }, h(Button, { label: ["取消", "Cancel"], onPress: () => close() })),
+        ];
+      },
+    }) })(from);
+  }
   part(part: Part, showAdd = true): Child {
     const { page, screen } = this, { name, data, code } = part;
     if (data.as === "text") return page.text(name)?.text || this.hasDraft(name) || page.may(name) && page.data.fields[name]?.shown !== "set" ? this.written(name, "long") : undefined;
@@ -713,6 +773,7 @@ export class PageView extends View {
         }),
       ];
     }
+    const pendingSplit = code?.split && page.may(name) && this.restoredDraft(splitSlot(name));
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined, rows = page.rows[name]!.value ?? [], whole = page.wholes[name]!.value, adds = showAdd && data.add && page.may(name) && this.main() !== part ? data.add : null;
     return [
       this.mark(name), pendingAdd && sentence(words.draftAddActs, {
@@ -722,8 +783,12 @@ export class PageView extends View {
         discard: h(Button, { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`, pendingAdd); } }),
       }, "side"),
       (rows.length > 0 || data.place === "folded" && !adds) && list({ ...this.rows(part), rows }),
+      pendingSplit && sentence(words.draftHereOnly, {
+        text: asWritten(pendingSplit.text),
+        discard: h(Button, { label: words.discard, onPress: () => this.drafts.clear(splitSlot(name), pendingSplit) }),
+      }, "side"),
       (adds || whole) && h(ActionRow, { key: "add", label: pair(data.name) },
-        adds && h(Button, { key: "add", icon: "plus", label: pair(adds.name), onPress: popover({ title: pair(adds.name), head: "heard", draw: close => this.add(part, close) }) }),
+        adds && this.#tabAdd([part], "add"),
         whole && h(Button, { key: "whole", label: pair(whole.name), onPress: () => this.leaveFor(whole) })),
     ];
   }

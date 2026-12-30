@@ -11,7 +11,7 @@ Refusal codes declared by the kernel and by module operations.
 | `ask-first` | Confirm the proposed action in Orbit before it runs. | 0 |
 | `busy` | Several runs are active. Try again when one finishes. | 18 |
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
-| `changed` | The record or the selected version has changed since you reviewed it. | 41 |
+| `changed` | The record or the selected version has changed since you reviewed it. | 42 |
 | `conflict` | Choose between the competing values before approving this record. | 3 |
 | `erased` | This record was erased for good and cannot be restored. | 1 |
 | `failed` | Orbit could not save this private file. | 4 |
@@ -166,6 +166,7 @@ Refusal codes declared by the kernel and by module operations.
 | `changed` | [`property.update-people`](property.md) | This note changed a moment ago. Try again |
 | `changed` | [`review.approve`](review.md) | This note changed since you looked at it. Check what changed before deciding. |
 | `changed` | [`review.send-back`](review.md) | This note changed since you looked at it. Check what changed before deciding. |
+| `changed` | [`task.make-note`](task.md) | The note changed. Review it again. |
 | `changed` | [`template.insert`](template.md) | The note has changed since it was read. Nothing was written. |
 | `changed` | [`tool.allow-steps`](tool.md) | Something has changed since you looked; please decide again |
 | `changed-by-person` | [`comment.update`](comment.md) | Somebody has changed the words of this comment, so an agent can’t change them any more |

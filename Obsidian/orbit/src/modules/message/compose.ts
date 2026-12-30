@@ -9,7 +9,7 @@ import {
   type Message, type Recipient,
 } from "../../contracts/message.ts";
 import { surroundings } from "../../contracts/services.ts";
-import { Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import {
   Advanced, Button, fill, h, mount, Native, Picker, screens, sentence, state, TextField, toast,
@@ -45,8 +45,12 @@ export interface ShortcutKeyEvent {
   readonly isComposing?: boolean;
 }
 
-export function draftRecordKey(me: string): string {
-  return JSON.stringify(draftOf(me));
+function messageDraft(me: string, to?: readonly Recipient[]) {
+  return to?.length ? [...draftOf(me), digest(JSON.stringify(to))] as const : draftOf(me);
+}
+
+export function draftRecordKey(me: string, to?: readonly Recipient[]): string {
+  return JSON.stringify(messageDraft(me, to));
 }
 
 export function outcomeOf(was: "posted" | "already", travel: TravelState | undefined, hasCarrier: boolean): SendOutcome {
@@ -152,13 +156,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       const { life, ground } = surface;
       const { el } = screen;
       const alone = stay.workspace.kind === "solo";
-      const draftKey = draftRecordKey(stay.me);
+      const inputTo = (screen.input as { readonly to?: readonly Recipient[] } | undefined)?.to;
+      const draftKey = draftRecordKey(stay.me, inputTo);
       const rawDraft = stay.get(drafts, draftKey);
       const savedDraft = rawDraft && (rawDraft.to.length > 0 || rawDraft.title.length > 0 || rawDraft.days != null)
         ? rawDraft
         : undefined;
-      const inputTo = (screen.input as { readonly to?: readonly Recipient[] } | undefined)?.to;
-
       const identityNow = state<IdentityReads | undefined>(fallbackIdentity());
       const identityTick = state(0);
       const askerNow = state<Asker | undefined>(undefined);
@@ -473,7 +476,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         });
 
         const handle = context.use(fields)(own).composer(element, {
-          draft: draftOf(stay.me),
+          draft: messageDraft(stay.me, inputTo),
           shape: "long",
           enter: "line",
           asksAgents: true,
