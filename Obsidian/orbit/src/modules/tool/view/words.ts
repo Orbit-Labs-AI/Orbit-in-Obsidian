@@ -14,7 +14,7 @@ export const words = {
   dialogTitle: ["Agent 想做的修改", "What an agent wants to change"],
   allow: ["允许", "Allow"],
   dont: ["不同意", "Don’t"],
-  more: ["更多选项", "More options"],
+  more: ["更多", "More"],
   actions: ["决定这些修改", "Decide about these changes"],
   stop: ["停止", "Stop"],
   workingFallback: ["正在准备修改…", "Preparing changes…"],

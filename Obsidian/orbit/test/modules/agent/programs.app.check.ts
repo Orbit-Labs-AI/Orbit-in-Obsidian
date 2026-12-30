@@ -1,4 +1,5 @@
 // An agent program of this computer in the real Obsidian with the build that people get; only the program is a stand-in: node test/modules/agent/programs.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
-const [shots] = process.argv.slice(2), dir = mkdtempSync(join(tmpdir(), "orbit-program-walk-")), program = join(dir, "claude.mjs");
+const { shots } = appCheckArgs(), dir = mkdtempSync(join(tmpdir(), "orbit-program-walk-")), program = join(dir, "claude.mjs");
 copyFileSync(join(import.meta.dirname, "fixtures/program.mjs"), program);
 const seen = (): readonly { readonly checked?: readonly string[]; readonly pid?: number; readonly cwd?: string; readonly input?: string }[] =>
   existsSync(join(dir, "seen")) ? readFileSync(join(dir, "seen"), "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];

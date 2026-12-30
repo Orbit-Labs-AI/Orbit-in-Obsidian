@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
+Clone the team's Git repository on your computer and open the folder in Obsidian. When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. Then choose **Somebody new**, check your name and press **Join the team**; after that, have your device confirmed as below. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 
@@ -15,10 +15,10 @@ For renaming this device, trusting your own devices, and removing a lost one, se
 Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the prompt in the status bar on a computer. A phone has no status bar, so open **Identity and devices** from Orbit's settings or the menu under an Orbit page title (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
 
 1. Check the comparison code shown on both devices under **My devices**.
-2. On a waiting device that belongs to you, press **It’s mine**. When **Confirm as their device** is offered for another person's device, press it; otherwise press **Not mine**. A device can ask agents on another device only after both sides confirm each other. To remove a waiting device, open **More actions** on its row in **Identity and devices** and choose **Remove**.
+2. On a waiting device that belongs to you, press **It’s mine**. When **Confirm as their device** is offered for another person's device, press it; otherwise press **Not mine**. A device can ask agents on another device only after both sides confirm each other. To remove a waiting device, open **More** on its row in **Identity and devices** and choose **Remove**.
 3. To let confirmed devices ask an agent listed under **Agents here**, press **Allow requests** on its row. Press **Stop answering** to pause it again.
 
-If this device was removed elsewhere, or if a restored backup leaves older device records, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
+If this device was removed elsewhere, or if a restored backup leaves older device records, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced settings** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
 
 If this device loses its key, choosing your earlier name links only the bylines on your past work. It doesn’t restore access, private records or drafts. Ask a teammate to compare the new device code before trusting this device again.
 

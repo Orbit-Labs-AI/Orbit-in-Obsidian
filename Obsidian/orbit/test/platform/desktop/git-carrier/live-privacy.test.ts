@@ -330,3 +330,33 @@ test("concurrent Exchange.ask calls coalesce into one batched lookup with per-ca
     wrapper.restorePath();
   }
 });
+
+test("a live ask after an aborted caller gets the real answer instead of the aborted batch's null", async t => {
+  const s = await shared(t, { "Notes/Base.md": "base\n", ".gitignore": "*.tmp\n" });
+  const { root, device: deviceDir } = await s.folder("AdaAbortBatch");
+  const wrapper = installGitWrapper(s.home);
+  const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => deviceDir, clock: clock() });
+  const stop = new AbortController();
+  const ended = carrier.start({ brought() {} }, stop.signal);
+  carrier.use(true, simpleGuard);
+  try {
+    await carrier.now(AbortSignal.timeout(20_000));
+    writeFileSync(join(wrapper.stateDir, "hold-all"), "1");
+    const first = new AbortController(), live = new AbortController();
+    const aborted = carrier.ignored("Notes/AfterAbort.md", first.signal);
+    await waitForFile(join(wrapper.stateDir, "started-all"));
+    first.abort();
+    const liveCall = carrier.ignored("Notes/AfterAbort.md", live.signal);
+    rmSync(join(wrapper.stateDir, "hold-all"), { force: true });
+    writeFileSync(join(wrapper.stateDir, "release-all"), "1");
+    const [abortedResult, liveResult] = await Promise.all([aborted, liveCall]);
+    t.diagnostic("aborted caller=" + JSON.stringify(abortedResult) + " live caller=" + JSON.stringify(liveResult));
+    assert.equal(abortedResult, null, "the aborted caller gets null");
+    assert.equal(liveResult, false, "the live caller gets the real answer, not the aborted batch's null");
+  } finally {
+    wrapper.releaseAll();
+    stop.abort();
+    await ended.catch(() => {});
+    wrapper.restorePath();
+  }
+});

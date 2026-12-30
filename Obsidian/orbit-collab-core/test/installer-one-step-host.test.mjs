@@ -19,7 +19,7 @@ function orbitRelease(root) {
   return packageRelease({ out: path.join(root, "release"), from: build, edition: "orbit", label: "0.1.0-dev.24" }).out;
 }
 
-async function answerInTerminal(argv, answer, { cwd, env }) {
+async function answerInTerminal(argv, answer, { cwd, env, trigger = "Install into this vault?" }) {
   const driver = [
     "import fcntl, os, pty, select, signal, subprocess, sys, termios, time",
     "master, slave = pty.openpty()",
@@ -28,6 +28,7 @@ async function answerInTerminal(argv, answer, { cwd, env }) {
     "    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)",
     "p = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, preexec_fn=attach, close_fds=True)",
     "os.close(slave)",
+    "trigger = os.environ['ORBIT_TTY_TRIGGER'].encode()",
     "out = bytearray(); sent = False; end = time.time() + 25",
     "while time.time() < end:",
     "    r, _, _ = select.select([master], [], [], 0.1)",
@@ -36,7 +37,7 @@ async function answerInTerminal(argv, answer, { cwd, env }) {
     "        except OSError: break",
     "        if not chunk: break",
     "        out.extend(chunk)",
-    "        if not sent and b'Install into this vault?' in out:",
+    "        if not sent and trigger in out:",
     "            time.sleep(0.05)",
     "            os.write(master, (os.environ['ORBIT_TTY_ANSWER'] + chr(10)).encode())",
     "            sent = True",
@@ -46,8 +47,18 @@ async function answerInTerminal(argv, answer, { cwd, env }) {
     "    except OSError: p.kill()",
     "rc = p.wait(); os.close(master); sys.stdout.buffer.write(out); sys.exit(rc)",
   ].join("\n");
-  return run("python3", ["-c", driver, ...argv], { cwd, env: { ...env, ORBIT_TTY_ANSWER: answer, PYTHONDONTWRITEBYTECODE: "1" }, encoding: "utf8", timeout: 30000 })
+  return run("python3", ["-c", driver, ...argv], { cwd, env: { ...env, ORBIT_TTY_ANSWER: answer, ORBIT_TTY_TRIGGER: trigger, PYTHONDONTWRITEBYTECODE: "1" }, encoding: "utf8", timeout: 30000 })
     .then(done => ({ code: 0, out: done.stdout + done.stderr }), error => ({ code: error.code, out: (error.stdout || "") + (error.stderr || "") }));
+}
+
+async function runDetached(argv, input, { cwd, env }) {
+  const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"], timeout: 30000 });
+  let out = "";
+  child.stdout.on("data", chunk => { out += chunk; });
+  child.stderr.on("data", chunk => { out += chunk; });
+  child.stdin.end(input);
+  const [code] = await once(child, "close");
+  return { code, out };
 }
 
 shellInstaller(() => {
@@ -261,5 +272,50 @@ shellInstaller(() => {
     assert.deepEqual(registries(), beforeRegistries, accepted.out);
     assert.deepEqual(leftovers(), []);
     assert.equal(existsSync(path.join(root, "pwned")), false);
+  });
+
+  it("a team vault asks an interactive user before installing, defaults to No, and refuses non-interactively even with piped input", async t => {
+    const pty = await run("python3", ["-c", "import fcntl, os, pty, select, subprocess, sys, termios"]).then(() => true, () => false);
+    if (!pty) { t.skip("python3 with pty is unavailable"); return; }
+    const { home, root, vault } = createInstaller(t);
+    const release = orbitRelease(root);
+    const target = vault("Team Prompt", { plugins: ["other-plugin"], files: { "Notes/keep.md": "keep\n" }, marker: "Tools/obsidian/sync.json" });
+    const homeDir = home("home-team-prompt", {});
+    const quiet = path.join(root, "team-prompt-bin");
+    mkdirSync(quiet);
+    writeFileSync(path.join(quiet, "pgrep"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const env = { PATH: quiet + path.delimiter + process.env.PATH, HOME: homeDir, TMPDIR: root };
+    const script = path.join(release, "install.sh");
+    const argv = [BASH, script, "--offline", release, "--vault", target];
+    const before = tree(target);
+    const leftovers = () => readdirSync(root).filter(name => name.startsWith("orbit-install."));
+
+    for (const answer of ["n", ""]) {
+      const declined = await answerInTerminal(argv, answer, { cwd: root, env, trigger: "Install anyway? [y/N]" });
+      assert.notEqual(declined.code, 0, declined.out);
+      assert.match(declined.out, /This is a team vault \(Tools\/obsidian\/sync\.json\): changing plugins here may affect other members\./);
+      assert.match(declined.out, /Install anyway\? \[y\/N\]/);
+      assert.match(declined.out, /Nothing was changed/);
+      assert.deepEqual(tree(target), before, `answer ${JSON.stringify(answer)}: the vault is unchanged`);
+      assert.deepEqual(leftovers(), []);
+    }
+
+    const detached = await runDetached(argv, "y\n", { cwd: root, env });
+    assert.notEqual(detached.code, 0, detached.out);
+    assert.match(detached.out, /this is a team vault/);
+    assert.match(detached.out, /--team-vault/);
+    assert.match(detached.out, /Nothing was changed/);
+    assert.deepEqual(tree(target), before, "piped input without a terminal does not confirm");
+    assert.deepEqual(leftovers(), []);
+
+    for (const answer of ["y", "  YES  "]) {
+      const acceptedTarget = vault("Team Prompt Accepted " + answer.trim() + answer.length, { plugins: ["other-plugin"], files: { "Notes/keep.md": "keep\n" }, marker: "Tools/obsidian/sync.json" });
+      const accepted = await answerInTerminal([BASH, script, "--offline", release, "--vault", acceptedTarget], answer, { cwd: root, env, trigger: "Install anyway? [y/N]" });
+      assert.equal(accepted.code, 0, accepted.out);
+      assert.match(accepted.out, /team vault \(Tools\/obsidian\/sync\.json\): installing after confirmation\. Check the plugin versions on every device\./);
+      assert.equal(readFileSync(path.join(acceptedTarget, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), "// orbit 0.1.0-dev.24\n");
+      assert.deepEqual(JSON.parse(readFileSync(path.join(acceptedTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+      assert.deepEqual(leftovers(), []);
+    }
   });
 });

@@ -94,8 +94,8 @@ export type ToIndex =
     /** With this part the set holds everything that is shared. */
     readonly whole?: boolean;
   }
-  /** The words of a file, because the worker asked for them; null if they can't be read now. */
-  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly bytes: number; readonly text: string | null; readonly parts?: readonly WordPart[]; readonly left?: LeftOut }
+  /** The words of a file, because the worker asked for them; null if they can't be read now. `deferred` marks a background read paused by the OCR gate, not a final answer. */
+  | { readonly do: "text"; readonly path: string; readonly changed: number; readonly bytes: number; readonly text: string | null; readonly parts?: readonly WordPart[]; readonly left?: LeftOut; readonly deferred?: true }
   /** The room in characters, and whether all notes are to be read before anybody asks. */
   | { readonly do: "hold"; readonly room: number; readonly ahead: boolean; readonly inside?: boolean }
   | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly limits: typeof limits; readonly today: string; readonly set: string | null; /** The vector of the question, to find also by meaning. */ readonly sense?: Int8Array }

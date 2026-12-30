@@ -13,7 +13,7 @@ Refusal codes declared by the kernel and by module operations.
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
 | `changed` | The record or the selected version has changed since you reviewed it. | 40 |
 | `conflict` | Choose between the competing values before approving this record. | 2 |
-| `erased` | This record was permanently erased and cannot be restored. | 1 |
+| `erased` | This record was erased for good and cannot be restored. | 1 |
 | `failed` | Orbit could not save this private file. | 4 |
 | `forbidden` | rights cannot be checked | 0 |
 | `full` | There is not enough storage space on this device to save this file. Free space and try again. | 2 |
@@ -22,7 +22,7 @@ Refusal codes declared by the kernel and by module operations.
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 42 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
-| `not-allowed` | This setting is locked by the team. | 23 |
+| `not-allowed` | This setting is locked by the team. | 26 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -67,6 +67,7 @@ Refusal codes declared by the kernel and by module operations.
 | `already-asked` | [`review.submit`](review.md) | This note is under review already. Whoever asked can change the people and the day. |
 | `already-asking` | [`agent.ask-back`](agent.md) | This request already has a question waiting for an answer |
 | `already-submitted` | [`task.submit`](task.md) | It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again. |
+| `already-team` | [`guard.found-team`](guard.md) | This Git repository already is a team workspace. Clone it and choose “Somebody new” when you open it. |
 | `always-asks` | [`tool.create-approval`](tool.md) | This kind of change needs your yes every time |
 | `anchors-off` | [`task.add-passages`](task.md) | Passages can’t be read or kept now. Nothing was written. |
 | `anchors-off` | [`task.create`](task.md) | Passages can’t be read or kept now. Nothing was written. |
@@ -540,6 +541,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-folder` | [`project.create`](project.md) | There is no such folder |
 | `no-folder` | [`project.open-new`](project.md) | There is no such folder |
 | `no-footnote` | [`cite.update-citation`](cite.md) | The note has no such footnote. |
+| `no-git` | [`guard.found-team`](guard.md) | A team workspace needs a Git remote, and this vault has none yet. Create a Git repository and connect a remote first. |
 | `no-group` | [`identity.delete-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-group` | [`identity.update-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-headings` | [`compose.split`](compose.md) | This note has no headings to split at. |
@@ -739,7 +741,10 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`agent.keep-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.place-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.md) | Only Orbit itself records this |
+| `not-allowed` | [`anchor.scrub-seen`](anchor.md) | Only Orbit itself removes remembered passage places. |
 | `not-allowed` | [`comment.resolve`](comment.md) | You cannot resolve these threads together. |
+| `not-allowed` | [`inbox.scrub-reports`](inbox.md) | Only Orbit itself removes completion reports. |
+| `not-allowed` | [`inbox.scrub-snapshots`](inbox.md) | Only Orbit itself cleans cached inbox views. |
 | `not-allowed` | [`logs.record-incident`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.record-run`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.scrub-incidents`](logs.md) | Only Orbit itself records program log entries. |
@@ -1044,6 +1049,7 @@ Refusal codes declared by the kernel and by module operations.
 | `private` | [`template.create`](template.md) | This note is not known to be shared. Choose a private template folder. |
 | `private` | [`template.create-note`](template.md) | The template or an included note is not shared. Choose a private note and deselect team tasks. |
 | `private` | [`template.insert`](template.md) | The template or an included note is not shared. Choose a private note and deselect team tasks. |
+| `private-in-git` | [`guard.found-team`](guard.md) | Git already holds private files, and everybody who joins would get them. Remove them from Git and its history first, or start with a new, empty repository. |
 | `private-source` | [`memory.confirm`](memory.md) | A shared memory can only cite sources that everybody can read. |
 | `private-source` | [`memory.create`](memory.md) | A shared memory can only cite sources that everybody can read. |
 | `private-source` | [`memory.replace`](memory.md) | A shared memory can only cite sources that everybody can read. |
@@ -1124,6 +1130,7 @@ Refusal codes declared by the kernel and by module operations.
 | `sent` | [`mention.store-sending`](mention.md) | This was already sent; no agent was asked again |
 | `several` | [`template.create-note`](template.md) | Several templates have this name; give the path. |
 | `several` | [`template.insert`](template.md) | Several templates have this name; give the path. |
+| `shallow` | [`guard.found-team`](guard.md) | This computer has only part of the Git history, so it cannot be checked. Fetch all of it first. |
 | `shape` | [`identity.create-group`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
 | `shape` | [`identity.create-member`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
 | `shape` | [`identity.join`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
@@ -1258,6 +1265,7 @@ Refusal codes declared by the kernel and by module operations.
 | `uncertain` | [`agent.confirm-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.drop-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.place-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
+| `unchecked` | [`guard.found-team`](guard.md) | The Git history could not be checked, so no team workspace was set up. Try again later. |
 | `unclear` | [`access.confirm-people`](access.md) | A name is unknown or shared by two people. Check their identities before confirming access. |
 | `unclear` | [`property.credit`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
 | `unclear` | [`property.hand-over`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
@@ -1304,6 +1312,7 @@ Refusal codes declared by the kernel and by module operations.
 | `unproven` | [`anchor.remove`](anchor.md) | This place is no longer certain; choose again |
 | `unproven` | [`comment.add-passage`](comment.md) | This place is no longer certain; choose again |
 | `unproven` | [`comment.create`](comment.md) | This place is no longer certain; choose again |
+| `unreachable` | [`guard.found-team`](guard.md) | The Git remote could not be reached. Check your connection and sign-in, then try again. |
 | `unread` | [`memory.merge`](memory.md) | There are details here that weren't read. Read them with memory.get first and pass its detailsDigest back |
 | `unread` | [`memory.update`](memory.md) | There are details here that weren't read. Read them with memory.get first and pass its detailsDigest back |
 | `unread` | [`metrics.run-count`](metrics.md) | Git’s history can’t be read right now. The numbers stay as they are; try again later. |

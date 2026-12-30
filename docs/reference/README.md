@@ -47,7 +47,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`genui`](genui.md) | Interactive blocks | Charts, numbers, contents, buttons and forms in a note, and ways to insert and change them. | [`component`](component.md), [`ops`](ops.md), [`ui`](ui.md) | Optional | 9 all |
 | [`git`](git.md) | Git | Uses Git to sync or to keep a separate backup and shows saved states and worktrees. | [`guard`](guard.md), `host`, [`sync`](sync.md) | Optional | 27 different |
 | [`graph`](graph.md) | Relations | Knows what belongs to what and what waits for what, and draws it from beginning to end. | [`board`](board.md), [`detail`](detail.md), [`task`](task.md) | Optional | 13 all, 2 different |
-| [`guard`](guard.md) | Protection | Keep files private and check unexpected deletions. | `host`, [`ops`](ops.md) | Always on | 9 all, 8 different |
+| [`guard`](guard.md) | Protection | Keep files private and check unexpected deletions. | `host`, [`ops`](ops.md) | Always on | 9 all, 9 different |
 | [`history`](history.md) | History | Shows how a note came to be what it is and brings back what it was. | [`docmodel`](docmodel.md) | Optional | 7 all, 1 different |
 | `host` | Host adapter | Is the only door to Obsidian, files, processes, the network, keys and the platform. | `jobs`, [`runtime`](runtime.md) | — | 3 all, 4 different |
 | [`identity`](identity.md) | Identity | Who acts here: I, my devices and my agents. | `host`, [`store`](store.md) | Always on | 19 all, 1 different |
@@ -69,7 +69,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`property`](property.md) | Properties | Reads, writes and tidies the properties at the head of a note after the workspace's own scheme. | [`access`](access.md), [`docmodel`](docmodel.md), [`document`](document.md) | Optional | 11 all, 1 different |
 | [`review`](review.md) | Reviews | Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) | Optional | 26 all, 2 different |
 | [`runtime`](runtime.md) | Runtime | Reads what each module declares and starts or stops modules in the order of their needs, by kind of workspace, platform and choice. | — | — | 9 all |
-| [`search`](search.md) | Search | Finds things in notes, attachments, tasks and comments. You and your agents use the same search. | [`docmodel`](docmodel.md), `jobs`, [`model`](model.md), [`store`](store.md) | Optional | 15 all, 6 different |
+| [`search`](search.md) | Search | Finds things in notes, attachments, tasks and comments. You and your agents use the same search. | [`docmodel`](docmodel.md), `jobs`, [`model`](model.md), [`store`](store.md) | Optional | 16 all, 6 different |
 | [`split`](split.md) | Split view | Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk. | [`ui`](ui.md) | Optional | 22 all, 4 different |
 | [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
 | [`sync`](sync.md) | Sync and backup | Keeps the devices of one vault in step and says truthfully where each file has arrived. | [`docmodel`](docmodel.md) | Optional | 21 all, 11 different |

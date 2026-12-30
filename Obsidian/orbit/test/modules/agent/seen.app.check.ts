@@ -1,4 +1,5 @@
-// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide|hidden|given [folder for pictures]; the parts can run side by side
+// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers (the parts can run side by side): node test/modules/agent/seen.app.check.ts [grow|stop|restart|task|decide|hidden|given] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { asks, type AnswerPlace } from "../../../src/contracts/mention.ts";
@@ -14,7 +15,7 @@ const TABLE_TREE = parse(TABLE);
 const CELL_AT = placeOf(TABLE_TREE, "file:table", spotOf([unitsOf(TABLE_TREE).all.at(-1)!.block.children[2]!])).slice("file:table".length);
 
 export const appParts = ["grow", "stop", "restart", "task", "decide", "hidden", "given"] as const;
-const [part = appParts[0], shots] = process.argv.slice(2);
+const { part, shots } = appCheckArgs(appParts);
 const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n", "Notes/Table.md": TABLE } });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "seen-"));

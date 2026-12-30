@@ -1,10 +1,12 @@
-// The page of a project in the real Obsidian, from a task and back, mostly by keyboard: node test/modules/project/project.app.check.ts [folder for pictures] [en|zh]
+// The page of a project in the real Obsidian, from a task and back, mostly by keyboard: node test/modules/project/project.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] || process.env["ORBIT_GATE_OUT"], language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const { part: language, shots } = appCheckArgs(appParts);
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const name = say("春季观鸟手册", "Spring bird guide"), plates = say("整理第三篇的图版", "Sort the plates of chapter three"), first = say("画海图", "Draw the chart"), second = say("量潮位", "Measure the tide");
 const notes = Object.fromEntries(Array.from({ length: 24 }, (_, n) => [`Guides/Harbour/${say("笔记", "Note")} ${n + 1}.md`, "# Note\n"]));

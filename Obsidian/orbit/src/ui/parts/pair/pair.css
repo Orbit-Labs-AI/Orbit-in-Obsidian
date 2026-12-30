@@ -14,6 +14,11 @@
     gap: 8px;
   }
 
+  .orbit-pair-half > .orbit-button {
+    justify-self: start;
+    margin-inline-start: -10px;
+  }
+
   .orbit-pair-half + .orbit-pair-half {
     padding-block-start: 20px;
     border-block-start: 1px solid var(--orbit-line);

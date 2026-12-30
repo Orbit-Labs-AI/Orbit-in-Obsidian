@@ -7,6 +7,7 @@ import {
   type HeldConfigReason, type PinMethod, type SignerState,
 } from "./guard-team-policy.ts";
 import { maintainers, type Maintainers } from "./maintainers.ts";
+import { clipboard } from "./services.ts";
 import { oldWriter } from "./old-records.ts";
 
 export * from "./guard-team-policy.ts";
@@ -404,6 +405,107 @@ export const beginTeam = operation({
     : `Become the first super administrator. Additional private folder: ${folder || "none"}.`,
 });
 
+/* ---- A personal vault becomes a team space ---- */
+
+export const foundTeamReasons = ["no-git", "unreachable", "shallow", "already-team", "private-in-git", "unchecked"] as const;
+export type FoundTeamReason = typeof foundTeamReasons[number];
+/** Why it can't be done now, each with the way out. The vault stays as it is. */
+export const foundTeamStops: Readonly<Record<FoundTeamReason, Words>> = {
+  "no-git": {
+    zh: "团队空间需要 Git 远程仓库，这个仓库还没有。请先用 Git 建立仓库并连接远程仓库。",
+    en: "A team workspace needs a Git remote, and this vault has none yet. Create a Git repository and connect a remote first.",
+  },
+  unreachable: {
+    zh: "无法连接 Git 远程仓库。请检查网络和登录状态，然后重试。",
+    en: "The Git remote could not be reached. Check your connection and sign-in, then try again.",
+  },
+  shallow: {
+    zh: "这台电脑只有部分 Git 历史，无法核对。请先拉取完整历史。",
+    en: "This computer has only part of the Git history, so it cannot be checked. Fetch all of it first.",
+  },
+  "already-team": {
+    zh: "这个 Git 仓库已经是团队空间。请克隆它，并在打开时选择“新使用者”加入。",
+    en: "This Git repository already is a team workspace. Clone it and choose “Somebody new” when you open it.",
+  },
+  "private-in-git": {
+    zh: "Git 中已有私密文件，加入的人都会得到它们。请先将它们从 Git 及其历史中移除，或换用一个新的空仓库。",
+    en: "Git already holds private files, and everybody who joins would get them. Remove them from Git and its history first, or start with a new, empty repository.",
+  },
+  unchecked: {
+    zh: "无法核对 Git 历史，因此没有建立团队空间。请稍后重试。",
+    en: "The Git history could not be checked, so no team workspace was set up. Try again later.",
+  },
+};
+
+export interface FoundTeamState {
+  /** Null: it can be done. */
+  readonly why: FoundTeamReason | null;
+  /** The remote as a person knows it, never with a name or password in it. */
+  readonly remote: string | null;
+  /** Off: Orbit's Git sync is switched on with the founding. */
+  readonly syncOn: boolean;
+  /** How many private files Git already holds. */
+  readonly privateFiles: number;
+}
+
+export interface TeamFoundHost {
+  /** Only looks. Nothing is written, neither here nor at the remote. */
+  look(folder: string, signal: AbortSignal): Promise<FoundTeamState>;
+  /** Looks once more and writes the marker as the very last step; Orbit then starts itself anew. A reason leaves the vault as it was. */
+  found(wish: { readonly name: string; readonly called: string; readonly folder: string }, signal: AbortSignal): Promise<FoundTeamReason | null>;
+}
+
+export const teamFoundHost = service<TeamFoundHost>("host.team-found", {
+  zh: "请在能使用 Git 的电脑上建立团队空间。",
+  en: "Set up a team workspace on a computer that can use Git.",
+}, ["guard"]);
+
+const soloComputer = { workspace: "solo", device: "computer" } as const;
+const extraFolder = text(201, { zh: "额外的私有文件夹，留空表示没有", en: "Additional private folder, blank for none" });
+
+export const foundTeamStatus = operation({
+  id: "guard.found-team-status", feature: "guard.found-team", does: "read", agent: "may",
+  when: soloComputer, uses: [teamFoundHost],
+  name: { zh: "查看能否建立团队空间", en: "Check whether a team workspace can be set up" },
+  what: {
+    zh: "核对 Git 远程仓库、历史和私有文件夹，不写入任何内容。",
+    en: "Checks the Git remote, its history and the private folders, and writes nothing.",
+  },
+  input: shape({ folder: maybe(extraFolder) }),
+  output: shape({ why: orNull(one(foundTeamReasons)), remote: orNull(text(1_000)), syncOn: flag(), privateFiles: count }),
+});
+
+export const foundTeam = operation({
+  id: "guard.found-team", feature: "guard.found-team", does: "reach", agent: "never",
+  when: soloComputer, uses: [teamFoundHost],
+  name: { zh: "建立团队空间", en: "Set up a team workspace" },
+  what: {
+    zh: "把这个仓库变成团队空间，并以这个名字成为首位超级管理员。",
+    en: "Turns this vault into a team workspace, with you under this name as its first super administrator.",
+  },
+  input: shape({
+    name: text(80, { zh: "团队名称", en: "Team name" }),
+    called: text(80, { zh: "我的名字", en: "My name" }),
+    folder: extraFolder,
+  }),
+  output: shape({}),
+  refuses: foundTeamStops,
+  says: ({ name }, language) => language === "zh" ? `建立团队空间“${name}”` : `Set up the team workspace “${name}”`,
+});
+
+export const copyInvite = operation({
+  id: "guard.copy-invite", feature: "guard.found-team", does: "reach", agent: "may",
+  when: teamOnly, uses: [clipboard],
+  name: { zh: "复制邀请链接", en: "Copy invitation link" },
+  what: {
+    zh: "生成团队邀请链接，本人操作时复制到剪贴板。",
+    en: "Builds the team invitation link and copies it to the clipboard for a person.",
+  },
+  input: shape({}),
+  output: shape({ address: text(4096) }),
+  says: (_, language) => language === "zh" ? "复制邀请链接" : "Copy invitation link",
+});
+
 export const teamGuardStatus = operation({
   id: "guard.team-status", feature: "guard.hand-over-maintainers", does: "read", agent: "may", when: teamOnly,
   name: { zh: "查看保护规则与验证状态", en: "Check protection and verification status" },
@@ -652,7 +754,7 @@ export const runInstallPreflight = operation({
 /* ---- Views, Settings Parts & Dialogs (one-centre.md) ---- */
 
 export const teamProtectionPart = settingsPart({
-  id: "guard.team-protection", feature: "guard.protected-paths", at: "team/team-ways",
+  id: "guard.team-protection", feature: "guard.protected-paths", at: "team",
   when: teamOnly,
   name: { zh: "保护规则与签名", en: "Protection rules and signing" },
   icon: "shield-check",
@@ -661,6 +763,11 @@ export const teamProtectionPart = settingsPart({
 export const beginTeamDialog = dialog({
   id: "guard.begin-team-dialog", feature: "guard.hand-over-maintainers", when: teamOnly,
   name: beginTeam.name, icon: "user-round-plus", size: "small", input: shape({}),
+});
+
+export const foundTeamDialog = dialog({
+  id: "guard.found-team-dialog", feature: "guard.found-team", when: soloComputer,
+  name: foundTeam.name, icon: "users", size: "small", input: shape({}),
 });
 
 export const handOverDialog = dialog({
@@ -690,7 +797,6 @@ export const signersDialog = dialog({
 export const importApprovedBuilds = oldWriter(approvedBuilds, "guard.unapproved-plugins");
 export const importMaintainers = oldWriter(maintainerRoster, "guard.hand-over-maintainers");
 export const importProtected = oldWriter(protectedRules, "guard.protected-paths");
-export const importSignerPin = oldWriter(signerPin, "guard.maintainer-signatures");
 export const importSigners = oldWriter(teamSigners, "guard.maintainer-signatures");
 
 export const guardOldOperations = {
@@ -700,8 +806,6 @@ export const guardOldOperations = {
   importMaintainersSolo: importMaintainers.solo,
   importProtectedTeam: importProtected.team,
   importProtectedSolo: importProtected.solo,
-  importSignerPinTeam: importSignerPin.team,
-  importSignerPinSolo: importSignerPin.solo,
   importSignersTeam: importSigners.team,
   importSignersSolo: importSigners.solo,
 } as const;

@@ -7,6 +7,7 @@ import { paths } from "../imports.ts";
 const names: Readonly<Record<string, string>> = {
   "Orbit in Obsidian": "The full product name in the glossary",
   Orbit: "The product's short name",
+  "Orbit-Ob": "The folder in which Orbit keeps its records",
   Personal: "The earlier Personal edition named in the record claim",
   MCP: "Model Context Protocol",
   Antigravity: "The external program named in the connection list",
@@ -119,6 +120,7 @@ const names: Readonly<Record<string, string>> = {
   "Git LFS": "Git's large file extension",
   "https://api.github.com": "The address of GitHub's public API",
   "Orbit/private/": "The vault directory to check before sharing",
+  "Private/": "The default folder that stays on this device",
   "Orbit/log": "The on-disk record directory",
   ".git/orbit-sync/kept": "The legacy backup directory",
   ".trash": "The name of the vault trash folder",

@@ -189,7 +189,7 @@ export const lintModule = contract({
   gives: [
     findingsView,
     give(noteMarks, { id: "lint.marks", feature: "lint.in-text", data: { order: 90 } }),
-    way("menu", openChecks, { id: "lint.open-file", at: "file", only: ["note", "folder"], group: "open", icon, name: { zh: "检查有没有问题", en: "Check for problems" } }),
+    way("menu", openChecks, { id: "lint.open-file", at: "file", only: ["note", "folder"], group: "open", icon, name: { zh: "检查有没有问题", en: "Check for problems" }, menuGroup: 1, menuOrder: 30 }),
     command(openChecks, { id: "lint.open-note", input: {}, icon, needs: "note", name: { zh: "检查这篇笔记", en: "Check this note" } }),
     command(openChecks, { id: "lint.open-vault", input: { path: "" }, icon, name: { zh: "检查整个仓库", en: "Check the whole vault" } }),
     give(lintRules, { id: "lint.rules", feature: "lint.rules", data: { rules: noteRules } }),

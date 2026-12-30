@@ -1,4 +1,5 @@
-// What somebody typed is there again after the web view was killed, in every field with a draft: node test/modules/editor/kill.app.check.ts [phone | tablet]
+// What somebody typed is there again after the web view was killed, in every field with a draft: node test/modules/editor/kill.app.check.ts [phone|tablet] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -6,8 +7,7 @@ import { walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["phone", "tablet"] as const;
-const form = appParts.find(name => name === (process.argv[2] ?? "phone"));
-if (!form) throw new Error("Choose " + appParts.join(" or "));
+const { part: form } = appCheckArgs(appParts);
 
 const session = await openOrbitApp({ name: "editor-kill-" + form, deadlineMs: 195_000, seedFiles: { "Forms.md": "# Forms\n" } });
 const hand = new Touch(session), cdp = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params);

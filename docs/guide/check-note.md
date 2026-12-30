@@ -14,7 +14,7 @@ With **Mark problems in notes** on, press an underlined passage to see what is w
 
 Read the proposed repair before you choose it. If a paragraph of ordinary text follows the code, close the block before that paragraph rather than at the end of the note. The message after a repair offers **Undo**.
 
-Under **More actions** you can apply the first proposed repair to each fixable finding of the same kind in this note. If the changes need different answers, work through them one at a time.
+Under **More** you can apply the first proposed repair to each fixable finding of the same kind in this note. If the changes need different answers, work through them one at a time.
 
 Choose **Stop showing** to set those words aside on this device. To see them again, open **Rules** and choose **Show again**. You can also switch off a rule there. Orbit always checks for merge conflicts.
 

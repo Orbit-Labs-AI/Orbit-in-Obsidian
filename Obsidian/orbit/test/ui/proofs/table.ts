@@ -320,4 +320,26 @@ export const table: readonly Proof[] = [
     await screen.rest(30);
     assert.deepEqual(await screen.run(names), ["标题", "列c", "列b", "列a"]);
   } },
+  { name: "on a tablet a finger sees no acts column at rest, a row is one line high, and a held row opens its acts", async run({ screen }) {
+    await screen.size(768, 1000, true);
+    await screen.run(() => {
+      orbit.clear();
+      const rows = [{ id: "r1", name: "Check the tide table" }, { id: "r2", name: "Redraw the chart" }];
+      const act = (id: string, label: readonly [string, string]) => ({ id, icon: "check", label, onPress: () => {} });
+      orbit.stand("finger-tablet", () => orbit.table({ label: ["行", "Rows"], empty: ["没有", "None"], place: "finger-tablet", rows, id: row => row.id, name: row => row.name,
+        facts: [{ id: "due", name: ["截止", "Due"] as const, width: 120, end: true, draw: () => "1月4日" }],
+        actions: () => [act("open", ["打开", "Open"]), act("archive", ["归档", "Archive"])], onOpen: () => {},
+      }), "width:720px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")].map(row => ({
+      high: Math.round(row.getBoundingClientRect().height),
+      acts: row.querySelectorAll(".orbit-table-actions").length,
+      boxes: [...row.querySelectorAll<HTMLElement>(".orbit-stem-pick")].filter(one => one.checkVisibility()).length,
+    })));
+    assert.deepEqual(seen, [{ high: 44, acts: 0, boxes: 0 }, { high: 44, acts: 0, boxes: 0 }]);
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-table-line[data-kind=row] .orbit-table-words")!.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" })); });
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind=popover] button")].map(one => one.textContent?.trim())), ["打开", "归档"]);
+  } },
 ];

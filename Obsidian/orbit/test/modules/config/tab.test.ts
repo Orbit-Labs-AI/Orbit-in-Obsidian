@@ -610,12 +610,12 @@ test("blank or invalid preference inputs keep their previous value before commit
     assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "typing a blank or invalid value stores nothing");
     assert.deepEqual(stay.stats.updateCalls, [], "no write is sent before commit");
     assert.equal(row.input.value, one.typed, "an invalid edit stays visible so it can be corrected");
-    assert.ok(problemOnScreen().includes(one.problem), `${one.setting.id} says why the value can't be saved`);
+    assert.equal(problemOnScreen().includes(one.problem), false, "typing alone does not show a problem");
     row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     assert.deepEqual(stay.stats.updateCalls, [], "a commit attempt with a blank or invalid value sends no write");
     assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "the stored value is still the previous one");
-    assert.ok(problemOnScreen().includes(one.problem), "the field still says why it can't be saved");
+    assert.ok(problemOnScreen().includes(one.problem), `${one.setting.id} says why the value can't be saved`);
     await closeRow(row);
 
     const again = await openRow(stay.stay, one.setting);
@@ -1030,5 +1030,5 @@ test("firstStart closes its dialog and does not invoke finishStart after stay.si
 test("config module skill text names only declared operations (ui-90)", () => {
   const text = `${configContract.skill?.zh ?? ""} ${configContract.skill?.en ?? ""}`;
   assert.doesNotMatch(text, /\bconfig\.(list|explain)\b/);
-  assert.match(text, /\bconfig\.open\b/);
+  assert.match(text, /\bconfig\.update\b/);
 });

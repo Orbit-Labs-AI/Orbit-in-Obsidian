@@ -79,8 +79,9 @@ export class Rows {
   open = (row: Row, beside = false) => this.board.open(row.item, beside)
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
-    const today = this.board.layout.peek() === "today"
-    if (row.item.status === "archived" || today && !this.board.phone.peek() || actions.length === 1) return actions
+    const today = this.board.layout.peek() === "today", win = this.board.surface.ground.win.peek()
+    const finger = typeof win.matchMedia === "function" && win.matchMedia("(hover: none)").matches
+    if (row.item.status === "archived" || today && !(this.board.phone.peek() || finger) || actions.length === 1) return actions
     const chooseAction = {
       id: "choose-several",
       icon: "check-check",

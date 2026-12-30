@@ -122,6 +122,7 @@ export const collaborationPages: readonly Page[] = [
       words("对所有成员都有效的规则和约定，由维护者修改", "rules and arrangements for all members, changed by maintainers")
     ],
     "parts": [
+      "guard.team-protection",
       "config.shared"
     ],
     "groups": [

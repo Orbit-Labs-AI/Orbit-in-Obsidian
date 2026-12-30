@@ -30,13 +30,17 @@ export async function pressCommentAction(session: OrbitAppSession, labels: reado
   const find = (selector: string, names: readonly string[]) => [...document.querySelectorAll<HTMLElement>(selector)].find(one =>
     one.getClientRects().length && getComputedStyle(one).visibility === "visible" &&
     [one.getAttribute("aria-label"), one.textContent?.trim(), one.innerText.trim()].some(name => name && names.includes(name)));
-  const menu = ["More", "更多", "More actions", "更多操作"];
+  const menu = ["More", "更多"];
   const visible = await hand.run(selector => [...document.querySelectorAll<HTMLElement>(selector)]
     .filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible")
     .flatMap(one => [one.getAttribute("aria-label"), one.textContent?.trim(), one.innerText.trim()]), buttons);
   const direct = labels.some(label => visible.includes(label));
-  if (!direct) await hand.reach("More actions", find, buttons, menu);
+  if (!direct) await hand.reach("More", find, buttons, menu);
   await hand.reach(labels.join(" / "), find, direct ? buttons : '[role="menu"] [role="menuitem"]', labels);
+}
+
+export async function pressThreadBack(session: OrbitAppSession, scope = ".orbit-dialog") {
+  await pressCommentAction(session, ["All threads", "全部讨论"], scope + " .orbit-thread-foot-extra");
 }
 
 export async function chooseStatus(session: OrbitAppSession, scope: string, names: readonly string[]) {
