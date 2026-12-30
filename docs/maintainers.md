@@ -1,10 +1,10 @@
-# Orbit in Obsidian for maintainers
+# Maintaining a team workspace in Orbit
 
 English | [简体中文](maintainers.zh-CN.md)
 
-This handbook is for people who set up and administer a shared team workspace inside Orbit in Obsidian. It covers authority, protected paths, updates, cleanups, offboarding, and incident handling. Maintaining the open-source repository on GitHub is a separate role: its roster lives in root [MAINTAINERS.md](../MAINTAINERS.md) and its rules in [GOVERNANCE.md](../GOVERNANCE.md). Guides for individual contributors working in a shared vault are indexed on [Team guide](team.md).
+To set up a shared vault, start with [team setup](guide/lead-start.md). For an existing team, check [who can change what](#maintainer-responsibilities-and-boundaries) before inviting people or changing access. Members can use the [team guide](team.md). If you maintain Orbit's source code on GitHub, see the [repository guides](#maintaining-the-source-repository).
 
-> Preview safety: administer team workspaces only on synthetic test vaults during the preview. Require head-specific review and a verified build for any package you ask your group to install, and never trust plugin files carried only by Git sync.
+> During the preview, use only a synthetic test vault. Ask members to install only a verified build reviewed at its exact commit. Git sync alone does not establish that plugin files are trustworthy.
 
 <!-- guide:start -->
 ## Start here
@@ -42,101 +42,81 @@ This handbook is for people who set up and administer a shared team workspace in
 
 ## Maintainer responsibilities and boundaries
 
-Three different authorities meet around a shared vault. Keeping them separate prevents dangerous assumptions:
+A workspace maintainer manages team settings, policies, protected paths, folder rules, the team startup list, GitHub repository connections, shared Obsidian configuration, and obsolete files. Check the roster in `guard.maintainers`.
 
-| Authority | What it controls | What it does not control |
-| --- | --- | --- |
-| Vault **Maintainer** (listed in team roster `guard.maintainers`) | Team settings, shared policies, protected paths, folder edit rules, team startup list, team GitHub repository bindings, shared Obsidian configuration files, and obsolete-file cleanup. | Cannot read a person's device-only private records, change another person's personal startup list or saved view, take back someone's review decision, grant model-sending consent for someone else, or revoke GitHub repository access. |
-| Single **Super administrator** | Everything a maintainer can do, plus opening **Hand over maintainers** to add or remove maintainers and **Transfer authority** to hand over super-administrator status. | Same data-privacy and human-only decision limits as above; authority is recorded in signed team records, not by self-declaration. |
-| GitHub Repository maintainer (roster in [MAINTAINERS.md](../MAINTAINERS.md)) | Source code merges to `next`, labels and issues, releases, and repository governance on GitHub. | Has no automatic authority inside any team's vault, and no right to read private vault content because they maintain the code. |
+A team has one verified **Super administrator**. Only that person can open **Hand over maintainers** to add or remove maintainers or use **Transfer authority** to name a successor. These powers come from signed team records. Maintaining Orbit's GitHub repository grants no access to a team's vault.
 
-Before asking your team to rely on a maintainer action, verify these hard limits in current behavior:
+Neither workspace maintainers nor the super administrator can read another person's device-only records, change their personal startup list or saved views, withdraw their review decision, or consent to sending their data to a model. Agents cannot give a final review verdict, grant that consent, or confirm mass deletion.
 
-- Device removal in Orbit stops agent requests after removal syncs; it never deletes files already cloned on another machine and never revokes GitHub credentials. File access ends only when you also revoke repository access on your Git host.
-- Folder rules apply inside Orbit and hold unauthorized Git sync edits on desktop. They cannot stop someone with filesystem or shell access from editing files with another editor or pushing from another Git program.
-- An agent never approves a review on a person's behalf (`review.people-decide`), never grants model-sending consent (`model.create-consent` has `agent: "never"`), and never confirms a mass-deletion batch.
+Folder rules apply inside Orbit. On desktop, Orbit can hold incoming Git changes that violate them. They cannot prevent someone with file or shell access from editing or pushing through another program. Removing a device in Orbit does not revoke GitHub access or erase an existing clone.
 
-## First-day setup checklist
+## Before inviting the team
 
-1. Verify Git topology and ignore rules. Vault root is a Git repository root with a configured remote and pushed branch. Every computer uses a full clone, not shallow. `Orbit-Ob/` is tracked for shared logs while `/Orbit-Ob/private/` and legacy `/Orbit/private/` are explicitly ignored by specific rules. Obsidian Sync is disconnected from this vault so Git sync is not blocked.
-2. Verify your own device and maintainer standing. Compare codes under **Identity and devices** with another confirmed maintainer so your device is confirmed on both sides. Confirm the team roster in `guard.maintainers` shows the right people and that only one verified **Super administrator** holds handover authority.
-3. Pin signing trust correctly. Trusted maintainer keys come from signed team records (`guard.signers`) and are pinned on each device in `guard.signer-pin`; do not paste signing keys from chat messages. If you turn on signed maintainer edits or **Check protection before Git commits**, test SSH commit signing on each maintainer's computer, remembering that phones verify via signed device keys and do not run Git hooks or SSH signing.
-4. Set protection before inviting everyone. Choose folder owners in **Who can edit…**, decide deliberately between reminder mode and **Enforce folder edit rules**, add **Protected paths** (for example root instruction or tooling files), and decide whether **Restrict top-level folders to maintainers** fits your workflow. Add fallback protections for a vault whose legacy policy files are still unproven: unproven policies restrict edits rather than silently granting everyone write access.
-5. Confirm private-folder policy. Check **Additional private folder** in **Sync and backup** (maintainer-only, default none). Resetting it to default does not pause uploads, but an unreadable legacy protection file pauses uploads until a maintainer confirms a folder or confirms none. Test with a synthetic secret file that it stays on the machine or lands under the verified private folder — never use a real secret as a test probe.
-6. Set mass-deletion limits on every device. Review **Mass-deletion limit** (`guard.deletion-limit`, default 100 per 10 minutes, range 0 to 100). In the current settings UI this saves to **On all your devices** (personal layer), not the team layer, so ask each member to set an appropriate limit on their own account and verify the lowest applicable limit behavior in a disposable clone.
+1. Use a full clone on every computer. The vault folder must be the Git repository root, with a remote and a pushed branch. Disconnect Obsidian Sync for this vault before enabling Git sync.
+2. Track the shared records under `Orbit-Ob/`. Explicitly ignore `/Orbit-Ob/private/` and the older `/Orbit/private/`. Use **Update Orbit .gitignore rules** for Orbit's managed block. If you edited it by hand, run the sync check before committing.
+3. In **Identity and devices**, [compare device codes](guide/lead-start.md#confirm-their-devices) with another confirmed maintainer when available. Confirm each other's devices and check the roster. Use the signed team keys in `guard.signers`, pinned per device in `guard.signer-pin`. Never copy signing keys from a chat.
+4. In Orbit settings, open **Team**, then **Protection rules and signing**. Set **Protected paths** for files such as root instructions and tool configuration. Decide whether to **Restrict top-level folders to maintainers**. If you require signed edits or enable **Check protection before Git commits**, test SSH commit signing on each maintainer's computer. Phones verify device signatures but do not run Git hooks or sign commits with SSH.
+5. Open **Who can edit…** from a folder or note menu. Assign folder owners and choose reminders or **Enforce folder edit rules**. Until Orbit can verify earlier policies, it restricts edits. See [folder rules and exceptions](guide/lead-rules.md).
+
+### Private folders and deletion limits
+
+In **Sync and backup**, only a maintainer can set **Additional private folder**. The default is none. Resetting to that default does not pause uploads. If the choice is unconfirmed, choices conflict, or an older protection file cannot be read, resolve the problem and confirm a folder or explicitly choose none. Uploads wait; incoming changes can still arrive. Test with a dummy file, never a real secret, and verify that it stays private.
+
+Have each member check **Mass-deletion limit** in the same settings. Its scope is **On all your devices**: `guard.deletion-limit` belongs to the person, not the team. The default is 100 files in 10 minutes, adjustable from 0 to 100. Test the lowest applicable limit in a disposable clone.
 
 ## Sharing Obsidian settings and appearance
 
-Maintainers can share scrubbed Obsidian configuration files through `config.share-obsidian` (team maintainer scope, `agent: "asks"`, so an agent must ask before running it). Accepted kinds are `config`, `snippet`, and `theme`; content is capped at 500,000 characters. Orbit removes a defined set of sensitive fields and returns them in `removed` alongside `path`.
+Before sharing, inspect and clean the file yourself. Remove tokens, local paths, and personal accounts from plugin data. Orbit strips only fields on its built-in list.
 
-Treat that return value as a review checklist, not a formality:
+A maintainer can share `config`, `snippet`, or `theme` content up to 500,000 characters with `config.share-obsidian`. An agent must ask first. Check the returned `path` and `removed` list against the shared file to see what remains.
 
-- Open the shared file in the team view and read `removed` to confirm what was stripped. A field outside the built-in scrub list is still in the file.
-- Never share raw vault-local plugin data files that contain tokens, local paths, or member-specific accounts unless you have inspected and cleaned the content yourself.
-- Members can keep personal appearance adjustments on top of team appearance: Orbit stores device differences in `config.appearance-state` (`overrides`, `base`, `saved`, and `hotkeysBase`), and a member can run **Revert to team appearance** (`config.revert-appearance`) to clear local overrides. Member locks and team suggestions follow the scope labels explained in [Join a team](guide/join.md#what-the-team-sets-and-what-stays-yours).
+Members can keep their own appearance adjustments or choose **Revert to team appearance** (`config.revert-appearance`). Orbit stores local differences in `config.appearance-state` (`overrides`, `base`, `saved`, `hotkeysBase`). See [which settings a team can lock](guide/join.md#what-the-team-sets-and-what-stays-yours).
 
 ## Updates and version coordination
 
-Use **Maintenance** → **Version and updates** for any build you ask members to install.
+Schedule the switch for the same day. Keep the previous plugin archive and a full vault backup outside sync until every active device has restarted and synced.
 
-1. Press **Check for updates**. Orbit compares local `main.js`, `manifest.json`, and `styles.css` against official Orbit release metadata, SHA-256 checksums, and minimum Obsidian version. Synced plugin files alone are never treated as trusted, and when the device is offline the check stays offline instead of guessing.
-2. Open **Release notes**, **Update guide**, or press **Copy update prompt** under **Notes and guide** so every member reads the same limitations and steps before updating.
-3. Once verified new files are in place on a computer, press **Restart when idle**. Orbit restarts only on that person's press, waits for running work and unsent drafts (pausing after a minute with **Keep waiting** and **Cancel restart**), saves open tabs, verifies the files again, and restarts.
-4. Before any store or decision-format upgrade, open migration details and read the device readiness list: each member's reported build, decision format, store compatibility, tie-breaker, maintainers, and any unreadable files. Decision format 2 requires a compatible device for every member; a store upgrade requires every recently active device to be compatible. Until old active devices update, format upgrades stay blocked and newer records wait for them.
-5. Coordinate the team's switch on the same day. Keep the previous plugin archive and a full backup of the vault outside sync until every active device has restarted cleanly and synced.
+1. In **Maintenance**, open **Version and updates** and follow [the update steps](guide/lead-care.md#bring-a-new-version-to-everybody). Each member must verify the installed files and request their own restart. An offline check cannot establish that an update is available.
+2. Before changing formats, review migration details for each device's build, decision format, and store compatibility. Check the tie-breaker, maintainers, and unreadable files.
+3. Decision format 2 needs a compatible device for every member. A store upgrade needs every recently active device to be compatible. Wait for older devices to update; newer records and format changes wait too.
 
-## Review queues, deletions, and cleanups
+## When sync holds a change
 
-- Incoming commits crossing edit rules. A maintainer can review incoming Git commits that crossed current edit rules even when the author's GitHub login is unknown. Clearing a reviewed entry records your review without changing files or undoing commits. For files held locally under edit rules, review **Files that aren't in step** on **Sync** and let permissions settle before retrying.
-- Mass deletions and bulk reverts. Holds apply in either direction when missing files exceed **Mass-deletion limit** in 10 minutes, when a shared record disappears without proof its acts survive compaction, or on bulk returns to earlier versions. Moving one-to-one to another permitted shared path is not a deletion; moving a shared file into a private or Git-ignored folder removes its shared copy while keeping local source. In the sync file list, choose **Restore the files**, **Confirm the deletion**, or (for earlier versions) **Use the server's version** and **Send these changes**. Only a person in the window can confirm, the choice covers only the exact reviewed versions, and any file change or session end requires review again.
-- Items without a current note. For archived or deleted notes with open items, stopped moves, or expired archived files, Orbit puts one summary entry in the inbox of whoever may decide and sends a new one only when more items appear. Each device computes this on its own without electing a coordinator. Members can use **Items and files to decide about** under **Archive, trash and attachments** in settings to Archive or Keep an orphaned item, retry a stopped move, or open archived and deleted files to **Restore**.
-- Undo and permanent removal. Undo checks current rules and leaves newer field values untouched; an agent can undo only its own changes. Records erased permanently cannot be restored, and locally erased-record cleanup also clears follow-up questions, proposals, and change plans on that device for the affected requests. Neither undo nor deletion removes already-pushed text from Git history on a remote server.
+- For an incoming commit that crossed an edit rule, a maintainer may record a review even if the GitHub login is unknown. Clearing the entry neither changes files nor undoes the commit. In **Sync**, check **Files that aren't in step**. Resolve the permissions before retrying.
+- Git sync pauses deletions or bulk reversions in either direction when they exceed the limit. It also pauses if a shared record disappears without proof that its operations survived compaction. A move to another permitted shared path is not a deletion. A move to a private or ignored folder removes the shared copy but keeps the local file.
+- [Review the affected versions](guide/lead-care.md#bring-back-what-was-deleted) before restoring files or confirming a batch. Only a person can confirm in the window. Review again if any file changes or the session ends.
 
 ## Cleaning up obsolete shared files
 
-After migration has finished, sync is settled, active devices are compatible, and you are on a computer with Git sync:
+After migration, wait for sync to settle and check that active devices are compatible. Follow [the cleanup steps](guide/lead-care.md#clean-up) on a computer with Git sync. Review paths and sizes before removing retired indexes and inactive device markers in one commit. If the preview expires or files, permissions, device activity, or the branch change, preview again. Notes, records, settings, unsynced changes, and local copies remain. Git history retains the removed markers.
 
-1. Open **Maintenance**, expand the advanced tools, and press **Review files** beside **Obsolete shared files**.
-2. Inspect the listed paths and sizes. Orbit targets retired indexes and silent device markers — never notes or live settings.
-3. Press **Remove in one commit** to remove only that unchanged set from the shared branch while sync is held.
-4. If files, device activity, permissions, or the branch change before confirmation, or the preview expires, review the set again instead of forcing the old preview. Notes, records, settings, unsynced changes, and local copies stay in place, and Git history keeps a copy of removed markers.
+For inbox reminders about items without notes, stopped moves, or expired archives, open **Archive, trash and attachments** in settings and choose **Items and files to decide about**. Archive or keep the item, retry the move, or open the archived or deleted file and choose **Restore**.
 
-## Offboarding a departing member or lost device
+Undo checks current permissions and preserves newer field values. Agents can undo only their own changes. Permanent erasure cannot be undone. Local cleanup also removes follow-up questions, proposals, and change plans for the affected requests on that device. Neither undo nor deletion removes text from remote Git history.
 
-Follow the full sequence in [Keep the team space healthy](guide/lead-care.md#when-somebody-leaves); partial steps leave access paths open:
+## When a member leaves or a device is lost
 
-1. Open **Identity and devices**, switch to **Members**, and mark the person with **Has left the team**. This mark by itself does not stop their devices.
-2. Under **Identity and devices**, press **Remove** on each of their devices. Removal stops the device here at once and on every other device that trusts yours after syncing. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; open Orbit on those peers and remove it there too if they do not sync promptly. Everything the member wrote stays, and a device removal cannot be undone even by restoring the person's name.
-3. Revoke GitHub repository access on GitHub for every removed account so it cannot clone, pull, or push again. Also revoke any shared deploy keys or GitHub personal access tokens that were shared with that machine or person.
-4. Reassign their open tasks, review what happens to notes they owned, and transfer maintainer duties before removing their maintainer role. Only the single verified **Super administrator** uses **Hand over maintainers** to remove maintainers or **Transfer authority** to change super administrator.
-5. Review remaining devices' trust settings. A removed device that restored from an older backup may show **Paused for other devices** and accept no agent requests until intentionally confirmed again on the genuine machine.
+1. If someone leaves, [mark their departure and remove each device](guide/lead-care.md#when-somebody-leaves). The mark alone does not stop requests. For a lost device, remove just that device in **Identity and devices**. Everything written on it remains. Restoring a name does not undo removal.
+2. Removal stops agent requests here immediately. Other devices that trust yours follow after sync. Check **Removed** for peers that still accept requests and remove the device there too if sync is delayed.
+3. Revoke the affected accounts' repository access on GitHub and revoke any shared deploy keys or access tokens. Existing clones remain readable.
+4. Reassign open tasks, note ownership, and maintainer duties before removing a maintainer. Arrange the handover with the super administrator.
+5. Check which devices remain trusted. After a backup is restored, Orbit may show **Paused for other devices** and refuse agent requests. Use **Confirm this device** only on the restored device after verifying it and its owner.
 
 ## Diagnostics and security incidents
 
-- Read local health first. **Maintenance** shows unreadable-record counts (`system.copy-report` is separate from viewing counts) and offers **Review problem** and **Rebuild caches**. Rebuild caches touches only local indexes, never notes, drafts, settings, or unsynced changes.
-- Export redacted logs safely. Under **Maintenance** → advanced tools → **Open log** beside **Device log**, review entries with **Search the device log**, then press **Copy for a report**. The clipboard JSON has `version` and up to 500 entries with UTC timestamps, containing only registered step IDs, levels, counts, and durations. Although the log omits note text and paths by construction, read surrounding text you paste with it before posting in a public issue.
-- Suspected private-data push to Git. Pause Git sync on affected devices (**Pause until I resume**), stop members from pushing, and preserve local evidence without posting private content publicly. Remember that removing a folder from HEAD does not remove it from prior commits, reflogs, forks, or other clones. Coordinate remote history cleanup with repository administrators and affected users in private.
-- Leaked API key or credential. Have the key owner press **Remove** on the account in Orbit so the key leaves device key storage (if keychain refuses, retry **Try removing again** until the row clears), then revoke or rotate the key on the provider's website. Changing or replacing a key in Orbit automatically invalidates prior model-sending consent.
-- Vulnerability reporting. Follow private reporting in [.github/SECURITY.md](../.github/SECURITY.md), never public issues. Project targets are acknowledgment within 3 business days, triage and initial plan within 7 days, and private preparation for critical or high fixes targeting 30 days where feasible — best-effort targets, not commercial SLAs.
+- In **Maintenance**, check unreadable records and choose **Review problem**. **Rebuild caches** rebuilds local indexes only, leaving notes, drafts, settings, and unsynced changes intact.
+- To inspect the **Device log**, expand the advanced tools, choose **Open log**, and use **Search the device log**. Only a person can choose **Copy for a report** (`system.copy-report`). The clipboard JSON includes `version` and up to 500 UTC-stamped entries with step IDs, levels, counts, and durations. It omits note text and paths. Check any surrounding text before posting.
+- If private data reached Git, choose **Pause until I resume** on affected devices. Ask members to stop pushing and preserve evidence locally. Removing the latest copy leaves earlier commits, reflogs, forks, and clones. Coordinate any history cleanup privately with repository administrators and the people affected.
+- If a key leaked, have its owner revoke or rotate it with the provider. In Orbit, choose **Remove** on the account. If key storage refuses, use **Try removing again** until the row clears. Changing or replacing the key invalidates earlier consent to send data to the model.
+- Report vulnerabilities [privately](../.github/SECURITY.md), never in a public issue. The project aims to acknowledge reports within 3 business days, assess them and propose a plan within 7 days, and prepare critical or high-severity fixes privately within 30 days where feasible. These are targets, not guarantees.
 
-## Repository engineering, governance, and CI
+## Maintaining the source repository
 
-Repository maintainers and coding agents working on Orbit itself use these pages (all in the source repository):
-
-| Page | What it covers |
-| --- | --- |
-| [MAINTAINERS.md](../MAINTAINERS.md) and [GOVERNANCE.md](../GOVERNANCE.md) | Active repository roster, zone labels, decision authority, protected changes, and pre-public gates |
-| [CONTRIBUTING.md](../CONTRIBUTING.md) and [Checks, hooks, and CI](contributing-checks.md) | Local setup with Git hooks, verification commands, CI jobs, labels, and documentation policy |
-| [Architecture](architecture.md) and [Module authoring guide](../Obsidian/orbit/src/kernel/README.md) | Layer boundaries, operation and event contracts, record rules, and build structure |
-| [Releases](releases.md) and [Release notes](release-notes/0.1.0-dev.24.md) | Version policy, tag rules, release checks, draft workflow, and honest verification status |
-| [SUPPORT.md](../SUPPORT.md) and [AGENTS.md](../AGENTS.md) | Support and security channels, platform status, and coding-agent rules |
-| Generated docs commands | Run `npm run docs` to regenerate the guide index between the guide markers on entry pages, and `npm run docs:reference` to regenerate reference pages from declarations; never hand-edit generated blocks |
-
-Key repository rules to enforce in reviews: branch from `next` and merge with merge commits; keep changes focused with tests beside behavior changes; ship English and complete Simplified Chinese pairs in the same commit and record visible changes under Unreleased in both changelogs; require genuine non-skipped CI on the release commit; and require head-specific independent review on protected changes to data, rights, sync, privacy, migration, or spend. Never edit files inside `.gitignore` managed blocks outside Orbit's own update flow without running sync checks afterward.
+For Orbit's source repository, see the [roster](../MAINTAINERS.md), [governance](../GOVERNANCE.md), [contributor guide](../CONTRIBUTING.md), and [checks and CI](contributing-checks.md). For development and support, see [architecture](architecture.md), [module authoring](../Obsidian/orbit/src/kernel/README.md), [releases](releases.md), [release notes](release-notes/0.1.0-dev.24.md), [support](../SUPPORT.md), and [coding agent instructions](../AGENTS.md).
 
 ## Legacy multi-plugin archive
 
-Pages below are retained only so migration readers and historical links resolve. They describe retired multi-plugin code, not unified Orbit behavior. The Archive index (`docs/archive/README.md`) lists replacements for each topic.
+Use the archive index at `docs/archive/README.md` to find current replacements. The following snapshots describe retired plugins, not current behavior.
 
 | Legacy page (archived) | Original topic |
 | --- | --- |
@@ -147,4 +127,4 @@ Pages below are retained only so migration readers and historical links resolve.
 | Legacy team files (`docs/archive/legacy-dev23/agent-orbit-collab/contract/team-files.md`) | Old shared settings, protected files, and maintainer trust |
 | Legacy member maintainer guide (`docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md`) | Retired 10-plugin maintainer handbook |
 
-Shared legacy packages kept beside `Obsidian/orbit/` with archived banners on retired packages: [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md), [Orbit Core](../Obsidian/orbit-core/README.md), and [Test kit](../Obsidian/orbit-testkit/README.md). Active unified source lives only in [Obsidian/orbit/](../Obsidian/orbit/).
+Legacy packages kept for migration and tests: [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md), [Orbit Core](../Obsidian/orbit-core/README.md), and [Test kit](../Obsidian/orbit-testkit/README.md). The [current plugin](../Obsidian/orbit/) is separate.
