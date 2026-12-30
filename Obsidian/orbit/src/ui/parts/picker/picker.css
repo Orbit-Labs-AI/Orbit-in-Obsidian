@@ -175,6 +175,17 @@
     line-height: 1.45;
   }
 
+  @media (hover: none) {
+    .orbit-picker-list-title,
+    .orbit-picker-list-note,
+    .orbit-picker-mention :is(.suggestion-title, .suggestion-note) {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .orbit-picker-list-title :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
     vertical-align: top;
   }

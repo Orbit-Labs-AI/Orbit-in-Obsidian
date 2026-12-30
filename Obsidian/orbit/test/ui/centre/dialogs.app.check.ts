@@ -208,6 +208,7 @@ const CATALOG: readonly Entry[] = [
 const NOT_OPENED: Readonly<Record<string, string>> = {
   "contract:access.window": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.begin-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
+  "contract:guard.found-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.hand-over-dialog": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.paths-dialog": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.signers-dialog": "team workspace only, with Git; a solo vault cannot become a team in this build",
@@ -454,6 +455,14 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
     });
   }
   await pause(80);
+  if (kind === "settings") await at.hand.until("sheet/settings at rest", (sel: string) => {
+    const one = [...document.querySelectorAll<HTMLElement>(sel)].filter(el => el.getClientRects().length).at(-1);
+    if (!one) return false;
+    const r = one.getBoundingClientRect(), now = [r.left, r.top, r.width, r.height].map(Math.round).join(","), w = window as unknown as { __orbitSettle?: string };
+    const still = w.__orbitSettle === now;
+    w.__orbitSettle = now;
+    return still;
+  }, surface);
   const field = form === "phone" && kind !== "settings" && await hasField(at, surface);
   if (form === "phone") {
     if (field) { await setKeyboard(at, KEYBOARD_PX); await focusField(at, surface); await pause(110); }
