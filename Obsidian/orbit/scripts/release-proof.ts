@@ -114,7 +114,8 @@ export async function everything(revision: string | undefined, options: Options)
       return apps("upgrades", upgrades, before);
     });
     await row("Two Macs", () => run("pair", ["test/kit/two-host/run.ts", "--adapter", "orbit", "--package", packageDir,
-      "--out-dir", join(out, "pair"), "paragraphs", "same-sentence", "while-asleep"]));
+      "--out-dir", join(out, "pair"), ...process.env.ORBIT_PAIR_HOST ? ["--host", process.env.ORBIT_PAIR_HOST] : [],
+      "paragraphs", "same-sentence", "while-asleep"]));
     if (!current()) { rows.push("| Checkout | FAIL | 0 | Commit or files changed |"); passed = false; }
   }
   const table = [commit, "", "| Check | Result | Seconds | Evidence |", "| --- | --- | ---: | --- |", ...rows, ""].join("\n");
