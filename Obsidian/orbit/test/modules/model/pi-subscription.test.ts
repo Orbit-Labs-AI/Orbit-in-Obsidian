@@ -326,7 +326,7 @@ test("Agents page follows every state of plan-models.md: empty desktop vs phone,
   gonePi.end.abort();
 });
 
-test("PickModel renders the Pi sign-in group first with Included in your plan and ReadTerms shows the Pi notice cleanly", { tags: ["model.choose", "model.disclosure"] }, async t => {
+test("PickModel lists Pi first, keeps a different plan model when reopened and shows its subscription terms", { tags: ["model.choose", "model.disclosure"] }, async t => {
   const it = await open();
   await it.connectGoogle("Work");
   const env = domHost();
@@ -350,7 +350,6 @@ test("PickModel renders the Pi sign-in group first with Included in your plan an
   };
 
   const pick = await mountDialog(picker(async () => {}, () => []));
-  const groups = [...pick.place.querySelectorAll(".orbit-picker-group-label, [role=presentation]")].map(el => el.textContent?.trim()).filter(Boolean);
   const textEn = pick.place.textContent ?? "";
   match(textEn, /ChatGPT \(Codex\) · Pi subscription/);
   match(textEn, /Included in your plan/);
@@ -364,10 +363,20 @@ test("PickModel renders the Pi sign-in group first with Included in your plan an
   match(textZh, /ChatGPT \(Codex\) · Pi 订阅/);
   match(textZh, /包含在订阅中/);
   match(textZh, /由你在 Pi 中登录的 ChatGPT \(Codex\) 订阅承担，不计入每月费用上限。/);
-  pick.end();
-
-  await it.press(choose, { model: PI_MODEL, level: "medium" });
   (env.host.language as { value: "zh" | "en" }).value = "en";
+  const other = pick.place.querySelector<HTMLElement>(`[data-opt="${PI_TEXT_ONLY}"]`);
+  ok(other);
+  other.click();
+  await it.settle();
+  const use = [...pick.place.querySelectorAll("button")].find(button => button.textContent === "Use gpt-text");
+  ok(use);
+  use.click();
+  await it.settle();
+  pick.end();
+  deepStrictEqual(it.door().chosen(), { model: PI_TEXT_ONLY, level: "off" });
+  const reopened = await mountDialog(picker(async () => {}, () => []));
+  strictEqual(reopened.place.querySelector('[role="option"][aria-selected="true"]')?.getAttribute("data-opt"), PI_TEXT_ONLY);
+  reopened.end();
   const termsDialog = await mountDialog(reader(() => []));
   const intros = [...termsDialog.place.querySelectorAll(".orbit-setting-intro")];
   strictEqual(intros.length, 3, "ReadTerms renders three short paragraphs for Pi");
