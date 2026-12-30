@@ -4,8 +4,8 @@ import { operationsMap } from "./list.ts";
 import { agentLabel, clipText } from "./words.ts";
 
 const DEFAULT_SOLO: Name = {
-  zh: "能撤销的修改直接执行，随时可以撤销。以下几类先问你：归档、删除或恢复笔记，改动编辑规则、限额和重要设置，无法撤销的修改，把内容发到 Orbit 之外，以及来自外部链接的修改。批准、结论和锁定笔记只能由人来做。",
-  en: "Changes that can be undone go ahead, with Undo at hand. Agents ask you first before they archive, delete or restore notes, change edit rules, limits or important settings, make changes that can’t be undone, send anything outside Orbit, or make a change that comes from an external link. Only people approve, conclude and lock notes.",
+  zh: "能撤销的修改直接执行，随时可以撤销。以下几类先问你：归档、删除或恢复笔记，改动限额和重要设置，无法撤销的修改，把内容发到 Orbit 之外，以及来自外部链接的修改。批准、结论和锁定笔记只能由人来做。",
+  en: "Changes that can be undone go ahead, with Undo at hand. Agents ask you first before they archive, delete or restore notes, change limits or important settings, make changes that can’t be undone, send anything outside Orbit, or make a change that comes from an external link. Only people approve, conclude and lock notes.",
 };
 
 const DEFAULT_TEAM: Name = {
