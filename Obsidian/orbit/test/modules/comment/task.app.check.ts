@@ -1,10 +1,12 @@
+// Task discussion in the real Obsidian: node test/modules/comment/task.app.check.ts [default|acts|long|looks|agent] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["default", "acts", "long", "looks", "agent"] as const;
-const [scenario = appParts[0], shots] = process.argv.slice(2);
+const { part: scenario, shots } = appCheckArgs(appParts);
 const session = await openOrbitApp({ name: "task-discussion", deadlineMs: 120_000 });
 if (scenario === "agent") await installWith(session.pluginDir, resolve(import.meta.dirname, "../agent/stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "task-"));

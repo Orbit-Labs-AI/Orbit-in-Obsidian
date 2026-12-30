@@ -1,7 +1,7 @@
 import {
   deviceRules, deviceState, panes, places, settingDefaultMoveScope, settingDeviceRules, settingHiddenExceptions,
   settingHiddenExtensions, settingHiddenSection, settingKeepHistory, settingLayout, settingSectionProperty,
-  settingShowHidden, splitChangedSignal, vaultRules,
+  settingShowHidden, settingShowRecords, splitChangedSignal, vaultRules,
   type DeviceHistoryEntry, type FileSection, type GlobRule,
   type PaneConfig, type PathInspection, type PlaceEntry,
   type SplitHostAdapter,
@@ -166,7 +166,8 @@ export class SplitEngine {
   visibility(look: Look, resolved: ResolvedPanes) {
     return {
       hiddenExtensions: this.hiddenExtensions(), desktop: this.desktop(),
-      showHidden: this.context.setting(settingShowHidden) ?? false, hiddenRules: this.hiddenRules(look),
+      showHidden: this.context.setting(settingShowHidden) ?? false, showRecords: this.context.setting(settingShowRecords),
+      isStoreRoot: (path: string) => this.isStoreRoot(path), hiddenRules: this.hiddenRules(look),
       configDir: this.configDir(), reveals: new Set(this.readDeviceState(look).reveals), hasAgentPane: resolved.hasAgentPane,
     };
   }

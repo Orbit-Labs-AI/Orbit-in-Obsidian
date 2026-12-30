@@ -1,6 +1,6 @@
 import { digest, type Key, type Words } from "../../kernel/index.ts";
 import {
-  approvedBuilds, guardOldOperations, importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners,
+  approvedBuilds, guardOldOperations, importApprovedBuilds, importMaintainers, importProtected, importSigners,
   maintainerRoster, protectedRules, teamSigners,
 } from "../../contracts/guard-team.ts";
 import type { OldKind } from "../../contracts/old-records.ts";
@@ -37,7 +37,7 @@ function unread(path: string, words: string, is: "newer" | "damaged") {
   return { remark: { is, says: remarkWords(path, is), words, path }, unread: true } as const;
 }
 
-export { importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners, guardOldOperations };
+export { importApprovedBuilds, importMaintainers, importProtected, importSigners, guardOldOperations };
 
 /**
  * One-shot legacy readers for dev.23 guard/protection files (no-old-beside.md, 12:02).
@@ -203,8 +203,6 @@ export const guardOldTakeHandlers = {
   importProtectedSolo: importProtected.take,
   importSignersTeam: importSigners.take,
   importSignersSolo: importSigners.take,
-  importSignerPinTeam: importSignerPin.take,
-  importSignerPinSolo: importSignerPin.take,
   importApprovedBuildsTeam: importApprovedBuilds.take,
   importApprovedBuildsSolo: importApprovedBuilds.take,
 } as const;
