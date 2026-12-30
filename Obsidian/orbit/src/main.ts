@@ -500,9 +500,10 @@ export default class OrbitPlugin extends Plugin {
       return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document, person => gate.previousGuide(person))), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
-    const finishPendingRestart = () => {
+    const finishPendingRestart = (hung?: boolean) => {
       const handoff = this.#pendingRestart;
       this.#pendingRestart = undefined;
+      if (hung) restart = () => device.reload();
       handoff?.resolve();
     };
     restart = () => {

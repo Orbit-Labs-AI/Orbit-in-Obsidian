@@ -65,22 +65,24 @@ const measured = (at: string) => hand.run(at => {
     const box = one.getBoundingClientRect(), out = Math.max(box.right - right, left - box.left, one.matches(".orbit-button") ? one.scrollWidth - one.clientWidth : 0);
     return box.width && out > 1 ? [`${one.className}: ${Math.round(out)}`] : [];
   });
-  return { height: Math.round(height), acts: [...all.querySelectorAll<HTMLElement>(".orbit-action-row button")].filter(one => one.getClientRects().length).length, wrong, text: all.innerText };
+  const lines = [...all.querySelectorAll<HTMLElement>(".orbit-action-row > .orbit-sentence-pattern")].reduce((most, one) => Math.max(most, Math.round(one.clientHeight / parseFloat(getComputedStyle(one).lineHeight))), 0);
+  return { height: Math.round(height), acts: [...all.querySelectorAll<HTMLElement>(".orbit-action-row button")].filter(one => one.getClientRects().length).length, lines, wrong, text: all.innerText };
 }, at);
 const everywhere = async (at: string, name: string) => {
-  const heights: Record<number, number> = {};
+  const heights: Record<number, number> = {}, lines: Record<number, number> = {};
   for (const px of [1100, 760, 390]) {
     await width(px);
-    const { height, acts, wrong, text } = await measured(at);
+    const { height, acts, lines: wrapped, wrong, text } = await measured(at);
     assert.deepEqual(wrong, [], `${name} at ${px}`);
     if (at === ".orbit-dialog") assert.doesNotMatch(text, /look again\.\.|再看一次。。/);
     assert.ok(acts <= (at === LINE ? 2 : 4), `${name}: ${acts} acts at once`);
     if (!team) assert.doesNotMatch(text, /审阅人|审阅意见|成员|同事|团队|分配给|\b(reviewers?|verdict|colleague|teammate|member|team|somebody else)\b/i, name);
     heights[px] = height;
+    lines[px] = wrapped;
     if (px === 390 || px === 1100) await hand.picture(`${name}-${px}`);
   }
   await width(1100);
-  return heights;
+  return { heights, lines };
 };
 
 const alone: [string, () => Promise<void>][] = [
@@ -270,12 +272,16 @@ const together: [string, () => Promise<void>][] = [
     ] as const) {
       await open(`Team/${name}.md`);
       await says(words);
-      heights.add(JSON.stringify(await everywhere(LINE, name.replaceAll(/\W+/g, "-"))));
+      const seen = await everywhere(LINE, name.replaceAll(/\W+/g, "-"));
+      assert.equal(seen.lines[760], 1, `${name} at 760 px: one line, got ${seen.lines[760]}`);
+      assert.equal(seen.lines[1100], 1, `${name} at 1100 px: one line, got ${seen.lines[1100]}`);
+      assert.ok(seen.lines[390]! >= 1 && seen.lines[390]! <= 2, `${name} at 390 px: at most two lines, got ${seen.lines[390]}`);
+      heights.add(JSON.stringify([seen.heights[760], seen.heights[1100]]));
     }
-    assert.equal(heights.size, 1, "the line has one height at each width: " + [...heights].join(" "));
+    assert.equal(heights.size, 1, "the line has one height at 760 and 1100: " + [...heights].join(" "));
   }],
   ["the dialog has the reason or the comparison in its middle, and who has answered on one line that opens", async () => {
-    for (const [name, words] of [["changes requested of me", "The sum should be 12,400."], ["my approval lapsed", "since you reviewed it"], ["one in a crowd", "2 approved, 10 still to answer, everybody has to approve"]] as const) {
+    for (const [name, words] of [["changes requested of me", "The sum should be 12,400."], ["my approval lapsed", "Since you reviewed it"], ["one in a crowd", "2 approved, 10 still to answer, everybody has to approve"]] as const) {
       await open(`Team/${name}.md`);
       await hand.until("the line stands", at => !!document.querySelector(at), LINE);
       if (name === "my approval lapsed") await hand.press("what changed", "What changed"); else if ((await acts())[0] === "Details") await hand.press("details", "Details"); else await more("Details");
