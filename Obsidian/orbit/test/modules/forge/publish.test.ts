@@ -65,6 +65,31 @@ for (const phone of [false, true]) test(`publish preview on ${phone ? "phone" : 
   assert.deepEqual(dom.errors.map(String), []);
 });
 
+test("a stopped publish lists every reason with its own act at the edge", async t => {
+  const dom = domHost();
+  t.after(dom.dispose);
+  const plan = {
+    as: "pull", account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+    title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: ["signed-out", "no-destination"], sum: "one",
+    taken: [], ticked: { keep: [], notes: [], along: [] }, files: [],
+  };
+  const ui = { here: dom.ground, host: dom.host, stay: () => ({ call: async () => ({ out: plan }) }) };
+  const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+  const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui };
+  openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+  const body = dom.win.document.body;
+  const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
+  await settle();
+  assert.deepEqual(dom.errors.map(String), []);
+  const bars = [...body.querySelectorAll<HTMLElement>(".orbit-action-row")].filter(row => row.textContent?.includes("Connect to GitHub first") || row.textContent?.includes("no GitHub repository yet"));
+  assert.equal(bars.length, 2, "each stop reason has a row of its own");
+  assert.match(bars[0]!.textContent!, /Connect to GitHub first/);
+  assert.match(bars[1]!.textContent!, /no GitHub repository yet/);
+  assert.doesNotMatch(body.textContent!, /\+\d+ more|另有/);
+  assert.ok(bars[0]!.querySelector(".orbit-action-row-end button"), "the connect act ends at the edge of its reason");
+  assert.equal(bars[1]!.querySelector("button"), null, "a reason without an act keeps its row plain");
+});
+
 test("publish window keeps its folds when a property, a file and an embedded note can be ticked", async t => {
   const dom = domHost();
   t.after(dom.dispose);

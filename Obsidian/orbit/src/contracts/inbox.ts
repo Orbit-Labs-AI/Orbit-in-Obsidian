@@ -7,18 +7,18 @@ import type { ComposerOptions } from "./editor.ts";
 import { deviceTakers, oldDevice, oldVersion, taken } from "./transfer.ts";
 
 export const kinds = {
-  settle: { zh: "需要你选定的", en: "To settle", calls: true },
-  accept: { zh: "等你验收", en: "To accept", calls: true },
-  review: { zh: "等你审阅", en: "To review", calls: true },
-  revise: { zh: "等你修改", en: "To revise", calls: true },
-  decide: { zh: "等你决定", en: "To decide", calls: true },
-  mention: { zh: "提到了你", en: "Mentions", calls: true },
-  answer: { zh: "等你回复", en: "To answer", calls: true },
-  message: { zh: "给你的消息", en: "Messages", calls: true },
-  assigned: { zh: "交给你的", en: "Given to you", calls: false },
-  due: { zh: "快到期的", en: "Due soon", calls: false },
-  update: { zh: "可以更新", en: "Updates", calls: false },
-} as const satisfies Record<string, Name & { readonly calls: boolean }>;
+  settle: { zh: "需要你选定的", en: "To settle" },
+  accept: { zh: "等你验收", en: "To accept" },
+  review: { zh: "等你审阅", en: "To review" },
+  revise: { zh: "等你修改", en: "To revise" },
+  decide: { zh: "等你决定", en: "To decide" },
+  mention: { zh: "提到了你", en: "Mentions" },
+  answer: { zh: "等你回复", en: "To answer" },
+  message: { zh: "给你的消息", en: "Messages" },
+  assigned: { zh: "交给你的", en: "Given to you" },
+  due: { zh: "快到期的", en: "Due soon" },
+  update: { zh: "可以更新", en: "Updates" },
+} as const satisfies Record<string, Name>;
 export type Kind = keyof typeof kinds;
 
 export const boardPanels = {
@@ -131,6 +131,8 @@ const listed = shape({
   until: orNull(moment({ zh: "稍后提醒到什么时候", en: "Snooze until then" })),
 });
 export type Listed = Of<typeof listed>;
+
+export const countWaitingEntries = (entries: readonly Listed[]): number => entries.length;
 
 export interface DeadlineChange {
   readonly value: string;
@@ -323,7 +325,7 @@ export const listWaiting = operation({
 export const countWaiting = operation({
   id: "inbox.count-waiting", feature: "inbox.badge", does: "read", agent: "may",
   name: { zh: "有多少事等处理", en: "Count what waits" },
-  what: { zh: "数出处理后就会消失的条目；快到期的任务不算，它们在看板上。", en: "Counts what goes away when the person acts. Tasks that are due soon stand on the board and are not counted." },
+  what: { zh: "数出等你处理里现在的全部条目；已收起、稍后提醒、已完成或看不到的不算，功能区、收件箱和看板按钮都用这个数。", en: "Counts every entry that waits in the Inbox now; put-away, snoozed, finished and unseen entries count nowhere. The ribbon, the Inbox and the board button all use this number." },
   input: shape({}),
   output: shape({ count: whole(0, 10_000_000) }),
   example: { input: {} },

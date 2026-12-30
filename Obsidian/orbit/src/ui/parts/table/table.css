@@ -202,5 +202,14 @@
     .orbit-table-edge {
       width: 28px;
     }
+
+    .orbit-table-dense[data-picks]:not([data-picked]),
+    .orbit-table-dense:not([data-picked]):has(.orbit-checkbox) {
+      --orbit-pick: 0px;
+    }
+
+    .orbit-table-dense:not([data-picked]) .orbit-stem-pick {
+      display: none;
+    }
   }
 }
