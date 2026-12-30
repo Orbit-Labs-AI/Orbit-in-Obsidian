@@ -3,7 +3,7 @@ import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Of } from "../../kernel/index.ts";
 import { drag } from "./drag.ts";
-import { windowFor } from "./window.ts";
+import { subject, windowFor } from "./window.ts";
 import { asWritten, screens, toast } from "../../ui/index.ts";
 import { Journal } from "./journal.ts";
 import { joining } from "./join.ts";
@@ -56,9 +56,12 @@ export default implement(composeModule, async context => {
   else start();
   return {
     operations: {
-      openCompose: async input => {
+      openCompose: async (input, eye) => {
         if (!context.has(screens)) throw new Refusal("off", openCompose.name);
-        await context.use(screens).open(composeDialog, input);
+        const ui = context.use(screens), path = input.path ?? input.paths?.[0] ?? ui.note.peek()?.path;
+        if (path && !journal.visible(path, eye)) throw new Refusal("no-note", openCompose.refuses["no-note"]!);
+        await subject(journal, input, ui.stay(eye.signal));
+        await ui.open(composeDialog, input);
       },
       editThrough: { run: (input, turn) => journal.alone(() => editing(journal, { input, turn, operation: editThrough }, turn.key)).then(reported) },
       joinNotes: { run: (input, turn) => journal.alone(() => joining(journal, { input, turn, operation: joinNotes }, turn.key)).then(reported) },
