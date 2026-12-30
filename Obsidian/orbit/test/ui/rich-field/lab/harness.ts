@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { MOD } from "../../../e2e/hand.ts";
 
 export const LAB_DIR = import.meta.dirname;
 export const TEST_DIR = path.dirname(LAB_DIR);
@@ -36,8 +37,6 @@ function defaultScratch(): string {
 }
 
 export const SCRATCH = defaultScratch();
-const MAC = process.platform === "darwin";
-const MOD = MAC ? 4 : 2;
 
 export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
