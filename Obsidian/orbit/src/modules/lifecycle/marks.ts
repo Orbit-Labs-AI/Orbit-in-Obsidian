@@ -3,6 +3,7 @@ import type { NoteMark, NoteMarkHost, NoteMarksCode, NoteSpan } from "../../cont
 import { archiveFolder, archiveOf, inArchive, moves, noteLinks, outcomes, type NoteLinks } from "../../contracts/lifecycle.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, type Context, type Files, type Stop, type Words } from "../../kernel/index.ts";
+import { HtmlTags, insideHtmlCode } from "../../shared/markdown/html.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 
@@ -122,86 +123,6 @@ function resolveRelative(fromNote: string, target: string): string | null {
   return stack.length ? stack.join("/") : null;
 }
 
-function findHtmlCodeSpans(text: string, baseOffset: number): Span[] {
-  if (!text.includes("<")) return [];
-  const spans: Span[] = [];
-  const len = text.length;
-  let i = 0;
-  while (i < len) {
-    const lt = text.indexOf("<", i);
-    if (lt < 0) break;
-    if (text.startsWith("<!--", lt)) {
-      const end = text.indexOf("-->", lt + 4);
-      i = end < 0 ? len : end + 3;
-      continue;
-    }
-    const ch1 = text[lt + 1];
-    if (!ch1 || !((ch1 >= "a" && ch1 <= "z") || (ch1 >= "A" && ch1 <= "Z"))) {
-      i = lt + 1;
-      continue;
-    }
-    let j = lt + 2;
-    while (j < len && /[A-Za-z0-9-]/.test(text[j]!)) j++;
-    const tag = text.slice(lt + 1, j).toLowerCase();
-    let selfClosing = false;
-    let closed = false;
-    while (j < len) {
-      const ch = text[j];
-      if (ch === '"' || ch === "'") {
-        const endQuote = text.indexOf(ch, j + 1);
-        if (endQuote < 0) {
-          j = len;
-          break;
-        }
-        j = endQuote + 1;
-        continue;
-      }
-      if (ch === "/" && text[j + 1] === ">") {
-        selfClosing = true;
-        closed = true;
-        j += 2;
-        break;
-      }
-      if (ch === ">") {
-        closed = true;
-        j++;
-        break;
-      }
-      j++;
-    }
-    if (!closed) break;
-    if (!selfClosing && (tag === "code" || tag === "pre")) {
-      const needle = "</" + tag;
-      const lower = text.toLowerCase();
-      let pos = j;
-      let closeEnd = len;
-      while (pos < len) {
-        const idx = lower.indexOf(needle, pos);
-        if (idx < 0) break;
-        let k = idx + needle.length;
-        while (k < len && (text[k] === " " || text[k] === "\t" || text[k] === "\n" || text[k] === "\r")) k++;
-        if (text[k] === ">") {
-          closeEnd = k + 1;
-          break;
-        }
-        pos = idx + 2;
-      }
-      spans.push({ from: baseOffset + lt, to: baseOffset + closeEnd });
-      i = closeEnd;
-      continue;
-    }
-    i = j;
-  }
-  return spans;
-}
-
-function insideAny(from: number, to: number, spans: readonly Span[]): boolean {
-  for (const span of spans) {
-    if (from >= span.from && to <= span.to) return true;
-  }
-  return false;
-}
-
 function extractBlockLinks(
   tree: MarkdownTree,
   block: Block,
@@ -215,11 +136,11 @@ function extractBlockLinks(
   if (!inlines.length) return [];
   const loc = tree.locate(block);
   const blockText = tree.text.slice(loc.from, loc.to);
-  const htmlCode = blockText.includes("<") ? findHtmlCodeSpans(blockText, loc.from) : [];
+  const htmlCode = blockText.includes("<") ? new HtmlTags(blockText, "marks").codeSpans(loc.from) : [];
   const out: ExtractedLink[] = [];
   for (const part of inlines) {
     if (part.kind !== "wikilink" && part.kind !== "link" && part.kind !== "reference") continue;
-    if (htmlCode.length && insideAny(part.from, part.to, htmlCode)) continue;
+    if (htmlCode.length && insideHtmlCode(part, htmlCode)) continue;
     let raw = "";
     if (part.kind === "wikilink") raw = part.target;
     else if (part.kind === "link") raw = part.address;

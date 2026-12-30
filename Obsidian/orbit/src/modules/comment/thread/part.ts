@@ -3,6 +3,7 @@ import type { FieldsService } from "../../../contracts/editor.ts";
 import type { Gesture, Stamp, Stay } from "../../../kernel/index.ts";
 import type { Child, Ground, Host, Life, Live, ThreadAuthor, ThreadBody, ThreadEntryAction, ThreadReaction, Words } from "../../../ui/index.ts";
 import type { AuthorCredit } from "../rules.ts";
+import type { Around } from "./ground.ts";
 
 export interface TrashReads {
   comments(): readonly Comment[];
@@ -32,15 +33,20 @@ export interface ThreadGround {
 export interface CommentNote {
   readonly id: string;
   readonly words: Words;
-  readonly onPress?: ThreadEntryAction["onPress"];
+  readonly icon?: string;
+  readonly onPress: ThreadEntryAction["onPress"];
 }
 
 export interface CommentPart {
   acts?(one: Comment): readonly ThreadEntryAction[];
   body?(one: Comment): ThreadBody | null;
   reactions?(one: Comment): readonly ThreadReaction[];
-  notes?(one: Comment): readonly CommentNote[];
+  notes?(one: Comment, reactions: readonly ThreadReaction[]): readonly CommentNote[];
   beneath?(one: Comment): Child;
 }
 
-export type PartOf = (at: ThreadGround) => CommentPart;
+export interface PartGround extends ThreadGround {
+  readonly around: Pick<Around, "fileOf" | "identity">;
+}
+
+export type PartOf = (at: PartGround) => CommentPart;

@@ -8,17 +8,17 @@ A template is a note you can use again. For a reading log, keep the headings in 
 
 In the command palette choose **New note from a template…**. Pick a template, check the title and folder, then fill in the blanks. Read the preview and check which tasks are selected before you create the note.
 
-To add the same material to a note you have open, choose **Insert a template…**. The text goes at the end of the note.
+To add the same material to a note you have open, choose **Insert a template…**. The text goes at the end of the note, and Orbit adds only template properties the note does not already have.
 
-If you chose the wrong template, press **Take back** in the message. Orbit tries to undo the tasks as well. If you have already edited the note, Orbit keeps it to protect your changes.
+If you picked the wrong template — or inserted one into an open note — press **Take back** in the message. Orbit moves the new note to the trash or removes the inserted text, and undoes the tasks it created. A note or task that has been edited since is left as it is and named in the result, so your changes are not lost.
 
 ## Make a template of your own
 
-Set **Template folder** to the folder where you keep your templates. Leave it empty to use the folder set in Obsidian or Templater. If the list is empty, **Add 5 ready-made templates** gives you examples to edit.
+Set **Template folder** under **Writing and export** to the folder where you keep your templates. Leave it empty to use the folder set in Obsidian or Templater. If the list is empty, **Add 5 ready-made templates** gives you examples to edit.
 
 To start from a reading log, open it and choose **Save this note as a template…**. Name the template, enter the book title as the words to replace and give the blank a name. Press **Add blank**, then **Save as template**. Every occurrence of that title in the copy becomes a blank.
 
-You can also write the blanks directly in the template. `{{Book}}` asks for a book, while `{{date}}` and `{{time}}` fill themselves in. Use `{{date+7d}}` for a week from today.
+You can also write the blanks directly in the template. `{{Book}}` asks for a book, while `{{title}}`, `{{date}}` and `{{time}}` fill themselves in. Use `{{date+7d}}` for a week from today. Date offsets take units `d` (days), `w` (weeks), `m` (months) or `y` (years), with an optional format after a colon, such as `{{date+1w:YYYY-MM-DD}}`.
 
 ## Let it make tasks or hold a form
 
@@ -28,7 +28,9 @@ To include a form, put the [table and form](live-parts.md) in the template toget
 
 ## Give a folder its template
 
-In **Templates of folders**, pair a folder with its template. Make an empty note there and Orbit opens the template for you. If several folders on the path have a template, the closest one wins. Orbit skips folders that Templater already handles.
+In **Writing and export**, open **Advanced settings** and find **Templates of folders**. Enter a folder path and a template path from the vault root, for example `Meetings` and `Templates/Meeting.md`. Choose **Add**. Use the pencil to change a pair and **Save**, or the cross to remove the pair.
+
+Create an empty note in that folder yourself in Obsidian. Orbit opens the template for preview. Fill in any blanks and choose **Insert template**. Existing notes, notes in the vault root and notes created through sync, Git or another plugin do not trigger this action. The closest matching folder wins. Orbit skips folders that Templater already handles.
 
 ## Use templates written for Templater
 

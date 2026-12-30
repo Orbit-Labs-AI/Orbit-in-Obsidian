@@ -301,7 +301,9 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
 
       const data = listed.value.value;
       const rows = data?.templates ?? [], chosenTemplate = selectedTemplate.value;
-      if (listed.ready.value && !rows.length && !query.value.trim()) {
+      const info = detail.value.value;
+      const emptyFolder = listed.ready.value && !rows.length && !query.value.trim();
+      if (emptyFolder && !info && (!chosenTemplate || detail.ready.value)) {
         return [
           h(EmptyState, {
             reason: ["模板文件夹里还没有模板", "No templates in your template folder yet"],
@@ -313,7 +315,6 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         ];
       }
 
-      const info = detail.value.value;
       const tooLarge = info && info.text === undefined;
       const taskOn = context.isOn(taskModule);
       const chosenCount = info ? info.tasks.filter(t => !skippedTasks.value[t.line]).length : 0;
@@ -327,7 +328,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
 
       return [
         (rows.length > EASY_TO_SEE || query.value.trim() !== "") && h(TextField, { label: ["查找模板", "Find a template"], value: query, first: true }),
-        list<ListedTemplate>({
+        !emptyFolder && list<ListedTemplate>({
           label: ["模板", "Templates"],
           place: "template.use",
           rows,

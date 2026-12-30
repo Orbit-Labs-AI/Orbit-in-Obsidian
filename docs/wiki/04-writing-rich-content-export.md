@@ -261,7 +261,7 @@ In `mermaid` blocks, five built-in semantic node classes (accent, positive, warn
 
 An `orbit-folders` block draws a live folder tree with configurable root, depth, title and agent visibility. Files, hidden dot-folders, top-level archive folders and private folders are always left out.
 
-Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. Under settings you can toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (hidden when Pele handles sizing) and **Diagram full-size button**.
+Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. Under settings you can toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (hidden when Pele handles sizing) and **Diagram full-size button**. Press **Redraw** in the same section to refresh all open diagrams without changing the settings.
 
 ### What an agent can do
 
@@ -344,7 +344,7 @@ Starting recurring notes from scratch repeats the same headings, properties and 
 
 Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Built-in placeholders for title, date, time and relative dates (such as `{{date+7d}}`) fill themselves in, while each named blank prompts once—as text, lines, date, choice, person or yes/no—beside a live preview.
 
-Start a checkbox line with `- [ ] {{task}}` to create linked tasks with dates and assignees in the same run, unticking any you do not need. Templates can also hold an interactive form and its table, with blanks filled before writing. Run **Save this note as a template…** to turn an existing note into a template without changing the original, and assign default templates per folder under **Templates of folders** (closest matching folder wins; Templater folders are skipped).
+Start a checkbox line with `- [ ] {{task}}` to create linked tasks with dates and assignees in the same run, unticking any you do not need. Templates can also hold an interactive form and its table, with blanks filled before writing. Run **Save this note as a template…** to turn an existing note into a template without changing the original, then open **Advanced settings** in **Writing and export**. Under **Templates of folders**, add the folder and template paths. A new empty note opens the nearest matching template for preview and insertion. Orbit skips folders that Templater handles.
 
 ### Templater syntax, safety and one-step undo
 
