@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { type AnchorKey, type Shown } from "../../../src/contracts/anchor.ts";
 import {
-  collapseMargin, commentModule, createComment, deleteThread, draftOf, marginWidth, openNew, openThread,
+  collapseMargin, commentModule, createComment, deleteThread, draftOf, listThreads, marginWidth, openNew, openThread,
   replyTo, resolveThread, retired, showInMargin, showResolved, threads, toggleMargin,
   type Comment, type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { drafts, setDraft } from "../../../src/contracts/editor.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
-import { reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
+import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
+import type { TalkOf } from "../../../src/modules/comment/side/list.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
 import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
+import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
 import { A, side, TEAM, TEXTS } from "./side-stand.ts";
@@ -111,8 +113,12 @@ test("cards stand at their passage offsets, hide self-author and peer reaction c
   const byId = new Map(content.cards.map(c => [c.id, c]));
   assert.equal(byId.get(whole)?.at, null, "whole-note thread stands at top (at: null)");
   assert.equal(byId.get(atWords)?.at, TEXTS[A].indexOf("40 crowns"), "passage thread stands at its words");
-  assert.equal(byId.get(atWords)?.brief.by, null, "alone: never names self or colleagues");
-  assert.deepEqual(byId.get(atWords)?.brief.facts, [["1 条回复", "1 reply"]]);
+  const listed = (await solo.world.finish(solo.me.call(listThreads, { on: [await solo.keyOf(A)] }))).out.threads.find(one => one.thread === atWords)!;
+  const atWordsCard = byId.get(atWords)!;
+  assert.equal(atWordsCard.brief.by, null, "alone: never names self or colleagues");
+  assert.equal(atWordsCard.brief.at, listed.first?.at, "the time beside the author is the first comment's own");
+  const lastClock = atClock(listed.last!.at!, solo.dom.clock.now())!;
+  assert.deepEqual(atWordsCard.brief.facts, [[`1 条回复 · ${lastClock[0]}`, `1 reply, ${lastClock[1]}`]]);
 
   const fakeComments = [{
     comment: "comment:1" as CommentKey,
@@ -131,6 +137,36 @@ test("cards stand at their passage offsets, hide self-author and peer reaction c
   await team.settle();
   const teamCard = team.content()?.cards.find(c => c.id === linThread);
   assert.equal(teamCard?.brief.by, "Lin Qiao", "team: names the colleague who wrote it");
+});
+
+test("a brief card puts the first author's own time beside their name and the last reply's time beside the reply count", { tags: ["comment.margin"] }, () => {
+  const now = new Date(2026, 11, 29, 9, 0).getTime();
+  const firstAt = new Date(2026, 11, 28, 16, 20).toISOString();
+  const lastAt = new Date(2026, 11, 29, 8, 55).toISOString();
+  const by = { person: "yining", agent: null, name: "Yining Shen" };
+  const talkWith = (count: number) => ({
+    thread: "thread:brief" as ThreadKey,
+    row: {
+      on: "file:note", state: undefined, passages: [],
+      first: { comment: "comment:1" as CommentKey, by, at: firstAt, start: "7 个有空斑的样方" },
+      last: { comment: "comment:2" as CommentKey, by, at: lastAt, start: "同意" },
+    },
+    first: "7 个有空斑的样方", passage: null, count, last: { who: ["Yining Shen", "Yining Shen"], at: lastAt }, state: null,
+  }) as unknown as TalkOf;
+  const options = { solo: false, alone: () => false, draw: () => null, now };
+
+  const oneReply = cardOf(talkWith(2), 0, undefined, options);
+  assert.equal(oneReply.brief.by, "Yining Shen");
+  assert.equal(oneReply.brief.at, firstAt, "the name carries the time of the first comment, not the last reply");
+  assert.deepEqual(oneReply.brief.facts, [["1 条回复 · 08:55", "1 reply, 08:55"]]);
+
+  const twoReplies = cardOf(talkWith(3), 0, undefined, options);
+  assert.equal(twoReplies.brief.at, firstAt);
+  assert.deepEqual(twoReplies.brief.facts, [["2 条回复 · 08:55", "2 replies, 08:55"]]);
+
+  const fresh = cardOf(talkWith(1), 0, undefined, options);
+  assert.equal(fresh.brief.at, firstAt, "without replies the time is still the first comment's own");
+  assert.deepEqual(fresh.brief.facts, [], "no reply count without replies");
 });
 
 test("deleted and hidden threads never appear in the margin", { tags: ["comment.margin"] }, async t => {

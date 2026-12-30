@@ -44,7 +44,7 @@ const detail = async (item: string) => {
   await hand.until("the item dialog", () => !!document.querySelector(".orbit-dialog"));
 };
 const openErase = async () => {
-  await hand.reach("all actions in detail dialog", findButton, ".orbit-dialog", "全部操作");
+  await hand.reach("all actions in detail dialog", findButton, ".orbit-dialog", "更多");
   await hand.until("the menu carries erase", () => [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line="store.erase-menu"]')].some(one => one.getClientRects().length > 0 && !one.closest("[inert]")));
   const menu = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]")).map(one => ({ id: one.dataset.line ?? "", words: one.innerText.trim(), danger: one.hasAttribute("data-danger") })));
   const erase = menu.findIndex(one => one.words === "彻底抹除…"), del = menu.findIndex(one => one.words === "删除");
