@@ -893,7 +893,7 @@ export const commentModule = contract({
     give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     commentLink,
-    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
+    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square", direct: true, menuOrder: 20 }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     way("menu", openNew, { id: "comment.new-here", at: "editor", group: "open", icon: "message-square-plus" }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
