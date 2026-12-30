@@ -201,7 +201,6 @@ export class DeviceAccess {
         for (const path of next) this.preference("program:" + path, true);
         this.#programs = next;
       };
-      refresh([...me.all(coll)]);
       this.#stops.push(me.live(coll, {}, rows => refresh(rows)));
     }
   }
