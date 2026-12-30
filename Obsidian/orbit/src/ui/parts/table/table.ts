@@ -78,6 +78,7 @@ const DenseTable = component({
   const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
   const needs = needing(ui, dense, em, () => facts.peek(), 1.2);
   const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
+  const gutter = derived(() => GUTTER_PX + (outer.value.chosen && !finger.value ? 16 : 0));
   const space = derived(() => room.value - (outer.value.actions && !(finger.value && outer.value.onOpen) ? HIGH : 0));
   /** Until a person sets a width, the columns share the place; from then on each keeps its own. */
   const shared = derived(() => shares(facts.value.map(fact => {
@@ -113,7 +114,7 @@ const DenseTable = component({
       range.selectNodeContents(cell.querySelector(".orbit-table-words") ?? cell);
       let right = range.getBoundingClientRect().right;
       if (belongs) { range.selectNodeContents(belongs); right = Math.max(right, range.getBoundingClientRect().right); }
-      return [right - cell.getBoundingClientRect().left - (index ? 0 : GUTTER_PX)];
+      return [right - cell.getBoundingClientRect().left - (index ? 0 : gutter.peek())];
     });
     if (id === undefined || !measured.length) return;
     pull(id, Math.min(FIT_MOST, Math.max(...measured) / em.peek() + 0.75));
@@ -196,7 +197,7 @@ const DenseTable = component({
     const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value, shows = Boolean(actions) && !(how.value.finger && how.value.opens);
     const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, picked: (chosen?.value.size ?? 0) > 0, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, picked: (chosen?.value.size ?? 0) > 0, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${gutter.value}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       before,
       createElement("div", {

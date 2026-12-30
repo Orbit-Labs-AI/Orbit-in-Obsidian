@@ -291,13 +291,13 @@ test("2a.6 2b.3: no privilege escalation through a status change, and an agent r
 });
 
 test("2b.8: the exact checklist line is removed with its new task, missing or duplicate lines change neither", async () => {
-  const step = "- [ ] cover", { alice, key, world } = await two({ description: [step, step, "- [ ] pages"].join("\n") });
+  const step = "- [ ] cover", done = "- [X] pages", { alice, key, world } = await two({ description: [step, step, done, "- [ ] pages"].join("\n") });
   const split = (line: string) => alice.me(splitTask, { task: key, into: [{ title: "Print", step: line }] });
-  for (const line of [step, "- [ ] missing"]) await assert.rejects(split(line), only("step-changed"));
+  for (const line of [step, "- [ ] missing", done]) await assert.rejects(split(line), only("step-changed"));
   assert.equal([...alice.orbit.me.all(tasks)].length, 1);
   const { act, out } = await split("- [ ] pages");
   assert.equal(alice.get(out.tasks[0]).$.made.act, act);
-  assert.equal((await world.finish(alice.orbit.me.text(tasks, key, "description")) as any).text, step + "\n" + step);
+  assert.equal((await world.finish(alice.orbit.me.text(tasks, key, "description")) as any).text, [step, step, done].join("\n"));
 });
 
 test("2b.6: a synced descendant doesn't change the parent's revision; direct and planned judgement both name the unseen work", async () => {

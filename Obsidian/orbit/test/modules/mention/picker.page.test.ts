@@ -86,6 +86,22 @@ test("at 360px long names, absences and notes each occupy just one of two lines"
   }));
 });
 
+test("Enter in a composer, even held down, cannot also send the reviewed message", { tags: ["mention.question"] }, async t => {
+  const screen = await open(t, "review");
+  const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+  const state = () => screen.run(() => [document.body.dataset.approved, document.querySelector(".orbit-confirm-says")?.textContent]);
+  await screen.send("Input.dispatchKeyEvent", { ...enter, type: "keyDown" });
+  await screen.rest();
+  assert.deepEqual(await state(), ["no", "Please check the figures."]);
+  await screen.send("Input.dispatchKeyEvent", { ...enter, type: "keyDown", autoRepeat: true });
+  await screen.send("Input.dispatchKeyEvent", { ...enter, type: "keyUp" });
+  await screen.rest();
+  assert.deepEqual(await state(), ["no", "Please check the figures."]);
+  await screen.key("Enter");
+  await screen.rest();
+  assert.equal((await state())[0], "yes");
+});
+
 test("More belongs to one composer and one agent; Send never accepts a changed destination unseen", { tags: ["mention.recipients", "mention.wish"] }, async t => {
   const screen = await open(t, "composers");
   const facts = () => screen.run(() => [...document.querySelectorAll("p")].map(p => p.innerText));

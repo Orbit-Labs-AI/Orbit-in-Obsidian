@@ -9,7 +9,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { watchItems } from "../../shared/points.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
-import { localPanel, localView, spendingView, reader, picker } from "./dialogs.ts";
+import { localPanel, localView, serverView, spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import { available, inventory, localId, localOperations, localOption, localStatus } from "./local.ts";
@@ -317,7 +317,7 @@ export default implement(modelModule, async context => {
         }
       },
     },
-    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined, canUsePi), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined, canUsePi), "model.server": serverView(ownServers), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door),

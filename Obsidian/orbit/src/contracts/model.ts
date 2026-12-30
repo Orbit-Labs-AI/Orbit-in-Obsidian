@@ -328,6 +328,11 @@ export const localSearch = dialog({
   id: "model.local-search", feature: "model.search-models", name: { zh: "本地按意思查找", en: "Find by meaning on this device" }, icon: "search", size: "medium", input: shape({}),
 });
 
+export const serverSetup = dialog({
+  id: "model.server", feature: "model.own-server", name: { zh: "模型服务", en: "Model server" }, icon: "server", size: "small",
+  when: { device: "computer" }, input: shape({ server: maybe(server), remove: maybe(flag()) }),
+});
+
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
 const purpose = shape({ work: maybe(work) });
 export const choosing = dialog({
@@ -364,6 +369,7 @@ export const modelModule = contract({
     choosing,
     give(rankers, { id: "model.ranker", feature: "model.search-models", data: {} }),
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
+    serverSetup,
     reading,
     give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),
     give(vectorMakers, { id: "model.vectors", feature: "model.search-models", data: {} }),
