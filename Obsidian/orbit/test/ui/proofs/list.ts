@@ -42,7 +42,7 @@ export const list: readonly Proof[] = [
       await screen.size(width, 380);
       await screen.run(() => {
         orbit.clear();
-        orbit.settings.language.value = "en";
+        orbit.speak("en");
         const chosen = orbit.state<ReadonlySet<string>>(new Set());
         orbit.stand("memory", () => orbit.h(orbit.Page, { title: ["记忆", "Memory"] }, orbit.list<string>({
           label: ["记忆", "Memory"], empty: ["空", "Empty"], place: "memory.list", chosen,

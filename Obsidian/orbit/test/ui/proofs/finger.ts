@@ -10,7 +10,7 @@ export const finger: readonly Proof[] = [
       await screen.size(width, 360);
       const title = await screen.run(() => {
         orbit.clear();
-        orbit.settings.language.value = "en";
+        orbit.speak("en");
         const notes = ["Autumn report 2026", "2026-10-28 Gale damage", "2026-11-11 Second round", "Field observations: " + "the long western breakwater and the far side of the tidal marsh ".repeat(3)];
         orbit.stand("notes", () => orbit.h(orbit.ActionRow, { label: ["附件", "Attachments"] }, notes.map(name =>
           orbit.sentence(["{file}{status}{take}", "{file}{status}{take}"], {
