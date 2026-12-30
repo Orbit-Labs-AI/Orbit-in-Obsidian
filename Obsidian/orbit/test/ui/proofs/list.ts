@@ -723,4 +723,29 @@ export const list: readonly Proof[] = [
     assert.equal(gaps.length, 2);
     assert.ok(Math.abs(gaps[0]! - gaps[1]!) <= 1, JSON.stringify(gaps));
   } },
+  { name: "in a narrow list the name gives way with an ellipsis while a state and a date stay whole", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.stand("narrow-name", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "narrow-name", rows: ["a"], id: row => row,
+        name: () => "定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位",
+        after: () => orbit.createElement(orbit.StateMark, { state: "in-progress", words: "shown" }),
+        facts: [{ id: "under", name: ["信息", "Facts"] as const, width: 168, end: true, draw: () => "1月2日周六截止" }],
+        onOpen: () => {},
+      }), "width:520px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const row = document.querySelector<HTMLElement>("#narrow-name .orbit-list-line")!;
+      const name = row.querySelector<HTMLElement>(".orbit-list-words")!, after = row.querySelector<HTMLElement>(".orbit-list-after")!, fact = row.querySelector<HTMLElement>(".orbit-list-cell")!;
+      return {
+        nameCut: name.scrollWidth > name.clientWidth + 1,
+        afterWhole: after.scrollWidth <= after.clientWidth + 1 && Math.round(after.getBoundingClientRect().width) > 40,
+        afterText: after.textContent?.trim(),
+        factWhole: fact.scrollWidth <= fact.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(seen, { nameCut: true, afterWhole: true, afterText: "进行中", factWhole: true });
+  } },
 ];
