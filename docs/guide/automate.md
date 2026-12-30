@@ -17,13 +17,17 @@ The sequence is fixed: creating a task starts one request per rule. AlphainO rea
 
 Private tasks, undoing a change, and tasks made by an agent or another automation don’t start a request. Each rule can start at most 20 requests in 24 hours. A request that can’t start within a day is skipped.
 
-## Set up project approvals
+### Set up project approvals
 
-In **Automations and flows**, choose **New** beside **Flow templates**. In a team, a maintainer creates and edits templates. Name each step and choose what counts: a direct approval, an approved review or a concluded decision. **Add stage** puts work in sequence. **Add parallel step** requires a different person for each approval in the same stage.
+In **Automations and flows**, choose **New** beside **Flow templates**. Name each step and choose what counts: a direct approval, an approved review or a concluded decision. **Add stage** puts work in sequence. **Add parallel step** requires a different person for each approval in the same stage.
 
-Open **Project approvals** from the list or the project itself. Choose a template and press **Use template**. In a team, only the project lead or a maintainer can do this. Editing the template leaves this project on its current version until you choose to upgrade.
+Open **Project approvals** from the list or the project itself. Choose a template and press **Use template**. Editing the template leaves this project on its current version until you choose to upgrade.
 
-For a direct approval, eligible people can select **Approve** or **Send back**. Sending a step back restarts approvals in that stage and the stages after it. If the template allows it, the named emergency member can choose **Emergency exception**, select a guarded action and enter a reason and an expiry. Orbit creates a follow-up task. An exception cannot override a review, a decision, a step marked **Never allow an exception** or an open conflict.
+For a direct approval, eligible people can select **Approve** or **Send back**. Sending a step back restarts approvals in that stage and the stages after it. If the template lets you grant an exception, choose **Emergency exception**, select a guarded action and enter a reason and an expiry. Orbit creates a follow-up task. An exception cannot override a review, a decision, a step marked **Never allow an exception** or an open conflict.
+
+### Post a project notice
+
+Choose **New notice rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one notice. You can also set a reminder. It never approves a step.
 
 ## Keep a yes for yourself
 

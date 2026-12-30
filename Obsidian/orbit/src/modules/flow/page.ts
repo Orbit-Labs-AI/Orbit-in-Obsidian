@@ -1,6 +1,6 @@
 import { openItem } from "../../contracts/detail.ts";
 import {
-  automationDialog, automations, flowBindings, flowNotices, flowRules, flowTemplates, isOn, projectApprovals, ruleWhens, runs, skips, startOf, templateDialog,
+  automationDialog, automations, flowBindings, flowNotices, flowRules, flowTemplates, isOn, projectApprovals, ruleDialog, ruleWhens, runs, skips, startOf, templateDialog,
   type Automation, type FlowBinding, type FlowNotice, type FlowRule, type FlowTemplate, type Run,
 } from "../../contracts/flow.ts";
 import { projects, type Project } from "../../contracts/project.ts";
@@ -76,14 +76,16 @@ function templateLines(stay: Stay, templates: readonly FlowTemplate[], bindings:
   ];
 }
 
-export function ruleLines(rules: readonly FlowRule[], notices: readonly FlowNotice[]): readonly Line[] {
+function ruleLines(stay: Stay, active: readonly Project[], rules: readonly FlowRule[], notices: readonly FlowNotice[]): readonly Line[] {
   return [
     {
       kind: "row", id: "flow.rules", name: { zh: "自动规则", en: "Automatic rules" },
-      what: { zh: "规则由项目负责人声明：发生这件事时发出这条通知。同一事件只触发一次，链上超过三步会自行停用并说明；到期只提醒，不会批准。", en: "The project lead declares: when this happens, post this notice. Each event fires once, a rule switches itself off with a note after three steps in a chain, and a deadline only reminds, never approves." },
+      what: { zh: "在项目中发生指定事件时发出一条通知。每个事件只触发一次，连续触发超过三次就会停用规则。到期只提醒，不会代人批准。", en: "Post a notice once for each matching project event. A chain longer than three steps switches the rule off. A reminder never grants approval." },
+      ...active.some(row => manages(stay, row)) && { control: { words: ruleDialog.name, act: { opens: ruleDialog, input: {}, name: ruleDialog.name } } },
     },
     ...rules.map((rule): Line => ({
       kind: "item", id: rule.rule, name: ruleSummary(rule),
+      ...rule.project && { beside: { zh: stay.nameOf(rule.project), en: stay.nameOf(rule.project) } },
       ...(rule.disabled ? { beside: { zh: `已停用：${rule.disabled.why === "loop" ? "因果链超过三步" : rule.disabled.why}`, en: `Off: ${rule.disabled.why === "loop" ? "more than three steps in a chain" : rule.disabled.why}` } } : {}),
     })),
     ...notices.slice(-5).reverse().map((notice): Line => ({ kind: "item", id: notice.notice, name: noticeSummary(notice) })),
@@ -93,7 +95,7 @@ export function ruleLines(rules: readonly FlowRule[], notices: readonly FlowNoti
 export const drawPage: Lines = (stay, show) => {
   let all: readonly Automation[] = [], ran: readonly Run[] = [], templates: readonly FlowTemplate[] = [], bindings: readonly FlowBinding[] = [], rows: readonly Project[] = [], rules: readonly FlowRule[] = [], notices: readonly FlowNotice[] = [];
   const tell = () => show([
-    ...linesOf(all, stay.me, ran), ...templateLines(stay, templates, bindings, rows), ...ruleLines(rules, notices),
+    ...linesOf(all, stay.me, ran), ...templateLines(stay, templates, bindings, rows), ...ruleLines(stay, rows, rules, notices),
   ]);
   const stops = [
     stay.rights(tell), stay.live(projects, { where: row => !row.archived }, active => { rows = active; tell(); }),

@@ -208,6 +208,22 @@ test("only the eligible reviewer sees the step actions and can grant a reasoned 
   assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "blocked");
 });
 
+test("a lead creates a project notice rule beside the list and a single event posts exactly one notice", { tags: ["flow.rule"] }, async t => {
+  const at = await open({ team: true });
+  const project = (await at.call(createProject, { name: "Guide" })).out.project;
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.rules");
+  await ui.type("Notice title", "New task");
+  await ui.type("Message", "Check the draft.");
+  await ui.click("Create rule");
+  const rule = [...at.me.all(flowRules)][0]!;
+  assert.equal(rule.project, project);
+  assert.equal(rule.when, "task-created");
+  await at.task("Write", { project });
+  await at.world.run();
+  assert.deepEqual([...at.me.all(flowNotices)].map(one => [one.rule, one.text]), [[rule.rule, "New task: Check the draft."]]);
+});
+
 test("without a template finishing a task works as before", { tags: ["flow.gate"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");

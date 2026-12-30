@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Project leads and maintainers can now create a notice rule beside **Automatic rules**, with a chosen event and an optional reminder.
 - You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.

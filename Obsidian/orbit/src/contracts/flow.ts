@@ -592,6 +592,10 @@ export const templateDialog = dialog({
   id: "flow.template-dialog", feature: "flow.template", main: saveTemplate, name: { zh: "流程模板", en: "Flow template" }, icon: "workflow", size: "medium",
   input: shape({ kept: maybe(key("flow-template", flowTemplates.name)) }),
 });
+export const ruleDialog = dialog({
+  id: "flow.rule-dialog", feature: "flow.rule", main: setRule, name: { zh: "新建通知规则", en: "New notice rule" }, icon: "bell", size: "medium",
+  input: shape({}),
+});
 export const projectApprovals = give(parts, { id: "flow.project", feature: "flow.gate", data: {
   on: ["project"], name: { zh: "项目审批", en: "Project approvals" }, place: "folded", order: 180, as: "own",
 } });
@@ -660,7 +664,7 @@ export const flowModule = contract({
       if (change.is === "change") return recordAccess(change.field === "disabled" && change.new != null);
       return recordAccess(ownRestore(change.before, by));
     }, [projects]),
-    templateDialog, projectApprovals,
+    templateDialog, projectApprovals, ruleDialog,
     recordRule(flowTemplates, (change, by) => {
       if (change.is === "create") return recordAccess(by.maintains && !by.agent);
       return recordAccess(by.maintains && !by.agent && ownRestore(change.before, by));

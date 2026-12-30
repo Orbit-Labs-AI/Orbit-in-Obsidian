@@ -14,6 +14,7 @@ import { digest, implement, Refusal, same, type Act, type Key, type Look, type S
 import { drawAutomation } from "./dialog.ts";
 import { approvalState, projectPart } from "./gate.ts";
 import { drawPage } from "./page.ts";
+import { drawRule } from "./rule.ts";
 import { drawTemplate } from "./template.ts";
 
 const KEPT = 200, DAY = 86_400_000;
@@ -360,6 +361,9 @@ export default implement(flowModule, context => {
         return { rule };
       },
     },
-    gives: { "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation(context), "flow.template-dialog": drawTemplate, "flow.project": projectPart, "flow.page": drawPage },
+    gives: {
+      "flow.agreed": agreedTo, "flow.automation-dialog": drawAutomation(context), "flow.template-dialog": drawTemplate,
+      "flow.project": projectPart, "flow.rule-dialog": drawRule, "flow.page": drawPage,
+    },
   };
 });

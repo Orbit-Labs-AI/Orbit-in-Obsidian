@@ -113,6 +113,14 @@ const CATALOG: readonly Entry[] = [
     open: host => host.call("config.open", {}),
   },
   {
+    id: "dialog/flow-rule", owner: "work", covers: ["contract:flow.rule-dialog"],
+    open: async host => {
+      await host.call("config.open", { page: "agents" });
+      await host.hand.reach("New notice rule", label => [...document.querySelectorAll<HTMLElement>("button")].find(button => button.innerText.trim() === label),
+        language === "zh" ? "新建通知规则" : "New notice rule");
+    },
+  },
+  {
     id: "dialog/task", owner: "work", covers: ["openDialog:src/modules/detail/screen.ts#show"],
     open: host => host.call("detail.open", { item: host.longTask }),
   },
