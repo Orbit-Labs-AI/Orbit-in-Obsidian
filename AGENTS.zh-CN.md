@@ -35,7 +35,7 @@ Orbit 自带的八对技能文件保存在 `Obsidian/orbit/skills/`。运行 `Ob
 
 ## 分支、提交与发布
 
-- 从最新的 `origin/next` 创建分支，向 `next` 提交拉取请求，不要以 `orbit-collab` 或 `orbit-personal` 为目标。用 `Refs #N` 关联[开发里程碑中的议题](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)。保留合并提交。不对已推送的历史执行变基、重置、强制推送或修改原提交。合入后删除主题分支。
+- 从最新的 `origin/main` 创建分支，向 `main` 提交拉取请求。用 `Refs #N` 关联[开发里程碑中的议题](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)。保留合并提交。不对已推送的历史执行变基、重置、强制推送或修改原提交。合入后删除主题分支。
 - 提交时明确指定路径（`git add -- <paths>` 或 `git commit -- <paths>`）。遵循[提交与拉取请求规范](CONTRIBUTING.zh-CN.md)，包括 `Assisted-by: <agent>:<model>` 尾注。提交信息钩子强制检查标题格式；`range BASE HEAD` 对不合规的标题只给出警告。
 - 使用[拉取请求模板](.github/pull_request_template.md)，按[持续集成要求](docs/contributing-checks.zh-CN.md#持续集成)依次添加标签。拉取请求和 GitHub Release 正文先放英文，下面附完整简体中文。用户能看到的每项修改在[两份更新日志](docs/releases.zh-CN.md#更新日志)中各记一次。发布说明取自 `docs/release-notes/<version>.md` 及其中文文件。
 - [受保护的修改](GOVERNANCE.zh-CN.md#受保护与高风险的修改)须有修复前会失败的测试，并针对分支的最新提交独立审阅并明确批准。Agent 编写的代码由另一模型家族审阅。已有批准不适用于后续提交。

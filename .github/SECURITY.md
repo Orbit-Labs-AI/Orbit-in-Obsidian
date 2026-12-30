@@ -20,7 +20,7 @@ These are project targets, not a commercial service guarantee.
 
 ## Supported versions
 
-Report issues affecting the latest release on `main` or the current integration branch `next`. If you encounter a problem on an older build, include its version string, and do not upgrade a live vault solely to reproduce the issue.
+Report issues affecting the latest release or the current code on `main`. If you encounter a problem on an older build, include its version string, and do not upgrade a live vault solely to reproduce the issue.
 
 ---
 
@@ -46,4 +46,4 @@ Orbit in Obsidian 由小团队维护，响应目标如下：
 
 ## 支持的版本
 
-请报告影响 `main` 上最新发布版或当前集成分支 `next` 的问题。如果问题出现在较早的版本上，请写明版本号；不要只为了复现问题而升级正在使用的仓库。
+请报告影响 最新发布版或 `main` 上当前代码 的问题。如果问题出现在较早的版本上，请写明版本号；不要只为了复现问题而升级正在使用的仓库。

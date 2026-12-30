@@ -13,10 +13,10 @@ Merging a pull request does not publish Orbit. To give testers an internal build
 
 | Release | Tag | Where the tag must point |
 | --- | --- | --- |
-| Development pre-release | `orbit-v0.1.<N>-dev.<M>` | A commit on the first-parent history of `origin/next` |
+| Development pre-release | `orbit-v0.1.<N>-dev.<M>` | A commit on the first-parent history of `origin/main` |
 | Stable release | `orbit-v0.1.<N>` | A two-parent merge commit on the first-parent history of `origin/main` |
 
-Merge feature and fix pull requests into `next`. Merge only stable release pull requests into `main`. Use merge commits, never squash, rebase, or fast-forward a stable release. Never move, delete, or recreate a published tag.
+Merge all pull requests into `main`, including those for stable releases. Use merge commits, never squash, rebase, or fast-forward a stable release. Never move, delete, or recreate a published tag.
 
 ## Version policy
 
@@ -35,7 +35,7 @@ Publishing to npm or the Obsidian community directory needs separate maintainer 
 
 Keep [CHANGELOG.md](../CHANGELOG.md) and [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md) in sync, newest first, following Keep a Changelog.
 
-- Add `## Unreleased` above the latest version when the first change for a later build lands on `next`. Record each visible change once, from the user's perspective. Group entries under Added, Changed, Fixed, Removed, or Known limitations. Link earlier release lines rather than copying them.
+- Add `## Unreleased` above the latest version when the first change for a later build lands on `main`. Record each visible change once, from the user's perspective. Group entries under Added, Changed, Fixed, Removed, or Known limitations. Link earlier release lines rather than copying them.
 - In the release pull request, move only the entries that ship to `## [<version>] — <YYYY-MM-DD>`. Keep the brackets, matching dates, and nonempty text in both files. `orbitHeading` also accepts a hyphen in place of the em dash.
 - Write the release notes in `docs/release-notes/<version>.md` and `docs/release-notes/<version>.zh-CN.md`. See the [0.1.0-dev.24 notes](release-notes/0.1.0-dev.24.md).
 
@@ -131,7 +131,7 @@ The `draft` job has `contents: write`, `id-token: write`, and `attestations: wri
 
 1. Inspect the verified artifact. Check each file, including `orbit-installer.zip`, against the same release's `SHA256SUMS` before handing it to testers. For public attestations use `gh attestation verify` against `Orbit-Labs-AI/Orbit-in-Obsidian`.
 2. Attach all listed files and the checksum list itself. Replace the placeholder with the complete reviewed English release notes followed by the complete Simplified Chinese notes. Mark development builds as pre-releases, never as the latest stable release. Publish only with approval.
-3. After a stable release, merge `main` back into `next`. If a release is broken, get maintainer approval to withdraw it or mark it accordingly, then release a higher version. Leave the original tag intact.
+3. If a release is broken, get maintainer approval to withdraw it or mark it accordingly, then release a higher version. Leave the original tag intact.
 
 ## Older builds
 

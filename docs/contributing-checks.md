@@ -6,7 +6,7 @@ This page holds the details behind [CONTRIBUTING.md](../CONTRIBUTING.md): how to
 
 ## How to add a test
 
-Use Node.js 22.19 or newer. In a fresh clone of `next`, run `npm ci --ignore-scripts --no-audit --no-fund` once from the repository root. The example needs no vault.
+Use Node.js 22.19 or newer. In a fresh clone of `main`, run `npm ci --ignore-scripts --no-audit --no-fund` once from the repository root. The example needs no vault.
 
 Put a case beside related tests in `Obsidian/orbit/test/`. Mirror the source folder and end new file names in `.test.ts`; the runner finds them without a registration step. For example, create `Obsidian/orbit/test/shared/folder-key.test.ts` to check that devices agree on a folder name even when they encode the accent differently:
 
@@ -22,7 +22,7 @@ test("folder names match across case and accent encodings", () => {
 
 Run `npm test -- test/shared/folder-key.test.ts` from the repository root. The path after `--` is relative to `Obsidian/orbit/`. To see a failure, change the second folder to `notes/tea` and run it again. Restore the original name and check that it passes.
 
-For a bug, reproduce the failure before changing the source. Assert the result a person would notice, run the file again after the fix, then run `npm run test:changed -- --base origin/next`. Commit the test with the fix. Use synthetic notes and the helpers in `Obsidian/orbit/test/kit/`. Only cases that need a real Obsidian window belong in `*.app.check.ts`; run those with `npm run test:apps` in isolation.
+For a bug, reproduce the failure before changing the source. Assert the result a person would notice, run the file again after the fix, then run `npm run test:changed -- --base origin/main`. Commit the test with the fix. Use synthetic notes and the helpers in `Obsidian/orbit/test/kit/`. Only cases that need a real Obsidian window belong in `*.app.check.ts`; run those with `npm run test:apps` in isolation.
 
 ## Verification commands
 
@@ -54,7 +54,7 @@ Running `node scripts/repo-check.mjs install` once copies `orbit-repo-check.mjs`
 
 The hooks enforce these rules:
 
-- Reject direct commits to permanent branches (`main`, `next`, `orbit-collab`, and `orbit-personal`).
+- Reject direct commits to `main`.
 - Require `type(scope): summary` in plain ASCII, up to 120 characters, with a lowercase scope. Standard Git revert and reapply subjects may wrap a valid subject or merge subject.
 - Scan staged files and commit messages for likely credentials, private keys, submodules, whitespace errors, and new generated files (such as `main.js`, logs, archives, `node_modules`, or `.obsidian`).
 - Test fixtures that use URL passwords may use placeholders (`pass`, `password`, `secret`, `token`, `$NAME`, `${...}`) or reserved hosts (`example.invalid`, `example.com`, `example.net`, `example.org`, `*.test`, `localhost`). Intentionally malformed fixtures declare `-whitespace conflict-marker-size=99` in `.gitattributes`.
@@ -69,15 +69,15 @@ The checks on GitHub are called `Verify`. What runs depends on what you do:
 
 | What you do | What runs |
 | --- | --- |
-| Open or reopen a non-draft pull request against `next`, push to it, or mark it ready for review | `Fast checks` on Linux, and the test groups that the change affects (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`) |
+| Open or reopen a non-draft pull request against `main`, push to it, or mark it ready for review | `Fast checks` on Linux, and the test groups that the change affects (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`) |
 | Add `state: ready` to such a pull request, then `ci: cross-platform` | The wide run, also on Windows and macOS |
-| Push to `ci/next` | `Fast checks` and the whole package test round on Linux |
+| Push to `ci/main` | `Fast checks` and the whole package test round on Linux |
 | Push to `ci/package` | A build of the plugin, the installer on Windows and Linux, and the platform-sensitive Obsidian cases on Windows |
 | Push to `ci/package-all` | Every Obsidian case, on Ubuntu and on Windows |
 | Push to `ci/package-try` | On Windows only: the installer, and as many groups of Obsidian cases as fit into a budget of 68 billed minutes |
-| Start `next-daily.yml` by hand (`workflow_dispatch`) | The full checks on `ubuntu-latest` and `windows-latest`, and all package test groups |
+| Start `main-daily.yml` by hand (`workflow_dispatch`) | The full checks on `ubuntu-latest` and `windows-latest`, and all package test groups |
 
-The workflows `verify.yml`, `windows-app.yml` and `next-daily.yml` are in `.github/workflows/`.
+The workflows `verify.yml`, `windows-app.yml` and `main-daily.yml` are in `.github/workflows/`.
 
 ### Pull requests
 
@@ -91,7 +91,7 @@ Only `ci: cross-platform` requests Windows and macOS, even for platform changes,
 
 ### Test rounds and packages
 
-On a push to `ci/next`, the package tests run in parallel parts. `Verify` joins their reports, rejects missing or duplicate files, and confirms that every part tested the same clean commit. A newer push cancels the older run. A push to `ci/package` keeps the built plugin for 7 days.
+On a push to `ci/main`, the package tests run in parallel parts. `Verify` joins their reports, rejects missing or duplicate files, and confirms that every part tested the same clean commit. A newer push cancels the older run. A push to `ci/package` keeps the built plugin for 7 days.
 
 The installer job runs `Obsidian/orbit/test/e2e/installer-app.mjs`. It packages the plugin, unpacks `orbit-installer.zip` and installs it into synthetic vaults, on Windows with `install.ps1` and `Install-Orbit.cmd`, on Linux with `install.sh`, also without a terminal. It covers:
 
@@ -103,7 +103,7 @@ The installer job runs `Obsidian/orbit/test/e2e/installer-app.mjs`. It packages 
 
 ### Preview on your computer
 
-Fetch `next`, then run `node scripts/ci.mjs origin/next` on a clean topic branch to preview the same checks. Set `PR_TITLE` to check a proposed pull request title. `node scripts/ci.mjs --phase daily` runs the full platform checks.
+Fetch `main`, then run `node scripts/ci.mjs origin/main` on a clean topic branch to preview the same checks. Set `PR_TITLE` to check a proposed pull request title. `node scripts/ci.mjs --phase daily` runs the full platform checks.
 
 ## Language and documentation policy
 

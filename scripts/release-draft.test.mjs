@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { INSTALLER_FILES, OFFLINE_INSTALLER } from "../Obsidian/installer/editions.mjs";
 import { packageRelease } from "../Obsidian/installer/package-release.mjs";
-import { releaseLine, releaseVersion, verifyFiles, verifySource } from "./release-draft.mjs";
+import { releaseVersion, verifyFiles, verifySource } from "./release-draft.mjs";
 
 const sha256 = data => createHash("sha256").update(data).digest("hex");
 
@@ -16,25 +16,23 @@ function writeChecksums(dir) {
   writeFileSync(join(dir, "SHA256SUMS"), `${lines.join("\n")}\n`);
 }
 
-test("unified Orbit tags use orbit-v<version>: development tags target next, stable tags require a main merge", () => {
+test("unified Orbit tags use orbit-v<version>: all tags target main, only stable tags require a merge", () => {
   const devTag = "orbit-v0.1.0-dev.24";
   const stableTag = "orbit-v0.1.1";
   assert.equal(releaseVersion(devTag), "0.1.0-dev.24");
   assert.equal(releaseVersion(stableTag), "0.1.1");
-  assert.equal(releaseLine(devTag), "next");
-  assert.equal(releaseLine(stableTag), "main");
-  assert.equal(releaseLine("orbit-v0.1.0"), "main");
-  for (const bad of ["0.1.0-dev.24", "0.1.1", "next", "v0.1.0", "orbit-v0.2.0", "orbit-v0.1.0-dev.0", "orbit-v0.1.0-rc.1", "orbit-collab-v0.1.0"]) {
-    assert.throws(() => releaseLine(bad));
+  assert.equal(releaseVersion("orbit-v0.1.0"), "0.1.0");
+  for (const bad of ["0.1.0-dev.24", "0.1.1", "main", "v0.1.0", "orbit-v0.2.0", "orbit-v0.1.0-dev.0", "orbit-v0.1.0-rc.1", "orbit-collab-v0.1.0"]) {
+    assert.throws(() => releaseVersion(bad));
   }
   const source = (tag, previous) => (command, ...args) => {
     const version = releaseVersion(tag);
     const ref = args.at(-1);
-    if (command === "rev-list") return ref.endsWith("/" + releaseLine(tag)) ? "tip\nhead\nbase" : "other";
+    if (command === "rev-list") return args[0] === "--first-parent" && ref === "refs/remotes/origin/main" ? "tip\nhead\nbase" : "other";
     if (command === "tag") return [previous, tag].join("\n");
     if (command === "diff") return "";
     if (command === "show") {
-      if (ref === "head") return "base topic";
+      if (ref === "head") return tag === devTag ? "base" : "base topic";
       if (ref === "head:Obsidian/orbit/manifest.json") return JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version });
       if (ref === "head:CHANGELOG.md") return `## [${version}] — 2026-10-09\n\n### Added\n\n- Release.`;
       if (ref === "head:CHANGELOG.zh-CN.md") return `## [${version}] — 2026-10-09\n\n### 新增\n\n- 发布。`;
@@ -44,7 +42,9 @@ test("unified Orbit tags use orbit-v<version>: development tags target next, sta
   };
   const read = source(devTag, "orbit-v0.1.0-dev.9");
   verifySource(devTag, read);
-  assert.throws(() => verifySource(stableTag, read), /first-parent/);
+  for (const tag of [devTag, stableTag]) {
+    assert.throws(() => verifySource(tag, (command, ...args) => command === "rev-list" ? "other" : read(command, ...args)), /first-parent history of main/);
+  }
   assert.throws(() => verifySource(stableTag, () => "head"), /merge commit/);
   assert.throws(() => verifySource(devTag, (_, ref) => ref === "HEAD" ? "head" : "new"), /differs/);
   verifySource(stableTag, source(stableTag, "orbit-v0.1.1-dev.101"));

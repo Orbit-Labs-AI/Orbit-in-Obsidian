@@ -230,7 +230,7 @@ export function plan(files, changed, reads = () => "", { baseline = false, hoste
   const isWindowsFile = file => !docs.test(file) && (
     file === ".gitattributes" ||
     file === ".github/workflows/verify.yml" ||
-    file === ".github/workflows/next-daily.yml" ||
+    file === ".github/workflows/main-daily.yml" ||
     file.startsWith("scripts/") ||
     isInstaller(file) || isInstaller(file, "Obsidian/") ||
     tsRoots.some(dir =>

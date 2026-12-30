@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { isEntryPoint } from "./entry.ts";
 import type { Feature, ModuleEntry, WordEntry } from "./registry/types.ts";
-import { findPullRequestBase, gitFind, gitText } from "./registry/repo.ts";
+import { findPullRequestBase, gitText } from "./registry/repo.ts";
 import { buildPagesLineMap, checkPages, renderSheet } from "./docs/pages.ts";
 import { collectInterfaceLabels } from "./docs/labels.ts";
 import { checkGuide } from "./docs/guide.ts";
@@ -108,10 +108,10 @@ export async function loadRepoDocsContext(root: string) {
   };
 }
 
-function loadGitBase(root: string) {
+export function loadGitBase(root: string) {
   const base = findPullRequestBase(root);
   if (!base) return null;
-  const messages = gitFind(root, ["log", "--format=%B", `${base.commit}..HEAD`]) ?? "";
+  const messages = gitText(root, ["log", "--format=%B", "-i", "--grep=Docs-one-language:", `${base.commit}..HEAD`]);
   const exempt = parseOneLanguageExemptions(messages);
   const tree = gitText(root, ["ls-tree", "-r", "--name-only", base.commit, "--", "docs"]);
   const baseFiles = new Set(tree ? tree.split(/\r?\n/).filter(Boolean) : []);

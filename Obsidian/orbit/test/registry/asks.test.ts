@@ -433,7 +433,7 @@ function readGitGoesBaselines(root: string): { readonly label: string; readonly 
   const head = gitText(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (!head) return [];
 
-  const trunkRefs = ["next", "origin/next", "core/noon-next", "core/noon"];
+  const trunkRefs = ["main", "origin/main"];
   let hasTrunkRef = false;
   let trunkHasAsks = false;
   const commits = new Map<string, string>();

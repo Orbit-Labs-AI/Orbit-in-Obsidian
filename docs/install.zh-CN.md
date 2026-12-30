@@ -102,7 +102,7 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 需要 Git 和 Node.js `22.19.0` 或更新版本。构建得到的三个文件和发布包里的相同。
 
 ```sh
-git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+git clone --branch main --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
 cd Orbit-in-Obsidian
 npm ci --ignore-scripts
 npm run build

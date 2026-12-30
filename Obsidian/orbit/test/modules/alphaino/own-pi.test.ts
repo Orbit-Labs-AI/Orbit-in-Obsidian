@@ -364,7 +364,7 @@ test("Swarm part with agent pi is refused on a Pi plan, while standalone @Pi on 
   const partsRows = (await at.real(at.orbit.me.call(listParts, { root: request.ask.request }))).out.parts;
   assert.equal(partsRows.length, 0, "no Swarm part created on a Pi plan");
 
-  // Standalone @Pi on slot 0 (not a plan) stays allowed as a Swarm participant just like origin/next
+  // Standalone @Pi on slot 0 (not a plan) stays allowed as a Swarm participant
   const standalone = await desk(t, { more: [toolPart] });
   await standalone.install("pi");
   await select(standalone, { slot: 0 });

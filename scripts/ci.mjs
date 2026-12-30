@@ -166,7 +166,7 @@ export function parseCli(argv, env = process.env) {
   if (positionals.length > 1) {
     throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [--ledger FILE] [ref]");
   }
-  const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
+  const ref = positionals[0] ?? env.PR_BASE ?? "origin/main";
   let ledgerPath;
   if (values.ledger !== undefined) {
     if (!values.ledger.trim()) throw new Error("--ledger requires a non-empty file path");

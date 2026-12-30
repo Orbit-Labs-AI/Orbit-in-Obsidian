@@ -2,7 +2,7 @@
 
 English | [简体中文](CONTRIBUTING.zh-CN.md)
 
-Open one pull request per fix, feature, or documentation change against `next`. The plugin for both personal and team workspaces lives in `Obsidian/orbit/`. Only stable releases go to `main`. Coding agents must also follow [AGENTS.md](AGENTS.md).
+Open one pull request per fix, feature, or documentation change against `main`. The plugin for both personal and team workspaces lives in `Obsidian/orbit/`. Coding agents must also follow [AGENTS.md](AGENTS.md).
 
 ## When to open an issue
 
@@ -15,14 +15,14 @@ Use the [issue templates](.github/ISSUE_TEMPLATE/). Remove credentials, real vau
 
 ## From clone to a running change
 
-You need Git and Node.js 22.19 or newer (CI uses Node.js 26). In a fresh clone, install the dependencies and Git hooks, then create a branch from the latest `origin/next`. Replace the example branch name with your own.
+You need Git and Node.js 22.19 or newer (CI uses Node.js 26). In a fresh clone, install the dependencies and Git hooks, then create a branch from the latest `origin/main`. Replace the example branch name with your own.
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
 cd Orbit-in-Obsidian
 npm ci --ignore-scripts --no-audit --no-fund
 node scripts/repo-check.mjs install
-git switch -c fix/task-due-date origin/next
+git switch -c fix/task-due-date origin/main
 ```
 
 The [local hooks](docs/contributing-checks.md#local-hooks-and-repository-checks) check for secrets, whitespace errors, generated files, wrong branch targets, and invalid commit subjects.
@@ -48,8 +48,8 @@ Use the [architecture guide](docs/architecture.md) to choose the layer. For each
 Update the module's `features.ts` and contract, then follow [which pages to update](docs/contributing-checks.md#which-page-changes-with-what). After declaration changes, run `npm run docs:reference` and `npm run docs` and commit the results. Write interface text, READMEs, and docs in English and complete Simplified Chinese in the same commit. Record each user-visible change once in [both changelogs](docs/releases.md#changelogs).
 
 1. Run `npm test -- <file or filter>` for a specific case. The runner executes each test file in its own process against the TypeScript sources.
-2. Run `npm run test:changed -- --base origin/next` to select tests by imports. It does not run the registry or documentation checks. Run those separately as shown above.
-3. Choose any additional [verification commands](docs/contributing-checks.md#verification-commands) the change needs. For desktop behavior, `npm run test:apps` builds once and runs app checks in an isolated Obsidian Desktop profile with a synthetic vault. Preview CI locally with `node scripts/ci.mjs origin/next`.
+2. Run `npm run test:changed -- --base origin/main` to select tests by imports. It does not run the registry or documentation checks. Run those separately as shown above.
+3. Choose any additional [verification commands](docs/contributing-checks.md#verification-commands) the change needs. For desktop behavior, `npm run test:apps` builds once and runs app checks in an isolated Obsidian Desktop profile with a synthetic vault. Preview CI locally with `node scripts/ci.mjs origin/main`.
 
 ## Commit and pull request titles
 

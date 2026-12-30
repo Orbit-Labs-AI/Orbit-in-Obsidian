@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: next-daily-${{ github.ref }}
+  group: main-daily-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

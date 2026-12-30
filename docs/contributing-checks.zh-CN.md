@@ -6,7 +6,7 @@
 
 ## 如何添加测试
 
-请使用 Node.js 22.19 或更高版本。刚克隆项目并切换到 `next` 后，在仓库根目录运行一次 `npm ci --ignore-scripts --no-audit --no-fund`。下面的示例不需要 Obsidian 仓库。
+请使用 Node.js 22.19 或更高版本。刚克隆项目并切换到 `main` 后，在仓库根目录运行一次 `npm ci --ignore-scripts --no-audit --no-fund`。下面的示例不需要 Obsidian 仓库。
 
 在 `Obsidian/orbit/test/` 下找到相关测试，把新用例加在一起。如果需要新文件，按源码的目录结构放置，以 `.test.ts` 结尾，测试程序会自动找到它，无需登记。比如，设备对重音符号的编码方式可能不同，但应当认出同一个文件夹。新建 `Obsidian/orbit/test/shared/folder-key.test.ts` 来验证这一点：
 
@@ -22,7 +22,7 @@ test("folder names match across case and accent encodings", () => {
 
 在仓库根目录运行 `npm test -- test/shared/folder-key.test.ts`。`--` 后的路径从 `Obsidian/orbit/` 算起。把第二个文件夹名改成 `notes/tea`，再运行一次，看看断言如何失败。还原文件夹名后，确认测试通过。
 
-修复缺陷时，先写能复现问题的测试，确认它在修改源码前确实失败。用断言检查用户能察觉的结果。修复后再跑一次该文件，然后运行 `npm run test:changed -- --base origin/next`，把测试和修复一起提交。请用虚构笔记和 `Obsidian/orbit/test/kit/` 下的工具。只有需要真实 Obsidian 窗口的用例才写进 `*.app.check.ts`，用 `npm run test:apps` 在隔离环境中运行。
+修复缺陷时，先写能复现问题的测试，确认它在修改源码前确实失败。用断言检查用户能察觉的结果。修复后再跑一次该文件，然后运行 `npm run test:changed -- --base origin/main`，把测试和修复一起提交。请用虚构笔记和 `Obsidian/orbit/test/kit/` 下的工具。只有需要真实 Obsidian 窗口的用例才写进 `*.app.check.ts`，用 `npm run test:apps` 在隔离环境中运行。
 
 ## 验证命令
 
@@ -54,7 +54,7 @@ test("folder names match across case and accent encodings", () => {
 
 钩子执行以下规则：
 
-- 拒绝直接向长期分支（`main`、`next`、`orbit-collab` 和 `orbit-personal`）提交。
+- 拒绝直接向 `main` 提交。
 - 要求提交标题为纯 ASCII 的 `type(scope): summary`，不超过 120 个字符，作用域小写。标准的 Git revert 和 reapply 标题可以包裹合规标题或合并标题。
 - 扫描暂存文件和提交信息，拦截疑似密钥、私钥、子模块、空白错误以及新增的生成文件（例如 `main.js`、日志、压缩包、`node_modules` 或 `.obsidian`）。
 - 测试数据中的 URL 密码可以使用占位符（`pass`、`password`、`secret`、`token`、`$NAME`、`${...}`）或保留域名（`example.invalid`、`example.com`、`example.net`、`example.org`、`*.test`、`localhost`）。刻意保留异常空白或冲突标记的测试文件须在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。
@@ -69,15 +69,15 @@ GitHub 上的检查叫 `Verify`。做什么，就运行什么：
 
 | 你做什么 | 会运行什么 |
 | --- | --- |
-| 向 `next` 提交非草稿拉取请求，重新打开它，向它推送提交，或者标记为可审阅 | Linux 上的 `Fast checks`，以及受这次修改影响的测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`） |
+| 向 `main` 提交非草稿拉取请求，重新打开它，向它推送提交，或者标记为可审阅 | Linux 上的 `Fast checks`，以及受这次修改影响的测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`） |
 | 给这样的拉取请求先加 `state: ready` 标签，再加 `ci: cross-platform` | 完整的一轮，包括 Windows 和 macOS |
-| 推送 `ci/next` | Linux 上的 `Fast checks` 和全部插件包测试 |
+| 推送 `ci/main` | Linux 上的 `Fast checks` 和全部插件包测试 |
 | 推送 `ci/package` | 构建插件，在 Windows 和 Linux 上运行安装程序，在 Windows 上运行受平台影响的 Obsidian 用例 |
 | 推送 `ci/package-all` | 在 Ubuntu 和 Windows 上分别运行所有 Obsidian 用例 |
 | 推送 `ci/package-try` | 只在 Windows 上运行：安装程序，以及 68 个计费分钟的预算里放得下的几组 Obsidian 用例 |
-| 手动启动 `next-daily.yml`（`workflow_dispatch`） | 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，以及所有插件包测试分组 |
+| 手动启动 `main-daily.yml`（`workflow_dispatch`） | 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，以及所有插件包测试分组 |
 
-工作流 `verify.yml`、`windows-app.yml` 和 `next-daily.yml` 在 `.github/workflows/` 里。
+工作流 `verify.yml`、`windows-app.yml` 和 `main-daily.yml` 在 `.github/workflows/` 里。
 
 ### 拉取请求
 
@@ -91,7 +91,7 @@ GitHub 上的检查叫 `Verify`。做什么，就运行什么：
 
 ### 整轮测试与安装包
 
-推送 `ci/next` 时，插件包测试分成几部分并行运行。`Verify` 汇总各部分的报告，拒绝遗漏或重复的文件，并确认每一部分测试的是同一个干净提交。新的推送会取消较早的运行。推送 `ci/package` 构建出的插件保留 7 天。
+推送 `ci/main` 时，插件包测试分成几部分并行运行。`Verify` 汇总各部分的报告，拒绝遗漏或重复的文件，并确认每一部分测试的是同一个干净提交。新的推送会取消较早的运行。推送 `ci/package` 构建出的插件保留 7 天。
 
 安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`。它为插件打包，解压 `orbit-installer.zip`，再装进虚构的仓库：在 Windows 上用 `install.ps1` 和 `Install-Orbit.cmd`，在 Linux 上用 `install.sh`，也包括没有终端的情况。它覆盖：
 
@@ -103,7 +103,7 @@ GitHub 上的检查叫 `Verify`。做什么，就运行什么：
 
 ### 在自己的电脑上预演
 
-取回最新的 `next`，在干净的主题分支上运行 `node scripts/ci.mjs origin/next`，就能预演同样的检查。设置 `PR_TITLE` 可以校验拟用的拉取请求标题。`node scripts/ci.mjs --phase daily` 运行完整的平台检查。
+取回最新的 `main`，在干净的主题分支上运行 `node scripts/ci.mjs origin/main`，就能预演同样的检查。设置 `PR_TITLE` 可以校验拟用的拉取请求标题。`node scripts/ci.mjs --phase daily` 运行完整的平台检查。
 
 ## 语言与文档规范
 

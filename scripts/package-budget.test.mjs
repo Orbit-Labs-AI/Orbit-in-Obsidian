@@ -36,7 +36,7 @@ test("jobBilledMinutes rounds up, multiplies by runner family and costs nothing 
 test("billedMinutesOfRun sums the run and charges a running gate at least one minute", () => {
   const now = t0 + 40 * 60_000;
   const jobs = [
-    job("Build and stage next package", ["ubuntu-latest"], 2),
+    job("Build and stage main package", ["ubuntu-latest"], 2),
     job("Installer on windows-latest", ["windows-latest"], 8),
     job("Obsidian on windows-latest (shard 4/8)", ["windows-latest"], 6),
     { name: "Budget gate for wave 2 shards", labels: ["ubuntu-latest"], started_at: null, completed_at: null },
@@ -105,7 +105,7 @@ async function gate(t, env) {
 }
 
 test("a clean gate writes the selected and skipped shards and names them in the summary", async t => {
-  const server = await api(200, { total_count: 2, jobs: [job("Build and stage next package", ["ubuntu-latest"], 6), job("Installer on windows-latest", ["windows-latest"], 15)] });
+  const server = await api(200, { total_count: 2, jobs: [job("Build and stage main package", ["ubuntu-latest"], 6), job("Installer on windows-latest", ["windows-latest"], 15)] });
   t.after(() => server.close());
   const result = await gate(t, { GITHUB_API_URL: server.url });
   assert.equal(result.exit, 0);

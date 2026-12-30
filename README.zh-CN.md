@@ -205,7 +205,7 @@ Orbit 在 macOS 上开发，真实 Obsidian 里的检查也在这里运行。在
 
 ## 参与
 
-报告问题请用[缺陷报告表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml)，提建议请用[功能请求表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml)。安全问题请按[安全政策](.github/SECURITY.md)私下报告，不要写在公开的议题里。想改代码或文档，请先读[贡献指南](CONTRIBUTING.zh-CN.md)和[行为准则](.github/CODE_OF_CONDUCT.md)，拉取请求的目标分支是 `next`；编码 Agent 还要遵守 [AGENTS](AGENTS.zh-CN.md)。项目怎样作决定见[项目治理](GOVERNANCE.zh-CN.md)。
+报告问题请用[缺陷报告表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml)，提建议请用[功能请求表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml)。安全问题请按[安全政策](.github/SECURITY.md)私下报告，不要写在公开的议题里。想改代码或文档，请先读[贡献指南](CONTRIBUTING.zh-CN.md)和[行为准则](.github/CODE_OF_CONDUCT.md)，拉取请求的目标分支是 `main`；编码 Agent 还要遵守 [AGENTS](AGENTS.zh-CN.md)。项目怎样作决定见[项目治理](GOVERNANCE.zh-CN.md)。
 
 ## 许可与致谢
 

@@ -6,15 +6,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import type { Feature, FeatureId, ModuleEntry, WordEntry } from "../../scripts/registry/types.ts";
-import { findPullRequestBase } from "../../scripts/registry/repo.ts";
 import { buildPagesLineMap, checkPages, renderSheet, renderTables } from "../../scripts/docs/pages.ts";
 import { checkGuide } from "../../scripts/docs/guide.ts";
 import { checkEntries, MARK_END, MARK_START, renderEntrySection, syncEntries } from "../../scripts/docs/entries.ts";
 import { generatePreviewHandout } from "../../scripts/docs/handout.ts";
 import { collectInterfaceLabels, extractLabelsFromSource } from "../../scripts/docs/labels.ts";
-import { boldSites, isChinese, pairOf, pairSites, parseOneLanguageExemptions, pictureSites, proseDriftSites } from "../../scripts/docs/pairs.ts";
+import { boldSites, isChinese, pairOf, pairSites, pictureSites, proseDriftSites } from "../../scripts/docs/pairs.ts";
 import { checkGuideValues, syncGuideValues } from "../../scripts/docs/values.ts";
-import { loadRepoDocsContext, runDocsCheck } from "../../scripts/docs.ts";
+import { loadGitBase, loadRepoDocsContext, runDocsCheck } from "../../scripts/docs.ts";
 import type { LabelPair, PageEntry, PagesBook, SectionEntry } from "../../scripts/docs/types.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -561,7 +560,7 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
     const dir = mkdtempSync(join(tmpdir(), "orbit-docs-git-"));
     try {
       const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-      git("init", "-b", "next");
+      git("init", "-b", "main");
       git("config", "user.name", "Test");
       git("config", "user.email", "test@example.invalid");
       mkdirSync(join(dir, "docs", "guide"), { recursive: true });
@@ -578,7 +577,10 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
       git("add", ".");
       git("commit", "-m", "docs(guide): edit English only");
 
-      const base = findPullRequestBase(dir);
+      const message = join(dir, "message");
+      writeFileSync(message, "docs(guide): unrelated history\n\n" + "unrelated changes\n".repeat(65_536));
+      git("commit", "--allow-empty", "-F", message);
+      const base = loadGitBase(dir);
       assert.ok(base);
       const baseEn = git("show", `${base.commit}:docs/guide/tasks.md`);
       const baseZh = git("show", `${base.commit}:docs/guide/tasks.zh-CN.md`);
@@ -590,7 +592,10 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
       assert.equal(drift[0]!.changedFile, "docs/guide/tasks.md");
       assert.equal(drift[0]!.changedLine, 5);
 
-      const exempt = parseOneLanguageExemptions("docs(guide): fix typo\n\nDocs-one-language: tasks.md");
+      assert.equal(base.exempt.size, 0);
+      git("commit", "--allow-empty", "-m", "docs(guide): fix typo", "-m", "docs-one-language: tasks.md");
+      const exempt = loadGitBase(dir)?.exempt;
+      assert.ok(exempt);
       assert.deepEqual(
         proseDriftSites("docs/guide/tasks.md", "docs/guide/tasks.zh-CN.md", baseEn, curEn, baseZh, curZh, exempt),
         [],

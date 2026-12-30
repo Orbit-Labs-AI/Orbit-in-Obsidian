@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readZipEntries } from "../Obsidian/orbit/test/modules/export/word/ooxml-validator.ts";
-import { stageNextPackage } from "./stage-next-package.mjs";
+import { stageMainPackage } from "./stage-main-package.mjs";
 
 const files = {
   "main.js": "module.exports = {};\n",
@@ -17,7 +17,7 @@ const files = {
 };
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "orbit next-"));
+  const root = mkdtempSync(join(tmpdir(), "orbit main-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const from = join(root, "dist");
   const out = join(root, "stage");
@@ -28,7 +28,7 @@ function fixture(t) {
   for (const [name, text] of Object.entries(files)) {
     writeFileSync(name === "THIRD_PARTY_NOTICES.txt" ? notices : join(from, name), text);
   }
-  const stage = options => stageNextPackage({ out, from, notices, env, log() {}, ...options });
+  const stage = options => stageMainPackage({ out, from, notices, env, log() {}, ...options });
   return { root, from, out, notices, output, stage };
 }
 
@@ -36,7 +36,7 @@ test("stage only the built Orbit files and notices, with identical ZIP contents 
   const { from, out, output, stage } = fixture(t);
   writeFileSync(join(from, "main.js.map"), "not for distribution");
   writeFileSync(output, "previous=value\n");
-  const zip = "orbit-next-a9fef3178.zip";
+  const zip = "orbit-main-a9fef3178.zip";
   const names = [...Object.keys(files), zip].sort();
   stage();
   assert.deepEqual(readdirSync(out).sort(), [...names, "SHA256SUMS"].sort());
@@ -48,7 +48,7 @@ test("stage only the built Orbit files and notices, with identical ZIP contents 
   }
   const sums = names.map(name => createHash("sha256").update(readFileSync(join(out, name))).digest("hex") + "  " + name + "\n");
   assert.equal(readFileSync(join(out, "SHA256SUMS"), "utf8"), sums.join(""));
-  assert.equal(readFileSync(output, "utf8"), "previous=value\nshort_sha=a9fef3178\nartifact_name=orbit-next-a9fef3178\n");
+  assert.equal(readFileSync(output, "utf8"), "previous=value\nshort_sha=a9fef3178\nartifact_name=orbit-main-a9fef3178\n");
 });
 
 test("the checkout installer verifies the staged checksums before copying Orbit into a vault", t => {

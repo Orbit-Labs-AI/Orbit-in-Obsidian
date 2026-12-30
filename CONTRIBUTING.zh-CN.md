@@ -2,7 +2,7 @@
 
 [English](CONTRIBUTING.md) | 简体中文
 
-向 `next` 提交拉取请求，每次只修复一个问题、添加一项功能或修改一处相关文档。个人空间和团队空间使用同一个插件，源码在 `Obsidian/orbit/`。只有正式版才合入 `main`。编码 Agent 还须遵守 [AGENTS.md](AGENTS.zh-CN.md)。
+向 `main` 提交拉取请求，每次只修复一个问题、添加一项功能或修改一处相关文档。个人空间和团队空间使用同一个插件，源码在 `Obsidian/orbit/`。编码 Agent 还须遵守 [AGENTS.md](AGENTS.zh-CN.md)。
 
 ## 什么时候先开议题
 
@@ -15,14 +15,14 @@
 
 ## 从克隆到试用插件
 
-你需要 Git 和 Node.js 22.19 或更高版本（持续集成使用 Node.js 26）。克隆 Git 仓库，安装依赖和 Git 钩子，再从最新的 `origin/next` 创建分支。请把示例分支名换成自己的分支名。
+你需要 Git 和 Node.js 22.19 或更高版本（持续集成使用 Node.js 26）。克隆 Git 仓库，安装依赖和 Git 钩子，再从最新的 `origin/main` 创建分支。请把示例分支名换成自己的分支名。
 
 ```sh
 git clone https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
 cd Orbit-in-Obsidian
 npm ci --ignore-scripts --no-audit --no-fund
 node scripts/repo-check.mjs install
-git switch -c fix/task-due-date origin/next
+git switch -c fix/task-due-date origin/main
 ```
 
 [本地钩子](docs/contributing-checks.zh-CN.md#本地钩子与仓库检查)检查是否误交密钥或生成文件、是否存在空白错误、目标分支是否正确，以及提交标题是否合规。
@@ -48,8 +48,8 @@ node Obsidian/orbit/install.mjs "/path/to/synthetic-vault" --from Obsidian/orbit
 更新模块的 `features.ts` 和契约，再按[修改内容查找要更新的页面](docs/contributing-checks.zh-CN.md#改动对应要更新的页面)。修改声明后，运行 `npm run docs:reference` 和 `npm run docs`，一并提交生成结果。界面文案、README 和文档先写英文，再写完整的简体中文，在同一次提交中交付。用户能看到的每项修改在[两份更新日志](docs/releases.zh-CN.md#更新日志)中各记一次。
 
 1. 用 `npm test -- <file or filter>` 运行指定测试。每个测试文件在独立进程里直接测试 TypeScript 源码。
-2. 用 `npm run test:changed -- --base origin/next` 按导入关系选择受影响的测试。这个命令不检查注册表和文档，请按上面的示例另行运行这两项检查。
-3. 按修改内容补充[其他检查](docs/contributing-checks.zh-CN.md#验证命令)。要验证桌面端行为，运行 `npm run test:apps`。它只构建一次，然后在隔离的 Obsidian 桌面端配置和测试仓库中执行应用检查。用 `node scripts/ci.mjs origin/next` 在本地预演持续集成检查。
+2. 用 `npm run test:changed -- --base origin/main` 按导入关系选择受影响的测试。这个命令不检查注册表和文档，请按上面的示例另行运行这两项检查。
+3. 按修改内容补充[其他检查](docs/contributing-checks.zh-CN.md#验证命令)。要验证桌面端行为，运行 `npm run test:apps`。它只构建一次，然后在隔离的 Obsidian 桌面端配置和测试仓库中执行应用检查。用 `node scripts/ci.mjs origin/main` 在本地预演持续集成检查。
 
 ## 提交与拉取请求的标题
 

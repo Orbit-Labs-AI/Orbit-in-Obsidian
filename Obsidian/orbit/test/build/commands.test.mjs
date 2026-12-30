@@ -95,7 +95,7 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
       { file: "test/modules/story/page.test.ts", durationMs: 25_000 },
     ] }),
   });
-  git("update-ref", "refs/remotes/origin/next", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   await t.test("the list for CI widens on all four shared layers without running checks or unrelated long files", () => {
     for (const file of shared) {
       writeFileSync(join(dir, file), "export default false");
@@ -130,8 +130,8 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
     npm("test:changed", /incomplete: no tests executed/i, "--base", "HEAD");
   });
   rmSync(skipped);
-  await t.test("a clean checkout without origin/next must not hide the last commit", () => {
-    git("update-ref", "-d", "refs/remotes/origin/next");
+  await t.test("a clean checkout without origin/main must not hide the last commit", () => {
+    git("update-ref", "-d", "refs/remotes/origin/main");
     writeFileSync(join(dir, page), "export default 'cut'");
     git("-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qam", "broken page");
     npm("test", /long page failure/, "--changed", "--base", "HEAD^");

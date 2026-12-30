@@ -96,23 +96,20 @@ function fixture(t) {
   return { cwd, env, run, git, write, commit, check, warnings };
 }
 
-test("a trusted hook copy covers old branches with no scripts and permits real merges", t => {
+test("a trusted hook copy blocks direct commits on main and permits real merges", t => {
   const { git, commit, check, write } = fixture(t);
   check(["install"]);
   check(["install"]);
-  for (const branch of ["main", "orbit-collab", "orbit-personal", "next"]) {
-    if (branch !== "main") git("switch", "-c", branch);
-    commit("fix(core): update", /topic branch/);
-  }
+  commit("fix(core): update", /topic branch/);
   git("switch", "-c", "test/topic");
   commit("oops", /type\(scope\)/);
   write("safe change\n");
   git("add", "note");
   commit("fix(core): update");
-  git("switch", "next");
+  git("switch", "main");
   git("merge", "--no-ff", "--no-edit", "test/topic");
-  check(["range", "main", "HEAD"]);
-  check(["range", "HEAD", "main"], /BASE has to be an ancestor/);
+  check(["range", "HEAD^", "HEAD"]);
+  check(["range", "HEAD", "HEAD^"], /BASE has to be an ancestor/);
 });
 
 test("every file of a large or moving change is scanned, and every commit of a merged branch", t => {
@@ -351,13 +348,13 @@ test("offline ruleset validation rejects missing fields, incomplete branch cover
     review => { review.bypass_actors.push({ actor_type: "Team" }); },
     review => { review.conditions.ref_name.include.pop(); },
     review => { review.conditions.ref_name.include.push("refs/heads/wrong"); },
-    review => { review.conditions.ref_name.exclude.push("refs/heads/next"); },
+    review => { review.conditions.ref_name.exclude.push("refs/heads/main"); },
     review => { review.rules = []; },
     review => { review.rules.find(rule => rule.type === "pull_request").parameters.required_approving_review_count = 0; },
-    (_, next) => { next.conditions.ref_name.include = ["refs/heads/main"]; },
-    (_, next) => { next.rules[0].parameters.required_status_checks[0].context = "Verify (no-op)"; },
-    (_, next) => { next.rules[0].parameters.required_status_checks[0].integration_id = 1; },
-    (_, next) => { next.rules[0].parameters.strict_required_status_checks_policy = false; }
+    (_, checks) => { checks.conditions.ref_name.include = ["refs/heads/topic"]; },
+    (_, checks) => { checks.rules[0].parameters.required_status_checks[0].context = "Verify (no-op)"; },
+    (_, checks) => { checks.rules[0].parameters.required_status_checks[0].integration_id = 1; },
+    (_, checks) => { checks.rules[0].parameters.strict_required_status_checks_policy = false; }
   ]) {
     const copy = structuredClone(rulesets);
     const review = copy.find(row => row.rules.some(rule => rule.type === "pull_request"));
@@ -373,16 +370,16 @@ test("public rules require reviewed merges and the integration check, never acti
     assert.deepEqual(row.bypass_actors, []);
     assert.equal(row.target, "branch");
   }
-  assert.deepEqual([...all.conditions.ref_name.include].sort(), ["main", "next", "orbit-collab", "orbit-personal"].map(name => "refs/heads/" + name));
+  assert.deepEqual(all.conditions.ref_name.include, ["refs/heads/main"]);
   assert.deepEqual(all.rules.map(rule => rule.type), ["deletion", "non_fast_forward", "pull_request"]);
   const review = all.rules.at(-1).parameters;
   assert.deepEqual(review.allowed_merge_methods, ["merge"]);
   assert.equal(review.required_approving_review_count, 1);
   assert.ok(review.dismiss_stale_reviews_on_push && review.require_last_push_approval && review.required_review_thread_resolution);
-  const next = rulesets.find(row => row.name !== all.name);
-  assert.deepEqual(next.conditions.ref_name.include, ["refs/heads/next"]);
-  assert.deepEqual(next.rules[0].parameters.required_status_checks, [{ context: "Verify", integration_id: 15368 }]);
-  assert.equal(next.rules[0].parameters.strict_required_status_checks_policy, true);
+  const checks = rulesets.find(row => row.name !== all.name);
+  assert.deepEqual(checks.conditions.ref_name.include, ["refs/heads/main"]);
+  assert.deepEqual(checks.rules[0].parameters.required_status_checks, [{ context: "Verify", integration_id: 15368 }]);
+  assert.equal(checks.rules[0].parameters.strict_required_status_checks_policy, true);
   assert.throws(() => apply(() => ({ visibility: "private", permissions: { admin: true } })), /only after/);
   assert.throws(() => apply(() => ({ visibility: "public", permissions: { admin: false } })), /administrator/);
   const calls = [];
@@ -394,7 +391,7 @@ test("public rules require reviewed merges and the integration check, never acti
   assert.deepEqual(calls, [["PUT", "/rulesets/12"], ["POST", "/rulesets"]]);
   assert.throws(() => apply((method, url) => {
     assert.equal(method, "GET");
-    return url ? [next, next] : { visibility: "public", permissions: { admin: true } };
+    return url ? [checks, checks] : { visibility: "public", permissions: { admin: true } };
   }), /Ambiguous/);
 });
 

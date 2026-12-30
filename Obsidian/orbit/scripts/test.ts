@@ -172,9 +172,9 @@ const git = (...args: string[]) => execFileSync("git", args, {
 
 function changes(base?: string) {
   if (base === undefined) {
-    const next = git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/next").trim();
-    if (!next) throw new Error("No origin/next. Specify a comparison commit: npm run test:changed -- --base <commit>");
-    base = git("merge-base", next, "HEAD").trim();
+    const main = git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main").trim();
+    if (!main) throw new Error("No origin/main. Specify a comparison commit: npm run test:changed -- --base <commit>");
+    base = git("merge-base", main, "HEAD").trim();
   }
   const commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").trim();
   const files = git("diff", "--name-only", "--no-renames", "-z", commit, "--")

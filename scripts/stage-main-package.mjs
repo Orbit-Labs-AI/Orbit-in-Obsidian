@@ -29,11 +29,11 @@ function insideGitWorkTree(folder) {
 function resolveShortSha(sha, env) {
   const raw = sha || env.GITHUB_SHA || execFileSync("git", ["rev-parse", "--short=9", "HEAD"], { encoding: "utf8", timeout: 10000 }).trim();
   const normalized = raw.trim().toLowerCase();
-  if (!SHORT_SHA.test(normalized)) throw new Error(`Invalid commit SHA for next package artifact: ${raw}`);
+  if (!SHORT_SHA.test(normalized)) throw new Error(`Invalid commit SHA for main package artifact: ${raw}`);
   return normalized.slice(0, 9);
 }
 
-export function stageNextPackage({
+export function stageMainPackage({
   out,
   from = "Obsidian/orbit/dist",
   notices = "Obsidian/orbit/THIRD_PARTY_NOTICES.txt",
@@ -45,7 +45,7 @@ export function stageNextPackage({
   },
   log = console.log
 }) {
-  if (!out) throw new Error("Usage: node scripts/stage-next-package.mjs --out <folder> [--from <dist>] [--notices <file>] [--sha <sha>]");
+  if (!out) throw new Error("Usage: node scripts/stage-main-package.mjs --out <folder> [--from <dist>] [--notices <file>] [--sha <sha>]");
   const target = resolve(out);
   if (!allowInsideRepo) {
     const workTree = insideGitWorkTree(target);
@@ -57,7 +57,7 @@ export function stageNextPackage({
   }
 
   const shortSha = resolveShortSha(sha, env);
-  const artifactName = `orbit-next-${shortSha}`;
+  const artifactName = `orbit-main-${shortSha}`;
   const zipName = `${artifactName}.zip`;
 
   const staged = new Map();
@@ -113,7 +113,7 @@ if (import.meta.main) {
       },
       allowPositionals: false
     });
-    stageNextPackage(values);
+    stageMainPackage(values);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
