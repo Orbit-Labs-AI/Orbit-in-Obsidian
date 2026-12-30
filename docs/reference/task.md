@@ -416,7 +416,7 @@ Updates positions only for verified moves, without notifying anyone.
 
 ### Create a task from selection (`task.from-selection`)
 
-Opens a dialog to turn one or more selected passages into a new task or attach them to an existing task; a checkbox line delegates to checkbox promotion.
+Opens a dialog to make a task from selected passages or attach them to an existing task. Use the board for plain checkboxes.
 
 | Property | Value |
 | --- | --- |
@@ -442,7 +442,7 @@ Opens a dialog to turn one or more selected passages into a new task or attach t
 | Code | Meaning |
 | --- | --- |
 | `anchors-off` | Passages can’t be read or kept now. Nothing was written. |
-| `checkbox-line` | This line is a plain checkbox. Use “Turn a checkbox into a task”. |
+| `checkbox-line` | This is a plain checkbox. In List on the board, expand “Checkboxes in notes” and give this line a date. |
 | `no-note` | Open a note first |
 | `no-selection` | Select a passage in the note first |
 | `private` | A passage from a private note can’t go into a shared task. |

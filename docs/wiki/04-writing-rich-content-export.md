@@ -392,7 +392,7 @@ On phones and tablets, tap to load each uncached card and each image. There, Orb
 
 Keep a work once and cite it in several notes. Orbit writes standard Markdown footnotes, so the citations remain readable without Orbit.
 
-Type `[^` or run **Cite…**. Search by title, author (including Pinyin), year or identifier. Orbit inserts the citation mark and the formatted entry at the end of the note in one undoable edit. Citing it again reuses the entry. A pasted DOI, arXiv, PubMed or ISBN identifier or BibTeX entry stays as pasted until you choose **Cite this work**.
+Type `[^` for suggestions or run **Cite…** to start in the search field. Search by title, author (including Pinyin), year or identifier. Orbit inserts the citation mark and the formatted entry at the end of the note in one undoable edit. Citing it again reuses the entry. A pasted DOI, arXiv, PubMed or ISBN identifier or BibTeX entry stays as pasted until you choose **Cite this work**.
 
 Use **Open the references** to search saved works, find citing notes or merge **Possible duplicates**. Both citation labels still work after a merge, and you can undo it.
 
@@ -428,7 +428,7 @@ Weekly reports, meeting notes and similar notes begin with the same headings, pr
 
 ### Use a template
 
-Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Orbit fills in the title, date, time and relative dates such as `{{date+7d}}`. Beside a live preview, it asks once for each named blank: a line of text, several lines, a date, a choice, a person or yes/no.
+Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Orbit fills in the title, date, time and relative dates such as `{{date+7d}}`. A check marks the selected template. The preview shows the text without Markdown syntax. Orbit asks once for each named blank: a line of text, several lines, a date, a choice, a person or yes/no.
 
 A checkbox line that begins with `- [ ] {{task}}` creates a linked task with its date and assignee. Before creating the note, clear the tasks you do not need. A template can also contain a form and its table; their blanks are filled before anything is written.
 

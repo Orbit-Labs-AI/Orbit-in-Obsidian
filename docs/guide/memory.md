@@ -10,7 +10,8 @@ Use **Subject** to choose a person, project, time or custom subject. Switch from
 
 - Expand the sources below a chat answer to see which memories went with your question. **Memories sent with questions** lets Orbit include relevant sentences, within a fixed length. **Most memories per question** defaults to 12 and accepts 1 to 40.
 - On a memory row, choose **Sources** and follow the note link to compare the quote with the original. **Needs a look** finds entries where the quoted text changed or the source disappeared. If the memory still holds, choose **Still true** to clear the mark.
-- To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. You can also use **Add memory** in Memory or on a project or task. **Remember this** also appears below comments.
+- To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. **Remember this** also appears below comments.
+- Choose **Add memory** in Memory or on a project or task. Write the fact in one sentence. Use **Details (optional)** for context. If the fact applies only for a time, choose **Add details** (+), then **Since** or **Until**.
 - Choose **Sum up** to draft a private chat question about selected memories, or the current page if none are selected. Orbit includes the sentences in order, without details or source quotes, within the same limits. Check before sending. **Remember this** saves the answer. Shared questions don’t include your selection.
 
 With **Automatic memories of agents** on, an agent answering you can save memories from verified source text, up to 5 per answer and 20 per day. Use **Undo** or **Change** below the answer. Turn this setting off to stop automatic saving.

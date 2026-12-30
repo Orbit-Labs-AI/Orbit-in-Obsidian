@@ -6,9 +6,9 @@ This page covers what a maintainer sets up when sharing a vault with a team. For
 
 ## Start team setup
 
-Begin with your own vault, new or in use. A clone of a team’s repository opens as a team space when it contains the team records; for that, go on with [how the vault is shared](#choose-how-the-vault-is-shared). The vault of a team that used an earlier Team version cannot be taken over yet. Set the team up anew in a new vault, and install Orbit freshly on every computer.
+Begin with your own vault, new or in use. A clone of a team’s repository opens as a team space when it contains the team records; for that, go on with [how the vault is shared](#choose-how-the-vault-is-shared). The vault of a team that used an earlier Team version cannot be taken over yet. Stay on that version until a later one can do it, or set the team up anew in a new vault and install Orbit freshly on every computer.
 
-On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** in the **Workspace** row. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
+On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** beside **Personal workspace**. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
 
 1. Enter the **Team name** and check **Your name**.
 2. Read what the others will see. After the first sync, every member can read the notes, tasks, comments and decisions already in this vault, including what you wrote before. Move what you don’t want to share to a private folder first; folders named `private` (any capitalization), `私有` or `私人` and `Orbit-Ob/private/` stay on this device automatically. Private chats with AlphainO stay private, but vault files and shared records, including their Git history, are readable by the team.
@@ -25,18 +25,18 @@ On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** a
 
 ## How Orbit recognizes a team space
 
-Orbit opens a vault as a team space when it holds team records. That is the case after you set up a team, clone the team’s Git repository or carry over an earlier Team installation with the switch dialog. Any other vault is a personal workspace. A vault that was copied only in part may lack these records. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
+Orbit opens a vault as a team space when it holds team records. That is the case after you set up a team, clone the team’s Git repository or carry over an earlier Team installation with the switch dialog. Any other vault is a personal workspace. A vault that was copied only in part may lack these records. Open **General** to see **Personal workspace** or **Team workspace** followed by the team name.
 
 ## Let people in
 
 1. In a team workspace, open **Identity and devices**, switch to **Members** and press **Copy invitation link**.
 2. Send the link to the colleague, together with the address of the Git repository. Who can read the vault is decided by the access to that repository, not by the link.
-3. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**.
+3. The colleague clones the repository and opens the folder in Obsidian. If asked who is using this device, they choose **Somebody new** and press **Continue**. They press **Start**, open **Identity and devices**, press **Join the team**, enter their name and press **Join the team** again.
 4. The colleague opens the link in the same vault and compares codes with you. Confirm only devices you have both checked.
 
 The link carries this vault’s name, your displayed name and this device’s public key. It grants no access, installs nothing and never confirms a device by itself.
 
-Members can be listed before they join: on the Members page press **Add a name**, type a name and optionally a GitHub username. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
+Members can be listed before they join: on the **Members** page press **Add a name** (under **More** in a narrow pane). Enter the name and, optionally, a GitHub username, then press **Add**. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
 
 ## Confirm their devices
 

@@ -6,7 +6,7 @@ A template is a note you can use again. For a reading log, keep the headings in 
 
 ## Make a note from a template
 
-In the command palette choose **New note from a template…**. Pick a template, check the title and folder, then fill in the blanks. Read the preview and check which tasks are selected before you create the note.
+In the command palette choose **New note from a template…**. A check marks the selected template. The number on the right tells you how many blanks to fill. Check the title and folder, fill in the blanks and review the text and selected tasks before creating the note. The preview hides Markdown formatting; the note keeps it.
 
 To add the same material to a note you have open, choose **Insert a template…**. The text goes at the end of the note, and Orbit adds only template properties the note does not already have.
 

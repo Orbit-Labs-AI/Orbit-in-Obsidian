@@ -2,7 +2,7 @@
 
 English | [简体中文](team-done.zh-CN.md)
 
-Run **Open Activity** and choose **Since your last visit** under **Time**. The team view starts with changes by other people and agents. Turn on **Include what I did** to see your own work alongside theirs.
+Run **Open Activity**. When entries appear, open **Filter** and choose **Since your last visit** under **Time**. The team view starts with changes by other people and agents. Turn on **Include what I did** to see your own work alongside theirs.
 
 ## Read what happened while you were away
 
@@ -12,7 +12,7 @@ To catch up on a project, select it under **Where**. Under **Who did it**, pick 
 
 In a team workspace, open the **Orbit** menu of a note or the “…” menu of a task, project or decision. Choose **Follow** to hear about changes to an item that isn't yours. Choose **Mute** to stop ordinary updates about that item. Direct requests, such as a vote or a review, still arrive. Press the checked choice again to turn it off.
 
-In **Activity**, the line says why you received an update, and its menu lets you mute the item. **Notifications** → **Followed and muted** lists your choices. Select an item to open it, or choose **Unfollow** or **Unmute**. These choices are private to this device. When you move a note, its setting moves with it. If you lose access, the item disappears from this list and you stop receiving updates.
+In **Activity**, the line says why you received an update, and its menu lets you mute the item. In **Notifications**, press the counts beside **Followed and muted** to see your list. Select an item to open it, or choose **Unfollow** or **Unmute**. These choices are private to this device. When you move a note, its setting moves with it. If you lose access, the item disappears from this list and you stop receiving updates.
 
 ## Read the team's numbers
 
@@ -24,7 +24,7 @@ If you started the team, tasks you created or finished beforehand still count un
 
 A question raised, a decision made and a vote cast count separately. A changed vote counts once on the latest date. A withdrawn vote no longer counts.
 
-If a maintainer enables **Statistics by member**, select a name under **Whose figures** or in the **Member activity** chart. To add the chart, open **All numbers**, then **Customize**. Clear the selected name to return to the team total.
+In **Team**, a maintainer can expand **Advanced settings** and turn on **Statistics by member**. Then select a name under **Whose figures** or in the **Member activity** chart. To add the chart, open **All numbers**, then **Customize**. Clear the selected name to return to the team total.
 
 ## What the score doesn't say
 
