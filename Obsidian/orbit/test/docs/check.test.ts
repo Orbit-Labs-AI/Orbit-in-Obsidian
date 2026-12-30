@@ -723,20 +723,30 @@ describe("three entry pages, preview handout, and value markers", () => {
     assert.ok(pairSites(["a.md", "a.zh-CN.md"], f => f.endsWith(".zh-CN.md") ? plain("中文") : plain("English")).some(site => site.key.startsWith("code:")));
   });
 
-  it("keeps the original Orbit Brand day and night icons in the README mark row and guide", () => {
+  it("uses the transparent gold Orbit wordmark O in both README rows and guides", () => {
     const assets = join(repoRoot, "docs/assets/readme");
-    const orbit = ["orbit-o-icon-night.svg", "orbit-o-icon.svg"];
+    const orbit = "orbit-o.svg";
     const openingIcons = (file: string) => {
       const first = readFileSync(join(repoRoot, file), "utf8").split("</p>")[0]!;
       return [...first.matchAll(/(?:src|srcset)="[^"]*assets\/readme\/([^"]+)"/g)].map(match => match[1]);
     };
     for (const name of ["README.md", "README.zh-CN.md"]) {
-      assert.deepEqual(openingIcons(name), [...orbit, "alphaino-mark.svg", "obsidian-logo-gradient.svg"]);
-      assert.deepEqual(openingIcons(join("docs", name)), orbit);
+      assert.deepEqual(openingIcons(name), [orbit, "alphaino-mark.svg", "obsidian-logo-gradient.svg"]);
+      assert.deepEqual(openingIcons(join("docs", name)), [orbit]);
     }
-    const digest = (name: string) => createHash("sha256").update(readFileSync(join(assets, name))).digest("hex");
-    assert.equal(digest("orbit-o-icon.svg"), "dee9c9d34a7fbc1405d2a35873a3a3a348e736904c8f13ee6f57b12967daf8c5");
-    assert.equal(digest("orbit-o-icon-night.svg"), "c6b45da51a026fafaff5f7d81eb5b41642d5f71467ac302fbb9cc49b0865c24a");
+
+    const svg = readFileSync(join(assets, orbit), "utf8");
+    const path = svg.match(/<path [^>]+\/>/)?.[0];
+    assert.ok(path);
+    assert.equal(createHash("sha256").update(path).digest("hex"),
+      "327346a2a6719366b8567589771d0e6cd8e6410974403fbe6196a9cccc1f92d5",
+      "First path of Orbit Brand’s 2026-10-31 orbit-labs-wordmark-night.svg");
+    assert.equal(svg.replace(path, "<path/>").trim().replace(/>\s+</g, "><"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="31.4 30.2 448 448"><defs>' +
+      '<linearGradient id="o" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="#f8f2e4"/><stop offset="0.55" stop-color="#e7ddc4"/>' +
+      '<stop offset="1" stop-color="#d6c7a1"/></linearGradient></defs><path/></svg>',
+      "Only the original champagne gradient may accompany the O on its transparent canvas");
   });
 
   it("paints a full opaque canvas behind every README diagram, including light fallbacks", () => {
