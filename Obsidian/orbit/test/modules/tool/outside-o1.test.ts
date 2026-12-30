@@ -51,6 +51,10 @@ const neverRead = operation({
   ...base("quay.never-read", "Person-only read"), does: "read", agent: "never",
   input: shape({}), output: shape({ line: text(200) }),
 });
+const pageOpen = operation({
+  ...base("quay.page-open", "Open a page from read"), does: "read", agent: "may", opens: "page",
+  input: shape({}), output: shape({ ok: flag() }),
+});
 const neverWrite = operation({
   ...base("quay.never-write", "Person-only write"), does: "write", agent: "never",
   writes: [writes(entries, { create: true })], input: shape({ text: text(200) }), output: shape({ id: text(80) }),
@@ -70,7 +74,7 @@ const record = operation({
 const quayModule = contract({
   id: "quay", name: words("Quay"), uses: [clipboard, processes, net, secrets],
   collections: [entries, deviceMarks],
-  operations: { readLog, readEnv, clipboardRead, processRead, netRead, netSecretRead, neverRead, neverWrite, silentWrite, record },
+  operations: { readLog, readEnv, clipboardRead, processRead, netRead, netSecretRead, neverRead, neverWrite, silentWrite, record, pageOpen },
 });
 
 type DoorTake = Parameters<LocalDoor["listen"]>[1];
@@ -90,7 +94,7 @@ async function openQuay() {
   const toolPart = modules.find(({ of }) => of === toolModule);
   assert.ok(toolPart);
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
-  const calls = { readLog: 0, clipboardHandler: 0, neverRead: 0, net: 0, proc: 0 };
+  const calls = { readLog: 0, clipboardHandler: 0, neverRead: 0, net: 0, proc: 0, pageOpen: 0 };
   const clip = { text: "original clipboard", writes: 0 };
   const clipboardSvc: Clipboard = {
     write: async data => { clip.text = data.text; clip.writes += 1; },
@@ -135,6 +139,7 @@ async function openQuay() {
         return { line: `net-secret:${token ?? "none"}` };
       },
       neverRead: () => { calls.neverRead += 1; return { line: "person-only" }; },
+      pageOpen: () => { calls.pageOpen += 1; return { ok: true }; },
       neverWrite: (tx, { text: value }) => ({ id: tx.create(entries, { text: value }) }),
       silentWrite: (tx, { note }) => ({ id: tx.create(deviceMarks, { note }) }),
       record: (tx, { text: value }) => ({ id: tx.create(entries, { text: value }) }),
@@ -240,6 +245,12 @@ test("outside read refuses clipboard and process side effects but answers net an
     const viaProcTake = await desk.take("quay.process-read", {});
     assert.equal(viaProcTake.ok, false, JSON.stringify(viaProcTake));
 
+    const viaPage = await desk.mcp("read", { operation: "quay.page-open", input: {} });
+    assert.equal(viaPage.ok, false, JSON.stringify(viaPage));
+    const viaPageTake = await desk.take("quay.page-open", {});
+    assert.equal(viaPageTake.ok, false, JSON.stringify(viaPageTake));
+    assert.equal(desk.calls.pageOpen, 0, "a read that opens a page never reaches the handler");
+
     const netSecretViaRead = await desk.mcp("read", { operation: "quay.net-secret-read", input: {} });
     assert.equal(netSecretViaRead.ok, true, JSON.stringify(netSecretViaRead));
     assert.deepEqual(netSecretViaRead.result, { line: "net-secret:tok-1" });
@@ -269,11 +280,15 @@ test("outside read refuses clipboard and process side effects but answers net an
   }
 });
 
-test("among agent-readable read operations in real contracts, outside read refuses only forge.copy-link and forge.auto-connect", { tags: ["tool.programs"] }, () => {
+test("among agent-readable read operations in real contracts, outside read refuses acting reads and page or setting openers", { tags: ["tool.programs"] }, () => {
   const readable = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does === "read" && op.agent !== "never");
   assert.ok(readable.length > 200, `expected over 200 readable operations, got ${readable.length}`);
   const refused = readable.filter(op => !isSideEffectFreeRead(op)).map(op => op.id).sort();
-  assert.deepEqual(refused, ["forge.auto-connect", "forge.copy-link"]);
+  assert.deepEqual(refused, [
+    "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
+    "forge.auto-connect", "forge.copy-link", "identity.open", "identity.open-members", "mention.open-convert",
+    "mention.open-name", "mention.show-place", "property.open", "split.open-folder-picker", "split.open-history", "transfer.open",
+  ]);
   for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info"]) {
     assert.ok(readable.some(op => op.id === id && isSideEffectFreeRead(op)), `${id} must stay callable through outside read`);
   }

@@ -39,7 +39,7 @@ needs: [document]
 <!-- with: config -->
 <!-- note: config -->
 
-用 `config.open` 打开有疑问的那项设置，其他设置一律不动。
+说明有疑问的那项设置以及它在 Orbit 设置中的位置，其他设置一律不动。
 <!-- end -->
 
 <!-- with: search -->
