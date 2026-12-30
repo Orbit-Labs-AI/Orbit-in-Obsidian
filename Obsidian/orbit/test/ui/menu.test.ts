@@ -86,6 +86,31 @@ test("sixty data choices still fit the menu; longer lists mount only visible row
   }
 });
 
+test("unfiltered vault choices reach the last of 151 identical labels by keyboard", async () => {
+  const env = domHost(), previous = globalThis.document;
+  globalThis.document = env.dom.document;
+  try {
+    const doc = env.dom.document, at = doc.createElement("button");
+    doc.body.appendChild(at);
+    let chosen = -1;
+    const open = choiceMenu(["笔记", "Note"], Array.from({ length: 151 }, (_, i) => i), i => ({
+      id: "note." + i, label: ["每日记录", "Daily note"], onPress: () => { chosen = i; },
+    }));
+    open({ at, life: env.life, ground: env.ground, event: new env.win.Event("click") });
+    env.flushFrames();
+    const field = doc.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    for (const key of ["ArrowUp", "Enter"]) {
+      field.dispatchEvent(new env.win.KeyboardEvent("keydown", { key, bubbles: true }));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(field.value, "");
+    assert.equal(chosen, 150);
+  } finally {
+    globalThis.document = previous;
+    env.dispose();
+  }
+});
+
 test("module menus may map fixed commands; vault choices must use choiceMenu", () => {
   const root = resolve(import.meta.dirname, "../../src/modules");
   const commands = new Set(["review/line.ts:offers(out).rest", "detail/base-view.ts:names.filter(name => this.offers(name, parts))", "detail/view.ts:addable"]);
