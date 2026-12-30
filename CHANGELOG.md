@@ -15,15 +15,18 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
 
 ### Fixed
 
-- In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
+- Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
+- Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - On phones, badge icons in Reading view no longer make the line taller.
+- On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
@@ -50,6 +53,12 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
+- The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
+- Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
+- With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
+- The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
+- Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
+- In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

@@ -26,7 +26,7 @@ Inspect `lint.check` `{"file":"Plan.md"}`. Report any issue without a matching s
 <!-- end -->
 
 <!-- with: property -->
-Preview with `property.list-changes` `{"folder":"Plans"}`. Show what would be removed. After agreement, use the returned `choice` unchanged as the entire input to `property.tidy-all` `{"folder":"Plans","look":"…","notes":2,"removeTags":[],"removeProperties":[]}`. A team workspace requires a maintainer for this step. On `look-again`, preview again. Read `property.get-run` `{"run":"run:1"}` through all pages, passing `next` as `after`. Report skipped notes and reasons to an authorized reader.
+Preview with `property.list-changes` `{"folder":"Plans"}`. Show what would be removed. After agreement, use the returned `choice` unchanged as the entire input to `property.tidy-all` `{"folder":"Plans","look":"…","notes":2,"removeTags":[],"removeProperties":[]}`. Wait for the person to confirm in Orbit. A team workspace requires a maintainer for this step. On `look-again`, preview again. Read `property.get-run` `{"run":"run:1"}` through all pages, passing `next` as `after`. Report skipped notes and reasons to an authorized reader.
 <!-- end -->
 
 <!-- with: lifecycle -->

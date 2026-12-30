@@ -200,7 +200,7 @@ export const createConsent = operation({
 });
 export const listUsage = operation({
   id: "model.list-usage", feature: "model.usage", does: "read", agent: "may", uses: [workers, surroundings],
-  name: { zh: "查看本月的模型用量", en: "See what models used this month" },
+  name: { zh: "查看本月用量", en: "View this month’s usage" },
   what: { zh: "按模型和账号列出这台设备本月的用量，费用由 Orbit 按公开价格估算。", en: "What this device used this month, by model and account, at a cost that Orbit estimates from published prices." },
   input: shape({}),
   output: shape({ month: text(7), limit: whole(0, 10_000), cost: whole(0, most), lines: list(spent, 500) }),
@@ -337,7 +337,7 @@ export const reading = dialog({
   id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: purpose,
 });
 export const spending = dialog({
-  id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),
+  id: "model.month", feature: "model.usage", name: { zh: "本月用量", en: "This month’s usage" }, icon: "wallet", size: "medium", input: shape({}),
 });
 
 /** Somebody wants an answer that can't come yet: whoever hears it asks him for what is missing, one question at a time. */

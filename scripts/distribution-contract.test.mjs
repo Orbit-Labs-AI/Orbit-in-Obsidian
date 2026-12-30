@@ -3,11 +3,12 @@ import { spawnSync } from "node:child_process";
 import { cpSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { compileBundle, receiver } from "../Obsidian/orbit/scripts/build.ts";
+import { compileBundle } from "../Obsidian/orbit/scripts/build.ts";
 import { PRODUCT_NAME } from "../Obsidian/orbit/src/kernel/brand.ts";
 import { fixture } from "../Obsidian/orbit/test/build/fixture.ts";
 
 const root = resolve(import.meta.dirname, "..");
+const receiver = "https://usage.example.invalid";
 const plugin = "Obsidian/orbit";
 const manifest = { id: "orbit", name: PRODUCT_NAME, version: "0.1.0-dev.24" };
 const telemetry = /telemetry\.(?:send|sent)|fhxgs\.cc|\/v1\/days|ORBIT_USAGE|fixture-direct-only|whether usage data is sent|是否发送使用数据/i;
@@ -22,7 +23,7 @@ function project(t, changes = {}) {
     ...changes
   });
   for (const path of ["package.json", "package-lock.json", ".github/rulesets", "scripts/public-readiness.mjs",
-    "scripts/rulesets.mjs", "scripts/provenance-guard.mjs", plugin + "/package.json", plugin + "/scripts",
+    "scripts/rulesets.mjs", "scripts/provenance-guard.mjs", plugin + "/package.json", plugin + "/scripts", plugin + "/skills",
     plugin + "/src/kernel/brand.ts", plugin + "/src/shared/usage.ts", plugin + "/src/shared/day.ts",
     plugin + "/src/shared/guide/book.ts",
     plugin + "/src/shared/match/pinyin-data.ts", plugin + "/src/shared/match/t2s-data.ts",
@@ -68,11 +69,12 @@ test("the shipped default has the kernel name and neither direct wiring nor usag
   assert.ok(!telemetry.test(js) && !js.includes(receiver), "Community bundle contains direct-only code");
 });
 
-test("only --usage includes the conditional module, release version, destination and empty banner line", t => {
+test("only explicit direct usage includes the sender, version, destination and empty banner line", t => {
   const cwd = join(project(t), plugin);
-  for (const [target, flags] of [["direct", ["--usage"]], ["default", []]]) {
+  for (const [target, flags] of [["direct", ["--distribution=direct", "--usage", `--receiver=${receiver}`]], ["default", []]]) {
     const { code, message } = run(cwd, "scripts/build.ts", "--out", target, ...flags);
     assert.equal(code, 0, message);
+    assert.deepEqual(readdirSync(join(cwd, target)).sort(), ["main.js", "manifest.json"]);
     const js = readFileSync(join(cwd, target, "main.js"), "utf8");
     if (target === "default") assert.ok(!telemetry.test(js) && !js.includes(receiver));
     else {
@@ -80,6 +82,7 @@ test("only --usage includes the conditional module, release version, destination
       assert.match(js, /fixture-direct-only/);
       assert.ok(js.includes(manifest.version));
       assert.ok(js.includes(receiver));
+      assert.deepEqual(readdirSync(join(cwd, "usage")).sort(), [manifest.version + ".json", manifest.version + ".map"]);
     }
   }
 });
