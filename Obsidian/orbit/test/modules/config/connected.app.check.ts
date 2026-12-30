@@ -113,6 +113,42 @@ if (scenario === "first") {
     await hand.until("the cause is said", shows, names.cause);
     await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
   });
+  step("narrow desktop settings use the full pane, with a way back to the host settings", async () => {
+    await open("writing");
+    await hand.until("the writing page stands", () => !!document.querySelector(".orbit-setting-head"));
+    for (const width of [390, 360]) {
+      await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
+      const box = await hand.run(() => {
+        const head = document.querySelector<HTMLElement>(".orbit-setting-head")!;
+        const modal = head.closest<HTMLElement>(".modal.mod-settings")!;
+        return {
+          mobile: (window as any).app.isMobile, width: innerWidth, modal: modal.clientWidth, page: head.clientWidth,
+          overflow: head.scrollWidth - head.clientWidth,
+          back: Boolean(modal.querySelector<HTMLElement>(".setting-page-back-button")?.offsetWidth),
+        };
+      });
+      await hand.picture(`desktop-page-${width}`);
+      assert.equal(box.mobile, false);
+      assert.equal(box.width, width);
+      assert.ok(box.back && box.page >= box.modal - 64 && box.overflow <= 0, JSON.stringify(box));
+    }
+    await hand.clickOn(".setting-page-back-button");
+    await hand.until("the list and Obsidian settings are reachable again", () => {
+      const list = document.querySelector<HTMLElement>(".orbit-setting-find");
+      return Boolean(list && list.offsetWidth >= list.closest<HTMLElement>(".modal.mod-settings")!.clientWidth - 64 && document.querySelector<HTMLElement>(".vertical-tab-header")?.offsetWidth);
+    });
+    await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-setting-find-input")!.select());
+    await hand.key("Backspace", "Backspace", 8);
+    await hand.until("the full list returns", () => !!document.querySelector<HTMLElement>(".orbit-settings .mod-navigable")?.offsetWidth);
+    const prompt = await hand.run(() => {
+      const input = document.querySelector<HTMLInputElement>(".orbit-setting-find-input")!;
+      const style = getComputedStyle(input, "::placeholder"), measure = document.createElement("canvas").getContext("2d")!;
+      measure.font = style.fontSize + " " + style.fontFamily;
+      return { text: measure.measureText(input.placeholder).width, available: input.clientWidth };
+    });
+    await hand.picture("desktop-list-360");
+    assert.ok(prompt.text <= prompt.available, JSON.stringify(prompt));
+  });
 } else if (scenario.startsWith("ways-")) {
   const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
   step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {

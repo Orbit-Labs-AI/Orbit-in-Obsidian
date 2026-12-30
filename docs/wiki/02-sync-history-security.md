@@ -460,6 +460,8 @@ Orbit checks the writer's authority. A Git author date grants no rights. When th
 
 On a computer with Git, maintainers can enable SSH signature checks for team files, inspect fingerprints and pin trusted keys. Phones and tablets verify maintainer actions through device signatures, not SSH commits. Until a new device can verify maintainers, protected files, restricted folders and new top-level folders wait. Ordinary notes still sync.
 
+On a computer using Git, a verified maintainer can [review a team plugin build](../guide/lead-settings.md#share-the-look-the-plugins-and-obsidians-settings) in Team settings. The confirmation shows the plugin ID and each file digest before an approval is recorded or removed.
+
 If team settings or plugin builds lack a verified maintainer author, fail list checks or fail to start, the previous version stays in place. Orbit sets unapproved team plugin files aside before Obsidian loads them. Plugins you installed manually stay untouched.
 
 ### Where protection stops
