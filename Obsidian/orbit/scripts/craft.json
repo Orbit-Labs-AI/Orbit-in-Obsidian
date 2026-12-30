@@ -2,8 +2,7 @@
   "unreached": {
     "src/modules/access/incoming.ts": 1,
     "src/modules/comment/marks/rules.ts": 1,
-    "src/modules/delivery/proof.ts": 1,
-    "src/modules/tool/view/shared.ts": 1
+    "src/modules/delivery/proof.ts": 1
   },
   "copies": {
     "src/contracts/agent.ts": 2,
@@ -28,15 +27,11 @@
   },
   "ends": {
     "src/main.ts": 1,
-    "src/modules/agent/consent.ts": 1,
-    "src/modules/alphaino/program.ts": 1,
-    "src/modules/context/index.ts": 1,
     "src/modules/detail/desk.ts": 2,
     "src/modules/export/pdf/engine.ts": 1,
     "src/modules/git/runtime.ts": 2,
     "src/modules/mention/convert/index.ts": 1,
     "src/modules/mention/index.ts": 5,
-    "src/modules/model/index.ts": 1,
     "src/ui/editor-fields.ts": 2,
     "src/ui/rich-field/plain.ts": 1
   },
