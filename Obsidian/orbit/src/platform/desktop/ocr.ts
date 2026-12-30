@@ -1,10 +1,11 @@
 import { stat } from "node:fs/promises";
-import type { Ocr, ProcessOpenCommand, Processes } from "../../contracts/services.ts";
+import type { Ocr, OcrPauseGate, ProcessOpenCommand, Processes } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 const STOP = { en: "Reading stopped.", zh: "读取已停止。" };
 const NO_READER = { en: "Local text recognition is not available on this computer.", zh: "这台电脑不支持本地文字识别。" };
 const TOO_LARGE = { en: "The recognized text is too long.", zh: "识别出的文字过长。" };
+const BAD_IMAGE = { en: "Local text recognition could not read this picture.", zh: "本地文字识别无法读取这张图片。" };
 const MAX_TEXT = 512_000;
 
 async function defaultExists(path: string): Promise<boolean> {
@@ -19,6 +20,7 @@ export function createDesktopOcr(options: {
   readonly binary: string;
   readonly platform: string;
   readonly exists?: (path: string) => Promise<boolean>;
+  readonly gate?: OcrPauseGate | undefined;
 }): Ocr {
   const kind = options.platform === "win32" ? "winrt-ocr-1" : options.platform === "darwin" ? "vision-fast-1" : "none";
   const exists = options.exists ?? defaultExists;
@@ -48,7 +50,7 @@ export function createDesktopOcr(options: {
       const code = await child.ended;
       if (signal.aborted) throw new Refusal("stopped", STOP);
       if (code === 3) throw new Refusal("no-reader", NO_READER);
-      if (code !== 0) throw new Refusal("failed", NO_READER);
+      if (code !== 0) throw new Refusal("damaged", BAD_IMAGE);
       return text.replace(/\r?\n$/, "");
     } catch (error) {
       if (signal.aborted || error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
@@ -58,6 +60,7 @@ export function createDesktopOcr(options: {
 
   return {
     kind,
+    ...(options.gate ? { gate: options.gate } : {}),
     supported,
     recognize(image, signal) {
       const task = chain.then(() => once(image, signal), () => once(image, signal));

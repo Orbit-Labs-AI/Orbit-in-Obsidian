@@ -115,10 +115,16 @@ export const platformSupport = {
   ocr: {
     feature: "search.files",
     name: { en: "Local picture text recognition", zh: "本机图片文字识别" },
-    platforms: { mobile: { kind: "another way", says: {
-      en: "On a phone or tablet pictures are found by their names; words inside pictures are read on a Mac or Windows computer.",
-      zh: "手机和平板上按名称查找图片；图片中的文字请在电脑上进行本地识别。",
-    } } },
+    platforms: {
+      mobile: { kind: "another way", says: {
+        en: "On a phone or tablet pictures are found by their names; words inside pictures are read on a computer.",
+        zh: "手机和平板上按名称查找图片；图片中的文字请在电脑上进行本地识别。",
+      } },
+      windows: { kind: "another way", says: {
+        en: "Windows OCR reads only installed recognition language packs, and WebP or HEIC pictures need Windows codecs.",
+        zh: "Windows 文字识别只识别已安装的语言包，部分图片格式还需要系统解码器。",
+      } },
+    },
   },
   processes: {
     feature: "agent.programs", name: { en: "External programs", zh: "外部程序" },

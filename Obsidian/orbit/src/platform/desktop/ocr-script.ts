@@ -32,6 +32,7 @@ export const WINDOWS_OCR_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType=WindowsRuntime] | Out-Null
 [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
+[Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null
 
 function Wait-OrbitAsync($operation, [Type]$type) {
   $methods = @([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -44,7 +45,7 @@ function Wait-OrbitAsync($operation, [Type]$type) {
 }
 
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage('en-US') }
+if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage((New-Object Windows.Globalization.Language -ArgumentList 'en-US')) }
 if ($null -eq $engine) { exit 3 }
 
 $fullPath = Join-Path (Get-Location).Path 'input.png'
@@ -55,7 +56,7 @@ try {
   $decoder = Wait-OrbitAsync ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
   $width = [double]$decoder.PixelWidth
   $height = [double]$decoder.PixelHeight
-  $limit = [double]$engine.MaxImageDimension
+  $limit = [double][Windows.Media.Ocr.OcrEngine]::MaxImageDimension
   $scale = 1.0
   if ($limit -gt 0 -and ($width -gt $limit -or $height -gt $limit)) { $scale = $limit / [Math]::Max($width, $height) }
   $transform = New-Object Windows.Graphics.Imaging.BitmapTransform

@@ -42,8 +42,18 @@ function* cutParts(title: string, text: string, parts: readonly WordPart[], most
   }
 }
 
+function titleOnly(title: string, most: number, at: number) {
+  const words = title.slice(0, most);
+  return { digest: digestOf(words), from: at, to: at, words };
+}
+
 export function* piecesOf(title: string, { text, blocks, parts }: Pick<Sheet, "text" | "blocks" | "parts">, most: number): Generator<Piece & { readonly words: string }> {
-  if (parts?.length) { yield* cutParts(title, text, parts, most); return; }
+  if (parts?.length) {
+    let count = 0;
+    for (const piece of cutParts(title, text, parts, most)) { count++; yield piece; }
+    if (!count && /[\p{L}\p{N}]{2}/u.test(title)) yield titleOnly(title, most, parts[0]!.from);
+    return;
+  }
   const above: { readonly level: number; readonly words: string }[] = [];
   let start = -1, end = -1, count = 0;
   function* close() {
@@ -77,5 +87,5 @@ export function* piecesOf(title: string, { text, blocks, parts }: Pick<Sheet, "t
     end = Math.max(end, to);
   }
   yield* close();
-  if (!count && /[\p{L}\p{N}]{2}/u.test(title)) { const words = title.slice(0, most); yield { digest: digestOf(words), from: 0, to: 0, words }; }
+  if (!count && /[\p{L}\p{N}]{2}/u.test(title)) yield titleOnly(title, most, 0);
 }

@@ -248,16 +248,13 @@ export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?
       || ocrCall.life.aborted || keys.length !== 1 || keys[0] !== "input.png"
       || command.program !== ocrCall.program || !matchesArgs(command.args, ocrCall.args)) refused();
     const path = await outside(ocrCall.at, vault);
-    await verifyNative(path, "ocr");
+    await verifyNative(path, "", true);
     if (ocrCall.life.aborted) refused();
     return {
       at: ocrCall.at, path, args: [...ocrCall.args], env: environment(),
       check: () => { if (ocrCall.life.aborted) refused(); },
     };
   }
-  const embedding = "files" in command && command.files && embeddings?.take(command.files);
-  if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
-    const path = await embeddingProgram(vault);
   const open = embeddings && "files" in command && command.files && vault && mode === "open" && !command.cwd && !command.args.length
     ? { programs: embeddings, files: command.files, vault } : undefined;
   const server = open && command.program === "llama-server" ? open.programs.takeServer(open.files) : undefined;

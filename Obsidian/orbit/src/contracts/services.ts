@@ -340,8 +340,15 @@ export interface PdfPageImage {
   readonly image: Uint8Array;
 }
 
+export interface OcrPauseGate {
+  readonly paused: boolean;
+  pause(cause: string, on: boolean): void;
+  run<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T>;
+}
+
 export interface Ocr {
   readonly kind: string;
+  readonly gate?: OcrPauseGate | undefined;
   supported(): Promise<boolean>;
   recognize(image: Uint8Array, signal: AbortSignal): Promise<string>;
 }

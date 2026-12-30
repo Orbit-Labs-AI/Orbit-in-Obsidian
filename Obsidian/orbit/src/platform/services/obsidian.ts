@@ -424,9 +424,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   }
   if (desktop && processesCtrl && (Platform.isMacOS || Platform.isWin)) {
     const { createDesktopOcr } = await import("../desktop/ocr.ts");
+    const { browserOcrGate } = await import("./ocr-gate.ts");
     entries.push(offer<Ocr>(ocr, createDesktopOcr({
       processes: processesCtrl.service, command: processesCtrl.ocrCommand, binary: processesCtrl.ocrBinary,
-      platform: Platform.isMacOS ? "darwin" : "win32",
+      platform: Platform.isMacOS ? "darwin" : "win32", gate: browserOcrGate(signal),
     })));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));

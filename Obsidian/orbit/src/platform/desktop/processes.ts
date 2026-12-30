@@ -10,7 +10,6 @@ import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
 import { EmbeddingPrograms, entry, OcrPrograms } from "./program.ts";
-import { jobFailed, windowsJob } from "./windows-job.ts";
 import { jobFailureReason, jobsAvailable, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
