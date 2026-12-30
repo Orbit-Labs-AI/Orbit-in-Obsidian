@@ -10,7 +10,7 @@ Select the magnifier on the left (in the left drawer on a phone). If it opens Ob
 
 Type `ferry fare` for both words or `"ferry fare"` for the exact phrase. Results update as you type. Orbit searches note names, headings, paragraphs and table rows, plus non-private tasks, comments, projects and decisions you may read. Items marked private are left out of this search view.
 
-Try another name for the note, pinyin or Chinese initials. A small typo can still match a name. To search from a note, select words and choose **Search selected text** in the editor menu.
+Try another name for the note, pinyin or Chinese initials. A small typo can still match a name. To search from a note, select words and choose **Search selected text** in the editor menu. Orbit treats brackets and other search operators in the selection as text. Type operators directly in the search box to use them as filters.
 
 ## Narrow and order the results
 
