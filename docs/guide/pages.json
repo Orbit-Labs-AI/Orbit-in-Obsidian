@@ -3087,6 +3087,7 @@
     {
       "id": "files",
       "group": "keep",
+      "walked": "1c926de25036",
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
