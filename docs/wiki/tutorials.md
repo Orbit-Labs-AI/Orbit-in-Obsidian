@@ -212,7 +212,7 @@ Use an MCP client you trust on the same computer. It can read permitted content 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: models-tools -->
 <p align="center">
-  <img src="../assets/readme/plate-models-tools-en.png" alt="On the left, the selected model account, answer settings and monthly limit. On the right, Claude Code and Codex await their first calls above a log of AlphainO runs." width="100%"><br>
+  <img src="../assets/readme/plate-models-tools-en.png" alt="On the left, the selected model account, answer settings and monthly limit. On the right, Claude Code and Codex await their first calls, and below them the log shows one run of AlphainO with what it read." width="100%"><br>
   <em>A program can be configured before it has ever called Orbit. Check its last use after the first request.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

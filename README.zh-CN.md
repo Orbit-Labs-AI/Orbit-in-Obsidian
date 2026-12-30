@@ -119,7 +119,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->
 <p align="center">
-  <img src="docs/assets/readme/plate-everywhere-zh.png" alt="三个窗口。左上是设置搜索，输入“链接卡片不出来”后，说明这台设备不联网加载链接卡片，并提供“允许联网”按钮。左下是“今天”页面，引导卡片“新建任务”是第 1 步，共 2 步，指着同名按钮。右边是手机上的同一批任务。" width="100%"><br>
+  <img src="docs/assets/readme/plate-everywhere-zh.png" alt="三个窗口。左上是设置搜索，输入“链接卡片不出来”后，说明这台设备不联网加载链接卡片，并提供“允许联网”按钮。左下是“今天”页面，引导卡片“换一种布局”是第 1 步，共 4 步，指着标题下方的几种视图。右边是手机上的同一批任务。" width="100%"><br>
   <em>用平常的话就能找到设置；第一次打开一个地方时，小卡片会说明用法；手机上用的是同一个 Orbit。</em>
 </p>
 <!-- markdownlint-enable MD033 -->

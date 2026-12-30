@@ -534,7 +534,7 @@ Agent 可以提议打开面板，由你决定是否打开。全部规则见[笔�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: export -->
 <p align="center">
-  <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
+  <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小；一条提示说明链接里带有仓库名和笔记路径，可以选择“预览链接内容”或“仅保留文字”。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
   <em>导出 PDF 前，在预览里检查分页；导出 Markdown 前，核对哪些属性和链接会留在仓库里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->

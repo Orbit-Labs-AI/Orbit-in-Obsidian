@@ -25,8 +25,8 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 | inbox-messages | the inbox, the message board and the list of mentions |
 | sync | the sync page, a conflict card and the edit history |
 | people-access | members and folder rules |
-| vault-care | trash and archive, checking earlier plugins and diagnostics |
-| models-tools | accounts and cost limit, connected programs and logs |
+| vault-care | trash, checking earlier plugins, maintenance and the preview of an archive |
+| models-tools | accounts and cost limit, connected programs and one run in the log |
 | layout | the split file list, a saved window layout and looks |
 | first-steps | the guide page and a module guide in progress |
 | first-window | the window that opens once on the very first start, on a computer and on a phone |

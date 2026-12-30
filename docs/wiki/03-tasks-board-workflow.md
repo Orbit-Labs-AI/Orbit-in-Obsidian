@@ -141,7 +141,7 @@ Only a person’s action copies a link or decision block to the clipboard. See t
 <!-- markdownlint-disable MD033 -->
 <!-- picture: board-layouts -->
 <p align="center">
-  <img src="../assets/readme/plate-board-layouts-en.png" alt="Top left: Today separates ready tasks from waiting ones. Top right: the Autumn report list indents subtasks. Below: the project table shows status, assignee, due date, priority, project and prerequisites." width="100%"><br>
+  <img src="../assets/readme/plate-board-layouts-en.png" alt="Top left: Today lists one overdue task, one in progress, one ready and one waiting for others. Top right: the Autumn report list indents subtasks. Below: the same project as a table with status, assignee, due date, priority and what each task waits for." width="100%"><br>
   <em>Use Today to choose your next task, the list to see its parent and the table to compare deadlines.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
@@ -320,7 +320,7 @@ Only people can approve, request changes or reopen a review (`review.approve`, `
 <!-- markdownlint-disable MD033 -->
 <!-- picture: calendar-project -->
 <p align="center">
-  <img src="../assets/readme/plate-calendar-project-en.png" alt="Top left: November 2026 as a month with finished and open tasks on their days, the 18th marked as today. Top right: the page of the project “Autumn report” with its open tasks and dates. Bottom: the number of finished tasks for each day over six weeks." width="100%"><br>
+  <img src="../assets/readme/plate-calendar-project-en.png" alt="Top: November 2026 as a month with finished and open tasks on their days, one of them overdue, and the 18th marked as today. Bottom left: the page of the project “Autumn report” with its open tasks and dates. Bottom right: the number of finished tasks for each of the last 30 days." width="100%"><br>
   <em>The calendar shows deadlines, the project lists unfinished tasks and Statistics shows how many tasks the team finished each day.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

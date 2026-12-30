@@ -351,7 +351,7 @@ Only you can clear device logs or traces. This leaves workspace history intact. 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: models-tools -->
 <p align="center">
-  <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, set up and waiting for their first call, and the agent programs on this computer. Bottom right: the log of today with the runs of AlphainO, finished or stopped, and their times." width="100%"><br>
+  <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, connected and waiting for their first call. Bottom right: one run opened in the log, with the question, how long AlphainO took, that it changed nothing, and the 4 notes it read." width="100%"><br>
   <em>A program can call Orbit’s tools or answer a question from Orbit. These connections have separate controls.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

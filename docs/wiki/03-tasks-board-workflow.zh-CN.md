@@ -141,7 +141,7 @@ Orbit 把任务编号写在复选框这一行，以后只更新这一行，保�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: board-layouts -->
 <p align="center">
-  <img src="../assets/readme/plate-board-layouts-zh.png" alt="左上：“今天”分别列出可开始和等待中的任务。右上：“秋季报告”的列表缩进显示子任务。下方：项目表格列出状态、负责人、截止日期、优先级、项目和前置条件。" width="100%"><br>
+  <img src="../assets/readme/plate-board-layouts-zh.png" alt="左上：“今天”列出一项逾期、一项进行中、一项可开始和一项在等待的任务。右上：“秋季报告”的列表缩进显示子任务。下方：同一个项目的表格，列出状态、负责人、截止日期、优先级和每项任务在等什么。" width="100%"><br>
   <em>在“今天”里选下一项工作，在列表里看它属于哪项任务，在表格里对照截止日期。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
@@ -320,7 +320,7 @@ Orbit 用审阅时保存的副本对照当前笔记，无需 Git。副本保留�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: calendar-project -->
 <p align="center">
-  <img src="../assets/readme/plate-calendar-project-zh.png" alt="左上是 2026 年十一月的月历，已完成和未完成的任务排在各自的日期上，18 日标为今天。右上是项目“秋季报告”的页面，列出未完成的任务和截止日期。下方是六周内每天完成的任务数。" width="100%"><br>
+  <img src="../assets/readme/plate-calendar-project-zh.png" alt="上方是 2026 年十一月的月历，已完成和未完成的任务排在各自的日期上，其中一项逾期，18 日标为今天。左下是项目“秋季报告”的页面，列出未完成的任务和截止日期。右下是最近 30 天每天完成的任务数。" width="100%"><br>
   <em>在日历里看截止日期，在项目里看还有哪些任务没完成，在统计页看每天完成了多少项。</em>
 </p>
 <!-- markdownlint-enable MD033 -->

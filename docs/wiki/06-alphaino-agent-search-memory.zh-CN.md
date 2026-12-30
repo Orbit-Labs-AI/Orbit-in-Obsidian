@@ -351,7 +351,7 @@ Agent 修改 `model.month-limit` 或 `model.longest-answer` 须经你同意。�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: models-tools -->
 <p align="center">
-  <img src="../assets/readme/plate-models-tools-zh.png" alt="三个窗口。左边是 AlphainO 的设置：正在使用的账号“我的密钥”（Anthropic）、回答详略程度、每次回答前先读的说明，以及每月 25 美元的费用限额。右上是已接入、等待首次连接的 Claude Code 和 Codex，以及这台电脑上的 Agent 程序。右下是今天的日志，列出 AlphainO 各次运行已完成还是已停止，以及时间。" width="100%"><br>
+  <img src="../assets/readme/plate-models-tools-zh.png" alt="三个窗口。左边是 AlphainO 的设置：正在使用的账号“我的密钥”（Anthropic）、回答详略程度、每次回答前先读的说明，以及每月 25 美元的费用限额。右上是已接入、等待首次连接的 Claude Code 和 Codex。右下是日志里打开的一次运行：提出的问题、AlphainO 用了多久、没有修改任何内容，以及它读过的 4 篇笔记。" width="100%"><br>
   <em>允许程序调用 Orbit 工具与请程序回答 Orbit 里的问题，需要分别设置。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
