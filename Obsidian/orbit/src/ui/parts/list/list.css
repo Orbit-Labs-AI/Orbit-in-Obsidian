@@ -212,8 +212,7 @@
     max-inline-size: calc(100% - 8em);
   }
 
-  .orbit-list-after > .orbit-sentence-pattern,
-  .orbit-list :is(.orbit-list-fact, .orbit-list-cell) .orbit-sentence-pattern:has(.orbit-time) {
+  :is(.orbit-list-after, .orbit-list-fact, .orbit-list-cell) > .orbit-sentence-pattern {
     display: flex;
     align-items: center;
     white-space: pre;
@@ -223,13 +222,12 @@
     flex-shrink: 99999;
   }
 
-  .orbit-list-after > .orbit-sentence-pattern > *,
-  .orbit-list .orbit-sentence-pattern:has(.orbit-time) > :first-child {
+  :is(.orbit-list-after, .orbit-list-fact, .orbit-list-cell) > .orbit-sentence-pattern > * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .orbit-list .orbit-sentence-pattern > :has(> .orbit-time),
+  .orbit-list .orbit-sentence-pattern > :has(> .orbit-time, > .orbit-proof-mark),
   .orbit-list-under > .orbit-list-fact:has(.orbit-time) ~ .orbit-list-fact {
     flex: none;
   }
@@ -301,6 +299,22 @@
     display: grid;
     grid-column: 1 / -1;
     padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
+  }
+
+  .orbit-list[data-preview] .orbit-list-line[data-kind="row"]:not(:has(> .orbit-list-under)) {
+    grid-template-rows: minmax(var(--orbit-row), auto);
+  }
+
+  .orbit-list[data-preview] .orbit-list-line:has(> .orbit-list-under) {
+    align-content: start;
+  }
+
+  .orbit-list[data-preview] .orbit-list-more > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    max-inline-size: 720px;
   }
 
   .orbit-list-line[data-kind="group"] {

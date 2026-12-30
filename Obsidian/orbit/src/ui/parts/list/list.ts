@@ -77,6 +77,7 @@ export const List = component({
     stay: s.optional(s.own<RowStay>()),
     /** The names of the columns stand above them. */
     heads: s.preset(s.flag(), false),
+    preview: s.preset(s.flag(), false),
     /** With it, rows can be chosen: Space, a click on the ring, Shift for a range. */
     chosen: s.optional(s.bound(s.own<ReadonlySet<string>>())),
   },
@@ -154,11 +155,11 @@ export const List = component({
     if (changed) measure();
   });
 
-  return ({ label, name, heads, empty, chosen, facts, onOpen }) => {
+  return ({ label, name, heads, preview, empty, chosen, facts, onOpen }) => {
     const list = set.lines.value, { before, body, after } = grid(chosen, ui.props.value.moves), { columns: template, below, signs, finger } = how.value, hidden = facts.slice(0, below);
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
-      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"),
+      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense, preview }), "orbit-stems"),
       ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, picked: (chosen?.value.size ?? 0) > 0, slim: slim.value },
         { "--orbit-acts": String(signs), "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...signs && finger ? ["calc(var(--orbit-acts) * var(--orbit-act))"] : []].join(" ") }),
       ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
@@ -177,6 +178,6 @@ export const List = component({
   };
 });
 
-export type ListProps<T> = Entries<T> & { readonly stay?: RowStay | undefined; readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
+export type ListProps<T> = Entries<T> & { readonly stay?: RowStay | undefined; readonly heads?: boolean | undefined; readonly preview?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
 export const list = <T, const F extends Fact<T> = Fact<T>>(props: ListProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(List, props as unknown as ListProps<Row>);

@@ -37,6 +37,37 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a message preview keeps the title in place and a long recipient stays on one line", async run({ screen }) {
+    for (const width of [1100, 390]) {
+      await screen.size(width, 780, width === 390);
+      await screen.run((width: number) => {
+        orbit.clear();
+        orbit.speak("en");
+        orbit.stand("letters", () => orbit.list<string>({
+          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview"], id: id => id, name: () => "Plates",
+          preview: true, more: id => id === "preview" ? "Northern shorebird survey. ".repeat(30) : null,
+          facts: [{ id: "to", name: ["收件人", "Recipient"], width: 148, draw: () => orbit.sentence(["给{to}", "To {to}"], { to: orbit.asWritten("Alexander Hoffmann-Lindqvist") }) }],
+        }), "width:" + (width - 48) + "px");
+      }, width);
+      await screen.rest(70);
+      const layout = await screen.run(() => {
+        const lines = [...document.querySelectorAll("#letters .orbit-list-line")].map(row => {
+          const top = row.querySelector(".orbit-list-words")!.getBoundingClientRect().top - row.getBoundingClientRect().top;
+          const recipient = row.querySelector(".orbit-sentence-pattern")!.getBoundingClientRect();
+          return { top, height: recipient.height };
+        });
+        const start = document.querySelector<HTMLElement>("#letters .orbit-list-more > span")!;
+        return { lines, height: start.clientHeight, one: parseFloat(getComputedStyle(start).lineHeight), width: start.clientWidth };
+      });
+      assert.ok(layout.lines.every(one => one.height <= 22 && one.top === layout.lines[0]!.top), JSON.stringify(layout));
+      assert.ok(layout.width <= 720 && Math.abs(layout.height - layout.one * 2) <= 1, JSON.stringify(layout));
+      if (width === 1100) {
+        await screen.move(await screen.at("#letters .orbit-list-cell"));
+        await screen.rest(520);
+        assert.match(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? ""), /Alexander Hoffmann-Lindqvist/);
+      }
+    }
+  } },
   { name: "the request or event stays whole when a long actor or title gives way", async run({ screen }) {
     for (const [width, touch] of [[1100, false], [390, true], [280, false]] as const) {
       await screen.size(width, 660, touch);
