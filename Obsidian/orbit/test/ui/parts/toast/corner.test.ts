@@ -146,17 +146,28 @@ test("an answer to a press stands over settings covering all corners where nothi
   }
 });
 
-test("a toast stack that left the document reserves no room for pages", () => {
-  const { env, stack } = cornerToast();
+test("a toast stack outside the document or hidden reserves no room for pages", () => {
+  const outside = cornerToast();
   try {
-    const doc = env.win.document;
-    settleIn(stack, env.ground, { banner: false, insists: true });
+    const doc = outside.env.win.document;
+    settleIn(outside.stack, outside.env.ground, { banner: false, insists: true });
     assert.notEqual(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "a standing notice reserves room");
-    stack.remove();
-    settleIn(stack, env.ground, { banner: false, insists: true });
-    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "the room goes when the notice left the document");
+    outside.stack.remove();
+    settleIn(outside.stack, outside.env.ground, { banner: false, insists: true });
+    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "the room goes when the stack left the document");
   } finally {
-    env.dispose();
+    outside.env.dispose();
+  }
+  const hidden = cornerToast();
+  try {
+    const doc = hidden.env.win.document;
+    settleIn(hidden.stack, hidden.env.ground, { banner: false, insists: true });
+    assert.notEqual(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "a shown notice reserves room");
+    hidden.stack.style.display = "none";
+    settleIn(hidden.stack, hidden.env.ground, { banner: false, insists: true });
+    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "the room goes when the notice is hidden");
+  } finally {
+    hidden.env.dispose();
   }
 });
 
