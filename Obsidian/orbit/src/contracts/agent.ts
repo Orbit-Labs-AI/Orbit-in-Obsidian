@@ -42,6 +42,7 @@ export const refusals = {
   rule: { zh: "你的设置不允许这样请求", en: "Your settings don’t allow this request" },
 } as const satisfies Partial<Record<CannotAsk, Words>>;
 export const cannot = (code: keyof typeof refusals, says: Words = refusals[code]): Refusal => new Refusal(code, says, { cannot: code });
+export const codeOnly = (error: unknown): unknown => error instanceof Refusal ? new Refusal(error.code, { en: error.code, zh: error.code }) : error;
 
 const other = {
   no: { zh: "你选择了返回，没有发给 Agent", en: "You went back; nothing was sent to the agent" },

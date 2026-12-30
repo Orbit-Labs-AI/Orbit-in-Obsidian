@@ -12,6 +12,7 @@ import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop }
 import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, drafts, noteMarks } from "./editor.ts";
+import { eraseDependents } from "./erase.ts";
 import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
@@ -888,6 +889,7 @@ export const commentModule = contract({
     }, [messages, replyWaits], { solo: true }),
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(draftPlaces, { id: "comment.draft-place", feature: "editor.find-drafts", data: { module: "comment" } }),
+    give(eraseDependents, { id: "comment.erase-dependents", feature: "store.erase-private", data: { of: "*" } }),
     give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     commentLink,
