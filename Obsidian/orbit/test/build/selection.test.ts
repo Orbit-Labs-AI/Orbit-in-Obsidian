@@ -268,6 +268,13 @@ test("a plugin entry, worker, manifest or guide source change selects the bundle
   assert.deepEqual(affectedTests(root, ["../../docs/guide/notes.txt", "../../docs/other/page.md"]), []);
 });
 
+test("a skill change selects the disk checks and the tests of bundled skills", () => {
+  const { tests } = selectTests(join(import.meta.dirname, "../.."), ["skills/orbit.md"]);
+  for (const reader of ["test/docs/skills.test.ts", "test/modules/tool/help.test.ts", "test/modules/tool/settings.test.ts"]) {
+    assert.ok(tests.includes(reader), reader);
+  }
+});
+
 test("test filters select a filename fragment or one exact path and reject typos", { tags: ["system.test-runners"] }, t => {
   const root = fixture(t, { "test/a/unit.test.ts": "", "test/b/unit.test.ts": "", "test/b/extra.test.ts": "" });
   assert.deepEqual(namedTests(root, ["unit"]), ["test/a/unit.test.ts", "test/b/unit.test.ts"]);

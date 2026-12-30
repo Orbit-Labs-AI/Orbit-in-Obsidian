@@ -55,7 +55,7 @@ function commands(t, files) {
     return output;
   };
 
-  return { dir, npm };
+  return { dir, npm, git };
 }
 
 test("changed tests stop a landing on either side of the quick-file cutoff", async t => {
@@ -63,9 +63,9 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
   const checks = ["typecheck", "check:boundaries", "check:registry", "check:settings", "check:docs", "check:budgets", "check:craft"];
   const kernel = "src/kernel/flag.ts", page = "src/modules/story/line.ts";
   const shared = [kernel, "src/contracts/terms.ts", "src/shared/values.ts", "src/platform/ports.ts"];
-  const { dir, npm } = commands(t, {
+  const { dir, npm, git } = commands(t, {
     "package.json": JSON.stringify({ scripts: {
-      "test:changed": scripts["test:changed"],
+      test: scripts.test, "test:changed": scripts["test:changed"],
       ...Object.fromEntries(checks.map(name => [name, 'node -p "process.env.npm_lifecycle_event"'])),
     } }),
     ...Object.fromEntries(shared.map(file => ["Obsidian/orbit/" + file, "export default true"])),
@@ -83,12 +83,19 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
       'if (line !== "whole") throw Error("long page failure");',
     ].join("\n"),
     "Obsidian/orbit/test/modules/story/slow.test.ts": 'throw Error("unrelated long test")',
+    "Obsidian/orbit/skills/example.md": "current",
+    "Obsidian/orbit/test/docs/disk.test.ts": [
+      'import { join } from "node:path";',
+      'import { readFileSync } from "node:fs";',
+      'if (readFileSync(join(import.meta.dirname, "../../skills/example.md"), "utf8") !== "current") throw Error("skill stale");',
+    ].join("\n"),
     "times.json": JSON.stringify({ files: [
       { file: "test/modules/view/flag.test.ts", durationMs: 10_000 },
       { file: "test/modules/story/slow.test.ts", durationMs: 10_001 },
       { file: "test/modules/story/page.test.ts", durationMs: 25_000 },
     ] }),
   });
+  git("update-ref", "refs/remotes/origin/next", "HEAD");
   await t.test("the list for CI widens on all four shared layers without running checks or unrelated long files", () => {
     for (const file of shared) {
       writeFileSync(join(dir, file), "export default false");
@@ -111,6 +118,25 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
   });
   writeFileSync(join(dir, page), "export default 'whole'");
   npm("test:changed");
+  const skill = join(dir, "skills/example.md");
+  await t.test("a change to a skill reaches a reader using join and import.meta.dirname", () => {
+    writeFileSync(skill, "outdated");
+    npm("test", /skill stale/, "--changed", "--base", "HEAD");
+  });
+  writeFileSync(skill, "current");
+  const skipped = join(dir, "test/skipped.test.ts");
+  await t.test("a nonempty selection with every case skipped is incomplete", () => {
+    writeFileSync(skipped, 'import { test } from "node:test"; test.skip("not run", () => {});');
+    npm("test:changed", /incomplete: no tests executed/i, "--base", "HEAD");
+  });
+  rmSync(skipped);
+  await t.test("a clean checkout without origin/next must not hide the last commit", () => {
+    git("update-ref", "-d", "refs/remotes/origin/next");
+    writeFileSync(join(dir, page), "export default 'cut'");
+    git("-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qam", "broken page");
+    npm("test", /long page failure/, "--changed", "--base", "HEAD^");
+    npm("test:changed", /--base/);
+  });
 });
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
