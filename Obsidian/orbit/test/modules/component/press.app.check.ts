@@ -1,10 +1,12 @@
+// Pressing forms in the real Obsidian: node test/modules/component/press.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OUT"], FORM = "```orbit\nform: 看到的\n```\n";
+const { shots: out } = appCheckArgs(), FORM = "```orbit\nform: 看到的\n```\n";
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
 const MOMENTS = [0, 5, 14, 35];
 
@@ -191,4 +193,4 @@ const steps: Parameters<typeof walk>[4] = [
     await hand.picture("6-after-the-end");
   }],
 ];
-await walk(session, hand, "component-press", ready, steps.filter(([name]) => only.test(name)));
+await walk(session, hand, "component-press", ready, steps);

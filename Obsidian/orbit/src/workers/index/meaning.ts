@@ -239,6 +239,13 @@ export class Meaning {
     return true;
   }
 
+  /** What is nearest to the vectors of a note or an item, among those that `fits` lets through. */
+  *nearTo(id: string, fits: (id: string) => boolean): Generator<void, ReadonlyMap<string, Near>> {
+    const vector = this.#index?.vectorOf(id);
+    if (!vector || !(vector.values instanceof Int8Array)) return new Map();
+    return yield* this.near(vector.values, fits);
+  }
+
   /** What is nearest to a question among those that `fits` lets through. */
   *near(sense: Int8Array, fits: (id: string) => boolean): Generator<void, ReadonlyMap<string, Near>> {
     const near = new Map<string, { nearness: number; spans: Span[] }>();

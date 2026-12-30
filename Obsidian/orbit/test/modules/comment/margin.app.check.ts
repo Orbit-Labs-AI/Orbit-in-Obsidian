@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -24,7 +25,7 @@ const session = await openOrbitApp({
   },
 });
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params) as Promise<any>;
-const shots = process.argv[2] ? join(process.argv[2], "margin-") : undefined;
+const shotsDir = appCheckArgs().shots, shots = shotsDir ? join(shotsDir, "margin-") : undefined;
 const hand = new Hand(send, shots);
 
 const size = async (width: number, height = 840) => {
