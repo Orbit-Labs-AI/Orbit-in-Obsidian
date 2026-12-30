@@ -189,6 +189,12 @@ export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  /** In a menu of Obsidian where our ways are grouped: stands in the menu itself instead of inside the one Orbit entry. */
+  readonly direct?: boolean | undefined;
+  /** Section of the Orbit entry in a grouped menu, from smaller to larger; without it the section follows the group of the way. */
+  readonly menuGroup?: number | undefined;
+  /** Where it stands among direct ways or inside its section of the Orbit entry, the smaller the earlier; without it order or the end. */
+  readonly menuOrder?: number | undefined;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
   readonly needs?: "note" | "link";
@@ -209,8 +215,9 @@ export const fences = surface<FenceData, Fence, "fence">("fences", "fence");
 export const ways = point<Way, never, Way["kind"]>({ id: "ways", feature: "ui.ways" });
 const draw = <D extends Surface, Code, K extends string>(to: Point<D, Code, K>) => <const M extends D>(spec: M): Given<Code, K> & M => give(to, { ...spec, data: spec });
 export const view = draw(views), dialog = draw(dialogs), settingsPart = draw(settingsParts), fence = draw(fences);
-type CommandSame = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "name"> & { readonly id?: never; readonly name?: never; readonly at?: never; readonly group?: never };
-type CommandOwn = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "name" | "input"> & { readonly id: string; readonly input: Json; readonly name: Words; readonly at?: never; readonly group?: never };
+type CommandMenuFree = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "direct" | "menuGroup" | "menuOrder" | "name"> & { readonly id?: never; readonly name?: never; readonly at?: never; readonly group?: never; readonly direct?: never; readonly menuGroup?: never; readonly menuOrder?: never };
+type CommandSame = CommandMenuFree;
+type CommandOwn = Omit<CommandMenuFree, "id" | "input" | "name"> & { readonly id: string; readonly input: Json; readonly name: Words };
 type WayMore = Omit<Way, "kind" | "invokes">;
 type WayId<O extends Operation, M> = M extends { readonly id: infer Id extends string } ? Id : O["id"];
 export function command<const O extends Operation>(invokes: O, more?: CommandSame): Given<never, "command"> & { readonly id: O["id"]; readonly feature: O["feature"]; readonly name?: never; readonly data: Way & { readonly kind: "command"; readonly invokes: O } };

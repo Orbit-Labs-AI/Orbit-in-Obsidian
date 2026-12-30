@@ -837,7 +837,7 @@ export const dialogHistory = dialog({
 
 export const KIND_ICONS: Readonly<Record<AgentItemKind, string>> = { record: "scroll-text", audit: "bot-message-square" };
 const kindMenu = (id: string, kind: string, order: number, icon: string, zh: string, en: string) => way("menu", markKind, {
-  id, at: ["file", "folder", "files-multi"], group: "change", order, icon, name: { zh, en },
+  id, at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order, icon, name: { zh, en },
   input: { kind, marked: true },
 });
 
@@ -859,7 +859,7 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
   const logs = kind === "record";
   return way("menu", toggleKindVisibility, {
     id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
-    at: "folder", group: "open", order: logs ? 22 : 23, icon: KIND_ICONS[kind],
+    at: "folder", group: "open", menuGroup: 1, order: logs ? 22 : 23, icon: KIND_ICONS[kind],
     name: {
       zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
       en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
@@ -870,14 +870,14 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
-  at: ["file", "folder", "files-multi"], group: "change", order: 42, icon: "bot",
+  at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order: 42, icon: "bot",
   name: { zh: "切换到 Agent 分区", en: "Switch to Agent file section" },
   input: { section: "agent" },
 });
 
 export const menuSwitchHuman = way("menu", switchSection, {
   id: "split.menu-switch-human",
-  at: ["file", "folder", "files-multi"], group: "change", order: 43, icon: "user",
+  at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order: 43, icon: "user",
   name: { zh: "切换到人工分区", en: "Switch to Human file section" },
   input: { section: "human" },
 });
@@ -1068,7 +1068,7 @@ export const splitModule = contract({
     kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     way("menu", openFolderPicker, {
-      id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input",
+      id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input", direct: true, menuOrder: 50,
       name: { zh: "移动到文件夹…", en: "Move to a folder…" },
     }),
     menuNewFolder,
