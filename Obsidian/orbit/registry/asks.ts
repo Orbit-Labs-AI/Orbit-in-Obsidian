@@ -329,7 +329,7 @@ export const stays = [
   { kind: "confirm", id: "src/modules/alphaino/page/use.ts#usesOf.withPrivateCheck", zone: "agent", rule: "private-to-shared", why: "Ask once before placing an answer based on private sources where teammates could read it. Never ask in a solo workspace or for a private destination." },
   { kind: "confirm", id: "src/modules/component/block.ts#mountBlock.yesTo.layer", zone: "content", rule: "rights", why: "Confirms a consequential note-block action (leaving the vault or waking another person's agent) before executing." },
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
-  { kind: "confirm", id: "src/modules/guard/team-ui.ts#handOver", zone: "core", rule: "rights", why: "Confirms who will be super administrator and who will retain maintainer access." },
+  { kind: "confirm", id: "src/modules/guard/team-ui.ts#handOverOf", zone: "core", rule: "rights", why: "Confirms who will be super administrator and who will retain maintainer access." },
   { kind: "confirm", id: "src/modules/guard/team-ui.ts#signers.action", zone: "core", rule: "rights", why: "Changes which maintainer signatures this device trusts by accepting a commit, pinning a key or clearing the pin." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
