@@ -3699,7 +3699,7 @@
     {
       "id": "publish",
       "group": "github",
-      "walked": "1c926de25036",
+      "walked": "1a956b9636e6",
       "en": "Put a note on GitHub",
       "zh": "把笔记发布到 GitHub",
       "question": {
