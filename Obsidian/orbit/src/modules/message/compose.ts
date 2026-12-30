@@ -148,14 +148,14 @@ function teamAction<T extends CoSender>(
   kind: "reply" | "invite",
   options: readonly TeamChoice<T>[],
   selected: State<readonly T[]>,
-  naming: NamingContext,
+  labelOf: (one: T) => Words,
   language: Language,
 ) {
   const reply = kind === "reply";
   const title = reply ? words.askReply : words.invite;
-  const nameOf = (one: T) => recipientWords(one, STUB_STAMP, naming)[language === "zh" ? 0 : 1];
+  const nameOf = (one: T) => labelOf(one)[language === "zh" ? 0 : 1];
   const chosen = selected.value;
-  const names = chosen.map(one => recipientWords(one, STUB_STAMP, naming));
+  const names = chosen.map(labelOf);
   const who: Words = [names.map(one => one[0]).join("、"), names.map(one => one[1]).join(", ")];
   return h(Button, {
     icon: reply ? "reply" : "user-plus",
@@ -168,9 +168,9 @@ function teamAction<T extends CoSender>(
         takes: "several",
         most: reply ? limits.to : limits.coSenders,
         nobody: nameOfWords(reply ? words.noReplyNeeded : words.noInvites),
-        people: () => options.map(({ recipient, option }) => ({
+        people: () => options.map(({ recipient }) => ({
           value: recipient,
-          name: recipient.to === "person" && option.person ? option.person.name : nameOf(recipient),
+          name: nameOf(recipient),
           face: { kind: recipient.to },
         })),
         chosen: () => selected.peek(),
@@ -232,7 +232,10 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
       const initialSeed = savedDraft ? savedDraft.to : (inputTo ?? []);
       rememberRecipients(initialSeed);
 
-      let latestChoices: readonly RecipientChoice[] = [];
+      const latestChoices = new Map<string, RecipientChoice>();
+      const readerLabel = (one: Recipient, naming: NamingContext): Words =>
+        (!alone && one.to === "person" ? latestChoices.get(recipientKey(one, false))?.option.label : undefined)
+        ?? recipientWords(one, STUB_STAMP, naming);
       const computeChoices = (idReads: IdentityReads | undefined, rows: readonly Message[]): readonly RecipientChoice[] => {
         const discover = alone ? discoverSoloRecipients : discoverTeamRecipients;
         const choices = discover({
@@ -243,8 +246,11 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
           nameOf: key => stay.nameOf(key),
           language: ground.host.language.peek(),
         });
-        latestChoices = choices;
-        for (const one of choices) savedById.set(one.id, one.recipient);
+        latestChoices.clear();
+        for (const one of choices) {
+          latestChoices.set(one.id, one);
+          savedById.set(one.id, one.recipient);
+        }
         return choices;
       };
 
@@ -301,7 +307,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
           if (excluded.has(key) || textKeys.has(key)) continue;
           const isLocal = (alone || rec.person === stay.me || Boolean(idReads?.mine().includes(rec.person)))
             && Boolean(idReads?.localAgents().some(a => a.id === rec.agent));
-          const choicePlace = latestChoices.find(c => c.id === recipientKey(rec, alone))?.place
+          const choicePlace = latestChoices.get(recipientKey(rec, alone))?.place
             ?? idReads?.places().find(p => (alone ? p.mine : p.person === rec.person) && p.agent === rec.agent);
           if (!isLocal && !choicePlace) continue;
           const saved = wishes.get(key);
@@ -420,7 +426,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
             noteEl.textContent = words.noRecipientsSummary[idx];
           } else {
             const sep = lang === "zh" ? "、" : ", ";
-            const readersText = allReaders.map(one => recipientWords(one, STUB_STAMP, naming)[idx]).join(sep);
+            const readersText = allReaders.map(one => readerLabel(one, naming)[idx]).join(sep);
             const template = textCalled.length + recipientCalled.length > 0 ? words.readsLine : words.readsOnly;
             noteEl.textContent = template[idx].replace("{readers}", readersText);
           }
@@ -681,8 +687,8 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
           titleOpen.value && h(Native, { key: "title", mount: mountTitle }),
           participants ? h(ActionRow, { label: words.write },
             addTitle,
-            teamAction("reply", participants.people, asked, naming, language),
-            teamAction("invite", participants.senders, invited, naming, language),
+            teamAction("reply", participants.people, asked, one => readerLabel(one, naming), language),
+            teamAction("invite", participants.senders, invited, one => readerLabel(one, naming), language),
           ) : addTitle,
           h(Native, { key: "composer", mount: mountComposer }),
           h(

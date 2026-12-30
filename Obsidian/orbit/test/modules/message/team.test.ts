@@ -9,7 +9,7 @@ import { editorModule } from "../../../src/contracts/editor.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { inboxModule, listWaiting, marks, updateEntries, waiting as waitingPoint, type Found, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
-  acknowledgeMessage, askPeople, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
+  acknowledgeMessage, askPeople, coSenderConfirms, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
 import { createMember, identityReads, join, members, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
@@ -142,12 +142,22 @@ test("a person who joined under a listed name can confirm the invitation selecte
   const options = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster });
   const lin = teamParticipants(options, writer.person, writer.identity).people.find(one => one.option.person?.name === "Lin");
   assert.ok(lin);
+  assert.deepEqual(lin.recipient, { to: "person", person: phone.person });
   const { message } = await writer.press(createMessage, {
     text: "Can we send this together?", to: [{ to: "everyone" }], with: [lin.recipient],
   });
   await phone.copy(writer);
   assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, false);
   assert.equal((await phone.press(confirmCoSender, { message })).confirmed, true);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true);
+  await writer.copy(phone);
+  const again = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster, history: [writer.orbit.me.get(messages, message)!] });
+  assert.deepEqual(teamParticipants(again, writer.person, writer.identity).people.map(one => one.recipient.person), [phone.person]);
+  await writer.rest();
+  const confirmation = [...writer.orbit.me.all(coSenderConfirms)].find(row => row.message === message);
+  assert.equal(confirmation?.confirmed, true);
+  assert.equal(confirmation?.sender?.person, phone.person);
+  assert.equal(confirmation?.$.made.by?.person, phone.person);
 });
 
 test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
@@ -172,6 +182,7 @@ test("the reply picker distinguishes namesakes who joined separately before sync
   const { people } = teamParticipants(options, "gh-ada");
   assert.equal(people.length, 2);
   assert.equal(new Set(people.map(({ option }) => option.person?.name)).size, 2, "both choices say Bob");
+  assert.deepEqual(people.map(({ option }) => option.label[1]), ["Bob · bob-one", "Bob · bob-two"]);
 });
 
 test("a picked mention and a completed reply are not signatures, even when the respondent was invited", { tags: ["message.ask-people", "message.co-senders"] }, async t => {

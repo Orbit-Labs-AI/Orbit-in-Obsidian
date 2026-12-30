@@ -140,6 +140,8 @@ export function discoverSoloRecipients({
   return choices;
 }
 
+type ListedMember = Pick<Member, "key" | "name" | "left"> & Partial<Pick<Member, "ids" | "stands" | "me">>;
+
 export function discoverTeamRecipients({
   me,
   identity,
@@ -147,7 +149,7 @@ export function discoverTeamRecipients({
   history = [],
   nameOf,
   language = "en",
-}: SoloRecipientInput & { readonly members?: readonly Pick<Member, "key" | "name" | "left">[] | undefined }): readonly RecipientChoice[] {
+}: SoloRecipientInput & { readonly members?: readonly ListedMember[] | undefined }): readonly RecipientChoice[] {
   const choices: RecipientChoice[] = [];
   const seen = new Set<string>();
 
@@ -163,18 +165,32 @@ export function discoverTeamRecipients({
   });
   seen.add("everyone");
 
-  const people = new Map<string, string>();
+  const departed = new Set<string>();
+  const address = new Map<string, string>();
+  for (const member of members ?? []) {
+    const ids = member.ids ?? [];
+    if (member.left || member.stands === "disputed") {
+      departed.add(member.key);
+      for (const id of ids) departed.add(id);
+    } else if (member.stands === "confirmed") {
+      // A prelisted key can name a roster entry rather than the person who will sign the reply.
+      const person = member.me ? me : ids.find(id => id !== member.key) ?? member.key;
+      address.set(member.key, person);
+      for (const id of ids) address.set(id, person);
+    }
+  }
+  const people = new Map<string, { label: string; key: string }>();
   const addPerson = (personId: string, called?: string) => {
-    const trimmed = personId.trim();
-    if (!trimmed) return;
-    const fallback = nameOf?.(trimmed);
-    const label = called?.trim() || (fallback && fallback !== trimmed ? fallback : trimmed);
-    if (!people.has(trimmed)) people.set(trimmed, label);
+    const key = personId.trim();
+    const person = address.get(key) ?? key;
+    if (!key || departed.has(key) || departed.has(person) || people.has(person)) return;
+    const label = called?.trim() || nameOf?.(person) || person;
+    people.set(person, { label, key });
   };
 
   const addAgent = (personId: string, agentId: string, displayName: string, extra: { readonly status?: "ready" | "off"; readonly on?: string; readonly place?: Place } = {}) => {
     const p = personId.trim(), a = agentId.trim();
-    if (!p || !a) return;
+    if (!p || !a || departed.has(p)) return;
     const recipient: Recipient = { to: "agent", person: p, agent: a };
     const id = recipientKey(recipient, false);
     if (seen.has(id)) return;
@@ -195,7 +211,7 @@ export function discoverTeamRecipients({
   };
 
   addPerson(me, identity?.here().called);
-  for (const member of members ?? []) if (!member.left) addPerson(member.key, member.name);
+  for (const member of members ?? []) addPerson(member.key, member.name);
   for (const local of identity?.localAgents() ?? []) {
     addAgent(me, local.id, local.name || local.id, { status: local.answers ? "ready" : "off" });
   }
@@ -216,23 +232,20 @@ export function discoverTeamRecipients({
     }
   }
 
-  for (const [personId, label] of people) {
-    const personRec: Recipient = { to: "person", person: personId };
-    const pid = recipientKey(personRec, false);
-    if (!seen.has(pid)) {
-      seen.add(pid);
-      choices.push({
-        id: pid,
-        recipient: personRec,
-        option: {
-          id: pid,
-          label: personId === me ? words.me : asWritten(label),
-          person: { name: label, kind: personId === me ? "me" : "person" },
-          keywords: [personId, label],
-        },
-      });
-    }
-
+  const counts = new Map<string, number>();
+  for (const { label } of people.values()) counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const [person, { label, key }] of people) {
+    const recipient: Recipient = { to: "person", person };
+    const id = recipientKey(recipient, false);
+    const name = counts.get(label)! > 1 ? `${label} · ${key.startsWith("gh-") ? "@" + key.slice(3) : key}` : label;
+    choices.push({
+      id, recipient,
+      option: {
+        id, label: person === me ? words.me : asWritten(name),
+        person: { name, kind: person === me ? "me" : "person" },
+        keywords: [person, key, label],
+      },
+    });
   }
 
   return choices;
