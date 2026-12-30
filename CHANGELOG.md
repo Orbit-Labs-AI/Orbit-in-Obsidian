@@ -50,7 +50,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - After a restart, only one search icon stands above the left sidebar.
 - On phones, the number of comments on a whole note stands beside its title.
 - Pickers begin with a choice you can make. A notice about two versions of a file goes when their comparison opens.
-- Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window.
+- When you move a tab into its own window, any dialog open in that tab moves with it and keeps the text you typed.
 - Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window. Closing a second window no longer causes errors from pending timers.
 - When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
 - The citation dialog keeps its search label for screen readers without repeating it above the field.
