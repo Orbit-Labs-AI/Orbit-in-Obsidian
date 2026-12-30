@@ -17,7 +17,7 @@ Opening a received message marks it read in the [inbox](waiting.md) too. You can
 
 1. Choose **Write a message** and check **To**. In a personal workspace, you can choose only yourself and your agents.
 2. Write in Markdown. To select an agent in the text, type `@` outside quotes and code. Without a title, Orbit uses the first nonempty line. Under advanced settings, **Days on the board** defaults to 30 and accepts whole numbers from 1 to 90.
-3. Check the summary for readers, agents to ask, model and thinking level. Exclude an agent from the request to let it read without starting work. Messages written by agents don’t start other agents.
+3. Check the summary for readers, agents to ask, model and thinking level. To let an agent read without starting work, choose **Don’t ask for an answer** next to its name. Messages written by agents don’t start other agents.
 4. Press **Send** and check the notice. A local save doesn’t mean the message has left this device or been read. Open the message to follow delivery, approval and progress, see why a request was refused or read the reply.
 
 Until posting succeeds, **Write a message** reopens your draft on this device with its recipients, title, text and days. Check the agents again: exclusions aren’t saved.
