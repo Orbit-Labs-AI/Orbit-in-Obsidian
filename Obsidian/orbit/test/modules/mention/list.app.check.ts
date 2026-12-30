@@ -1,9 +1,12 @@
+// Mention list and picker in the real Obsidian: node test/modules/mention/list.app.check.ts [list|places|choose|keys|send] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "list"] = process.argv.slice(2), asks = which !== "list" && which !== "places", shots = process.env["ORBIT_SHOTS_DIR"];
+export const appParts = ["list", "places", "choose", "keys", "send"] as const;
+const { part: which, shots } = appCheckArgs(appParts), asks = which !== "list" && which !== "places";
 const session = await openOrbitApp({ name: `mention-${which}`, deadlineMs: 150_000, seedFiles: {
   "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n", "旧档案/潮汐表.md": "# 潮汐\n",
 } });

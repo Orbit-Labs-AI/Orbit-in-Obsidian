@@ -1,7 +1,7 @@
 import * as c from "../../contracts/cite.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { undo, type Context, type Draw, type Key, type Of } from "../../kernel/index.ts";
-import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, TextField, toast, Toolbar,
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, WritingField, toast, Toolbar,
   type Entries, type Fact, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
 import { findBar } from "../../ui/parts/page/find.ts";
 import { parseFile } from "./files.ts";
@@ -181,7 +181,7 @@ function form(context:Context):Draw {
         const duplicates=r?live(stay).filter(other=>other.key!==r.key&&other.$.private===r.$.private&&same(r,other)!=="no"):[];
         return h(SettingSheet,{act:h(Button,{label:save,tone:"main",onPress:submit})},
           r?.notice?h(AlertBar,{text:pair(c.states[r.notice]),tone:"warn"}):null,
-          h(TextField,{label:factLabel.title,value:data.get("title")!,first:!r}),
+          h(WritingField,{label:factLabel.title,value:data.get("title")!,lines:"one",first:!r}),
           citation.trim()?h(SettingIntro,{text:asWritten(citation)}):null,
           r?h(Toolbar,{label:title,actions:acts}):null,
           h(PropertyList,{label:title,properties:basic.map(field)}),

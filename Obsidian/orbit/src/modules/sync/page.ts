@@ -5,7 +5,7 @@ import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncCompareHeld, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, Diff, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Diff, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, Time, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
 import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
@@ -19,6 +19,12 @@ type Rows = readonly HeldBack[];
 const incomingActionLabels: Readonly<Record<HeldAction, Words>> = {
   send: ["退回修改", "Take it back"],
   take: ["采用到达版本", "Keep it"],
+};
+const incomingKinds: Readonly<Record<"edit" | "create" | "delete" | "move", Words>> = {
+  edit: ["修改了文件", "changed the file"],
+  create: ["新建了文件", "created the file"],
+  delete: ["删除了文件", "deleted the file"],
+  move: ["从“{from}”移入", "moved from “{from}”"],
 };
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "Could not complete that action. Try again."];
 const title: Words = ["同步", "Sync"];
@@ -136,44 +142,51 @@ export const page: Draw = (screen, stay) => {
       ];
     };
 
-    const incomingFacts = (row: HeldBack): Words => {
+    const incomingFacts = (row: HeldBack): Child => {
       const info = row.incoming;
-      if (!info) return pair(row.says);
+      if (!info) return sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side");
       const author = pair(info.authorName);
       const rule = info.rule ? asWritten(info.rule) : ["编辑规则", "edit rule"] as Words;
-      const move = info.from ? fill(["自“{from}”移入", "moved from “{from}”"], { from: asWritten(info.from) }) : null;
-      return move
-        ? fill(["{author} · {move} · 规则：{rule} · {commit}", "{author} · {move} · rule: {rule} · {commit}"], { author, move, rule, commit: asWritten(info.commit.slice(0, 10)) })
-        : fill(["{author} · 规则：{rule} · {commit}", "{author} · rule: {rule} · {commit}"], { author, rule, commit: asWritten(info.commit.slice(0, 10)) });
+      const what = info.kind === "move" ? info.from ? fill(incomingKinds.move, { from: asWritten(info.from) }) : ["移入了文件", "moved the file"] as Words : incomingKinds[info.kind];
+      return sentence(["{author} · {what} · 规则：{rule} · {when}", "{author} · {what} · rule: {rule} · {when}"], { author, what, rule, when: h(Time, { at: info.at }) }, "side");
     };
-    const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
-      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, empty: null, facts: [],
-      more: row => {
-        if (row.why === "incoming-rights") {
-          const showing = compared.value?.path === row.path ? compared.value : null;
-          return [
-            sentence(["{meta}", "{meta}"], { meta: incomingFacts(row) }, "side"),
+    const incomingRow = (row: HeldBack): Child => {
+      const info = row.incoming, showing = compared.value?.path === row.path ? compared.value : null;
+      const body: Child[] = [
+        h(ActionRow, { label: asWritten(row.path) }, incomingFacts(row)),
+        h(ActionRow, { label: asWritten(row.path) }, sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side")),
+        h(ActionRow, { label: asWritten(row.path) },
+          h(Button, { key: "compare", label: showing ? ["收起对比", "Hide comparison"] : ["对比", "Compare"], onPress: compare(row.path) }),
+          row.actions.map(action => h(Button, { key: action, label: incomingActionLabels[action], tone: action === "send" ? "main" : "quiet", onPress: choose(row, action) }))),
+        showing && (showing.binary
+          ? sentence(["二进制文件无法逐行对比。", "Binary files cannot be compared line by line."], {}, "side")
+          : h(Diff, {
+            before: showing.local ?? "",
+            after: showing.incoming ?? "",
+            names: { before: ["本地保留版本", "Kept here"], after: ["到达版本", "Arriving"] },
+          })),
+        info && h(Disclosure, {
+          label: ["详情", "Details"], place: "sync.held.details",
+          folds: [{ id: row.path, says: ["详情", "Details"], draw: () => sentence(fill(["{commit}", "{commit}"], { commit: asWritten(info.commit) }), {}, "side") }],
+        }),
+      ];
+      return h(AlertBar, { key: row.path, tone: "warn", text: asWritten(row.path), body });
+    };
+    const rowsOf = (label: Words, place: string, rows: Rows): Child => {
+      const special = rows.filter(row => row.why === "incoming-rights"), rest = rows.filter(row => row.why !== "incoming-rights");
+      return [
+        ...special.map(incomingRow),
+        rest.length > 0 && list({
+          label, place: "sync.held." + place, rows: rest, id: ({ path }) => path, name: ({ path }) => path, empty: null, facts: [],
+          more: row => !row.actions.length ? pair(row.says) : [
             sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
             h(ActionRow, { label: asWritten(row.path) },
-              h(Button, { key: "compare", label: showing ? ["收起对比", "Hide comparison"] : ["对比", "Compare"], onPress: compare(row.path) }),
-              row.actions.map(action => h(Button, { key: action, label: incomingActionLabels[action], tone: action === "send" ? "main" : "quiet", onPress: choose(row, action) }))),
-            showing && (showing.binary
-              ? sentence(["二进制文件无法逐行对比。", "Binary files cannot be compared line by line."], {}, "side")
-              : h(Diff, {
-                before: showing.local ?? "",
-                after: showing.incoming ?? "",
-                names: { before: ["本地保留版本", "Kept here"], after: ["到达版本", "Arriving"] },
-              })),
-          ];
-        }
-        return !row.actions.length ? pair(row.says) : [
-          sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
-          h(ActionRow, { label: asWritten(row.path) },
-            row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
-            row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
-        ];
-      },
-    });
+              row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
+              row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
+          ],
+        }),
+      ];
+    };
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
       offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
       offset.value + shown < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) }));

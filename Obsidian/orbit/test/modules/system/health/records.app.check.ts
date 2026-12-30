@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../../e2e/hand.ts";
 import { Touch } from "../../../e2e/touch.ts";
 
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const { shots } = appCheckArgs();
 for (const zh of [false, true]) {
   const session = await openOrbitApp({ name: zh ? "system-phone" : "system-computer", deadlineMs: 150_000, seedFiles: { "Alpha.md": "# Alpha\n" } });
   const send = (method: string, args?: Record<string, unknown>) => session.host.cdp!.send(method, args);

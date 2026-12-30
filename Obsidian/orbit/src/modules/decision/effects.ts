@@ -3,7 +3,7 @@ import { tasks, type Assignee, type Task, type TaskKey } from "../../contracts/t
 import type { Day, Of, Stay } from "../../kernel/index.ts";
 import { closed } from "../../shared/tasks.ts";
 import {
-  ActionRow, asWritten, dateSlip, EditableWord, fill, formatDay, h, pair, menu, PlainField, sentence, state, UnfoldingAction,
+  ActionRow, asWritten, dateSlip, EditableWord, fill, formatDay, h, pair, menu, WritingField, sentence, state, UnfoldingAction,
   type Child, type Keep, type Life, type Line, type State, type Words,
 } from "../../ui/index.ts";
 import type { People } from "./people.ts";
@@ -70,7 +70,7 @@ export function effects(stay: Stay, life: Life, people: People, current: () => D
     ...open.value.map(task => sentence(["{task}：{step}。", "{task}: {step}."], { task: asWritten(task.title), step: h(EditableWord, { key: task.key, name: asWritten(task.title), value: word(task, row), change: { turn: menu(lines(task)) as never } }) })),
     ...made.value.map((title, at) => h(ActionRow, { key: `made:${at}`, label: asWritten(title), end: h(UnfoldingAction, { label: ["移除", "Remove"], icon: "x", onPress: () => { made.value = made.peek().filter((_, other) => other !== at); } }) },
       sentence(["新建：{title}", "New: {title}"], { title: asWritten(title) }))),
-    h(PlainField, { key: "new", kind: "words", place: "slip", label: ["新的后续任务，按回车添加", "New follow-up task, Enter to add"], value: typed, keep, clears: true, onCommit: (title: string) => { if (title.trim()) made.value = [...made.peek(), title.trim()]; } }),
+    h(WritingField, { key: "new", lines: "one", place: "slip", label: ["新的后续任务，按回车添加", "New follow-up task, Enter to add"], value: typed, keep, clears: true, onCommit: (title: string) => { if (title.trim()) made.value = [...made.peek(), title.trim()]; } }),
   ];
   return {
     input,

@@ -1,4 +1,5 @@
-// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures] [desk | phone | tablet | judged | history]
+// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [desk|phone|tablet|judged|history] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -6,7 +7,7 @@ import { Hand, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["desk", "phone", "tablet", "judged", "history"] as const;
-const [shots, scenario = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
+const { part: scenario, shots } = appCheckArgs(appParts), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
 const isTouch = scenario === "phone" || scenario === "tablet";
 if (isTouch && shots && !process.env.ORBIT_APP_PICTURES) process.env.ORBIT_APP_PICTURES = join(shots, scenario);
 const steps: [string, () => Promise<void>][] = [];

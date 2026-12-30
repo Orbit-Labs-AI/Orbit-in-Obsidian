@@ -1,4 +1,4 @@
-import { clock, countForBoard, inboxModule, inboxView, kinds, limits, SNAPSHOT_VERSION, snapshotOf, snapshots } from "../../contracts/inbox.ts";
+import { clock, countForBoard, countWaitingEntries, inboxModule, inboxView, limits, SNAPSHOT_VERSION, snapshotOf, snapshots } from "../../contracts/inbox.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { Entries, inOrder, inProgressOrder, readSettledSnapshots, searched, theClock } from "./entries.ts";
@@ -13,7 +13,7 @@ export default implement(inboxModule, context => {
     operations: {
       async listWaiting({ of = "waiting", search, mentions, includeAll = true, limit = limits.page }, eye) {
         const { here, away, progress, missing } = await entries.read(eye, true);
-        const counts = { waiting: here.length, unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length };
+        const counts = { waiting: countWaitingEntries(here), unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length };
         if (of === "progress") {
           const rows = searched(progress, search ?? "");
           return {
@@ -40,7 +40,7 @@ export default implement(inboxModule, context => {
       },
       async countWaiting(_, eye) {
         const { here } = await entries.read(eye);
-        return { count: here.reduce((sum, one) => sum + Number(kinds[one.kind].calls), 0) };
+        return { count: countWaitingEntries(here) };
       },
       async countPanels(_, eye) {
         const { here } = await entries.read(eye);

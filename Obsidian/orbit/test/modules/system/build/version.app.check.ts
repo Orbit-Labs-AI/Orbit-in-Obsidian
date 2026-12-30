@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,7 +6,7 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { Hand, pastFirstPage, sampleBundle } from "../../../e2e/hand.ts";
 import { Touch } from "../../../e2e/touch.ts";
 
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const { shots } = appCheckArgs();
 const note = "# Unchanged\n";
 const written = "# Kept across two failed starts\nMy last line is here.\n";
 let session = await openOrbitApp({ name: "system-build", seedFiles: { "Keep.md": note, "Second.md": "# Second\n" }, deadlineMs: 200_000 });

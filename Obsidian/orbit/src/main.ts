@@ -279,6 +279,7 @@ export default class OrbitPlugin extends Plugin {
     const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state, toast }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/index.ts"),
     ]);
+    const initial = this.ready;
     const language = state(readLanguage(choice));
     const current = () => language.peek();
     const refresh = () => { language.value = readLanguage(choice); };
@@ -306,6 +307,7 @@ export default class OrbitPlugin extends Plugin {
     const device = transferDevice(this.app, life.signal, {}, prepare);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
+    let restart: () => void = () => device.reload();
     let dialog: ReturnType<typeof obsidianHost> | undefined;
     const uiHost = () => this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language, leaving: life.signal, report: error => console.error(error),
@@ -348,11 +350,22 @@ export default class OrbitPlugin extends Plugin {
       statusWords = words;
       line.setText(words[current()]);
     };
+    const notStarted = (started: Promise<void>, reason: () => string) => {
+      void started.then(() => {
+        if (this.ready !== started || this.#closing || life.signal.aborted || sleeping || this.running) return;
+        console.error("Orbit did not start: " + reason());
+        showNotice({ zh: "Orbit 未能启动。", en: "Orbit did not start." }, {
+          key: "orbit:not-started",
+          lasting: true,
+          action: { label: { zh: "重新启动", en: "Start again" }, onPress: () => restart() },
+        });
+      });
+    };
+    if (initial) notStarted(initial, () => "the start ended before Orbit was running");
     const pause = async (why: "start" | "live" | "list") => {
       if (sleeping || life.signal.aborted) return this.#closing;
       sleeping = true;
       boot.close();
-      const wasAwake = Boolean(owner);
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
@@ -375,15 +388,18 @@ export default class OrbitPlugin extends Plugin {
         );
         return;
       }
-      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" };
+      const oldLive = why === "live" || device.live().some(id => gate.owns(id));
+      const asleep = oldLive
+        ? { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" }
+        : { zh: "新版 Orbit 已暂停，重新加载 Obsidian", en: "Orbit is asleep. Reload Obsidian" };
       status(asleep);
-      if (phone() || wasAwake) {
-        showNotice(asleep, {
-          key: "transfer:asleep",
-          lasting: phone(),
-          action: { label: { zh: "查看", en: "Check" }, onPress: open },
-        });
-      }
+      showNotice(asleep, {
+        key: "transfer:asleep",
+        lasting: true,
+        action: oldLive
+          ? { label: { zh: "查看", en: "Check" }, onPress: open }
+          : { label: { zh: "重新加载 Obsidian", en: "Reload Obsidian" }, onPress: () => device.reload() },
+      });
     };
     device.watch(id => gate.owns(id), () => pause("live"), () => {
       if (!sleeping) void gate.sleep(true).then(stop => { if (stop) return pause("list"); }).catch(console.error);
@@ -485,12 +501,14 @@ export default class OrbitPlugin extends Plugin {
       return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document, person => gate.previousGuide(person))), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
-    const finishPendingRestart = () => {
+    const finishPendingRestart = (hung?: boolean) => {
       const handoff = this.#pendingRestart;
       this.#pendingRestart = undefined;
+      if (hung) restart = () => device.reload();
       handoff?.resolve();
     };
-    const restart = () => {
+    restart = () => {
+      let phase = "loading the plugin window";
       this.#languageStop?.();
       this.#languageStop = undefined;
       this.#clearWarning?.();
@@ -516,6 +534,7 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
+        phase = "starting Orbit";
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         shell.setRestart(() => restart());
         const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
@@ -526,6 +545,7 @@ export default class OrbitPlugin extends Plugin {
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
             leftWindow = currentWindow;
+            phase = "stopping the running window";
             await services.leaving.trigger();
             this.#identityWarning = null;
             this.#refreshWarning(shell);
@@ -539,6 +559,7 @@ export default class OrbitPlugin extends Plugin {
             if (!this.#pendingRestart) {
               this.#pendingRestart = Promise.withResolvers<void>();
               this.ready = this.#pendingRestart.promise;
+              notStarted(this.ready, () => "the window stopped leaving without starting Orbit again");
             }
           },
           leaveFailed: finishPendingRestart,
@@ -560,6 +581,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (this.#closing || this.ready !== opening) return;
+        phase = "recovering notes";
         const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit, runtime.layout);
@@ -595,9 +617,11 @@ export default class OrbitPlugin extends Plugin {
           this.services = services;
           this.pages = pages;
           this.fields = editor.fields;
+          phase = "waiting for Orbit to settle";
           await running.orbit.still();
           if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
           if (earlier) {
+            phase = "reading the old settings";
             try { await gate.awake(me, Boolean(running.pendingIdentity)); }
             catch (error) {
               console.error(error);
@@ -626,6 +650,7 @@ export default class OrbitPlugin extends Plugin {
         tell(failed);
         await this.close();
       }).finally(() => { handoff?.resolve(); });
+      notStarted(opening, () => phase);
       void opening.then(() => {
         if (!this.#closing && this.ready === opening && this.running?.orbit) boot.attached(this.running.orbit);
       }).catch(() => tell(updateProblem));
@@ -667,6 +692,7 @@ export default class OrbitPlugin extends Plugin {
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;
+    this.shell = undefined;
     this.#languageStop?.();
     this.#languageStop = undefined;
     this.#diagramStop?.();

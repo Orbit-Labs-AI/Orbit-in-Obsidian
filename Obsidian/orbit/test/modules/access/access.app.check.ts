@@ -1,4 +1,5 @@
 // Locks and the limit for agents in the real Obsidian, alone, in an isolated profile and vault: node test/modules/access/access.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import type { PlaceRow } from "../../../src/contracts/access.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2), TODAY = "Dear diary, today it rained.\n", PLAN = "---\nstage: draft\n---\n\n# Plan\n\nFirst the roof.\n";
+const { shots } = appCheckArgs(), TODAY = "Dear diary, today it rained.\n", PLAN = "---\nstage: draft\n---\n\n# Plan\n\nFirst the roof.\n";
 const session = await openOrbitApp({ name: "access", deadlineMs: 170_000, seedFiles: { "Diary/Today.md": TODAY, "Diary/2025/May.md": "Sun.\n", "Work/Plan.md": PLAN } });
 class ExplorerHand extends Hand {
   async openMenu(path: string) {

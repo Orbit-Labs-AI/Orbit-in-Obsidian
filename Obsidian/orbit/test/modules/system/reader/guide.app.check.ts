@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { Hand, installWith, sampleBundle, walk } from "../../../e2e/hand.ts";
 
 const sample = "../../test/modules/system/reader/sample.ts";
-const shotsDir = process.argv[2] ?? process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
+const shotsDir = appCheckArgs().shots;
 if (shotsDir) console.log(`[shots] ${shotsDir}`);
 const FORBIDDEN_SOLO = /\b(?:colleague|teammate|share tasks|team space)\b|同事|团队空间/i;
 

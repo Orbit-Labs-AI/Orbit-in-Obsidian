@@ -320,14 +320,14 @@ test("Add reference shows Not set for empty fields and saves a title alone", { t
   const page = await mountCite(t, "cite.reference", { lang: "en" });
   assert.deepEqual(page.dom.errors, []);
   assert.match(page.el.querySelector(".orbit-property-list")?.textContent ?? "", /Not set/);
-  const title = page.el.querySelector("input");
-  assert.ok(title);
-  title.value = "Sky Map";
+  const title = page.el.querySelector<HTMLTextAreaElement>(".orbit-writing-field textarea");
+  assert.ok(title, "the title is a WritingField");
+  title.value = "**Sky** Map with [[Notes/A|a link]]";
   title.dispatchEvent(new page.dom.win.Event("input", { bubbles: true }));
   await page.settle();
   await page.click(buttonByText(page.el, "Save"));
   assert.deepEqual(page.dom.errors, []);
-  assert.deepEqual(page.calls.find(call => call.id === c.createReference.id)?.input, { title: "Sky Map", authors: [], kind: "article" });
+  assert.deepEqual(page.calls.find(call => call.id === c.createReference.id)?.input, { title: "**Sky** Map with [[Notes/A|a link]]", authors: [], kind: "article" });
 });
 
 test("cite.reference dialog folds duplicates into one line, has one Save in SettingSheet and delete in Toolbar", { tags: ["cite.correct"] }, async t => {
@@ -371,7 +371,7 @@ test("cite.reference dialog folds duplicates into one line, has one Save in Sett
 
   const sheetClasses = [...sheet.children].map(child => child.className);
   const orderOf = (part: string) => sheetClasses.findIndex(cls => cls.includes(part));
-  assert.ok(orderOf("orbit-text-field") < orderOf("orbit-setting-intro"), "title before SettingIntro");
+  assert.ok(orderOf("orbit-writing-field") < orderOf("orbit-setting-intro"), "title before SettingIntro");
   assert.ok(orderOf("orbit-setting-intro") < orderOf("orbit-toolbar"), "SettingIntro before Toolbar");
   assert.ok(orderOf("orbit-toolbar") < orderOf("orbit-property-list"), "Toolbar before PropertyList");
   assert.ok(orderOf("orbit-property-list") < orderOf("orbit-disclosure"), "PropertyList before Advanced");

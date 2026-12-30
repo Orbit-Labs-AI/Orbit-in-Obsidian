@@ -96,7 +96,7 @@ export function merge(kind: Kind, { base, ours, theirs, unrelated }: Versions): 
   if (!json && origin === "given" && short && long.startsWith(short.trimEnd())) {
     if (!original) return done(longer ? first : second)
     if (!long.includes(original.trimEnd())) {
-      const old = new Set(words(original)), shared = new Set(words(short).filter(s => old.has(s)))
+      const old = new Set(words(original)), shared = new Set(words(short + "\n" + long).filter(s => old.has(s)))
       if (shared.size < 2 && [...shared].every(s => /^\p{Script=Han}$/u.test(s))) origin = "unrelated"
     }
   }

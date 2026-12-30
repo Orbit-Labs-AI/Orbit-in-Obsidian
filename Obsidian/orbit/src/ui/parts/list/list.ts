@@ -14,7 +14,7 @@ import { PATH_PX, whereabouts } from "../../whereabouts.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
-const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
+const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, WIDE_PX = 600, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
 /** What gives way in a narrow place shows itself in full to whoever points at it. */
 const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
@@ -31,9 +31,9 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
   const drawn = facts.map(fact => fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
   const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
-  /** The first acts are signs, the others wait behind one more. On a phone a held finger opens them, and only a row that opens nothing shows the sign for them. */
-  const direct = actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
-  const acts = how.actions && !(phone && how.opens) && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell" },
+  /** The first acts are signs, the others wait behind one more. Under a finger a held row opens them, and only a row that opens nothing shows the sign for them. */
+  const shows = Boolean(how.actions) && !(finger && how.opens), direct = !shows ? [] : actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
+  const acts = shows && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell" },
     direct.map(action => entryAction(action, action.id)),
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = (alone: boolean) => createElement("div", { ...at("name", { acts: Boolean(acts) && !finger && alone }), role: "gridcell" }, begin,
@@ -85,17 +85,19 @@ export const List = component({
 }, ui => {
   const { life, ground, host } = ui;
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
-  const slim = derived(() => room.value < SLIM);
+  const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
+  const slim = derived(() => room.value < SLIM || finger.value && ground.win.value.innerWidth < WIDE_PX);
   const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows, formatted, onOpen } = ui.props.value;
-    const finger = ground.win.value.matchMedia("(hover: none)").matches, quarter = room.value ? Math.max(1, Math.floor(room.value / 4 / SIGN_EM)) : SIGNS + 1;
+    const touch = finger.value, opens = onOpen !== undefined, quarter = room.value ? Math.max(1, Math.floor(room.value / 4 / SIGN_EM)) : SIGNS + 1;
     /** One width for the whole list, from its first rows and at most a quarter of its room: a row with more acts keeps the rest behind one sign. */
-    const most = actions ? Math.max(1, ...rows.slice(0, SAMPLE).map(row => actions(row)?.length ?? 0)) : 0, signs = Math.min(most, SIGNS + 1, slim.value && finger ? 1 : quarter);
-    const least = LEAST_NAME + (chosen ? 1.75 : 0) + signs * SIGN_EM;
-    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, signs, slim: slim.value, finger, opens: onOpen !== undefined, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    const most = actions ? Math.max(1, ...rows.slice(0, SAMPLE).map(row => actions(row)?.length ?? 0)) : 0;
+    const shows = actions !== undefined && !(touch && opens), signs = !shows ? 0 : Math.min(most, SIGNS + 1, slim.value && touch ? 1 : quarter);
+    const least = LEAST_NAME + (chosen && !touch ? 1.75 : 0) + signs * SIGN_EM;
+    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, signs, slim: slim.value, finger: touch, opens, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const grid = entryGrid(set, ui.at, host.language, how, Cells, true);
   let begun = false;
