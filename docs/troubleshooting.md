@@ -42,7 +42,8 @@ The bar at the top of the window **Switch Orbit plugins** says what is in the wa
 | --- | --- |
 | The list of plugins is shared between devices | In Obsidian Sync, turn off “Active community plugin list”, so that each computer keeps its own list. On a computer, **Update Orbit .gitignore rules** keeps `.obsidian/community-plugins.json` out of new commits. If Git tracks it already, a maintainer has to stop tracking it and leave the files on the devices |
 | Unsaved text, or a sync under way | Save or close the open notes, let the sync finish, pause other sync programs, and press **Switch and reload** again |
-| Plugins or records of the very first Orbit (`orbit-service`, `orbit-core-service`, `Orbit/store-v1.json`, `.orbit-personal-v1`) | Orbit can't take these over. Keep using them in a separate copy of the vault, and don't rename files to get past the check |
+| The installer finds `orbit-service` or `orbit-core-service` | Orbit cannot migrate this team vault directly. Leave the original vault intact and ask a maintainer to plan the upgrade using a full backup. Do not rename files to bypass the check. |
+| The installer finds an old Personal store (`Orbit/store-v1.json` or `.orbit-personal-v1`) | Upgrade to the version of Orbit Personal named by the installer, open the vault once in Obsidian, then run the installer again. Do not rename files to bypass the check. |
 | Items under **Needs review** | Find the file and the line that are named, and compare them with the reason beside them. Press **Reviewed, leave unchanged** once you have looked at it |
 
 You can stop an import with **Stop import** and run it again later. It skips what is there already, lists what it can't take over cleanly, and never replaces a draft on this device.
