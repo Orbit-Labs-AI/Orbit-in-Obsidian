@@ -458,6 +458,14 @@ test("roomOf clears visible mobile-navbar and mobile-toolbar, hidden bars and ke
     assert.equal(height(), 792);
     const toolbar = mount("mobile-toolbar", 748, 44);
     assert.equal(height(), 748);
+    doc.body.style.setProperty("--layer-modal", "50");
+    toolbar.style.zIndex = "65";
+    assert.equal(roomOf(env.win, true).height, 748, "a layer keeps clear of a bar in front of it");
+    toolbar.style.zIndex = "31";
+    assert.equal(roomOf(env.win, true).height, 844, "a layer has the room of the bars that it covers");
+    assert.equal(height(), 748, "a page keeps clear of them");
+    toolbar.style.zIndex = "";
+    doc.body.style.removeProperty("--layer-modal");
     toolbar.getBoundingClientRect = () => boxAt(792, 52);
     assert.equal(height(), 792, "overlapping bars clear once");
     toolbar.getBoundingClientRect = () => boxAt(748, 44);

@@ -315,16 +315,17 @@ export class PageView extends View {
   }
 
   take(step: Step, from: From, asked?: boolean): Promise<unknown> { return this.page.take(step, from.event, asked); }
-  steps(): Child {
+  /** What can be done with the item, and its menu, which stands at the end of the tabs where nothing else can be done now. */
+  steps(tabs: boolean): { readonly row?: Child; readonly end?: Child } {
     const now = this.page.now.value;
-    if (now?.fate !== "here") return undefined;
+    if (now?.fate !== "here") return {};
     const main = this.main();
     const offered = this.offered(now.steps);
     const more = this.rare().length > 0 ? h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }) : null;
-    if (!main && !offered.length && !more) return undefined;
-    return h(ActionRow, { label: words.doable, ...(more && { end: more }) },
+    if (!main && !offered.length) return more ? tabs ? { end: more } : { row: h(ActionRow, { label: words.doable, end: more }) } : {};
+    return { row: h(ActionRow, { label: words.doable, ...(more && { end: more }) },
       main && h(Button, { key: "main", icon: "plus", label: pair(main.data.add!.name), tone: "main", onPress: () => { this.begin(); } }),
-      ...offered.map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })));
+      ...offered.map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) }))) };
   }
   main(): Part | undefined { return mainOf(this.page); }
   override begin(name?: string): void {
@@ -736,6 +737,8 @@ export class PageView extends View {
     const adding = now.fate === "here" ? this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false)) : undefined;
     const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line), extraProps, this.settled(facts).row, adding);
     const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
+    const folds = this.folds(attached), typing = main && this.#typing.value === main.name;
+    const steps = page.question.value || editing || typing ? {} : this.steps(folds.length > 0);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
@@ -753,9 +756,9 @@ export class PageView extends View {
         at?.querySelector<HTMLElement>(".orbit-disclosure-line")?.style.setProperty("--orbit-soft", "var(--orbit-ink)");
         for (const row of el.parentElement?.querySelectorAll<HTMLElement>(":scope > .orbit-action-row") ?? []) row.style.setProperty("--orbit-soft", "var(--orbit-ink)");
       } }),
-      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
+      h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds, open: this.#unfolded, ...(steps.end && { end: steps.end }) }),
       page.report.value && this.line(page.report.value, -1),
-      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : main && this.#typing.value === main.name ? this.typing(main) : this.steps(),
+      page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : typing ? this.typing(main) : steps.row,
     ];
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {

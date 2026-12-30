@@ -1,7 +1,7 @@
 import { finds, listFinds, retryMove, settle, type Find } from "../../contracts/lifecycle.ts";
 import type { Of, Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, EmptyState, FilterChip, h, list, mount, state, toast, type Child, type State, type Words,
+  AlertBar, EmptyState, FilterChip, h, list, mount, state, toast, type Child, type State, type Words,
 } from "../../ui/index.ts";
 
 type FindsOut = Of<typeof listFinds.output>;
@@ -152,10 +152,6 @@ export async function showFinds(screen: Screen, stay: Stay) {
           : [],
       }));
     }
-    children.push(h(ActionRow, {
-      label: ["关闭", "Close"],
-      end: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }),
-    }));
     return children;
     };
   });

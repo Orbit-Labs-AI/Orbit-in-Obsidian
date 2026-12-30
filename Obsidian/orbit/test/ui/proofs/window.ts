@@ -162,24 +162,23 @@ export const windows: readonly Proof[] = [
     assert.deepEqual([await title(screen), await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field)], ["任务 B", "bbb"]);
     await screen.key("Escape");
   } },
-  { name: "Cancel gives up what was typed without a question, and Undo brings it back with what it began from", async run({ screen }) {
+  { name: "nothing repeats the cross beside Save; Cancel stands there only while a work runs that can be ended, and ends it", async run({ screen }) {
     await screen.run(() => {
-      const stored = orbit.state({ text: "alt" });
-      Object.assign(window, { stored });
-      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "task:C", title: ["任务 C", "Task C"], start: stored, draw: form => orbit.createElement(orbit.TextField, { label: ["说明", "Note"], value: form.fields.text }), save: { label: ["保存", "Save"], run: async () => {} } }); } }), "padding:20px");
+      const ended: string[] = [];
+      let end = () => {};
+      Object.assign(window, { ended });
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "task:C", title: ["任务 C", "Task C"], start: {}, draw: () => null, save: { label: ["保存", "Save"], run: () => new Promise<false>(done => { end = () => done(false); }), stops: true }, onClose: reason => { ended.push(reason); end(); } }); } }), "padding:20px");
     });
+    const foot = () => screen.run(() => [...document.querySelectorAll(".orbit-dialog-foot .orbit-button")].map(one => one.textContent));
     await screen.click(await screen.at("#view button"));
     await screen.rest(60);
-    await screen.run((field: string) => { document.querySelector<HTMLInputElement>(field)!.select(); }, field);
-    await screen.type("meins");
+    assert.deepEqual(await foot(), ["保存"]);
     await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+    await screen.rest(30);
+    assert.deepEqual(await foot(), ["保存", "取消"]);
+    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button", 1));
     await screen.rest(60);
-    assert.deepEqual([await count(screen, ".orbit-dialog"), await toasts(screen), await screen.run(() => orbit.kept.has("draft:task:C"))], [0, ["已放弃刚才输入的内容。"], false]);
-    await screen.run(() => { (window as unknown as { stored: { value: object } }).stored.value = { text: "theirs" }; });
-    await screen.click(await screen.at(".orbit-toast .orbit-button"));
-    await screen.rest(60);
-    assert.deepEqual([await screen.run((field: string) => document.querySelector<HTMLInputElement>(field)!.value, field), await screen.run(() => document.querySelector(".orbit-dialog-quote")?.textContent)], ["meins", "theirs"]);
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+    assert.deepEqual([await count(screen, ".orbit-dialog"), await screen.run(() => (window as unknown as { ended: string[] }).ended), await toasts(screen)], [0, ["closed"], []]);
   } },
   { name: "a secret never reaches the memory of the device, and whoever leaves is told so", async run({ screen }) {
     await screen.run(() => {
@@ -198,7 +197,7 @@ export const windows: readonly Proof[] = [
     assert.equal(await screen.run(() => document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")[1]?.value), "sk-123");
     await screen.key("Escape");
     await screen.rest(60);
-    await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+    await screen.click(await screen.at(".orbit-confirm-foot button"));
     await screen.rest(60);
     assert.equal(await count(screen, ".orbit-dialog"), 0);
     assert.deepEqual([await screen.run(() => orbit.host.keep.read("draft:account:1")), await toasts(screen)], [{ values: { name: "Lin" }, since: { name: "" }, sent: {} }, ["没有保存。输入的内容还留着，只有密钥没有留下。"]]);
@@ -245,7 +244,6 @@ export const windows: readonly Proof[] = [
     const told = await screen.run(() => orbit.errors.splice(0));
     assert.deepEqual([(await news())[0]![0], told], ["没有保存成功。输入的内容还留着。", ["A form with a secret was not saved: Error"]]);
     assert.ok(!(await page()).includes("my key"));
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
   } },
   { name: "one press decides about one field, also where fields have no name: each is shown by its two values, and a protected one only says so", async run({ screen }) {
     type Own = { stored: { value: object }; form: { fields: Record<string, { value: unknown }> } };
@@ -277,7 +275,7 @@ export const windows: readonly Proof[] = [
     assert.deepEqual([await fields(), await rows()], [{ ...mine, title: "incoming", key: "sk-theirs" }, all.slice(3)]);
     for (let left = 2; left > 0; left -= 1) await press(0, 1);
     assert.deepEqual([await fields(), await rows()], [{ ...theirs, done: true }, []]);
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+    await screen.key("Escape");
   } },
   { name: "a form with a secret never repeats what a service said: not in the dialog, not in the corner, not to the host, also for a key that came during the write", async run({ screen }) {
     type Own = { stored: { value: object }; form: { fields: { key: { value: string } } }; fail(what: string): void };
@@ -306,7 +304,7 @@ export const windows: readonly Proof[] = [
       if (closed) {
         await screen.key("Escape");
         await screen.rest();
-        await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+        await screen.click(await screen.at(".orbit-confirm-foot button"));
       }
       await screen.run((what: string) => { (window as unknown as Own).fail(what); }, what);
       await screen.rest(60);
@@ -314,7 +312,9 @@ export const windows: readonly Proof[] = [
       const line = closed ? (await toasts(screen))[0] : await screen.run(() => document.querySelector(".orbit-dialog-news .orbit-dialog-said")!.textContent);
       assert.deepEqual([line, told, page.includes("sk-")], [said + (closed ? kept : "输入的内容还留着。"), [`A form with a secret was not saved: ${kind}`], false], `${what}, ${closed}`);
       if (closed) { await screen.click(await screen.at(".orbit-toast .orbit-button")); await screen.rest(60); }
-      await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+      await screen.key("Escape");
+      await screen.rest(30);
+      if (await count(screen, ".orbit-confirm")) await screen.click(await screen.at(".orbit-confirm-foot button"));
       await screen.rest(30);
       await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-old" }; });
       await screen.rest(30);
@@ -354,7 +354,7 @@ export const windows: readonly Proof[] = [
       const close = ".orbit-dialog-controls > .orbit-unfolding-action", all = async (when: string) => {
         for (const index of [0, 1, 2]) {
           await screen.at(".orbit-dialog input", index);
-          assert.deepEqual([await reached(".orbit-dialog input", index), await reached(close), await reached(".orbit-dialog-foot .orbit-button"), await reached(".orbit-dialog-foot [data-tone=main]")], [true, true, true, true], `${width} by ${height}, field ${index}, ${when}`);
+          assert.deepEqual([await reached(".orbit-dialog input", index), await reached(close), await reached(".orbit-dialog-foot [data-tone=main]")], [true, true, true], `${width} by ${height}, field ${index}, ${when}`);
         }
         await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 0; });
         const over = await screen.run((close: string) => { const words = document.createRange(), at = document.querySelector(close)!.getBoundingClientRect(); words.selectNodeContents(document.querySelector(".orbit-dialog-words")!); return [...words.getClientRects()].some(line => Math.min(line.right, at.right) - Math.max(line.left, at.left) > 1 && Math.min(line.bottom, at.bottom) - Math.max(line.top, at.top) > 1); }, close);
