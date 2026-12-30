@@ -101,7 +101,7 @@ try {
   assert.deepEqual(vaultHits, [], "every word of the conversation and its attachment is gone from the vault: " + vaultHits.join(", "));
   const deviceClean = async (when: string) => {
     const hits = await foundBytes([session.userdata], () => false, allWords);
-    const outsideWal = hits.filter(hit => !hit.includes("/IndexedDB/app_obsidian.md_0.indexeddb.leveldb/"));
+    const outsideWal = hits.filter(hit => !/\.indexeddb\.leveldb\/[^/]+\.log /.test(hit));
     assert.deepEqual(outsideWal, [], "no conversation word or attachment byte remains in the device's Orbit data " + when + ": " + outsideWal.join(", "));
     if (hits.length) console.log("browser IndexedDB WAL keeps old bytes until compaction (#24495), not Orbit records, " + when + ": " + hits.length + " hit(s)");
   };
@@ -116,7 +116,7 @@ try {
   await hand.picture("chat-after-restart");
   const errors = session.host.consoleErrors.filter(one => /orbit/i.test(one));
   assert.deepEqual(errors.slice(0, 3), [], "no Orbit console errors");
-  console.log("PASS erase-chat: menu order (or row action), dialog, Cancel writes nothing, confirm erases every conversation word and attachment byte from vault and device data; gone after restart");
+  console.log("PASS erase-chat: menu order (or row action), dialog, Cancel writes nothing, confirm clears every conversation word and attachment byte from the vault and from device data except Chromium LevelDB WAL (#24495); gone after restart");
 } catch (error) {
   failed = 1;
   console.log("FAIL " + ((error as Error)?.stack ?? error));
