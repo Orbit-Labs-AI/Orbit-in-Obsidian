@@ -149,7 +149,8 @@ export class ProgramDriver implements Driver {
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
     if (folder === null) throw without("signed-out");
     const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
-    const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
+    const named = terms.model === OWN_MODEL ? program.name : program.models.find(one => one.model === terms.model)?.name ?? terms.model;
+    const activity = this.#context.say({ zh: `正在用 ${named} 回答`, en: `Answering with ${named}` }).slice(0, crewLimits.maxActivity);
     await part.progress(activity);
     const heard = await this.#ask(
       { request: part.request, run: part.run, signal: part.signal, terms },
@@ -178,8 +179,16 @@ export class ProgramDriver implements Driver {
     starts.set(run, async () => {
       const door = asked.as && await known.door(this.#kind, asked.as, life);
       if (!current()) { cut.abort(); return; }
-      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
-      await line.started();
+      for (let tries = 0; ; tries++) {
+        try {
+          line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command({ ...launch, door }) }, stop), AbortSignal.any([signal, cut.signal]), later);
+          await line.started();
+          return;
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.code !== "off" || tries >= 20 || signal.aborted || cut.signal.aborted) throw error;
+          await new Promise<void>(resolve => { this.#context.work.after(50, `open:${run}`, () => resolve()); });
+        }
+      }
     });
     try {
       const begins = await work.run({ lane: "now", signal }, async me => may(me) && !!await me.call(askProgram, { request, run }, { key: run, signal }));
