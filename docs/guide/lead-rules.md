@@ -10,6 +10,8 @@ Open **Who can edit…** from a folder or note menu. A maintainer can name the p
 
 With **Enforce folder edit rules** off, the notice is a reminder. With it on, a restricted note opens read-only, and arriving Git changes from someone who was not allowed to edit at that time are held on every device without overwriting local text. **Ask to edit** creates a task for the person in charge, or for a maintainer when none is named. A lock still prevents edits even when the team only uses reminders.
 
+When the team enforces edit rules, changes that arrive just after a restart wait until Orbit can verify the rules. Orbit then checks the changes automatically.
+
 When Orbit holds back an edit, it stays on this device. A move and a replacement at its old path wait together. Granting access lets Git sync retry. To use the other version instead, open **Sync** and choose it for the file or the displayed batch. Orbit keeps a local copy first and stops if a version changed.
 
 ## Protect files and the top folders

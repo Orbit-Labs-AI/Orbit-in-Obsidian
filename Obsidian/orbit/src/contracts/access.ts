@@ -394,9 +394,14 @@ export const approveIncoming = operation({
   },
 });
 
+export interface IncomingCheck {
+  readonly against: readonly IncomingHoldInfo[];
+  /** Whose rules count isn't proven on this device yet, so these can't be judged. That never counts as allowed. */
+  readonly pending: readonly string[];
+}
 export interface Going {
   send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;
-  receive?(files: readonly Moving[], signal: AbortSignal): Promise<readonly IncomingHoldInfo[]>;
+  receive?(files: readonly Moving[], signal: AbortSignal): Promise<IncomingCheck>;
   attest?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
   incomingInfo?(path: string): IncomingHoldInfo | null;
   watch(changed: () => void): () => void;

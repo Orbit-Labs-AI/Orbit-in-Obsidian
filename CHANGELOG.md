@@ -47,6 +47,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
+- When a team enforces edit rules, changes that arrive just after startup wait until Orbit can verify the rules. Sync shows the count, and the inbox explains what to do after ten minutes.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 #### Tasks, projects and lists
