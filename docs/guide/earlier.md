@@ -4,6 +4,8 @@ English | [简体中文](earlier.zh-CN.md)
 
 Switch plugins on a computer. Phones and tablets can show the checks but cannot change the plugin list. Back up the test vault outside sync and plan to switch all its devices on the same day.
 
+The steps below are for a vault that only you used. A vault that several people shared through the earlier plugins cannot be taken over yet: install Orbit freshly on every computer and begin anew.
+
 ## Before you change over
 
 Before opening its views or writing records, Orbit checks which plugins are enabled or running. While an earlier Orbit plugin is on, the new one stays paused. Obsidian Git (`obsidian-git`) alone doesn’t pause it.
