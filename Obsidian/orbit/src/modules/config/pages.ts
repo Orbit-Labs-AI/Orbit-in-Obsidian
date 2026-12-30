@@ -258,7 +258,7 @@ export const PAGES: readonly Page[] = [
         "scope": "person"
       },
       advanced("tuning", { zh: "合并与提醒", en: "Grouping and reminders" },
-        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒数量。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder count in the status bar."), {
+        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒铃铛。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder bell in the status bar."), {
           "scope": "person"
         })
     ],
