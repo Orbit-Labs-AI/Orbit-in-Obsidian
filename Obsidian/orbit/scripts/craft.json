@@ -28,13 +28,10 @@
   "ends": {
     "src/main.ts": 1,
     "src/modules/detail/desk.ts": 2,
-    "src/modules/document/create.ts": 1,
     "src/modules/export/pdf/engine.ts": 1,
     "src/modules/git/runtime.ts": 2,
     "src/modules/mention/convert/index.ts": 1,
     "src/modules/mention/index.ts": 5,
-    "src/platform/services/obsidian.ts": 1,
-    "src/platform/word-adapter.ts": 1,
     "src/ui/editor-fields.ts": 2,
     "src/ui/rich-field/plain.ts": 1
   },
@@ -102,7 +99,6 @@
     "src/platform/services/save-as.ts": 1,
     "src/platform/services/settings-tab.ts": 3,
     "src/platform/services/workers.ts": 2,
-    "src/platform/word-adapter.ts": 1,
     "src/shared/markdown/place.ts": 2,
     "src/shared/markdown/text.ts": 2,
     "src/shared/old-discussion.ts": 1,
