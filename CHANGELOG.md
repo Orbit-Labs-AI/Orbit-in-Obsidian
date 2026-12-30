@@ -181,6 +181,7 @@ Most of the entries in the groups below concern previews of this version.
 - Names in lists use the free space beside them. In the inbox and in Activity, a long name gives way so that what is asked or what happened stays readable.
 - After a restart, only one search icon stands above the left sidebar.
 - On the search page, an active filter has a row of its own below the search field.
+- If the search field expands as you point to the search icon, a click in the same spot now lets you type.
 - On phones, the number of comments on a whole note stands beside its title.
 - Pickers begin with a choice you can make. A notice about two versions of a file goes when their comparison opens.
 - When you move a tab into its own window, any dialog open in that tab moves with it and keeps the text you typed.
