@@ -75,7 +75,7 @@ export function lookOf(context: Context) {
     if (!kept.length || context.get(looks, "here")?.told === version) return;
     await turn.call(updateLook, { told: version });
     const { zh, en } = keptWords(kept);
-    toast(ui.host.home, { key: "ui.look", text: [zh, en], lasting: true });
+    toast(ui.host.home, { key: "ui.look", text: [zh, en], lasting: true, arrives: true });
   };
   /** Nobody waits for this work, so what goes wrong in it is said in the window. */
   const quietly = (work: (turn: Caller) => Promise<void>, from?: Caller) => oneByOne(work, from).catch((error: unknown) => { if (!context.signal.aborted) ui.host.report(error, ui.host.home); });
@@ -103,6 +103,7 @@ export function lookOf(context: Context) {
     toast(ui.host.home, {
       key: "ui.look.offer",
       text: offerWords.says,
+      arrives: true,
       action: {
         label: offerWords.tryIt,
         onPress: async from => {

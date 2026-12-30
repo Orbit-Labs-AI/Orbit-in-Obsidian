@@ -33,7 +33,7 @@ export function tell(track: (note: Toast) => void, context: Context, ui: Screens
   };
   if (system) return system.show({ title: "Orbit", body, tag, pressed }, context.signal);
   if (!ui) return false;
-  const note = toast(ui.here, { key: tag, text: [body, body], action: { label: [words.open.zh, words.open.en], onPress: pressed } });
+  const note = toast(ui.here, { key: tag, text: [body, body], arrives: true, action: { label: [words.open.zh, words.open.en], onPress: pressed } });
   track(note);
   return true;
 }
@@ -41,5 +41,5 @@ export function tell(track: (note: Toast) => void, context: Context, ui: Screens
 export function refusal(track: (note: Toast) => void, ui: Screens | undefined, system?: Banners) {
   if (!ui?.here || !system) return;
   const steps = help(system);
-  track(toast(ui.here, { key: "notify.refused", text: [words.refused.zh, words.refused.en], detail: [steps.zh, steps.en], tone: "warn" }));
+  track(toast(ui.here, { key: "notify.refused", text: [words.refused.zh, words.refused.en], detail: [steps.zh, steps.en], tone: "warn", arrives: true }));
 }

@@ -32,7 +32,7 @@ export const openHere = (context: Context, here: Places) => async ({ path }: { p
   const ui = context.use(screens);
   const open = () => ui.open(accessWindow, { path });
   if (eye.by.agent || eye.by.person !== context.me) {
-    toast(ui.here, { key: "access.open", text: ["查看编辑权限", "Review editing permissions"],
+    toast(ui.here, { key: "access.open", text: ["查看编辑权限", "Review editing permissions"], arrives: true,
       action: { label: ["打开", "Open"], onPress: open } });
     return { shown: "offered" as const };
   }
