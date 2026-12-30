@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { App } from "obsidian";
+import { inspectPath, revealFile, settingShowRecords, status } from "../../../src/contracts/split.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { protectedPath } from "../../../src/modules/split/hidden.ts";
 import { desktopFolders } from "../../../src/platform/services/obsidian-explorer.ts";
+import { openSplit } from "./kit.ts";
 
 test("when hidden indexing is unavailable the vault is left alone", () => {
   assert.equal(desktopFolders({ vault: { adapter: {} } } as App), undefined);
@@ -41,4 +46,42 @@ test("only opted-in hidden items enter the index, and hiding while indexing rest
   await Promise.all([pending, leaving]);
   assert.deepEqual([...indexed], []);
   assert.ok(original === adapter.reconcileDeletion);
+});
+
+test("the record folder stays out of the split list until its switch is turned on, and only the list changes", { tags: ["split.hidden-items"] }, async t => {
+  assert.equal(settingShowRecords.normal, false);
+  const { world, orbit } = await openSplit({ files: {
+    "Notes/plan.md": "# Plan",
+    "Orbit-Ob/log/a.jsonl": "{}",
+    "Orbit-Ob/Tasks.md": "# Tasks",
+    "Collaboration/log/b.jsonl": "{}",
+    "Orbit/old.jsonl": "{}",
+  } });
+  t.after(async () => { await world.finish(orbit.close()); });
+  const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  const hidden = ["Orbit-Ob", "Orbit-Ob/log", "Orbit-Ob/log/a.jsonl", "Orbit-Ob/Tasks.md", "Collaboration/log/b.jsonl", "Orbit/old.jsonl"];
+  for (const path of hidden) {
+    const row = await inspect(path);
+    assert.equal(row.visible, false, path + " starts hidden");
+    assert.equal(row.hiddenBy, "records-off", path);
+    assert.equal(row.section, "agent", path);
+  }
+  assert.equal((await inspect("Notes/plan.md")).visible, true);
+  assert.deepEqual((await world.finish(orbit.me.call(revealFile, { path: "Orbit-Ob/log/a.jsonl" }))).out, { pane: null, why: "records" });
+  const before = (await world.finish(orbit.me.call(status, {}))).out;
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { "split.show-records": true } }));
+  for (const path of hidden) assert.equal((await inspect(path)).visible, true, path + " shows at once");
+  const after = (await world.finish(orbit.me.call(status, {}))).out;
+  assert.deepEqual([after.humanCount, after.agentCount, after.logCount, after.agentNoteCount], [before.humanCount, before.agentCount, before.logCount, before.agentNoteCount], "only visibility asks the switch");
+  assert.deepEqual([before.hiddenCount, after.hiddenCount], [4, 0]);
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { "split.show-records": false } }));
+  assert.equal((await inspect("Orbit-Ob/log/a.jsonl")).visible, false);
+});
+
+test("only the split file list asks the record folder switch", { tags: ["split.hidden-items"] }, () => {
+  const root = join(import.meta.dirname, "../../../src");
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? files(join(dir, entry.name)) : entry.name.endsWith(".ts") ? [join(dir, entry.name).slice(root.length + 1)] : []);
+  const callers = files(root).filter(file => readFileSync(join(root, file), "utf8").includes("settingShowRecords"));
+  assert.deepEqual(callers.sort(), ["contracts/split.ts", "modules/split/engine.ts", "modules/split/sidebar.ts"]);
 });
