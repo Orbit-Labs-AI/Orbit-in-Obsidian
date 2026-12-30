@@ -7,8 +7,8 @@ import { beginTeam, teamOrigin } from "../../../src/contracts/guard-team.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { stubIdentityModule } from "../guard/team-fixtures.ts";
-import { closedFolders, find, itemSources } from "../../../src/contracts/search.ts";
-import { Refusal, agentEntry, contract, give, implement, offer, updateSettings, type Context, type Module } from "../../../src/kernel/index.ts";
+import { closedFolders, find, itemSources, type Findable } from "../../../src/contracts/search.ts";
+import { Refusal, agentEntry, contract, give, implement, offer, updateSettings, type Context, type Key, type Module } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
@@ -32,9 +32,9 @@ const commentSourceContract = contract({
     data: { kind: "comment", name: { en: "Comments", zh: "评论" }, icon: "message" },
   })],
 });
-const commentEntries = (_eye: unknown, scope: "all" | "shared") => {
-  const shared = [{ item: "comment-public-1", title: "PublicComment", texts: [{ at: null, text: "public comment words" }] }];
-  const priv = [{ item: "comment-private-1", title: "CommentSecretTitle", texts: [{ at: null, text: "commentsecretbody sediment" }] }];
+const commentEntries = (_eye: unknown, scope: "all" | "shared"): Findable[] => {
+  const shared = [{ item: "comment-public-1" as Key, title: "PublicComment", texts: [{ at: null, text: "public comment words" }] }];
+  const priv = [{ item: "comment-private-1" as Key, title: "CommentSecretTitle", texts: [{ at: null, text: "commentsecretbody sediment" }] }];
   return scope === "all" ? [...shared, ...priv] : shared;
 };
 
@@ -176,7 +176,7 @@ test("in a team, person and agent hops 0/1/2 give identical visible results and 
   assert.ok(ppFinds.some(r => r.item === "comment-private-1"), "private:true person finds private items: " + JSON.stringify(ppFinds.map(r => r.item ?? r.file)));
   for (const r of ppFinds) if (r.reached) assert.ok(!r.reached.en.includes("CommentSecretTitle") && !r.reached.zh.includes("CommentSecretTitle"));
 
-  const agentPrivate = await full.world.finish(full.agent("rights-priv-flag").call(find, { words: "sediment", hops: 2, limit: 50, private: true })).then(r => r.out).catch((error: unknown) => error);
+  const agentPrivate: any = await full.world.finish(full.agent("rights-priv-flag").call(find, { words: "sediment", hops: 2, limit: 50, private: true })).then(r => r.out).catch((error: unknown) => error);
   if (agentPrivate instanceof Error) {
     assert.ok(agentPrivate instanceof Refusal, "agent private:true refusal is a Refusal: " + String(agentPrivate));
   } else {
