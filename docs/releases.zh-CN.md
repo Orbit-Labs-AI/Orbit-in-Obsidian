@@ -118,7 +118,7 @@ gh workflow run draft-release.yml --ref "$TAG"
 只读的 `build` 任务在 `ubuntu-latest` 上使用 Node.js 26：
 
 1. 安装依赖前验证标签和源码。
-2. 运行 `npm ci --ignore-scripts --no-audit --no-fund`，然后检查公开发布条件、许可声明、类型、导入边界、代码质量和构建产物。
+2. 运行 `npm ci --ignore-scripts --no-audit --no-fund`，然后检查公开发布条件、许可声明、类型、导入边界、注册表、代码质量和构建产物。
 3. 在临时目录中构建，用 `package-release.mjs --edition orbit` 打包，核对文件。Git 仓库公开时，上传构建产物。
 
 `draft` 任务拥有 `contents: write`、`id-token: write` 和 `attestations: write` 权限，依次执行以下步骤：
