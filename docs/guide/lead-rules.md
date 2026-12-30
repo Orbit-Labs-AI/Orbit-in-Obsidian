@@ -42,4 +42,4 @@ Files that were already pushed to Git before being excluded remain in the remote
 
 If the path is protected against a member’s edits, the note opens read-only for that member in Obsidian, including its title and properties. Orbit cannot prevent someone with access to the files from changing them outside Obsidian or sending them with another Git program.
 
-Before replacing a file or merging incoming changes, Orbit keeps the previous version on this device for 30 days (up to 512 MiB or 20,000 versions); if that space is full, Orbit refuses to replace the file rather than overwriting it without a backup. These kept versions never sync; close the note and restore a kept version from this device when needed.
+Before replacing a file or merging incoming changes, Orbit keeps the previous version on this device for 30 days (up to 512 MiB or 20,000 versions); if that space is full, Orbit refuses to replace the file rather than overwriting it without a backup. These copies never sync. On that device, go to **Maintenance** in Orbit settings and browse **Local file copies**. Save and close the note before restoring a version.
