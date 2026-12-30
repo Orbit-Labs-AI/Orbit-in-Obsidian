@@ -49,6 +49,20 @@
     inline-size: var(--orbit-target);
   }
 
+  .orbit-disclosure:has([data-fold="sources"]) .orbit-item-link-sign {
+    display: grid;
+    align-items: center;
+    inline-size: 16px;
+    block-size: 1lh;
+    margin: 0 8px 0 0;
+    font-size: inherit;
+  }
+
+  .orbit-disclosure:has([data-fold="sources"]) .orbit-sentence-pattern-place + .orbit-sentence-pattern-place {
+    display: block;
+    padding-inline-start: 24px;
+  }
+
   .orbit-chat-line {
     grid-area: 5 / 2;
   }
