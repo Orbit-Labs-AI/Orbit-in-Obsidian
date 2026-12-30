@@ -101,6 +101,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
+- On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

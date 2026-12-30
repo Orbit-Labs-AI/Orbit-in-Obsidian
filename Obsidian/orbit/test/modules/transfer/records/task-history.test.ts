@@ -2,12 +2,12 @@ import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test } from "node:test";
 import { places } from "../../../../src/contracts/graph.ts";
 import { tasks } from "../../../../src/contracts/task.ts";
-import { countedTasks } from "../../../../src/modules/task/counted.ts";
+import { taskCounts } from "../../task/fixture.ts";
 import { setup } from "./work.ts";
 
 const task = "30000000-0000-4000-8000-000000000004";
 test("finishing a task and later editing its title have two different days, even when the finish is in a pack", { tags: ["task.legacy-records"] }, async () => {
-  const { files, orbit, device, run } = await setup("team-dev23");
+  const { files, orbit, device, run, world } = await setup("team-dev23");
   const page = [...files.keys()].find(path => path.endsWith("已完成任务 2026 Q3.md"))!;
   const updated = "2026-09-12T08:00:00.000Z";
   files.set(page, Buffer.from(files.get(page)!.toString().replace("2026-08-25T10:00:00.000Z", updated)));
@@ -15,7 +15,8 @@ test("finishing a task and later editing its title have two different days, even
   const row = orbit.me.get(tasks, `task:${task}`);
   ok(row);
   equal(row.$.last.at, updated);
-  const done = (await countedTasks.read(orbit.me)).filter(x => x.metric === "task.done");
+  const source = await taskCounts(world, orbit.me);
+  const done = (await source.read(orbit.me)).filter(x => x.metric === "task.done");
   ok(done.some(x => x.at === "2026-08-25T10:05:00.000Z" && x.by?.person === "linwei"));
   equal(done.some(x => x.at === updated), false);
   await device.close();
