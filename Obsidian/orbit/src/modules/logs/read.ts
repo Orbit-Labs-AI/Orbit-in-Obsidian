@@ -32,7 +32,7 @@ export function journal(context: Context) {
   context.defer(() => ready.resolve());
   context.defer(context.items(runSources, items => { enrichers = items; ready.resolve(); }));
   let declared = new Map<string, Words>();
-  context.modules(all => { declared = new Map(all.flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one.name] as const))); });
+  context.defer(context.modules(all => { declared = new Map(all.flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one.name] as const))); }));
 
   function itemTitle(eye: Eye, change: { readonly in: string; readonly id: string }): string | null {
     const { id } = change;
