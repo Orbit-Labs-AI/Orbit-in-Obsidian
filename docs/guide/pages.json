@@ -1984,7 +1984,12 @@
           "from": [
             "flow"
           ],
-          "owns": []
+          "owns": [
+            "flow.exception",
+            "flow.gate",
+            "flow.rule",
+            "flow.template"
+          ]
         },
         {
           "id": "yes",
@@ -3753,7 +3758,7 @@
         "en": "How do I give somebody a task, and who says that it is done?",
         "zh": "怎样把任务交给别人，由谁说它做完了？"
       },
-      "lines": 60,
+      "lines": 72,
       "old": [
         "tasks"
       ],
@@ -3836,6 +3841,20 @@
           "owns": [
             "project.people"
           ]
+        },
+        {
+          "id": "gates",
+          "en": "Pass a project gate",
+          "zh": "通过项目关口",
+          "for": "team",
+          "from": [
+            "flow",
+            "flow-gate"
+          ],
+          "owns": [
+            "flow-gate.enforce"
+          ],
+          "says": "Who approves, who may waive, and what switches rules off."
         }
       ]
     },

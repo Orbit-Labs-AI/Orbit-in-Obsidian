@@ -12,13 +12,13 @@
 | `busy` | 有多项任务正在运行，请在其中一项结束后重试。 | 18 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
 | `changed` | 记录或所选版本在你查看后发生了变化。 | 40 |
-| `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 2 |
+| `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 3 |
 | `erased` | 这条记录已彻底抹除，无法恢复。 | 1 |
 | `failed` | Orbit 无法保存这个私密文件。 | 4 |
 | `forbidden` | 无法检查权限 | 0 |
 | `full` | 这台设备的存储空间不足，无法保存这个文件。请腾出空间后重试。 | 2 |
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
-| `invalid` | 只有团队设置可以锁定或解除锁定。 | 4 |
+| `invalid` | 只有团队设置可以锁定或解除锁定。 | 6 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
 | `missing` | 找不到这条记录。 | 42 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
@@ -62,10 +62,12 @@
 | `alone` | [`memory.share`](memory.zh-CN.md) | 这个工作空间里只有你一个人，没有人可以共享 |
 | `already-applied` | [`agent.apply-proposal`](agent.zh-CN.md) | 这条修改建议已经处理过 |
 | `already-applied` | [`agent.dismiss-proposal`](agent.zh-CN.md) | 这条修改建议已经处理过 |
+| `already-approved` | [`flow.approve`](flow.zh-CN.md) | 这一步已经满足 |
 | `already-approved` | [`review.approve`](review.zh-CN.md) | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
 | `already-approved` | [`review.submit`](review.zh-CN.md) | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
 | `already-asked` | [`review.submit`](review.zh-CN.md) | 这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。 |
 | `already-asking` | [`agent.ask-back`](agent.zh-CN.md) | 这个请求已经有一个问题在等待回答 |
+| `already-bound` | [`flow.bind-template`](flow.zh-CN.md) | 项目已绑定另一个版本；要更新请明确选择升级 |
 | `already-submitted` | [`task.submit`](task.zh-CN.md) | 任务已在等待验收，这份说明没有保存。请先退回，再重新提交。 |
 | `already-team` | [`guard.found-team`](guard.zh-CN.md) | 这个 Git 仓库已经是团队空间。请克隆它，并在打开时选择“新使用者”加入。 |
 | `always-asks` | [`tool.create-approval`](tool.zh-CN.md) | 这类修改每次都要你同意 |
@@ -203,6 +205,7 @@
 | `competing` | [`decision.vote`](decision.zh-CN.md) | 问题或选项有两个版本，请先选定一个。 |
 | `conflict` | [`component.add-row`](component.zh-CN.md) | 这一行可能已经加过，请先看一下表格。 |
 | `conflict` | [`docmodel.patch`](docmodel.zh-CN.md) | 无法确定之前那次是否已经写入。 |
+| `conflict` | [`flow.grant-exception`](flow.zh-CN.md) | 有未解决的冲突，不能签发豁免 |
 | `cross-person` | [`agent.start-part`](agent.zh-CN.md) | 来自他人的请求不能拆成多个 Swarm 子任务。 |
 | `cut` | [`docmodel.patch`](docmodel.zh-CN.md) | 只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。 |
 | `damaged` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件已损坏，无法读取 |
@@ -382,6 +385,8 @@
 | `in-conflict` | [`docmodel.patch`](docmodel.zh-CN.md) | 这篇笔记有合并冲突。请先选择要保留的版本，再做其他修改。 |
 | `in-review` | [`forge.publish-note`](forge.zh-CN.md) | 它还在等待审阅，通过后才能发布。 |
 | `invalid` | [`docmodel.patch`](docmodel.zh-CN.md) | 有一处修改缺少内容或写错。 |
+| `invalid` | [`flow.save-template`](flow.zh-CN.md) | 模板至少要有一步，步骤编号不能重复，需要的批准人数不能超过有资格的人数 |
+| `invalid` | [`flow.set-rule`](flow.zh-CN.md) | 模板至少要有一步，步骤编号不能重复，需要的批准人数不能超过有资格的人数 |
 | `invalid` | [`mention.ask`](mention.zh-CN.md) | 请求与它的摘要不符 |
 | `invalid` | [`mention.store-sending`](mention.zh-CN.md) | 请求与它的摘要不符 |
 | `invalid` | [`task.add-passages`](task.zh-CN.md) | 请至少选择一处原文 |
@@ -667,6 +672,8 @@
 | `no-plan` | [`tool.open-plan`](tool.zh-CN.md) | 这台设备上没有这组修改 |
 | `no-plan` | [`tool.undo-steps`](tool.zh-CN.md) | 这台设备上没有这组修改 |
 | `no-project` | [`calendar.export`](calendar.zh-CN.md) | 请选择一个项目。 |
+| `no-project` | [`flow.bind-template`](flow.zh-CN.md) | 找不到项目 |
+| `no-project` | [`flow.set-rule`](flow.zh-CN.md) | 找不到项目 |
 | `no-project` | [`memory.create`](memory.zh-CN.md) | 找不到这个项目 |
 | `no-project` | [`memory.rename-subject`](memory.zh-CN.md) | 找不到这个项目 |
 | `no-project` | [`memory.replace`](memory.zh-CN.md) | 找不到这个项目 |
@@ -681,6 +688,7 @@
 | `no-properties` | [`property.update`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-properties` | [`property.update-people`](property.zh-CN.md) | 这个工作空间设为不写笔记属性 |
 | `no-reader` | [`search.list-excerpts`](search.zh-CN.md) | Orbit 还不能读取这种文件 |
+| `no-reason` | [`flow.grant-exception`](flow.zh-CN.md) | 签發豁免必须写明原因 |
 | `no-reason` | [`review.send-back`](review.zh-CN.md) | 要求修改时请写明理由。 |
 | `no-reference` | [`cite.add-citation`](cite.zh-CN.md) | 没有这条文献。 |
 | `no-reference` | [`cite.delete-reference`](cite.zh-CN.md) | 没有这条文献。 |
@@ -702,6 +710,8 @@
 | `no-selection` | [`task.from-selection`](task.zh-CN.md) | 先在笔记里选中一段文字 |
 | `no-source` | [`memory.create`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
 | `no-source` | [`memory.replace`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
+| `no-step` | [`flow.approve`](flow.zh-CN.md) | 这个模板里没有这一步 |
+| `no-step` | [`flow.send-back`](flow.zh-CN.md) | 这个模板里没有这一步 |
 | `no-target` | [`review.approve`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.check`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.give-back`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
@@ -713,6 +723,10 @@
 | `no-target` | [`review.submit`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.update`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
 | `no-target` | [`review.withdraw`](review.zh-CN.md) | 请指明哪篇笔记或哪条审阅。 |
+| `no-template` | [`flow.approve`](flow.zh-CN.md) | 没有这个流程模板 |
+| `no-template` | [`flow.bind-template`](flow.zh-CN.md) | 没有这个流程模板 |
+| `no-template` | [`flow.grant-exception`](flow.zh-CN.md) | 没有这个流程模板 |
+| `no-template` | [`flow.send-back`](flow.zh-CN.md) | 没有这个流程模板 |
 | `no-template` | [`layout.apply-team-layout`](layout.zh-CN.md) | 团队尚未发布推荐侧边栏布局。 |
 | `no-template` | [`template.create-note`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.get`](template.zh-CN.md) | 没有这个模板。 |
@@ -779,7 +793,11 @@
 | `not-allowed-here` | [`split.undo-last`](split.zh-CN.md) | 其中有你无权移动的文件，所以全部留在原处。 |
 | `not-allowed-here` | [`split.undo-move`](split.zh-CN.md) | 其中有你无权移动的文件，所以全部留在原处。 |
 | `not-alone` | [`embed.update`](embed.zh-CN.md) | 它在句子、标题或表格里，只能是链接。 |
+| `not-approval-step` | [`flow.approve`](flow.zh-CN.md) | 这一步由审阅或决策决定，不能直接批准 |
+| `not-approval-step` | [`flow.send-back`](flow.zh-CN.md) | 这一步由审阅或决策决定，不能直接批准 |
 | `not-approved` | [`review.reopen`](review.zh-CN.md) | 只有已通过的笔记才能重新打开。 |
+| `not-approver` | [`flow.approve`](flow.zh-CN.md) | 你不在这一步的批准人名单中 |
+| `not-approver` | [`flow.send-back`](flow.zh-CN.md) | 你不在这一步的批准人名单中 |
 | `not-asked` | [`memory.create`](memory.zh-CN.md) | 这是别人提的问题，不往本人的记忆里写 |
 | `not-asked` | [`memory.replace`](memory.zh-CN.md) | 这是别人提的问题，不往本人的记忆里写 |
 | `not-asked` | [`review.approve`](review.zh-CN.md) | 这次审阅没有请你参加。 |
@@ -793,6 +811,7 @@
 | `not-connected` | [`agent.connect-program`](agent.zh-CN.md) | 请先检查这个程序，再连接它。 |
 | `not-connected` | [`agent.start-part`](agent.zh-CN.md) | 请先检查这个程序，再连接它。 |
 | `not-deleted` | [`alphaino.restore-chat`](alphaino.zh-CN.md) | 这段对话没有被删除 |
+| `not-emergency` | [`flow.grant-exception`](flow.zh-CN.md) | 只有模板指定的紧急负责人可以签发豁免 |
 | `not-found` | [`agent.apply-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
 | `not-found` | [`agent.undo-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
 | `not-found` | [`logs.get-run`](logs.zh-CN.md) | 在这台设备上找不到这条运行记录。 |
@@ -803,12 +822,17 @@
 | `not-in-note` | [`card.fetch`](card.zh-CN.md) | Agent 只能加载所指笔记里已有的链接。 |
 | `not-in-note` | [`card.get`](card.zh-CN.md) | Agent 只能加载所指笔记里已有的链接。 |
 | `not-invited` | [`message.confirm-co-sender`](message.zh-CN.md) | 你没有被列为这条消息的共同发送者 |
+| `not-lead` | [`flow.bind-template`](flow.zh-CN.md) | 只有项目负责人或维护者可以设置原则与绑定模板 |
+| `not-lead` | [`flow.set-rule`](flow.zh-CN.md) | 只有项目负责人或维护者可以设置原则与绑定模板 |
 | `not-looked` | [`activity.mark-seen`](activity.zh-CN.md) | 只有本人看过的才算已看 |
+| `not-maintainer` | [`flow.save-template`](flow.zh-CN.md) | 只有维护者可以编写流程模板 |
 | `not-maintainer` | [`metrics.page-set`](metrics.zh-CN.md) | 共享页面由维护者发布。 |
 | `not-moved` | [`memory.end-copy`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-moved` | [`memory.share`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-moved` | [`memory.unshare`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-on-phone` | [`model.create-server`](model.zh-CN.md) | 请在电脑上添加自己的模型服务。 |
+| `not-open` | [`flow.approve`](flow.zh-CN.md) | 前面的步骤还没有完成，请先完成它们 |
+| `not-open` | [`flow.send-back`](flow.zh-CN.md) | 前面的步骤还没有完成，请先完成它们 |
 | `not-owner` | [`decision.apply`](decision.zh-CN.md) | 请由发起人操作。 |
 | `not-prepared` | [`anchor.follow-move`](anchor.zh-CN.md) | 没有可核实的移动记录。 |
 | `not-prepared` | [`comment.follow-move`](comment.zh-CN.md) | 没有可核实的移动记录。 |
@@ -850,6 +874,8 @@
 | `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `not-trusted` | [`agent.stop-request`](agent.zh-CN.md) | 只有这台设备的本人可以停止请求 |
 | `not-trusted` | [`agent.undo-proposal`](agent.zh-CN.md) | 只有本人可以撤销修改建议 |
+| `not-trusted` | [`flow.disable-rule`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
+| `not-trusted` | [`flow.record-notice`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
 | `not-voting` | [`decision.apply`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.create`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.object`](decision.zh-CN.md) | 现在不能投票 |
@@ -859,6 +885,7 @@
 | `not-voting` | [`decision.vote`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.withdraw-vote`](decision.zh-CN.md) | 现在不能投票 |
 | `not-waiting` | [`message.end-waiting`](message.zh-CN.md) | 这条消息没有在等待这位成员回复 |
+| `not-waivable` | [`flow.grant-exception`](flow.zh-CN.md) | 基础权利或只能由人批准的步骤不能豁免 |
 | `not-wanted` | [`memory.create`](memory.zh-CN.md) | 本人关闭了 Agent 自动记忆。可以把这句话告诉他，由他自己记下 |
 | `not-wanted` | [`memory.replace`](memory.zh-CN.md) | 本人关闭了 Agent 自动记忆。可以把这句话告诉他，由他自己记下 |
 | `not-written` | [`board.create-member-note`](board.zh-CN.md) | 无法写入成员任务笔记，请检查目标路径后重试 |
@@ -1005,6 +1032,7 @@
 | `past` | [`decision.reword`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.start`](decision.zh-CN.md) | 截止时间已过 |
 | `past` | [`decision.update`](decision.zh-CN.md) | 截止时间已过 |
+| `past` | [`flow.grant-exception`](flow.zh-CN.md) | 豁免到期时间必须在将来 |
 | `past-due` | [`review.reopen`](review.zh-CN.md) | 请选择今天或之后的日期。 |
 | `past-due` | [`review.submit`](review.zh-CN.md) | 请选择今天或之后的日期。 |
 | `past-due` | [`review.update`](review.zh-CN.md) | 请选择今天或之后的日期。 |
@@ -1154,6 +1182,8 @@
 | `self-review` | [`review.update`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
 | `sent` | [`mention.ask`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `sent` | [`mention.store-sending`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
+| `separation` | [`flow.approve`](flow.zh-CN.md) | 做这件事的人不能批准这一步 |
+| `separation` | [`flow.send-back`](flow.zh-CN.md) | 做这件事的人不能批准这一步 |
 | `several` | [`template.create-note`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
 | `several` | [`template.insert`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
 | `shallow` | [`guard.found-team`](guard.zh-CN.md) | 这台电脑只有部分 Git 历史，无法核对。请先拉取完整历史。 |
