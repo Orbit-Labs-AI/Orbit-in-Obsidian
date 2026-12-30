@@ -39,7 +39,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.md) | 15 | 13 | 2 | 0 |
-| [`guard`](guard.md) | 18 | 9 | 9 | 0 |
+| [`guard`](guard.md) | 18 | 8 | 10 | 0 |
 | [`history`](history.md) | 8 | 7 | 1 | 0 |
 | `host` | 7 | 3 | 4 | 0 |
 | [`identity`](identity.md) | 20 | 19 | 1 | 0 |
@@ -72,7 +72,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1074 | 887 | 187 | 0 |
+| Total | 1074 | 886 | 188 | 0 |
 
 ## Differences by module
 
@@ -295,6 +295,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | `guard.install-personal-preflight` | Preflight check for existing personal vaults | Tablet, Phone | Not available | Command-line installers run on macOS, Windows and Linux; Obsidian on phone and tablet checks the vault at startup. |
 | `guard.install-team-vault` | Protect managed team vaults during installation | Tablet, Phone | Not available | Command-line installers run on macOS, Windows and Linux; install on phone and tablet through Obsidian's plugin folder or Obsidian Sync. |
 | `guard.maintainer-signatures` | Verify maintainer SSH signatures and pin keys | Tablet, Phone | Not available | SSH commit signing and Git signature verification run only on a computer with Git; phone and tablet verify maintainer acts through signed device keys. |
+| `guard.private-folder` | Keep private folders out of sync and records | Tablet, Phone | Another way | Folder isolation still applies, but Git team workspaces require a computer for private writes so Orbit can verify the folder is excluded, untracked and absent from the complete Git history. |
 | `guard.private-sort` | Auto-move Git-ignored files into private folder | Tablet, Phone | Not available | Automatic sorting of Git-ignored files runs only on a computer with Git. |
 | `guard.unapproved-plugins` | Block unapproved team plugins from loading | Tablet, Phone | Not available | Git-synced plugin builds are checked only on computers with Git; Obsidian Mobile installs plugins directly through Obsidian. |
 

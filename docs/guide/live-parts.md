@@ -2,11 +2,11 @@
 
 English | [简体中文](live-parts.zh-CN.md)
 
-Keep a reading log in a table and put a form just below it. Each time you stop reading, you can add the book and page without editing the table.
+Record the book and page when you stop reading. A form below the table adds a row without making you edit the table by hand.
 
 ## Insert a block
 
-Paste this example into a note in source mode. Keep the blank line between the table and the block. Open the note in reading view to use the form.
+Type `/` in the note body to choose a block, or paste this example in Source mode. Keep the blank line. Fill in the form in Reading view or Live Preview.
 
 ~~~~markdown
 | Book | Page |
@@ -19,23 +19,40 @@ into: table above
 ```
 ~~~~
 
+## Show numbers and charts
+
+For exact entries, keep the table. To compare pages by book, add this separate block directly below the table:
+
+~~~~markdown
+```orbit
+chart: Reading progress
+show: Page
+by: Book
+as: bars
+```
+~~~~
+
+A chart shows up to 120 points as bars, lines or a heatmap and reports omissions. For a count instead, use `numbers: Reading log` followed by `show: rows`. You can display up to six numbers or give one a goal. To link to headings, use `contents: Contents` and set the depth with `depth: 2`.
+
 ## Fill a table or make a task with a form
 
-The column names become the fields. Fill them in and press **Add a row to a table**. The new row goes at the end of the table above the form. If you stop halfway, the draft stays on this device.
+The column names become fields. Give each column a distinct name. Press **Add a row to a table** to append your answers. You can undo the addition. If Orbit can’t identify the table or its columns have changed, nothing is written. Unfinished forms stay on this device.
 
-To make a task each time you start a new reading log, put the task in a [template](templates.md).
+To create a task instead, replace `into: table above` with `does: task.create`. Never use both. The form asks for the required inputs. To choose fields, list them after `ask:`, separated by commas. For a task created once per new log, use a [template](templates.md).
 
 ## Let a button do something
 
-Read the action beside the button before you press it. Opening the note does nothing on its own. Adding a row takes one press. If an action asks for confirmation, check what will change before you agree.
+Opening the note doesn’t run a button. Read the action beside it before pressing. Adding a row takes one press. If asked to confirm, check the proposed change first.
 
 If Orbit cannot tell whether it added the row, look in the table first. Choose **Already there** if you see it, or **Not there, add again** if it is missing.
 
 ## Change or repair a block
 
-Inside an `orbit` code block, start typing a block name in English or Chinese. For example, type `cha` and choose **Chart**. Add a title after `chart:`. On the next line, type `as: b` and choose Bars to complete `as: bars`. Orbit suggests only keys you haven't used yet.
+Choose **Edit block** from the block menu, or edit the `orbit` block in Source mode. To change form fields, rename the table columns. **Turn into text** replaces the live block with its current text.
 
-To change the fields, edit the column names. Give each column a different name so that Orbit knows where to put each answer. If the block shows its lines instead of the form, read the message beside the marked line. Use the suggested correction if it fits, or edit the line in source mode.
+Start a block name in English or Chinese. Type `cha`, choose **Chart**, then add a title after `chart:`. On the next line type `as: b` and choose Bars to complete `as: bars`. Orbit suggests unused keys.
+
+If the source lines appear instead of the form, read the message beside the marked line. Accept the suggested correction or edit the line yourself.
 
 ## How it looks without Orbit
 

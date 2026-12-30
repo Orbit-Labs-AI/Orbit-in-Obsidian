@@ -137,7 +137,6 @@
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/任务.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
-| `personal/orbit-personal/setting/comments.marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | 设置 | [`comment.collapse-margin`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.marginWidth` | 设置 | [`comment.margin-width`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
@@ -222,7 +221,6 @@
 | `team/orbit-comments/event/orbit-history-source:changed` | 事件 | 已停用 | — |
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | 记录 | [`anchor.passages`](anchor.zh-CN.md) | — |
 | `team/orbit-comments/setting/margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
-| `team/orbit-comments/setting/marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | 设置 | [`comment.collapse-margin`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/marginWidth` | 设置 | [`comment.margin-width`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/showResolved` | 设置 | [`comment.show-resolved`](comment.zh-CN.md) | — |
