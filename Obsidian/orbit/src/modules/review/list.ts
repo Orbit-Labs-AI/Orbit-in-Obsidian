@@ -5,6 +5,14 @@ import { rowOf, type Reviews } from "./read.ts";
 import { cleanPath, notePrivacy, refuse, shownHere } from "./state.ts";
 
 const rank: Record<ReviewState, number> = { waiting: 0, revised: 1, changed: 2, "sent-back": 3, approved: 4, withdrawn: 5 };
+
+type RankedReview = Pick<ReviewRow, "state" | "since" | "title" | "review">;
+
+export function compareReviews(a: RankedReview, b: RankedReview): number {
+  return rank[a.state] - rank[b.state] || (b.since ?? "").localeCompare(a.since ?? "")
+    || a.title.localeCompare(b.title) || a.review.localeCompare(b.review);
+}
+
 const offered = {
   text: ["Agent 想让你查看这篇待审阅的笔记", "Your agent wants to show you this note for review"],
   show: ["打开笔记", "Open note"],
@@ -14,8 +22,7 @@ const offered = {
 export function inPaneOrder(rows: readonly ReviewRow[], me: string, solo = false): ReviewRow[] {
   const mine = (row: ReviewRow) => solo ? row.waiting : row.turn.includes(me);
   return rows.filter(row => row.fileState === "here" && row.state !== "withdrawn")
-    .toSorted((a, b) => Number(!mine(a)) - Number(!mine(b)) || rank[a.state] - rank[b.state] || (b.since ?? "").localeCompare(a.since ?? "")
-      || a.title.localeCompare(b.title) || a.review.localeCompare(b.review));
+    .toSorted((a, b) => Number(!mine(a)) - Number(!mine(b)) || compareReviews(a, b));
 }
 
 export function listing(context: Context, reads: Reviews): Pick<Implementation<typeof reviewModule>["operations"], "listReviews" | "openReview"> {
@@ -25,7 +32,7 @@ export function listing(context: Context, reads: Reviews): Pick<Implementation<t
       const rows = (await reads.all(eye)).filter(one => (!waitingOnly || one.waiting) && (!askedByMe || one.askedBy?.person === eye.by.person)
         && (person === undefined || one.turn.includes(person)) && (states ? states.includes(one.state) : one.state !== "withdrawn")
         && (!query || [one.title, one.path ?? "", one.reason, one.note].some(words => words.toLowerCase().includes(query))))
-        .toSorted((a, b) => rank[a.state] - rank[b.state] || (b.since ?? "").localeCompare(a.since ?? "") || a.title.localeCompare(b.title) || a.review.localeCompare(b.review));
+        .toSorted(compareReviews);
       const start = after ? rows.findIndex(one => one.review === after) + 1 : 0, page = rows.slice(start, start + limit);
       return {
         reviews: page.map(one => ({ ...rowOf(one), ...(local && one.version ? { seen: shownHere(eye, one.file, one.version) } : {}) })),
