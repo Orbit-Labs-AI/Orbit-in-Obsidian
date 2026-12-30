@@ -2,7 +2,9 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
-export const VIEW = '.workspace-leaf-content[data-type="orbit-comment.side"]';
+import { COMMENT_VIEW } from "../../kit/comment-surface.ts";
+
+export const VIEW = COMMENT_VIEW;
 
 /** A real Obsidian with these notes, and what a walk through the comments beside them needs. */
 export async function sideWalk(name: string, seedFiles: Readonly<Record<string, string>>, deadlineMs = 240_000) {

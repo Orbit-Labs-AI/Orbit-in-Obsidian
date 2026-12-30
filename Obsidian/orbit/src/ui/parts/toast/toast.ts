@@ -53,8 +53,10 @@ export const Toast = component({
       if (note && !isCovered(ground)) stood.add(note);
       /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
       const tone = note && saying(note).tone, banner = !!note && tone !== "ink" && !stood.has(note);
-      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && !arrived(note.spec) });
-      changes.watch([...fronts, ...feet]);
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && !arrived(note.spec), arrives: !!note && tone === "ink" && arrived(note.spec) });
+      const watched = [...fronts, ...feet];
+      for (const notice of ground.win.peek().document.querySelectorAll(".notice")) if (notice.parentElement) watched.push(notice.parentElement);
+      changes.watch(watched);
       shelf.stand.fits.value = fits;
     }
     shelf.hold("dialog", isCovered(ground));
@@ -64,6 +66,7 @@ export const Toast = component({
   life.own(() => { for (const why of ["pointer", "focus", "dialog"] as const) shelf.hold(why, false); });
   if (corner) {
     const win = ground.win.peek();
+    life.own(() => { win.document.documentElement.style.removeProperty("--orbit-toast-room"); });
     watchRoom(win, life, soon);
     const { main } = ground.host.front(win);
     if (main) life.size(main, soon);
@@ -119,7 +122,7 @@ export const Toast = component({
         times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
-        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: ({ event }) => close(note, event) })));
+        createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", toward: "start", onPress: ({ event }) => close(note, event) })));
   };
   /** That clicks are heard here makes every message a target for a finger, no matter what lies beside it. */
   const heard = () => {};

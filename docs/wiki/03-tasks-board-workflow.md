@@ -231,9 +231,11 @@ Voting, deciding and reopening are not in this table: only a person can do them 
 
 ## Review (`review`)
 
-A review carries a note through rounds until somebody approves it. Press **Submit for review** and choose who reviews it, by when, and whether **One approval is enough** or **Everybody has to approve**. One line above the note says how it stands, whose turn it is and by when, and that line is never written into the file.
+A review carries a note through rounds until somebody approves it. Press **Submit for review** and choose who reviews it, by when, and whether **One approval is enough** or **Everybody has to approve**. Instead of naming reviewers you can choose **Sign-off seats** and press **Add a seat**: each seat has a **Seat name**, **How many** people fill it, and **Members who may fill it**, **Or a group**, or **Maintainers may fill it too**. One line above the note says how it stands, whose turn it is and by when, and that line is never written into the file.
 
 The reviewer presses **Approve** for the version on the screen, or **Request changes** with a reason, and the note goes back to whoever asked. The author presses **Mark revised** and the next round begins. **Give back** says that a reviewer cannot do it this time, and whoever asked may invite somebody else. **Withdraw** ends a request that is no longer needed and keeps the earlier rounds.
+
+With seats, one approval fills one seat, also when its author could fill several; Orbit uses the largest possible matching, so two people fill two seats in either approval order. The round's submitter, the person whose agent submitted it, the person who first asked or asked again in a later round, agents and a member who left the team fill no seat. A reviewer who gives the review back is no longer waited for in that round until somebody asks them again. Every seat shows who fills it and whom it waits for, and only people who can fill a waiting seat find the review in their Inbox. A changed text asks every seat again, and requesting changes begins the next round with the same seats. Earlier reviews keep the one-approval or everybody rule they were judged by, and `review.check` names the rule that applies.
 
 Orbit keeps the text of every version somebody judged and compares it with the present one. A later edit therefore shows by itself: the state becomes **Approved, changed since**, and the approved text is still there to read, without Git. Properties named in the settings may change without ending an approval; every other change of text or properties does.
 
@@ -270,7 +272,7 @@ Approving, requesting changes and reopening are not in this table: only a person
 
 The calendar puts every task and decision with a date on its day, in **Month**, in **Week** or, on a phone, in a list by day. Overdue items come first. A crowded day or the items without a date can be unfolded, and a task can be made on a day. Drag a task, or the day on which a decision is looked at again, to another day, use the keyboard, or choose a date from the menu. **Undo** restores the previous date, and a locked item says why it cannot move.
 
-**My reminders** opens the Inbox with the dated items first. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
+**My reminders** opens the Inbox with the dated items first. On a computer a bell stands in the status bar while a reminder is unread; it carries no number and says how many on pointing. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
 
 **Chinese holidays** marks public holidays and adjusted workdays, and one switch hides both the marks and the explanation. **Save to vault** writes what has a date as an `.ics` file for another calendar, all of it, only yours or one project; private tasks stay out, and the dialog says how many.
 

@@ -66,9 +66,9 @@ try {
 
   await hand.run(async (item: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("detail.open"), { item }); }, doomed);
   await hand.until("detail dialog", () => !!document.querySelector(".orbit-dialog"));
-  await hand.reach("all actions", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(one => one.getClientRects().length > 0 && !one.closest("[inert]") && one.innerText.trim() === "全部操作") ?? null);
+  await hand.reach("all actions", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(one => one.getClientRects().length > 0 && !one.closest("[inert]") && one.innerText.trim() === "更多") ?? null);
   await hand.until("erase entry", () => [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line="store.erase-menu"]')].some(one => one.getClientRects().length > 0 && !one.closest("[inert]")));
-  await hand.press("erase menu entry", "彻底删除…");
+  await hand.press("erase menu entry", "彻底抹除…");
   await hand.until("confirm dialog", () => !!document.querySelector('[role="alertdialog"]'));
   await hand.press("confirm erase", "彻底抹除");
 

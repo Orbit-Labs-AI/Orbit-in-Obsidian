@@ -1,7 +1,7 @@
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting,
-  isOrbitRoot, settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
+  isOrbitRoot, point, settingsPart, shape, text, way, whole, writes, type Json, type Look, type Of, type Revision, type Stop, type Watch,
 } from "../kernel/index.ts";
 import { deleteThread, restoreThread } from "./comment.ts";
 import { archiveDecision, deleteDecision, restoreDecision, updateDecision } from "./decision.ts";
@@ -344,6 +344,20 @@ export const attachmentLists = setting({
 export const oldMoveWriter = oldWriter(moves, "lifecycle.restore");
 export const oldOutcomeWriter = oldWriter(outcomes, "lifecycle.restore");
 
+export type LifecycleMenuFit = (action: "archive" | "restore", path: string, look: Look) => boolean;
+export const lifecycleMenuFits = point<Record<string, never>, LifecycleMenuFit>({
+  id: "lifecycle.menu-fits", feature: "lifecycle.restore", eager: true,
+  name: { zh: "归档与恢复的菜单适用条件", en: "When archive or restore fits the menu" },
+});
+export const fitsLifecycleMenu = (action: "archive" | "restore") => (about: Json | undefined, look: Look): boolean => {
+  if (!about || typeof about !== "object" || !("path" in about) || typeof about.path !== "string" || !("items" in look)) return false;
+  const path = about.path;
+  let fits = false;
+  const stop = (look as Watch).items(lifecycleMenuFits, ([offer]) => { fits = offer?.code?.(action, path, look) ?? false; });
+  stop();
+  return fits;
+};
+
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
@@ -353,18 +367,19 @@ export const lifecycleModule = contract({
   gives: [
     command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     archiveDialog,
-    way("menu", archiveNote, { id: "lifecycle.archive-menu", at: ["file", "folder", "files-multi"], group: "change", icon: "archive" }),
+    way("menu", archiveNote, { id: "lifecycle.archive-menu", at: ["file", "folder", "files-multi"], group: "change", icon: "archive", menuGroup: 2, menuOrder: 50, fits: fitsLifecycleMenu("archive") }),
     care,
     deleteDialog,
-    way("menu", deleteNote, { id: "lifecycle.delete-menu", at: ["file", "folder", "files-multi"], group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    way("menu", deleteNote, { id: "lifecycle.delete-menu", at: ["file", "folder", "files-multi"], group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" }, direct: true }),
     findsDialog,
     movesDialog,
     give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
+    give(lifecycleMenuFits, { id: "lifecycle.menu-fit", feature: "lifecycle.restore", data: {} }),
     give(oldKinds, { id: "lifecycle.old", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -89 }),
     give(oldKinds, { id: "lifecycle.old-outcomes", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -90 }),
     command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
     restoreDialog,
-    way("menu", restoreNote, { id: "lifecycle.restore-file", at: ["file", "folder", "files-multi"], group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-file", at: ["file", "folder", "files-multi"], group: "change", icon: "archive-restore", menuGroup: 2, menuOrder: 50, fits: fitsLifecycleMenu("restore") }),
     give(waiting, { id: "lifecycle.waiting", feature: "lifecycle.notice-digest", data: {} }),
   ],
   follows: {

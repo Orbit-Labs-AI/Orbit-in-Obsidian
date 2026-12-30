@@ -39,7 +39,7 @@ Check `sync.status` and `sync.held` before you call `sync.now`, and open the ful
 <!-- with: config -->
 <!-- note: config -->
 
-Open the setting in question with `config.open`, and leave every other setting as it is.
+Name the setting in question and where it stands in Orbit's settings, and leave every other setting as it is.
 <!-- end -->
 
 <!-- with: search -->

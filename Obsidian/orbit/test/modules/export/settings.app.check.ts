@@ -1,10 +1,11 @@
 // The two settings of the export in the real Obsidian, over what orbit-pdf had stored: node test/modules/export/settings.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const oldCss = "h1 { color: teal }", css = "h1 { color: crimson }";
 const session = await openOrbitApp({
   name: "export-settings", deadlineMs: 170_000,
@@ -62,10 +63,10 @@ const builtin = async (orbit: boolean) => {
 };
 
 await walk(session, hand, "export-settings", ready, [
-  ["uses the earlier PDF choices before any Orbit setting has been saved", async () => {
+  ["uses the earlier PDF layout before any Orbit setting has been saved, and shows the Orbit choices the export uses", async () => {
     await hand.run(async () => { const { vault } = (window as any).app; vault.setConfig("nativeMenus", false); const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "system.module-guides": false }, for: "device" }); });
     await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
-    assert.deepEqual(await values(), [false, oldCss, "A5"]);
+    assert.deepEqual(await values(), [true, "", "A5"]);
   }],
   ["Orbit has one entry under Community plugins", async () => {
     await open();
@@ -83,11 +84,11 @@ await walk(session, hand, "export-settings", ready, [
     await hand.picture("3-find-css-en");
     await close();
   }],
-  ["the earlier choice leaves the built-in menu and command alone, and Orbit has its own entry", async () => {
+  ["before any Orbit setting is saved, Orbit's default takes over the built-in entry and both exports open Orbit's dialog", async () => {
     assert.deepEqual((await menu()).sort(), ["Export to PDF...", "Export…"].sort());
     await hand.picture("4-menu-on-en");
-    await chooses("5-dialog-off-en", "Export to PDF...", false);
-    await builtin(false);
+    await chooses("5-dialog-on-en", "Export to PDF...", true);
+    await builtin(true);
   }],
   ["switched off and back on on the page, without a restart: every change follows at once", async () => {
     for (const [on, page, dialog] of [[false, "6-page-off-en", "6b-dialog-off-en"], [true, "7-page-on-en", "7b-dialog-on-en"]] as const) {

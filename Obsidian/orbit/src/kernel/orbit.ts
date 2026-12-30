@@ -636,6 +636,7 @@ export class Orbit {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+    await this.host.local.flush("kernel").catch(() => undefined);
   }
 
   #settingLoopKey(tableId: string, rowId: string, path: string): string {
