@@ -67,6 +67,10 @@ export function sheetIn(room: Box, high: number, whole: boolean): Box {
   return { left: room.left + (room.width - width) / 2, top: room.top + room.height - height, width, height };
 }
 
+export function hasReadingRoom(height: number, style: CSSStyleDeclaration): boolean {
+  return height - parseFloat(style.paddingBlockStart) >= 3 * parseFloat(style.lineHeight);
+}
+
 /** Whether a sheet that was pulled down by `dy` closes when it is let go, or goes back up: after a quarter of its height, or thrown. */
 export const goesDown = (dy: number, pxPerMs: number, high: number) => dy > high / 4 || dy > 24 && pxPerMs > 0.5;
 

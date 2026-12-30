@@ -11,6 +11,7 @@ If a log is damaged, Orbit reports it, keeps the original and copies the log whe
 ## Operations
 
 - `store.status` (`store.held-records`, `store.capacity-limits`): reports quarantined unreadable records (`aside`), waiting causal gaps (`missing`), carrier-blocked files (`held`), active log byte capacity with early warnings at 75% (while keeping decision closing and thread resolution allowed), and unopened collections. Private file names and contents are never exposed, and solo vaults never mention teammates or maintainers.
+- `store.stop-waiting`: choose **Stop waiting** on the affected item and confirm only if the device will never sync again. All devices show later changes without the missing ones. The item stays marked incomplete.
 - `store.catalog` (`store.catalog`): returns the live collection catalog generated from declared module contracts.
 - `store.layout` (`store.layout-status`, `store.collection-readiness`): reports the active `Orbit-Ob/` unified layout, workspace mode, detected legacy folders and per-collection readiness.
 - `store.ensure-readme` (`store.readme`): creates an explanatory bilingual `Orbit-Ob/README.md` without overwriting an existing file.

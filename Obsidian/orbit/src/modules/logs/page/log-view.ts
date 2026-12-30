@@ -6,7 +6,7 @@ import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts
 import { localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, LogBeside, Button, dateSlip, dayWords, EmptyState, fill, FilterChip, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
+  AlertBar, asWritten, LogBeside, Button, dateSlip, dayWords, EmptyState, fill, FilterChip, FootLine, h, list, LoadingState, choiceMenu, menu, Page, pair, popover, sentence, state, StateMark, together,
   type Child, type Fact, type Line, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
@@ -105,12 +105,12 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
       ...(Object.keys(logKinds) as LogKind[]).map((kind, order): Line => ({
         id: `logs.kind-${kind}`, label: kindWords(kind), section: "open", order, checked: now.kind === kind, onPress: () => narrow(now.kind === kind ? others : { ...now, kind }),
       })),
-      ...authors.size > 1 ? [{ id: "logs.who", label: alone ? words.mineOrAgent : words.oneWho, icon: "user", section: "open" as const, order: 10, onPress: menu(() => [...authors].map(([key, by]) => ({
+      ...authors.size > 1 ? [{ id: "logs.who", label: alone ? words.mineOrAgent : words.oneWho, icon: "user", section: "open" as const, order: 10, onPress: choiceMenu(alone ? words.mineOrAgent : words.oneWho, [...authors], ([key, by]) => ({
         id: `logs.who-${key}`, label: who(by), onPress: () => narrow({ ...now, person: by.person, ...by.agent && { agent: by.agent } }),
-      }))) }] : [],
-      ...items.size > 1 ? [{ id: "logs.item", label: words.oneItem, icon: "file-text", section: "open" as const, order: 11, onPress: menu(() => [...items].map(([item, label]) => ({
+      })) }] : [],
+      ...items.size > 1 ? [{ id: "logs.item", label: words.oneItem, icon: "file-text", section: "open" as const, order: 11, onPress: choiceMenu(words.oneItem, [...items], ([item, label]) => ({
         id: `logs.item-${item}`, label, onPress: () => narrow({ ...now, item }),
-      }))) }] : [],
+      })) }] : [],
     ];
   };
   /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */

@@ -40,6 +40,8 @@ When a thread points to several passages, press the passage count beside the com
 
 Open the thread and type in **Write a reply**. The underline changes color when the box has focus. When the draft is ready to send, the **Reply** button fills with color. Press it to send. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
 
+In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
+
 ## Resolve, reopen or delete
 
 Leave a thread open while a question is still active. Press **Resolve** below the reply box once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log. Erasing a comment for good also erases the passage of the note that it quoted once nothing else points at it, together with this device's cached inbox excerpt; a passage another item still points at, or a shared one you may not erase, stays.
