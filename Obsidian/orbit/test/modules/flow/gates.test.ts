@@ -224,6 +224,118 @@ test("a lead creates a project notice rule beside the list and a single event po
   assert.deepEqual([...at.me.all(flowNotices)].map(one => [one.rule, one.text]), [[rule.rule, "New task: Check the draft."]]);
 });
 
+test("a new publishing decision does not inherit a human approval for checking page numbers", { tags: ["flow.gate", "flow.template"] }, async t => {
+  const at = await open();
+  const project = (await at.call(createProject, { name: "Handbook" })).out.project;
+  const { template } = (await at.call(saveTemplate, {
+    name: "Proof", guards: ["task-done"], stages: [[step("proof", { name: "Check page numbers", approvers: [at.person], humanOnly: true })]],
+  })).out;
+  const ui = await flowWindow(t, at);
+  await ui.project(project);
+  await ui.click("Use template");
+  await ui.click("Send back");
+  await ui.click("Approve");
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "satisfied");
+  await ui.launch(template);
+  await ui.type("Step name", "Authorize publication");
+  const publish = [...ui.el.querySelectorAll("label")].find(one => one.textContent?.trim() === "Note publish")?.querySelector("input");
+  assert.ok(publish && !publish.checked);
+  publish.click();
+  await ui.settle();
+  await ui.click("Save template");
+  assert.equal(gateStateOf(at.me, project, "note-publish", at.world.now), null);
+  await ui.project(project);
+  await ui.click("Upgrade to version 2");
+  const gate = gateStateOf(at.me, project, "note-publish", at.world.now);
+  assert.equal(gate?.stages[0]?.[0]?.name, "Authorize publication");
+  assert.equal(gate?.status, "blocked");
+});
+
+test("an upgrade cannot redirect a pending task exception to closing the project", { tags: ["flow.exception"] }, async t => {
+  const { at, project, templateId } = await bound();
+  const bob = await flowWindow(t, at, "bob");
+  await bob.project(project);
+  await bob.click("Emergency exception");
+  await bob.type("Reason", "Finish one urgent task");
+  await bob.click("Cancel");
+  assert.equal([...at.me.all(flowExceptions)].length, 0);
+  await bob.click("Emergency exception");
+  assert.match(bob.el.textContent ?? "", /Task done/u);
+  await bob.type("Reason", "Finish one urgent task");
+  await bob.click("Choose a date");
+  await bob.click("Tomorrow");
+  if (bob.button("Apply")) await bob.click("Apply");
+  await at.call(saveTemplate, {
+    template: templateId, name: "Close only", guards: ["project-close"], stages: [[step("close")]], emergency: "bob",
+  });
+  await at.call(bindTemplate, { project, template: templateId, upgrade: true });
+  await bob.settle();
+  if (bob.button("Grant exception")) await bob.click("Grant exception");
+  assert.deepEqual([...at.me.all(flowExceptions)].map(one => one.kind), []);
+  assert.equal([...at.me.all(tasks)].length, 0);
+});
+
+test("a stale template editor cannot silently replace a newer mandatory approval", { tags: ["flow.template"] }, async t => {
+  const { at, templateId } = await bound();
+  const ui = await flowWindow(t, at);
+  await ui.launch(templateId);
+  await ui.type("Template name", "Updated release title");
+  await at.call(saveTemplate, {
+    template: templateId, name: "Release gate", guards: ["task-done"], stages: [[step("sign", { name: "Sign off", humanOnly: true })]],
+  });
+  await ui.settle();
+  await ui.click("Save template");
+  const latest = [...at.me.all(flowTemplates)].toSorted((a, b) => b.version - a.version)[0]!;
+  assert.deepEqual(latest.stages.flat().map(one => one.name), ["Sign off"]);
+});
+
+test("a person alone cannot save a stage requiring two distinct people", { tags: ["flow.template"] }, async t => {
+  const at = await open();
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.templates");
+  await ui.type("Template name", "Solo release");
+  await ui.type("Step name", "Proof");
+  if (ui.button("Add parallel step")) {
+    await ui.click("Add parallel step");
+    await ui.type("Step name", "Publish");
+    await ui.click("Save template");
+  }
+  assert.equal([...at.me.all(flowTemplates)].some(one => one.stages.some(stage => stage.length > 1)), false);
+});
+
+test("a rule requires a live project selection and ignores other projects and unassigned tasks", { tags: ["flow.rule"] }, async t => {
+  const at = await open({ team: true });
+  const make = async (name: string) => (await at.call(createProject, { name })).out.project;
+  const old = await make("Archived"), first = await make("Alpha"), target = await make("Beta");
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.rules");
+  await ui.type("Notice title", "Beta only");
+  await ui.type("Message", "Check the task.");
+  const pick = async (key: ProjectKey) => {
+    ui.el.querySelector<HTMLElement>('[role="combobox"]')!.click();
+    await ui.settle();
+    const option = ui.el.ownerDocument.querySelector<HTMLElement>(`[role="option"][data-opt="${key}"]`);
+    assert.ok(option);
+    option.click();
+    await ui.settle();
+  };
+  await ui.click("Create rule");
+  assert.equal([...at.me.all(flowRules)].length, 0);
+  await pick(old);
+  await at.call(archiveProject, { project: old });
+  await ui.settle();
+  await ui.click("Create rule");
+  assert.equal([...at.me.all(flowRules)].length, 0);
+  await pick(target);
+  await ui.click("Create rule");
+  assert.deepEqual([...at.me.all(flowRules)].map(one => one.project), [target]);
+  await at.task("No project");
+  await at.task("Other project", { project: first });
+  await at.task("Matching task", { project: target });
+  await at.world.run();
+  assert.deepEqual([...at.me.all(flowNotices)].map(one => [one.project, one.text]), [[target, "Beta only: Check the task."]]);
+});
+
 test("without a template finishing a task works as before", { tags: ["flow.gate"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
