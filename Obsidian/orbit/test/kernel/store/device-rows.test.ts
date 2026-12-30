@@ -1,174 +1,170 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { collection, text } from "../../../src/kernel/index.ts";
-import { Table } from "../../../src/kernel/store/table.ts";
+import { GONE, Table } from "../../../src/kernel/store/table.ts";
 import { open } from "./adapter.ts";
 import { Disk } from "./disk.ts";
 
 const drafts = collection({
-  id: "rows.drafts", place: "device", feature: "draft.keep", most: 200,
+  id: "editor.drafts", place: "device", feature: "editor.composer", most: 200,
   key: { id: text(240) }, fields: { body: text(200_000) },
 });
-const evicted = collection({
-  id: "rows.evicted", place: "device", feature: "draft.keep", most: 2,
-  key: { id: text(240) }, fields: { body: text(200_000) },
-});
-const row = (id: string, of: { readonly id: string } = drafts) => `kernel/device.${of.id}/${id}`;
+const file = "kernel/device." + drafts.id;
+const row = (id: string) => file + "/" + id;
+const previousBuild = (disk: Disk) => Table.from(drafts, disk.data.get(file)!);
+const journal = (disk: Disk) => [...disk.data.keys()].filter(path => path.startsWith(row("")));
+const stamp = (n: number) => ({ act: "writer." + n, n, at: "2026-12-29T08:00:00.000Z", device: "mac", by: { person: "ann" } });
 
-const put = (ctx: Awaited<ReturnType<typeof open>>, id: string, body: string, made = false) =>
-  ctx.store.commit({
-    by: { person: ctx.person }, via: "window", op: "draft.keep",
-    do: [ctx.store.table(drafts).change(id, { body }, made)],
-  });
-
-test("changing one row writes one row entry, not the whole device table", async () => {
-  const local = new Disk(), ctx = await open(101, { local });
+type Session = Awaited<ReturnType<typeof open>>;
+async function start(seed: number, local = new Disk()) {
+  const ctx = await open(seed, { local });
   await ctx.store.load(drafts);
-  for (let n = 0; n < 20; n++) await put(ctx, "draft-" + n, "row " + n + " " + "x".repeat(2000), true);
-  equal([...local.data.keys()].filter(path => path.startsWith(row(""))).length, 20);
-  equal(local.data.has("kernel/device." + drafts.id), false);
-  local.reset();
-  await put(ctx, "draft-7", "changed " + "y".repeat(2000));
-  ok(local.counts.write === 1 && local.counts.bytesWritten < 4000, JSON.stringify(local.counts));
-  equal(ctx.store.lookUp.get(drafts, "draft-7")?.body, "changed " + "y".repeat(2000));
-  ok([...local.data].filter(([path, value]) => path.startsWith(row("")) && value.includes("changed")).length === 1);
-  await ctx.close();
+  return ctx;
+}
+
+const change = (ctx: Session, words: Record<string, string | null>, req?: string) => ctx.store.commit({
+  by: { person: ctx.person }, via: "window", op: "draft.keep",
+  ...(req && { req, sum: "r".repeat(20), out: null }),
+  do: Object.entries(words).map(([id, body]) => {
+    const table = ctx.store.table(drafts);
+    return table.change(id, body === null ? { [GONE]: true } : { body }, !table.rows.has(id));
+  }),
 });
 
-test("a failed eviction commits neither the new draft nor the removal", async () => {
-  const local = new Disk(), ctx = await open(102, { local });
-  await ctx.store.load(evicted);
-  const putEvicted = (id: string, body: string) => ctx.store.commit({
-    by: { person: ctx.person }, via: "window", op: "draft.keep",
-    do: [{ in: evicted.id, id, made: true, seen: [], set: { body } }],
-  });
-  await putEvicted("a", "first");
-  await putEvicted("b", "second");
-  local.hook = (op, path) => { if (op === "remove" && path === row("a", evicted)) throw new Error("stopped"); };
-  await rejects(putEvicted("c", "third"), /stopped/);
-  equal(local.data.has(row("c", evicted)), false);
-  delete local.hook;
-  const again = await open(103, { local: local.fork() });
-  await again.store.load(evicted);
-  deepStrictEqual([...again.store.lookUp.all(evicted)].map(item => item.body).sort(), ["first", "second"]);
-  await putEvicted("c", "third");
-  equal(local.data.has(row("a", evicted)), false);
-  ok(local.data.has(row("c", evicted)));
+test("a keystroke writes one journal row; quiet time and close each leave the previous build a complete file", async () => {
+  const ctx = await start(101), { local } = ctx;
+  await change(ctx, Object.fromEntries(Array.from({ length: 20 }, (_, n) => ["draft-" + n, "row " + n + " " + "x".repeat(2000)])));
+  await ctx.save();
+  const before = local.data.get(file);
+  local.reset();
+  await change(ctx, { "draft-7": "changed " + "y".repeat(2000) });
+  ok(local.counts.write === 1 && local.counts.bytesWritten < 4000, JSON.stringify(local.counts));
+  equal(local.data.get(file), before);
+  deepStrictEqual(journal(local), [row("draft-7")]);
+  ctx.clock.advance(2000);
+  await ctx.still();
+  deepStrictEqual(journal(local), []);
+  equal(previousBuild(local).get("draft-7")?.body, "changed " + "y".repeat(2000));
+  await change(ctx, { "draft-7": "last words" });
   await ctx.close();
+  deepStrictEqual(journal(local), []);
+  const old = previousBuild(local);
+  equal(old.rows.size, 20);
+  equal(old.get("draft-7")?.body, "last words");
+  old.fold(stamp(100), old.change("draft-7", { body: "edited after downgrade" }));
+  local.data.set(file, old.toText());
+  const again = await start(102, local);
+  equal(again.store.lookUp.get(drafts, "draft-7")?.body, "edited after downgrade");
   await again.close();
 });
 
-test("a full device during a two-row change leaves both originals and no new receipt, even after a restart", async () => {
-  const local = new Disk(), ctx = await open(107, { local });
-  await ctx.store.load(drafts);
-  for (const id of ["a", "b"]) await put(ctx, id, "old " + id, true);
+test("a kill before folding and a full disk during folding keep both the old file and the newest words readable", async () => {
+  const first = await start(103);
+  await change(first, { a: "original", b: "kept" });
+  await first.save();
+  await change(first, { a: "newest", c: "just made" });
+  const killed = first.local.fork();
+  await first.close();
+  let cuts = 0;
+  killed.hook = (op, path) => { if (op === "remove" && path === row("c")) { cuts++; throw new Error("device full"); } };
+  const second = await start(104, killed);
+  equal(cuts, 1);
+  equal(second.store.lookUp.get(drafts, "a")?.body, "newest");
+  equal(second.store.lookUp.get(drafts, "b")?.body, "kept");
+  equal(second.store.lookUp.get(drafts, "c")?.body, "just made");
+  equal(previousBuild(killed).get("a")?.body, "original");
+  deepStrictEqual(journal(killed).sort(), [row("a"), row("c")]);
+  const interrupted = killed.fork();
+  delete killed.hook;
+  await second.save();
+  equal(previousBuild(killed).get("a")?.body, "newest");
+  deepStrictEqual(journal(killed), []);
+  await second.close();
+  const third = await start(105, interrupted);
+  equal(third.store.table(drafts).rows.size, 3);
+  equal(previousBuild(interrupted).get("a")?.body, "newest");
+  deepStrictEqual(journal(interrupted), []);
+  await third.close();
+});
+
+test("a two-row draft change and a receipt each publish all or nothing", async () => {
+  const ctx = await start(106), { local } = ctx;
+  await change(ctx, { a: "first", b: "second" });
   const req = "j".repeat(20);
-  const change = () => ctx.store.commit({
-    by: { person: ctx.person }, via: "window", op: "draft.keep", req, sum: "r".repeat(20), out: null,
-    do: ["a", "b"].map(id => ctx.store.table(drafts).change(id, { body: "new " + id })),
-  });
-  for (const fail of [row("b"), "kernel/device.answers/" + drafts.id]) {
-    local.hook = (op, path) => { if (op === "rename" && path === fail) throw new Error("full"); };
-    await rejects(change(), /full/);
+  for (const request of [undefined, req]) {
+    local.hook = (op, path) => {
+      if (request ? op === "remove" && path === row("a") : op === "rename" && path === row("b")) throw new Error("full");
+    };
+    await rejects(change(ctx, { a: "changed", b: "also changed" }, request), /full/);
     delete local.hook;
-    const again = await open(108, { local: local.fork() });
-    await again.store.load(drafts);
+    const again = await start(107, local.fork());
     for (const active of [ctx, again]) {
       equal(active.store.deviceAnswers.has(req), false);
-      for (const id of ["a", "b"]) equal(active.store.lookUp.get(drafts, id)?.body, "old " + id);
+      equal(active.store.lookUp.get(drafts, "a")?.body, "first");
+      equal(active.store.lookUp.get(drafts, "b")?.body, "second");
     }
     await again.close();
   }
-  await change();
+  await change(ctx, { a: "changed", b: "also changed" }, req);
+  deepStrictEqual(journal(local), []);
+  const old = previousBuild(local);
+  equal(old.answers.get(req)?.op, "draft.keep");
+  equal(old.get("a")?.body, "changed");
+  equal(old.get("b")?.body, "also changed");
   await ctx.close();
-  const saved = await open(109, { local });
-  await saved.store.load(drafts);
-  equal(saved.store.deviceAnswers.get(req)?.op, "draft.keep");
-  for (const id of ["a", "b"]) equal(saved.store.lookUp.get(drafts, id)?.body, "new " + id);
-  await saved.close();
 });
 
-test("reopening after a downgrade never overwrites a newer row with an old-format file", async () => {
-  const local = new Disk(), ctx = await open(110, { local });
-  await ctx.store.load(drafts);
-  await put(ctx, "note", "downgraded edit", true);
-  const legacy = ctx.store.table(drafts).toText();
-  await put(ctx, "note", "kept edit");
+test("a kill immediately after sending cannot bring a journalled draft back", async () => {
+  const ctx = await start(108);
+  await change(ctx, { a: "old words", b: "other draft" });
+  await ctx.save();
+  await change(ctx, { a: "words sent" });
+  ok(ctx.local.data.has(row("a")));
+  await change(ctx, { a: null });
+  const killed = ctx.local.fork();
   await ctx.close();
-  const original = local.data.get(row("note"))!;
-  const path = "kernel/device." + drafts.id;
-  local.data.set(path, legacy);
-  const again = await open(111, { local });
-  await again.store.load(drafts);
-  equal(again.store.lookUp.get(drafts, "note")?.body, "kept edit");
-  equal(local.data.get(row("note")), original);
-  equal(local.data.get("kernel/aside/device." + drafts.id), legacy);
-  ok((await again.store.health()).aside.some(item => item.path === path));
+  deepStrictEqual(journal(killed), []);
+  equal(previousBuild(killed).get("a"), undefined);
+  const again = await start(109, killed);
+  equal(again.store.lookUp.get(drafts, "a"), undefined);
+  equal(again.store.lookUp.get(drafts, "b")?.body, "other draft");
   await again.close();
 });
 
-test("a device table from the earlier single-file format is read, its answers kept, and it becomes row entries", async () => {
-  const local = new Disk();
-  const table = new Table(drafts);
-  table.fold(
-    { act: "writer.1", n: 1, at: "2026-12-29T08:00:00.000Z", device: "mac", by: { person: "ann" } },
-    { in: drafts.id, id: "old", made: true, seen: [], set: { body: "old words" } },
-  );
-  table.answers.set("r".repeat(20), { op: "draft.keep", sum: "s".repeat(20), out: null, targets: [{ in: drafts.id, id: "old" }] });
-  local.data.set("kernel/device." + drafts.id, table.toText());
-  const ctx = await open(104, { local });
-  local.hook = (op, path) => { if (op === "remove" && path === "kernel/device." + drafts.id) throw new Error("full"); };
-  await rejects(ctx.store.load(drafts), /full/);
-  equal(local.data.get("kernel/device." + drafts.id), table.toText());
-  equal(local.data.has(row("old")), false);
-  delete local.hook;
-  await ctx.store.load(drafts);
-  equal(ctx.store.lookUp.get(drafts, "old")?.body, "old words");
-  equal(ctx.store.deviceAnswers.get("r".repeat(20))?.op, "draft.keep");
-  equal(local.data.has("kernel/device." + drafts.id), false);
-  ok(local.data.get(row("old"))?.includes("old words"));
-  ok(local.data.has("kernel/device.answers/" + drafts.id));
+test("a newer primary wins over a stale journal, and a damaged or misplaced row cannot replace a good draft", async () => {
+  const ctx = await start(110);
+  await change(ctx, { a: "older", b: "good" });
+  const stale = ctx.local.data.get(row("a"))!;
+  await change(ctx, { a: "newer" });
   await ctx.close();
+  const { local } = ctx;
+  local.data.set(row("a"), stale);
+  local.data.set(row("b"), "{broken json");
+  local.data.set(row("wrong"), stale);
+  const again = await start(111, local);
+  equal(again.store.lookUp.get(drafts, "a")?.body, "newer");
+  equal(again.store.lookUp.get(drafts, "b")?.body, "good");
+  equal(local.data.get("kernel/aside/device.editor.drafts/b"), "{broken json");
+  equal(local.data.get("kernel/aside/device.editor.drafts/wrong"), stale);
+  ok((await again.store.health()).aside.some(item => item.path === row("b") && item.why === "malformed"));
+  await again.close();
 });
 
-test("opening 5,000 device rows uses bounded batches and restores the newest stamp regardless of listing order", async () => {
+test("an older 5,000-row device collection opens without needing space to migrate", async () => {
   const many = collection({ ...drafts, id: "rows.many", most: 5000 });
-  const local = new Disk(), seed = new Table(many);
-  for (let n = 5000; n > 0; n--) {
-    const id = "draft-" + n;
-    seed.fold(
-      { act: "writer." + n, n, at: "2026-12-29T08:00:00.000Z", device: "mac", by: { person: "ann" } },
-      { in: many.id, id, made: true, seen: [], set: { body: id } },
-    );
-    local.data.set(row(id, many), seed.rowText(id));
-  }
+  const local = new Disk(), seed = new Table(many), path = "kernel/device." + many.id;
+  for (let n = 1; n <= 5000; n++) seed.fold(stamp(n), seed.change("draft-" + n, { body: "draft-" + n }, true));
+  const prior = seed.toText();
+  local.data.set(path, prior);
   const ctx = await open(112, { local });
   local.reset();
+  local.hook = op => { if (op === "write" || op === "rename" || op === "remove") throw new Error("device full"); };
   await ctx.store.load(many);
   equal(ctx.store.table(many).rows.size, 5000);
-  equal(ctx.store.table(many).last?.n, 5000);
   equal(ctx.store.lookUp.get(many, "draft-2300")?.body, "draft-2300");
-  ok(local.counts.read < 30 && local.counts.write === 0, JSON.stringify(local.counts));
+  equal(local.counts.read, 1);
+  equal(local.counts.write, 0);
+  equal(local.data.get(path), prior);
+  delete local.hook;
   await ctx.close();
-});
-
-test("a damaged row entry is set aside while the other rows of its device table still load", async () => {
-  const local = new Disk(), ctx = await open(105, { local });
-  await ctx.store.load(drafts);
-  await put(ctx, "good", "kept words", true);
-  await put(ctx, "bad", "lost words", true);
-  local.data.set(row("bad"), "{broken json");
-  local.data.set(row("wrong"), local.data.get(row("good"))!);
-  await ctx.close();
-  const again = await open(106, { local });
-  await again.store.load(drafts);
-  equal(again.store.lookUp.get(drafts, "good")?.body, "kept words");
-  equal(again.store.lookUp.get(drafts, "bad"), undefined);
-  equal(local.data.get("kernel/aside/device." + drafts.id + "/bad"), "{broken json");
-  equal(local.data.has(row("bad")), false);
-  equal(local.data.has(row("wrong")), false);
-  ok(local.data.get("kernel/aside/device." + drafts.id + "/wrong")?.includes("kept words"));
-  const health = await again.store.health();
-  ok(health.aside.some(item => item.path === row("bad") && item.why === "malformed"), JSON.stringify(health.aside));
-  await again.close();
 });

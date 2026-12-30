@@ -502,10 +502,13 @@ for (const kind of ["checksum", "malformed"] as const) {
       out: { note: secret },
       do: [betaTable.change("row:beta", { title: "keep-beta" }, true)],
     }, undefined, deviceBeta.id);
-    const betaAnswers = "kernel/device.answers/1-beta";
-    const answers = JSON.parse(local.data.get(betaAnswers) ?? "[]") as [string, { op: string; sum: string; out?: unknown; targets?: { in: string; id: string }[] }][];
-    answers.push(["r".repeat(20), { op: "local.save", sum: "s".repeat(20), out: secret, targets: [{ in: notes.id, id: "note:leak" }] }]);
-    local.data.set(betaAnswers, JSON.stringify(answers));
+    const betaRaw = JSON.parse(local.data.get("kernel/device.1-beta")!) as {
+      rows: unknown[];
+      stamps: unknown[];
+      answers?: [string, { op: string; sum: string; out?: unknown; targets?: { in: string; id: string }[] }][];
+    };
+    betaRaw.answers = [["r".repeat(20), { op: "local.save", sum: "s".repeat(20), out: secret, targets: [{ in: notes.id, id: "note:leak" }] }]];
+    local.data.set("kernel/device.1-beta", JSON.stringify(betaRaw));
 
     const damagedPath = "kernel/device.0-alpha";
     const damagedPayload = kind === "checksum"
@@ -531,8 +534,7 @@ for (const kind of ["checksum", "malformed"] as const) {
 
     equal(local.data.get("kernel/aside/device.0-alpha"), damagedPayload);
     equal(local.data.has(damagedPath), false);
-    const betaFiles = () => [...local.data].filter(([path]) => path.startsWith("kernel/device.1-beta/") || path === betaAnswers).map(([, value]) => value).join("");
-    ok(!betaFiles().includes(secret));
+    ok(!local.data.get("kernel/device.1-beta")?.includes(secret));
     equal(orbit.store.deviceAnswers.has("r".repeat(20)), false);
     equal(local.data.has("kernel/priv.notes.deadbeef.json"), false);
     for (const [path, value] of local.data) {
@@ -557,7 +559,7 @@ for (const kind of ["checksum", "malformed"] as const) {
     try {
       equal(restarted.orbit.store.isErased(notes.id, "note:leak"), true);
       equal(toldOnRestart.length, 0);
-      ok(![...restarted.local.data].filter(([path]) => path.startsWith("kernel/device.1-beta/") || path === betaAnswers).map(([, value]) => value).join("").includes(secret));
+      ok(!restarted.local.data.get("kernel/device.1-beta")?.includes(secret));
     } finally {
       await restarted.orbit.close();
     }

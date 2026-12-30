@@ -334,18 +334,10 @@ test("rows of earlier builds are read: a yes with a turn holds, one that was cle
     const { here, terms } = await agreed();
     await here.close();
     const old = (name: string, change: (image: Image) => void) => {
-      const prefix = `kernel/device.model.${name}/`;
-      let first = true;
-      for (const path of here.local.names(prefix)) {
-        const image = JSON.parse(here.local.peek(path)!) as Image;
-        for (const row of image.rows) row[4].push(["turn", [[row[2], { value: 3 }]]]);
-        if (!first) { here.local.put(path, JSON.stringify(image)); continue; }
-        first = false;
-        change(image);
-        const rows = image.rows;
-        here.local.put(path, JSON.stringify({ ...image, rows: [rows[0]!] }));
-        for (const row of rows.slice(1)) here.local.put(prefix + String(row[0]), JSON.stringify({ ...image, rows: [row] }));
-      }
+      const path = `kernel/device.model.${name}`, image = JSON.parse(here.local.peek(path)!) as Image;
+      for (const row of image.rows) row[4].push(["turn", [[row[2], { value: 3 }]]]);
+      change(image);
+      here.local.put(path, JSON.stringify(image));
     };
     old("payers", () => {});
     old("consents", ({ rows }) => {

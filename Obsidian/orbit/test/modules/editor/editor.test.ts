@@ -544,7 +544,7 @@ test("editor.composer: recording a send does not date an undated draft or expire
   const key: DraftKey = ["comment", "undated"];
   await world.finish(fake.store().put({ key, text: "Old words", at: new Date(world.now).toISOString() }));
   await device.close();
-  const path = "kernel/device.editor.drafts/" + JSON.stringify(key);
+  const path = "kernel/device.editor.drafts";
   const file = JSON.parse(device.local.peek(path)!);
   for (const row of file.rows) row[4] = row[4].filter(([field]: [string]) => field !== "at");
   for (const stamp of file.stamps) delete stamp.at;
@@ -663,7 +663,8 @@ test("editor.composer: words saved while old drafts are cleared out stay, and a 
   let during: Promise<unknown[]> | undefined;
   device.local.writeMany = async (rows, remove) => {
     await write(rows, remove);
-    if (remove.some(path => path.includes("device.editor.drafts/") && path.includes("opened"))) {
+    const file = rows.get("kernel/device.editor.drafts");
+    if (file && !file.includes("Due: opened")) {
       during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
     }
   };
@@ -780,6 +781,27 @@ for (const erase of [false, true]) test(`editor.composer: ${erase ? "private era
   assert.equal(reopened.read(), "");
   assert.equal(keep.size, 0);
   assert.equal((await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.length, 0);
+  await device.close();
+});
+
+test("editor.composer: erasure removes the draft from the rollback file and its pending journal together", async () => {
+  const world = new World(102);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const key = ["comment", "ada", "reply", "thread:priv-99"] as const;
+  const save = (text: string) => world.finish(fake.store().put({ key, text, at: new Date(world.now).toISOString() }));
+  await save("private original");
+  await world.run(world.now + 2000);
+  await save("private edit");
+  const file = "kernel/device.editor.drafts";
+  assert.ok(device.local.peek(file)?.includes("private original"));
+  assert.ok(device.local.peek(file + "/" + JSON.stringify(key))?.includes("private edit"));
+  let scrubber: EraseCopyScrubber | undefined;
+  orbit.me.items(eraseCopies, items => { scrubber = items.find(item => item.module === "editor")?.code; })();
+  assert.ok(scrubber);
+  const result = await world.finish(scrubber.scrub([{ in: "comment.threads", id: key[3] }], new AbortController().signal));
+  assert.equal(result.scrubbed, 1);
+  assert.equal(device.local.names(file + "/").length, 0);
+  assert.doesNotMatch(device.local.peek(file)!, /private original|private edit/);
   await device.close();
 });
 

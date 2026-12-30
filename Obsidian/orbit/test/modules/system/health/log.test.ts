@@ -56,7 +56,7 @@ test("only approved diagnostic facts reach this device, queries and the report",
   match(copied(), /111/);
   match(copied(), /0\.1\.0-dev\.24/);
   equal(copied().includes(new Date(rows[0]!.at).toISOString()), true);
-  const file = device.local.names("kernel/device.system.device-log/").map(path => device.local.peek(path) ?? "").join("");
+  const file = device.local.peek("kernel/device.system.device-log")!;
   match(file, /project.binding/);
   doesNotMatch(file + JSON.stringify(rows) + copied(), /MARK/);
   doesNotMatch(device.disk.names().map(path => device.disk.peek(path)).join(), /card.fetch|project.binding|MARK/);
@@ -86,7 +86,7 @@ test("one list retains the newest entries through a burst and device month rollo
   equal(kept.length, logLimit);
   deepStrictEqual(kept.slice(0, 3).map(row => row.count), [2, 1, 0]);
   equal(kept.at(-1)!.ms, 7);
-  equal(device.local.names("kernel/device.system.device-log/").length, 1);
+  equal(JSON.parse(device.local.peek("kernel/device.system.device-log")!).rows.length, 1);
   await device.close();
 });
 
@@ -108,7 +108,7 @@ test("quitting saves the last event before the idle lane can run", { tags: ["sys
   report({ step: "diagram.heatmap", level: "warning" });
   try {
     await world.finish(orbit.leaving());
-    match(device.local.names("kernel/device.system.device-log/").map(path => device.local.peek(path) ?? "").join(""), /diagram.heatmap/);
+    match(device.local.peek("kernel/device.system.device-log") ?? "", /diagram.heatmap/);
   } finally {
     idle.resolve();
     await device.close();
@@ -124,7 +124,7 @@ test("a marked row restored from disk never reaches the list or report", { tags:
   report({ step: "card.fetch", level: "warning" });
   await world.run();
   await device.close();
-  const path = device.local.names("kernel/device.system.device-log/")[0]!;
+  const path = "kernel/device.system.device-log";
   const marked = device.local.peek(path)!.replace('"step":"card.fetch"', '"step":"card.fetch","title":"stored-MARK"');
   match(marked, /stored-MARK/);
   device.local.put(path, marked);

@@ -643,15 +643,12 @@ test("an account and its revision mean one key for ever: neither the same words,
     await note();
     await it.remove(account);
   }
-  const { account } = await it.connect(), prefix = "kernel/device.auth.accounts/", answers = "kernel/device.answers/auth.accounts";
-  const snapshot = () => [...it.here.local.names(prefix), answers].flatMap(path => { const text = it.here.local.peek(path); return text === undefined ? [] : [[path, text] as const]; });
-  const older = snapshot();
+  const { account } = await it.connect(), store = "kernel/device.auth.accounts", older = it.here.local.peek(store)!;
   await note();
   await it.replace(account, other);
   await note();
   await it.here.close();
-  for (const path of [...it.here.local.names(prefix), answers]) it.here.local.drop(path);
-  for (const [path, text] of older) it.here.local.put(path, text);
+  it.here.local.put(store, older);
   await it.begin();
   strictEqual((await it.call(checkAccount, { account })).state, "missing");
   strictEqual((await it.replace(account, third)).state, "ready");

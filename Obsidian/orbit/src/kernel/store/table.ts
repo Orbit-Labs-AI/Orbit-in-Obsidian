@@ -538,7 +538,13 @@ export class Table {
       stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[];
       rows: PackedRow[];
     };
-    if (rowId !== undefined && (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.[0] !== rowId || answers !== undefined || !Array.isArray(rawStamps))) throw new Error("malformed device row");
+    if (rowId !== undefined) {
+      const last = rawStamps?.[rows?.[0]?.[2] ?? -1];
+      if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.[0] !== rowId || answers !== undefined
+        || !Array.isArray(rawStamps) || !last || !Number.isSafeInteger(last.n) || typeof last.act !== "string") throw new Error("malformed draft row");
+      const prior = this.rows.get(rowId);
+      if (prior && created(prior.last, last) >= 0) return;
+    }
     const stamps: Stamp[] = keys
       ? rawStamps.map(s => typeof s.key === "number" ? { ...s, key: keys[s.key]! } : s as Stamp)
       : rawStamps as Stamp[];
