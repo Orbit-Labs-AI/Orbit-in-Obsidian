@@ -8,6 +8,10 @@
     --orbit-field-min: 2lh;
   }
 
+  .orbit-dialog-text .orbit-writing-field .orbit-field-frame .orbit-field {
+    margin-inline: 0;
+  }
+
   .orbit-writing-field-area {
     display: block;
     inline-size: 100%;
