@@ -27,6 +27,11 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
   const curIgn = Array.isArray(appJson["userIgnoreFilters"]) ? appJson["userIgnoreFilters"] as string[] : [];
   appJson["userIgnoreFilters"] = Array.from(new Set([...curIgn, "Orbit-Ob/"]));
   await writeFile(appJsonPath, JSON.stringify(appJson));
+  const appearancePath = join(stage.session.vault, ".obsidian", "appearance.json");
+  let appearance: Record<string, unknown> = { showRibbon: false, theme: "moonstone" };
+  try { appearance = { ...appearance, ...JSON.parse(await readFile(appearancePath, "utf8")) }; } catch {}
+  appearance["cssTheme"] = "";
+  await writeFile(appearancePath, JSON.stringify(appearance));
   await stage.hand.run(async (profile: string) => {
     const { plugins, workspace } = (window as any).app, plugin = plugins.plugins.orbit;
     await plugin?.running?.orbit?.still?.();
@@ -49,6 +54,7 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
     localStorage.setItem("language", language);
     localStorage.setItem("orbit-pictures-clock", String(at));
     const app = (window as any).app, { vault } = app;
+    vault.setConfig("cssTheme", "");
     if (app.customCss) {
       await app.customCss.readThemes?.();
       app.customCss.setTheme?.("");
