@@ -56,6 +56,7 @@ export function openAskBoxOp(context: Context) {
         text: ["Agent 想打开段落提问框", "Your agent wants to open the passage ask box"],
         action: { label: ["打开", "Open"], onPress: () => ui.open(askBoxDialog, payload) },
         lasting: true,
+        arrives: true,
       });
       return;
     }

@@ -82,7 +82,7 @@ export default implement(activityModule, context => {
       async openActivity(filters, { by }) {
         const ui = context.use(screens), open = () => ui.open(activityMain, filters);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true });
+        toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
     },

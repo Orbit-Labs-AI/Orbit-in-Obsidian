@@ -188,6 +188,7 @@ export default implement(historyModule, context => {
           text: ["Agent 想给你看看这篇笔记的修改记录", "Your agent wants to show you the history of this note"],
           action: { label: ["查看修改记录", "Show history"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" as const };
       },

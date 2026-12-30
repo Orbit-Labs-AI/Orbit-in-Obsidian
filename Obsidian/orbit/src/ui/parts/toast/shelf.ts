@@ -15,6 +15,8 @@ export type ToastSpec = {
   readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } | undefined;
   /** Stays until somebody closes it: only where something would be lost otherwise. */
   readonly lasting?: boolean | undefined;
+  /** Arrived by itself — a message, a reminder or an offer — not as the answer to a press. */
+  readonly arrives?: boolean | undefined;
   /** Called once for a person's dismissal, never for expiry, replacement, withdrawal or the action. */
   readonly closed?: ((event: Event) => void) | undefined;
 };
@@ -51,6 +53,8 @@ export const saying = ({ spec: { action, text, tone = "ink" }, failed }: Note) =
 const timeOf = ({ text, action, tone, lasting }: ToastSpec) => lasting || tone === "crit" ? Infinity : Math.max(action ? LONG_MS : SHORT_MS, Math.max(...text.map(words => words.length)) * READ_MS);
 /** What it says is gone for good once the message is gone. */
 export const undoes = ({ action }: ToastSpec) => action?.label[1].startsWith("Undo") ?? false;
+/** Arrived by itself — a message, a reminder or an offer — not as the answer to a press. */
+export const arrived = (spec: ToastSpec) => Boolean(spec.arrives || spec.note);
 const same = (a: Words, b: Words) => a[0] === b[0] && a[1] === b[1];
 
 /** Does what the message offers, once: whoever asks again, wherever the message stands by then, gets the same work. */
@@ -69,7 +73,10 @@ export class Shelf {
   readonly notes = state<readonly Note[]>([]);
   readonly current = derived(() => {
     const notes = this.notes.value;
-    return notes.findLast(note => note.failed.value || note.spec.tone === "crit") ?? notes.findLast(note => undoes(note.spec)) ?? notes.at(-1);
+    return notes.findLast(note => note.failed.value || note.spec.tone === "crit")
+      ?? notes.findLast(note => note.spec.tone === "warn")
+      ?? notes.findLast(note => !arrived(note.spec))
+      ?? notes.at(-1);
   });
   /** What a screen reader is told now. */
   readonly said = state<readonly ReturnType<typeof saying>[]>([]);
@@ -103,7 +110,7 @@ export class Shelf {
     const next = [...this.notes.peek().filter(one => one !== other), note].sort((a, b) => a.id - b.id);
     const newest = next.at(-1)!;
     for (const previous of next) {
-      if (previous !== newest && !previous.busy.peek() && previous.left !== Infinity && (undoes(newest.spec) || !undoes(previous.spec))) this.#drop(previous);
+      if (previous !== newest && !previous.busy.peek() && previous.left !== Infinity && (undoes(newest.spec) || !undoes(previous.spec)) && (!arrived(newest.spec) || arrived(previous.spec))) this.#drop(previous);
     }
     this.notes.value = next.filter(one => one.shelf === this);
     this.#life = this.stand.open();

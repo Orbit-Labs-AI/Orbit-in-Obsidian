@@ -228,6 +228,7 @@ export default implement(lifecycleModule, async context => {
           text: ["Agent 想打开文件操作预览", "Your agent wants to open the file action preview"],
           action: { label: ["打开预览", "Open preview"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" as const };
       },
