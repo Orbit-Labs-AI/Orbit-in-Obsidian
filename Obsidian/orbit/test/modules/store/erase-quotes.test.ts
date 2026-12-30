@@ -391,7 +391,7 @@ test("a surviving task, a soft-deleted comment or a mention link keeps an anchor
   ok(hasTextAnywhere(disk, local, "SAFE-QUOTE-WORDS"));
 });
 
-test("a shared anchor keeps its rights in a team workspace: the passage stays and is never counted as a staying item", { tags: ["anchor.restart", "store.erase-copies"] }, async t => {
+test("a team author erasing her shared thread erases its orphaned shared anchor.passages from the shared log and live image", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {
   const { orbit, disk, local } = await open(t, { seed: 801, workspace: "team" });
   const threadTable = orbit.store.table(threads);
   const commentTable = orbit.store.table(comments);
@@ -400,7 +400,7 @@ test("a shared anchor keeps its rights in a team workspace: the passage stays an
   const seenTable = orbit.store.table(seen);
   await orbit.store.commit({
     by: { person: "ann" }, via: "window", op: "tasks.create",
-    do: [taskTable.change("task:team", { title: "TEAM-TASK-TITLE", ...taskBase }, true)],
+    do: [taskTable.change("task:team-shared", { title: "TEAM-SHARED-TASK", ...taskBase }, true)],
   });
   await orbit.store.commit({
     by: { person: "ann" }, via: "window", op: "anchor.create",
@@ -409,8 +409,8 @@ test("a shared anchor keeps its rights in a team workspace: the passage stays an
   await orbit.store.commit({
     by: { person: "ann" }, via: "window", op: "comment.create",
     do: [
-      threadTable.change("thread:team", { on: "task:team", "anchors/anchor:teamquote": true, last: "comment:team", covered: {} }, true),
-      commentTable.change("comment:team", { thread: "thread:team", after: null, about: "anchor:teamquote", said: { text: "TEAM-COMMENT", names: [] } }, true),
+      threadTable.change("thread:team-shared", { on: "task:team-shared", "anchors/anchor:teamquote": true, last: "comment:team-shared", covered: {} }, true),
+      commentTable.change("comment:team-shared", { thread: "thread:team-shared", after: null, about: "anchor:teamquote", said: { text: "TEAM-COMMENT", names: [] } }, true),
     ],
   });
   await orbit.store.commit({
@@ -419,28 +419,128 @@ test("a shared anchor keeps its rights in a team workspace: the passage stays an
   });
   await orbit.still();
 
-  await rejects(
-    Promise.resolve(orbit.me.call(previewErase, { targets: [{ of: passages.id, key: "anchor:teamquote" }] })),
-    { code: "not-allowed" },
-    "shared anchor.passages rows gain no erase right",
-  );
-
-  const preview = (await orbit.me.call(previewErase, { targets: [{ of: tasks.id, key: "task:team" }] })).out;
-  deepStrictEqual(preview.items.map(one => one.key).sort(), ["comment:team", "task:team", "thread:team"]);
-  strictEqual(preview.staying, undefined, "the internal anchor neither blocks nor appears as a staying item");
-  strictEqual(preview.localCopies, 0, "the remembered place is not scrubbed while the passage stays");
-  ok(preview.stayingTargets?.some(one => one.of === passages.id && one.key === "anchor:teamquote"));
+  const preview = (await orbit.me.call(previewErase, { targets: [{ of: threads.id, key: "thread:team-shared" }] })).out;
+  deepStrictEqual(preview.items.map(one => one.key).sort(), ["anchor:teamquote", "comment:team-shared", "thread:team-shared"]);
+  strictEqual(preview.staying, undefined);
+  strictEqual(preview.localCopies, 1);
+  const spec = buildEraseConfirmSpec(preview, { onConfirm: () => {} });
+  deepStrictEqual(spec.items, ["thread:team-shared"], "the internal passage stays out of the dialog items");
 
   await orbit.me.call(eraseNow, reviewedErase(preview), { press: orbit.press() });
   await orbit.still();
 
-  strictEqual(hasTextAnywhere(disk, local, "TEAM-TASK-TITLE"), false);
-  strictEqual(hasTextAnywhere(disk, local, "TEAM-COMMENT"), false);
-  strictEqual(orbit.me.get(passages, "anchor:teamquote")?.read?.words, "TEAM-QUOTE-WORDS");
-  ok(orbit.me.get(seen, "anchor:teamquote"));
-  ok(hasTextAnywhere(disk, local, "TEAM-QUOTE-WORDS"));
+  for (const needle of ["TEAM-QUOTE-WORDS", "TEAM-BEFORE", "TEAM-AFTER", "TEAM-OLD-QUOTE", "TEAM-COMMENT"]) {
+    strictEqual(hasTextAnywhere(disk, local, needle), false, needle + " must be gone from shared log and device files");
+  }
+  strictEqual(orbit.me.get(passages, "anchor:teamquote"), undefined);
+  strictEqual(orbit.store.isErased(passages.id, "anchor:teamquote"), true, "the live image no longer holds the passage");
+  strictEqual(orbit.me.get(seen, "anchor:teamquote"), undefined);
+
+  const reopened = await open(t, { seed: 802, disk: disk.fork(), local: local.fork(), workspace: "team" });
+  strictEqual(hasTextAnywhere(reopened.disk, reopened.local, "TEAM-QUOTE-WORDS"), false);
+  strictEqual(reopened.orbit.me.get(passages, "anchor:teamquote"), undefined);
 });
 
+test("a colleague's shared anchor stays when not owned, is refused for direct erase, and is disclosed as staying", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {
+  const { orbit, disk, local } = await open(t, { seed: 805, workspace: "team" });
+  const taskTable = orbit.store.table(tasks);
+  const threadTable = orbit.store.table(threads);
+  const commentTable = orbit.store.table(comments);
+  const anchorTable = orbit.store.table(passages);
+  const seenTable = orbit.store.table(seen);
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "tasks.create",
+    do: [taskTable.change("task:rights", { title: "RIGHTS-TASK", ...taskBase }, true)],
+  });
+  await orbit.store.commit({
+    by: { person: "bob" }, via: "window", op: "anchor.create",
+    do: [anchorTable.change("anchor:otherquote", anchorRow("OTHER-QUOTE-WORDS", "OTHER-BEFORE", "OTHER-AFTER", "OTHER-OLD-QUOTE"), true)],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "comment.create",
+    do: [
+      threadTable.change("thread:rights", { on: "task:rights", "anchors/anchor:otherquote": true, last: "comment:rights", covered: {} }, true),
+      commentTable.change("comment:rights", { thread: "thread:rights", after: null, about: "anchor:otherquote", said: { text: "RIGHTS-COMMENT", names: [] } }, true),
+    ],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "anchor.set-seen",
+    do: [seenTable.change("anchor:otherquote", { checked: "v1", basis: "0123456789abcdef", span: { from: 0, to: 18 }, is: "here" }, true)],
+  });
+  await orbit.still();
+
+  await rejects(
+    Promise.resolve(orbit.me.call(previewErase, { targets: [{ of: passages.id, key: "anchor:otherquote" }] })),
+    { code: "not-allowed" },
+    "a colleague's shared anchor gains no erase right",
+  );
+
+  const preview = (await orbit.me.call(previewErase, { targets: [{ of: threads.id, key: "thread:rights" }] })).out;
+  deepStrictEqual(preview.items.map(one => one.key).sort(), ["comment:rights", "thread:rights"]);
+  ok(preview.staying?.some(entry => entry.kind === "items" && entry.why === "rights" && entry.count === 1), "the unerasable colleague anchor is disclosed");
+  ok(preview.stayingTargets?.some(one => one.of === passages.id && one.key === "anchor:otherquote"));
+  strictEqual(preview.localCopies, 0);
+
+  await orbit.me.call(eraseNow, reviewedErase(preview), { press: orbit.press() });
+  await orbit.still();
+
+  strictEqual(hasTextAnywhere(disk, local, "RIGHTS-COMMENT"), false);
+  strictEqual(orbit.me.get(passages, "anchor:otherquote")?.read?.words, "OTHER-QUOTE-WORDS");
+  ok(orbit.me.get(seen, "anchor:otherquote"));
+  ok(hasTextAnywhere(disk, local, "OTHER-QUOTE-WORDS"));
+});
+
+test("erasing a shared task with a colleague's surviving reply keeps the thread and both its anchors", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {
+  const { orbit, disk, local } = await open(t, { seed: 806, workspace: "team" });
+  const taskTable = orbit.store.table(tasks);
+  const threadTable = orbit.store.table(threads);
+  const commentTable = orbit.store.table(comments);
+  const anchorTable = orbit.store.table(passages);
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "tasks.create",
+    do: [taskTable.change("task:reply-task", { title: "REPLY-TASK-TITLE", ...taskBase }, true)],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "anchor.create",
+    do: [
+      anchorTable.change("anchor:threadquote", anchorRow("THREAD-QUOTE-WORDS", "THREAD-BEFORE", "THREAD-AFTER", "THREAD-OLD-QUOTE"), true),
+      anchorTable.change("anchor:replyquote", anchorRow("REPLY-QUOTE-WORDS", "REPLY-BEFORE", "REPLY-AFTER", "REPLY-OLD-QUOTE"), true),
+    ],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "comment.create",
+    do: [
+      threadTable.change("thread:reply-thread", { on: "task:reply-task", "anchors/anchor:threadquote": true, last: "comment:reply-bob", covered: {} }, true),
+      commentTable.change("comment:reply-root", { thread: "thread:reply-thread", after: null, about: "anchor:threadquote", said: { text: "ROOT-COMMENT-GOES", names: [] } }, true),
+    ],
+  });
+  await orbit.store.commit({
+    by: { person: "bob" }, via: "window", op: "comment.reply",
+    do: [commentTable.change("comment:reply-bob", { thread: "thread:reply-thread", after: "comment:reply-root", about: "anchor:replyquote", said: { text: "BOB-COLLEAGUE-REPLY", names: [] } }, true)],
+  });
+  await orbit.still();
+
+  const preview = (await orbit.me.call(previewErase, { targets: [{ of: tasks.id, key: "task:reply-task" }] })).out;
+  deepStrictEqual(preview.items.map(one => one.key).sort(), ["comment:reply-root", "task:reply-task"], "thread, colleague reply and both anchors stay");
+  const rights = preview.staying?.find(entry => entry.kind === "comments" && entry.why === "rights");
+  ok(rights, "the colleague reply is named as staying");
+  strictEqual(rights.count, 1);
+  for (const stayed of ["thread:reply-thread", "anchor:threadquote", "anchor:replyquote"]) {
+    ok(preview.stayingTargets?.some(one => one.key === stayed), stayed + " is kept through the staying reply");
+  }
+
+  await orbit.me.call(eraseNow, reviewedErase(preview), { press: orbit.press() });
+  await orbit.still();
+
+  strictEqual(hasTextAnywhere(disk, local, "REPLY-TASK-TITLE"), false);
+  strictEqual(hasTextAnywhere(disk, local, "ROOT-COMMENT-GOES"), false);
+  strictEqual(orbit.me.get(threads, "thread:reply-thread")?.on, "task:reply-task");
+  strictEqual(orbit.me.get(comments, "comment:reply-bob")?.said.text, "BOB-COLLEAGUE-REPLY");
+  strictEqual(orbit.me.get(passages, "anchor:threadquote")?.read?.words, "THREAD-QUOTE-WORDS");
+  strictEqual(orbit.me.get(passages, "anchor:replyquote")?.read?.words, "REPLY-QUOTE-WORDS");
+  ok(hasTextAnywhere(disk, local, "THREAD-QUOTE-WORDS"));
+  ok(hasTextAnywhere(disk, local, "REPLY-QUOTE-WORDS"));
+});
 test("erasing a private task erases its comment thread and orphaned quoted passage in one pass", { tags: ["anchor.restart", "store.erase-copies"] }, async t => {
   const { orbit, disk, local } = await open(t, { seed: 811, carrierKind: "none" });
   const taskTable = orbit.store.table(tasks);
@@ -481,4 +581,69 @@ test("erasing a private task erases its comment thread and orphaned quoted passa
   }
   strictEqual(orbit.me.get(passages, "anchor:taskquote"), undefined);
   strictEqual(orbit.me.get(seen, "anchor:taskquote"), undefined);
+});
+
+test("a new reference to an anchor between preview and eraseNow stops with stale and keeps the anchor", { tags: ["anchor.restart", "store.erase-copies", "store.erase-shared"] }, async t => {
+  const { orbit, disk, local } = await open(t, { seed: 809, workspace: "team" });
+  const taskTable = orbit.store.table(tasks);
+  const threadTable = orbit.store.table(threads);
+  const commentTable = orbit.store.table(comments);
+  const anchorTable = orbit.store.table(passages);
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "tasks.create",
+    do: [taskTable.change("task:race", { title: "RACE-TASK", ...taskBase }, true)],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "anchor.create",
+    do: [
+      anchorTable.change("anchor:racequote", anchorRow("RACE-QUOTE-WORDS", "RACE-BEFORE", "RACE-AFTER", "RACE-OLD-QUOTE"), true),
+      anchorTable.change("anchor:racequote2", anchorRow("RACE-TWO-WORDS", "RACE-TWO-BEFORE", "RACE-TWO-AFTER", "RACE-TWO-OLD-QUOTE"), true),
+    ],
+  });
+  await orbit.store.commit({
+    by: { person: "ann" }, via: "window", op: "comment.create",
+    do: [
+      threadTable.change("thread:race-one", { on: "task:race", "anchors/anchor:racequote": true, last: "comment:race-one", covered: {} }, true),
+      commentTable.change("comment:race-one", { thread: "thread:race-one", after: null, about: "anchor:racequote", said: { text: "RACE-ONE-COMMENT", names: [] } }, true),
+      threadTable.change("thread:race-two", { on: "task:race", "anchors/anchor:racequote2": true, last: "comment:race-two", covered: {} }, true),
+      commentTable.change("comment:race-two", { thread: "thread:race-two", after: null, about: "anchor:racequote2", said: { text: "RACE-TWO-COMMENT", names: [] } }, true),
+    ],
+  });
+  await orbit.still();
+
+  const first = (await orbit.me.call(previewErase, { targets: [{ of: threads.id, key: "thread:race-one" }] })).out;
+  deepStrictEqual(first.items.map(one => one.key).sort(), ["anchor:racequote", "comment:race-one", "thread:race-one"]);
+  await privateCommit(orbit, {
+    by: { person: "ann" }, via: "window", op: "tasks.create",
+    do: [taskTable.change("task:late-private", { title: "LATE-PRIVATE-TASK", "passages/anchor:racequote": { anchor: "anchor:racequote", words: "RACE-REF-WORDS" }, ...taskBase }, true)],
+  });
+  await orbit.still();
+  await rejects(
+    Promise.resolve(orbit.me.call(eraseNow, reviewedErase(first), { press: orbit.press() })),
+    { code: "stale" },
+    "a new private task pointing at the reviewed anchor stops the erase",
+  );
+  ok(orbit.me.get(passages, "anchor:racequote"), "the anchor is preserved");
+  ok(hasTextAnywhere(disk, local, "RACE-QUOTE-WORDS"));
+  ok(orbit.me.get(threads, "thread:race-one"));
+  ok(orbit.me.get(comments, "comment:race-one"));
+
+  const second = (await orbit.me.call(previewErase, { targets: [{ of: threads.id, key: "thread:race-two" }] })).out;
+  deepStrictEqual(second.items.map(one => one.key).sort(), ["anchor:racequote2", "comment:race-two", "thread:race-two"]);
+  await privateCommit(orbit, {
+    by: { person: "ann" }, via: "window", op: "comment.create",
+    do: [
+      threadTable.change("thread:late-private", { on: "task:race", "anchors/anchor:racequote2": true, last: "comment:late-private", covered: {} }, true),
+      commentTable.change("comment:late-private", { thread: "thread:late-private", after: null, about: "anchor:racequote2", said: { text: "LATE-PRIVATE-COMMENT", names: [] } }, true),
+    ],
+  });
+  await orbit.still();
+  await rejects(
+    Promise.resolve(orbit.me.call(eraseNow, reviewedErase(second), { press: orbit.press() })),
+    { code: "stale" },
+    "a new private thread and comment pointing at the reviewed anchor stop the erase",
+  );
+  ok(orbit.me.get(passages, "anchor:racequote2"), "the second anchor is preserved");
+  ok(hasTextAnywhere(disk, local, "RACE-TWO-WORDS"));
+  ok(orbit.me.get(threads, "thread:race-two"));
 });

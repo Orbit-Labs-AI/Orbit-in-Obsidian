@@ -16,7 +16,7 @@ export const eraseLimits = {
 export const eraseScopes = ["private", "shared"] as const;
 export type EraseScope = typeof eraseScopes[number];
 
-export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads"] as const;
+export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads", "anchor.passages"] as const;
 export const canEraseShared = (of: string): boolean => (eraseSharedCollections as readonly string[]).includes(of);
 
 export const erasePlatforms = {

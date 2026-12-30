@@ -22,7 +22,7 @@ Refusal codes declared by the kernel and by module operations.
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 42 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
-| `not-allowed` | This setting is locked by the team. | 23 |
+| `not-allowed` | This setting is locked by the team. | 26 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -739,7 +739,10 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`agent.keep-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.place-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.md) | Only Orbit itself records this |
+| `not-allowed` | [`anchor.scrub-seen`](anchor.md) | Only Orbit itself removes remembered passage places. |
 | `not-allowed` | [`comment.resolve`](comment.md) | You cannot resolve these threads together. |
+| `not-allowed` | [`inbox.scrub-reports`](inbox.md) | Only Orbit itself removes completion reports. |
+| `not-allowed` | [`inbox.scrub-snapshots`](inbox.md) | Only Orbit itself cleans cached inbox views. |
 | `not-allowed` | [`logs.record-incident`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.record-run`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.scrub-incidents`](logs.md) | Only Orbit itself records program log entries. |
