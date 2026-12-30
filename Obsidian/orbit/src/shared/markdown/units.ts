@@ -87,19 +87,28 @@ const unitsUnder = perObject((root: Block): readonly Block[] => {
   return units
 })
 
+function indexBy<T>(groups: Map<string, T[]>, key: string, item: T) {
+  const group = groups.get(key)
+  if (group) group.push(item)
+  else groups.set(key, [item])
+}
+
 export const unitsOf = perObject((tree: MarkdownTree): Units => {
   const all: Unit[] = [], of = new Map<Block, Unit>(), by = new Map<string, Unit[]>()
   for (const root of tree.roots) for (const block of unitsUnder(root)) {
-    const unit = new Placed(tree, block, all.length, keyOf(tree, block)), twins = by.get(unit.key)
+    const unit = new Placed(tree, block, all.length, keyOf(tree, block))
     all.push(unit)
     of.set(block, unit)
-    if (twins) twins.push(unit); else by.set(unit.key, [unit])
+    indexBy(by, unit.key, unit)
   }
   return { tree, all, of, by }
 })
 
-export const byWhole = perObject((tree: MarkdownTree): ReadonlyMap<string, readonly Unit[]> =>
-  Map.groupBy(unitsOf(tree).all, unit => wholeOf(tree, unit.block)))
+export const byWhole = perObject((tree: MarkdownTree): ReadonlyMap<string, readonly Unit[]> => {
+  const by = new Map<string, Unit[]>()
+  for (const unit of unitsOf(tree).all) indexBy(by, wholeOf(tree, unit.block), unit)
+  return by
+})
 
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}"
 const WORD = new RegExp(`[${CJK}]+|[[\\p{L}\\p{N}_]--[${CJK}]]+`, "gv"), IS_CJK = new RegExp(`^[${CJK}]`, "u")
@@ -139,7 +148,7 @@ export function containment(a: ReadonlySet<string>, b: ReadonlySet<string>): num
  */
 export function likenessIn(units: Units): (words: ReadonlySet<string>) => { readonly like: (unit: Unit) => number; readonly holds: (unit: Unit) => number } {
   const { tree, all } = units, places = new Map<string, number[]>()
-  for (const { block, index } of all) for (const word of wordsOf(tree, block)) { const at = places.get(word); if (at) at.push(index); else places.set(word, [index]) }
+  for (const { block, index } of all) for (const word of wordsOf(tree, block)) indexBy(places, word, index)
   return words => {
     const shared = new Uint32Array(all.length)
     for (const word of words) for (const index of places.get(word) ?? []) shared[index]!++
@@ -191,10 +200,7 @@ function bandsFor(tree: MarkdownTree, group: string): readonly Map<string, Unit[
       if (groupOf(unit.block) !== group) continue
       const sk = sketchOf(tree, unit.block)
       if (sk.length < SLOTS) continue
-      for (let b = 0; b < BANDS; b++) {
-        const pairKey = sk.slice(b * 2, b * 2 + 2), list = bands[b]!.get(pairKey)
-        if (list) list.push(unit); else bands[b]!.set(pairKey, [unit])
-      }
+      for (let b = 0; b < BANDS; b++) indexBy(bands[b]!, sk.slice(b * 2, b * 2 + 2), unit)
     }
     index.groups.set(group, bands)
   }
