@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
 - In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
 - When two devices import the same shared note from dev.23 before syncing, Orbit no longer creates duplicate reviews and access rules or reports conflicts just because each device assigned a different note key.
+- Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
