@@ -310,6 +310,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     desktop,
     signal,
     ...(vault !== undefined ? { vault } : {}),
+    told: words => { if (!signal.aborted) new Notice(words[options.language()]); },
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });

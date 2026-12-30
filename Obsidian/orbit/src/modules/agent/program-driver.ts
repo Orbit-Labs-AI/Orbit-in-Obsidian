@@ -149,7 +149,8 @@ export class ProgramDriver implements Driver {
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
     if (folder === null) throw without("signed-out");
     const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
-    const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
+    const named = terms.model === OWN_MODEL ? program.name : program.models.find(one => one.model === terms.model)?.name ?? terms.model;
+    const activity = this.#context.say({ zh: `正在用 ${named} 回答`, en: `Answering with ${named}` }).slice(0, crewLimits.maxActivity);
     await part.progress(activity);
     const heard = await this.#ask(
       { request: part.request, run: part.run, signal: part.signal, terms },
