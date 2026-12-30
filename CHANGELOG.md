@@ -195,7 +195,7 @@ Most of the entries in the groups below concern previews of this version.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
 - When a team enforces edit rules, changes that arrive just after startup wait until Orbit can verify the rules. Sync shows the count, and the inbox explains what to do after ten minutes.
-- When a team enforces edit rules and the record of the rules for an arriving change is missing or can't be read, the change waits, your text stays as it is, and Sync says why. Rules switched on by a maintainer who has since left the list keep counting for arriving changes.
+- When a team enforces edit rules and the record of the rules for an arriving change is missing or can't be read, the change waits, your text stays as it is, and Sync says why.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 
