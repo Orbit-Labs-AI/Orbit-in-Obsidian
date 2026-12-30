@@ -347,16 +347,22 @@ export const table: readonly Proof[] = [
         return el.getBoundingClientRect();
       };
       const pick = box(".orbit-table .orbit-stem-pick"), fold = box(".orbit-table .orbit-stem-fold"), sign = box(".orbit-table .orbit-stem-sign");
-      return { gap: sign.left - fold.right, pick: pick.left >= box(".orbit-table-view").left && pick.right <= fold.left };
+      return { gap: sign.left - fold.right, pick: pick.width >= 16 && fold.width >= 16 && pick.left >= box(".orbit-table-view").left && pick.right <= fold.left };
     });
+    await screen.click(await screen.at(".orbit-table .orbit-stem-pick"));
+    await screen.rest(30);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-table-line[data-id="0"]')?.getAttribute("aria-selected")), "true");
+    await screen.click(await screen.at(".orbit-table .orbit-stem-fold"));
+    await screen.rest(30);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-table-line[data-id="0"]')?.getAttribute("aria-expanded")), "false");
     await screen.size(768, 900, true);
     await screen.run(show, 696);
     await screen.rest(120);
     const finger = await screen.run(() => {
       const view = document.querySelector(".orbit-table-view")!.getBoundingClientRect(), due = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="due"]')!, person = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="who"]')!, word = person.querySelector<HTMLElement>(".orbit-editable-word")!;
-      return { day: due.getBoundingClientRect().right <= view.right + 1 && due.scrollWidth <= due.clientWidth, status: document.querySelector('.orbit-table-cell[data-fact="status"]')!.getBoundingClientRect().width, ellipsis: [person, word].some(one => one.scrollWidth > one.clientWidth && getComputedStyle(one).textOverflow === "ellipsis"), person: word.getBoundingClientRect().height };
+      return { day: due.getBoundingClientRect().right <= view.right + 1 && due.scrollWidth <= due.clientWidth, status: document.querySelector('.orbit-table-cell[data-fact="status"]')!.getBoundingClientRect().width, ellipsis: word.scrollWidth > word.clientWidth && getComputedStyle(word).textOverflow === "ellipsis" && getComputedStyle(word).overflowX !== "visible", person: word.getBoundingClientRect().height, target: document.querySelector('.orbit-table-cell[data-fact="status"] .orbit-editable-word')!.getBoundingClientRect().width };
     });
-    assert.ok(margin.gap >= 0 && margin.gap <= 4 && margin.pick && finger.day && finger.status < 100 && finger.ellipsis && finger.person >= 40, JSON.stringify({ margin, finger }));
+    assert.ok(margin.gap >= 0 && margin.gap <= 4 && margin.pick && finger.day && finger.status < 100 && finger.ellipsis && finger.person >= 44 && finger.target >= 44, JSON.stringify({ margin, finger }));
   } },
   { name: "on a tablet a finger sees no acts column at rest, a row is one line high, and a held row opens its acts", async run({ screen }) {
     await screen.size(768, 1000, true);

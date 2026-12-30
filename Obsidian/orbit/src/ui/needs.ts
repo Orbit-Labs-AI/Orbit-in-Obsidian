@@ -30,8 +30,8 @@ export function needing({ life, host }: { readonly life: Life; readonly host: Ho
         const id = cell.dataset.fact!, range = cell.ownerDocument.createRange();
         range.selectNodeContents(cell);
         const { width, height } = range.getBoundingClientRect();
-        /** A cell that has wrapped would like to be wider than it is; how much nobody knows, so its column gets all that it may have. */
-        const need = height > size * 2.2 ? (facts().find(fact => fact.id === id)?.width ?? 0) / TEXT_PX : Math.ceil(width / size * 8 + 1) / 8 + more;
+        const wrapped = height > size * 2.2 && cell.ownerDocument.defaultView?.getComputedStyle(cell).whiteSpace !== "nowrap";
+        const need = wrapped ? (facts().find(fact => fact.id === id)?.width ?? 0) / TEXT_PX : Math.ceil(width / size * 8 + 1) / 8 + more;
         if (width && need > (found[id] ?? 0)) found[id] = need;
       }
       if (Object.keys(found).some(id => found[id] !== needs.peek()[id])) needs.value = found;
