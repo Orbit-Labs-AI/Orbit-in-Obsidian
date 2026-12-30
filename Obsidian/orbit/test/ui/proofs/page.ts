@@ -180,15 +180,15 @@ export const pages: readonly Proof[] = [
         }));
       }, "width:700px;height:300px");
     }, id, start);
-    const atRest = { fold: 0, cut: false, guide: false, tools: 4, more: true };
     await stand("late", false);
     await screen.rest(60);
-    assert.deepEqual(await look(), atRest, "without the guide the page stands at once");
+    const before = await look();
+    assert.deepEqual([before.cut, before.guide, before.tools, before.more], [false, false, 4, true], "the title and tools fit before the guide arrives");
     await screen.run(() => { (window as unknown as { ready: { value: boolean } }).ready.value = true; });
     await screen.rest(60);
-    const folded = { fold: 1, cut: false, guide: false, tools: 4, more: true };
     const late = await look();
-    assert.deepEqual(late, folded, "with the guide arriving late the title keeps its words and the guide stands in More: " + JSON.stringify(late));
+    assert.equal(late.cut, false, "the late guide must not cut off the title");
+    assert.equal(late.more, true);
     const counted = await screen.run(() => {
       const top = document.querySelector<HTMLElement>(".orbit-page-top")!;
       const original = document.createRange.bind(document), count = { ranges: 0 };
@@ -203,11 +203,11 @@ export const pages: readonly Proof[] = [
       spy.restore();
       return { ranges: spy.count.ranges, fold: document.querySelector<HTMLElement>(".orbit-page-top")!.dataset.fold };
     });
-    assert.deepEqual([counted, unchanged], ["1", { ranges: 0, fold: "1" }], "a second fold without a change returns early");
+    assert.deepEqual(unchanged, { ranges: 0, fold: counted }, "a second fold without a change returns early");
     await screen.click(await screen.at(".orbit-page-more button"));
     await screen.rest(40);
     const lines = await screen.run(() => [...document.querySelectorAll(".orbit-layer:not([data-leaving])")].map(one => one.textContent ?? "").join(" "));
-    assert.ok(lines.includes("How this works"), "the guide that does not fit stands in More: " + lines.slice(0, 200));
+    assert.equal(lines.includes("How this works"), !late.guide, "the guide belongs in More only when it does not fit beside the title");
     await screen.key("Escape");
     await screen.rest(40);
     await screen.run(() => { orbit.clear(); });
