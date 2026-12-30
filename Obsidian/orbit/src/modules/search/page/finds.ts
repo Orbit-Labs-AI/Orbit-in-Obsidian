@@ -28,12 +28,36 @@ function factOf({ found, place }: Row): Words | null {
   return parts.length ? said(parts) : null;
 }
 
+const sameMarks = (a: Place["marks"], b: Place["marks"]) =>
+  a.length === b.length && a.every((mark, index) => mark.from === b[index]!.from && mark.to === b[index]!.to);
+
+function shownPlaces(places: readonly Place[]): { place: Place; index: number }[] {
+  const used = new Set<number>();
+  const shown: { place: Place; index: number }[] = [];
+  for (const [index, place] of places.entries()) {
+    if (used.has(index)) continue;
+    used.add(index);
+    if (place.in !== "name") {
+      shown.push({ place, index });
+      continue;
+    }
+    const twin = places.findIndex((other, at) =>
+      !used.has(at) && other.in === "text" && other.excerpt === place.excerpt && sameMarks(other.marks, place.marks));
+    if (twin >= 0) {
+      used.add(twin);
+      shown.push({ place: { ...place, at: places[twin]!.at }, index });
+    } else shown.push({ place, index });
+  }
+  return shown;
+}
+
 export function findRows(found: readonly Found[]): Row[] {
   return found.flatMap(one => {
     const id = JSON.stringify([one.kind, one.item ?? one.file]);
-    const rows: Row[] = [{ id, parent: null, found: one, place: one.places[0] }];
-    for (const [index, place] of one.places.entries()) {
-      if (index) rows.push({ id: JSON.stringify([id, place.at, index]), parent: id, found: one, place });
+    const places = shownPlaces(one.places);
+    const rows: Row[] = [{ id, parent: null, found: one, place: places[0]?.place }];
+    for (const { place, index } of places.slice(1)) {
+      rows.push({ id: JSON.stringify([id, place.at, index]), parent: id, found: one, place });
     }
     return rows;
   });

@@ -6,13 +6,14 @@ import { editorModule, fields, type FieldsService } from "../../../src/contracts
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import { taskPassagesDialog, openFromSelection, createTask } from "../../../src/contracts/task.ts";
-import { offer, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { dialogs, offer, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note with words.\n";
@@ -53,6 +54,7 @@ test("task wire loads and opens the passages dialog", async () => {
   });
   const connected = registeredModules.filter(m => ["access", documentModule.id, editorModule.id, "task", "project", "detail"].includes(m.of.id));
   device = new WiredDevice(world, [...servicesKit.modules, ...connected, anchorStand], "me", () => servicesKit.setup({ workspace: { kind: "solo", name: "" }, services: [offer(screens, makeScreens()), offer(fields, fakeFields)] }));
+  const env = domHost();
   try {
     servicesKit.files.put(NOTE_A, NOTE_BODY);
     servicesKit.files.flush();
@@ -75,7 +77,33 @@ test("task wire loads and opens the passages dialog", async () => {
     const made = await world.finish(me.call(createTask, { title: "From passage", passages: picks.map(({ at, since, span }) => ({ at, since, ...(span ? { span } : {}) })) }));
     assert.equal(me.get(tasks, made.out.tasks[0] as TaskKey)!.passages.length, 1);
     assert.ok(picks[0]!.words.length > 0);
+
+    let dialogDraw: ((screen: unknown, stay: unknown) => void) | undefined;
+    const stopDialogs = me.items(dialogs, items => { dialogDraw = items.find(one => one.id === taskPassagesDialog.id)?.code as typeof dialogDraw; });
+    await world.run();
+    stopDialogs();
+    assert.ok(dialogDraw, "the passages dialog is contributed");
+    const el = env.win.document.createElement("div");
+    env.win.document.body.appendChild(el);
+    const end = new AbortController();
+    let closed = 0;
+    const screen = { el, host: env.host, signal: end.signal, input: last.input, title() {}, close() { closed += 1; }, pressed: () => undefined };
+    dialogDraw(screen, device.orbit.stay(me, end.signal));
+    env.flushFrames();
+    const field = el.querySelector<HTMLTextAreaElement>(".orbit-writing-field textarea");
+    assert.ok(field, "the task title is a WritingField");
+    field.value = "**From** [[Notes/A|passage]] $x^2$";
+    field.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+    env.flushFrames();
+    const create = [...el.querySelectorAll<HTMLButtonElement>("button")].find(one => one.textContent?.trim() === "Create task");
+    assert.ok(create, "the create button stands in the dialog");
+    create.click();
+    for (let turn = 0; turn < 8; turn += 1) { await world.run(); await new Promise(done => setImmediate(done)); env.flushFrames(); }
+    assert.equal(closed, 1, "creating the task closes the dialog");
+    assert.ok([...me.all(tasks)].some(one => one.title === "**From** [[Notes/A|passage]] $x^2$"), "the task keeps the formatted title");
+    end.abort();
   } finally {
+    env.dispose();
     if (device.orbit) await device.close();
     await servicesKit.dispose();
   }

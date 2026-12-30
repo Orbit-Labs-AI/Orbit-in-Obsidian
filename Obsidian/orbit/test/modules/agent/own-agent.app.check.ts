@@ -6,7 +6,7 @@ import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders 
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
-import { VIEW } from "../comment/side-walk.ts";
+import { COMMENT_BOX, composerFocused, SURFACE } from "../../kit/comment-surface.ts";
 
 export const appParts = ["comment", "passage", "note", "task", "restart", "phone"] as const;
 const { part, shots } = appCheckArgs(appParts), providers = new StandInProviders(), server = await providers.serve();
@@ -99,12 +99,7 @@ const into = async (field: string, words: string) => {
   await hand.type(words);
 };
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
-const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
-const COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
-const composerFocused = (surface: string) => {
-  const active = document.activeElement as HTMLElement | null;
-  return !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
-};
+
 const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
     await hand.run(async () => {

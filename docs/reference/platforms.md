@@ -134,7 +134,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `calendar.dialog` | My reminders: status count and command | Tablet, Phone | Another way | use the My reminders command; phones have no status bar |
+| `calendar.dialog` | My reminders: status-bar bell and command | Tablet, Phone | Another way | use the My reminders command; phones have no status bar |
 | `calendar.file` | Save the calendar as an .ics file | Tablet, Phone | Another way | the file is put into the vault and shared from there |
 
 ### Link cards (`card`)
