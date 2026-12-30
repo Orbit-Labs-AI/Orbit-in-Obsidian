@@ -17,6 +17,8 @@ The sequence is fixed: creating a task starts one request per rule. AlphainO rea
 
 Private tasks, undoing a change, and tasks made by an agent or another automation don’t start a request. Each rule can start at most 20 requests in 24 hours. A request that can’t start within a day is skipped.
 
+A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version; later changes count for new projects or when a project explicitly upgrades. With a template bound, finishing a task, closing the project or publishing a note waits at a gate that says in one sentence what is missing and who can approve it. Templates with steps only a person may approve, or steps decided by a review or a decision, cannot be waived by an exception.
+
 ## Keep a yes for yourself
 
 An agent can draft a rule, but only you can turn it on. That gives permission for repeated requests without asking you each time. If you change the wording, choose **Turn on** to approve the new request. If the model or account no longer matches, check the new terms and turn the rule on again.
