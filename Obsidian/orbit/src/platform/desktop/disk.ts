@@ -1,7 +1,7 @@
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { rootMigration, sameBytes } from "../host/migrate-root.ts";
-import { listing, partial, parts, type Storage } from "../host/disk.ts";
+import { listing, partial, parts, type Storage, type WriteCheck } from "../host/disk.ts";
 import type { Retry } from "./busy.ts";
 import { removeFile, replaceFile } from "./replace-file.ts";
 
@@ -97,7 +97,7 @@ export function computer(root: string, skipped?: (path: string) => void, retry: 
     return true;
   }
 
-  function checks(confirm?: () => void) {
+  function checks(confirm?: WriteCheck) {
     return {
       ...retry, ...(confirm && { confirm }), flush,
       async check(name: string, create = false) { await physical(relative(root, name).split(sep), create); },

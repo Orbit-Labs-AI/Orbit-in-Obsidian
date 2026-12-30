@@ -1,6 +1,6 @@
 import { legacyOrbitRoot, orbitRoot } from "../../shared/orbit-root.ts";
 import type { DataAdapter } from "obsidian";
-import type { Setup } from "../../kernel/index.ts";
+import { markUnpublished, Refusal, type Clock, type Setup } from "../../kernel/index.ts";
 import { hash, random } from "./device.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
@@ -150,9 +150,20 @@ export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mk
   }
 }
 
-export function monitor(adapter: VaultFiles, config: string, name: string, restart: () => void) {
+export function monitor(adapter: VaultFiles, config: string, name: string, restart: () => void, clock: Pick<Clock, "wait">) {
   const markers: readonly (readonly [string, RegExp])[] = [...signs(config), [orbitRoot, marked], [legacyOrbitRoot, marked]];
   let mode: "opening" | "solo" | "checking" | "team" | "stopped" = "opening", revision = 0;
+  let checking: Promise<Setup["workspace"]> | undefined;
+  async function waitForCheck(check: Promise<Setup["workspace"]>) {
+    const stop = new AbortController();
+    try {
+      const space = await Promise.race([check, clock.wait(10_000, stop.signal)]);
+      if (!space) throw markUnpublished(new Refusal("read-only", {
+        en: "Orbit could not finish checking this vault for team data. Nothing was saved. Try again.",
+        zh: "Orbit 未能完成对仓库中团队数据的检查。这次没有保存，请重试。",
+      }));
+    } finally { stop.abort(); }
+  }
   async function open() {
     for (;;) {
       const before = revision, answer = await workspace(adapter, config, name);
@@ -167,6 +178,7 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
   return {
     open,
     paused: () => mode === "checking" || mode === "stopped",
+    pending: () => mode === "checking" && checking ? waitForCheck(checking) : undefined,
     arrived(path?: string) {
       if (mode === "team" || mode === "stopped") return;
       const lower = path?.toLowerCase();
@@ -175,7 +187,7 @@ export function monitor(adapter: VaultFiles, config: string, name: string, resta
       revision++;
       if (mode !== "solo") return;
       mode = "checking";
-      void open();
+      checking = open();
     },
   };
 }

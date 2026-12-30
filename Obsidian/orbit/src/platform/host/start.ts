@@ -330,7 +330,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       options.restart();
       tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder}, ${legacyPrivateFolder} and the vault history before sharing.`,
         zh: `检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 ${privateFolder}、${legacyPrivateFolder} 和仓库历史。` });
-    });
+    }, time);
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
     const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
     const git = gitHost?.carrier;
@@ -473,7 +473,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       return { host, orbit: opened, pictures, pendingIdentity, changePerson: chooseFirst, close };
     }
 
-    const storage = guarded(place.files, memory.writable, tell, status.paused);
+    const storage = guarded(place.files, memory.writable, tell, status);
     const writable = memory.writable();
     const account = roster ? await profileFor(memory.local, roster) : { prefix: "" };
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : (writable ? memory.local : projection());

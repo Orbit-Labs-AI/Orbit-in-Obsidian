@@ -11,6 +11,12 @@ All notable changes to Orbit in Obsidian are recorded here, newest first. The fo
 
 Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). Changelogs of the earlier separate plugins stay linked under [Earlier release lines](#earlier-release-lines) and are not copied here.
 
+## [Unreleased]
+
+### Fixed
+
+- In a new vault, asking AlphainO about selected text opens the chat on the first press and shows progress while you wait.
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 This is a development build. Try it in a test vault first, back up a real vault before you open it with this build, and read [what does not work yet](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet).

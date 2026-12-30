@@ -2,13 +2,16 @@ import type { Menu, MenuItem, Plugin } from "obsidian";
 import { ribbonRegistration } from "../../contracts/layout.ts";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
+import { h, type Ground } from "../component.ts";
 import type { Host } from "../host.ts";
+import { mount } from "../mount.ts";
+import { LoadingState } from "../parts/loading-state/loading-state.ts";
 import { asWritten, inLanguage, pair, type Language, type Words } from "../words.ts";
 import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
-type Go = (press: Gesture | undefined) => Promise<unknown>;
+type Go = (press: Gesture | undefined, ground?: Ground) => Promise<unknown>;
 /** A press on a way: it is asked again then, and what is refused rejects. */
 export type Press = (way: AnyWay, about: Json | undefined, event: unknown) => Promise<void>;
 export type LinkSpot = { readonly path: string; readonly line: number };
@@ -57,7 +60,13 @@ export function ask(offers: Offers, { data: { invokes, input, needs } }: AnyWay,
   const given = over(input, over(active, fitted)), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
-  if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
+  if (whole) return async (press, ground) => {
+    const progress = ground && mount(ground.host, ground.win.peek().document.body, () =>
+      h(LoadingState, { kind: "inline", deadline: 0, status: pair(invokes.name) }));
+    progress?.element.classList.add("orbit-way-progress");
+    try { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); }
+    finally { progress?.end(); }
+  };
   const dialog = dialogs.find(({ what }) => (what.data as DialogData).main === invokes), start = dialog && taken((dialog.what.data as DialogData).input, given);
   return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
 }

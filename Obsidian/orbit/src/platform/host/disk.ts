@@ -11,14 +11,30 @@ interface Scan {
   confirm?(): void;
 }
 
+export interface WriteCheck {
+  (): void;
+  pending?(): Promise<void> | undefined;
+}
+
+export async function publishChecked(check: WriteCheck | undefined, verify: (() => Promise<void>) | undefined, publish: () => Promise<void>) {
+  for (;;) {
+    if (verify) await verify();
+    const pending = check?.pending?.();
+    if (!pending) break;
+    await pending;
+  }
+  check?.();
+  await publish();
+}
+
 export interface Storage {
   readonly keeps: "power" | "app";
-  confirm?(): void;
+  confirm?: WriteCheck;
   list(folder: string, cleanBefore?: number, also?: string, scan?: Scan): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
-  write(path: string, text: string, confirm?: () => void): Promise<void>;
+  write(path: string, text: string, confirm?: WriteCheck): Promise<void>;
   readBytes?(path: string): Promise<Uint8Array | undefined>;
-  writeBytes?(path: string, bytes: Uint8Array, confirm?: () => void): Promise<void>;
+  writeBytes?(path: string, bytes: Uint8Array, confirm?: WriteCheck): Promise<void>;
   stat?(path: string): Promise<{ readonly bytes: number; readonly changed: number } | undefined>;
   remove(path: string, confirm?: () => void): Promise<void>;
 }
@@ -196,14 +212,15 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
   const full = (path: string) => parts(path).join("/");
   const run = byTarget(), displaced = new Map<string, string>();
 
-  async function ensureParent(names: string[], confirm?: () => void) {
+  async function ensureParent(names: string[], confirm?: WriteCheck) {
     let dir = "";
     for (const part of names) {
       dir = dir ? dir + "/" + part : part;
       if (!await adapter.stat(dir)) {
-        confirm?.();
-        try { await adapter.mkdir(dir); }
-        catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
+        await publishChecked(confirm, undefined, async () => {
+          try { await adapter.mkdir(dir); }
+          catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
+        });
       }
     }
     return dir;
@@ -248,7 +265,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
     await adapter.remove(old);
   }
 
-  async function publish(path: string, value: string | Uint8Array, confirm?: () => void) {
+  async function publish(path: string, value: string | Uint8Array, confirm?: WriteCheck) {
     const binary = typeof value !== "string";
     let target = "", tmp = "", old = "", previous: string | undefined, replacing = false, publishing = false;
     try {
@@ -260,19 +277,19 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       old = tmp.slice(0, -4) + "old." + name;
       if (!binary) previous = await read(target);
       replacing = binary ? (await adapter.stat(target))?.type === "file" : previous !== undefined;
-      confirm?.();
-      if (binary) await adapter.writeBinary!(tmp, value.slice().buffer);
-      else await adapter.write(tmp, value);
+      await publishChecked(confirm, undefined, () => binary ? adapter.writeBinary!(tmp, value.slice().buffer) : adapter.write(tmp, value));
       if (replacing) {
-        if (!binary && await adapter.read(target) !== previous) throw new Error("Record changed during save");
-        confirm?.();
-        await adapter.rename(target, old);
-        if (!binary && await adapter.read(old) !== previous) throw new Error("Record changed during save");
+        await publishChecked(confirm, async () => {
+          if (!binary && await adapter.read(target) !== previous) throw new Error("Record changed during save");
+        }, () => adapter.rename(target, old));
       }
-      if (await adapter.stat(target)) throw new Error("Record appeared during save");
-      confirm?.();
-      publishing = true;
-      await adapter.rename(tmp, target);
+      await publishChecked(confirm, async () => {
+        if (replacing && !binary && await adapter.read(old) !== previous) throw new Error("Record changed during save");
+        if (await adapter.stat(target)) throw new Error("Record appeared during save");
+      }, () => {
+        publishing = true;
+        return adapter.rename(tmp, target);
+      });
       if (binary) {
         const saved = new Uint8Array(await adapter.readBinary!(target));
         if (saved.length !== value.length || !saved.every((byte, i) => byte === value[i])) throw new Error("Unverified replacement");

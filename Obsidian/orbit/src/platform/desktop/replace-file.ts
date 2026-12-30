@@ -2,7 +2,7 @@ import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { markUnpublished } from "../../kernel/index.ts";
-import { byTarget, partial } from "../host/disk.ts";
+import { byTarget, partial, publishChecked, type WriteCheck } from "../host/disk.ts";
 import { retryBusy, type Retry } from "./busy.ts";
 
 interface OpenFile {
@@ -22,7 +22,7 @@ export interface FileSystem {
 
 interface Checks extends Retry {
   check?(name: string, create?: boolean): Promise<void>;
-  confirm?(): void;
+  confirm?: WriteCheck;
   beforeCommit?(): Promise<void>;
   flush?(dir: string): Promise<void>;
 }
@@ -83,6 +83,8 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
     const dir = dirname(place), temporary = join(dir, partial());
     let opened: Stats | undefined, prepared: Stats | undefined, uncertain = false;
     try {
+      const pending = options.confirm?.pending?.();
+      if (pending) await pending;
       options.signal?.throwIfAborted();
       options.confirm?.();
       await options.check?.(place, true);
@@ -103,7 +105,7 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
       }
       const staged = prepared = await files.lstat(temporary);
       if (opened.ino !== staged.ino || opened.dev !== staged.dev || staged.size !== bytes.byteLength) throw new Error("Staged file changed");
-      await retryBusy(async () => {
+      await retryBusy(() => publishChecked(options.confirm, async () => {
         if (options.check) {
           await options.check(temporary);
           await options.check(place);
@@ -112,8 +114,8 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         await unchanged(files, place, before);
         if (before) await files.access(place, fs.constants.W_OK);
         options.signal?.throwIfAborted();
-        options.confirm?.();
-        await options.beforeCommit?.();
+      }, async () => {
+        if (options.beforeCommit) await options.beforeCommit();
         try { await files.rename(temporary, place); }
         catch (error) {
           let stillStaged: Stats | undefined;
@@ -126,7 +128,7 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
             throw new Error("Could not confirm the replacement", { cause: error });
           }
         }
-      }, options.signal, options.wait);
+      }), options.signal, options.wait);
     } catch (error) {
       try {
         if (opened) {

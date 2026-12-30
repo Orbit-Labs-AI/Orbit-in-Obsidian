@@ -575,7 +575,7 @@ export class Shell extends Component {
   readonly #press: Press = async (way, about, event) => {
     const offers = this.#offersNow(true), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
-    await go(this.pressed(event));
+    await go(this.pressed(event), this.here);
   };
   #told(work: Promise<unknown>, context?: RefusalContext) {
     const { here } = this;
