@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { Guard, GuardReason, Moving } from "../../../../src/contracts/guard.ts";
+import { pathPrivacy, type Guard, type GuardReason, type Moving } from "../../../../src/contracts/guard.ts";
+import { collection, contract, implement, key, operation, Orbit, shape, text, writes, type Module } from "../../../../src/kernel/index.ts";
+import { computer } from "../../../../src/platform/desktop/disk.ts";
+import { device, hash, random } from "../../../../src/platform/host/device.ts";
+import { kernel, type Host as PlatformHost } from "../../../../src/platform/host/kernel.ts";
+import type { Local } from "../../../../src/platform/host/local.ts";
+import { vaultPrivacy } from "../../../../src/platform/host/privacy.ts";
+import { offline } from "../../../../src/platform/host/storage.ts";
+import { Time } from "../../../kernel/store/disk.ts";
 import { shared } from "./two.ts";
 import { simpleGuard } from "./simple-guard.ts";
 
@@ -498,4 +506,215 @@ test("ignore rules that change in a round reach the guard at once, and the round
   for (let round = 0; round < 3 && guard.privacy("Bonus.md") !== "private"; round++) assert.equal((await a.now()).phase, "settled");
   assert.ok(calls > before.calls && generation > before.generation);
   assert.equal(guard.privacy("Bonus.md"), "private");
+});
+
+test("Orbit's own private-folder exclude write keeps known shared notes shared across the write and two full rounds while marking private folders ignored", { tags: ["guard.private-folder", "sync.skipped-files"] }, async t => {
+  const teamHubIgnore = [".obsidian/*", ".trash/", ".DS_Store", "私有/", ""].join("\n");
+  for (const absentBefore of [false, true]) {
+    let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0;
+    const seenPlan: (boolean | null)[] = [];
+    const seenPrivacy: ("private" | "unknown" | "shared")[] = [];
+    const sample = () => {
+      if (!lookup) return;
+      const ignored = lookup("Plan.md");
+      seenPlan.push(ignored);
+      seenPrivacy.push(pathPrivacy("Plan.md", { folder: "", ignored }));
+    };
+    const guard: Guard = {
+      ...simpleGuard,
+      get generation() { return generation; },
+      ignoresChanged(read) { lookup = read; calls++; generation++; sample(); },
+      privacy(path) { return pathPrivacy(path, { folder: "", ignored: lookup?.(path) ?? null }); },
+    };
+    const s = await shared(t, { "Plan.md": "shared\n", ".gitignore": teamHubIgnore });
+    let running = false;
+    const bob = await s.add("Bob", { guard, passed() { if (running) sample(); } });
+    if (absentBefore) await rm(join(bob.root, ".git", "info", "exclude"), { force: true });
+    await bob.now();
+    assert.equal(lookup?.("Plan.md"), false);
+    assert.equal(guard.privacy("Plan.md"), "shared");
+    assert.equal(await bob.carrier.ignored("Orbit-Ob/private/x"), false);
+
+    const beforeCalls = calls, beforeGen = generation;
+    seenPlan.length = 0;
+    seenPrivacy.length = 0;
+    running = true;
+    const timer = setInterval(sample, 5);
+    try {
+      const signal = AbortSignal.timeout(15_000);
+      assert.equal(await bob.carrier.ensurePrivateFolderExcluded(signal), "excluded");
+      sample();
+      assert.equal(lookup?.("Plan.md"), false);
+      assert.equal(guard.privacy("Plan.md"), "shared");
+      assert.equal(lookup?.("Orbit-Ob/private/x"), true);
+      assert.equal(lookup?.("Orbit/private/old.jsonl"), true);
+      assert.equal(guard.privacy("Orbit-Ob/private/x"), "private");
+      assert.equal(await bob.carrier.ignored("Orbit-Ob/private/x"), true);
+
+      await bob.write("Plan.md", "shared v2\n");
+      assert.equal((await bob.now()).phase, "settled");
+      sample();
+      await bob.write("Plan.md", "shared v3\n");
+      assert.equal((await bob.now()).phase, "settled");
+      sample();
+    } finally {
+      clearInterval(timer);
+      running = false;
+    }
+
+    assert.ok(seenPlan.length > 0);
+    assert.ok(seenPlan.every(v => v === false), `Plan.md flickered during own exclude write (absentBefore=${absentBefore}): ${JSON.stringify(seenPlan)}`);
+    assert.ok(seenPrivacy.every(v => v === "shared"), `Plan.md privacy flickered (absentBefore=${absentBefore}): ${JSON.stringify(seenPrivacy)}`);
+    assert.equal(calls, beforeCalls);
+    assert.equal(generation, beforeGen);
+    assert.equal(lookup?.("Orbit-Ob/private/x"), true);
+  }
+});
+
+test("a foreign line in info/exclude at the same moment or later, or removing Orbit's block, makes shared notes unknown until Git is asked", { tags: ["guard.private-folder", "sync.skipped-files"] }, async t => {
+  const teamHubIgnore = [".obsidian/*", ".trash/", ".DS_Store", "私有/", ""].join("\n");
+  const signal = AbortSignal.timeout(15_000);
+
+  // 1. Foreign line already written to info/exclude when Orbit appends its own block (same moment before write)
+  {
+    let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0;
+    let sawUnknownInCallback = false;
+    const guard: Guard = {
+      ...simpleGuard,
+      get generation() { return generation; },
+      ignoresChanged(read) {
+        lookup = read;
+        calls++;
+        generation++;
+        if (read && calls > 1 && pathPrivacy("Plan.md", { folder: "", ignored: read("Plan.md") }) === "unknown") {
+          sawUnknownInCallback = true;
+        }
+      },
+      privacy(path) { return pathPrivacy(path, { folder: "", ignored: lookup?.(path) ?? null }); },
+    };
+    const s = await shared(t, { "Plan.md": "shared\n", ".gitignore": teamHubIgnore });
+    const bob = await s.add("Bob", { guard });
+    await bob.now();
+    assert.equal(guard.privacy("Plan.md"), "shared");
+    const beforeCalls = calls, beforeGen = generation;
+
+    const excludePath = join(bob.root, ".git", "info", "exclude");
+    const beforeBytes = await readFile(excludePath, "utf8");
+    await writeFile(excludePath, beforeBytes + "\nPlan.md\n");
+
+    assert.equal(await bob.carrier.ensurePrivateFolderExcluded(signal), "excluded");
+    assert.ok(calls > beforeCalls && generation > beforeGen);
+    assert.ok(sawUnknownInCallback, "Plan.md must become unknown immediately when a foreign line was added");
+    assert.equal(await bob.carrier.ignored("Plan.md"), true);
+    assert.equal(guard.privacy("Plan.md"), "private");
+  }
+
+  // 2. Foreign line added later after Orbit wrote its block, and reverting Orbit's block
+  {
+    let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0;
+    let sawUnknown = false;
+    const guard: Guard = {
+      ...simpleGuard,
+      get generation() { return generation; },
+      ignoresChanged(read) {
+        lookup = read;
+        calls++;
+        generation++;
+        if (read && calls > 1 && read("Plan.md") === null) sawUnknown = true;
+      },
+      privacy(path) { return pathPrivacy(path, { folder: "", ignored: lookup?.(path) ?? null }); },
+    };
+    const s = await shared(t, { "Plan.md": "shared\n", ".gitignore": teamHubIgnore });
+    const bob = await s.add("Bob", { guard });
+    await bob.now();
+    const excludePath = join(bob.root, ".git", "info", "exclude");
+    const original = await readFile(excludePath);
+    assert.equal(await bob.carrier.ensurePrivateFolderExcluded(signal), "excluded");
+    assert.equal(guard.privacy("Plan.md"), "shared");
+
+    const beforeCalls = calls, beforeGen = generation;
+    const afterOwn = await readFile(excludePath, "utf8");
+    await writeFile(excludePath, afterOwn + "Plan.md\n");
+    assert.equal((await bob.now()).phase, "settled");
+    assert.ok(calls > beforeCalls && generation > beforeGen);
+    assert.ok(sawUnknown, "Plan.md must become unknown until Git is asked after a later foreign edit");
+    assert.equal(guard.privacy("Plan.md"), "private");
+
+    const callsBeforeRevert = calls;
+    await writeFile(excludePath, original);
+    assert.equal((await bob.now()).phase, "settled");
+    assert.ok(calls > callsBeforeRevert);
+    assert.equal(guard.privacy("Plan.md"), "shared");
+    assert.equal(await bob.carrier.ignored("Orbit-Ob/private/x"), false);
+  }
+
+  // 3. End-to-end member private write through Orbit keeps guard.privacy("Plan.md") === "shared" throughout and across two rounds
+  {
+    let lookup: Parameters<Guard["ignoresChanged"]>[0], calls = 0, generation = 0;
+    const observed: ("private" | "unknown" | "shared")[] = [];
+    const guard: Guard = {
+      ...simpleGuard,
+      get generation() { return generation; },
+      ignoresChanged(read) { lookup = read; calls++; generation++; if (read) observed.push(pathPrivacy("Plan.md", { folder: "", ignored: read("Plan.md") })); },
+      privacy(path) { return pathPrivacy(path, { folder: "", ignored: lookup?.(path) ?? null }); },
+    };
+    const s = await shared(t, { "Plan.md": "shared\n", ".gitignore": teamHubIgnore });
+    const bob = await s.add("Bob", { guard });
+    await bob.now();
+    assert.equal(guard.privacy("Plan.md"), "shared");
+
+    const chats = collection({ id: "chat.turns", key: { id: key("turn") }, fields: { body: text(200) }, shownAs: "body", feature: "chat.ask" });
+    const ask = operation({
+      id: "chat.ask", name: { en: "Ask", zh: "提问" }, what: { en: "Ask", zh: "提问" }, feature: "chat.ask",
+      does: "write", agent: "may", says: input => input.body, input: shape({ body: text(200) }), output: key("turn"),
+      writes: [writes(chats, { create: true })],
+    });
+    const chatContract = contract({ id: "chat", name: { en: "Chat", zh: "对话" }, collections: [chats], operations: { ask } });
+    const chatModule: Module = {
+      of: chatContract,
+      load: async () => ({ default: implement(chatContract, () => ({ operations: { ask: (tx, { body }) => tx.create(chats, { body }, { private: true }) } })) }),
+    };
+    const store = new Map<string, unknown>();
+    const local: Local = {
+      async read(keys) { return new Map(keys.filter(k => store.has(k)).map(k => [k, store.get(k)])); },
+      async keys(prefix) { return [...store.keys()].filter(k => k.startsWith(prefix)); },
+      async write(put, remove = []) { for (const k of remove) store.delete(k); for (const [k, v] of put) store.set(k, v); },
+    };
+    const files = computer(bob.root);
+    const host: PlatformHost = {
+      local, ...offline({ ...files, watch() {} }, () => "git"), device: await device(local),
+      person: { id: "bob", name: "Bob" }, clock: new Time(), lacks: null, form: "computer", hash, random,
+      privacy: vaultPrivacy(bob.carrier, () => "git", signal, () => {}, { workspace: "team", hasGitDir: async () => true }),
+    };
+    const orbit = await Orbit.open(kernel(host), [chatModule], { person: "bob", workspace: { kind: "team", name: "TeamHub" } });
+    t.after(() => orbit.close());
+    await orbit.caughtUp();
+    await orbit.part("chat").start();
+
+    const beforeCalls = calls, beforeGen = generation;
+    observed.length = 0;
+    const timer = setInterval(() => { observed.push(guard.privacy("Plan.md")); }, 5);
+    try {
+      const saved = await orbit.me.call(ask, { body: "Explain Plan.md" });
+      assert.equal(orbit.me.get(chats, saved.out)?.body, "Explain Plan.md");
+      observed.push(guard.privacy("Plan.md"));
+      assert.equal(guard.privacy("Plan.md"), "shared");
+      assert.equal(lookup?.("Orbit-Ob/private/x"), true);
+      assert.equal((await bob.now()).phase, "settled");
+      observed.push(guard.privacy("Plan.md"));
+      assert.equal((await bob.now()).phase, "settled");
+      observed.push(guard.privacy("Plan.md"));
+    } finally { clearInterval(timer); }
+
+    assert.ok(observed.length > 0 && observed.every(state => state === "shared"));
+    assert.equal(calls, beforeCalls);
+    assert.equal(generation, beforeGen);
+
+    // Foreign .gitignore change after Orbit's own write still invalidates immediately
+    const callsBeforeGitignore = calls;
+    await bob.write(".gitignore", teamHubIgnore + "Plan.md\n");
+    assert.equal((await bob.now()).phase, "settled");
+    assert.ok(calls > callsBeforeGitignore);
+    assert.equal(guard.privacy("Plan.md"), "private");
+  }
 });
