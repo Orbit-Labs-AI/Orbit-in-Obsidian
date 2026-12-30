@@ -2,48 +2,45 @@
 
 [English](start.md) | 简体中文
 
-Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收进同一个插件。在电脑上新建一个空的测试仓库来安装它，然后从下面五个入门页面里挑一个开始体验。
+在 Obsidian 里安装 Orbit 一个插件，就能管理任务、写评论、记录决策和导出笔记。已经装好了？可以直接[试用这些功能](#先试这五件事)。
 
 ## 开始之前
 
-> 请只在新建的空测试仓库里使用这个版本，不要放进有真实笔记的仓库。如果要在已有旧版 Orbit 的测试仓库中演练切换，请先阅读[从旧版本换过来](earlier.zh-CN.md)，让新版在旧插件旁保持休眠，直到你完成切换。
+> 请只在新建的空测试仓库里使用这个版本，切勿放入真实笔记。要在旧版测试仓库里演练升级，请先[核对切换条件](earlier.zh-CN.md)。
 
-请使用电脑版 Obsidian 1.15.0 或更新版本（macOS、Windows 或 Linux）。可以从发布包里的离线安装程序安装，也可以用只有插件的 ZIP，或从源码构建。
+离线安装程序适用于 macOS、Windows 和 Linux，需要 Obsidian 1.15.0 或更新版本。[在 iPhone 与 iPad 上安装](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/docs/install.zh-CN.md#在-iphone-与-ipad-上安装)时，请从电脑传入插件。
 
 ## 安装 Orbit
 
-请在电脑上完成安装。
+1. 在 Obsidian 左下角打开仓库菜单，选“管理仓库”，再点“创建新仓库”旁的“创建”。取名为 `Orbit Test`，选其他仓库以外的文件夹，创建仓库。打开一次后，完全退出 Obsidian。
+2. 找到随这个版本提供的 `orbit-installer.zip`。如果版本[已经发布](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)，请一并下载该安装包和 `SHA256SUMS`。用同一版本 `SHA256SUMS` 中的对应条目核对 ZIP 的校验值。
+3. 将整个安装包解压到仓库以外的新文件夹，文件放在一起，不要解压里面的 ZIP。macOS 双击 `Install-Orbit.command`，Windows 双击 `Install-Orbit.cmd`。Linux 在解压后的文件夹中运行 `bash ./install.sh`。
+4. 核对仓库的完整路径。只有一个仓库时，在 `Install into this vault? [Y/n]` 处按 Enter 确认，或输入 `n` 停止。有多个仓库时，输入 `Orbit Test` 旁的编号。如果提示退出 Obsidian，请退出后按 Enter，或输入 `q` 停止。安装程序会核对包内的校验值和发布信息，只启用 `orbit`。
+5. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。进入“设置 → 第三方插件”，按提示允许使用第三方插件，确认 Orbit in Obsidian 已开启。
 
-1. 在 Obsidian 左下角打开仓库菜单，选“管理仓库”。在“创建新仓库”旁点“创建”，取个名字（例如 `Orbit Test`），选一个在其他仓库之外的普通文件夹，然后点“创建”。先打开一次这个仓库，再完全退出 Obsidian。使用发布包时，在[发布页面](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)找到 `orbit-installer.zip`，并与同一版本的 `SHA256SUMS` 条目核对。
-2. 把整个安装包解压到仓库之外的新文件夹，并让其中的文件保持在一起；不要打开里面的插件 ZIP。macOS 双击 `Install-Orbit.command`；Windows 双击 `Install-Orbit.cmd`；Linux 在解压后的文件夹里运行 `bash ./install.sh`。
-3. 核对 Obsidian 已知仓库列表中的完整路径。只有一个仓库时，在 `Install into this vault? [Y/n]` 处按 Enter 接受，或输入 `n` 停止。有多个仓库时，输入 `Orbit Test` 旁边的编号。如果提示退出 Obsidian，请退出并按 Enter，或输入 `q` 停止。安装程序会按内置校验值和发布信息核对安装包，并且只启用插件 `orbit`。
-4. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。如有提示，在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，并确认 Orbit in Obsidian 已开启。
+如果 Gatekeeper 或 SmartScreen 拦截了安装程序，请保持系统保护开启，重新核对来源和校验值。
 
-使用只有插件的 ZIP 时，先核对那个文件在发布版 `SHA256SUMS` 中的条目，再按[手动安装](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/docs/install.zh-CN.md#%E6%89%8B%E5%8A%A8%E5%AE%89%E8%A3%85)把其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。从源码构建会生成同样的三个文件到 `Obsidian/orbit/dist/`；命令见[包说明](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/Obsidian/orbit/README.zh-CN.md#%E4%BB%8E%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA)。如果被 Gatekeeper 或 SmartScreen 拦截，请保持系统保护开启，并重新核对下载来源和校验值。
-
-关掉设置后，Orbit 立即就能使用，不会修改你当前的主题。
+如果 ZIP 里只有插件，请核对它在 `SHA256SUMS` 中的条目，再按[手动安装说明](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/docs/install.zh-CN.md#手动安装)把 `orbit` 文件夹复制到 `.obsidian/plugins/`。[从源码构建](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/Obsidian/orbit/README.zh-CN.md#从源码构建)会在 `Obsidian/orbit/dist/` 生成同样的三个文件。
 
 ## 第一个窗口
 
-安装或更新后，Orbit 会直接启动，保留你原来的 Obsidian 主题。新仓库首次启动且尚未启用 Orbit 外观时，角落里只会弹出一条自动消失的轻提示，提供**试试看**（试用后提供**撤销**）让你体验 Orbit 自己的外观，之后不会再出现。平时随时可以在 Obsidian 设置的 Orbit in Obsidian 或命令面板里切换外观（见[语言、外观和正文宽度](settings.zh-CN.md#语言外观和正文宽度)）。
+Orbit 启用后即可使用。首次在这台设备上打开时，**Orbit 可以用了**窗口会介绍从哪里打开各项功能。点**看看第一步怎么走**打开指南，或点**开始使用**打开功能区里的第一项 Orbit 功能。按 Esc 或点关闭按钮即可关掉窗口。如果窗口还开着就退出了 Obsidian，它可能再出现一次。
 
-在一台设备上第一次启动时，会弹出一次**Orbit 可以用了**，告诉你在这台设备上从哪里打开 Orbit。点**看看第一步怎么走**打开指南，或者点**开始使用**自己先看看；按 Esc 或点叉号也能关掉，之后不会再出现。如果这里用过早先的 Orbit，就不会弹出这个窗口；旧插件还开着时，会先请你完成切换（见[从旧版本换过来](earlier.zh-CN.md)）。
+在这台设备上用过旧版 Orbit，启动时就会跳过欢迎提示。部分版本还会显示[使用数据设置](settings.zh-CN.md#发送哪些使用数据)。看过这一页后，只有出现新选项时它才会再打开，标题为**Orbit 更新了**，点**继续**即可关闭。随时可以在命令面板运行**打开指南**。
 
-以后只有某项设置没有合适的默认值、确实需要你决定时，它才会再次弹出，标题是**Orbit 可以用了**，更新带来新选项时是**Orbit 更新了**，只列出新增的部分。平时随时可以在命令面板运行**打开指南**。
+安装和更新都不会更换主题。新仓库还没使用 Orbit 外观时，角落里会出现一次提示，点**试试看**即可换用，试用后可以点**撤销**。提示会自动消失，以后仍可[切换主题](settings.zh-CN.md#语言外观和正文宽度)。
 
 ## 上手步骤和界面导览
 
-指南首页的上方有一份简短的清单：写下一项任务、评论一篇笔记、找到一项设置、熟悉界面。下一步会说明它的用处，并带有一个直接打开对应位置的按钮；旁边的**查看做法**会打开讲解它的页面。真正做完后，这一步会自动标为完成。写过任务和评论后，清单会收成一行，点这一行可以再次展开。
+指南首页列出四步：写下一项任务、评论一篇笔记、找到一项设置、熟悉界面。每一步都会说明用处。可以点按钮直接试用，也可以点**查看做法**读说明。实际完成后，Orbit 会自动打勾。写过任务和评论，清单就会收成一行，点一下即可展开。
 
-**熟悉界面**会开始导览，依次介绍看板、收件箱、评论和决策。卡片开着的时候，你可以直接试用它介绍的位置。随时可以关掉卡片，之后在指南里从停下的地方继续，重启后也一样。已停用的功能不会出现在导览里。
+点**熟悉界面**，依次了解看板、收件箱、评论和决策。已停用的功能会自动跳过。导览卡片开着时就能试用各项操作。随时可以关闭卡片，重启后也能从指南里接着看。
 
-在这台设备上第一次打开某个模块时，还会有一个浮动卡片逐步指出它的主要操作。随时可以关掉；指南里可以重看每个模块的引导，也可以重置，让它们在下次打开时再次出现。
+首次在这台设备上打开模块时，卡片会逐步介绍主要操作。可以随时关闭，在指南里重看，也可以重置引导，让卡片再次出现。
 
-页面和弹窗顶部、设置的分组标题旁都有一个问号，名字是**怎么用**。点它，指南会打开讲解当前内容的那一处。位置不够时，它收在**更多**里。
+页面的**更多**菜单、弹窗工具栏和设置分组标题旁如果有问号，点**怎么用**即可打开指南中对应的章节。
 
 ## 先试这五件事
-
-下面每篇指南各自完整讲解一件事，点开就能跟着做：
 
 - [写下一项任务](tasks.zh-CN.md#写下一项任务)，看看看板怎么安排接下来要做的事。
 - [给笔记写评论](comment.zh-CN.md#写评论)，在文字旁边记想法而不修改正文。
@@ -53,14 +50,16 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 
 ## 更新 Orbit
 
-更新会保留测试仓库里的任务、评论、决策、已解决的讨论、设置和已停用的功能。更新前建议在同步范围外备份测试仓库并保留旧版 zip，万一新版本无法启动可以恢复。
+在同步范围外备份测试仓库，并保留旧版 ZIP。更新会保留任务、评论、已解决的讨论、决策、设置以及各功能的停用状态。
 
-1. 完全退出 Obsidian。
-2. 重新运行新版 `orbit-installer.zip` 里的离线安装程序，或解压仅含插件的 ZIP（`orbit-<version>.zip`），仅用其中的 `main.js`、`manifest.json` 和 `styles.css` 替换测试仓库 `.obsidian/plugins/orbit/` 中的同名文件（保留 `data.json`，不要替换整个文件夹）。macOS 在访达里按 Cmd+Shift+. 显示以点开头的文件夹；Windows 在文件资源管理器里开启显示隐藏项目；Linux 在文件管理器里按 Ctrl+H。
-3. 重新打开 Obsidian。
+1. 完全退出 Obsidian。运行新版离线安装程序，或解压仅含插件的 ZIP（已发布的版本名为 `orbit-<version>.zip`）。
+2. 手动更新时，只替换 `.obsidian/plugins/orbit/` 下的 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json` 和原文件夹。要显示隐藏文件夹，macOS 在访达中按 Cmd+Shift+.，Windows 在文件资源管理器中显示隐藏项目，Linux 按 Ctrl+H。
+3. 重新打开 Obsidian。如果新版连续两次启动失败，Orbit 可以提示你恢复这台电脑上曾正常运行满 30 秒的版本。恢复只替换插件，不替换笔记。必要时，可用旧版 ZIP 再按上述步骤手动安装。
 
 ## 暂停或移除
 
-在“第三方插件”里关掉 Orbit in Obsidian 即可暂停使用，笔记不会受影响。Orbit 的记录放在测试仓库的 `Orbit-Ob/` 文件夹里，请不要手动修改里面的文件。重新开启插件后，任务、评论和决策都会回来。
+在“第三方插件”中关闭 Orbit 即可暂停使用。重新开启后，仍能看到任务、评论和决策。请勿手动修改 `Orbit-Ob/` 中的记录。
 
-如果只删除 `main.js`、`manifest.json` 和 `styles.css`（并关闭 `orbit`），`data.json`、笔记和 `Orbit-Ob/` 都会保留。要彻底删除这个测试仓库里的一切，关闭它并删掉它的文件夹即可。你的其他仓库不受影响，Obsidian 只在这台电脑上为该测试仓库保留一小份本地副本。
+在个人测试仓库中，运行安装程序的卸载命令（`bash ./install.sh --uninstall`，PowerShell 用 `-Uninstall`）会停用 `orbit`，删除三个程序文件，保留 `data.json`、笔记和记录。如果仓库由他人管理，安装程序可能会拒绝卸载。
+
+关闭测试仓库后删除其文件夹，只会删除其中的文件。其他仓库不受影响，这台设备上存放在仓库之外的草稿、缓存和副本也会保留。
