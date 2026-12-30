@@ -40,6 +40,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Joining a team from the guide**: Saying your name in the guide's name step now joins the team under that name and ticks the step only once you have joined, and the join form on **Identity and devices** starts with the name you already gave with its label directly above the field.
+
 - **Team workspace setup with a large log**: When a personal vault holds a log file over 8 MB, setting up a team workspace now says the Git history could not be checked instead of saying the repository already is a team workspace.
 - **Archive folder with spacing**: An archive folder setting with surrounding spaces, backslashes or trailing slashes is read the same way by protection and automatic edits as by archiving.
 - **Git ignore update during a sync**: While a sync is running, **Update Orbit .gitignore rules** waits a few seconds for the sync lock and then says the vault is syncing instead of reporting that setup changed.

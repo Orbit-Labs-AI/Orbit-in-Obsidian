@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { packGuide } from "../../../../scripts/guide-pack.ts";
-import { update } from "../../../../src/contracts/identity.ts";
+import { getIdentity, join, update } from "../../../../src/contracts/identity.ts";
 import { phases, syncStatus, transport, type CarrierState, type Transport } from "../../../../src/contracts/sync.ts";
 import { guideContract, noteSeen } from "../../../../src/contracts/system-guide.ts";
 import { guideTop, openGuide } from "../../../../src/contracts/system-reader.ts";
@@ -10,6 +10,7 @@ import { systemModule } from "../../../../src/contracts/system.ts";
 import { createTask } from "../../../../src/contracts/task.ts";
 import { offer, switchModule, updateSettings, type Orbit } from "../../../../src/kernel/index.ts";
 import { FirstSteps } from "../../../../src/modules/system/guide/first-steps.ts";
+import { commitName } from "../../../../src/modules/system/guide/naming.ts";
 import { steps } from "../../../../src/modules/system/guide/steps.ts";
 import { stops } from "../../../../src/modules/system/guide/stops.ts";
 import { Life } from "../../../../src/ui/life.ts";
@@ -33,6 +34,9 @@ test("alone there are four steps, none about a team or signing in; each is done 
   const { world, device, orbit, follow } = await following(solo), one = await follow(orbit);
   assert.deepEqual(one.rows(), [["task", false], ["comment", false], ["setting", false], ["tour", false]]);
   for (const { step: { name, says } } of one.named()) for (const words of [name, says]) assert.doesNotMatch(`${words.zh} ${words.en}`, TEAM_WORDS);
+  await world.finish(commitName({ workspace: { kind: "solo", name: "" }, call: (op: unknown, input: unknown) => orbit.me.call(op as never, input as never) } as never, "Solo Ann", { press: orbit.press() }));
+  await world.run();
+  assert.equal((await orbit.me.call(getIdentity, {})).out.called, "Solo Ann");
   await world.finish(orbit.me.call(createTask, { title: "Count the terns" }));
   await world.run();
   assert.deepEqual(one.rows()[0], ["task", true], "a task written anywhere counts at once");
@@ -67,12 +71,16 @@ test("a step goes with its module and comes back with it", { tags: ["system.gett
   await device.close();
 });
 
-test("in a team somebody new says his name first, which counts at once, and only his own task counts as his", { tags: ["system.getting-started-guide"] }, async () => {
+test("in a team saying one's name locally does not tick the step before joining, and only one's own task counts as his", { tags: ["system.getting-started-guide", "identity.join"] }, async () => {
   const { world, device, orbit, follow } = await following(team), one = await follow(orbit);
   assert.deepEqual(one.rows(), [["name", false], ["sync", false], ["task", false], ["comment", false], ["setting", false], ["tour", false]]);
   await world.finish(orbit.me.call(update, { called: "Ann" }, { press: orbit.press() }));
   await world.run();
-  assert.deepEqual(one.rows()[0], ["name", true], "the guide stays open while one says one's name");
+  assert.deepEqual(one.rows()[0], ["name", false], "a local name alone is not joining the team");
+  const calls: unknown[] = [];
+  const fakeStay = { workspace: { kind: "team", name: "Birds" }, call: (op: { id: string }, input: unknown) => { calls.push([op.id, input]); return Promise.resolve({ out: {} }); } };
+  await commitName(fakeStay as never, " 林岚 ", { press: undefined });
+  assert.deepEqual(calls, [[join.id, { name: "林岚" }]], "committing the guide name field in a team joins under it");
   await world.finish(orbit.me.call(createTask, { title: "Count the terns" }));
   await world.run();
   assert.deepEqual(one.rows()[2], ["task", true]);
