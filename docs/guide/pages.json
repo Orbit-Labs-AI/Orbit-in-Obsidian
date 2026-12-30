@@ -1968,6 +1968,7 @@
     {
       "id": "automate",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "Let something happen by itself",
       "zh": "让事情自动进行",
       "question": {
