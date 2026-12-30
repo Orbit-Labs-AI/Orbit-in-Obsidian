@@ -350,6 +350,7 @@ export const update = operation({
   writes: [refreshList],
   refuses: { over: identityRefusals.over },
   says: ({ called, device }, language) => language === "zh" ? `改名为“${called ?? device ?? ""}”` : `Change the name to "${called ?? device ?? ""}"`,
+  saysField: "called",
 });
 
 export const updateAgent = operation({

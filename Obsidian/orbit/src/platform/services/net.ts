@@ -30,6 +30,7 @@ export interface NetStats {
 export interface NetController {
   readonly service: Net;
   downloadModel(url: string, offset: number, most: number, signal: AbortSignal): Promise<NetAnswer>;
+  openRelease(url: string, most: number, signal: AbortSignal): Promise<NetAnswer>;
   readonly stats: Readonly<NetStats>;
   readonly enabled: boolean;
   readonly switchedOff: AbortSignal;
@@ -273,6 +274,9 @@ export function createNetController(options: {
     downloadModel(url, offset, most, signal) {
       const headers = offset ? { range: `bytes=${offset}-` } : undefined;
       return start({ url, why: "model.manage-local", most, ...(headers && { headers }) }, signal, true, true);
+    },
+    openRelease(url, most, signal) {
+      return start({ url, why: "model.manage-local", most, redirect: "manual" }, signal, false, true);
     },
     stats,
     get enabled() { return !switchStop.signal.aborted; },

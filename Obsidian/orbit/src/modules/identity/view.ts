@@ -427,8 +427,8 @@ const IdentityPage = component(
         folderBar(),
         !!naming && !!info.key && h(SettingItemRow, { key: "name", icon: "user-round", name: joinWords.name, ...mine && { beside: asWritten(mine.name) } },
           h(ActionRow, { label: joinWords.name }, mine
-            ? h(UnfoldingAction, { icon: "pencil", label: joinWords.change, toward: "start", onPress: () => { naming.begin(mine); mode.value = "join"; } })
-            : h(Button, { label: joinWords.join, tone: "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }))),
+            ? h(UnfoldingAction, { icon: "pencil", label: joinWords.change, toward: "start", onPress: () => { naming.begin(mine, info.called); mode.value = "join"; } })
+            : h(Button, { label: joinWords.join, tone: "main", onPress: () => { naming.begin(mine, info.called); mode.value = "join"; } }))),
         !team && h(
           SettingItemRow,
           { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },

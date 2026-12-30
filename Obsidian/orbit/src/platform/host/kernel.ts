@@ -66,7 +66,7 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
 const images = new WeakMap<Local, Files>();
 
 function whole(files: Pick<Files, "list" | "read" | "write" | "readBytes" | "writeBytes" | "stat" | "remove" | "watch" | "logs">): Files {
-  const split = (): never => { throw new Error("This host only accepts whole writes"); };
+  const split = async (): Promise<never> => { throw new Error("This host only accepts whole writes"); };
   return { ...files, writeWhole: files.write, flush: split, rename: split };
 }
 

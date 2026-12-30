@@ -1480,7 +1480,15 @@ export class Store {
     const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
     if (local && (this.#tables.get(local)?.of.place !== "device" || what.do.some(c => c.in !== local))) throw new Refusal("invalid", "a device change must stay in one device collection");
     if (this.busy(what.do)) throw new Refusal("stale", "an earlier change is being saved");
-    const mine = !local && (privateOnly || this.privateAct(what.cause) || this.privateAct(what.undoes) || what.do.some(c => personal.has(c) || this.privateRecord(c.id)));
+    const skipped = what.skips?.some(id => {
+      if (this.privateAct(id) || this.#order.personal.hasWriter(id)) return true;
+      for (const waiting of this.#order.waiting.get(id) ?? []) {
+        const child = this.#order.blocked.get(waiting)?.[0];
+        if (child && (this.privateAct(child.act) || child.do.some(c => this.privateRecord(c.id)))) return true;
+      }
+      return false;
+    });
+    const mine = !local && (privateOnly || this.privateAct(what.cause) || this.privateAct(what.undoes) || what.do.some(c => personal.has(c) || this.privateRecord(c.id)) || skipped);
     if (mine) {
       if (what.by.person !== this.person || what.do.some(c => !c.made && !this.privateRecord(c.id))) separate();
       for (const c of what.do) this.#pendingIds.add(c.id);

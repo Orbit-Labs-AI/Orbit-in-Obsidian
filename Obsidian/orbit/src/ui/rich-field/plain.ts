@@ -18,6 +18,7 @@ import {
   flattenOneLine,
   isComposingKey,
   isInsideCodeFence,
+  lineKeymap,
   oneLine,
   unlocked,
   type Core,
@@ -481,6 +482,7 @@ export function plainCore(
           autocapitalize: "on",
         }),
         autocompletion({ override: [links, contributed], icons: false }),
+        Prec.highest(keymap.of(lineKeymap)),
         line ? oneLine : [],
         Prec.highest(
           EditorView.domEventHandlers({

@@ -8,6 +8,7 @@ import { invite } from "../../contracts/identity-team.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { archiveFolder, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
+import { transport } from "../../contracts/sync.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
@@ -186,8 +187,10 @@ export default implement(guardModule, (context, caller) => {
     return rules;
   };
   const team = teamProtection(context, maintainersPart, signing.remember, sorting.status, () => current().additional);
+  const live = new Map<string, boolean>();
   const changed = () => {
     generation++;
+    live.clear();
     reviews.clear();
     context.emit(policyChanged, null);
   };
@@ -221,7 +224,39 @@ export default implement(guardModule, (context, caller) => {
   }
   context.defer(maintainersPart.maintainers.watch(changed));
   changed();
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
+  let liveRoad: object | undefined, asking = 0;
+  const privacy: Guard["privacy"] = (path, ignored) => {
+    const answer = ignored !== undefined ? ignored : lookup ? lookup(path) ?? live.get(path) ?? null : false;
+    return context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored: answer });
+  };
+  async function privacyLive(path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>> {
+    const scope = privacy(path);
+    if (scope !== "unknown" || context.signal.aborted || signal?.aborted || privacy(path, false) !== "shared") return scope;
+    if (!context.has(transport)) return "unknown";
+    const road = context.use(transport);
+    if (road !== liveRoad) { liveRoad = road; live.clear(); }
+    if (!road.ignored) return "unknown";
+    const cut = new AbortController();
+    const stop = AbortSignal.any([cut.signal, context.signal, ...(signal ? [signal] : [])]);
+    const { promise, resolve } = Promise.withResolvers<boolean | null>();
+    let done = false;
+    const finish = (value: boolean | null): void => { if (done) return; done = true; resolve(value); };
+    const key = `ignored:${++asking}`;
+    context.work.after(2_000, key, () => { cut.abort(); finish(null); }, context.own);
+    const before = generation;
+    try {
+      void road.ignored(path, stop).then(value => finish(typeof value === "boolean" ? value : null), () => finish(null));
+      const answer = await promise;
+      if (answer === null) return "unknown";
+      if (generation === before) {
+        if (live.size >= 4_096) live.clear();
+        live.set(path, answer);
+      }
+      return privacy(path);
+    } finally {
+      context.work.forget(key);
+    }
+  }
 
   function reviewLosses(direction: Direction, since: string, { missing, earlier, pendingMoves }: Losses, hold: Hold) {
     const now = context.now(), recentFiles = recent[direction], old = reviews.get(direction);
@@ -347,7 +382,7 @@ export default implement(guardModule, (context, caller) => {
       "guard.check": {
       get audit() { return going?.audit; },
       get privacyReady() { return !context.signal.aborted && current().folder !== null; },
-      get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
+      get generation() { return generation; }, get limit() { return rules.limit; }, privacy, privacyLive,
       mayCreate(path, by) {
         if (privacy(path) === "unknown") return undefined;
         const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false };

@@ -86,7 +86,7 @@ const here = () => hand.run(async () => { const { orbit } = (window as any).app.
 const meet = async (seat: Seat) => { await feed(seat); await give(seat); };
 const trusted = async (seat: Seat) => { await feed(seat); await seat.press(trustDevice, { key: (await here()).key }); await give(seat); };
 
-const [pad, phone] = await Promise.all([Seat.at("iPad", { form: "tablet", language: zh ? "zh" : "en" }), Seat.at("iPhone", { form: "phone", language: zh ? "zh" : "en" })]);
+const [pad, phone] = await Promise.all([Seat.at("iPad", { form: "tablet", language: zh ? "zh" : "en", signedLog: true }), Seat.at("iPhone", { form: "phone", language: zh ? "zh" : "en", signedLog: true })]);
 const steps: [string, () => Promise<void>][] = [
   ["alone nothing speaks of another device; then the tablet asks, and a yes by keyboard leaves the focus on its row", async () => {
     if (zh) {
