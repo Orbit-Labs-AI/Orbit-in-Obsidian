@@ -17,7 +17,7 @@ import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import type { CommentIdentity } from "../../../../src/modules/comment/rules.ts";
 import { proofStandIn } from "../../../../src/shared/record-proof.ts";
 import { start } from "../peers.ts";
-import { reactionButton } from "../side-stand.ts";
+import { reactionButton, reactionSign } from "../side-stand.ts";
 import { partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import { createBox } from "../../../../src/modules/mention/box.ts";
@@ -342,7 +342,7 @@ test("an edit draft can be discarded, but its Undo never replaces newer words", 
   assert.equal(one.comment(comment)?.said.text, "初稿");
 });
 
-test("in a personal thread the same buttons change or withdraw my reaction without numbers", { tags: ["comment.react"] }, async t => {
+test("a reaction nobody has given is a quiet act; given, it is a sign beside who and when, without a line of its own or a number in a personal thread", { tags: ["comment.react"] }, async t => {
   const dom = domHost();
   const { one, world } = await start(["me"]);
   t.after(async () => { await one.device.close(); dom.dispose(); });
@@ -350,13 +350,20 @@ test("in a personal thread the same buttons change or withdraw my reaction witho
   const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread });
   t.after(view.dispose);
   await settle(world, dom);
+  const signs = () => view.root.querySelectorAll(".orbit-thread-reaction").length;
+  assert.equal(signs(), 0, "nothing stands there at rest");
   for (const [name, expected] of [["Like", "like"], ["Dislike", "dislike"], ["Dislike", null]] as const) {
     const press = reactionButton(view.root, name);
+    press.focus();
     press.click();
     await settle(world, dom);
     assert.equal(one.comment(comment)!.reactions.me ?? null, expected);
-    assert.equal(press.getAttribute("aria-pressed"), String(expected !== null));
-    assert.doesNotMatch(press.textContent!, /\d/);
+    const sign = reactionSign(view.root, name);
+    assert.equal(sign?.getAttribute("aria-pressed") ?? null, expected && "true");
+    assert.doesNotMatch(sign?.textContent ?? "", /\d/);
+    assert.equal(signs(), expected ? 1 : 0);
+    assert.equal(view.root.querySelector(".orbit-thread-notes"), null, "no line of its own");
+    assert.ok(view.root.querySelector("[data-entry]")!.contains(dom.win.document.activeElement), "the keyboard stays with the entry");
   }
 });
 
@@ -392,7 +399,7 @@ test("partsOf offers Edit only to the author and leaves Copy available in a clos
     });
     const parts = partsOf({
       around: { fileOf: async () => NOTE_KEY },
-      stay: { by: { person: "me" }, wrote: () => commentRow.$.made, isOn: () => false } as any,
+      stay: { by: { person: "me" }, workspace: { kind: "solo" }, wrote: () => commentRow.$.made, isOn: () => false } as any,
       life: {} as any,
       host: dom.host,
       ground: { ...dom.host.home, host: dom.host, view: { own: () => {}, on: () => {}, ended: false } } as any,
@@ -409,7 +416,7 @@ test("partsOf offers Edit only to the author and leaves Copy available in a clos
       attempt: async work => { await work(); return true; },
     });
     const openActs = parts.flatMap(part => part.acts?.(commentRow as any) ?? []);
-    assert.deepEqual(openActs.map(a => a.id), ["copy", "edit", "delete"]);
+    assert.deepEqual(openActs.map(a => a.id), ["copy", "edit", "like", "dislike", "delete"]);
     await openActs[0]!.onPress({} as any);
     assert.equal(copied, "Copy **me**");
 

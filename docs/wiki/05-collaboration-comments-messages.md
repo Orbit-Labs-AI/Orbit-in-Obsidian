@@ -66,7 +66,7 @@ Press Cmd+Shift+M to comment on selected text or Cmd+Shift+K to comment on a blo
 
 If the margin is wide enough, the threads stand beside the text; otherwise you see marks. **Auto-collapse margin comments** controls whether idle threads fold on this device. The sidebar lists the threads of the current note in reading order, also when you switch it to **Everywhere**. If Orbit cannot identify the note yet, the sidebar explains why it lists no comments. A link to **Identity and devices** appears there when a former device awaits confirmation.
 
-Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
+Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Point at a comment, or hold it on a touch screen, and choose **Like** or **Dislike**. The reaction stands beside the name and the time; press it there to withdraw yours.
 
 ### Who can comment and who can read
 

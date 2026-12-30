@@ -80,6 +80,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+- **Like** and **Dislike** no longer stand under every comment. Point at a comment, or hold it on a touch screen, to react; a reaction that somebody has given stands beside the name and the time.
+- **Ask for a reply** on a message now says so when there is nobody else to ask, instead of showing an empty list.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
