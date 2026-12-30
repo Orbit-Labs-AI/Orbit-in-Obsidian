@@ -66,7 +66,7 @@ const checkNoSidewaysScroll = async (selector: string, context: string) => {
 
 const checkNoColleagueWords = async (selector: string, label: string) => {
   const text = await hand.run(sel => document.querySelector<HTMLElement>(sel)?.innerText ?? "", selector);
-  assert.doesNotMatch(text, /同事|成员|分配给|\b(colleagues?|members?|assignees?|roster|everyone)\b/i, `${label} must not show colleague words: ${text}`);
+  assert.doesNotMatch(text, /同事|成员|分配给|请人回复|邀请共同发送|\b(colleagues?|members?|assignees?|roster|everyone|ask for a reply|invite co-senders)\b/i, `${label} must not show colleague words: ${text}`);
 };
 
 const waitDialog = () => hand.until(

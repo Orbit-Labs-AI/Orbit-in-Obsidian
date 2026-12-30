@@ -20,6 +20,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - When it’s your turn to decide, you can save and revise a private suggestion without voting, settling the question or changing any tasks.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+- The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
+- The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
 
 ### Fixed
@@ -60,6 +62,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
+- Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
@@ -79,6 +82,9 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - On a computer, you can now add, check, edit and remove your own model servers in **Model and accounts** without connecting a hosted account.
 - In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
 - From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
+- In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
+- In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
+- Opening the list of notes awaiting review no longer freezes Obsidian.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

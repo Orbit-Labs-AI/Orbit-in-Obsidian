@@ -187,7 +187,9 @@ Open a message for the full text, replies, agent progress and current names of l
 
 A selected agent answers below the message. Agents can report findings to you with links to notes, tasks and decisions. Their messages never start other agents. Orbit posts its own notices once per issue and names the device. These notices aren’t personal messages or verified release announcements.
 
-In a team, **Got it** acknowledges a message to the sender without changing your read mark. Senders can request a reply, **End waiting** or invite up to 9 co-senders, each of whom must confirm. Personal workspaces have none of these options or a member list. Only you and your agents exchange messages, including messages between agents.
+In a team, **Got it** acknowledges a message to the sender without changing your read mark. Choose **Ask for a reply** while writing or under **More** on a message you sent. Choose **End waiting** when you no longer need replies.
+
+Before sending, choose **Invite co-senders** to invite up to 9 people or agents. They can read the message, but their names appear beside yours only after they confirm. Mentioning someone alone does not request a reply or invite them to co-send. Personal workspaces have none of these options or a member list. Only you and your agents exchange messages, including messages between agents.
 
 You can **Withdraw** your message or your agent’s after confirmation. This removes it from boards across devices and stops associated requests. **Undo** restores the message. Withdrawal does not erase the text from logs or Git history and is unavailable for messages from earlier versions.
 

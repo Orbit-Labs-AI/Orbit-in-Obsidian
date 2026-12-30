@@ -11,14 +11,14 @@ type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; log: stri
 declare const held: Held;
 
 /** Four columns; nothing may go to "shut", and going to "b" means something. */
-const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow:auto", more: { few?: true } = {}) => {
+const board = (rows: readonly Row[], style = "height:600px;width:1000px;overflow:auto", more: { few?: true; swim?: boolean } = {}) => {
   const list = orbit.state(rows), log: string[] = [], drawn: string[] = [], id = (row: Row) => row.id, of = (row: Row) => row.of ?? null, lane = (row: Row) => row.lane;
   const facts = [{ id: "who", name: ["谁", "Who"] as const, width: 90, draw: (row: Row) => { drawn.push(row.id); return "沈以宁"; } }, { id: "due", name: ["截止", "Due"] as const, width: 90, draw: () => "1月9日" }];
   const means = (_: Row, to: string) => to === "shut" ? { refused: ["它的笔记读不出来", "Its note cannot be read"] as const } : to === "b" ? ["提交，请人验收", "Hands it in"] as const : ["改到这一列", "Changes the column"] as const;
   const onMove = (row: Row, to: string, event: Event) => { log.push(`${row.id} to ${to}${event.isTrusted ? "" : " by nobody"}`); list.value = list.peek().map(one => one.id === row.id ? { ...one, lane: to } : one); };
   orbit.stand("board", () => [
     orbit.createElement("button", { class: "orbit before", type: "button" }, "before"),
-    orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),
+    orbit.columns<Row>({ label: ["看板", "Board"], place: "board", empty: ["没有", "None"], rows: list.value, id, name: id, parent: of, facts, lane, ...more.swim && { bands: [{ id: "high", name: ["高", "High"] as const }], band: () => "high" }, lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, ...more.few ? [] : [{ id: "shut", name: ["丙", "C"] as const }], { id: "done", name: ["完", "Done"], folded: true }], means, onMove, onOpen: row => { log.push(`open ${row.id}`); } }),
     orbit.createElement("button", { class: "orbit after", type: "button" }, "after"),
   ], style);
   Object.assign(window, { held: { rows: list, log, drawn } });
@@ -192,16 +192,16 @@ export const columns: readonly Proof[] = [
     }, width);
     assert.deepEqual(wrong, []);
   } })),
-  { tags: ["ui.components"], name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
-    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
-    const seen = await screen.run(() => {
-      const lane = document.querySelector('.orbit-columns-lane[data-lane="a"]')!, card = lane.querySelector('[data-id="p1"]')!.closest("[data-card]")!;
+  ...[false, true].map((swim): Proof => ({ tags: ["ui.components"], name: (swim ? "swimlanes: " : "columns: ") + "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
+    await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }], undefined, { swim });
+    const seen = await screen.run((swim: boolean) => {
+      const lane = document.querySelector(swim ? '.orbit-columns-top[data-lane="a"]' : '.orbit-columns-lane[data-lane="a"]')!, card = document.querySelector('[data-lane="a"] [data-id="p1"]')!.closest("[data-card]")!;
       return { count: lane.querySelector(".orbit-columns-count")!.textContent, rows: [...card.querySelectorAll<HTMLElement>("[data-id]")].map(row => row.dataset.id), path: [...card.querySelectorAll(".orbit-path-step")].map(step => `${step.getAttribute("role")} ${step.textContent}`), actions: card.querySelectorAll(".orbit-unfolding-action").length };
-    });
+    }, swim);
     assert.deepEqual(seen, { count: "4", rows: ["p1", "p2", "p3"], path: ["link top", "link whole"], actions: 3 });
     await screen.click(await screen.at(".orbit-path-step", 1));
     assert.deepEqual(await screen.run(log), ["open whole"]);
-  } },
+  } })),
   { name: "a card keeps the project and parent together on one line with an ellipsis; on a phone only the chosen column has a line", async run({ screen }) {
     const stand = (width: number) => {
       orbit.clear();
@@ -229,6 +229,27 @@ export const columns: readonly Proof[] = [
     await screen.rest(80);
     const narrow = await screen.run(() => ({ more: document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length, high: Math.round(document.querySelector('[data-id="alone"]')!.getBoundingClientRect().height), bar: getComputedStyle(document.querySelector(".orbit-columns-tabs")!).scrollbarWidth }));
     assert.ok(narrow.more === 0 && narrow.bar === "none" && narrow.high < 100, JSON.stringify(narrow));
+  } },
+  { name: "the progress tooltip keeps its touch target without pushing the facts below the title", async run({ screen }) {
+    await screen.size(390, 800, true);
+    await screen.run(() => {
+      const label = ["已完成一项子任务", "One subtask complete"] as const;
+      orbit.stand("progress", () => orbit.columns<string>({
+        label: ["分列", "Columns"], place: "progress", empty: ["没有", "None"], rows: ["book", "page"],
+        id: id => id, name: id => id === "book" ? "Deliver the first edition of the shorebird handbook to the printer" : "Check the scale",
+        lane: () => "todo", lanes: [{ id: "todo", name: ["待处理", "Todo"] }],
+        facts: [{ id: "due", name: ["截止", "Due"], width: 100, end: true, draw: () => "9 Jan" }],
+        after: id => id === "book" && orbit.h(orbit.Tooltip, { says: label }, orbit.h(orbit.Chip, { label, count: 1, of: 3, words: "hidden" })),
+      }), "width:334px;height:600px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const box = (id: string, selector: string) => document.querySelector(`[data-id="${id}"] ${selector}`)!.getBoundingClientRect();
+      const gap = (id: string) => box(id, ".orbit-columns-fact").top - box(id, ".orbit-columns-name").bottom;
+      const target = box("book", ".orbit-tooltip");
+      return { extra: gap("book") - gap("page"), target: Math.min(target.width, target.height), progress: box("book", ".orbit-chip-count").top - box("book", ".orbit-columns-fact").top };
+    });
+    assert.ok(Math.abs(seen.extra) <= 1 && Math.abs(seen.progress) <= 3 && seen.target >= 44, JSON.stringify(seen));
   } },
   { name: "swimlanes share the strips of columns; one line gives up the person before the day, and a finger opens a card or its menu, never both", async run({ screen }) {
     const show = (width: number, swim: boolean) => {
