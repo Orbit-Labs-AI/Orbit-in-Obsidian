@@ -368,8 +368,8 @@
         },
         {
           "id": "copy",
-          "en": "The copy from before",
-          "zh": "换之前的备份",
+          "en": "Go back to the old plugins",
+          "zh": "换回旧插件",
           "for": "everybody",
           "from": [
             "transfer"
@@ -718,7 +718,7 @@
         {
           "id": "change",
           "en": "Change or repair a block",
-          "zh": "修改或修好一个块",
+          "zh": "修改或修复交互块",
           "for": "everybody",
           "from": [
             "genui"
