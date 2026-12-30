@@ -3,7 +3,8 @@ import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } f
 import { kinds as componentKinds } from "./component.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { oldKinds, oldWriter } from "./old-records.ts"
-import { touching } from "./access-touches.ts"
+import { touching, type CreationNames } from "./access-touches.ts"
+import { noteName } from "./document.ts"
 import { cardLines, GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
@@ -520,6 +521,15 @@ export const createMemberNote = operation({
   saysField: "name",
 })
 
+export function memberNoteTarget(input: Of<typeof createMemberNote.input>, names: CreationNames) {
+  const person = input.person.trim()
+  const displayName = (input.name?.trim() || names.nameOf(person) || person).replace(/[\r\n]+/g, " ")
+  const parts = names.normalizeVaultPath(input.folder?.trim() ?? "").split("/").filter(Boolean)
+  const folder = parts.map(part => names.portableFileName(part, "Members", 100)).join("/")
+  const base = names.portableFileName(names.say({ en: `${displayName} Board`, zh: `${displayName}的看板` }), names.say({ en: "Member Board", zh: "成员看板" }), 120)
+  return { parts, folder, base, displayName }
+}
+
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, picture: true, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
 const aboutNote = said("这篇笔记的任务", "Tasks about this note")
@@ -566,7 +576,10 @@ export const boardModule = contract({
     way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban", direct: true, menuOrder: 10 }),
     way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban", direct: true, menuOrder: 10 }),
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
-    touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
+    touching(createMemberNote, (input, names) => {
+      const { folder, base } = memberNoteTarget(input, names)
+      return [{ does: "create", path: noteName(base).at(folder) }]
+    }),
     boardLink,
     boardMain,
     give(cardLines, { id: "board.member-note", feature: "board.visit-view", when: createMemberNote.when, data: { opens: createMemberNote } }),

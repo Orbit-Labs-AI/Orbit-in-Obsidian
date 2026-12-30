@@ -338,6 +338,36 @@ test("byline validates and exposes agent program and model in solo and team with
   assert.deepEqual(tooLong.agent, { name: "AlphainO", model: null, mine: true });
 });
 
+test("repeated bylines skip unrelated devices and follow the current list, not an earlier answer", { tags: ["identity.writer"] }, async () => {
+  const [self, bob, other] = await Promise.all([host(), host(), host()]);
+  const me = meOf(self), group = "g".repeat(20);
+  const make = (card: Card): Row => ({
+    source: card.key, self: false, answer: "yes", whose: card.person, gone: false,
+    card, agents: null, heard: {}, kept: [], conflict: false,
+  });
+  const first = make(cardOf(bob, "bob", { brought: [group] }));
+  const unrelated = cardOf(other, "other");
+  let touched = 0;
+  const neighbor = { ...make(unrelated), get card() { touched++; return unrelated; } };
+  let now: List = new Map([[neighbor.source, neighbor], [first.source, first]]);
+  const display = rules.displayList(() => now);
+  const stamp = { device: bob.id, key: first.source, by: { person: "bob" } };
+  const before = { device: bob.id, by: { person: "bob" }, group };
+  const shown = () => [
+    rules.proof(display(), me, new Map(), stamp, false, me.person).person,
+    rules.proof(display(), me, new Map(), before).person,
+    rules.who(display(), me, "bob", stamp),
+  ];
+  assert.deepEqual(shown(), ["bob", "bob", "bob"]);
+  touched = 0;
+  assert.deepEqual(shown(), ["bob", "bob", "bob"]);
+  assert.equal(touched, 0, "another record in the same list must not scan unrelated cards");
+  now = put(now, { ...first, whose: "listed-bob", card: cardOf(bob, "bob") });
+  assert.deepEqual(shown(), ["listed-bob", null, "listed-bob"]);
+  now = new Map([[neighbor.source, neighbor]]);
+  assert.deepEqual(shown(), [null, null, null]);
+});
+
 test("brought lookups over a card with 20,000 sums run in constant time for 2,000 records", () => {
   const sums = Array.from({ length: 20_000 }, (_, i) => i.toString(36).padStart(20, "0"));
   const missing = "z".repeat(20);

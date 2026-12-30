@@ -231,10 +231,13 @@ export const dependencyGraph: readonly Proof[] = [
       const name = document.querySelector<HTMLElement>(`${root}-goal-title`)!;
       const day = document.querySelector<HTMLElement>(`${root}-day`)!;
       name.style.maxInlineSize = "5em";
+      const fold = document.querySelector<HTMLElement>(`${root}-change > .orbit-icon`)!.getBoundingClientRect();
+      const date = day.getBoundingClientRect();
       return name.title === name.textContent && name.scrollHeight > name.clientHeight
         && name.clientHeight <= 2 * parseFloat(getComputedStyle(name).lineHeight) + 1
-        && day.getBoundingClientRect().top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight);
-    }, root), "a long goal retains its full name and leaves the day on the first line");
+        && date.top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight)
+        && Math.abs(fold.top + fold.height / 2 - date.top - date.height / 2) <= 3;
+    }, root), "a long goal retains its full name and leaves the day and fold sign together on the first line");
     await press(screen, leads("ended"));
     assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);

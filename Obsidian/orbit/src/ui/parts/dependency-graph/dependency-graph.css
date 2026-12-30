@@ -410,10 +410,6 @@
     max-inline-size: 100%;
   }
 
-  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-change > .orbit-icon {
-    align-self: center;
-  }
-
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
     margin-inline-start: 0.5em;
   }
