@@ -24,6 +24,12 @@ test("new note previews an existing folder, flags reserved names and offers auth
       };
       await until(lang === "en" ? "Folder" : "文件夹");
       assert.equal(await page.run(() => !!document.querySelector(".orbit-dialog-title input[type=text]")), true, "a new note gets its name where the title of the dialog stands");
+      const act = await page.run(() => {
+        const button = document.querySelector<HTMLElement>('.orbit-dialog [data-tone="main"]')!, body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        const here = button.getBoundingClientRect(), home = body.getBoundingClientRect();
+        return { left: here.left, middle: (home.left + home.right) / 2 };
+      });
+      assert.ok(act.left < act.middle, lang + ": the main act stands at the left, got left=" + act.left + " over middle=" + act.middle);
       await page.click(await page.at(".orbit-dialog input[type=text]"));
       await page.type("CON");
       await until("Windows");

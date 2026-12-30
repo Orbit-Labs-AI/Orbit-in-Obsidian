@@ -55,6 +55,17 @@ describe("one-step installer for Windows", () => {
     assert.ok(installerText("install.ps1", "team", own).includes(`\r\n$PinnedRelease = '${own}'\r\n`));
     assert.ok(text.includes("if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = "));
   });
+  it("the team-vault gate refuses non-interactively, prompts only in a terminal, defaults to No, and keeps -TeamVault working", () => {
+    assert.ok(text.includes("if ($teamReason -and $Edition -eq 'personal') { Stop-Install \"This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed.\" }"));
+    const block = text.slice(text.indexOf("if ($teamReason) {"), text.indexOf("$script:SharedList = Test-OldSharedList"));
+    assert.ok(block, "the team-vault gate exists");
+    assert.ok(block.indexOf("if ($Uninstall)") < block.indexOf("if (-not $TeamVault)"), "uninstall is refused before any prompt");
+    assert.match(block, /if \(-not \(Is-Interactive\)\) \{\s*Stop-Install \(\s*"This is a team vault \(\$teamReason\): changing plugins here may affect other members\. " \+\s*"Nothing was changed\. A maintainer can pass -TeamVault to proceed\."\s*\)\s*\}/);
+    assert.match(block, /Read-Host -Prompt "This is a team vault \(\$teamReason\): changing plugins here may affect other members\. Install anyway\? \[y\/N\]"/);
+    assert.match(block, /if \(\$answer\.Trim\(\) -notmatch '\^\(y\|yes\)\$'\) \{\s*Stop-Install 'Nothing was changed\. A maintainer can pass -TeamVault to proceed\.'\s*\}/);
+    assert.match(block, /Say "Orbit installer: team vault \(\$teamReason\): installing after confirmation\. Check the plugin versions on every device\."/);
+    assert.match(block, /Say "Orbit installer: team vault \(\$teamReason\): installing because of -TeamVault\. Check the plugin versions on every device\."/);
+  });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
     assert.doesNotMatch(text, /\.orbit-new"/, "no fixed staged name");
     assert.match(text, /\[System\.IO\.FileMode\]::CreateNew/);

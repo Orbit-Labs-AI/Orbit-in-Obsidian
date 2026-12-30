@@ -717,12 +717,21 @@ try {
       Stop-U "This is a team vault ($teamReason): the installer removes nothing here. Ask a maintainer to manage the team's plugins."
     }
     if (-not $TeamVault) {
-      Stop-Install (
-        "This is a team vault ($teamReason): changing plugins here may affect other members. " +
-        "Nothing was changed. A maintainer can pass -TeamVault to proceed."
-      )
+      if (-not (Is-Interactive)) {
+        Stop-Install (
+          "This is a team vault ($teamReason): changing plugins here may affect other members. " +
+          "Nothing was changed. A maintainer can pass -TeamVault to proceed."
+        )
+      }
+      $answer = [string](Read-Host -Prompt "This is a team vault ($teamReason): changing plugins here may affect other members. Install anyway? [y/N]")
+      if ($answer.Trim() -notmatch '^(y|yes)$') {
+        Stop-Install 'Nothing was changed. A maintainer can pass -TeamVault to proceed.'
+      }
+      Say "Orbit installer: team vault ($teamReason): installing after confirmation. Check the plugin versions on every device."
     }
-    Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault. Check the plugin versions on every device."
+    else {
+      Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault. Check the plugin versions on every device."
+    }
   }
   $script:SharedList = Test-OldSharedList
   $work = P ([System.IO.Path]::GetTempPath()) ('orbit-install-' + [guid]::NewGuid().ToString('N')); Mkdir $work; $backup = P $work 'backup'

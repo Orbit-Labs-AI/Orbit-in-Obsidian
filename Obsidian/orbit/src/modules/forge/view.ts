@@ -5,7 +5,7 @@ import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
   WritingField, type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
@@ -44,6 +44,7 @@ const extra = {
   tabs: ["视图", "Views"],
   health: ["仓库状态", "Repository health"],
   revealFolder: ["定位文件夹", "Reveal folder"],
+  repositoryIntro: ["添加 GitHub 仓库后，这里会列出它的拉取请求和议题。", "Once you add a GitHub repository, its pull requests and issues are listed here."],
 } as const satisfies Record<string, Words>;
 
 export function rowStatus(item: Item, team: boolean): Words {
@@ -75,7 +76,7 @@ function readPrefs(raw: unknown): StoredPrefs {
   return {};
 }
 
-function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
+export function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
   const account = session.account;
   if (!account) return false;
   const ui = ctx.use(screens);
@@ -112,7 +113,7 @@ function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: st
       return [
         sentence(extra.issueConfirm, { repo: asWritten(repo), login: asWritten(account.login) }, "side"),
         err.value && h(AlertBar, { text: err.value, tone: "warn" }),
-        h(TextField, { label: extra.issueTitle, value: title, first: true }),
+        h(WritingField, { label: extra.issueTitle, value: title, lines: "one", first: true }),
         h(WritingField, { label: extra.issueBody, value: body }),
         h(Button, {
           label: extra.createBtn,
@@ -384,8 +385,9 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       !waitingIdentity.value && error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
         (!name || adding.value) && [
+          !name && sentence(extra.repositoryIntro, {}, "side"),
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
-          h(Button, { label: words.add, icon: "plus", onPress: add }),
+          h(ActionRow, { label: words.add }, h(Button, { label: words.add, icon: "plus", onPress: add })),
         ],
         !waitingIdentity.value && !!name && !login && reading && [
           (problemKind.value === "offline" || problemKind.value === "failed" || problemKind.value === "limited") &&

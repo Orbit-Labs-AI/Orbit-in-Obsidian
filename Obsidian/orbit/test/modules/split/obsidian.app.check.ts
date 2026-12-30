@@ -1,11 +1,13 @@
+// Split explorer in the real Obsidian: node test/modules/split/obsidian.app.check.ts [ground|menus|looks|native|solo|solo-private|takeover|file-moves|team|scale|manager|hidden|mobile|legacy|strip|bar|expand|finger] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"].includes(scenario), scenario);
+export const appParts = ["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts);
 const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
 const seedFiles: Record<string, string> = {
   ...scenario === "file-moves" && {
@@ -441,6 +443,15 @@ if (scenario === "solo-private") {
     }
   });
 } else if (scenario === "hidden") {
+  step("the record folder stays out until its switch is turned on, then shows and hides at once", async () => {
+    await sidebar();
+    await hand.until("record folder exists", () => !!(window as any).app.vault.getAbstractFileByPath("Orbit-Ob"));
+    assert.equal(await hand.run(() => !!document.querySelector('[data-orbit-pane] [data-path="Orbit-Ob"]')), false);
+    await setting({ "split.show-records": true });
+    await hand.until("record folder shown", () => document.querySelector('[data-orbit-pane="agent"] [data-path="Orbit-Ob"]'));
+    await setting({ "split.show-records": false });
+    await hand.until("record folder hidden again", () => !document.querySelector('[data-orbit-pane] [data-path="Orbit-Ob"]'));
+  });
   step("opt-in dot folders are native, protected folders stay out, and switching off forgets only the listing", async () => {
     await sidebar();
     const has = (path: string) => hand.run(path => !!(window as any).app.vault.getAbstractFileByPath(path), path);
@@ -962,6 +973,9 @@ if (scenario === "solo-private") {
     assert.ok(visibleMenus.folder.some(t => t.includes("New note") || t.includes("新建笔记")), "folder menu missing New note");
     assert.ok(!visibleMenus.multi.some(t => t.includes("New note") || t.includes("新建笔记")), "files-multi must omit single-folder New note");
 
+    await setting({ "split.show-records": true });
+    await hand.until("record folder listed before hiding Agent pane", () =>
+      document.querySelector('[data-orbit-pane="agent"] [data-path="Orbit-Ob"]'));
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("split.update-pane"), { action: "hide", pane: "agent", scope: "device" });

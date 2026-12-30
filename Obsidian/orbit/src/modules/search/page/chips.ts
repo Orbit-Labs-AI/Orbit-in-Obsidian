@@ -39,6 +39,7 @@ export function chips(ask: Question, items: Names) {
   if (ask.matchCase) add("matchCase", match);
   if (ask.order && ask.order !== "fit") add("order", orders[ask.order]!);
   if (ask.reverse) add("reverse", reverse);
+  if (ask.hops) add("hops", fill(["再走 {n} 步", "{n} steps on"], { n: ask.hops }));
   return result;
 }
 
@@ -60,13 +61,14 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       if (current === "other") dates.other = ask.changed;
     }
     const kinds = state([...(ask.kinds ?? [])]), path = state(ask.path ?? ""), changed = state(current);
-    const order = state<string>(ask.order ?? "fit"), back = state(!!ask.reverse), exact = state(!!ask.matchCase);
+    const order = state<string>(ask.order ?? "fit"), back = state(!!ask.reverse), exact = state(!!ask.matchCase), hops = state(String(ask.hops ?? ""));
     const use = () => {
       const time = dates[changed.peek()], sort = order.peek() as NonNullable<Question["order"]>;
       apply({
         words: ask.words, ...kinds.peek().length && { kinds: kinds.peek() },
         ...path.peek().trim() && { path: path.peek().trim() }, ...time && { changed: time },
         ...sort !== "fit" && { order: sort }, ...back.peek() && { reverse: true }, ...exact.peek() && { matchCase: true },
+        ...hops.peek() && { hops: Number(hops.peek()) },
       });
       close();
     };
@@ -79,6 +81,10 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       }),
       h(Picker, { label: ["排序", "Sort"], value: order, options: options(orders) }),
       h(Checkbox, { label: reverse, checked: back }), h(Checkbox, { label: match, checked: exact }),
+      h(Picker, {
+        label: ["从结果再往外走", "Go on from the finds"], placeholder: ["不走", "None"], clearable: true, value: hops,
+        options: [{ id: "1", label: ["一步", "One step"] }, { id: "2", label: ["两步", "Two steps"] }],
+      }),
       h(Button, { label: ["应用", "Apply"], onPress: use, tone: "main" }),
     ];
   } });

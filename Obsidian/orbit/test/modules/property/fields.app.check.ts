@@ -1,4 +1,5 @@
 // People and agents in Obsidian's own properties, in the real Obsidian with an isolated profile and vault: node test/modules/property/fields.app.check.ts [team|solo|phone|credit] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -6,7 +7,8 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [scenario = "team", shots] = process.argv.slice(2), inTeam = scenario !== "solo", DELTA = "Projects/Delta.md", COAST = "Projects/Coast.md", TEMPLATE = "Templates/Meeting.md";
+export const appParts = ["team", "solo", "phone", "credit"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts), inTeam = scenario !== "solo", DELTA = "Projects/Delta.md", COAST = "Projects/Coast.md", TEMPLATE = "Templates/Meeting.md";
 const body = "# Delta\n\nThe coast retreats two metres a year.\n";
 const session = await openOrbitApp({ name: "property-" + scenario, deadlineMs: 110_000, seedFiles: {
   [DELTA]: `---\nadded: 2026-12-28\nAuthor:\n  - ben\n  - gus\nOwner: ben\nReviewer: []\nAgent:\n  - Claude Code · Opus 5.6\nproject: Estuary\n---\n${body}`,
