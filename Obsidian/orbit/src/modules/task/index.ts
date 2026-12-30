@@ -50,7 +50,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.progress": progressTasks(work),
         "task.readable": marked,
         "task.reference": taskReferences(context, work),
-        "task.talk": talk(context),
+        "task.talk": talk(work),
         "task.waiting": waitingTasks(work, item),
         passages: options.passagesPart ?? {
           says: (_item, _stay, show) => { show(null); return () => {}; },

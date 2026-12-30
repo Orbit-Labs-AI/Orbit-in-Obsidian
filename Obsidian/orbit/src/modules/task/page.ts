@@ -21,6 +21,7 @@ import { rankKey } from "../../shared/rank.ts";
 import { holidayWarning, previewRepeat } from "../../shared/days/repeat.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
+import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { report } from "./read.ts";
@@ -294,7 +295,7 @@ export class Source {
       me: this.stay.me,
       workspace: this.stay.workspace.kind,
       device: this.work.context.device,
-      identity: this.#identity,
+      identity: this.#identity ?? this.work.identity,
       nameOf: id => this.stay.nameOf(id),
     });
   }
@@ -304,7 +305,7 @@ export class Source {
   }
   find(key: TaskKey) { return this.stay.get(tasks, key) ? this.index.rows.get(key) : this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
-  held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
+  held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row, false, this.#identity ?? this.work.identity); }
 
   now(key: TaskKey, text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined): ItemNow {
     const { index, stay, work } = this, row = this.find(key);
@@ -341,14 +342,11 @@ export class Source {
     };
     if (!index.rows.has(key)) {
       const by = authorOf(row.$.last), at = writtenAt(row.$.last), day = at ? { day: localDay(at) as Day } : undefined;
-      const who = by?.agent
-        ? this.authorText(row.$.last)
-        : solo
-          ? (by && this.named(row.$.last).otherDevice ? this.authorText(row.$.last) : undefined)
-          : by ? { person: by.person } : undefined;
+      const credited = isCredited(row.$.last, { workspace: stay.workspace.kind, private: row.$.private, identity: this.#identity ?? this.work.identity });
+      const who = credited && by && (by.agent || !solo || this.named(row.$.last).otherDevice) ? this.authorText(row.$.last) : undefined;
       const line: Line = day
-        ? { words: who ? says.deletedBy : !solo && !by ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
-        : { words: who ? says.deletedByNoDay : !solo && !by ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };
+        ? { words: who ? says.deletedBy : !solo ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
+        : { words: who ? says.deletedByNoDay : !solo ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };
       return { ...shown, fate: "deleted", steps: restoring(row, new Trash(work, stay, work.context.deletedOf(tasks)), stay), lines: [line] };
     }
     const unreadable = row.$.open.flatMap(one => one.is === "unreadable" ? [one.field] : []);
@@ -495,7 +493,7 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
       me: stay.me,
       workspace: stay.workspace.kind,
       device: work.context.device,
-      identity: identity(),
+      identity: identity() ?? work.identity,
       nameOf: id => stay.nameOf(id),
     }));
     return stay.say({ zh, en });

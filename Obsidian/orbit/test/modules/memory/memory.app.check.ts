@@ -1,4 +1,5 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
+// A passage remembered with its source, which nobody else can find, in the real Obsidian: node test/modules/memory/memory.app.check.ts [en|zh] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { EntryShown } from "../../../src/contracts/memory.ts";

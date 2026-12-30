@@ -84,7 +84,7 @@ function fakeJournal(opts: {
       event: { id: h.event.id, kind: "event" as const, feature: "task.act", name: h.event.name, of: h.event.of ?? { id: one.do[0]?.in ?? "task.tasks", shownAs: "title" }, is: "created" as const },
       change: doList[h.index ?? 0]!,
     }));
-    return { act, fresh: false, happened: happened as never };
+    return { act, fresh: false, stamp: { act: act.act, n: act.n, at, by: act.by, device: act.device }, happened: happened as never };
   });
   const eye = {
     by: { person: "alex" }, signal: new AbortController().signal, readPrivate: () => true,

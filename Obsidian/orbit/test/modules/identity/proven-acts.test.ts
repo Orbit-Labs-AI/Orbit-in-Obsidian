@@ -1,3 +1,4 @@
+import { isCreditedTo } from "../../../src/shared/record-credit.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -674,6 +675,12 @@ test("core-181: solo unsigned vault founded into team marks pre-team records bef
   assert.equal(needsUnprovenSign(bProof), false);
   assert.equal(bob.idApi.author(bComment.$.made), "admin");
   assert.equal(bob.idApi.byline(bComment.$.made).person, "admin");
+  for (const [reader, made, identity] of [["Founder", fComment.$.made, founderId], ["Bob", bComment.$.made, bob.idApi]] as const) {
+    assert.equal(made.by.person, "me");
+    for (const [person, his] of [["me", true], ["admin", true], ["bob", false]] as const) {
+      assert.equal(isCreditedTo(made, { person }, { workspace: "team", identity }), his, reader + " asks for " + person);
+    }
+  }
 
   // 4. Later unsigned act arriving with the SAME soloGroup (and founder's solo device) is UNPROVEN!
   const lateAct = {

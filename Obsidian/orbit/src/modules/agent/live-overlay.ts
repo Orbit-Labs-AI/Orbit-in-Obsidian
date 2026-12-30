@@ -42,9 +42,8 @@ export class NoteOverlay {
       return;
     }
     if (this.#active) {
-      if (this.#active.state === "dropped" || this.#active.state === "written") {
-        this.#clearActive();
-        this.#refused = true;
+      if (this.#active.state !== "open") {
+        this.dropLost();
         return;
       }
       if (whole === this.#pushed) return;
@@ -82,6 +81,13 @@ export class NoteOverlay {
     if (this.#closed) return;
     this.#closed = true;
     this.#needsReopen = false;
+    this.#clearActive();
+  }
+
+  dropLost(): void {
+    const active = this.#active;
+    if (!active || active.state === "open") return;
+    this.#refused = true;
     this.#clearActive();
   }
 
