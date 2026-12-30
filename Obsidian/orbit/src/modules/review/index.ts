@@ -1,7 +1,8 @@
 import { talk } from "./talk.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { oldReviews, takeReview } from "./old.ts";
-import { reviewModule } from "../../contracts/review.ts";
+import { reviewModule, reviews } from "../../contracts/review.ts";
+import type { MayChange } from "../../contracts/access.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { members as membersPoint } from "../../contracts/identity.ts";
 import { implement } from "../../kernel/index.ts";
@@ -25,6 +26,7 @@ import { Names } from "./names.ts";
 import { page } from "./page.ts";
 import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
+import { mayChangeReview } from "./rule.ts";
 import { waitingReviews } from "./waiting.ts";
 
 const makeReview = (given?: Roster, extras: ReviewExtras = {}) => implement(reviewModule, context => {
@@ -48,6 +50,10 @@ const makeReview = (given?: Roster, extras: ReviewExtras = {}) => implement(revi
     return register.now;
   };
   const reads = new Reviews(context, getRegister, roster, rosterExtras), names = new Names(context), opener = createReviewDraftOpener(), panes = createPaneController();
+  const reviewRule: MayChange<typeof reviews> = (change, by) => mayChangeReview(change, by, {
+    team: held => reads.reviewers.team(held),
+    qualified: seat => reads.reviewers.qualified(seat),
+  });
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -78,6 +84,7 @@ const makeReview = (given?: Roster, extras: ReviewExtras = {}) => implement(revi
       "review.reference": reviewReferences(reads),
       "review.ties": reviewTies(context, reads),
       "review.waiting": waitingReviews(context, reads, names),
+      ...{ [reviews.id]: reviewRule } as Record<string, MayChange<typeof reviews>>,
     },
   };
 });

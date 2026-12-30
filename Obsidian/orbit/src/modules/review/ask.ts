@@ -1,4 +1,4 @@
-import { reviewLimits, reviewModule, reviews, type Enough, type Review, type ReviewRequest, type ReviewRule, type ReviewSeat, type ReviewSeatAsk } from "../../contracts/review.ts";
+import { reviewAuthors, reviewLimits, reviewModule, reviews, type Enough, type Review, type ReviewRequest, type ReviewRule, type ReviewSeat, type ReviewSeatAsk } from "../../contracts/review.ts";
 import { localRights } from "../../contracts/access.ts";
 import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
 import type { Prepared, Reviews } from "./read.ts";
@@ -76,9 +76,9 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       if (kind === "give-back") refuse("not-asked");
       refuse("not-yours");
     }
-    if (changes.seats !== undefined && changes.seats.length > 0 && now && now.people.some(one => one.decision)) refuse("answered");
     const previous = now?.held, prior = previous?.asked ?? [];
     const round = !now ? 1 : kind === "give-back" || kind === "update" || kind === "submit" && running ? now.round : now.round + 1;
+    if (changes.seats !== undefined && changes.seats.length > 0 && now && round === now.round && now.people.some(one => one.decision)) refuse("answered");
     const same = kind === "submit" && running && now?.latestRequest?.version === version && note.trim() === now.note;
     const entry: ReviewRequest | null = kind === "update" || same ? null : {
       id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${previous?.requests.length ?? 0}`),
@@ -86,12 +86,12 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
     };
     const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
     if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
-    const authorsOfRound = new Set(entry && now && entry.round !== now.round ? [] : now?.authors ?? []);
-    if (entry && entry.kind !== "give-back") authorsOfRound.add(entry.by);
+    const authorsOfRound = new Set(reviewAuthors([...previous?.requests ?? [], ...entry ? [entry] : []], round).all);
     if (!authorsOfRound.size) authorsOfRound.add(tx.by.person);
+    const seatAuthors = authorsOfRound;
     const plan: Plan = solo ? { asked: [], enough: "one", due: null, seats: [], rule: "flat-one" } : (() => {
       const { reviewers } = reads;
-      const wanted = changes.seats !== undefined && changes.seats.length > 0 ? seatsOf(changes.seats, authorsOfRound) : previous?.seats ?? [];
+      const wanted = changes.seats !== undefined && changes.seats.length > 0 ? seatsOf(changes.seats, seatAuthors) : previous?.seats ?? [];
       const names = changes.add ?? [];
       if (kind === "submit" && !names.length && !wanted.length) refuse("nobody-asked");
       const added = reviewers.people(names);

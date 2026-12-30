@@ -9,6 +9,7 @@ import {
 } from "../../../src/contracts/review.ts";
 import { updateSettings, type Stamp } from "../../../src/kernel/index.ts";
 import { mayChangeReview } from "../../../src/modules/review/rule.ts";
+import { teamOf, type Held } from "../../../src/modules/review/rights.ts";
 import { seatsSentence } from "../../../src/modules/review/told.ts";
 import { teamDesk } from "./crew.ts";
 
@@ -411,11 +412,12 @@ test("the store rule refuses seat edits after an answer on a maintainer or group
     wrote: (f: keyof typeof reviews.fields, m?: string) => history[m ? f + ":" + m : f] ?? (f === "requests" && m === "r1" ? st("alice") : null), other: () => null,
   }) as unknown as RecordChange<typeof reviews>;
   const keeperSeat = row([{ id: "m", role: "M", count: 1, people: [], maintainers: true }], [dec("keeper", "d-keeper")]);
-  const keeperEdit = mayChangeReview(change(keeperSeat, "seats", [{ id: "m", role: "M", count: 1, people: ["bob"] }] as never, { ["decisions:d-keeper"]: st("keeper") }), act("alice"));
+  const qualified = (seat: ReviewSeat) => seat.maintainers ? ["keeper"] : seat.group === "qa" ? ["carol"] : seat.people;
+  const keeperEdit = mayChangeReview(change(keeperSeat, "seats", [{ id: "m", role: "M", count: 1, people: ["bob"] }] as never, { ["decisions:d-keeper"]: st("keeper") }), act("alice"), { qualified });
   assert.equal(keeperEdit.yes, false);
   assert.equal(keeperEdit.yes ? null : keeperEdit.code, "answered");
   const groupSeat = row([{ id: "q", role: "QA", count: 1, people: [], group: "qa" }], [dec("carol", "d-carol")]);
-  const groupEdit = mayChangeReview(change(groupSeat, "seats", [{ id: "q", role: "QA", count: 1, people: ["bob"] }] as never, { ["decisions:d-carol"]: st("carol") }), act("alice"));
+  const groupEdit = mayChangeReview(change(groupSeat, "seats", [{ id: "q", role: "QA", count: 1, people: ["bob"] }] as never, { ["decisions:d-carol"]: st("carol") }), act("alice"), { qualified });
   assert.equal(groupEdit.yes, false);
   assert.equal(groupEdit.yes ? null : groupEdit.code, "answered");
 });
@@ -427,4 +429,170 @@ test("seats sentence shows absent approvals for partial multi-person seats in En
   assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 1, filled: ["bob"], waiting: [] }], looker), { zh: "Dev：bob 已通过", en: "Dev: approved by Bob" });
   assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 1, filled: [], waiting: ["bob", "carol"] }], looker), { zh: "Dev：等待 bob、carol", en: "Dev: waiting for Bob and Carol" });
   assert.equal(seatsSentence([], looker), null);
+});
+
+test("the original author stays out of seats, turn and verdicts after a maintainer reopens round 2", { tags: ["review.several", "review.people-decide", "review.approve"] }, async t => {
+  for (const [mode, seed] of [["maintainer", 721], ["group", 722], ["named", 723]] as const) {
+    await t.test(mode, async t => {
+      const { world, a, openDevice, meet, members, check } = await seating(t, seed);
+      Object.assign(members.find(one => one.key === "alice")!, { maintains: true });
+      group(members, "alice", ["qa"]);
+      group(members, "carol", ["qa"]);
+      const keeper = await openDevice("keeper", { [plan]: "# Plan\nDraft.\n" });
+      keeper.orbit.setRole("maintainer");
+      await meet(a, keeper);
+      const seats = mode === "maintainer" ? [{ role: "M", count: 1, maintainers: true as const }]
+        : mode === "group" ? [{ role: "QA", count: 1, group: "qa" }] : [{ role: "Dev", count: 1, people: ["bob"] }];
+      const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats }))).out;
+      await meet(a, keeper);
+      if (mode === "maintainer") {
+        await world.finish(keeper.orbit.me.call(approveReview, { path: plan, version: sent.version }, { press: keeper.orbit.press() }));
+      } else {
+        const who = mode === "group" ? "carol" : "bob";
+        await world.finish(a.orbit.as({ person: who }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }));
+      }
+      await meet(a, keeper);
+      assert.equal((await check(a.orbit)).state, "approved");
+      await world.finish(keeper.orbit.me.call(reopenReview, { path: plan }, { press: keeper.orbit.press() }));
+      await meet(a, keeper);
+      const round2 = await check(a.orbit, "alice");
+      assert.equal(round2.round, 2);
+      assert.equal(round2.turn.includes("alice"), false, mode + ": original author out of round-2 turn");
+      await assert.rejects(world.finish(a.orbit.me.call(approveReview, { path: plan, version: round2.currentVersion! }, { press: a.orbit.press() })), { code: "self-review" });
+      await assert.rejects(world.finish(a.orbit.me.call(sendBackReview, { path: plan, version: round2.currentVersion!, reason: "Self" }, { press: a.orbit.press() })), { code: "self-review" });
+      await assert.rejects(
+        world.finish(keeper.orbit.me.call(updateReview, { path: plan, seats: [{ role: "Named", count: 1, people: ["alice", "bob"] }] }, { press: keeper.orbit.press() })),
+        { code: "self-review" },
+      );
+    });
+  }
+});
+
+test("record rules refuse unqualified and post-give-back decisions and never let an outsider verdict lock seats", { tags: ["review.several", "review.people-decide", "review.approve"] }, async t => {
+  const st = (person: string): Stamp => ({ act: "a.1", n: 1, by: { person }, device: person }) as Stamp;
+  const act = (person: string, maintains = false): AccessActor => ({ person, device: person, maintains, solo: false, now: 1000, restores: false });
+  const ask: ReviewRequest = { id: "r1", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "alice", agent: null, at: "2026-12-29T01:00:00.000Z" };
+  const giveBack: ReviewRequest = { id: "gb1", round: 1, kind: "give-back", version: "v1", versionAt: 1, note: "", by: "bob", agent: null, at: "2026-12-29T01:30:00.000Z" };
+  const dec = (by: string, id = "d-" + by): ReviewDecision => ({ id, round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by, at: "2026-12-29T02:00:00.000Z", supersedes: [] });
+  const mSeat: ReviewSeat = { id: "m", role: "M", count: 1, people: [], maintainers: true };
+  const gSeat: ReviewSeat = { id: "q", role: "QA", count: 1, people: [], group: "qa" };
+  const nSeat: ReviewSeat = { id: "n", role: "D", count: 1, people: ["bob"] };
+  const rowOf = (seats: readonly ReviewSeat[], decisions: readonly ReviewDecision[], requests: readonly ReviewRequest[] = [ask]): Review => ({
+    review: "review:1", file: "file:1", requests, decisions, asked: [], enough: "one", seats, rule: "seats-v1", due: null,
+    $: { of: reviews.id, revision: "r1", made: st("alice"), last: st("alice"), private: false, open: [] },
+  } as unknown as Review);
+  const changeOf = (before: Review, field: "decisions" | "seats", next: readonly unknown[]) => ({
+    key: before.review, is: "change", field, old: before[field], new: next, before,
+    wrote: (f: string, m?: string) => {
+      if (f === "requests" && m === "r1") return st("alice");
+      if (f === "requests" && m === "gb1") return st("bob");
+      if (f === "decisions" && m) return st(m.replace(/^d-/, ""));
+      return f === "seats" ? st("alice") : null;
+    },
+    other: () => null,
+  } as unknown as RecordChange<typeof reviews>);
+
+  const mDan = mayChangeReview(changeOf(rowOf([mSeat], []), "decisions", [dec("dan")]), act("dan"));
+  assert.equal(mDan.yes, false, "non-maintainer refused on maintainer seat");
+  assert.equal(mDan.yes ? null : mDan.code, "not-asked");
+  assert.equal(mayChangeReview(changeOf(rowOf([mSeat], []), "decisions", [dec("keeper")]), act("keeper", true)).yes, true, "maintainer allowed on maintainer seat");
+  const gDan = mayChangeReview(changeOf(rowOf([gSeat], []), "decisions", [dec("dan")]), act("dan"));
+  assert.equal(gDan.yes, false, "group outsider refused without roster");
+  assert.equal(gDan.yes ? null : gDan.code, "not-asked");
+  const groupOptions = { qualified: (seat: ReviewSeat) => seat.group === "qa" ? ["carol"] : seat.people };
+  const gOutsider = mayChangeReview(changeOf(rowOf([gSeat], []), "decisions", [dec("dan")]), act("dan"), groupOptions);
+  assert.equal(gOutsider.yes, false, "non-group member refused even with group metadata present");
+  assert.equal(mayChangeReview(changeOf(rowOf([gSeat], []), "decisions", [dec("carol")]), act("carol"), groupOptions).yes, true, "group member allowed on group seat");
+  const gaveBack = mayChangeReview(changeOf(rowOf([nSeat], [], [ask, giveBack]), "decisions", [dec("bob")]), act("bob"));
+  assert.equal(gaveBack.yes, false, "reviewer refused after giving back in round");
+  assert.equal(gaveBack.yes ? null : gaveBack.code, "not-asked");
+
+  const outsiderHeld: Held = { requests: [ask], decisions: [dec("dan")], asked: [], enough: "one", due: null, seats: [mSeat], rule: "seats-v1", void: [] };
+  const outsiderEval = evaluateReview(outsiderHeld, "v1", { team: teamOf(outsiderHeld) });
+  assert.equal(outsiderEval.state, "waiting", "outsider verdict on maintainer seat does not approve");
+  const editAfterOutsider = mayChangeReview(changeOf(rowOf([mSeat], [dec("dan")]), "seats", [{ ...mSeat, people: ["bob"] }]), act("alice"));
+  assert.equal(editAfterOutsider.yes, true, "outsider verdict does not lock seats with answered");
+
+  const { world, a, openDevice, meet, members, check } = await seating(t, 731);
+  const keeper = await openDevice("keeper", { [plan]: "# Plan\nDraft.\n" });
+  keeper.orbit.setRole("maintainer");
+  await meet(a, keeper);
+  group(members, "carol", ["qa"]);
+  const mSent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "M", count: 1, maintainers: true }] }))).out;
+  const gSent = (await world.finish(a.orbit.me.call(submitReview, { path: other, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+  const nSent = (await world.finish(a.orbit.me.call(submitReview, { path: third, seats: [{ role: "D", count: 1, people: ["bob"] }] }))).out;
+  await world.finish(a.orbit.as({ person: "bob" }, "window").call(giveBackReview, { path: third, note: "Away" }, { press: a.orbit.press() }));
+  await world.finish(a.orbit.part("access").start());
+  const guard = a.orbit.part("access").living!.guard!;
+  const guardMay = (person: string, key: string, set: Record<string, unknown>) => guard.may({
+    operation: approveReview, by: { person }, via: "window", input: {}, changes: [{ in: reviews.id, id: key, set, seen: [] }],
+  });
+  const verdict = (id: string, person: string, version: string): ReviewDecision => ({
+    id, round: 1, kind: "approve", version, versionAt: 1000, reason: "", by: person, at: "2026-12-30T02:00:00.000Z", supersedes: [],
+  });
+  const mOut = guardMay("dan", mSent.review, { ["decisions/out-m"]: verdict("out-m", "dan", mSent.version) });
+  assert.equal(mOut.yes, false, "live access rule refuses non-maintainer verdict on maintainer seat");
+  assert.equal(mOut.yes ? null : mOut.code, "not-asked");
+  const gOut = guardMay("dan", gSent.review, { ["decisions/out-g"]: verdict("out-g", "dan", gSent.version) });
+  assert.equal(gOut.yes, false, "live access rule refuses non-group verdict on group seat");
+  assert.equal(gOut.yes ? null : gOut.code, "not-asked");
+  const afterGiveBack = guardMay("bob", nSent.review, { ["decisions/after-gb"]: verdict("after-gb", "bob", nSent.version) });
+  assert.equal(afterGiveBack.yes, false, "live access rule refuses decision after give-back");
+  assert.equal(afterGiveBack.yes ? null : afterGiveBack.code, "not-asked");
+  await world.finish(a.orbit.store.commit({
+    by: { person: "dan" }, via: "window", op: approveReview.id,
+    do: [a.orbit.store.table(reviews).change(mSent.review, { ["decisions/out-m"]: verdict("out-m", "dan", mSent.version) })],
+  }));
+  assert.equal((await check(a.orbit)).state, "waiting", "stored outsider verdict does not approve a maintainer seat");
+  const editAfterStoredOutsider = guardMay("alice", mSent.review, { seats: [{ role: "M", count: 1, people: ["bob"] }] });
+  assert.equal(editAfterStoredOutsider.yes, true, "stored outsider verdict does not lock seats with answered");
+});
+
+test("the live access rule drops a departed member's answer and refuses their later verdict", { tags: ["review.several", "review.people-decide"] }, async t => {
+  const { world, a, members, check } = await seating(t, 732);
+  const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob", "carol"] }] }))).out;
+  await world.finish(a.orbit.as({ person: "carol" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit)).state, "approved");
+  members.find(one => one.key === "carol")!.left = true;
+  assert.equal((await check(a.orbit)).state, "waiting");
+  await world.finish(a.orbit.part("access").start());
+  const guard = a.orbit.part("access").living!.guard!;
+  const leftVerdict: ReviewDecision = { id: "left-verdict", round: 1, kind: "approve", version: sent.version, versionAt: 1000, reason: "", by: "carol", at: "2026-12-30T02:00:00.000Z", supersedes: [] };
+  const refused = guard.may({
+    operation: approveReview, by: { person: "carol" }, via: "window", input: {},
+    changes: [{ in: reviews.id, id: sent.review, set: { "decisions/left-verdict": leftVerdict }, seen: [] }],
+  });
+  assert.equal(refused.yes, false, "departed member cannot write a decision");
+  assert.equal(refused.yes ? null : refused.code, "not-asked");
+  const allowed = guard.may({
+    operation: updateReview, by: { person: "alice" }, via: "window", input: {},
+    changes: [{ in: reviews.id, id: sent.review, set: { seats: [{ id: "seat-1", role: "Dev", count: 1, people: ["bob", "dan"] }] }, seen: [] }],
+  });
+  assert.equal(allowed.yes, true, "departed member's stored answer does not lock seats with answered");
+  await world.finish(a.orbit.me.call(updateReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob", "dan"] }] }, { press: a.orbit.press() }));
+});
+
+test("a reviewer asked again after giving back in the same round can approve", { tags: ["review.several", "review.give-back", "review.approve"] }, async t => {
+  const { world, a, check } = await seating(t, 733);
+  await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob", "carol"] }] }));
+  await world.finish(a.orbit.as({ person: "bob" }, "window").call(giveBackReview, { path: plan, note: "Busy" }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit, "bob")).turn.includes("bob"), false);
+  await world.finish(a.orbit.me.call(updateReview, { path: plan, people: { add: ["bob"] } }, { press: a.orbit.press() }));
+  const bob = await check(a.orbit, "bob");
+  assert.equal(bob.turn.includes("bob"), true, "re-asked bob back in turn");
+  assert.equal(bob.can.includes("approve"), true, "re-asked bob can approve");
+  const approved = (await world.finish(a.orbit.as({ person: "bob" }, "window").call(approveReview, { path: plan, version: bob.currentVersion! }, { press: a.orbit.press() }))).out;
+  assert.equal(approved.state, "approved");
+});
+
+test("reopenReview with new seats after round-1 approval opens round 2 cleanly", { tags: ["review.several", "review.reopen"] }, async t => {
+  const { world, a, check } = await seating(t, 734);
+  const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob", "carol"] }] }))).out;
+  await world.finish(a.orbit.as({ person: "bob" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit)).state, "approved");
+  const reopened = (await world.finish(a.orbit.me.call(reopenReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["carol", "dan"] }] }, { press: a.orbit.press() }))).out;
+  assert.equal(reopened.round, 2);
+  assert.equal(reopened.state, "waiting");
+  const now = await check(a.orbit);
+  assert.deepEqual(now.seats[0]?.waiting, ["carol", "dan"]);
 });

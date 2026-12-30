@@ -1,5 +1,5 @@
 import {
-  reviewActions, reviewLimits, reviewRights, reviewRound, roundAuthors, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewRule, type ReviewSeat, type ReviewTeam,
+  reviewActions, reviewLimits, reviewRights, reviewRound, reviewAuthors, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewRule, type ReviewSeat, type ReviewTeam,
 } from "../../contracts/review.ts";
 import type { By, Day, Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -52,17 +52,8 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
   const seats = [...seatMap.values()].slice(0, reviewLimits.seats);
   const rule: ReviewRule = seats.length ? "seats-v1" : enough === "every" ? "flat-every" : rows.some(row => row.rule === "flat-one" || row.rule === "seats-v1") ? "flat-one" : "legacy-single-verdict";
   const round = reviewRound({ requests: [...requests.values()], decisions: [...decisions.values()] });
-  const authorSet = new Set<string>(), recent = newest([...requests.values()].filter(one => one.round === round && one.kind !== "give-back" && one.by));
-  if (recent) authorSet.add(recent.by);
-  const byRecord = new Map<string, Set<string>>();
-  for (const one of requests.values()) {
-    const source = origins.get(one.id);
-    if (source === undefined || one.round !== round || one.kind === "give-back" || !one.by) continue;
-    const names = byRecord.get(source) ?? new Set<string>();
-    names.add(one.by); byRecord.set(source, names);
-  }
-  for (const names of byRecord.values()) if (names.size > 1) for (const one of names) authorSet.add(one);
-  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, seats, rule, authors: [...authorSet], void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
+  const authors = reviewAuthors([...requests.values()], round).all;
+  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, seats, rule, authors, void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
 }
 
 /** Whoever began the present round. A person giving a review back begins none. */
@@ -71,17 +62,9 @@ export function askerOf(held: Pick<Held, "requests" | "decisions">): ReviewReque
   return newest(held.requests.filter(one => one.round === round && one.kind !== "give-back"));
 }
 export const teamOf = (held: Held, left?: (person: string) => boolean, qualified?: (seat: ReviewSeat) => readonly string[]): ReviewTeam => {
-  const author = askerOf(held)?.by || null, authors = held.authors ?? roundAuthors(held.requests, reviewRound(held));
+  const author = askerOf(held)?.by || null, authors = held.authors ?? reviewAuthors(held.requests, reviewRound(held)).all;
   return { asked: held.asked, enough: held.enough, asker: author, author, ...authors.length > 0 && { authors }, ...left && { left }, ...qualified && { qualified } };
 }
-export function recordQualified(held: Held, actor: string): (seat: ReviewSeat) => readonly string[] {
-  const round = reviewRound(held), authors = new Set(held.authors ?? roundAuthors(held.requests, round)), known = new Set<string>();
-  for (const one of held.decisions) if (one.round === round && !authors.has(one.by)) known.add(one.by);
-  for (const one of held.requests) if (one.round === round && one.kind === "give-back" && !authors.has(one.by)) known.add(one.by);
-  const candidate = authors.has(actor) ? null : actor;
-  return seat => [...new Set([...seat.people, ...known, ...candidate !== null && (seat.group !== undefined || seat.maintainers === true) ? [candidate] : []])];
-}
-
 export interface Actor extends Pick<By, "agent"> {
   readonly person: string; readonly solo: boolean; readonly maintains: boolean;
   /** Whether he may change the note itself; access says it. */
