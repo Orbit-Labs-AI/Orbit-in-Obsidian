@@ -18,6 +18,8 @@ Team spaces require Git. Obsidian Sync is for personal vaults only. If Obsidian 
 
 On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Git sync**. Orbit keeps its records in `Orbit-Ob/` (with local private paths under `Orbit-Ob/private/`). Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).
 
+Once for each team, Orbit's private folders have to be excluded in the shared `.gitignore`. As a maintainer, run **Show Git backups** on a computer, press **Check Git setup** and then **Update Orbit .gitignore rules**. If Orbit says that nothing needs confirmation, the rules are in place already. Until they have reached a computer, Orbit refuses to keep private chats, memories and other private records there, because it can't be sure that they stay out of the team's repository.
+
 ## Make the space
 
 Orbit decides whether a vault is a personal workspace or a team space from the records it holds; there is nothing to switch. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. Keep the vault folder at the root of a Git repository with a remote on a computer. An empty vault without team records opens as a personal workspace. Under **General** settings, the **Workspace** row shows which kind Orbit recognized; it is read-only.
