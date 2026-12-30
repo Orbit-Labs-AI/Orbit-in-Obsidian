@@ -8,7 +8,7 @@ Keep private information out of the request. People with access to the shared fi
 
 ## Say who may ask your agents
 
-Only the built-in AlphainO accepts other members’ requests. First [confirm both devices](join.md#have-your-device-confirmed) and [allow requests](agents.md#see-your-agents) on the receiving computer.
+Only the built-in AlphainO accepts other members’ requests. First [confirm both devices](join.md#have-your-device-confirmed). On the receiving computer, open Identity and devices and choose [Allow requests](agents.md#see-your-agents) beside AlphainO.
 
 When **Your approval is needed** appears below a comment or message, work hasn’t started. Check the sender and the question. You pay for any model use.
 

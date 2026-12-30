@@ -172,7 +172,7 @@ Refusal codes declared by the kernel and by module operations.
 | `changed-by-person` | [`comment.update`](comment.md) | Somebody has changed the words of this comment, so an agent can’t change them any more |
 | `changed-since-seen` | [`layout.delete-team-layout`](layout.md) | That team layout offer changed and no longer matches what you expected to delete. |
 | `character` | [`document.create`](document.md) | A title can’t contain \ / : * ? " < > \|, which some devices refuse in file names. |
-| `checkbox-line` | [`task.from-selection`](task.md) | This line is a plain checkbox. Use “Turn a checkbox into a task”. |
+| `checkbox-line` | [`task.from-selection`](task.md) | This is a plain checkbox. In List on the board, expand “Checkboxes in notes” and give this line a date. |
 | `circle` | [`decision.update`](decision.md) | A decision can't replace itself |
 | `circle` | [`task.create`](task.md) | The task would wait for itself |
 | `circle` | [`task.move`](task.md) | The task would wait for itself |

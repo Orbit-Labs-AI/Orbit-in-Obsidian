@@ -163,10 +163,19 @@ export default async function everywhere(stage: Stage): Promise<void> {
   const boardM = await measureIntervals(stage, VIEW, ".orbit-card");
   const guideIv = [...boardM.intervals, ...cardM.intervals];
   const vx = boardM.rect.x, vy = boardM.rect.y;
-  const inset = await stage.hand.run((selector: string) => {
+  const { inset, breaks } = await stage.hand.run((selector: string) => {
     const page = document.querySelector<HTMLElement>(selector)!;
     const body = page.querySelector<HTMLElement>(".orbit-page-body")!;
-    return page.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+    const rect = page.getBoundingClientRect();
+    const rows = [...body.querySelectorAll<HTMLElement>('[role="row"][data-id]')].filter(row => row.getClientRects().length);
+    const breaks = rows.flatMap((row, index) => {
+      const next = rows[index + 1];
+      if (next && next.dataset["kind"] !== "group") return [];
+      const bottom = row.getBoundingClientRect().bottom - rect.top;
+      const until = next ? next.getBoundingClientRect().top - rect.top + parseFloat(getComputedStyle(next).paddingTop) : bottom + 24;
+      return [{ bottom, until }];
+    });
+    return { inset: rect.bottom - body.getBoundingClientRect().bottom, breaks };
   }, VIEW);
 
   const phoneCleanAt = (hp: number): boolean => {
@@ -185,7 +194,7 @@ export default async function everywhere(stage: Stage): Promise<void> {
   for (const hp of hpCandidates) {
     if (!phoneCleanAt(hp)) continue;
     const hg = hp - settingsH - 20;
-    if (hg - inset < 240) continue;
+    if (!breaks.some(({ bottom, until }) => hg - inset >= bottom - 0.5 && hg - inset <= until + 0.5)) continue;
     if (!cleanAt(guideIv, vx, vy, 750, hg - inset)) continue;
     if (!(cardR.x >= vx + 4 && cardR.x + cardR.width <= vx + 750 - 8 && cardR.y >= vy + 4 && cardR.y + cardR.height <= vy + hg - 12)) continue;
     pair = { hg, hp };
@@ -194,7 +203,7 @@ export default async function everywhere(stage: Stage): Promise<void> {
   if (!pair) {
     const pc = hpCandidates.filter(phoneCleanAt).slice(0, 20);
     const gc = hpCandidates.map(hp => hp - settingsH - 20).filter(hg => cleanAt(guideIv, vx, vy, 750, hg - inset)).slice(0, 20);
-    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " inset=" + inset + " phoneBar=" + phoneBar + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
+    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " groups=" + JSON.stringify(breaks) + " inset=" + inset + " phoneBar=" + phoneBar + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
   }
   console.log("everywhere heights " + JSON.stringify({ settingsH, inset, phoneBar, ...pair }));
 

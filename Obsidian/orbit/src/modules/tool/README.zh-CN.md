@@ -24,7 +24,7 @@ Agent 把一次回答要做的修改放在同一次 `tool.steps` 调用里。已
 
 ## 界面与设置
 
-询问卡片与回答下方的折叠修改列表位于 [view/question.ts](view/question.ts)、[view/list.ts](view/list.ts)、[view/waiting.ts](view/waiting.ts)、[view/words.ts](view/words.ts) 和 [view/question.css](view/question.css)。等待决定的方案通过 `tool.waiting` 进入收件箱，并通过 `tool.open-plan` 打开 `tool.plan`。
+询问卡片与回答下方的折叠修改列表位于 [view/question.ts](view/question.ts)、[view/fields.ts](view/fields.ts)、[view/list.ts](view/list.ts)、[view/waiting.ts](view/waiting.ts)、[view/words.ts](view/words.ts) 和 [view/question.css](view/question.css)。等待决定的方案通过 `tool.waiting` 进入收件箱，并通过 `tool.open-plan` 打开 `tool.plan`。一项修改的句子没有确切说出的字段，卡片都会用给人看的名称列在句子下面。只有本身对人毫无意义的值，例如摘要值或内容块的标记，才用笼统的说法代替。
 
 Agent 设置页面分区与外部程序接入位于 [view/approvals.ts](view/approvals.ts)、[view/programs.ts](view/programs.ts) 和 [view/connect.ts](view/connect.ts)。`tool.approvals` 用一句话说明 Agent 默认会直接做什么，并在下方只列出本人改过的例外，每条仅保留一个携带记录版本的操作以恢复默认。`tool.programs` 列出本机已连接的程序，可打开 `tool.connect` 查看经实测验证的 Claude Code、Codex、Pi 或其他程序的连接命令，并提供 `tool.save-skill` 保存 `orbit.md` 说明文件。
 

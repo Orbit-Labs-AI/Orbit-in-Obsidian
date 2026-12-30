@@ -670,9 +670,9 @@ export default class OrbitPlugin extends Plugin {
 
   #exports(active: Plugin, paperLocale: () => string) {
     return offer(exportHost, { for: () => ({
-      open: async () => {
+      open: async checkCreation => {
         const [{ createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts")]);
-        return { adapter: createObsidianExportAdapter(active, paperLocale), word: createObsidianWordAdapter(active) };
+        return { adapter: createObsidianExportAdapter(active, paperLocale, checkCreation), word: createObsidianWordAdapter(active, checkCreation) };
       },
       runs: module => { this.exportModule = module as ExportModule | undefined; },
     }) });

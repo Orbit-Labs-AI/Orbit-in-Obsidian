@@ -5,6 +5,7 @@ import type { IdentityReads } from "../../contracts/identity.ts";
 import { mentionLinks, type MentionLink } from "../../contracts/mention-links.ts";
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context } from "../../kernel/index.ts";
+import { creditedPerson } from "../../shared/record-credit.ts";
 
 function allThreads(context: Context): Map<ThreadKey, Thread> {
   const byKey = new Map<ThreadKey, Thread>();
@@ -89,11 +90,10 @@ function referencedAnchors(
   return anchors;
 }
 
-function authorName(row: Comment, identity: IdentityReads | undefined): string | undefined {
-  const byline = identity?.byline(row.$.made);
-  if (byline?.name?.trim()) return byline.name.trim();
-  const person = row.$.made.by?.person?.trim();
-  return person && person !== "unknown" ? person : undefined;
+function authorName(row: Comment, context: Context, identity: IdentityReads | undefined): string | undefined {
+  const person = creditedPerson(row.$.made, { workspace: context.workspace.kind, private: row.$.private, identity })?.trim();
+  if (!person) return undefined;
+  return identity?.byline(row.$.made)?.name?.trim() || (person === "unknown" ? undefined : person);
 }
 
 export function createCommentEraseDependents(
@@ -197,7 +197,7 @@ export function createCommentEraseDependents(
       for (const target of targets) {
         if (target.of === comments.id) {
           const row = context.get(comments, target.key as CommentKey) ?? context.deleted(comments, target.key as CommentKey);
-          const by = row ? authorName(row, identity) : undefined;
+          const by = row ? authorName(row, context, identity) : undefined;
           const kept = keeper();
           const thread = row?.thread ? threadMap.get(row.thread) : undefined;
           if (row?.thread) kept.add(threads.id, row.thread);

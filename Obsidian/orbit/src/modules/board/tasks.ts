@@ -5,7 +5,7 @@ import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assign
 import type { Look } from "../../kernel/index.ts"
 import { authorOf } from "../../shared/author.ts"
 import { addDays, localDay } from "../../shared/day.ts"
-import { accepted, assigned, type Acceptance, type Wrote } from "../../shared/held.ts"
+import { accepted, assigned, type Acceptance, type Who, type Wrote } from "../../shared/held.ts"
 import { rankKey } from "../../shared/rank.ts"
 import type { ProofSource } from "../../shared/record-credit.ts"
 import { closed, notesOf, taskPeopleForDisplay, taskReading, type TaskIndex } from "../../shared/tasks.ts"
@@ -130,9 +130,9 @@ export class Tasks {
   }
 }
 
-function makeRowFacts(row: Task, look: Look, who: (id: string, wrote: Wrote, role?: "writer") => string | null): RowFacts {
+function makeRowFacts(row: Task, look: Look, who: Who): RowFacts {
   const wrote = (field: TaskField, member?: string) => look.wrote(taskRecords, row.key, field, member)
-  const resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null
+  const resolve = (id: string | null, by: Wrote | null, role?: "address") => id && by ? who(id, by, role) : null
   let assigneesCache: readonly Assignee[] | undefined
   let whoCache: readonly string[] | undefined
   let askedByCache: string | null | undefined
@@ -155,7 +155,7 @@ function makeRowFacts(row: Task, look: Look, who: (id: string, wrote: Wrote, rol
   }
   const acceptor = (): string | null => {
     if (acceptorCache !== undefined) return acceptorCache
-    const explicit = row.acceptor ? resolve(row.acceptor, wrote("acceptor")) : null
+    const explicit = row.acceptor ? resolve(row.acceptor, wrote("acceptor"), "address") : null
     if (explicit) return acceptorCache = explicit
     const asker = askedBy()
     if (asker) return acceptorCache = asker

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { boardMain } from "../../../src/contracts/board.ts";
+import { sideView } from "../../../src/contracts/detail.ts";
 import { viewType } from "../../../src/ui/host.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
@@ -212,6 +213,8 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
   await session.relaunch({ enableOrbit: true });
   await ready();
   for (const [type, expected] of kept) { await activate(type); await same(type, expected, "restarting"); }
+  // An item opens in Details while somebody can see that view, and its window may lie free or covered: without it the decision has one place, the dialog.
+  await hand.run(type => { for (const leaf of (window as any).app.workspace.getLeavesOfType(type)) leaf.detach(); }, viewType(sideView.id));
   await decision(item);
   await hand.until("the unfinished sentence comes back in the decision", draft, reason, unfinished);
   await hand.picture("decision-draft");

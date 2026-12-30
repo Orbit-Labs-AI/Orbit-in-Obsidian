@@ -2,52 +2,34 @@ import { VIEW, type Stage } from "../kit.ts";
 import { alone, paths, work } from "../story.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { EDGE, GAP, HIGHEST, INNER } from "../plates.ts";
+import { GAP, INNER } from "../plates.ts";
 
 export default async function calendarProject(stage: Stage): Promise<void> {
   await alone(stage);
   await kept(stage);
-  const { project } = await work(stage, undefined, "calendar");
+  const { project } = await work(stage);
 
   await stage.call("calendar.open", { mode: "month" });
   await stage.bare();
   await untilMonthReady(stage);
-  await stage.fit(VIEW, 600, 840);
+  const month = await stage.fit(VIEW, INNER, 840);
   const mg = await monthGeom(stage);
   const lo = Math.ceil(mg.lastWeekBottomRel + 6), hi = Math.floor(mg.nextBoxTopRel - 3);
   if (mg.weeks !== 6 || lo > hi) throw new Error("no clean ground below sixth week before undated bar: " + JSON.stringify({ mg, lo, hi }));
-  const monthH = Math.round((lo + hi) / 2);
+  await stage.shot("calendar-project-month", { ...month, height: Math.round((lo + hi) / 2) });
 
-  const height = await stage.dialog("calendar-project-project", project, 540, monthH);
-
-  await stage.call("metrics.open", { days: 42 });
+  const half = (INNER - GAP) / 2;
+  await stage.call("metrics.open", { days: 30 });
   await stage.bare();
-  await stage.size(INNER, 700);
   await finishedTasks(stage);
-  await stage.still();
-  await stage.full(VIEW, INNER, 380);
-  const sg = await statsGeom(stage);
-  const statsClipH = Math.floor(sg.scrollerBottomRel);
-  if (sg.textBottomRel > statsClipH - 4 || sg.allTextBottomRel > sg.scrollerBottomRel + 1) throw new Error("statistics scroller bottom cuts text: " + JSON.stringify({ sg, statsClipH }));
-  if (height + GAP + statsClipH + 2 * EDGE > HIGHEST) throw new Error("calendar plate over budget or month clip: " + JSON.stringify({ height, hi, statsClipH }));
-  const statsRect0 = await stage.rect(VIEW);
-  await stage.shot("calendar-project-statistics", { x: Math.round(statsRect0.x), y: Math.round(statsRect0.y), width: INNER, height: statsClipH });
-
-  await stage.call("calendar.open", { mode: "month" });
-  await stage.bare();
-  await untilMonthReady(stage);
-  const fitted = await stage.fit(VIEW, 600, height + mg.offset);
-  await stage.hand.run((sel: string, end: number) => {
-    const view = document.querySelector<HTMLElement>(sel)!;
-    const body = view.querySelector<HTMLElement>(".orbit-page-body")!;
-    body.style.maxHeight = (end - body.getBoundingClientRect().top + view.getBoundingClientRect().top) + "px";
-  }, VIEW, monthH);
-  await stage.still();
-  const after = await monthGeom(stage);
-  const visible = height + mg.offset - after.offset;
-  if (after.weeks !== 6 || after.lastWeekBottomRel > visible - 4 || after.nextBoxTopRel < visible) throw new Error("final month view cuts or peeks a row: " + JSON.stringify({ after, height }));
-  console.log("CALENDAR CLEAN " + JSON.stringify({ height, monthH, statsClipH, plateH: height + GAP + statsClipH + 2 * EDGE, week6Bottom: after.lastWeekBottomRel, nextTop: after.nextBoxTopRel, statsBottom: sg.textBottomRel }));
-  await stage.shot("calendar-project-month", { x: Math.round(fitted.x), y: Math.round(fitted.y), width: 600, height });
+  const stats = await stage.full(VIEW, half, 380);
+  const geometry = await statsGeom(stage);
+  const needed = Math.ceil(geometry.allTextBottomRel + 20);
+  const height = await stage.dialog("calendar-project-project", project, half, Math.max(stats.height, needed));
+  const rect = await stage.fit(VIEW, half, height);
+  const final = await statsGeom(stage);
+  if (final.allTextBottomRel > final.scrollerBottomRel || final.allTextBottomRel > height - 12) throw new Error("statistics end inside a row");
+  await stage.shot("calendar-project-statistics", rect);
 }
 
 async function monthGeom(stage: Stage): Promise<{ weeks: number; lastWeekBottomRel: number; nextBoxTopRel: number; offset: number }> {

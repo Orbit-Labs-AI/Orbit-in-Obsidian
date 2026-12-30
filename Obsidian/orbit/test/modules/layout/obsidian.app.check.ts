@@ -112,12 +112,17 @@ step("unload: changes to an open note reach no stale metadata listener while Orb
   await turn(true);
   assert.equal(off, before - 1, "turning off layout releases its metadata listener");
   assert.equal(await count(), before, "the listener returns only once");
-  await hand.run(async () => {
+  const loaded = await hand.run(async () => {
     const { app } = window as any;
     const file = app.vault.getAbstractFileByPath("Notes/plain.md");
     await app.workspace.getLeaf("tab").openFile(file);
+    const ids: string[] = [];
+    app.workspace.iterateAllLeaves((leaf: any) => {
+      if (!leaf.isDeferred && leaf.getViewState().type.startsWith("orbit-")) ids.push(leaf.id);
+    });
     await app.plugins.disablePlugin("orbit");
     await app.vault.modify(file, "---\neditor-width: 42\n---\n# Changed while off");
+    return ids;
   });
   await hand.until("metadata caught up while off", () => {
     const { app } = window as any;
@@ -141,6 +146,10 @@ step("unload: changes to an open note reach no stale metadata listener while Orb
     const badge = document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]');
     return badge?.innerText.trim() === "" && /700/.test(badge.getAttribute("aria-label") ?? "");
   });
+  await hand.run(async ids => {
+    const { workspace } = (window as any).app;
+    for (const id of ids) await workspace.getLeafById(id).loadIfDeferred();
+  }, loaded);
   assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors[0]?.slice(0, 240));
 });
 
@@ -282,10 +291,15 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
     return entry.tabIndex === 0 && entry.getAttribute("role") === "button" && document.activeElement === entry;
   }, item));
   await hand.picture("bar-without-layout");
+  const previousLeaf = await hand.run(() => (window as any).app.workspace.activeLeaf.id as string);
   await hand.key("Enter", "Enter", 13);
   await hand.until("Enter opens the Inbox with that reminder", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main']")].some(one => one.getClientRects().length && one.innerText.includes("Check the text width")));
   await turn(true);
   await hand.until("one width sign and one entry after switching back", item => document.querySelectorAll('[data-status-id="layout.text-width-status"]').length === 1 && document.querySelectorAll(item).length === 1, item);
+  await hand.run(id => {
+    const { workspace } = (window as any).app;
+    workspace.setActiveLeaf(workspace.getLeafById(id));
+  }, previousLeaf);
 });
 
 /** As a person comes to the dialog: the word Orbit in the status bar, then the line of its menu. */
