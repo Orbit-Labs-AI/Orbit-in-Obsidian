@@ -1,5 +1,7 @@
+import { identityReads, type IdentityReads } from "../../../contracts/identity.ts";
+import { recordProofOf } from "../../../shared/record-credit.ts";
 import { find, itemSources, limits, openSearch, searchMoved, searchStatus, type Answer, type Question } from "../../../contracts/search.ts";
-import { Refusal, type Draw } from "../../../kernel/index.ts";
+import { Refusal, type AnyCollection, type Draw, type Key } from "../../../kernel/index.ts";
 import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, state, toast, together, type From, type Words } from "../../../ui/index.ts";
 import { filters } from "./chips.ts";
 import { history } from "./empty.ts";
@@ -22,6 +24,15 @@ export const page: Draw = (screen, stay) => {
     life.own(stay.items(itemSources, items => {
       kinds.value = Object.fromEntries(items.map(({ data }) => [data.kind, { name: pair(data.name), icon: data.icon }]));
     }));
+    const tables = state<readonly AnyCollection[]>([]), identity = state<IdentityReads | undefined>(undefined);
+    life.own(stay.items(itemSources, items => {
+      void Promise.all(items.map(item => item.load())).then(sources => { if (!life.ended) tables.value = [...new Set(sources.flatMap(source => source.tables))]; }, () => {});
+    }));
+    life.own(stay.items(identityReads, ([item]) => { identity.value = item?.code; }));
+    const proofOf = (item: Key) => {
+      const of = tables.value.find(table => stay.get(table, item));
+      return of ? recordProofOf(stay, of, item, { workspace: stay.workspace.kind, identity: identity.value }) : null;
+    };
     const names = derived(() => Object.fromEntries(Object.entries(kinds.value).map(([id, { name }]) => [id, name])));
     const meaning = state<Meaning | null | undefined>(undefined);
     const status = derived(() => meaning.value === undefined ? undefined : { form: ground.host.hands.value.form, meaning: meaning.value });
@@ -111,7 +122,7 @@ export const page: Draw = (screen, stay) => {
         retry: { label: ["重试", "Try again"], onPress: again },
       }) : !hasTerms(current) ? kept.empty(names.value) : [
         loading && h(LoadingState, { kind: "line", label: ["正在搜索…", "Searching…"], delay: 0 }),
-        result && (result.found.length ? finds(rows.value, go, kinds.value) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
+        result && (result.found.length ? finds(rows.value, go, kinds.value, proofOf) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
       ]);
     };
   });

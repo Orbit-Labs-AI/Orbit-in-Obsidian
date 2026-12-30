@@ -134,14 +134,16 @@ export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept
   ),
 });
 
-export function choicesOf(row: PassageRow, wrote: Stamp | null): readonly Choice[] {
+export type NameOf = (stamp: Stamp) => string | null;
+
+export function choicesOf(row: PassageRow, wrote: Stamp | null, nameOf: NameOf): readonly Choice[] {
   const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
   const format = (take: string, value: StoredEvidence | null, stamp: Stamp): Choice => {
     const at = writtenAt(stamp);
     return {
       take,
       original: !value,
-      by: authorOf(stamp)?.person ?? "",
+      by: nameOf(stamp) ?? "",
       ...(at !== null ? { at } : {}),
       text: sliceSafe(value?.words ?? first, 0, 400),
     };
@@ -150,33 +152,6 @@ export function choicesOf(row: PassageRow, wrote: Stamp | null): readonly Choice
     ...(wrote ? [format("shown", row.chosen ?? null, wrote)] : []),
     ...rivals(row).map(({ value, wrote: rivalStamp }) => format(rivalStamp.act, value, rivalStamp)),
   ];
-}
-
-export interface ChoiceHistoryEntry {
-  readonly act: string;
-  readonly op: string;
-  readonly by: string;
-  readonly device: string;
-  readonly at: Moment;
-  readonly original: boolean;
-  readonly text: string;
-}
-
-export function choiceHistoryOf(row: PassageRow, acts: readonly Act[]): readonly ChoiceHistoryEntry[] {
-  const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
-  const entries: ChoiceHistoryEntry[] = [];
-  for (const act of acts) {
-    const change = act.do.find(one => one.in === "anchor.passages" && one.id === row.key);
-    if (!change) continue;
-    const push = (val: StoredEvidence | null | undefined, original: boolean) =>
-      entries.push({ act: act.act, op: act.op, by: act.by.person, device: act.device, at: act.at, original, text: sliceSafe(val?.words ?? first, 0, 400) });
-    if (change.made) push(change.set.read as StoredEvidence | null | undefined, true);
-    if (Object.hasOwn(change.set, "chosen")) {
-      const chosenVal = change.set.chosen as StoredEvidence | null | undefined;
-      push(chosenVal, !chosenVal);
-    }
-  }
-  return entries;
 }
 
 export interface Now { readonly file: FileKey; readonly version: Version; readonly tree: MarkdownTree; }
@@ -206,8 +181,8 @@ export function shownOf(
   return { standing: { ...standing, proven: target !== null }, target };
 }
 
-export function projectWas(row: PassageRow): PassageWas | null {
-  const pointedBy = authorOf(row.$.made)?.person ?? "";
+export function projectWas(row: PassageRow, nameOf: NameOf): PassageWas | null {
+  const pointedBy = nameOf(row.$.made) ?? "";
   const at = writtenAt(row.$.made);
   const time = at !== null ? { at } : {};
   if (row.read) {

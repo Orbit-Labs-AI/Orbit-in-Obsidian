@@ -61,8 +61,10 @@ function passageSearchText(eye: Eye, anchor: AnchorKey, gate: PrivateGate): stri
   return parts.join(" ");
 }
 
-function projectWas(row: PassageRow): PassageWas | null {
-  const pointedBy = authorOf(row.$.made)?.person ?? "";
+type NameOf = (stamp: Stamp) => string | null;
+
+function projectWas(row: PassageRow, nameOf: NameOf): PassageWas | null {
+  const pointedBy = nameOf(row.$.made) ?? "";
   const at = writtenAt(row.$.made);
   const time = at !== null ? { at } : {};
   if (row.read) {
@@ -89,14 +91,14 @@ function projectWas(row: PassageRow): PassageWas | null {
   };
 }
 
-function choicesOf(row: PassageRow, wrote: Stamp | null): readonly Choice[] {
+function choicesOf(row: PassageRow, wrote: Stamp | null, nameOf: NameOf): readonly Choice[] {
   const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
   const format = (take: string, value: Evidence | null, stamp: Stamp): Choice => {
     const at = writtenAt(stamp);
     return {
       take,
       original: !value,
-      by: authorOf(stamp)?.person ?? "",
+      by: nameOf(stamp) ?? "",
       ...(at !== null ? { at } : {}),
       text: sliceSafe(value?.words ?? first, 400),
     };
@@ -114,6 +116,7 @@ export function fallbackPassageReports(
   whereIs: ResolvedTarget["is"],
   eye: Eye,
   gate: PrivateGate,
+  nameOf: NameOf,
 ): PassageReport[] {
   return anchorKeys.map(anchor => {
     const row = eye.get(passages, anchor);
@@ -124,8 +127,8 @@ export function fallbackPassageReports(
     return {
       anchor,
       file: row!.file ?? null,
-      was: projectWas(row!),
-      choices: [...choicesOf(row!, eye.wrote(passages, anchor, "chosen"))],
+      was: projectWas(row!, nameOf),
+      choices: [...choicesOf(row!, eye.wrote(passages, anchor, "chosen"), nameOf)],
       now: { is: whereIs === "here" ? "unknown" : whereIs },
     };
   });

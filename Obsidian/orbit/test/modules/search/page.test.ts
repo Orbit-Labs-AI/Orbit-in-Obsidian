@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { RecordProof } from "../../../src/contracts/identity.ts";
 import { test } from "node:test";
 import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
 import { fileKinds } from "../../../src/contracts/search.ts";
@@ -197,4 +198,19 @@ test("Escape from the results list unfolds a folded search field and returns foc
   await new Promise(setImmediate);
   env.flushFrames();
   assert.equal(input.value, "灯塔");
+});
+
+test("work-90: a find that nobody signed carries the quiet sign once, of whatever kind, and none while its proof is loading", { tags: ["search.items"] }, () => {
+  const found = (kind: string): Row => ({ id: kind, parent: null, found: { kind, item: `${kind}:one`, title: kind, matches: 1, places: [] } as unknown as Row["found"] });
+  const none = { device: "phone", deviceName: null, signer: null, person: null };
+  const marked = (row: Row, proof: RecordProof) =>
+    JSON.stringify((finds([row], () => {}, kinds, () => proof) as unknown as { props: Entries<Row> }).props.after!(row) ?? null).includes('"proof"');
+  for (const kind of ["project", "task", "decision", "comment"]) {
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "unsigned" }), true, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", why: "before-team", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "old" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unknown", why: "loading" }), false, kind);
+    assert.equal(marked({ ...found(kind), id: "second", parent: kind }, { ...none, state: "unproven", why: "unsigned" }), false, "a further passage of the same find");
+  }
 });
