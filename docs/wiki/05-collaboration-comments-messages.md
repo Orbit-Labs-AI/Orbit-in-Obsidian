@@ -60,7 +60,7 @@ sequenceDiagram
 
 A thread can cover several passages in one note, a block such as a table or picture, or the whole note. Commenting does not require permission to edit the text. Tasks, projects, decisions and reviews use the same threads and drafts, subject to each item’s permissions.
 
-Use Cmd+Shift+M for selected text or Cmd+Shift+K for a block (Ctrl instead of Cmd on Windows and Linux). The margin shows threads when space permits and marks otherwise. The device setting **Auto-collapse margin comments** controls whether idle threads fold. The sidebar lists them in reading order; previews and margin cards name mentioned people and agents. If Orbit cannot identify the note yet, the sidebar explains why it cannot list comments. It links to **Identity and devices** only when a former device awaits confirmation. This device keeps unsent drafts even if you switch notes or restart Obsidian. On a phone, the discussion scrolls while the reply box stays above the keyboard.
+Use Cmd+Shift+M for selected text or Cmd+Shift+K for a block (Ctrl instead of Cmd on Windows and Linux). The margin shows threads when space permits and marks otherwise. The device setting **Auto-collapse margin comments** controls whether idle threads fold. The sidebar keeps the current note’s threads in reading order even in **Everywhere**. Previews and margin cards name mentioned people and agents. If Orbit cannot identify the note yet, the sidebar explains why it cannot list comments. It links to **Identity and devices** only when a former device awaits confirmation. This device keeps unsent drafts even if you switch notes or restart Obsidian. On a phone, the discussion scrolls while the reply box stays above the keyboard.
 
 You cannot comment on an excluded or archived note. In a team, comments are read-only until Orbit knows whether the note is private or shared. Sharing a note does not publish earlier private threads. Start a new thread for the new audience. A shield beside a comment or message means Orbit could not verify the author’s device; see [Identity](02-sync-history-security.md#identity-identity).
 
@@ -136,7 +136,7 @@ A team workspace also lists members, groups and their agents. **Everyone**, @all
 
 ### Send a request
 
-In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here** opens a question box for a selection or paragraph. On a phone, tap **Ask** next to the name or open the question sheet. The shortcut needs a hardware keyboard. An answer can appear below the passage, replace it or become a comment. If the passage disappears, the answer stays in a box until you put it away.
+In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here** opens a question box for a selection or paragraph. If AlphainO has no model account, the box offers **Connect an account** first. On a phone, tap **Ask** next to the name or open the question sheet. The shortcut needs a hardware keyboard. An answer can appear below the passage, replace it or become a comment. If the passage disappears, the answer stays in a box until you put it away.
 
 Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask it, keep only the name** cancels the request without removing the name.
 
