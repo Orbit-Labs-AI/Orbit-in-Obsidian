@@ -26,6 +26,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
 - The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
+- When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead.
 
 ### Fixed
 
