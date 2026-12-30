@@ -1,13 +1,13 @@
 import { taskKind, type BoardField } from "../../../contracts/board.ts"
 import { estimateWords, priorities, type Priority } from "../../../contracts/task.ts"
-import { daysBetween, localDay } from "../../../shared/day.ts"
+import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { dayWords, fill, type Words } from "../../../ui/index.ts"
+import { dayWords, fill, listDay, type Words } from "../../../ui/index.ts"
 import { closedAt, type Item } from "../tasks.ts"
 import { namesOf, pair, type Board } from "./board.ts"
 
 const words = {
-  late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"], finishedOn: ["{day}完成", "Finished {day}"], canceledOn: ["{day}取消", "Canceled {day}"],
+  finishedOn: ["{day}完成", "Finished {day}"], canceledOn: ["{day}取消", "Canceled {day}"],
   waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等待的前置项尚未同步到这台设备", "Waiting on an item that hasn’t synced to this device yet"], circle: ["存在互相等待，请选择一项处理", "These items wait on each other; choose one to unblock"],
   broken: ["{fields}无法读取，请打开任务查看", "Can’t read {fields}; open the task to check"], twice: ["{fields}在两台设备上修改冲突，请打开任务选择保留项", "{fields} changed differently on two devices; open the task to choose"],
   accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], acceptUnknown: ["等待验收，验收人未知", "Waits for acceptance; acceptor unknown"], again: ["验收后又有修改，等你重新确认", "Changed since acceptance; check again"],
@@ -45,8 +45,8 @@ export function dueOf(item: Item, today: string, dense = false): { readonly said
     return { said: day && fill(item.row.status === "done" ? words.finishedOn : words.canceledOn, { day }), late: false }
   }
   if (!item.due) return { said: undefined, late: false }
-  const late = item.overdue ? daysBetween(item.due, today) : 0
-  return { said: !late ? dayWords(item.due, today) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
+  const { text, tone } = listDay(item.due, today, item.row.archived)
+  return { said: text, late: tone === "crit" }
 }
 
 /** What a field of one value is called, for the cell and for what is said when somebody else has changed it. */

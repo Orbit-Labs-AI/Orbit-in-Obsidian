@@ -14,7 +14,7 @@ import {
 import type { Face } from "../../contracts/ui.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
-import { addDays, localDay } from "../../shared/day.ts";
+import { addDays, daysBetween, localDay } from "../../shared/day.ts";
 import type { Refusal as GraphRefusal } from "../../shared/graph/relations.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { rankKey } from "../../shared/rank.ts";
@@ -62,7 +62,7 @@ const says = {
   orphan: { zh: "它的上级任务“{name}”已删除，所以它现在在最上层。", en: "Its parent “{name}” was deleted, so it now stands at the top level." }, orphanBelow: { zh: "它的上级任务“{name}”已删除，所以它现在归到“{up}”下面。", en: "Its parent “{name}” was deleted, so it now stands below “{up}”." },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
-  due: { zh: "{day}截止", en: "due {day}" }, finishedOn: { zh: "{day}完成", en: "finished {day}" }, canceledOn: { zh: "{day}取消", en: "canceled {day}" },
+  due: { zh: "{day}", en: "{day}" }, finishedOn: { zh: "{day}完成", en: "finished {day}" }, canceledOn: { zh: "{day}取消", en: "canceled {day}" },
   isArchived: { zh: "已归档，不再出现在列表里。", en: "Archived: it no longer stands in the lists." },
   overdue: { zh: "已逾期 {days} 天。", en: "{days} days overdue." }, late: { zh: "已逾期 1 天。", en: "1 day overdue." },
   waits: { zh: "等“{name}”完成后才能继续。", en: "It waits until {name} is finished." },
@@ -188,7 +188,6 @@ const actionOf: Readonly<Record<string, TaskAction>> = {
   title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", repeat: "repeat", prerequisites: "update", related: "update", files: "update",
   project: "move", parent: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", subtasks: "attach",
 };
-const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
 function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, overdue: boolean, again: boolean): Line[] {
   const lines: Line[] = [], waits = closed(row) ? [] : index.waiting(row.key), solo = work.context.workspace.kind === "solo";
@@ -387,7 +386,7 @@ export class Source {
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
-      ...(closed(row) ? (() => { const at = writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { words: says.due, with: { day: { day: due } } } } : {}),
+      ...(closed(row) ? (() => { const at = writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { ...!row.archived && { of: "due" }, words: says.due, with: { day: { day: due } } } } : {}),
       ...(!readOnly && status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(!damaged(row) && may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
   }

@@ -248,7 +248,7 @@ Only a person can confirm erasure. Shared tasks, comments, threads, quoted passa
 
 **Erase for good** records the erasure and rewrites this device's logs, preserving unaffected signatures. It removes unreferenced private attachments and clears copies from local snapshots, drafts, inbox caches, completion reports, indexes, request receipts, saved versions and remembered passage locations. Erasing a comment can also erase its stored quotation, not the note text. The preview identifies quotations that must stay because other items use them or you lack permission.
 
-**Scheduled erasures** wait until the undo period ends, at most 30 days. Undoing the change, editing a target or adding a dependent cancels the scheduled erasure.
+**Scheduled erasures** wait until the undo period ends, at most 30 days. In **Deleted**, choose **Schedule erasure…** on a private chat, review its messages and confirm the 1-hour delay. Before the deadline, open **Store and records** in **Maintenance** and choose **Cancel erasure**. Canceling leaves the chat in Deleted. Undoing the deletion, editing a target or adding a dependent also cancels the scheduled erasure.
 
 ### What an agent can do
 

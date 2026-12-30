@@ -13,6 +13,7 @@ export const UnfoldingAction = component({
   purpose: ["工具栏、行内和边上的操作：平时只有图标，指针或键盘靠近时文字在旁边展开，旁边的东西不动；手指按住时说出名称。", "An action in a toolbar, a row or at an edge: an icon whose words unfold beside it when pointer or keyboard comes near, while nothing around it moves. To a finger that is held on it, it says its name."],
   props: {
     icon: s.icon(),
+    sign: s.optional(s.slot()),
     label: s.words(),
     short: s.optional(s.words()),
     /** What it does. While a promise is under way it is busy and takes no second press. With `menu(…)` or `popover(…)` it opens one and closes it again. */
@@ -73,7 +74,7 @@ export const UnfoldingAction = component({
     const { words, short } = ui.props.peek();
     if (!brief.peek() && words === "shown" && short && said.current && isCut(said.current)) brief.value = true;
   });
-  return ({ icon, label, short, words, toward, tone, pressed, blocked, stop, action }) =>
+  return ({ icon, sign, label, short, words, toward, tone, pressed, blocked, stop, action }) =>
     createElement("button", {
       ...ui.at(undefined, { words, toward: side.value ?? toward, tone, slow: slow.value, blocked: Boolean(blocked), named: turn.value === "mine" }),
       ...(action ? { "data-orbit-action": action } : {}),
@@ -81,7 +82,7 @@ export const UnfoldingAction = component({
       "aria-pressed": pressed, ...popup(words === "column" || words === "slip"),
       "aria-busy": busy.value || undefined, "aria-disabled": blocked ? true : undefined, "aria-describedby": blocked ? ui.id("why") : undefined,
     },
-    createElement(Icon, { name: slow.value ? "refresh-cw" : icon }),
+    !slow.value && sign ? sign : createElement(Icon, { name: slow.value ? "refresh-cw" : icon }),
     createElement("span", { ...ui.at("words"), ref: said, "data-unseen": words === "icon" ? "" : undefined }, ui.say(brief.value && short ? short : label)),
     blocked && createElement("span", { ...ui.at("why"), id: ui.id("why"), hidden: true }, ui.say(blocked)));
 });

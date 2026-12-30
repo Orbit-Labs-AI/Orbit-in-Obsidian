@@ -9,7 +9,7 @@ import { deliver } from "./deliver.ts";
 import { Seat } from "./seats.ts";
 
 const { shots } = appCheckArgs();
-const session = await openOrbitApp({ name: "identity-team", deadlineMs: 135_000, seedFiles: { "Collaboration/team/marker.json": "{}", "Mira Board.md": "Earlier notes", "Projects/Ferry/Index.md": "# Ferry" } });
+const session = await openOrbitApp({ name: "identity-team", deadlineMs: 135_000, seedFiles: { "Collaboration/team/marker.json": "{}", "Mira Board.md": "Earlier notes", "Projects/Ferry/Index.md": "# Ferry", "Members/Index.md": "# Members" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots ? join(shots, "join-") : undefined);
 const ready = () => hand.until("a team vault", () => (window as any).app?.plugins?.plugins?.orbit?.running?.orbit?.me?.workspace.kind === "team");
 const says = (words: string) => hand.until(words, words => document.body.innerText.includes(words), words);
@@ -94,6 +94,36 @@ await walk(session, hand, "identity-team", ready, [
         await orbit.me.call(orbit.named("task.create"), { title, assignees: [{ to: "person", person }] });
       }
       return added;
+    });
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.update"), { set: { "ui.language": "zh-CN" }, for: "person" });
+    });
+    await hand.until("the new note title uses Chinese", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.say({ zh: "中", en: "EN" }) === "中");
+    const checks = await hand.run(async person => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const member = { person, name: "小云" };
+      const create = async (id: string, input: object) => {
+        try { return (await orbit.me.call(orbit.named(id), input)).out.path; }
+        catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "protected") return error.code;
+          throw error;
+        }
+      };
+      return {
+        board: await create("board.create-member-note", { ...member, folder: "Members" }),
+        note: await create("document.create", { title: "Cafe\u0301.MD", path: "Members/Index.md" }),
+        rootBoard: await create("board.create-member-note", member),
+        rootNote: await create("document.create", { title: "Root" }),
+      };
+    }, yun);
+    assert.deepEqual(checks, { board: "Members/小云的看板.md", note: "Members/Café.md", rootBoard: "protected", rootNote: "protected" });
+    assert.match(await readFile(join(session.vault, checks.board), "utf8"), /取船票/);
+    await assert.rejects(readFile(join(session.vault, "Root.md")), { code: "ENOENT" });
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const status = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (status.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
     });
     for (const [lang, person, label, path, open, title, other] of [
       ["en", mira, "Create board note", "Mira Board 2.md", "Open note", "Book the ferry", "取船票"],

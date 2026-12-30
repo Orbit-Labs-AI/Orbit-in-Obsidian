@@ -10,6 +10,7 @@ import {
 import {
   buildEraseConfirmSpec,
   confirmEraseTargets,
+  openEraseConfirm,
   reviewedErase,
   type ErasePreview,
 } from "../../../src/modules/store/erase/dialog.ts";
@@ -138,6 +139,29 @@ test("permanent erase sends only the reviewed scope, keys and revisions, includi
       { of: "alphaino.chats", key: "chat:2", revision: "rev-2" },
     ],
   });
+});
+
+test("a private chat preview names messages in the chosen language without changing the reviewed turn", { tags: ["store.erase-dialog"] }, t => {
+  const ui = domHost();
+  t.after(() => ui.dispose());
+  const preview = makePreview({
+    scope: "private", workspace: "solo", carrier: "none", gitBackup: false,
+    privateInBackup: false, privateWasTracked: false, otherDevices: false, localOnly: true,
+  }, ["Harbour notes", "turn:319b0cd6a124a15c"]);
+  const turn = { ...preview.items[1]!, of: "alphaino.turns", key: preview.items[1]!.label };
+  const seen = { ...preview, items: [preview.items[0]!, turn] };
+  for (const [language, word] of [["en", "Chat message"], ["zh", "对话消息"]] as const) {
+    (ui.host.language as { value: string }).value = language;
+    const layer = openEraseConfirm({ at: ui.win.document.body, ground: ui.ground, life: ui.life, event: new Event("click") }, seen, {
+      onConfirm: () => { throw new Error("preview only"); },
+    });
+    ui.flushFrames();
+    ok(layer);
+    const labels = [...layer.element.querySelectorAll("li")].map(row => row.textContent);
+    deepStrictEqual(labels, ["Harbour notes", word]);
+    strictEqual(reviewedErase(seen).targets[1]!.key, turn.key);
+    layer.close("closed");
+  }
 });
 
 test("Confirm sends exactly the previewed dependent revisions and only after a person acts", { tags: ["store.erase-dialog"] }, async t => {
