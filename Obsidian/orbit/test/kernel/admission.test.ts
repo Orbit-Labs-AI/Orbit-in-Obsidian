@@ -54,7 +54,7 @@ test("a colleague leaving does not remove their old work from a fresh device", a
   }
 });
 
-test("old names still call the declared operation and arriving decisions show their authors", async () => {
+test("old names describe past changes but only current names can start an operation", async () => {
   const world = new World(), author = new Device(world, [rows]);
   const a = await author.open();
   const first = await world.finish(a.me.call(add, {}));
@@ -71,7 +71,8 @@ test("old names still call the declared operation and arriving decisions show th
   await send("records.accept", { decision: "yes" });
   const fresh = await copy(author);
   assert.equal(fresh.me.get(records, "record:one")?.title, "future");
-  assert.equal(fresh.named("records.edit").id, edit.id);
+  assert.throws(() => fresh.named("records.edit"), { code: "unknown" });
+  assert.equal(fresh.named("records.rename").id, edit.id);
   assert.equal(fresh.me.get(records, "record:one")?.decision, "yes");
   assert.equal(fresh.me.get(records, "record:one")?.$.last.by?.agent?.id, "agent");
 });

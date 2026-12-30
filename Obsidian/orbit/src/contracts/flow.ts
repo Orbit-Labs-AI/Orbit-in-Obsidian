@@ -9,7 +9,7 @@ import { decisions } from "./decision.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { asks, type NewRequest } from "./mention.ts";
 import { projects } from "./project.ts";
-import { reviews } from "./review.ts";
+import { matchSeats, reviews } from "./review.ts";
 import { createTask, created as taskCreated, taskModule, tasks, updated as taskUpdated } from "./task.ts";
 
 const DAY = 86_400_000;
@@ -252,32 +252,6 @@ export const flowNotices = collection({
 });
 export type FlowNotice = Rec<typeof flowNotices>;
 export const noticePosted = event({ id: "flow.notice-posted", feature: "flow.rule", name: { zh: "规则发出了一条消息", en: "A rule posted a message" }, of: flowNotices, is: "created" });
-
-export interface SeatNeed { readonly id: string; readonly count: number; readonly qualified: readonly string[] }
-export interface SeatFill { readonly id: string; readonly people: readonly string[] }
-export interface SeatMatch { readonly total: number; readonly filled: number; readonly complete: boolean; readonly seats: readonly SeatFill[] }
-
-/** Largest matching between seat places and the people who approved. Kept compatible with the seat matcher of review. */
-export function matchSeats(seats: readonly SeatNeed[], approvers: readonly string[]): SeatMatch {
-  const allowed = new Set(approvers), slots: { readonly seat: number; readonly pool: number; readonly qualified: readonly string[] }[] = [];
-  seats.forEach((seat, index) => { for (let n = 0; n < seat.count; n += 1) slots.push({ seat: index, pool: seat.qualified.length, qualified: seat.qualified.filter(one => allowed.has(one)).toSorted() }); });
-  const order = slots.map((_, at) => at).toSorted((a, b) => slots[a]!.pool - slots[b]!.pool || slots[a]!.qualified.length - slots[b]!.qualified.length || slots[a]!.seat - slots[b]!.seat || a - b);
-  const holds = new Map<string, number>();
-  const fill = (slot: number, seen: Set<string>): boolean => {
-    for (const person of slots[slot]!.qualified) {
-      if (seen.has(person)) continue;
-      seen.add(person);
-      const taken = holds.get(person);
-      if (taken === undefined || fill(taken, seen)) { holds.set(person, slot); return true; }
-    }
-    return false;
-  };
-  let filled = 0;
-  for (const slot of order) if (slots[slot]!.qualified.length > 0 && fill(slot, new Set())) filled += 1;
-  const per: string[][] = seats.map(() => []);
-  for (const [person, slot] of holds) per[slots[slot]!.seat]!.push(person);
-  return { total: slots.length, filled, complete: filled === slots.length, seats: seats.map((seat, at) => ({ id: seat.id, people: per[at]!.toSorted() })) };
-}
 
 export interface GateReviewFact { readonly key: string; readonly project: string | null; readonly state: "approved" | "sent-back" | "waiting" | "revised" | "changed" | "withdrawn"; readonly approvedBy: readonly string[]; readonly sentBackBy: readonly string[]; readonly round: number }
 export interface GateDecisionFact { readonly key: string; readonly project: string | null; readonly concluded: boolean; readonly people: readonly string[]; readonly at: string }

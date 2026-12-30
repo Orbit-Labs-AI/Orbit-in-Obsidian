@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { inspect, type Finding, type InspectOptions } from "./inspect.ts";
-import { orbitFullTextOf } from "./orbit.ts";
+import { orbitFailureIssues, orbitFullTextOf } from "./orbit.ts";
 import { reach, type Box, type Clip } from "./reach.ts";
 
 interface FakeRect {
@@ -528,6 +528,27 @@ test("healthy controls on desktop, narrow wrapping surface, inline link and labe
   doc.body.append(root);
 
   assert.deepEqual(runInspect(root), []);
+});
+
+test("only visible failures inside the measured surface are red, independent of geometry", () => {
+  const doc = new FakeDocument(390, 844, true);
+  const rect = { left: 0, top: 0, width: 390, height: 100 };
+  const page = doc.el({ rect });
+  const failure = () => doc.el({ rect, classes: ["orbit-failed-state"] }).append(
+    doc.el({ rect: { ...rect, height: 32 }, classes: ["orbit-failed-state-cause"], text: "Could not move the note." }),
+    doc.el({ rect: { ...rect, top: 48, height: 32 }, text: "Retry" }),
+  );
+  doc.body.append(page, failure());
+  const issues = () => orbitFailureIssues(page as unknown as Element, "dialog/compose");
+  assert.deepEqual(issues(), []);
+  const panel = doc.el({ rect }).append(failure());
+  page.append(panel);
+  assert.deepEqual(runInspect(page), []);
+  assert.deepEqual(issues(), ["dialog/compose 390x844: Could not move the note."]);
+  panel.attrs.set("hidden", "");
+  assert.deepEqual(issues(), []);
+  page.append(doc.el({ style: { overflowY: "hidden" }, clientHeight: 0, rect: { left: 0, top: 0, width: 80, height: 0 } }).append(failure()));
+  assert.deepEqual(issues(), []);
 });
 
 test("hidden elements (display:none, hidden attr, visibility:hidden, opacity:0, sr-only) are ignored", () => {
