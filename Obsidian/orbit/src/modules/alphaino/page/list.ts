@@ -1,11 +1,14 @@
 import { isActive, requests, stopRequest, type RequestRow } from "../../../contracts/agent.ts";
 import { chats, deleteChat, inChat, memberChat, restoreChat, turns, type Chat, type ChatKey, type Turn, type TurnKey } from "../../../contracts/alphaino.ts";
+import { eraseRefusals } from "../../../contracts/erase.ts";
+import { storeModule } from "../../../contracts/store.ts";
 import { Refusal, undo } from "../../../kernel/index.ts";
 import { createMatchIndex } from "../../../shared/match/index.ts";
 import {
   asWritten, counted, derived, EmptyState, fill, h, list, pair, state, Time, toast,
-  type Fact, type Group, type ToolbarAction,
+  type Fact, type From, type Group, type ToolbarAction,
 } from "../../../ui/index.ts";
+import { scheduleDeleted } from "../../../ui/erase.ts";
 import type { DrawList } from "./parts.ts";
 import { renaming } from "./rename.ts";
 import { words } from "./words.ts";
@@ -198,7 +201,17 @@ export const drawList: DrawList = ({ context, screens, surface: { stay, screen, 
   }));
 
   const rowActions = (row: ListedChat): readonly ToolbarAction[] => row.member ? [] : row.group === "deleted"
-    ? [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restore(row) }]
+    ? [
+      { id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => restore(row) },
+      ...context.isOn(storeModule) ? [{
+        id: "schedule-erasure", icon: "clock", label: ["定时彻底抹除…", "Schedule erasure…"] as const,
+        onPress: (from: From) => {
+          const gone = context.deleted(chats, row.chat);
+          if (!gone?.$.private || gone.$.revision !== row.revision) throw new Refusal("stale", eraseRefusals.stale);
+          return scheduleDeleted(stay, from, { of: chats.id, key: row.chat }, row.revision, gone.$.last.act, event => screen.pressed(event));
+        },
+      }] : [],
+    ]
     : [
       { id: "rename", icon: "pencil", label: words.renameAct, onPress: renaming(stay, row.chat, row.title) },
       ...contributed(row),
