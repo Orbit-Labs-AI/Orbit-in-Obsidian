@@ -34,7 +34,7 @@ On your own, use Obsidian Sync if a phone or tablet is among your devices, and G
 
 ## Who can see my private notes?
 
-Git sync leaves out every folder named `private`, `私有` or `私人` and the private records of Orbit. In a team that uses Git, Orbit writes private records only on a computer, and only when it can prove that Git leaves them out. Obsidian Sync does carry private folders to your own other devices, unless you exclude them there. What Git has already sent stays in the history of the remote repository. Private means kept apart, not encrypted: whoever can open the vault on your computer can read it. See [Privacy and data](privacy.md#team-git-exclusion-and-sharing-boundaries).
+Git sync leaves out every folder named `private`, `私有` or `私人` and the private records of Orbit. In a team that uses Git, Orbit writes private records only on a computer, and only when it can prove that Git leaves them out. Obsidian Sync does carry private folders to your own other devices, unless you exclude them there. What Git has already sent stays in the history of the remote repository. Private means kept apart, not encrypted: whoever can open the vault on your computer can read it. See [Privacy and data](privacy.md#private-work-in-a-team-that-uses-git).
 
 ## Does Orbit report how I use it?
 
