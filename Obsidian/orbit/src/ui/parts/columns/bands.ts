@@ -38,6 +38,7 @@ export const bandKey = (id: string) => "band\n" + id;
 
 export function drawBands({ at, say, single, lanes, bands, open, widths, moving, folded, toggle, header, card, column }: BandViewProps): Child {
   const positions = open.map(({ lane }) => single ? 1 : lanes.indexOf(lane) + 1);
+  const start = positions[0] ?? 1, region = `${start} / ${(positions.at(-1) ?? start) + 1}`;
   const gridTemplateColumns = single ? "minmax(0, 1fr)" : lanes.map((_, index) => {
     const order = positions.indexOf(index + 1);
     return order < 0 ? `${STRIP}em` : `minmax(0, ${widths[order]}fr)`;
@@ -48,9 +49,9 @@ export function drawBands({ at, say, single, lanes, bands, open, widths, moving,
       const closed = folded(band), tracks = open.map(({ sections }) => sections[index]!.tracks);
       const total = open.reduce((sum, lane) => sum + lane.sections[index]!.rows, 0);
       return createElement("section", {
-        ...at("band", { folded: closed }), key: band.id, "data-band": band.id, "data-lane": single ? open[0]!.lane.id : undefined,
+        ...at("band", { folded: closed }), key: band.id, style: { gridColumn: region }, "data-band": band.id, "data-lane": single ? open[0]!.lane.id : undefined,
       }, createElement("div", {
-        ...at("band-head"), style: { gridColumn: positions[0] }, role: "button", tabIndex: 0, "aria-expanded": !closed,
+        ...at("band-head"), role: "button", tabIndex: 0, "aria-expanded": !closed,
         onClick: () => toggle(band),
         onKeyDown: (event: KeyboardEvent) => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(band); }
@@ -63,7 +64,7 @@ export function drawBands({ at, say, single, lanes, bands, open, widths, moving,
         const lists = tracks[i]!, target = moving?.verdict && moving.to === lane.id && moving.toBand === band.id && (moving.from !== lane.id || moving.fromBand !== band.id) ? Array.isArray(moving.verdict) ? "yes" : "no" : null;
         return createElement("div", {
           ...at("band-cell", { target }), key: lane.id, "data-lane": lane.id, "data-band": band.id,
-          style: { gridColumn: positions[i], gridRow: 2, gridTemplateColumns: `repeat(${lists.length}, minmax(0, 1fr))` },
+          style: { gridColumn: String(positions[i]! - start + 1), gridRow: "2", gridTemplateColumns: `repeat(${lists.length}, minmax(0, 1fr))` },
         }, lists.map((list, track) => createElement("div", { ...at("track"), key: track, "data-column": column(lane, track) }, list.map(card))));
       }));
     }));

@@ -114,6 +114,7 @@ export const columns: readonly Proof[] = [
         name: r => r.id === "0" ? "Check the winter plumage and the tide and time of every photograph in the shorebird guide before sending the proofs" : "Pneumonoultramicroscopicsilicovolcanoconiosis",
         lanes: Array.from({ length: 6 }, (_, i) => ({ id: String(i), name: ["状态", "Status"] as const })),
         ...swim && { bands: [{ id: "high", name: ["高", "High"] as const }], band: () => "high" },
+        after: () => orbit.h(orbit.Chip, { icon: "list-checks", label: ["子任务", "Subtasks"], count: 0, of: 1, words: "hidden" }),
         facts: [
           { id: "who", name: ["人", "Who"], width: 132, draw: r => orbit.h(orbit.EditableWord, { name: ["人", "Who"], value: [r.who, r.who], change: { turn() {} } }) },
           { id: "priority", name: ["优先级", "Priority"], width: 84, end: true, draw: () => "High" },
@@ -125,14 +126,15 @@ export const columns: readonly Proof[] = [
       const root = document.querySelector<HTMLElement>(".orbit-columns")!, band = root.querySelector(".orbit-columns-band-head"), first = root.querySelector(".orbit-columns-name")!.getBoundingClientRect();
       return {
         strips: root.querySelectorAll(".orbit-columns-strip").length, fits: root.scrollWidth <= root.clientWidth && [...root.querySelectorAll(".orbit-columns-strip")].every(s => s.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1),
+        ends: !band || root.querySelector(".orbit-columns-band")!.getBoundingClientRect().right <= root.querySelector(".orbit-columns-band-cell")!.getBoundingClientRect().right + 1,
         clear: !band || band.getBoundingClientRect().bottom <= first.top && root.scrollTop === 0,
         dots: root.querySelectorAll(".orbit-columns-line .orbit-unfolding-action").length,
         facts: [...root.querySelectorAll<HTMLElement>(".orbit-columns-main")].map(line => {
-          const cells = [...line.querySelectorAll<HTMLElement>(".orbit-columns-fact")], who = cells[0]!, day = cells.at(-1)!;
+          const cells = [...line.querySelectorAll<HTMLElement>(".orbit-columns-fact")], who = cells[0]!, day = cells[2]!, progress = cells[3]!;
           const range = document.createRange();
           range.selectNodeContents(day.querySelector(".orbit-editable-word")!);
           const painted = range.getBoundingClientRect(), box = day.getBoundingClientRect();
-          return { count: cells.length, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: painted.left >= box.left - 1 && painted.right <= box.right + 1 && day.scrollWidth <= day.clientWidth && box.right <= line.getBoundingClientRect().right + 1 };
+          return { progress: progress.scrollWidth <= progress.clientWidth && progress.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: painted.left >= box.left - 1 && painted.right <= box.right + 1 && day.scrollWidth <= day.clientWidth && box.right <= line.getBoundingClientRect().right + 1 };
         }),
       };
     };
@@ -151,7 +153,7 @@ export const columns: readonly Proof[] = [
     await screen.key("Escape");
     assert.deepEqual(await screen.run(log), ["0"]);
     assert.deepEqual(seen.map(one => one.strips), [5, 5, 0]);
-    assert.ok(seen[2]!.dots === 0 && seen.every(one => one.clear && one.fits && one.facts.length === 2 && one.facts.every(f => f.count === 3 && f.height < 28 && f.ellipsis && f.day)), JSON.stringify(seen));
+    assert.ok(seen[2]!.dots === 0 && seen.every(one => one.clear && one.fits && one.ends && one.facts.length === 2 && one.facts.every(f => f.progress && f.height < 28 && f.ellipsis && f.day)), JSON.stringify(seen));
   } },
   { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
     await start(screen, rows);
