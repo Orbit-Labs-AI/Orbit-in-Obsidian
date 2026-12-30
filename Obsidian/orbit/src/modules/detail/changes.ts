@@ -75,7 +75,6 @@ async function provedOf(
   const fixed = standing.get(act.act);
   if (fixed) return stampProof(fixed, check).state === "proven";
   if (change.old) return stampProof({ act: act.act, device: act.device, by: act.by, old: change.old }, check).state === "proven";
-  if (typeof identity?.proof !== "function") return true;
   const snap = await eye.asOf(home.of, item, act.act);
   const hist = snap?.$.last?.act === act.act ? snap.$.last : snap?.$.made?.act === act.act ? snap.$.made : null;
   return hist !== null && stampProof(hist, check).state === "proven";

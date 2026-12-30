@@ -1,5 +1,5 @@
 import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
-import type { RecordProof, Wrote } from "../../contracts/identity.ts";
+import type { RecordProof } from "../../contracts/identity.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
@@ -22,10 +22,6 @@ export interface Trouble { readonly says: Name; readonly wanted?: { readonly val
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
 export interface Home { readonly of: AnyCollection; readonly labels: Readonly<Record<string, Name>> }
-const trustedProof = (stamp: Wrote): RecordProof => ({
-  state: "proven", device: stamp.device ?? null, deviceName: null, signer: stamp.key ?? null, person: stamp.by?.person ?? null,
-});
-const proofReads = (identity?: ProofReads | null): ProofReads => typeof identity?.proof === "function" ? identity : { proof: trustedProof };
 export function homesOf(all: readonly ModuleState[]) {
   return new Map<string, Home>(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => {
     const kind = Object.values(of.key)[0]?.prefix;
@@ -178,15 +174,15 @@ export class Page {
   get writable(): boolean { return this.now.value?.fate === "here"; }
   proof(identity?: ProofReads | null): RecordProof | null {
     if (!this.#home) return null;
-    return recordProofOf(this.stay, this.#home.of, this.key, { workspace: this.stay.workspace.kind, identity: proofReads(identity), private: Boolean(shownOf(this.now.peek())?.private) });
+    return recordProofOf(this.stay, this.#home.of, this.key, { workspace: this.stay.workspace.kind, identity, private: Boolean(shownOf(this.now.peek())?.private) });
   }
   proofOfItem(key: Key, identity?: ProofReads | null): RecordProof | null {
     const prefix = key.split(":", 1)[0]!, home = this.#homes.get(prefix);
     if (!home) return null;
-    return recordProofOf(this.stay, home.of, key, { workspace: this.stay.workspace.kind, identity: proofReads(identity) });
+    return recordProofOf(this.stay, home.of, key, { workspace: this.stay.workspace.kind, identity });
   }
   proofOfStamp(stamp: Stamp | null | undefined, identity?: ProofReads | null): RecordProof {
-    return stampProof(stamp, { workspace: this.stay.workspace.kind, identity: proofReads(identity), private: Boolean(shownOf(this.now.peek())?.private) });
+    return stampProof(stamp, { workspace: this.stay.workspace.kind, identity, private: Boolean(shownOf(this.now.peek())?.private) });
   }
   stampForAct(act: string): Stamp | null {
     const home = this.#home;
