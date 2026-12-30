@@ -10,7 +10,8 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
-import { attachProof, isCreditedTo, threadProofs } from "../proof.ts";
+import { attachProof, threadProofs } from "../proof.ts";
+import { isCreditedTo } from "../../../shared/record-credit.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";

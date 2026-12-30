@@ -1,3 +1,4 @@
+import { bounded } from "../memo.ts";
 import { compare, isDay } from "../day.ts";
 import type { Day, Weekday } from "../day.ts";
 
@@ -26,16 +27,13 @@ const DAY_MS = 86_400_000;
 const EPOCH_0001_MS = Date.parse("0001-01-01T00:00:00.000Z");
 const EPOCH_9999_MS = Date.parse("9999-12-31T23:59:59.999Z");
 const MOMENT_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?([Zz]|([+-])(\d{2}):(\d{2}))$/;
-const formatterCache = new Map<string, Intl.DateTimeFormat>();
 const yearSegmentCache = new Map<string, readonly OffsetSegment[]>();
-const MAX_YEAR_CACHE = 512;
+const MAX_CACHE_ENTRIES = 512;
 
-function getFormatter(timeZone: string): Intl.DateTimeFormat {
-  let fmt = formatterCache.get(timeZone);
-  if (fmt) return fmt;
+const getFormatter = bounded(MAX_CACHE_ENTRIES, (timeZone: string): Intl.DateTimeFormat => {
   if (typeof timeZone !== "string" || timeZone.length === 0) throw new RangeError("Invalid time zone");
   try {
-    fmt = new Intl.DateTimeFormat("en-CA", {
+    return new Intl.DateTimeFormat("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -48,9 +46,7 @@ function getFormatter(timeZone: string): Intl.DateTimeFormat {
   } catch {
     throw new RangeError("Invalid time zone: " + timeZone);
   }
-  formatterCache.set(timeZone, fmt);
-  return fmt;
-}
+});
 
 const pad = (n: number, len = 2): string => String(n).padStart(len, "0");
 
@@ -235,7 +231,7 @@ function getYearSegments(timeZone: string, year: number): readonly OffsetSegment
   }
   segments.push({ startUtc: segStart, endUtc: endUtc + 1000, offsetMs: prevOff });
 
-  if (yearSegmentCache.size >= MAX_YEAR_CACHE) yearSegmentCache.clear();
+  if (yearSegmentCache.size >= MAX_CACHE_ENTRIES) yearSegmentCache.clear();
   yearSegmentCache.set(key, segments);
   return segments;
 }

@@ -126,6 +126,12 @@ export class MemoryDisk implements Disk {
       return node.text;
     });
   }
+  writeMany(put: ReadonlyMap<string, string>, remove: readonly string[]): Promise<void> {
+    return this.#step("write", () => {
+      for (const path of remove) this.drop(path);
+      for (const [path, text] of put) this.put(path, text);
+    }, () => undefined);
+  }
   write(path: string, text: string): Promise<void> {
     const put = (some: string): void => { const node: Node = { text: some, safe: undefined }; this.#move(names => names.set(path, node)); };
     return this.#step("write", () => put(text), () => put(text.slice(0, this.#world.below(text.length + 1))));
