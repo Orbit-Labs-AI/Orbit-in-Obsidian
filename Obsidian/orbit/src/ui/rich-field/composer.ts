@@ -40,18 +40,10 @@ export class OrbitComposer extends Writer implements Composer {
     const foot = frame.createDiv("orbit-composer-foot");
     this.#strip = this.el.createDiv("orbit-composer-strip");
     for (const { id, label, icon } of options.more ?? []) {
-      const button = this.#button(foot, {
-        label: "",
-        icon,
-        ariaLabel: label,
-        onClick: () => {
-          void this.send(id);
-        },
+      this.#button(foot, {
+        ...icon ? { label: "", icon, ariaLabel: label } : { label },
+        onClick: () => { void this.send(id); },
       });
-      if (!this.shared.button) {
-        button.addClass("clickable-icon");
-        setIcon(button, icon);
-      }
     }
     if (options.onCancel) {
       const cancel = this.#button(foot, {
@@ -83,6 +75,10 @@ export class OrbitComposer extends Writer implements Composer {
       ...(action.label ? { text: action.label } : {}),
       ...(action.primary ? { cls: "mod-cta" } : {}),
     });
+    if (action.icon) {
+      button.addClass("clickable-icon");
+      setIcon(button, action.icon);
+    }
     if (!action.label && action.ariaLabel) setAccessibleLabel(button, action.ariaLabel, button);
     if (action.disabled) button.disabled = true;
     this.life.on(button, "click", action.onClick);

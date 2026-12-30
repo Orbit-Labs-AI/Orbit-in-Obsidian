@@ -42,7 +42,7 @@ root: Projects
 depth: 2
 ```
 
-Choose a starting folder with `root`, set `depth` from `1` to `20` or `all`, and add a `title`. A question mark indicates a missing root. Maps omit files, folders beginning with `.`, top-level `Archive` (any case) and top-level `私有`.
+Choose a starting folder with `root`, set `depth` from `1` to `20` or `all`, and add a `title`. The map shows only folders the workspace identifies as shared. It omits files, folders starting with `.` and the top-level `Archive` folder (in any letter case). If the starting folder is missing, private or not yet classified, a question mark replaces its name.
 
 Set `agent` to `top`, `all` or `none`. The last hides agent folders, so you can’t choose one as the root. `store: true` means `agent: top`; `store: false` hides them.
 

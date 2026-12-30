@@ -68,6 +68,7 @@ export async function start() {
       await me.call(propose, { decision, wording, review, outcome: [options[pick]!.id], reason, ...apply && { apply } });
     },
     task: async (input: object): Promise<TaskKey> => (await me.call(createTask, input as never)).out.tasks[0]!,
+    taskCount: () => [...me.all(tasks)].length,
     status: (key: TaskKey) => me.get(tasks, key)?.status,
     rename: async (key: TaskKey, title: string) => { await me.call(updateTask, { tasks: [key], set: { title } }, { expect: me.get(tasks, key)!.$.revision }); },
     async cast(person: string, decision: DecisionKey, picks: readonly number[], words = "") {
@@ -84,7 +85,8 @@ export async function start() {
     },
     async end(decision: DecisionKey) { const shown = await get(decision); await me.call(conclude, { decision, wording: shown.wording, review: shown.revision }, { press: orbit.press(), expect: [shown.revision] }); bench.jump(125_000); },
     async ask(decision: DecisionKey, question: string) { const shown = await get(decision); await me.call(reword, { decision, wording: shown.wording, question }, { press: orbit.press(), expect: [shown.revision] }); },
-    get, row: (decision: DecisionKey) => row(decision)!,
+    get: async (decision: DecisionKey, person?: string) => get(decision, person ? await as(person) : orbit),
+    row: (decision: DecisionKey) => row(decision)!,
     /** The hour moves on, as after a night in which the device slept. */
     jump(ms: number) { ahead += ms; for (const run of [...wakes]) run(); },
     open: (item: string) => me.call(openItem, { item } as never).then(done => done.out),

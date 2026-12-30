@@ -1,3 +1,4 @@
+import { hintWords } from "../../../src/ui/hint.ts";
 import { intersectBounds } from "../../kit/visual/dom.ts";
 
 /** Where the letters of a word stand, not the line box around them. */
@@ -23,9 +24,11 @@ export function faults(box: HTMLElement, { edge, page, few = false, aside }: { r
     looked += 1;
     const hidden = element.closest(".orbit-unfolding-action-words, .orbit-toolbar") && matchMedia("(hover: hover)").matches;
     const at = element.getBoundingClientRect(), apart = aside !== undefined && element.closest(aside) !== null;
-    const told = element.closest(".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts") !== null;
-    if (!hidden && !apart && !told && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
-    if (!apart && !told && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
+    if (!hidden && !apart && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
+    if (!apart && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) {
+      const words = element.innerText.trim();
+      if (style.textOverflow !== "ellipsis" || !words || !hintWords(element)?.includes(words)) say(element, "cut off");
+    }
     if (few && element.matches("button, input, select, textarea, a[href], [role=button], [role=link], [role=tab], [role=radio], [role=switch], [role=checkbox], [role=menuitem], [role=option], [role=menuitemcheckbox], [role=menuitemradio]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
     if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
     const grounds = below(element);
