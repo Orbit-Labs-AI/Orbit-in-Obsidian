@@ -22,7 +22,6 @@ import {
   discoverPackageTests,
   fingerprints,
   packageGroupArgs,
-  packageTestArgs,
   parseCli,
   reproduce,
   testAnnotations,
@@ -93,7 +92,7 @@ test("a TypeScript package beside the old suite runs its own changed tests, not 
   const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
   assert.ok(unified.scripts && unified.docs && unified.registry);
   assert.equal(unified.fullTests, false);
-  assert.deepEqual(packageTestArgs(unified, "base123"), ["run", "test:changed", "--", "--base", "base123"]);
+  assert.deepEqual(hostedTestGroups(["test/features.test.ts"], unified.fullTests), []);
   assert.equal(unified.oldBuild, null);
   assert.deepEqual(unified.tests, []);
   const legacy = plan(mixed, ["kit/alpha/src/input.js"]);
@@ -250,7 +249,7 @@ test("legacy shards are stable, bounded and spread heavy suites without omission
   }
 });
 
-test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to full npm test", () => {
+test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to all test groups", () => {
   const repo = [
     ...old, "package.json", "package-lock.json",
     "Obsidian/orbit/package.json", "Obsidian/orbit/tsconfig.json", "Obsidian/orbit/tsconfig.mobile.json",
@@ -273,7 +272,7 @@ test("changing scripts, manifests, lockfiles or TypeScript configs switches unif
     assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, true, file);
     assert.equal(job.registryTests, false, file);
-    assert.deepEqual(packageTestArgs(job, "base123"), ["test"], file);
+    assert.deepEqual(hostedTestGroups([], job.fullTests), PACKAGE_TEST_GROUPS, file);
   }
   for (const file of ["Obsidian/orbit/src/main.ts", "Obsidian/orbit/test/main.test.ts"]) {
     const job = plan(repo, [file]);
@@ -281,7 +280,7 @@ test("changing scripts, manifests, lockfiles or TypeScript configs switches unif
     assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, false, file);
     assert.equal(job.registryTests, false, file);
-    assert.deepEqual(packageTestArgs(job, "base123"), ["run", "test:changed", "--", "--base", "base123"], file);
+    assert.deepEqual(hostedTestGroups(["test/main.test.ts"], job.fullTests), [], file);
   }
   const docsOnly = plan(repo, ["README.md", "README.zh-CN.md"]);
   assert.equal(docsOnly.scripts, false);
@@ -601,7 +600,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "npm:run build -- --out TMP",
     "reproduce:end",
     "npm:run check:budgets",
-    "npm:run test:changed -- --base base123",
+    "npm:test -- --changed --base base123",
     "run:node --test --test-timeout=60000 --test-concurrency=2 kit/alpha/test/input.test.cjs kit/tools/test/startup-budget.test.mjs"
   ]);
 
@@ -626,7 +625,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run build -- --out TMP",
         "reproduce:end",
         "npm:run check:budgets",
-        "npm:run test:changed -- --base base123",
+        "npm:test -- --changed --base base123",
         "npm:test -- test/registry/"
       ],
       outputs: ["test_groups=[]", "test_mode=inline", "windows_checks=false"]
@@ -947,7 +946,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     runRecorded(["Obsidian/orbit/registry/words.jsonl"], { phase: "changed", env: { GITHUB_ACTIONS: "true" } }).steps,
     [
       "npm:ci --ignore-scripts --no-audit --no-fund",
-      "npm:run test:changed -- --base base123",
+      "npm:test -- --changed --base base123",
       "npm:test -- test/registry/"
     ]
   );
@@ -988,7 +987,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run typecheck",
       "npm:run check:boundaries",
       "npm:run check:budgets",
-      "npm:run test:changed -- --base base123"
+      "npm:test -- --changed --base base123"
     ]
   );
 
@@ -1555,10 +1554,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.windows, /run:\s*node scripts\/ci\.mjs --phase windows/);
 
   assert.match(jobBlocks.windows, /needs\.fast\.outputs\.windows_checks == 'true'/);
-  assert.match(jobBlocks.windows, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
   assert.match(jobBlocks["cross-platform"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["cross-platform"], /runs-on:\s*macos-latest/);
-  assert.match(jobBlocks["cross-platform"], /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
   assert.doesNotMatch(jobBlocks["cross-platform"], /windows_checks/);
 
   assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
@@ -1569,7 +1566,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.verify, /WINDOWS_RESULT:\s*\$\{\{\s*needs\.windows\.result\s*\}\}/);
   assert.match(jobBlocks.verify, /WINDOWS_CHECKS:\s*\$\{\{\s*needs\.fast\.outputs\.windows_checks\s*\}\}/);
   assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
-  assert.match(jobBlocks.verify, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci: cross-platform'\)/);
 
   const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
   assert.doesNotMatch(linuxOnly, /windows-latest|macos-latest/);
@@ -1829,6 +1825,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   };
   const simulateWorkflow = ({
     eventName = "pull_request",
+    checks = "",
     ref = undefined,
     runId = "9001",
     draft = false,
@@ -1858,8 +1855,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
         pull_request: eventName === "push" ? undefined : { number: 42, draft, labels: labels.map(name => ({ name })) }
       }
     };
-    const group = evalTemplate(concurrencyGroupExpr, { github, cancelled });
-    const fastRuns = evalJobIf(fastIf, { github, needs: {}, cancelled });
+    const vars = { PULL_REQUEST_CHECKS: checks };
+    const group = evalTemplate(concurrencyGroupExpr, { github, vars, cancelled });
+    const fastRuns = evalJobIf(fastIf, { github, vars, needs: {}, cancelled });
     const fast = fastRuns
       ? {
         result: fastResult,
@@ -1958,11 +1956,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     assert.deepEqual(simulateWorkflow({ action, ...affected }), { ...normal, packageTestsRuns: true }, action);
     assert.deepEqual(simulateWorkflow({ action, ...full }), { ...normal, packageTestsRuns: true }, action);
   }
-  assert.deepEqual(simulateWorkflow({ action: "opened", windowsChecks: "true" }), windowsOnly);
-  assert.deepEqual(simulateWorkflow({ action: "opened", windowsChecks: "true", labels: readyAndCross }), wide);
-  assert.deepEqual(simulateWorkflow({ action: "opened", labels: readyAndCross }), wide);
-  assert.deepEqual(simulateWorkflow({ action: "opened", labels: ["ci: cross-platform"] }), wide);
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"] }), wide);
+  assert.deepEqual({
+    off: simulateWorkflow({ action: "opened", checks: "off", ...full, windowsChecks: "true" }),
+    retained: simulateWorkflow({ action: "synchronize", labels: readyAndCross }),
+    planned: simulateWorkflow({ action: "synchronize", checks: "on", labels: readyAndCross, windowsChecks: "true" }),
+    requested: simulateWorkflow({ ...crossRequest, checks: "off" })
+  }, { off: skipped, retained: normal, planned: windowsOnly, requested: wide });
   assert.deepEqual(simulateWorkflow(crossRequest), wide);
   assert.deepEqual(simulateWorkflow({ ...crossRequest, ...full }), { ...wide, packageTestsRuns: true });
   assert.deepEqual(simulateWorkflow({ ...crossRequest, ...affected, windowsChecks: "true" }), { ...wide, packageTestsRuns: true });

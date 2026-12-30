@@ -20,8 +20,9 @@ concurrency:
     verify-${{
       ((github.event_name == 'push' && !github.event.deleted && !github.event.forced)
       || (github.event_name == 'pull_request' && !github.event.pull_request.draft
-          && (github.event.action == 'opened' || github.event.action == 'reopened'
-              || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'
+          && ((vars.PULL_REQUEST_CHECKS != 'off'
+              && (github.event.action == 'opened' || github.event.action == 'reopened'
+                  || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'))
               || (github.event.action == 'labeled'
                   && github.event.label.name == 'ci: cross-platform'
                   && contains(github.event.pull_request.labels.*.name, 'state: ready')))))
@@ -35,8 +36,9 @@ jobs:
     if: >-
       (github.event_name == 'push' && !github.event.deleted && !github.event.forced)
       || (github.event_name == 'pull_request' && !github.event.pull_request.draft
-          && (github.event.action == 'opened' || github.event.action == 'reopened'
-              || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'
+          && ((vars.PULL_REQUEST_CHECKS != 'off'
+              && (github.event.action == 'opened' || github.event.action == 'reopened'
+                  || github.event.action == 'synchronize' || github.event.action == 'ready_for_review'))
               || (github.event.action == 'labeled'
                   && github.event.label.name == 'ci: cross-platform'
                   && contains(github.event.pull_request.labels.*.name, 'state: ready'))))
@@ -106,7 +108,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       && (needs.fast.outputs.windows_checks == 'true'
-          || contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
+          || github.event.label.name == 'ci: cross-platform')
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -126,7 +128,7 @@ jobs:
     needs: [fast]
     if: >-
       github.event_name == 'pull_request'
-      && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')
+      && github.event.label.name == 'ci: cross-platform'
     runs-on: macos-latest
     timeout-minutes: 6
     steps:
@@ -160,7 +162,7 @@ jobs:
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
           CROSS_PLATFORM_REQUESTED: >-
             ${{ github.event_name == 'pull_request'
-            && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform') }}
+            && github.event.label.name == 'ci: cross-platform' }}
         run: |
           if [ "$FAST_RESULT" != "success" ]; then
             echo "Fast checks did not succeed: $FAST_RESULT" >&2

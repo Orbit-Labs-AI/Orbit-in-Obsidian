@@ -40,7 +40,7 @@ export function testAnnotations(output) {
 
 function runCommand(program, args, env) {
   console.log(">", program, ...args);
-  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
+  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "--test"].includes(arg));
   const options = { timeout: commandTimeout, stdio: "inherit", env };
   if (!hostedTest) return execFileSync(program, args, options);
   try {
@@ -108,10 +108,6 @@ export function discoverAffectedPackageTests(base, execPath = process.execPath) 
     { encoding: "utf8", timeout: 60000, maxBuffer: 16_000_000 }
   );
   return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).sort();
-}
-
-export function packageTestArgs(job, base) {
-  return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
 }
 
 export function checkLineEndings(execGit = git, log = console.log) {
@@ -229,6 +225,10 @@ export function verify(ref, io = {}) {
   const log = io.log ?? console.log;
   const execPath = io.execPath ?? process.execPath;
   const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
+  const runAffected = (base, job) => {
+    execNpm("test", "--", "--changed", "--base", base);
+    if (job.registryTests) execNpm("test", "--", "test/registry/");
+  };
   const push = env.GITHUB_EVENT_NAME === "push";
   const baseline = push && /^0{40}$/.test(ref);
   const changes = () => {
@@ -358,8 +358,7 @@ export function verify(ref, io = {}) {
           if (args) execNpm(...args);
         }
       } else {
-        execNpm("run", "test:changed", "--", "--base", base);
-        if (job.registryTests) execNpm("test", "--", "test/registry/");
+        runAffected(base, job);
       }
     }
     return;
@@ -385,8 +384,7 @@ export function verify(ref, io = {}) {
           log(`Windows targeted platform tests: ${platformTests.length} files`);
           execNpm("test", "--", ...platformTests);
         } else {
-          execNpm("run", "test:changed", "--", "--base", base);
-          if (job.registryTests) execNpm("test", "--", "test/registry/");
+          runAffected(base, job);
         }
       }
     }
@@ -459,8 +457,7 @@ export function verify(ref, io = {}) {
             if (args) execNpm(...args);
           }
         } else {
-          execNpm("run", "test:changed", "--", "--base", base);
-          if (job.registryTests) execNpm("test", "--", "test/registry/");
+          runAffected(base, job);
         }
       } else if (phase === "fast") {
         testGroups = hostedTestGroups([], true);
