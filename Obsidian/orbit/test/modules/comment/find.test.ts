@@ -43,8 +43,7 @@ test("what was chosen stays with the view, and a thread opened from everywhere l
   await h.settle();
   assert.equal(again.title(), "Tide");
   assert.equal(h.activeNote.peek()?.path, B, "its note stands beside it");
-  await again.press("More");
-  await again.press("All threads");
+  await again.back();
   assert.deepEqual([again.title(), again.rows()], ["All comments", [tide]]);
   await again.press("Remove filter: half");
   assert.deepEqual(new Set(again.rows()), new Set([fee, tide]));
