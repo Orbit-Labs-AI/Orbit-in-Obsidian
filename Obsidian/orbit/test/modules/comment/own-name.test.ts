@@ -601,6 +601,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
   const bobDisk = new Disk(), bobLocal = new Disk(), bobSecrets = projection();
   const bobHost = await thisDeviceOf(bobSecrets);
   const bobPerson = (await personOf(bobSecrets, "Bob", "en")).id;
+  const bobKeys = bobHost.key ? logKeys(bobHost, bobPerson) : undefined;
   const rng = random(++seq * 7919);
   let bobOrbitRef: Orbit | undefined;
   const front: Screens = {
@@ -623,7 +624,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
       local: bobLocal,
       clock: new Time(),
       device: { id: bobHost.id },
-      ...(bobHost.key ? { keys: logKeys(bobHost, bobPerson) } : {}),
+      ...(bobKeys && { keys: bobKeys }),
       hash: async text => hash(text),
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
     },
