@@ -27,7 +27,8 @@ export class OrbitComposer extends Writer implements Composer {
 
     this.attachFrame(parent);
     this.el = parent.createDiv("orbit-composer");
-    this.field = this.open(this.el, {
+    const frame = this.el.createDiv("orbit-composer-frame");
+    this.field = this.open(frame, {
       ...options,
       text: this.writing.mine ? this.writing.read() : this.fresh,
       onSubmit: () => {
@@ -35,9 +36,9 @@ export class OrbitComposer extends Writer implements Composer {
       },
       onInput: () => {},
     });
-    this.#show = this.bar(this.el);
+    this.#show = this.bar(frame);
+    const foot = frame.createDiv("orbit-composer-foot");
     this.#strip = this.el.createDiv("orbit-composer-strip");
-    const foot = this.el.createDiv("orbit-composer-foot");
     for (const { id, label, icon } of options.more ?? []) {
       const button = this.#button(foot, {
         label: "",

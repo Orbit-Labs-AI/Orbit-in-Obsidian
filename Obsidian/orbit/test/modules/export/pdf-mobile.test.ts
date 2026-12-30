@@ -250,7 +250,7 @@ describe("mobile native PDF port and printing service border", () => {
       printToPdf: (req, signal) => backend!.printToPdf(req, signal),
     };
     const world = await createMockPdfWorld({
-      files: { "Harbour.md": "# Harbour\n", "Rules.md": "# Rules\n" },
+      files: { "Harbour.md": "# Harbour\n\n![[missing.png]]\n", "Rules.md": "# Rules\n" },
       settings: { pageSize: "Single", customCss: "h1 { letter-spacing: 1px; }" },
       available: { available: true, mode: "mobile" },
       mobilePdf: proxyBackend,
@@ -297,7 +297,7 @@ describe("mobile native PDF port and printing service border", () => {
       assert.ok(sent[0]!.html.includes("<mjx-container"));
       assert.ok(sent[0]!.html.includes("letter-spacing: 1px"));
       assert.ok(sent[0]!.html.includes("obsidian://open?vault=TestVault&amp;file=Rules.md"));
-      assert.deepEqual(world.messages, ["已交由系统导出 PDF"]);
+      assert.deepEqual(world.messages, ["已交由系统导出 PDF", "请留意这份 PDF 中的以下内容：未能读取图片（1 张）：missing.png"]);
 
       session.options.text("internalLinks").value = "plain";
       await world.settle(600);
@@ -305,6 +305,10 @@ describe("mobile native PDF port and printing service border", () => {
       assert.equal(await world.clock.until(session.save()), true);
       assert.equal(sent.length, 2);
       assert.ok(!sent[1]!.html.includes("obsidian://open?"));
+
+      world.messages.length = 0;
+      await world.clock.until(world.exports.quick(world.note("Harbour.md")));
+      assert.deepEqual(world.messages, ["已交由系统导出 PDF", "请留意这份 PDF 中的以下内容：未能读取图片（1 张）：missing.png"]);
 
       close();
       assert.equal(counters.openSurfaces, 0);

@@ -62,7 +62,7 @@ async function setup() {
         find: (input, eye) => items.find(input, eye, async function* (set): AsyncGenerator<Answer, Answer> {
           const rows = set ? sets.get(set) ?? [] : [];
           const found = rows.filter(row => row.title.includes(input.words)).map(row => ({
-            title: row.title, item: row.item, kind: "task", file: null, where: null, changed: null, version: null, matches: 1, places: [], state: row.state ?? null,
+            title: row.title, item: row.item, kind: "task", file: null, where: null, changed: null, version: null, matches: 1, places: [], state: row.state ?? null, reached: null,
           }));
           return { found, all: { found: found.length, matches: found.length }, left: [], next: null, looked: { notes: 0, of: 0 }, complete: true };
         }),

@@ -44,6 +44,7 @@ const extra = {
   tabs: ["视图", "Views"],
   health: ["仓库状态", "Repository health"],
   revealFolder: ["定位文件夹", "Reveal folder"],
+  repositoryIntro: ["添加 GitHub 仓库后，这里会列出它的拉取请求和议题。", "Once you add a GitHub repository, its pull requests and issues are listed here."],
 } as const satisfies Record<string, Words>;
 
 export function rowStatus(item: Item, team: boolean): Words {
@@ -384,8 +385,9 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       !waitingIdentity.value && error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : activeTab === "published" ? publishedTab.draw() : [
         (!name || adding.value) && [
+          !name && sentence(extra.repositoryIntro, {}, "side"),
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
-          h(Button, { label: words.add, icon: "plus", onPress: add }),
+          h(ActionRow, { label: words.add }, h(Button, { label: words.add, icon: "plus", onPress: add })),
         ],
         !waitingIdentity.value && !!name && !login && reading && [
           (problemKind.value === "offline" || problemKind.value === "failed" || problemKind.value === "limited") &&
