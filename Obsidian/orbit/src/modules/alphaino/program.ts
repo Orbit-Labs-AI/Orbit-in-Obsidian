@@ -5,11 +5,12 @@ import {
 import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import type { PartWork, PartWorker } from "../../contracts/crew.ts";
-import { packer, type Packer, type Reader } from "../../contracts/context.ts";
+import { contextLimits, packer, privacy, type Packer, type PrivacyClassifier, type Reader, type Visibility } from "../../contracts/context.ts";
+import { registeredFiles } from "../../contracts/document.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
-import { getHelp, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
+import { getHelp, isSideEffectFreeRead, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
 import { digest, Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
 import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
@@ -50,6 +51,23 @@ const MODEL_TOOLS: readonly ToolSpec[] = [
 ];
 
 const KEY_PREFIX = /^[a-z][a-z0-9-]*:/;
+const NOTE = /^(file|place):/;
+/** What the model received through its own `read`: the address, the version it read, and whether it is private. */
+interface Rested { readonly revision: string; readonly private: boolean }
+
+/** The notes and passages a read named in its input: what it was asked to read, not what a list of hits shows. */
+function readOf(value: Json | null | undefined, out: Set<string>): void {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) readOf(item, out);
+    return;
+  }
+  for (const field of Object.values(value)) {
+    if (typeof field !== "string") continue;
+    if (NOTE.test(field)) out.add(field);
+    else if (/\.md$/i.test(field)) out.add(field);
+  }
+}
 
 function collectTargets(value: Json | null | undefined, out: Set<string>): void {
   if (!value || typeof value !== "object") return;
@@ -114,6 +132,7 @@ export class Program implements Driver {
   readonly #confirmed = new WeakMap<Ask, { readonly base: string; readonly sources: ReadonlyMap<string, string> }>();
   readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   readonly #operations = new Map<string, AnyOperation>();
+  #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
   #hasTools = false;
   /** The run at work on this device; a part belongs to it and is judged by its guards. */
   #live: Handoff | undefined;
@@ -135,6 +154,7 @@ export class Program implements Driver {
         }
       }
     }));
+    context.defer(context.items(privacy, items => { this.#classifiers = items; }));
   }
   static async open(context: Context): Promise<Program> {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
@@ -187,7 +207,8 @@ export class Program implements Driver {
     if (turn && !current) return "changed";
     const attached = await pictures(this.#context, handoff.run, current?.files ?? []);
     let draft: Draft | undefined, sources: Source[] = [], earlier = 0, left = 0;
-    const invoke = hasTools ? (call: ToolInvoke, toolSignal: AbortSignal) => this.#invoke(handoff, current?.chat, ownChanged, call, toolSignal) : undefined;
+    const rested = new Map<string, Rested>();
+    const invoke = hasTools ? (call: ToolInvoke, toolSignal: AbortSignal) => this.#invoke(handoff, current?.chat, ownChanged, rested, call, toolSignal) : undefined;
     const ended = await this.#ask(handoff, attached, hasTools, invoke, async me => {
       const reading = await read();
       const ownEditedTarget = ownChanged.size > 0 && !askingIn(ask) && ask.about.some(({ on }) =>
@@ -220,8 +241,12 @@ export class Program implements Driver {
     const { words, cited } = cite(ended.text, sources);
     draft.say(words);
     const used = new Set(cited);
+    const whole = [...sources, ...[...rested].filter(([address, one]) => !sources.some(known => known.address === address) && (!one.private || !shared))
+      .map(([address, one]) => ({ n: 0, title: "", address, revision: one.revision, private: one.private, cited: false }))]
+      .map((one, index) => ({ ...one, n: index + 1 }));
+    const kept = whole.slice(0, contextLimits.maxSources);
     await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
-      request: handoff.request, earlier, left, sources: sources.map(one => ({ ...one, cited: used.has(one.n) })),
+      request: handoff.request, earlier, left: left + whole.length - kept.length, sources: kept.map(one => ({ ...one, cited: used.has(one.n) })),
     }));
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
@@ -287,7 +312,35 @@ export class Program implements Driver {
     return true;
   }
 
-  async #invoke(handoff: Handoff, chatId: string | undefined, ownChanged: Set<string>, call: ToolInvoke, toolSignal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }> {
+  /** Whether what was read is private, as the packer judges it: a classifier may restrict, never grant, and an unknown team note counts as private. */
+  async #hidden(address: string, path?: string): Promise<boolean> {
+    const teamNote = !!path && this.#context.workspace.kind === "team";
+    if (teamNote && !this.#classifiers.length) return true;
+    for (const item of this.#classifiers) {
+      if (!item.code) {
+        try { await item.load(); } catch { return true; }
+      }
+      let visibility: Visibility;
+      try { visibility = await (item.code?.classify(address, path) ?? "private"); } catch { return true; }
+      if (visibility === "private" || (teamNote && visibility === "unknown")) return true;
+    }
+    return false;
+  }
+
+  /** Keeps what a successful `read` gave the model, by the address it named and the version it read. */
+  async #rests(input: Json, out: unknown, into: Map<string, Rested>): Promise<void> {
+    const named = new Set<string>();
+    readOf(input, named);
+    const version = (out as { readonly version?: unknown } | null)?.version, revision = typeof version === "string" ? version : "";
+    for (const one of named) {
+      const row = NOTE.test(one) ? undefined : [...this.#context.all(registeredFiles)].find(known => known.path === one);
+      const address = NOTE.test(one) ? one : row?.file;
+      if (!address || into.has(address)) continue;
+      into.set(address, { revision, private: await this.#hidden(address, row?.path ?? (NOTE.test(one) ? undefined : one)) });
+    }
+  }
+
+  async #invoke(handoff: Handoff, chatId: string | undefined, ownChanged: Set<string>, rested: Map<string, Rested>, call: ToolInvoke, toolSignal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }> {
     const signal = AbortSignal.any([handoff.signal, toolSignal]);
     try {
       switch (call.operation) {
@@ -300,10 +353,11 @@ export class Program implements Driver {
         case "read": {
           const parsed = toolDefs.read.input.check(call.input, "input");
           const op = this.#operations.get(parsed.operation);
-          if (!op || op.does !== "read" || op.agent === "never") {
+          if (!op || op.agent === "never" || !isSideEffectFreeRead(op)) {
             return { text: JSON.stringify({ error: "not-allowed", message: "Operation is not a readable agent operation." }), isError: true };
           }
           const { out } = await handoff.as.call(op, parsed.input, { signal });
+          await this.#rests(parsed.input, out, rested);
           return { text: JSON.stringify(out ?? null), isError: false };
         }
         case "change": {

@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, drivers, type Driver, type DriverData } from "../../../src/contracts/agent.ts";
-import { alphainoModule, sendQuestion } from "../../../src/contracts/alphaino.ts";
+import { alphainoModule, getSources, readingOf, readings, sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { comments } from "../../../src/contracts/comment.ts";
+import { privacy } from "../../../src/contracts/context.ts";
+import { docmodelModule } from "../../../src/contracts/docmodel.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { clipboard } from "../../../src/contracts/services.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
 import type { WorkerChannel } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { talk } from "../../../src/modules/alphaino/talk.ts";
-import { contract, implement, Refusal, switchModule, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, operation, Refusal, shape, switchModule, text, updateSettings, type Item, type Key, type Module } from "../../../src/kernel/index.ts";
+import { MemoryPages } from "../docmodel/pages.ts";
+import { parts } from "./harbour.ts";
 import { piece, type Sent } from "./door.ts";
 import { Lab } from "./lab.ts";
 
@@ -26,9 +33,46 @@ const isRoot = (lab: Lab, answer: { readonly input: { readonly request: string }
 const kept = (lab: Lab, request: string) => JSON.stringify([...lab.disks.entries()].filter(([name]) => name.includes(`alphaino/${request}`)).map(([, disk]) => disk.writes));
 const closedAll = (lab: Lab) => assert.equal(lab.heard.filter(kind => kind === "closed").length, lab.workers.started.length, "every worker ended by its own close");
 
+const docPart: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
+const dmPart: Module = { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") };
+const guardPart: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+/** A classifier that keeps the given addresses out of every shared answer. */
+function privacyPart(hidden: ReadonlySet<string>): Module {
+  const of = contract({ id: "test-privacy", gives: [give(privacy, { id: "test-privacy.classifier", feature: "context.privacy", data: {} })] });
+  const code = { classify: (key: Key) => hidden.has(key) ? "private" : "shared" };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "test-privacy.classifier": code } }) as never) }) };
+}
+const copyLink = operation({
+  id: "samplerest.copy-link", feature: "samplerest.read", does: "read", agent: "may", uses: [clipboard],
+  name: { zh: "复制链接", en: "Copy a link" }, what: { zh: "把链接写进剪贴板。", en: "Writes a link into the clipboard." },
+  input: shape({ link: text(200) }), output: shape({ copied: text(200) }),
+});
+const find = operation({
+  id: "samplerest.find", feature: "samplerest.read", does: "read", agent: "may",
+  name: { zh: "找一找", en: "Find" }, what: { zh: "按词找笔记，只给出名字。", en: "Finds notes by words and gives their names only." },
+  input: shape({ words: text(200) }), output: shape({ hits: text(2_000) }),
+});
+const renamed = operation({
+  id: "samplerest.new-name", feature: "samplerest.read", does: "read", agent: "may", replaces: ["samplerest.old-name"],
+  name: { zh: "新名字", en: "New name" }, what: { zh: "回答它读到的名字。", en: "Answers the name it read." },
+  input: shape({}), output: shape({ found: text(200) }),
+});
+const sampleRest: Module = {
+  of: contract({ id: "samplerest", operations: { copyLink, find, renamed } }),
+  load: async () => ({
+    default: implement(contract({ id: "samplerest", operations: { copyLink, find, renamed } }), () => ({
+      operations: { copyLink: () => ({ copied: "link" }), find: () => ({ hits: "Notes/Other.md" }), renamed: () => ({ found: "renamed" }) },
+    }) as never),
+  }),
+};
+
 /** A lab whose agent has tools, as every request that may hand out a part has. */
-async function openLab(t: { after(close: () => unknown): void }, more: readonly Module[] = []): Promise<Lab> {
-  const lab = new Lab({ more: [toolPart, ...more] });
+async function openLab(t: { after(close: () => unknown): void }, more: readonly Module[] = [], { notes, team = false }: { notes?: MemoryPages; team?: boolean } = {}): Promise<Lab> {
+  const lab = new Lab({ more: [toolPart, ...more], ...(notes && { notes }) });
+  if (team) {
+    const base = lab.device.setup.bind(lab.device);
+    lab.device.setup = () => ({ ...base(), workspace: { kind: "team", name: "Team" } });
+  }
   await lab.open();
   lab.orbit.me.live(plans, {}, () => undefined);
   t.after(() => lab.device.close());
@@ -456,4 +500,109 @@ test("the production worker keeps the limits of the swarm and the boundaries of 
   assert.equal(worker.permits({ ...part("one"), prompt: "Count\u0000 the buoys" }), false);
   assert.equal(program.participants!(lab.request({ asker: "lin" }).ask).size, 0, "nobody else gets a part of this device");
   assert.equal(program.participants!(lab.request({ to: [{ agent: { person: "lin", agent: BUILT_IN }, wish: null }] }).ask).size, 0);
+});
+const SECRET = "Notes/Secret.md", OPEN = "Notes/Harbour.md", OTHER = "Notes/Other.md", HIDDEN = "Notes/Hidden.md";
+const words = new MemoryPages();
+words.files.set(SECRET, "# Secret\n\nThe launch code is 42.\n");
+words.files.set(OPEN, "# Harbour\n\nSeven buoys.\n");
+words.files.set(OTHER, "# Other\n\nNine mooring rings.\n");
+words.files.set(HIDDEN, "# Hidden\n\nOnly in the list of hits.\n");
+
+test("a private note that AlphainO read for a shared answer stands in no line, no source and no log", { tags: ["alphaino.answer-sources", "context.privacy"] }, async t => {
+  const hidden = new Set<string>();
+  const lab = new Lab({ notes: words, more: [toolPart, ...parts, guardPart, privacyPart(hidden)] });
+  const start = lab.device.setup.bind(lab.device), host = lab.device.host.bind(lab.device);
+  lab.device.host = () => ({ ...host(), privacy: { tell: () => {} } });
+  lab.device.setup = () => ({ ...start(), workspace: { kind: "team", name: "Harbour" } });
+  await lab.open();
+  t.after(() => lab.device.close());
+  for (const id of ["guard", "document"]) await lab.soon(lab.orbit.part(id).start());
+  lab.orbit.me.live(plans, {}, () => undefined);
+  await lab.soon(lab.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  const { file: secret } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: SECRET }))).out;
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  hidden.add(secret);
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: SECRET } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: OPEN } } } },
+      ]));
+      return sent.end();
+    }
+    assert.match(sent.event.body, /launch code is 42/, "the model received the text of the private note");
+    assert.match(sent.event.body, /Seven buoys/, "and the text of the shared note");
+    sent.say("The code is 42.");
+    sent.end();
+  };
+  const sent = await lab.ask();
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request));
+  assert.ok(row, "the answer records what it rests on");
+  assert.ok(row.sources.some(one => one.address === open), JSON.stringify({ sources: row.sources.map(one => [one.address, one.private]), open, secret }));
+  for (const one of row.sources) {
+    assert.notEqual(one.address, secret, "the private note stands in no source of the log");
+    assert.doesNotMatch(one.title, /Secret/);
+  }
+  const { out } = await lab.soon(lab.orbit.me.call(getSources, { request: sent.ask.request }));
+  for (const one of out.sources) {
+    assert.notEqual(one.address, secret, "the line below the answer names no private note");
+    assert.doesNotMatch(one.title ?? "", /Secret/);
+  }
+});
+
+test("what AlphainO read through its tools stands among the sources once each; a refusal and a list of hits stand nowhere", { tags: ["alphaino.answer-sources"] }, async t => {
+  const lab = await openLab(t, [docPart, dmPart, sampleRest], { notes: words });
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  const { file: other } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OTHER }))).out;
+  const { file: hidden } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: HIDDEN }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: OPEN } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: OPEN } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: OTHER } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: "Notes/Missing.md" } } } },
+        { functionCall: { name: "read", args: { operation: "samplerest.find", input: { words: "hits" } } } },
+      ]));
+      return sent.end();
+    }
+    sent.say("Seven buoys and nine rings.");
+    sent.end();
+  };
+  const sent = await lab.ask();
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request))!;
+  const addresses = row.sources.map(one => one.address);
+  assert.equal(addresses.filter(one => one === open).length, 1, "a note that was read twice stands once");
+  assert.equal(addresses.filter(one => one === other).length, 1, "the second note stands as well");
+  assert.equal(addresses.length, new Set(addresses).size, "no source stands twice");
+  assert.ok(!addresses.includes(hidden), "a name in a list of hits was not read");
+  assert.ok(!addresses.some(one => /Missing/.test(one)), "what the model was refused was not read");
+  assert.ok(row.sources.find(one => one.address === open)!.revision.length > 0, "the version it read stands by it");
+});
+
+test("the read of AlphainO calls no operation with a side effect", { tags: ["alphaino.program"] }, async t => {
+  const lab = await openLab(t, [sampleRest]);
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "samplerest.copy-link", input: { link: "https://example.test" } } } },
+        { functionCall: { name: "read", args: { operation: "samplerest.new-name", input: {} } } },
+      ]));
+      return sent.end();
+    }
+    assert.match(sent.event.body, /not-allowed/, "the read that would write the clipboard is refused");
+    assert.match(sent.event.body, /renamed/, "a read without a side effect still answers");
+    sent.say("Done.");
+    sent.end();
+  };
+  const sent = await lab.ask();
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
 });
