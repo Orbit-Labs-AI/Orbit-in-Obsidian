@@ -74,10 +74,11 @@ async function provedOf(
   const check = { workspace: context.workspace.kind, private: secret, identity };
   const fixed = standing.get(act.act);
   if (fixed) return stampProof(fixed, check).state === "proven";
-  if (change.old) return stampProof({ act: act.act, device: act.device, by: act.by, old: change.old }, check).state === "proven";
   const snap = await eye.asOf(home.of, item, act.act);
   const hist = snap?.$.last?.act === act.act ? snap.$.last : snap?.$.made?.act === act.act ? snap.$.made : null;
-  return hist !== null && stampProof(hist, check).state === "proven";
+  if (hist !== null) return stampProof(hist, check).state === "proven";
+  if (change.old) return stampProof({ act: act.act, device: act.device, by: act.by, old: change.old }, check).state === "proven";
+  return false;
 }
 
 export function changes(context: Context) {
