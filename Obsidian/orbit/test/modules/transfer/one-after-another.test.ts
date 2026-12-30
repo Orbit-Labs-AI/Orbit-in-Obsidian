@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readdirSync, existsSync } from "node:fs";
 import { test } from "node:test";
 import { comments } from "../../../src/contracts/comment.ts";
-import { decisions, getDecision } from "../../../src/contracts/decision.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { maintainerRoster } from "../../../src/contracts/guard-team.ts";
 import { messages } from "../../../src/contracts/message.ts";
 import { oldKinds } from "../../../src/contracts/old-records.ts";
 import { evaluateReview, reviews } from "../../../src/contracts/review.ts";
@@ -12,7 +11,7 @@ import { surroundings } from "../../../src/contracts/services.ts";
 import { transport, type CarrierState, type HeldWhy, type Transport } from "../../../src/contracts/sync.ts";
 import { tasks } from "../../../src/contracts/task.ts";
 import { deviceTakers, start } from "../../../src/contracts/transfer.ts";
-import { digest, files, offer, updateSettings, type FileInfo, type Files, type Orbit, type Setup } from "../../../src/kernel/index.ts";
+import { digest, files, offer, updateSettings, type FileInfo, type Files, type Of, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
@@ -20,7 +19,6 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { FIXTURE_CLOCK, readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const settledState: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:00:00.000Z", says: null, cause: null };
 
 class SettledTransport implements Transport {
@@ -105,12 +103,11 @@ interface Machine {
   readonly vault: MemoryVault;
   orbit(): Orbit;
   restart(): Promise<void>;
-  transfer(): Promise<{ whole: boolean; counts: { kind: string; seen: number; added: number }[] }>;
+  transfer(): Promise<Of<typeof start.output>>;
 }
 
 async function machine(world: World, person: string, initial: ReadonlyMap<string, string>, reversed = false): Promise<Machine> {
-  const entries = [...initial].reverse();
-  const vault = new MemoryVault(reversed ? new Map(entries.reverse()) : new Map(initial));
+  const vault = new MemoryVault(new Map(reversed ? [...initial].reverse() : initial));
   const app = fakeApp(vault.texts);
   const device = new Device(world, modules, person, { privacy: { git: async () => "excluded" } });
   const road = new SettledTransport();
@@ -258,7 +255,16 @@ test("a team moves from dev.23 in one go", { tags: ["transfer.import-records"] }
     const bob = await machine(world, BOB, initial, variant.reverse);
     complete(await ann.transfer());
     if (variant.restart) await ann.restart();
-    complete(await bob.transfer());
+    await world.finish(hub.meet(ann.device, "git"));
+    await world.finish(hub.meet(bob.device, "git"));
+    await world.finish(bob.orbit().still());
+    const roster = () => bob.orbit().me.get(maintainerRoster, "roster:team");
+    assert.deepEqual(roster()?.members, [ANN]);
+    const first = roster()!.$.last.act;
+    const second = await bob.transfer();
+    complete(second);
+    assert.equal(second.counts.find(row => row.kind === maintainerRoster.id)?.added, 0);
+    assert.equal(roster()!.$.last.act, first);
     for (const one of variant.reverse ? [bob.device, ann.device, bob.device, ann.device] : [ann.device, bob.device, ann.device, bob.device]) {
       await world.finish(hub.meet(one, "git"));
       await world.finish(one.orbit.still());
@@ -270,7 +276,8 @@ test("a team moves from dev.23 in one go", { tags: ["transfer.import-records"] }
     assertSame(bobNow, referenceSnapshot, "Bob after the move");
     assertSame(bobNow, annNow, "Bob against Ann");
 
-    for (const [who, orbit] of [[ANN, ann.orbit()], [BOB, bob.orbit()]] as const) {
+    for (const [who, machine] of [[ANN, ann], [BOB, bob]] as const) {
+      const orbit = machine.orbit();
       assert.equal(orbit.me.get(tasks, "task:30000000-0000-4000-8000-000000000001")?.status, "todo", who + " open task");
       assert.equal(orbit.me.get(tasks, "task:30000000-0000-4000-8000-000000000002")?.status, "in-progress", who + " doing task");
       const doneTask = orbit.me.get(tasks, "task:30000000-0000-4000-8000-000000000003");
@@ -284,14 +291,14 @@ test("a team moves from dev.23 in one go", { tags: ["transfer.import-records"] }
       assert.equal(root?.said.text, "请确认这段正文位移后评论锚点仍能定位 📍", who + " comment words");
       assert.equal(root?.$.made.by?.person, "linwei", who + " comment author");
 
-      const openShown = (await world.finish(orbit.me.call(getDecision, { decision: "decision:40000000-0000-4000-8000-000000000001" }))).out as any;
-      assert.equal(openShown.state, "open", who + " open decision");
-      const decidedShown = (await world.finish(orbit.me.call(getDecision, { decision: "decision:40000000-0000-4000-8000-000000000002" }))).out as any;
-      assert.equal(decidedShown.state, "decided", who + " decided decision");
-      assert.ok(decidedShown.outcome?.options?.length > 0, who + " decided outcome");
-      const decisionRow = orbit.me.get(decisions, "decision:40000000-0000-4000-8000-000000000001");
-      assert.equal(decisionRow?.question, "统一存储文件夹命名策略", who + " decision words");
-
+      for (const [id, title] of [
+        ["40000000-0000-4000-8000-000000000001", "统一存储文件夹命名策略"],
+        ["40000000-0000-4000-8000-000000000002", "历史打包验证：选择基准测试时钟格式"],
+      ] as const) {
+        const note = "Collaboration/records/decisions/" + id + ".md";
+        assert.ok(initial.get(note)?.includes(title), who + " decision words");
+        assert.equal(machine.vault.texts.get(note), initial.get(note), who + " decision stays in its original file");
+      }
       const notice = orbit.store.lookUp.get(messages, "message:70000000-0000-4000-8000-000000000001" as any) as any;
       assert.equal(notice?.said.text, "请两位同事在周五前查看季度方案并完成投票。", who + " notice words");
       assert.equal(notice?.$.made.by?.person, "gh-linwei", who + " notice author");

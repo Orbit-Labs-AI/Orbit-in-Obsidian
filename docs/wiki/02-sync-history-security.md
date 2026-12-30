@@ -456,7 +456,7 @@ Only maintainers' edits to `.gitattributes` are accepted. Orbit holds images, PD
 
 One verified **Super administrator** can appoint multiple maintainers or use **Transfer authority** to give that role to one of them. A migrated team with several maintainers can explicitly appoint its first administrator once. Maintainers manage the roster in team settings but cannot appoint peers or empty the list. Concurrent edits to the list sync across devices.
 
-Orbit checks the writer's authority. A Git author date grants no rights. When the Orbit store roster is authoritative, Orbit ignores `Tools/obsidian/sync.json` and requires a current maintainer for new protected files and changes to unpinned signing keys.
+Orbit checks the writer's authority. A Git author date grants no rights. Once a team is founded in Orbit or appoints an administrator there, its own roster determines who has these roles. Orbit ignores `Tools/obsidian/sync.json` and requires a current maintainer for new protected files and changes to unpinned signing keys.
 
 On a computer with Git, maintainers can enable SSH signature checks for team files, inspect fingerprints and pin trusted keys. Phones and tablets verify maintainer actions through device signatures, not SSH commits. Until a new device can verify maintainers, protected files, restricted folders and new top-level folders wait. Ordinary notes still sync.
 

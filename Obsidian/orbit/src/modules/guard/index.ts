@@ -447,6 +447,13 @@ export default implement(guardModule, (context, caller) => {
       } },
       ...team.operations,
       ...guardOldTakeHandlers,
+      importMaintainersTeam(tx, item) {
+        const { genesis } = maintainersPart.snapshot(), { values } = item.record;
+        if (genesis && values && typeof values === "object" && !Array.isArray(values) && !("genesis" in values && values.genesis != null)) {
+          return guardOldTakeHandlers.importMaintainersTeam(tx, { ...item, record: { ...item.record, values: { ...values, genesis } } });
+        }
+        return guardOldTakeHandlers.importMaintainersTeam(tx, item);
+      },
       runInstallPreflight: ({ mode = "install", teamVaultOverride = false }) =>
         context.use(installPreflightHost).check({ mode, teamVaultOverride }),
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),

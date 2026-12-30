@@ -1,14 +1,14 @@
 import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamAct, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
   beginTeam, guardGit, handOverMaintainers, importMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged, teamOrigin,
-  type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
+  type GitMaintainerSnapshot, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { privateFolder } from "../../contracts/guard.ts";
 import { emptyLegacyRoster } from "../../shared/old-roster.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { gitCarries } from "../../contracts/sync.ts";
+import { gitCarries, syncChanged } from "../../contracts/sync.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, legacyRoster, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -119,11 +119,13 @@ export function createMaintainersPart(
   const listeners = new Set<() => void>();
   let identity: IdentityReads | undefined;
   let review: TeamReview | undefined;
-  let gitSnapshot: GitMaintainerSnapshot | null = null;
   let currentRecord: MaintainerRoster | undefined;
+  let gitSnapshot: GitMaintainerSnapshot | null = null;
+  let gitRevision = 0;
+  let mayFound = !context.has(guardGit);
+  let beforeSwitch = legacyRoster();
   let gitTerms: readonly MaintainerTermChange[] | null = null;
-  let gitLines = new Map<string, Map<string, boolean | null>>();
-  let gitTermsRead = false;
+  const gitLines = new Map<string, Map<string, boolean | null>>();
   let termSeq = 0;
 
   const getSoloMine = (): readonly string[] => {
@@ -137,7 +139,7 @@ export function createMaintainersPart(
     : resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY), gitSnapshot);
 
   const fingerprint = (s: ResolvedRoster): string => JSON.stringify([
-    s.verified, s.administrator, s.needsAppointment, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
+    s.verified, s.administrator, s.needsAppointment, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source, s.waitingForRoster,
   ]);
 
   let lastFingerprint = fingerprint(state);
@@ -179,6 +181,14 @@ export function createMaintainersPart(
     return { ...roster, terms: [...roster.terms].sort((a, b) => at(a) - at(b)) };
   };
   const recompute = (): void => {
+    if (currentRecord?.source === "store") {
+      gitRevision++;
+      gitSnapshot = null;
+      if (currentRecord.founding) {
+        beforeSwitch = legacyRoster();
+        gitTerms = null;
+      }
+    }
     const next: ResolvedRoster = solo
       ? { verified: true, administrator: null, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
       : inOrder(resolveRoster(currentRecord, gitSnapshot));
@@ -218,44 +228,22 @@ export function createMaintainersPart(
   });
 
   const refreshGit = async (): Promise<void> => {
-    if (solo || context.signal.aborted || !context.has(guardGit)) return;
-    let service: GuardGit;
-    try { service = context.use(guardGit, caller); } catch { return; }
+    if (solo || context.signal.aborted || !context.has(guardGit) || currentRecord?.source === "store") return;
+    const revision = ++gitRevision;
+    let snap: GitMaintainerSnapshot;
     try {
-      const snap = await service.replayMaintainers(context.signal);
-      if (context.signal.aborted) return;
-      gitSnapshot = snap;
-      if (snap.verified === true) {
-        gitTerms = snap.terms;
-        gitLines = new Map();
-        gitTermsRead = snap.terms.length === 0;
-      } else {
-        gitTerms = null;
-        gitLines = new Map();
-        gitTermsRead = false;
-      }
-      recompute();
+      snap = await context.use(guardGit, caller).replayMaintainers(context.signal);
     } catch {
-      if (context.signal.aborted) return;
-      gitSnapshot = { verified: null, genesis: null, maintainers: [], diverged: false, terms: [], reason: handOverMaintainers.refuses.unverified };
-      gitTerms = null;
-      gitLines = new Map();
-      gitTermsRead = false;
-      recompute();
+      snap = { verified: null, genesis: null, maintainers: [], diverged: false, terms: [], reason: handOverMaintainers.refuses.unverified };
     }
+    if (context.signal.aborted || revision !== gitRevision) return;
+    gitSnapshot = snap;
+    mayFound = snap.orbit === "founded" || !(snap.orbit || snap.maintainers.length || snap.terms.length || snap.diverged || snap.reason);
+    beforeSwitch = legacyRoster(snap);
+    gitTerms = snap.verified === true ? snap.terms : null;
+    recompute();
   };
 
-  if (!solo) {
-    currentRecord = context.get(maintainerRoster, TEAM_ROSTER_KEY);
-    recompute();
-    scheduleKeepErases();
-    context.defer(context.live(maintainerRoster, { where: row => row.roster === TEAM_ROSTER_KEY }, rows => {
-      currentRecord = rows[0];
-      recompute();
-    }));
-    if (context.has(guardGit)) void refreshGit();
-    context.defer(context.settings([gitCarries], () => { if (context.setting(gitCarries)) void refreshGit(); }));
-  }
 
   const resolveCanonical = (person: string): string => {
     const clean = normalizePerson(person);
@@ -295,7 +283,7 @@ export function createMaintainersPart(
     const isLegacyOrGit = Boolean(wrote.old) || OID_RE.test(wrote.act) || state.source === "git";
     if (isLegacyOrGit) {
       if (gitTerms !== null) {
-        return judgeTermRole(gitTerms, gitLines, state.maintainers, gitTermsRead, person, wrote.act);
+        return judgeTermRole(gitTerms, gitLines, state.maintainers, gitTerms.length === 0, person, wrote.act);
       }
       if (wrote.old && state.terms.length > 0) {
         const earliestAt = state.terms[0]!.atMs;
@@ -309,8 +297,7 @@ export function createMaintainersPart(
     return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? []);
   };
 
-  const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
-    || !!(gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason);
+  const gitUnsettled = () => !mayFound || !!gitSnapshot?.orbit;
 
   /** Whose act it is, asked the same way for every role: a device of its author signed it, and whoever removed that device had seen it. */
   const signed = (write: TeamWrite): boolean => {
@@ -331,7 +318,7 @@ export function createMaintainersPart(
     if (role === "member" || local && change.old) return true;
     if (by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
     if (operation === beginTeam.id) {
-      if (!signedBy || via !== "window" || gitUnsettled()) return false;
+      if (!signedBy || via !== "window" || !mayFound) return false;
       if (role === "setting") return change.id === "guard" && Object.keys(change.set).every(key => key === "values/" + privateFolder.id)
         && review?.accepted(maintainerRoster.id, TEAM_ROSTER_KEY, write) === true;
       if (role !== "roster" || change.id !== TEAM_ROSTER_KEY) return false;
@@ -341,8 +328,10 @@ export function createMaintainersPart(
         && founds(change.set, by.person) && !write.concurrentHere?.some(other => other.operation === handOverMaintainers.id);
     }
     if (role === "roster") {
-      const previous = write.previous as MaintainerRoster | undefined, before = resolveRoster(previous, gitSnapshot);
-      if (operation === importMaintainers.team.id && change.old) return importsVerified(change, by.person, resolveRoster(undefined, gitSnapshot));
+      const previous = write.previous as MaintainerRoster | undefined;
+      if (operation === importMaintainers.team.id && change.old) return !previous && importsVerified(change, by.person, beforeSwitch);
+      if (!previous && gitSnapshot?.orbit === "mixed") return false;
+      const before = previous ? resolveRoster(previous) : beforeSwitch;
       if (operation === keepErasesOp.id) return !(change.made && previous) && keepsErases(change, before, by.person);
       if (operation !== handOverMaintainers.id) return false;
       return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
@@ -351,7 +340,20 @@ export function createMaintainersPart(
   };
   if (!solo) {
     review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
+    currentRecord = context.get(maintainerRoster, TEAM_ROSTER_KEY);
     recompute();
+    scheduleKeepErases();
+    context.defer(context.live(maintainerRoster, { where: row => row.roster === TEAM_ROSTER_KEY }, rows => {
+      const withdrawn = currentRecord && !rows.length;
+      currentRecord = rows[0];
+      recompute();
+      if (withdrawn && beforeSwitch.verified) void refreshGit();
+    }));
+    if (context.has(guardGit)) void refreshGit();
+    context.defer(context.settings([gitCarries], () => { if (context.setting(gitCarries)) void refreshGit(); }));
+    context.hear(syncChanged, () => {
+      if (!currentRecord && context.setting(gitCarries)) void refreshGit();
+    });
   }
 
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
@@ -368,7 +370,7 @@ export function createMaintainersPart(
     !gitUnsettled() &&
     !review?.refused().some(write => write.role === "roster") && !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
   async function canBegin(eye: Eye) {
-    if (context.has(guardGit) && gitUnsettled() && context.setting(gitCarries)) {
+    if (!currentRecord && context.has(guardGit) && !gitSnapshot?.orbit && gitUnsettled() && context.setting(gitCarries)) {
       await refreshGit();
       if (eye.signal.aborted) return false;
     }

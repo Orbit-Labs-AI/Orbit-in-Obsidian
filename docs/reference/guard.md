@@ -815,6 +815,7 @@ No input.
 | `verified` | `boolean \| null` | Yes | — |
 | `administrator` | `string (<= 120) \| null` | Yes | Person ID or confirmed GitHub login |
 | `canBegin` | `boolean` | No | — |
+| `waitingForRoster` | `enum: team \| takeover` | No | — |
 | `founders` | `array<string (<= 120)> (<= 100)` | No | — |
 | `maintains` | `boolean \| null` | Yes | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | Yes | — |
