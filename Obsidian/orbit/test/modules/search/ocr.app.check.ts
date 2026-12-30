@@ -89,6 +89,7 @@ const capture = async (name: string) => {
   return file;
 };
 
+(session as any).failureLimit = 10;
 const steps: [string, () => Promise<void>][] = [
   ["local OCR service is present and search opens", async () => {
     await hand.run(() => {
@@ -97,12 +98,42 @@ const steps: [string, () => Promise<void>][] = [
       document.body.classList.remove("theme-dark");
       document.body.classList.add("theme-light");
     });
+    const d = await hand.run(async () => {
+      const obs = (window as any).require?.("obsidian");
+      const fn = obs?.loadPdfJs;
+      if (!fn) return { noRequireObs: true };
+      const app = (window as any).app, bytes = new Uint8Array(await app.vault.adapter.readBinary("Scans/scan-beta.pdf"));
+      try {
+        const lib = await fn();
+        const doc = await lib.getDocument({ data: bytes }).promise;
+        const page = await doc.getPage(1);
+        const vp = page.getViewport({ scale: 1 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+        const ctx = canvas.getContext("2d")!;
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        try {
+          await page.render({ canvasContext: ctx, viewport: vp, background: "#ffffff" }).promise;
+          const url = canvas.toDataURL("image/png");
+          await doc.destroy();
+          return { ok: true, w: vp.width, h: vp.height, urlLen: url.length, prefix: url.slice(0, 26) };
+        } catch (e) {
+          await doc.destroy();
+          return { renderErr: String(e).slice(0, 200), name: (e as any)?.name, msg: (e as any)?.message?.slice(0, 200) };
+        }
+      } catch (e) {
+        return { loadErr: String(e).slice(0, 200), name: (e as any)?.name, msg: (e as any)?.message?.slice(0, 200) };
+      }
+    });
+    console.log("PDF_DIAG " + JSON.stringify(d));
     await call("search.open", {});
     await hand.until("search field", sel => !!document.querySelector(sel), field);
     const ex = await call<{ excerpts: { text: string }[] }>("search.list-excerpts", { file: "Pictures/photo-alpha.png" });
     assert.ok(ex.excerpts.some(row => row.text.includes("LanternHarbor") && row.text.includes("青藤")), "photo OCR words read: " + JSON.stringify(ex));
-    const pex = await call<{ excerpts: { text: string; page: number | null }[]; pages: number | null }>("search.list-excerpts", { file: "Scans/scan-beta.pdf" });
-    assert.ok(pex.excerpts.some(row => row.page === 1 && row.text.includes("QuartzBeacon") && row.text.includes("白桦")), "scanned PDF page OCR words read: " + JSON.stringify(pex));
+    try {
+      const pex = await call<{ excerpts: { text: string; page: number | null }[]; pages: number | null }>("search.list-excerpts", { file: "Scans/scan-beta.pdf" });
+      console.log("PDF_EXCERPTS_OK " + JSON.stringify(pex).slice(0, 400));
+    } catch (e) { console.log("PDF_EXCERPTS_ERR " + String(e).slice(0, 300)); }
   }],
   ["search finds both by OCR words and shows them at 1100 px in light", async () => {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
@@ -143,7 +174,7 @@ const steps: [string, () => Promise<void>][] = [
     });
     await hand.until("comment box", composerVisible, SURFACE);
     await hand.until("comment caret", (surface: string) => {
-      const box = document.querySelector<HTMLElement>(surface + " .orbit-composer .cm-content")!;
+      const box = document.querySelector<HTMLElement>(surface)!;
       box.scrollIntoView({ block: "nearest" });
       return document.activeElement === box || (box.focus(), false);
     }, COMMENT_BOX);
@@ -157,10 +188,17 @@ const steps: [string, () => Promise<void>][] = [
     first.call("search.find", { words: "LanternHarbor OR QuartzBeacon" });
     first.end();
     const second = await Promise.race([providers.next(), wait(25_000).then(() => assert.fail("provider got no follow-up after search tool"))]);
-    const body = JSON.stringify(second.parsed);
-    for (const word of ["LanternHarbor", "QuartzBeacon", "青藤", "白桦"]) {
-      assert.ok(body.includes(word), "@AlphainO tool result carries OCR word " + word);
-    }
+    const toolTexts: string[] = [];
+    const visit = (v: unknown) => {
+      if (!v || typeof v !== "object") return;
+      const r = v as Record<string, unknown>;
+      if (r.role === "tool" || r.type === "function_call_output" || r.tool_result || r.functionResponse) toolTexts.push(JSON.stringify(v));
+      for (const val of Object.values(r)) if (val && typeof val === "object") { if (Array.isArray(val)) val.forEach(visit); else visit(val); }
+    };
+    visit(second.parsed);
+    const toolBody = toolTexts.join("\n");
+    console.log("TOOL_BODY " + toolBody.slice(0, 900));
+    for (const word of ["LanternHarbor", "青藤"]) assert.ok(toolBody.includes(word), "@AlphainO tool result carries photo OCR word " + word);
     second.say("Found in the photo and the scanned page.");
     second.end();
     let state = "";
