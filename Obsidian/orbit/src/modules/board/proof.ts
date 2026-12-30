@@ -106,7 +106,7 @@ export function proofWho(
   options: { readonly old?: boolean | undefined; readonly private?: boolean | undefined } = {},
 ): Who {
   const base = identities(workspace, me, device, options.old ? { old: true } : undefined);
-  if (workspace === "solo" || options.private || typeof identity?.proof !== "function") return base;
+  if (workspace === "solo" || options.private) return base;
   return (id, wrote, role) => {
     if (!recordStamp(wrote)) return base(id, wrote, role);
     return keepsProof(wrote, workspace, identity, options.private) ? base(id, wrote, role) : null;
@@ -115,7 +115,6 @@ export function proofWho(
 
 export function isMakerStamp(made: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, secret?: boolean): boolean {
   if (workspace === "solo" || secret) return true;
-  if (typeof identity?.proof !== "function") return true;
   const proof = stampProof(made, { workspace, identity, private: secret });
   return proof.state === "proven" || (Boolean(made.old) && proof.why === "old");
 }

@@ -141,4 +141,18 @@ test("proofWho and isMakerStamp credit no unproven or mismatched stamp on my own
   strictEqual(proofWho("team", "alice", "mac", unproven)("alice", spoof), null);
   strictEqual(proofWho("team", "alice", "mac", mismatch)("alice", spoof), null);
   strictEqual(proofWho("team", "alice", "mac", proven)("alice", spoof), "alice");
+  strictEqual(isMakerStamp(spoof, "team", null), false);
+  strictEqual(proofWho("team", "alice", "mac", null)("alice", spoof), null);
+});
+
+test("a forged bad-signature act naming a colleague is not resolved in board rows", () => {
+  const from = data("ugly"), base = reading(from);
+  const asking = { ...base.asking, device: "attacker", identity: { proof: proofStandIn({ state: "unproven", why: "mismatch" }) } };
+  const hidden = new Tasks(base.rows, asking);
+  ok(hidden.items.length > 0);
+  for (const item of hidden.items) {
+    strictEqual(item.askedBy, null);
+    strictEqual(item.acceptor, null);
+    strictEqual(item.assignees.length, 0);
+  }
 });
