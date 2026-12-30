@@ -497,6 +497,7 @@ export class Answers implements Answering {
 
   async #settle(request: RequestKey, row: Kept, turn?: Turn, checked?: Confirmation): Promise<Key | null> {
     if (this.#writing.has(request)) throw refusal(row.state === "undoing" ? "being-undone" : "being-written");
+    const prior = this.#context.get(answers, request);
     this.#writing.add(request);
     const way = wayTo(request, row), undo = row.state === "undoing";
     const byPerson = undo || !!row.press && row.drew && isNote(row.to);
@@ -515,10 +516,20 @@ export class Answers implements Answering {
             fate = { is: "never" };
           } else fate = await way.put(run, turn.press);
         } catch (error) {
-          if (error instanceof Refusal && error.code === "off") throw error;
           if (error instanceof Refusal) failure = error;
           else this.#report(error);
         }
+      }
+      if (failure?.code === "off") {
+        if (undo) {
+          await this.#keep(request, { ...row, state: "placed", why: null, press: null, says: null });
+        } else {
+          const why: KeptWhy = prior?.state === "kept" && prior.why ? prior.why : "broken";
+          const says = prior?.state === "kept" && prior.why === why ? prior.says ?? null : null;
+          await this.#keep(request, { ...row, state: "kept", why, says, press: null });
+        }
+        if (turn) throw failure;
+        return null;
       }
       if (!fate && row.to?.how === "turn" && ["missing", "deleted"].includes(failure?.code ?? "")) fate = { is: "gone" };
       if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };
