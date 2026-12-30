@@ -76,7 +76,7 @@ flowchart TB
 
 ## 运行时模块注册模型
 
-`features.ts` 中的条目只描述功能，不会加载模块。要确认运行了哪些模块，先看[运行时注册表](../Obsidian/orbit/src/modules/index.ts)。
+`features.ts` 中的条目描述功能。功能与[实现代码的对应关系](../Obsidian/orbit/registry/README.zh-CN.md)来自声明、`refs` 中对已有声明的引用，或条目自身的 `code` 字段，登记这些信息不会加载模块。要确认运行了哪些模块，先看[运行时注册表](../Obsidian/orbit/src/modules/index.ts)。
 
 - 契约标有 `fixed: true` 的模块始终启用，包括 `access`、`component`、`config`、`docmodel`、`document`、`editor`、`export`、`flow-gate`、`guard`、`identity`、`transfer` 和 `ui`。可选模块由空间设置或个人设置控制。
 - `src/modules/` 下的 `runtime`、`ops`、`events`、`jobs` 和 `host` 目录描述内核和宿主服务。注册表不把它们当作可选模块加载。

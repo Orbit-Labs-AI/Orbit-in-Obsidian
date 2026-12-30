@@ -119,6 +119,7 @@ export type ContractLike = {
     readonly name?: Name;
     readonly replaces?: ReplacesSpec;
   }[];
+  readonly points?: readonly { readonly id: string; readonly feature: FeatureId }[];
   readonly follows?: Readonly<Record<string, { readonly event?: { readonly id: string }; readonly feature?: FeatureId }>>;
   readonly gives?: readonly {
     readonly kind?: string;
@@ -133,12 +134,14 @@ export type ContractLike = {
   readonly labels?: Readonly<Record<string, Name & { readonly feature?: FeatureId }>>;
 };
 
+export type Owner = { readonly kind: "give" | "point" | "follow"; readonly feature: FeatureId; readonly id: string; readonly at: string };
 export type Module = Name & {
   readonly id: string;
   readonly shown?: boolean;
   readonly needs: readonly string[];
   readonly features: readonly Feature[];
   readonly things: readonly Declaration[];
+  readonly owners?: readonly Owner[];
   readonly refs?: readonly { readonly at: string; readonly target: Ref }[];
   readonly labels?: readonly LabelEntry[];
   readonly contractFile?: string;
@@ -177,7 +180,7 @@ export type Takeover = { readonly from: OldKey } & (
 );
 export type TestState = "named" | "passed";
 export type FeatureState = "open" | "tested" | "proven";
-export type ItemView = { readonly kind: Kind; readonly id: string; readonly name: Name; readonly at: string; readonly handler?: string };
+export type ItemView = { readonly kind: Kind | Owner["kind"] | "code" | "tool"; readonly id: string; readonly name: Name; readonly at: string; readonly handler?: string };
 export type FeatureView = Feature & { readonly module: string; readonly state: FeatureState; readonly from: readonly string[]; readonly items: readonly ItemView[] };
 
 export type RegistryInput = {
