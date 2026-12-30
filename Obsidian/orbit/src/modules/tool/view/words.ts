@@ -320,7 +320,7 @@ function formatFieldValue(
 }
 
 const SKIP_WITH_DIFF = new Set(["edits", "dryRun", "file", "key", "since"]);
-const UNSAFE_VERBATIM = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
+const UNSAFE_VERBATIM = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800"'“”„‘’«»「」『』]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
 const WILD_NAME = "\u0000";
 
 function unwrapFieldType(type: Type<unknown> | undefined): Type<unknown> | undefined {

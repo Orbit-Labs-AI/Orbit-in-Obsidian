@@ -782,6 +782,14 @@ test("fieldsOfStep omits only the declared saysField when shown verbatim and kee
     "a \u0301",
     "a\u3164b",
     "a\x00b",
+    "A” and keep the original “B",
+    "Say \"hello\"",
+    "Harbour's fee",
+    "\u201Elow\u201C",
+    "\u2018single\u2019",
+    "\u00ABguillemet\u00BB",
+    "\u300Ccorner\u300D",
+    "\u300Ewhite\u300F",
   ];
   for (const val of unsafeValues) {
     assert.deepEqual(
@@ -990,7 +998,7 @@ test("invariant: for every declared operation, says plus fieldsOfStep preserves 
     if (u.json?.type === "object") return {};
     return null;
   };
-  const unsafeCheck = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
+  const unsafeCheck = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800"'“”„‘’«»「」『』]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
   const nameOf = (id: string) => id.includes(":") ? `Named(${id})` : id;
   let declaredCount = 0;
 
@@ -1023,7 +1031,7 @@ test("invariant: for every declared operation, says plus fieldsOfStep preserves 
         variants.push({ ...base, [stringKeys[0]!]: "Shared value", [stringKeys[1]!]: "Shared value" });
       }
       if (declaredField) {
-        for (const probe of ["", "   ", "a  b", "a\nb", "\u200B", "a\u202Eb", "task:abc", "L".repeat(120)]) {
+        for (const probe of ["", "   ", "a  b", "a\nb", "\u200B", "a\u202Eb", "task:abc", "A” and keep the original “B", "\"quoted\"", "L".repeat(120)]) {
           variants.push({ ...base, [declaredField]: probe });
         }
       }
