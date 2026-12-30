@@ -3475,6 +3475,7 @@
     {
       "id": "two-versions",
       "group": "keep",
+      "walked": "831ba5c70fe4",
       "en": "When two devices changed the same thing",
       "zh": "两台设备改了同一处时",
       "question": {
