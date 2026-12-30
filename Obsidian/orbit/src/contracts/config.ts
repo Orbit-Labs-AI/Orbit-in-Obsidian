@@ -235,7 +235,7 @@ type ValueOfType<S> =
   : S extends WholeType ? number
   : S extends OneType<infer O> ? keyof O & string
   : S extends TextType ? string
-  : S extends ListType<infer Item> ? readonly Item[]
+  : S extends ListType<infer Item extends Json> ? readonly Item[]
   : never;
 
 export function setting<
@@ -343,7 +343,7 @@ export interface SettingsWatch {
   readonly form: "computer" | "phone";
   readonly carrier?: "git" | "obsidian-sync" | null;
   readonly signal: AbortSignal;
-  setting<T>(of: Setting<T>): T;
+  setting<T extends Json>(of: Setting<T>): T;
   explain<T>(of: Setting<T>): SettingExplain<T>;
   settings(of: readonly Setting[], show: () => void): Stop;
   modules(show: (all: readonly ModuleState[]) => void): Stop;
