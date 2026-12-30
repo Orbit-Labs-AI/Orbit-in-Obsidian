@@ -26,6 +26,6 @@ For an archive, choose **Restore** from the archived file’s menu. Check the or
 
 For a deletion, use the device where you deleted the file. In Orbit settings, open **Archive, trash and attachments**. Choose **Show** beside **Archived and deleted**, find the file and choose **Restore**.
 
-A saved copy can be used for up to 30 days. Copies share space with kept versions: 512 MiB on a computer or 20 MiB on a phone or tablet. Large files or a full store may leave you without a copy.
+A saved copy can be used for up to 30 days. Copies share a limited space with kept versions, so a large file or a full store may leave you without one.
 
 If you deleted the note outside Orbit, return it from Obsidian’s trash to its original path. Unchanged related records can return with it. Choose **Review** in the same settings to [check items still missing their note](trouble.md#let-orbit-look-for-it).

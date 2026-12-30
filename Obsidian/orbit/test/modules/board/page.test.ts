@@ -820,17 +820,23 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const head = await page.screen.run(() => { const heads = document.querySelector<HTMLElement>(".orbit-list-heads"); return { shown: heads?.hasAttribute("data-unseen") === true, text: heads?.querySelector(".orbit-list-hidden")?.textContent ?? "" } })
     ok(head.shown, "the head announces the facts below the title")
     ok(/^Below the title: .*\bStatus\b/.test(head.text), `the head says which facts have no column: "${head.text}"`)
-    const row = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => [...one.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].some(word => word.innerText.trim() === "Todo"))?.dataset.id ?? "")
-    ok(row, "no row shows the status word Todo below the title")
-    await page.until("the status word below the title", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "Todo")
-    const todo = (await page.screen.run((row: string) => { const line = document.querySelector<HTMLElement>(`[data-id="${row}"]`)!, found = [...line.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].find(one => one.innerText.trim() === "Todo")!; const box = found.getBoundingClientRect(), words = line.querySelector(".orbit-list-words")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, below: box.top >= words.bottom - 1 } }, row))!
-    ok(todo.below, "the status word stands below the title")
-    await page.screen.click(todo)
-    await page.press("Start", ".orbit-layer")
-    await page.until("the word says In progress", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "In progress")
-    const short = await page.screen.run((row: string) => [...board.keys].find(([, key]) => key === row)?.[0] ?? "", row)
-    ok(short, `no id for row ${row}`)
-    await page.is(short, "status", "in-progress")
+    const shown = (status: string) => page.screen.run((status: string) => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")]
+      .map(line => [...board.keys].find(([, key]) => key === line.dataset["id"])?.[0]).find(id => id && board.get(id).status === status) ?? "", status)
+    const open = await shown("todo"), short = await shown("in-progress")
+    ok(open && short, "the list shows a task to do and one in progress")
+    const row = page.key(short), below = (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said)
+    strictEqual(await page.screen.run(below, page.key(open), "Todo"), false, "the status that every task starts with takes no line of its own")
+    await page.until("the status word below the title", below, row, "In progress")
+    const word = await page.screen.run((row: string) => {
+      const line = document.querySelector<HTMLElement>(`[data-id="${row}"]`)!, found = [...line.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].find(one => one.innerText.trim() === "In progress")!
+      const box = found.getBoundingClientRect()
+      const under = found.closest(".orbit-list-under")!.getBoundingClientRect(), words = line.querySelector(".orbit-list-words")!.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, below: under.top >= words.bottom - 1 }
+    }, row)
+    ok(word.below, "the status word stands below the title")
+    await page.screen.click(word)
+    await page.press("Done", ".orbit-layer")
+    await page.is(short, "status", "done")
     strictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, .orbit-list, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length), 0, "no sideways scroll at 1,024 px")
   }))
 

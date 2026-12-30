@@ -714,7 +714,7 @@ export const agentModule = contract({
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(belowAnswer, { id: "agent.proposals-below", feature: "agent.proposals", data: { order: 6 } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
-    settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
+    settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check", when: { workspace: "team" } }),
     swarmDialog,
   ],
 });

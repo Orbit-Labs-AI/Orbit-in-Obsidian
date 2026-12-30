@@ -154,7 +154,7 @@ export const Margin = component({
     const { scroller } = now, win = ground.win.peek();
     finger.value = win.matchMedia("(pointer: coarse)").matches;
     pane.value = { width: scroller.clientWidth, height: scroller.clientHeight };
-    own.size(scroller, size => { pane.value = size; pick(); });
+    own.size(scroller, size => { pane.value = size; measure(); });
     own.size(now.text, () => { text.value = now.width(); measure(); });
     own.effect(() => { room.value = roomFor(pane.value.width, text.value, width.value); });
     own.effect(() => { const cards = content.value?.cards ?? []; now.places.give(cards); void asMarks.value; measure(); });

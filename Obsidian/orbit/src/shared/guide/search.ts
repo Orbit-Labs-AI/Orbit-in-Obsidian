@@ -119,17 +119,21 @@ export function createGuideSearcher(
   }
 
   const index = createMatchIndex(entries);
-  const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
-    [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [] }) =>
+    [name, altName ?? "", ...oldNames].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
 
   return (query: string, language: GuideLanguage = "en", limit = 12): readonly GuideSearchHit[] => {
     const trimmed = query.trim();
-    if (!trimmed) return [];
-    let rawHits = index.search(trimmed, { limit: limit * 4 });
+    if (!trimmed || limit <= 0) return [];
+    const word = foldText(trimmed);
+    // The matcher allows scattered characters in names. Prose must contain the original query, even on a title retry.
+    const search = (text: string) => index.search(text, { limit: entries.length })
+      .filter(hit => hit.field !== "symptom" || foldText(hit.matchedText).includes(word));
+    let rawHits = search(trimmed);
     if (!rawHits.length) {
-      const sentence = " " + foldText(trimmed).replace(/[?!.,:;。！？，：；]/g, " ") + " ";
+      const sentence = " " + word.replace(/[?!.,:;。！？，：；]/g, " ") + " ";
       const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
-      if (phrase) rawHits = index.search(phrase, { limit: limit * 4 });
+      if (phrase) rawHits = search(phrase);
     }
     const byPage = new Map<string, GuideSearchHit>();
     for (const hit of rawHits) {

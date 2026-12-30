@@ -445,4 +445,13 @@ export const words: readonly Proof[] = [
     await screen.rest(300);
     assert.deepEqual([await screen.run(() => (window as unknown as { pressed: string }).pressed), await slip(screen), await now()], ["archive", null, "更多"]);
   } },
+  { name: "a long path in a sentence goes on in the next line of a phone", async run({ screen }) {
+    const path = "Fieldwork/2026/Spring/Tower/Relocation/Reports/Observations/潮汐观测记录与候鸟迁徙核对表.md";
+    const seen = await screen.run((path: string) => {
+      orbit.stand("path", () => orbit.sentence(["{path}", "{path}"], { path: orbit.asWritten(path) }), "width:350px;font-size:20px");
+      const box = document.querySelector("#path")!, words = box.querySelector(".orbit-sentence-pattern")!;
+      return { over: [box, words].map(one => one.scrollWidth - one.clientWidth), text: words.textContent };
+    }, path);
+    assert.deepEqual(seen, { over: [0, 0], text: path });
+  } },
 ];

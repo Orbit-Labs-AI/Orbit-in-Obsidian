@@ -5,4 +5,4 @@ const team: Line = { kind: "row", id: "agent.team-requests", name: { zh: "来自
   en: "Only after I allow their device can teammates ask this computer’s AlphainO in shared comments. The daily limit applies, and my account pays.",
 } };
 
-export const drawBounds: Lines = (stay, show) => { show(stay.workspace.kind === "team" ? [team] : []); };
+export const drawBounds: Lines = (_stay, show) => { show([team]); };
