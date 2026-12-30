@@ -900,6 +900,18 @@ export const toasts: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], []]);
   } },
+  { name: "on a phone an Undo answering a press stays reachable when the open dialog has controls in every corner", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(front);
+    await cover(screen, ...CORNERS);
+    await say(screen, "一");
+    await screen.rest(60);
+    assert.equal((await standing(screen)).length, 1);
+    await tap(screen, await screen.at(".orbit-toast-actions .orbit-button"));
+    assert.deepEqual(await did(screen), ["一"]);
+    assert.ok(await screen.run(() => !!document.querySelector(".modal")));
+  } },
   { name: "a refusal on a phone stays readable in a non-blocking banner when every corner covers a control", async run({ screen }) {
     await screen.size(390, 780, true);
     await screen.run(stand);

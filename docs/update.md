@@ -17,7 +17,7 @@ Pause sync and quit Obsidian on every device that uses the vault. Copy the whole
 
 ## Update the single plugin
 
-1. [Check and unpack](install.md#what-you-need) the new `orbit-installer.zip` in a new folder. Don't mix files of different releases. A [dry run](install.md#preview-the-changes-or-choose-a-path) shows beforehand what will change.
+1. [Check and unpack](install.md#check-the-download) the new `orbit-installer.zip` in a new folder. Don't mix files of different releases. A [dry run](install.md#preview-the-changes-or-choose-a-path) shows beforehand what will change.
 2. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows, or run `bash ./install.sh` on Linux, and choose the vault. The installer replaces `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/orbit/` and keeps your settings in `data.json`.
 3. Open the vault, check the version under “Settings → Community plugins”, and compare tasks, comments and settings with the copy. Do this on every device before you switch sync on again.
 
@@ -27,6 +27,8 @@ Without the installer, replace the same three files by hand while Obsidian is cl
 
 The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.23`) and the eight Personal plugins (up to `0.0.12`). As long as one of them is on, Orbit sleeps, so that old and new plugins never write at the same time. The old plugins, their settings and their records stay as they are, and you can go back to them. The switch is made on a computer; a phone or tablet cannot change the list of plugins.
 
+If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only if you answer `y` or `yes`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
+
 1. Disconnect the copy of the vault from shared remotes, and write down which plugins are on. Each computer needs a list of plugins of its own: in Obsidian Sync, turn off “Active community plugin list”. As long as the list is shared, Orbit does not switch.
 2. Leave the old plugins on and run the installer as for an update. It adds `orbit` and changes nothing in the old plugins. If a team shares `.obsidian/community-plugins.json` through Git, the installer leaves this list alone and says so; stop sharing it first, or let a maintainer bring Orbit to everybody, and then switch on `orbit`.
 3. Open the vault and click **Orbit is asleep. Check the switch** in the status bar. The window **Switch Orbit plugins** says what is still missing; in a team, a maintainer may have to switch first. When nothing is missing, press **Switch and reload**. The old plugins and Obsidian Git are then off on this computer, and Orbit starts.
@@ -34,8 +36,6 @@ The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.2
 5. Run **Review legacy plugins** from the command palette and choose **Check only**. Look through **Needs review**, then press **Import records** and, for drafts that were never sent, **Import old drafts on this device**. In a team only a maintainer can import the records, once for everybody. Orbit does not follow what an old plugin writes after that.
 
 Old decisions and their votes are not taken over; their files stay where they are and can still be read. The release notes list [what else needs your attention](release-notes/0.1.0-dev.24.md#coming-from-dev23-or-personal-0012), and [Come from an earlier Orbit](guide/earlier.md) explains what comes along and what each message means.
-
-If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only if you answer `y` or `yes`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
 
 ### What happens to records
 

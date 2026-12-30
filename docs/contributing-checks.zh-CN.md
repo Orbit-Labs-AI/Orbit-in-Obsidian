@@ -2,7 +2,7 @@
 
 [English](contributing-checks.md) | 简体中文
 
-本页承接 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)，说明检查矩阵、本地 Git 钩子、持续集成、标签、文档规范与设计原则。
+本页补充 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md) 的细节：怎样添加测试，每条命令检查什么，Git 钩子会拦下什么，GitHub 上运行什么，以及文档和标签怎样维护。
 
 ## 如何添加测试
 
@@ -31,22 +31,22 @@ test("folder names match across case and accent encodings", () => {
 | 命令 | 检查内容 |
 | --- | --- |
 | `npm run typecheck` | 对 `Obsidian/orbit/` 执行 TypeScript 检查，并运行不含 Node 类型的移动端检查 `scripts/mobile.ts` |
-| `npm run check:boundaries` | 检查分层规则、禁止模块间互导、桌面端隔离与隐私读取器（`scripts/policy.ts`） |
-| `npm run check:craft` | 对照 `Obsidian/orbit/scripts/craft.json` 检查代码健康棘轮（未达代码、重复代码块、循环依赖、未收尾资源、宽松类型、文件级状态） |
+| `npm run check:boundaries` | 检查分层规则、模块之间不互相导入、桌面端代码隔离，以及只有核对过隐私的读取器能读取仓库（`scripts/policy.ts`） |
+| `npm run check:craft` | 检查代码健康：`Obsidian/orbit/scripts/craft.json` 里的各项数量都不能增加（用不到的代码、重复代码块、循环依赖、没有释放的资源、宽松类型、模块级状态） |
 | `npm run check:settings` | 检查设置声明、双语文案、命令与页面元数据 |
 | `npm run check:look` | 检查生成的外观样式表是否与源映射和变量一致 |
 | `npm run check:registry` | 检查模块注册表、功能声明、来源映射与词汇表 |
 | `npm run check:docs` | 检查指南清单、自动生成的索引表、双语配对、链接、锚点、加粗间距、声明的名称与设置值 |
 | `npm run check:budgets` | 构建 `manifest.json`、`main.js` 和 `styles.css`，拒绝未知产物，列出各部分体积，并检查 `THIRD_PARTY_NOTICES.txt` |
 | `npm run check:notices` | 检查 `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` 是否与打包依赖和批准的许可证一致 |
-| `npm run check:public` | 公开前就绪检查：来源台账、分发检查与分支规则集 |
+| `npm run check:public` | 检查是否具备公开的条件：来源台账、分发包与分支规则集 |
 | `npm run build` | 将统一插件构建到 `Obsidian/orbit/dist/`（可传 `-- --out <dir>` 指定目录） |
-| `npm test -- <file>` | 直接在 TypeScript 源码上运行 `Obsidian/orbit/test/` 下指定的测试（本地夹具，不联网、不调用付费模型） |
+| `npm test -- <file>` | 直接在 TypeScript 源码上运行 `Obsidian/orbit/test/` 下指定的测试（使用本地测试数据，不联网、不调用付费模型） |
 | `npm run test:changed -- --base <ref>` | 与 `<ref>` 比较，运行静态检查和所有受影响的测试，包括耗时较长的测试 |
 | `npm run test:apps` | 构建一次 Orbit，并在全新的 Obsidian 配置和虚构仓库中运行每个 `*.app.check.ts` |
 | `git diff --check` | 检查尾随空白与冲突标记 |
 
-`npm run check:craft` 会对照 `Obsidian/orbit/scripts/craft.json` 比较当前数量，只在某项超过清单时报错；当前主干已通过。`npm run check:craft -- --renew` 会把清单改写为当前数量，通常在减少之后运行。`npm run docs` 重新生成指南索引表和设置值，`npm run docs:reference` 重新生成 `docs/reference/` 下的操作参考。
+`npm run check:craft` 会对照 `Obsidian/orbit/scripts/craft.json` 比较当前数量，只在某项超过清单时报错。`npm run check:craft -- --renew` 会把清单改写为当前数量，通常在减少之后运行。`npm run docs` 重新生成指南索引表和设置值，`npm run docs:reference` 重新生成 `docs/reference/` 下的操作参考。
 
 ## 本地钩子与仓库检查
 
@@ -57,7 +57,7 @@ test("folder names match across case and accent encodings", () => {
 - 拒绝直接向长期分支（`main`、`next`、`orbit-collab` 和 `orbit-personal`）提交。
 - 要求提交标题为纯 ASCII 的 `type(scope): summary`，不超过 120 个字符，作用域小写。标准的 Git revert 和 reapply 标题可以包裹合规标题或合并标题。
 - 扫描暂存文件和提交信息，拦截疑似密钥、私钥、子模块、空白错误以及新增的生成文件（例如 `main.js`、日志、压缩包、`node_modules` 或 `.obsidian`）。
-- 测试夹具中的 URL 密码可以使用占位符（`pass`、`password`、`secret`、`token`、`$NAME`、`${...}`）或保留域名（`example.invalid`、`example.com`、`example.net`、`example.org`、`*.test`、`localhost`）。刻意保留异常空白或冲突标记的夹具须在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。
+- 测试数据中的 URL 密码可以使用占位符（`pass`、`password`、`secret`、`token`、`$NAME`、`${...}`）或保留域名（`example.invalid`、`example.com`、`example.net`、`example.org`、`*.test`、`localhost`）。刻意保留异常空白或冲突标记的测试文件须在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。
 
 运行 `node scripts/repo-check.mjs range BASE HEAD`（且 `BASE` 是 `HEAD` 的祖先）可以扫描整个提交范围。已推送的提交若未通过检查，不要重写历史：从目标分支另开干净分支，只重新应用修正后的修改。如密钥泄露，应立即吊销。
 
@@ -65,22 +65,45 @@ test("folder names match across case and accent encodings", () => {
 
 ## 持续集成
 
-推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、设置、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups` 和 `test_mode`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
+GitHub 上的检查叫 `Verify`。做什么，就运行什么：
 
-向 `next` 提交非草稿拉取请求、重新打开请求、推送新提交或标记为可审阅时，Linux 上会启动 `Fast checks`。检查计划按需选择测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）。即使只改了文档，也会运行读取这些文档的测试。所有选中的任务都成功，`Verify` 才能通过。同一拉取请求开始新一轮检查时，会取消上一轮。
+| 你做什么 | 会运行什么 |
+| --- | --- |
+| 向 `next` 提交非草稿拉取请求，重新打开它，向它推送提交，或者标记为可审阅 | Linux 上的 `Fast checks`，以及受这次修改影响的测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`） |
+| 给这样的拉取请求先加 `state: ready` 标签，再加 `ci: cross-platform` | 完整的一轮，包括 Windows 和 macOS |
+| 推送 `ci/next` | Linux 上的 `Fast checks` 和全部插件包测试 |
+| 推送 `ci/package` | 构建插件，在 Windows 和 Linux 上运行安装程序，在 Windows 上运行受平台影响的 Obsidian 用例 |
+| 推送 `ci/package-all` | 在 Ubuntu 和 Windows 上分别运行所有 Obsidian 用例 |
+| 推送 `ci/package-try` | 只在 Windows 上运行：安装程序，以及 68 个计费分钟的预算里放得下的几组 Obsidian 用例 |
+| 手动启动 `next-daily.yml`（`workflow_dispatch`） | 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，以及所有插件包测试分组 |
 
-维护者可以将仓库变量 `PULL_REQUEST_CHECKS` 设为 `off`，暂停自动检查。不设置该变量时，自动检查默认开启。草稿、只修改标题或正文、添加无关标签都不会触发检查。跳过检查不代表 `Verify` 通过。
+工作流 `verify.yml`、`windows-app.yml` 和 `next-daily.yml` 在 `.github/workflows/` 里。
 
-Windows 和 macOS 检查只由标签触发，暂停自动检查时也能手动启动。在非草稿拉取请求上先加 `state: ready` 标签，再加 `ci: cross-platform`。只有添加第二个标签时才会启动这轮检查。保留标签不会让后续提交重复触发检查；如需检查新版本，请移除第二个标签后再加一次。
+### 拉取请求
 
-推送 `ci/package` 会构建插件，将产物保留 7 天，并调用 `.github/workflows/windows-app.yml`。安装程序在 Windows 和 Linux 上运行。Windows 还会运行受平台影响的 Obsidian 用例，按实测耗时分成 8 组。`ci/package-all` 在 Ubuntu 和 Windows 上分别用 13 组跑完所有用例。`ci/package-try` 只在 Windows 上运行：先启动安装程序和第 4/8、5/8、8/8 组，再按 3/8、6/8、1/8 的顺序检查预算，只有剩余预算能容纳该组的预留时间才会启动它。总预算为 68 个计费分钟。
-安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。
+`Fast checks` 检查提交标题与提交范围、许可证和来源台账。修改涉及文档、注册表、类型、分层边界、设置、代码健康、可复现构建、体积预算或测试时，也会检查这些内容。它使用 Node.js 26，超过 6 分钟就会中止。即使只改了文档，也会运行读取这些文档的测试。
 
-`.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。
+所有选中的任务都成功，`Verify` 才能通过。同一拉取请求开始新一轮检查时，会取消上一轮。草稿、只修改标题或正文、添加无关标签都不会启动检查；跳过检查不代表 `Verify` 通过。
 
-拉取最新 `next` 后，可在干净的主题分支上用 `node scripts/ci.mjs origin/next` 在本地预览同样的检查；设置 `PR_TITLE` 可以校验拟用的拉取请求标题。完整平台检查用 `node scripts/ci.mjs --phase daily`。
+维护者可以把仓库变量 `PULL_REQUEST_CHECKS` 设为 `off`，暂停自动检查；没有设置这个变量时，自动检查是开启的。暂停期间，标签仍然有效。
 
-请把付费 Actions 预算保持为 0，并禁止超额支出。只有需要 Windows 和 macOS 检查的修改才使用 `ci: cross-platform`。当前额度和费率见 [GitHub 共享计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
+只有 `ci: cross-platform` 能启动 Windows 和 macOS 检查，涉及平台的修改也不例外，而且只在添加标签的那一刻启动。保留标签不会让后续提交再次触发检查；要检查新版本，请移除后重新添加。只有确实需要这两个系统的修改才使用它。请把付费 Actions 预算保持为 0，并禁止超额支出；当前的额度和费率见 [GitHub 共享计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
+
+### 整轮测试与安装包
+
+推送 `ci/next` 时，插件包测试分成几部分并行运行。`Verify` 汇总各部分的报告，拒绝遗漏或重复的文件，并确认每一部分测试的是同一个干净提交。新的推送会取消较早的运行。推送 `ci/package` 构建出的插件保留 7 天。
+
+安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`。它为插件打包，解压 `orbit-installer.zip`，再装进虚构的仓库：在 Windows 上用 `install.ps1` 和 `Install-Orbit.cmd`，在 Linux 上用 `install.sh`，也包括没有终端的情况。它覆盖：
+
+- 首次装进一个空仓库，路径里有空格和中文，然后用同一个压缩包再装一次；
+- 在旧版本上更新，保留设置和其他插件；
+- 仓库里还有旧插件开着；
+- 压缩包损坏，以及中途失败后恢复原状；
+- `curl` 不能用、发布地址也连不上时的安装。
+
+### 在自己的电脑上预演
+
+取回最新的 `next`，在干净的主题分支上运行 `node scripts/ci.mjs origin/next`，就能预演同样的检查。设置 `PR_TITLE` 可以校验拟用的拉取请求标题。`node scripts/ci.mjs --phase daily` 运行完整的平台检查。
 
 ## 语言与文档规范
 
@@ -102,7 +125,7 @@ Windows 和 macOS 检查只由标签触发，暂停自动检查时也能手动�
 - 不要编辑或翻译 `docs/archive/`；已废止的页面移入该目录，并注明替代它的页面。
 - 禁止链接私密团队仓库；示例使用虚构名称。
 - 配图使用存放在 `docs/assets/` 下的 SVG（或压缩 PNG），通过 `<picture>` 同时提供浅色和深色版本，并附带说明性替代文本。
-- 保留非英文回归夹具和精确匹配字节。
+- 保留非英文的回归测试数据，匹配用的字节不能改动。
 - 编辑任何双语配对后运行 `npm run check:docs`；它会检查结构、数字、代码片段、链接和锚点。
 
 ### 改动对应要更新的页面
@@ -132,7 +155,7 @@ node scripts/labels.mjs --apply
 
 ## 设计原则
 
-- 精简内核，模块隔离：共享能力只写在 `src/kernel/`、`src/contracts/`、`src/shared/` 或 `src/ui/` 中一次。模块之间通过声明的操作、事件和贡献项通信。
+- 一个内核，模块隔离：共用的行为只写在 `src/kernel/`、`src/contracts/`、`src/shared/` 或 `src/ui/` 中一次。模块之间通过声明的操作、事件和扩展点通信。
 - 单一数据源：名称、文案、默认值与上限只声明一处，由检查脚本核对生成文件与源是否一致。
 - 跨设备兼容：不同设备会先后更新。新版本读取旧记录，旧版本忽略未知字段而不报错；设备专属状态留在按设备拆分的文件里。例外须经维护者批准，并在更新日志的 Major changes 首位写明。
 - 失败即止：操作无法安全继续时，明确停止并说明原因，不做静默降级。

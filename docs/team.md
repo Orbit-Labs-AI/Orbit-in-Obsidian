@@ -5,13 +5,14 @@ English | [简体中文](team.zh-CN.md)
 A team space is a vault that several people share through Git. Everybody sees the same notes, tasks, comments, decisions and rules, and keeps private work, keys and personal settings to themselves. It is the same plugin that one person uses alone; a vault that holds the records of a team opens as a team space by itself.
 
 > [!CAUTION]
-> No team has used this version in daily work yet. Try it in a test vault with invented content, and read [what does not work yet](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before you share a real vault.
+> No team has used this version in daily work yet. Try it in a test vault with invented content, and read [what does not work yet](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before you share a real one.
 
 | Your situation | Where to begin |
 | --- | --- |
 | You want to start a team | [Set up a team space](guide/lead-start.md) |
 | Somebody has invited you | [Join a team](guide/join.md) |
 | You look after members, rules and updates | [Orbit in Obsidian for maintainers](maintainers.md) |
+| You want to know who may do what, and what the others see | [How a team space works](#how-a-team-space-works) and the sections after it |
 | You want to see it on an example first | [Tutorial 5: a small team space](wiki/tutorials.md#5-a-small-team-space-with-review-and-a-decision) |
 
 <!-- guide:start -->
@@ -119,7 +120,7 @@ A team space is a vault that several people share through Git. Everybody sees th
 
 Git carries the vault. Everybody works on a computer with Git, in a full clone of the same repository, and Orbit sends and fetches the changes. Obsidian Sync has to be disconnected from this vault, because two carriers would overwrite each other; as long as it is connected, Git sync stays blocked. Phones and tablets have no Git and cannot sync a team space by themselves; [What works where](reference/platforms.md) lists what they can do.
 
-Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Orbit-Ob/` as a whole. Of the private folders Orbit takes care itself on each computer. If somebody in the team also commits with another Git program, a maintainer should put the same rules into the shared `.gitignore`: run **Show Git backups**, press **Check Git setup** and then **Update Orbit .gitignore rules**, and commit and push the file with Git, because Orbit's own sync carries no file whose name begins with a dot.
+Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Orbit-Ob/` as a whole. Orbit itself makes sure on each computer that the private folders stay out of Git. If somebody in the team also commits with another Git program, a maintainer should put the same rules into the shared `.gitignore`: run **Show Git backups**, press **Check Git setup** and then **Update Orbit .gitignore rules**, and commit and push the file with Git, because Orbit's own sync carries no file whose name begins with a dot.
 
 ## Who may do what
 
@@ -131,7 +132,7 @@ Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Or
 
 A maintainer cannot change what belongs to somebody else: personal settings, saved board views, or the verdict of a review. A team setting may suggest a value or lock it, and Orbit then says so beside the setting.
 
-These roles hold inside Orbit. Who can read and write the repository is decided on GitHub or your Git host; Orbit can neither give nor take that access. That is why a new member needs access to the repository first, and why somebody who leaves has to be removed in both places ([When somebody leaves](guide/lead-care.md#when-somebody-leaves)).
+These roles hold inside Orbit. Who can read and write the repository is decided on GitHub or your Git host; Orbit can neither give nor take that access. A new member therefore needs access to the repository first, and somebody who leaves has to be removed in both places ([When somebody leaves](guide/lead-care.md#when-somebody-leaves)).
 
 ## What the others see, and what stays with you
 
@@ -147,7 +148,7 @@ Nothing is lost while a change waits; Orbit keeps it on the computer where it wa
 
 | What waits | What has to happen |
 | --- | --- |
-| Requests between agents on a new device and on other devices, which are refused until then; its entries carry the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
+| A new device that nobody has confirmed. Requests between its agents and other devices are refused, and what it writes carries the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
 | A change in a folder where you may not edit, if **Enforce folder edit rules** is on; otherwise the rules only remind you | The person in charge allows it. **Ask to edit** creates a task for them and gives no right by itself ([When you may not edit](guide/together.md#when-you-may-not-edit)) |
 | Two versions of the same passage | You choose; the other version is kept for 30 days ([Choose between two versions](guide/two-versions.md#choose-between-two-versions)) |
 | Many deletions at once, in either direction | A person looks at the list and restores or confirms them ([When many files are gone](guide/two-versions.md#when-many-files-are-gone-or-a-note-is-empty)) |

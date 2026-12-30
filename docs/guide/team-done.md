@@ -28,6 +28,6 @@ If a maintainer enables **Statistics by member**, select a name under **Whose fi
 
 ## What the score doesn't say
 
-Under **All numbers**, use **Customize** to add **Activity score**. It combines writing, agent output, discussion, decisions and reviews, tasks, and the number of active days. Orbit applies daily limits before comparing each part with a weekly target. For example, adding more than 3,000 words in a day won’t raise that day’s contribution to the writing score.
+Under **All numbers**, use **Customize** to add **Activity score**. It combines writing, agent output, discussion, decisions and reviews, tasks, and the number of active days. Orbit applies daily limits before comparing each part with a weekly target, so one very long day of writing counts only up to its limit.
 
 The team score averages the scores of the people counted. It measures recorded participation. It can’t tell you how difficult a task was, how useful a review was or how much work happened outside Orbit.

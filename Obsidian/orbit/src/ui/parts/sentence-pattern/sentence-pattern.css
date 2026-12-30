@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-sentence-pattern {
     max-inline-size: 47em;
+    overflow-wrap: break-word;
   }
 
   .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {

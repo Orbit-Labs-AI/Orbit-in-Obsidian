@@ -20,7 +20,7 @@ import type { Actor } from "../../../src/contracts/access.ts";
 import { messageItemCode } from "../../../src/modules/message/item.ts";
 import { readOps } from "../../../src/modules/message/read.ts";
 import { boardUpdateEntries } from "../../../src/modules/message/board.ts";
-import { discoverSoloRecipients, discoverTeamRecipients, teamParticipants } from "../../../src/modules/message/recipients.ts";
+import { discoverSoloRecipients, discoverTeamRecipients, somebodies, teamParticipants } from "../../../src/modules/message/recipients.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
@@ -200,6 +200,24 @@ test("a picked mention and a completed reply are not signatures, even when the r
   assert.deepEqual(out.waitingPeople, [{ person: "gh-lin", status: "replied" }]);
   assert.deepEqual(out.coSenders, [{ sender: { to: "person", person: "gh-lin" }, confirmed: false }]);
   await assert.rejects(() => person("gh-jo")(confirmCoSender, { message }), only("not-invited"));
+});
+
+test("only somebody with a confirmed device can be picked in To, for a reply or as a co-sender; the others stand there with the reason", { tags: ["message.co-senders", "message.recipients"] }, () => {
+  const listed = (key: string, name: string, stands: Member["stands"]) => ({ key, name, left: false, stands, ids: [key] });
+  const choices = discoverTeamRecipients({ me: "gh-ada", members: [
+    listed("gh-ada", "Ada", "confirmed"), listed("gh-bo", "Bo", "confirmed"), listed("gh-lin", "Lin", "nobody"), listed("gh-mei", "Mei", "says-so"), listed("gh-noor", "Noor", "in-a-note"),
+  ] });
+  const why = "No confirmed device yet. Confirm it first, or write to everyone.";
+  assert.deepEqual(choices.map(one => [one.id === "everyone" ? "everyone" : (one.recipient as { person: string }).person, one.option.refused?.[1] ?? null]), [
+    ["everyone", null], ["gh-ada", null], ["gh-bo", null], ["gh-lin", why], ["gh-mei", why], ["gh-noor", why],
+  ]);
+  const shown = somebodies(teamParticipants(choices, "gh-ada").senders, one => one.person);
+  assert.deepEqual(shown.map(one => [one.name, one.refused?.en ?? null]), [
+    ["gh-bo", null], ...["gh-lin", "gh-mei", "gh-noor"].map(name => [name, why]),
+  ]);
+  assert.ok(shown.slice(1).every(one => one.refused?.zh === "设备尚未确认。请先确认设备，或发给所有人。"));
+  const unknown = discoverTeamRecipients({ me: "gh-ada", members: [{ key: "gh-bo", name: "Bo", left: false }] });
+  assert.equal(somebodies(teamParticipants(unknown, "gh-ada").senders, one => one.person)[0]?.refused, undefined, "without a standing nothing is held against anybody");
 });
 
 test("message.co-senders: up to nine named co-senders join only after confirming for themselves; solo refuses co-senders", { tags: ["message.co-senders"] }, async t => {

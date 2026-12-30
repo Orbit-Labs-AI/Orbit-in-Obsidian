@@ -12,24 +12,26 @@ Orbit compares each copy with their common starting point. It can join changes i
 
 For conflicts from Git or Obsidian Sync, run **Review sync conflicts** from the command palette or the file or editor menu. You can also choose “Review 1 conflict” on the sync page to see the file name, why the edits conflict and the two versions. If several conflicts are waiting, choose the file first.
 
-When a note, its properties or a canvas has a common base (up to 100 conflicts per file and 20 KiB per passage), Orbit joins the non-conflicting passages automatically, keeps the replaced file on this device for 30 days, and lets you decide each conflicting passage separately—pick one version or **Keep both**.
+If a note, its properties or a canvas has a common starting point, Orbit joins the passages that don’t conflict. For each passage that does, pick one version or **Keep both**. The replaced file stays on this device for 30 days.
 
 If neither version has an author or device name and only one matches the file, it appears first as **In the file now**. It may have come from either device. Read both versions, then choose **Keep what is in the file** or **Use the other version**.
 
-When Orbit cannot join by passage (for example, no common base, too many or too large conflicts, or a binary file), it keeps separate copies of both versions so you can **Open side by side** and choose which version to keep, or **Keep both** for binary copies. If the file changes while you decide, look again before choosing.
+If Orbit cannot join by passage, it keeps a separate copy of each version. This happens without a common starting point, with too many or too large conflicts, and with binary files. Use **Open side by side** and choose which version to keep, or **Keep both** for binary copies. If the file changes while you decide, look again before choosing.
 
-Run **Show the state of sync** and check **Files for you to decide** for held files such as an emptied file, a local branch checkout or a file changed during installation. There, the file on this computer stays as you left it until you choose:
+Git sync also holds back some files until you decide, such as an emptied file, a file from a local branch checkout or one that changed during installation. Run **Show the state of sync** and check **Files for you to decide**. The file on this computer stays as you left it until you choose:
 
 - **Send this version** sends the file from this computer.
 - **Use the other version** brings in the file from the server. Orbit keeps the previous contents on this computer for 30 days.
 
 ## When a picture, PDF or canvas was changed twice
 
-On a canvas with a common base, Orbit joins changes to different cards and can let you resolve conflicting cards individually; otherwise it falls back to whole-file copies. An idle open canvas merges the changes and keeps its undo history. If the canvas is being edited, dragged or saved, Orbit asks you to close it before applying changes.
+On a canvas with a common starting point, Orbit joins changes to different cards and lets you settle conflicting cards one by one. Otherwise it keeps a copy of each version. An open canvas that is idle takes in the changes and keeps its undo history. If it is being edited, dragged or saved, Orbit asks you to close it first.
 
-For a picture or PDF, Orbit saves separate copies of both versions beside the file so you can use **Open side by side** or **Keep both** (other whole-file conflicts also save copies you can open side by side), and keeps replaced contents on this device for 30 days.
+For a picture or PDF, Orbit saves a copy of each version beside the file. Use **Open side by side** or **Keep both**. Other files that can only be kept whole work the same way. Replaced contents stay on this device for 30 days.
 
-Even after the notice disappears, open **Maintenance** in Orbit settings on the same device. Beside **Local file copies**, choose **Browse**, then **Show copies**. Filter the current page by file or folder, or choose **Older copies**. Select a path to see the time, size and a plain-text preview when available. To put the complete copy back, save and close the note, choose **Restore**, check the path and time, then confirm with **Restore file**. Orbit keeps the current file first.
+To get a replaced file back later, open **Maintenance** in Orbit settings on the same device. Beside **Local file copies**, choose **Browse**, then **Show copies**. Filter the current page by file or folder, or choose **Older copies**. Select a path to see the time, size and a plain-text preview when available.
+
+To put the complete copy back, save and close the note, choose **Restore**, check the path and time, then confirm with **Restore file**. Orbit keeps the current file first.
 
 ## When many files are gone, or a note is empty
 

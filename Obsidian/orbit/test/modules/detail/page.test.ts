@@ -225,7 +225,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Guide");
     await until(() => { const rows = [...document.querySelectorAll(".orbit-dialog-body:not([inert]) [role=row][data-id]")]; return rows.length === 7 && rows.at(-1)!.getBoundingClientRect().bottom < document.querySelector(".orbit-dialog")!.getBoundingClientRect().bottom; });
     ok(await screen.run(high) > before, "a window that was as high as a short task grows for its project");
-    ok(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) [role=row][data-id]")].every(row => /due \d{1,2} [A-Z][a-z]+$/.test(row.innerText.trim()))), "a row writes its day as the board does");
+    ok(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) [role=row][data-id]")].every(row => /(?<!due )\b\d{1,2} [A-Z][a-z]{2}$/.test(row.innerText.trim()))), "a row writes its day as the board does");
     await press("New task");
     await until(() => document.activeElement?.closest(".standin-field, .standin-text, textarea") !== null);
     await screen.type("Print the map");
