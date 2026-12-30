@@ -81,7 +81,7 @@ if (scenario === "acts") steps.push(
       return { x: rect.left + 20, y: rect.top + 12 };
     });
     await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-    await hand.reach("comment menu", () => [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(btn => btn.textContent?.trim() === "More actions"));
+    await hand.reach("comment menu", () => [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(btn => btn.textContent?.trim() === "More"));
     await hand.until("copy comment link", shows, "Copy link");
     await hand.press("task from comment", "Make a task of it");
     await hand.until("task title and a link to this comment", () => {

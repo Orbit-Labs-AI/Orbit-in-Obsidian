@@ -39,7 +39,7 @@ export const W = {
   turnOn: ["开始接受", "Allow requests"],
   turnOff: ["停止接受", "Stop answering"],
   rename: ["改名", "Rename"],
-  more: ["更多操作", "More actions"],
+  more: ["更多", "More"],
   remove: ["移除", "Remove"],
   elsewhereBeside: ["在“{on}”上，可以从这里请它做事", "On {on}, and you can ask it from here"],
   myDevices: ["我的设备", "My devices"],
