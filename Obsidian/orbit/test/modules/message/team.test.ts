@@ -158,6 +158,7 @@ test("a person who joined under a listed name can confirm the invitation selecte
   assert.equal(confirmation?.confirmed, true);
   assert.equal(confirmation?.sender?.person, phone.person);
   assert.equal(confirmation?.$.made.by?.person, phone.person);
+  assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
 });
 
 test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
