@@ -1,33 +1,12 @@
-import { signal } from "@preact/signals";
 import { Component, createElement, render } from "preact";
 import { Standing, type Child, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
-import { Life, type End, type Win } from "./life.ts";
+import { ElementWindow, Life, type End } from "./life.ts";
 import { watchSight } from "./sight.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
 import { SurfacePlace, type SurfacePlaceInfo } from "./surface-place.ts";
-
-const TAG = "orbit-root", MOVED = "orbit-moved";
-
-const windowOf = (node: Node): Win => {
-  const win = node.ownerDocument?.defaultView;
-  if (!win) throw new Error("mount() needs an element in a window");
-  return win as Win;
-};
-
-/** Only a host without a disposable migration hook needs a permanently registered constructor. */
-function rootElement(place: Element): HTMLElement {
-  const view = place.ownerDocument, win = windowOf(place);
-  if (typeof win.HTMLElement.prototype.onWindowMigrated !== "function" && !win.customElements.get(TAG)) win.customElements.define(TAG, class extends win.HTMLElement {
-    adoptedCallback() {
-      const now = this.ownerDocument?.defaultView;
-      if (now) this.dispatchEvent(new now.Event(MOVED));
-    }
-  });
-  return view.createElement(TAG);
-}
 
 export type Mounted = { readonly element: HTMLElement; readonly life: Life; end: End };
 type SurfaceDraw<Sc extends KernelScreen, St extends KernelStay> = (surface: Surface<Sc, St>) => Child | (() => Child);
@@ -73,7 +52,7 @@ export function mount(...args: unknown[]): Mounted {
     plainDraw = args[2] as () => Child;
   }
 
-  const element = rootElement(place), win = signal(windowOf(place));
+  const element = place.ownerDocument.createElement("orbit-root"), win = new ElementWindow(element);
   element.className = "orbit orbit-root";
   const around = { win, clock: host.clock, report: (error: unknown) => host.report(error) };
   const places = screen ? screen.places : args[3] as Ground["places"];
@@ -84,18 +63,12 @@ export function mount(...args: unknown[]): Mounted {
   }
   place.append(element);
   life.effect(() => { element.lang = host.language.value === "zh" ? "zh-CN" : "en"; });
-  watchInput(host, win.peek());
-  let stopSight = watchSight(host, win.peek());
-  life.own(() => { stopSight(); render(null, element); element.remove(); });
-  const moved = (next: Win) => {
-    if (life.ended || next === win.peek()) return;
-    win.value = next;
-    watchInput(host, next);
-    stopSight();
-    stopSight = watchSight(host, next);
-  };
-  if (typeof element.onWindowMigrated === "function") life.own(element.onWindowMigrated(next => moved(next as Win)));
-  else life.on(element, MOVED as "change", () => moved(windowOf(element)));
+  life.effect(() => {
+    const here = win.value;
+    watchInput(host, here);
+    return watchSight(host, here);
+  });
+  life.own(() => { render(null, element); element.remove(); });
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);

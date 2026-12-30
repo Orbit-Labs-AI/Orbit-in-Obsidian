@@ -1,9 +1,10 @@
 import type { IdentityReads, Member, Place } from "../../contracts/identity.ts";
 import { concernOf, type CoSender, type Message, type Recipient } from "../../contracts/message.ts";
+import type { Somebody } from "../../contracts/ui.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { creditedAuthor } from "../../shared/record-credit.ts";
 import { asWritten, fill, type Language, type PickerOption, type Words } from "../../ui/index.ts";
-import { mineOf, recipientWords, words, type NamingContext } from "./words.ts";
+import { mineOf, nameOfWords, recipientWords, words, type NamingContext } from "./words.ts";
 
 export interface RecipientChoice {
   readonly id: string;
@@ -167,7 +168,8 @@ export function discoverTeamRecipients({
   seen.add("everyone");
 
   const departed = new Set<string>();
-  const address = new Map<string, string>();
+  // What names somebody by the key of the list never counts for the person who is confirmed under it later, so it isn't offered before.
+  const address = new Map<string, string>(), unconfirmed = new Set<string>();
   for (const member of members ?? []) {
     const ids = member.ids ?? [];
     if (member.left || member.stands === "disputed") {
@@ -178,6 +180,8 @@ export function discoverTeamRecipients({
       const person = member.me ? me : ids.find(id => id !== member.key) ?? member.key;
       address.set(member.key, person);
       for (const id of ids) address.set(id, person);
+    } else if (member.stands) {
+      for (const id of [member.key, ...ids]) unconfirmed.add(id);
     }
   }
   const people = new Map<string, { label: string; key: string }>();
@@ -203,6 +207,7 @@ export function discoverTeamRecipients({
       ...(extra.place ? { place: extra.place } : {}),
       option: {
         id,
+        ...(unconfirmed.has(p) ? { refused: words.confirmFirst } : {}),
         label: asWritten(displayName.trim() || a),
         ...(note ? { note } : {}),
         person: { name: displayName.trim() || a, kind: "agent", ...(extra.status ? { status: extra.status } : {}) },
@@ -243,6 +248,7 @@ export function discoverTeamRecipients({
     choices.push({
       id, recipient,
       option: {
+        ...(unconfirmed.has(person) ? { refused: words.confirmFirst } : {}),
         id, label: person === me ? words.me : asWritten(name),
         person: { name, kind: person === me ? "me" : "person" },
         keywords: [person, key, label],
@@ -259,6 +265,13 @@ export function teamParticipants(choices: readonly RecipientChoice[], me: string
     one.recipient.to === "agent" || one.recipient.to === "person" && !mine.has(one.recipient.person));
   const people = senders.filter((one): one is TeamChoice<Extract<CoSender, { to: "person" }>> => one.recipient.to === "person");
   return { people, senders };
+}
+
+/** Whom one can ask for a reply or invite, by the name that NAMEOF gives. Who can't be chosen yet stands there with the reason. */
+export function somebodies<T extends CoSender>(options: readonly TeamChoice<T>[], nameOf: (one: T) => string): readonly Somebody<T>[] {
+  return options.map(({ recipient, option: { refused } }) => ({
+    value: recipient, name: nameOf(recipient), face: { kind: recipient.to }, ...(refused ? { refused: nameOfWords(refused) } : {}),
+  }));
 }
 
 export function defaultRecipients(choices: readonly RecipientChoice[]): readonly Recipient[] {

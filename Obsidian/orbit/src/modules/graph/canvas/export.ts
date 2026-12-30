@@ -1,7 +1,8 @@
 import { orbitRoot, legacyOrbitRoot } from "../../../shared/orbit-root.ts";
+import { checkCreation } from "../../../contracts/access.ts";
 import { items as detailItems, type ItemCode } from "../../../contracts/detail.ts";
 import { fileRegister, type FileRegister } from "../../../contracts/document.ts";
-import { createCanvas, graphLimits } from "../../../contracts/graph.ts";
+import { canvasTarget, createCanvas, graphLimits } from "../../../contracts/graph.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { files, Refusal, type Context, type Eye, type Files, type Key, type Of, type Speaker, type Stay } from "../../../kernel/index.ts";
 import { foldVaultPathKey, normalizeVaultPath, portableFileName } from "../../../shared/path.ts";
@@ -9,21 +10,6 @@ import { canvasOf, type CanvasItem } from "./build.ts";
 
 const PROTECTED_ROOTS = new Set([".obsidian", ".git", ".trash", orbitRoot.toLowerCase(), legacyOrbitRoot.toLowerCase(), "private", "私人", "私有"]);
 const MAX_NAME_TRIES = 200;
-
-function sanitizeFolder(raw: string | undefined): string {
-  if (!raw || !raw.trim()) return "";
-  const clean = normalizeVaultPath(raw.trim());
-  if (!clean) return "";
-  const parts = clean.split("/").filter(Boolean);
-  const out: string[] = [];
-  for (const part of parts) {
-    if (part === "." || part === ".." || part.startsWith(".") || PROTECTED_ROOTS.has(part.toLowerCase())) {
-      throw new Refusal("not-written", createCanvas.refuses!["not-written"]!);
-    }
-    out.push(portableFileName(part, "folder", 120));
-  }
-  return out.join("/");
-}
 
 function extractBlock(at: string): string | undefined {
   const match = /\^([a-zA-Z0-9-]+)$/.exec(at.trim());
@@ -73,7 +59,10 @@ export async function exportToCanvas(
   const vault = env.context.use(files);
   const register = await env.getRegister();
   const solo = env.context.workspace.kind === "solo";
-  const folder = sanitizeFolder(input.folder);
+  const target = canvasTarget(input, { normalizeVaultPath, portableFileName });
+  if (target.parts.some(part => part.startsWith(".") || PROTECTED_ROOTS.has(part.toLowerCase()))) {
+    throw new Refusal("not-written", createCanvas.refuses!["not-written"]!);
+  }
 
   const uniqueKeys = [...new Set(input.items)].slice(0, graphLimits.canvas);
   const exportable: CanvasItem[] = [];
@@ -138,17 +127,15 @@ export async function exportToCanvas(
     solo,
   });
   const json = JSON.stringify(doc, null, 2) + "\n";
-  const baseName = portableFileName(title, "Orbit tasks", graphLimits.name);
   const existingFolded = collectExistingFolded(vault);
 
   for (let attempt = 1; attempt <= MAX_NAME_TRIES; attempt += 1) {
-    const stem = attempt === 1 ? baseName : baseName + " " + attempt;
-    const fileName = stem + ".canvas";
-    const candidate = folder ? folder + "/" + fileName : fileName;
+    const candidate = target.path(attempt);
     const folded = foldVaultPathKey(candidate);
     if (existingFolded.has(folded)) continue;
-    const may = eye.may(createCanvas, { ...input, folder });
+    const may = eye.may(createCanvas, input);
     if (!may.yes) throw new Refusal(may.code, may.says);
+    if (attempt > 1) checkCreation(env.context, candidate, eye.by);
     try {
       const written = await vault.write(candidate, null, json);
       if (written) return { path: candidate, left };
