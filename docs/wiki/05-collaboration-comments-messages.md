@@ -14,7 +14,7 @@ To ask about a sentence without changing the note, select it and write a comment
 
 ## The modules of this chapter
 
-| Module | What it does | Can it be switched off | Read more |
+| Module | What it does | Can you turn it off? | Guide |
 | --- | --- | --- | --- |
 | [Comments (`comment`)](#comments-comment) | Keeps discussions beside passages, notes and other items. | Yes | [Comment on a note](../guide/comment.md) |
 | [Anchors (`anchor`)](#anchors-anchor) | Locates a passage again after edits. | Yes | [When the passage changes](../guide/comment.md#when-the-passage-changes) |
@@ -60,11 +60,17 @@ sequenceDiagram
 
 A thread can cover several passages in one note, a block such as a table or picture, or the whole note. Commenting does not require permission to edit the text. Tasks, projects, decisions and reviews use the same threads and drafts, subject to each item’s permissions.
 
-Use Cmd+Shift+M for selected text or Cmd+Shift+K for a block (Ctrl instead of Cmd on Windows and Linux). The margin shows threads when space permits and marks otherwise. The device setting **Auto-collapse margin comments** controls whether idle threads fold. The sidebar keeps the current note’s threads in reading order even in **Everywhere**. Previews and margin cards name mentioned people and agents. If Orbit cannot identify the note yet, the sidebar explains why it cannot list comments. It links to **Identity and devices** only when a former device awaits confirmation. This device keeps unsent drafts even if you switch notes or restart Obsidian. On a phone, the discussion scrolls while the reply box stays above the keyboard.
+### Write and read comments
 
-You cannot comment on an excluded or archived note. In a team, comments are read-only until Orbit knows whether the note is private or shared. Sharing a note does not publish earlier private threads. Start a new thread for the new audience. A shield beside a comment or message means Orbit could not verify the author’s device; see [Identity](02-sync-history-security.md#identity-identity).
+Press Cmd+Shift+M to comment on selected text or Cmd+Shift+K to comment on a block (Ctrl instead of Cmd on Windows and Linux). An unsent comment stays as a draft on this device, even if you switch notes or restart Obsidian.
+
+If the margin is wide enough, the threads stand beside the text; otherwise you see marks. **Auto-collapse margin comments** controls whether idle threads fold on this device. The sidebar lists the threads of the current note in reading order, also when you switch it to **Everywhere**. If Orbit cannot identify the note yet, the sidebar explains why it lists no comments. A link to **Identity and devices** appears there when a former device awaits confirmation.
 
 Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
+
+### Who can comment and who can read
+
+You cannot comment on an excluded or archived note. In a team, comments are read-only until Orbit knows whether the note is private or shared. Sharing a note does not publish earlier private threads. Start a new thread for the new audience. A shield beside a comment or message means Orbit could not verify the author’s device; see [Identity](02-sync-history-security.md#identity-identity).
 
 ### When a thread is settled
 
@@ -88,13 +94,13 @@ See the [comment reference](../reference/comment.md).
 
 ### Alone and on a phone
 
-A personal workspace has no member filter or reaction counts. On a phone, long-press text and tap **Comment**. Threads open in the right drawer or a dialog instead of the margin.
+A personal workspace has no member filter or reaction counts. On a phone, long-press text and tap **Comment**. Threads open in the right drawer or a dialog instead of the margin, and the reply box stays above the keyboard while you scroll.
 
 ## Anchors (`anchor`)
 
 An anchor links a comment, task or mention to a passage. There is no separate view. When the note changes, look beside the comment or task to see how Orbit matched the passage.
 
-Orbit keeps the selected words, up to 200 characters on either side and up to six enclosing headings. That context helps distinguish identical sentences.
+Orbit remembers the selected words, some of the text before and after them, and the headings they stand under. This context tells identical sentences apart.
 
 | What happened in the note | What the thread shows | What you can do |
 | --- | --- | --- |
@@ -114,7 +120,9 @@ Orbit keeps the selected words, up to 200 characters on either side and up to si
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The thread records who chose the passage. You can return to the original selection. A device that saw an edit can suggest a location to other devices, which check it against their own copy. Locations in private notes stay in private records.
+The thread records who chose the passage, and you can return to the original selection. A device that saw an edit can suggest the new location to other devices, which check it against their own copy. Locations in private notes stay in private records.
+
+### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
@@ -140,7 +148,7 @@ In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here
 
 Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask it, keep only the name** cancels the request without removing the name.
 
-If the terms changed, the first press may just refresh the preview. Check it before sending again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
+If something about the request has changed, such as the model or the recipient, the first press may only refresh the preview. Check it before you send again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
 
 From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/others-agents.md) explains how to review a proposal and open the answer.
 
@@ -175,7 +183,7 @@ Use **Open the message board** or **Write a message** to reach people and agents
 
 Choose up to 50 recipients under **To**. **Everyone (members only)** excludes agents. You can also select an agent with `@` in the message. Above **Send**, check who will read it and which agents will work, with their models and thinking levels. An agent can be a reader only. Write in Markdown; the first line doubles as the title if you omit one.
 
-**Days on the board** ranges from 1 to 90, with a default of 30. Expired messages remain searchable. This device keeps the draft, recipients, title and duration until posting succeeds. Retrying the same send, even from another device, creates only one message. The status distinguishes posting, local save, transit, arrival and a hold with its reason. Saving locally does not mean anyone has read it.
+**Days on the board** ranges from 1 to 90, with a default of 30. Expired messages remain searchable. This device keeps the draft with its recipients, title and duration until the message is posted. If you retry, even from another device, only one message results. The status shows whether a message is posted, only saved on this device, on its way, delivered or held back, and why. A message that is only saved on this device has not reached anyone.
 
 ### Find and read messages
 
@@ -185,7 +193,7 @@ Open a message for the full text, replies, agent progress and current names of l
 
 ### Replies, acknowledgments and withdrawal
 
-A selected agent answers below the message. Agents can report findings to you with links to notes, tasks and decisions. Their messages never start other agents. Orbit posts its own notices once per issue and names the device. These notices aren’t personal messages or verified release announcements.
+A selected agent answers below the message. Agents can report findings to you with links to notes, tasks and decisions. Their messages never start other agents. Orbit posts its own notices once per issue and names the device they come from. Such a notice does not speak for a member, nor does it confirm that a version of Orbit has been verified.
 
 In a team, **Got it** acknowledges a message to the sender without changing your read mark. Choose **Ask for a reply** while writing or under **More** on a message you sent. Choose **End waiting** when you no longer need replies.
 
@@ -230,11 +238,11 @@ Opening an ordinary reply marks it read. Opening a mention does not, even when i
 
 **Snooze** pauses an entry for an hour or until the same time tomorrow. **Put away** moves it aside; **Put back** restores it. **Mark as read** and **Mark as unread** affect your own marks. **Mark all as read** covers only the entries on display, as they appeared then.
 
-Shared marks follow you across devices. Private marks stay in the private log. A reply, resubmission, change of day or edit to a task’s title, description or due date can bring an entry back unread, even after you put it away.
+Your marks on shared entries follow you across devices; those on private entries stay in the private records. A reply, resubmission, change of day or edit to a task’s title, description or due date can bring an entry back unread, even after you put it away.
 
 ### When the list changes
 
-The Inbox shows its last saved view while updating and saves pending marks and the view when you leave. New entries don’t disturb your scroll position, focus or unfinished reply. A count shows how many arrived above. Search matches titles, excerpts, locations and senders; **Show more** loads more entries.
+While it updates, the Inbox shows the list it saved last. New entries do not disturb your scroll position, your focus or an unfinished reply; a count above the list shows how many have arrived. Search matches titles, excerpts, locations and senders, and **Show more** loads more entries.
 
 If one source fails, the others remain available. Use **Try again** above the list. A refused action leaves the entry in focus and explains why. If converting a mention fails, **Dismiss error** clears the warning. On a phone, use **More** for row actions.
 
@@ -263,7 +271,7 @@ In **Notifications**, choose which events this device reports and when. With Obs
 
 In a team workspace, **Follow** and **Mute** in the menu of a note, task, project or decision apply only on this device. **Activity** explains why an update reached you. You can mute the item from that row or change your choice in **Followed and muted**. A direct request still reaches you once, even if you follow or mute its item. Following cannot grant access.
 
-**Group repeated notifications** suppresses repeats from the same person or agent about the same item for 5 to 240 minutes (default 30). Threads use 5 minutes. A review can wait up to 2 minutes for the same agent’s report so both appear together.
+**Group repeated notifications** suppresses repeats from the same person or agent about the same item for 5 to 240 minutes (default 30). For threads the interval is 5 minutes. A review request may wait briefly for the report of the same agent, so that both appear together.
 
 Mentions and assignments bypass repeat grouping but still follow notification settings and **Quiet hours**. Choose **From 10 pm to 8 am** or **From 7 pm to 9 am and on weekends**. The Inbox keeps collecting entries. Orbit summarizes them when quiet hours end and can also combine more than three groups of alerts.
 
@@ -277,7 +285,7 @@ Under **System banners**, choose how much to show. A private item reveals only t
 | **Banners without the text** | The item and who acted |
 | **Banners with the text** | Also the text of a non-private item |
 
-On first use of a device or module, Orbit treats existing entries as already reported. To avoid duplicates it keeps receipts without titles or text. If the system refuses delivery, Orbit removes the receipt. If it cannot read the receipt file, it sets the file aside and starts again without replaying old alerts.
+When you first use a device or a module, entries that already exist count as reported. To avoid announcing anything twice, Orbit keeps a receipt for each alert, without title or text. If the system refuses a banner, the receipt is removed. If the file of receipts cannot be read, Orbit sets it aside and starts a new one without repeating old alerts.
 
 ### When no banner comes
 
@@ -316,15 +324,15 @@ Use **Group** to organize entries by date, author, folder or project. Search mat
 | A note renamed | Its line stays under the new name |
 | Only properties changed, where Git shows both texts | Left out |
 
-New means the change arrived on this device since your last visit, even if it happened earlier. **Mark everything as seen** clears these marks. They also clear when you leave after at least five seconds with the unfiltered page in view.
+An entry is marked as new if it arrived on this device since your last visit, even if the change itself is older. **Mark everything as seen** clears these marks. They also clear when you leave the page after viewing it without filters for a few seconds.
 
 ### Where Activity gets its records
 
-Orbit actions come from the record log. Imported task history keeps the original author and time. For note edits outside Orbit, this device records the note, time and source after a 30-second pause, never the text. It keeps up to 120 recorded days and 10,000 entries. At startup it checks file times for changes made while Obsidian was closed.
+Orbit actions come from the record log. Imported task history keeps the original author and time. When a note is edited outside Orbit, this device waits for a pause and then records which note changed, when and from where, never the text. It keeps up to 120 recorded days and 10,000 entries. At startup it checks file times for changes made while Obsidian was closed.
 
 On computers with Git, Activity reads recent commits while open. In a team, it uses the Git author’s name if it cannot match a member, and attributes changes without a matching commit to another device. In a personal workspace, Git fills in history older than the device records. Phones and tablets rely on device records without Git. A slow or unavailable source displays a warning without delaying the rest.
 
-The source distinguishes this device, your other devices, agents and changes outside Orbit. Mentions and tasks appear separately without waiting for typing to pause.
+Each entry shows whether a change came from this device, another device of yours, an agent or a program outside Orbit. Mentions and tasks have entries of their own and appear at once.
 
 ### What an agent can do
 
