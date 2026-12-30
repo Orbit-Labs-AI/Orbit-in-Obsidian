@@ -486,6 +486,28 @@ test("a secondary action can show its full label and sends only its own action",
   composer.unload();
 });
 
+test("Try again after a private save fails must retry that action, not Decide", { tags: ["editor.composer"] }, async t => {
+  const clock = new FakeClock(), actions: string[] = [];
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft: ["decision", "proof"],
+    base: { text: "", revision: "shown" }, more: [{ id: "decision.propose", label: "Save privately" }],
+    send: async (_text, { action }) => {
+      actions.push(action);
+      return actions.length === 1 ? { failed: "This suggestion has changed" } : { done: true };
+    },
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  t.after(() => composer.unload());
+  await composer.ready;
+  composer.headlessField.append("For my eyes only");
+  composer.root.findButton("Save privately")!.click();
+  await clock.flushMicrotasks();
+  assert.equal(composer.state, "failed");
+  composer.root.findButton("Try again")!.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose", "decision.propose"]);
+});
+
 test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const key = ["comment", "commit"] as const;
