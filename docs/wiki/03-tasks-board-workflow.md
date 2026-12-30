@@ -25,7 +25,8 @@ Why is the report still waiting when the tables are ready? Open the [board](#the
 | [Calendar (`calendar`)](#calendar-calendar) | Shows due dates and sends daily reminders. | Yes | [See your days](../guide/calendar.md) |
 | [Projects (`project`)](#projects-project) | Groups tasks, notes, folders and GitHub repositories by goal. | Yes | [Keep a project together](../guide/projects.md) |
 | [GitHub (`forge`)](#github-forge) | Links issues and pull requests to tasks and publishes notes to GitHub. | Yes | [Work with GitHub](../guide/github.md) |
-| [Automations (`flow`)](#automations-flow) | Runs local automations and applies project approval rules. | Yes | [Let something happen by itself](../guide/automate.md) |
+| [Automations (`flow`)](#automations-flow) | Runs local automations and defines project workflows. | Yes | [Let something happen by itself](../guide/automate.md) |
+| [Project gate guard (`flow-gate`)](#project-gate-guard-flow-gate) | Enforces required approvals even if automations are off. | No; always on | [Pass a project gate](../guide/share-tasks.md#pass-a-project-gate) |
 | [Statistics (`metrics`)](#statistics-metrics) | Tracks writing, tasks, comments, decisions and reviews and explains each figure. | Yes | [Read your numbers](../guide/numbers.md) |
 
 ## How they work together
@@ -347,13 +348,11 @@ See the [GitHub reference](../reference/forge.md) and [Put a note on GitHub](../
 
 Each automation sends at most one request per event, even after a restart, and at most twenty in any 24 hours. It skips events older than a day, private or undone actions and actions by agents or automations. **What automations did** shows **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. A handoff confirms delivery, not completion.
 
-### Require approval or post a project notice
+### Project templates and notifications
 
-In a team, a maintainer writes the flow template. The project lead or a maintainer binds a version to the project. Changes apply to new projects or explicit upgrades. A template can require approval to finish tasks, close the project or publish notes. Only the selected actions are checked. Orbit explains what is missing and who can approve.
+In a team, a maintainer writes the flow template. The project lead or a maintainer binds a version to the project. Changes apply to new projects or explicit upgrades.
 
 Steps can run in sequence or in parallel, each with a required number of approvals. If a separate approver is required, the person who did the work cannot approve it. Only people can approve or send back a step. Sending it back restarts approvals for that step and later ones.
-
-Only the designated emergency member can grant a one-time exception with a reason and expiry. Orbit creates a follow-up task. An exception cannot bypass permissions or open conflicts, and is unavailable for templates containing human-only steps or steps other than approvals.
 
 Project leads and maintainers can set project notice rules. Only maintainers can set workspace-wide rules. A rule runs with its creator’s permissions, at most once per event. After three steps in a chain, it switches off and posts a notice.
 
@@ -365,6 +364,14 @@ Project leads and maintainers can set project notice rules. Only maintainers can
 | Create a disabled automation, turn one off or delete it | `flow.create`, `flow.turn-off`, `flow.delete` |
 
 Only a person can enable or edit an automation (`flow.turn-on`, `flow.change`). Orbit records runs and retires older entries itself (`flow.record-run`, `flow.forget-run`). See the [automation reference](../reference/flow.md).
+
+## Project gate guard (`flow-gate`)
+
+Turning off [Automations](#automations-flow) does not remove an approval requirement. If a project’s template requires approval before publishing a note, Orbit still checks it when you publish to GitHub. The same rule can apply to completing a task or archiving a project. Only the actions selected in the template are checked. If one is blocked, Orbit explains what is missing and who can approve.
+
+Only the designated emergency member can grant a one-time exception with a reason and expiry. Orbit creates a follow-up task. An exception cannot bypass permissions or open conflicts, and is unavailable for templates containing human-only steps or steps other than approvals.
+
+Agents cannot approve or send back a step, grant an exception or use one. The guard has no separate controls or agent operations. See the [project gate guard reference](../reference/flow-gate.md).
 
 ## Statistics (`metrics`)
 
