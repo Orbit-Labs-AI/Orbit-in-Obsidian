@@ -191,6 +191,19 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
 });
 
+test("module subscriptions cannot publish a stale asynchronous load after the point changes", t => {
+  const errors = boundaryErrors(fixture(t, {
+    "src/modules/a/index.ts": [
+      "stay.items(names, items => { void items[0]?.load().then(show); });",
+      "stay.items(names, async ([first]) => { show(await first.load()); });",
+      "stay.items(names, items => { show(items[0]?.code); });",
+      "stay.items(names, items => show(items.map(item => ({ load: () => item.load() }))));",
+      "await item.load();",
+    ].join("\n"),
+  }));
+  assert.deepEqual(errors, Array(2).fill("src/modules/a/index.ts: items(names): use watchPoint or watchItems for asynchronous loads"));
+});
+
 test("discarded Stop handles are errors, not assignments, returns, Life ownership or unrelated calls", t => {
   const root = fixture(t, {
     "src/contracts/example.ts": [
