@@ -2,7 +2,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
-  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, seen, versionHistory,
+  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, scrubSeen, seen, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
   type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
@@ -10,6 +10,7 @@ import { implement, Refusal, type Context, type Eye, type Look, type Moment } fr
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
+import { createAnchorEraseCopy } from "./erase-copies.ts";
 import { anchorMoves } from "./follow-move.ts";
 import { createNoteManager, type NoteState } from "./notes.ts";
 import {
@@ -59,6 +60,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       await resolveBatch(keys, context, judged);
       return judged;
     });
+    const eraseCopy = createAnchorEraseCopy(context, anchors => { notes.forget(anchors); keeper.forget(anchors); });
     const historyWatch = watchPoint(context, versionHistory, code => {
       if (historyProvider === code) return;
       historyProvider = code;
@@ -270,6 +272,16 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           tx.delete(passages, anchor);
           return { anchor };
         },
+        scrubSeen(tx, { anchors }) {
+          if (tx.by.agent || tx.by.person !== context.me) throw new Refusal("not-allowed", scrubSeen.refuses["not-allowed"]);
+          let removed = 0;
+          for (const anchor of anchors) {
+            if (!tx.get(seen, anchor)) continue;
+            tx.delete(seen, anchor);
+            removed++;
+          }
+          return { removed };
+        },
         moveAnchor: {
           async look({ anchor, to }, eye): Promise<MovePlan> {
             const row = eye.get(passages, anchor);
@@ -306,6 +318,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         setStep: sharing.operation,
       },
       gives: {
+        "anchor.erase-copies": eraseCopy,
         "anchor.old-passages": oldPassages(context),
         "anchor.anchors": anchorsApi,
       },

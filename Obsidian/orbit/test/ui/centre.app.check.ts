@@ -563,7 +563,7 @@ try {
   sweep?.verify();
   const diff = checkBaseline(measured, appBaseline);
   assert.ok(
-    diff.regressions.length === 0 && diff.improvements.length === 0,
+    diff.regressions.length === 0 && diff.improvements.length === 0 && diff.unreasoned.length === 0,
     "App one-centre check failed against Obsidian/orbit/test/ui/centre-baseline.json:\n" + formatBaselineDiff(diff),
   );
   console.log(

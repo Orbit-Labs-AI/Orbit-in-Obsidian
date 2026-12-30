@@ -264,6 +264,34 @@ Called by core when undo takes back a passage created in the same act; the recor
 }
 ```
 
+### Remove positions of erased passages from this device (`anchor.scrub-seen`)
+
+Removes the places this device remembered when Orbit erases a passage for good.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `anchor.restart` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `anchors` | `array<key(anchor)> (<= 20000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..20000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself removes remembered passage places. |
+
 ### Remember places found on this device (`anchor.set-seen`)
 
 Called automatically by Orbit; stays on this device.

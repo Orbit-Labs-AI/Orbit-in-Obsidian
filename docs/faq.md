@@ -10,7 +10,7 @@ They are replaced by one plugin, Orbit in Obsidian (plugin ID `orbit`, source pa
 
 ## Does Orbit work alone without showing colleagues, and how does it know I am on a team?
 
-Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for and is read-only. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
+Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for. On a computer, a personal vault can be turned into a team workspace there. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
 
 ## Are my notes locked in a proprietary format?
 
@@ -51,7 +51,7 @@ In a personal workspace, choose one carrier for two-way file changes: Obsidian S
 
 With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: Sync all other types (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
 
-In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. A new team can't be founded inside Orbit yet: a vault opens as a team space when the records of a team are already in it. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
+In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. To found a team, press **Set up a team workspace** under **General** settings on a computer. A vault that already holds the records of a team opens as a team space by itself. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
 
 ## What happens to private files when I use Git or join a team?
 

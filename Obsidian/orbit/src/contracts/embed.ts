@@ -127,7 +127,7 @@ export const listPlaces = operation({
 });
 
 export const openPicker = operation({
-  id: "embed.open-picker", feature: "embed.insert", does: "read", agent: "may",
+  id: "embed.open-picker", feature: "embed.insert", does: "read", agent: "may", opens: "page",
   name: { zh: "插入任务、决策或讨论…", en: "Insert a task, decision or thread…" },
   what: { zh: "在光标处选一个条目，写成链接。", en: "Chooses an item at the cursor and writes it as a link." },
   input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })) }),
@@ -137,7 +137,7 @@ export const openPicker = operation({
   },
 });
 export const openHere = operation({
-  id: "embed.open-here", feature: "embed.act", does: "read", agent: "may",
+  id: "embed.open-here", feature: "embed.act", does: "read", agent: "may", opens: "page",
   name: { zh: "打开光标处的条目", en: "Open the item at the cursor" },
   what: { zh: "不用鼠标，打开光标所在的任务、决策或讨论。", en: "Opens the task, decision or thread at the cursor without a mouse." },
   input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })) }),

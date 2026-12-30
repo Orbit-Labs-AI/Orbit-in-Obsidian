@@ -112,18 +112,55 @@ export class DesktopGuard implements GuardGit {
     const marker = root.find(item => item.name.toLowerCase() === ".git");
     if (!marker) return !this.#repository();
     if (!marker.isFile() && !marker.isDirectory()) return false;
-    return this.withGit(signal, repo => repo.shallow ? Promise.resolve(false) : repo.remotes(signal).then(names => repo.signing.emptyRosterHistory(empty, names, signal)));
+    return this.withGit(signal, async repo => {
+      if (repo.shallow) return false;
+      const urls = await repo.remoteUrls(signal);
+      const names = [...urls.keys()];
+      const coveredRemotes = new Set<string>();
+      if (names.length) {
+        const tracked = (await repo.process.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal, timeout: 15_000 })).split("\n");
+        for (const [name, url] of urls) {
+          if (tracked.some(ref => ref.startsWith("refs/remotes/" + name + "/"))) continue;
+          let remoteRefs: { ref: string; oid: string }[];
+          try { remoteRefs = await repo.listRemoteRefs(url, signal, { timeout: 15_000 }); }
+          catch (error) {
+            if (signal.aborted || (error instanceof GitError && (error.kind === "cancelled" || error.kind === "disposed"))) throw error;
+            return false;
+          }
+          if (remoteRefs.length === 0) {
+            coveredRemotes.add(name);
+            continue;
+          }
+          let allLocal = true;
+          for (const { oid: tip } of remoteRefs) {
+            if (!await repo.commitReachable(tip, signal)) { allLocal = false; break; }
+          }
+          if (!allLocal) return false;
+          coveredRemotes.add(name);
+        }
+      }
+      return repo.signing.emptyRosterHistory(empty, names, signal, { coveredRemotes });
+    });
   }
 
   replayMaintainers(signal: AbortSignal) {
     if (this.#source?.active === false) throw new GitError("not-repository");
-    return this.withGit(signal, async repo => (await this.#trust(repo, signal)).team.roster);
+    return this.withGit(signal, async repo => {
+      if (!this.#source) throw new GitError("not-repository");
+      const head = await repo.head(signal);
+      if (!head) return { verified: false, genesis: null, maintainers: [], diverged: false, terms: [] };
+      return (await this.#trust(repo, signal, head)).team.roster;
+    });
   }
 
   signerStatus(signal: AbortSignal): Promise<GitSignerStatus> {
     return this.withGit(signal, async repo => {
-      const [{ team }, config] = await Promise.all([this.#trust(repo, signal), repo.settings(signal)]);
-      return { ...team.status, signing: this.#delay.state(config.sshKey ?? "") };
+      if (!this.#source) throw new GitError("not-repository");
+      const [head, config] = await Promise.all([repo.head(signal), repo.settings(signal)]);
+      const signing = this.#delay.state(config.sshKey ?? "");
+      if (!head) return { state: "off", required: false, pinned: null, candidates: [], untrustedKeys: [], signing };
+      const { team } = await this.#trust(repo, signal, head);
+      return { ...team.status, signing };
     });
   }
 
