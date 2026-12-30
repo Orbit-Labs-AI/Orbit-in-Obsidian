@@ -30,13 +30,12 @@ interface BandViewProps {
   readonly folded: (band: Lane) => boolean;
   readonly toggle: (band: Lane) => void;
   readonly header: (lane: Lane) => Child;
-  readonly card: (card: Card<Row>) => Child;
-  readonly column: (lane: Lane, track: number) => string;
+  readonly track: (lane: Lane, cards: readonly Card<Row>[], track: number) => Child;
 }
 
 export const bandKey = (id: string) => "band\n" + id;
 
-export function drawBands({ at, say, single, lanes, bands, open, widths, moving, folded, toggle, header, card, column }: BandViewProps): Child {
+export function drawBands({ at, say, single, lanes, bands, open, widths, moving, folded, toggle, header, track }: BandViewProps): Child {
   const positions = open.map(({ lane }) => single ? 1 : lanes.indexOf(lane) + 1);
   const start = positions[0] ?? 1, region = `${start} / ${(positions.at(-1) ?? start) + 1}`;
   const gridTemplateColumns = single ? "minmax(0, 1fr)" : lanes.map((_, index) => {
@@ -65,7 +64,7 @@ export function drawBands({ at, say, single, lanes, bands, open, widths, moving,
         return createElement("div", {
           ...at("band-cell", { target }), key: lane.id, "data-lane": lane.id, "data-band": band.id,
           style: { gridColumn: String(positions[i]! - start + 1), gridRow: "2", gridTemplateColumns: `repeat(${lists.length}, minmax(0, 1fr))` },
-        }, lists.map((list, track) => createElement("div", { ...at("track"), key: track, "data-column": column(lane, track) }, list.map(card))));
+        }, lists.map((list, index) => track(lane, list, index)));
       }));
     }));
 }

@@ -34,6 +34,27 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
+  { name: "a long swimlane counts every subtask without mounting all the cards; each family and the last item remain reachable", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      const rows = Array.from({ length: 404 }, (_, i) => ({ id: String(i), parent: i % 101 ? String(i - i % 101) : null }));
+      orbit.stand("families", () => orbit.columns({ label: ["分列", "Columns"], place: "families", empty: ["空", "Empty"], rows, id: row => row.id, name: row => "Check the winter plumage on page " + row.id, parent: row => row.parent, facts: [],
+        lane: () => "one", lanes: [{ id: "one", name: ["待处理", "Todo"] }], bands: [{ id: "normal", name: ["普通", "Normal"] }], band: () => "normal",
+      }), "width:440px;height:600px;overflow:auto");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const bottom = document.querySelector("#families")!.getBoundingClientRect().bottom, entries = [...document.querySelectorAll(".orbit-columns-band .orbit-columns-entry")];
+      return { count: document.querySelector(".orbit-columns-band-head .orbit-columns-count")!.textContent, shown: entries.length, visible: entries.filter(row => row.getBoundingClientRect().top < bottom).length };
+    });
+    assert.equal(seen.count, "404");
+    assert.ok(seen.visible > 0 && seen.shown <= 2 * seen.visible, JSON.stringify(seen));
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-band [data-id="0"]')!.focus());
+    await screen.key("End"); await screen.rest(60);
+    await screen.key("Enter"); await screen.rest(80);
+    await screen.key("End"); await screen.rest(60);
+    assert.equal(await screen.run(focus), "403");
+  } },
   ...[1440, 1100, 760, 360].map((width): Proof => ({ name: `the hard workspace at ${width} px: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes`, async run({ screen }) {
     await screen.size(Math.max(width + 60, 420), 900);
     const wrong = await screen.run(async (width: number) => {

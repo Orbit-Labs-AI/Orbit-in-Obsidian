@@ -322,7 +322,7 @@ export const Columns = component({
       for (let track = 0; track < open.count; track += 1) columns.push({ key: `${key}\n${track}`, lane: lane.id, strip: false });
       for (const { tracks, head } of open.sections) {
         if (banded.value && head && folded(head)) continue;
-        tracks.forEach((list, track) => { for (const card of list) for (const entry of entriesOf(card, !!banded.value || all.value.has(card.id))) { add(entry.id, `${key}\n${track}`); cardOf.set(entry.id, card); entryOf.set(entry.id, entry); } });
+        tracks.forEach((list, track) => { for (const card of list) for (const entry of entriesOf(card, all.value.has(card.id))) { add(entry.id, `${key}\n${track}`); cardOf.set(entry.id, card); entryOf.set(entry.id, entry); } });
       }
     }
     return { steps, columnOf, cardOf, entryOf, columns, places: new Map(steps.map((step, at) => [step.id, at])) };
@@ -611,6 +611,10 @@ export const Columns = component({
   return ({ label, rows, empty, onAdd, onOpen, widths }) => {
     const one = single.value, open = laidOut.value, now = liveMoving.value, kept = here.value === null ? undefined : ways.value.cardOf.get(here.value)?.id, language = host.language.value;
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: rows.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
+    const drawTrack = (lane: Lane, cards: readonly Card<Row>[], track: number) => createElement(Track, {
+      key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards, all: all.value,
+      kept: kept !== undefined && cards.some(card => card.id === kept) ? kept : undefined, how: how.value, doing,
+    });
     const last = stands.value.ids.at(-1), body = (lane: Lane) => {
       const own = open.find(found => found.lane.id === lane.id), at = stands.value.ids.indexOf(lane.id), hand = sized.value[lane.id] === undefined ? undefined : stands.value.widths[at];
       if (!own) return one ? null : head(lane, countOf(cardsIn(lane.id)), false);
@@ -622,7 +626,7 @@ export const Columns = component({
         top,
         createElement("div", ui.at("body"), own.rows === 0 && createElement("p", ui.at("none"), ui.say("none")), own.sections.map(({ head, tracks }) => createElement("div", { ...ui.at("section"), key: head?.id ?? "\n" },
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
-          createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
+          createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => drawTrack(lane, list, track)))))),
         own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
         widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-ignore-swipe": "true", "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
@@ -640,7 +644,7 @@ export const Columns = component({
           ? drawBands({
             at: ui.at, say: ui.say, single: one, lanes: lanes.value, bands: banded.value.bands, open, widths: stands.value.widths, moving: now,
             folded, toggle: band => set(bandKey(band.id), folded(band)), header: body,
-            card: card => drawCard(card, true, how.value, doing), column: (lane, track) => `${laneKey(lane.id)}\n${track}`,
+            track: drawTrack,
           })
         : createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
       guard(steps.after),
