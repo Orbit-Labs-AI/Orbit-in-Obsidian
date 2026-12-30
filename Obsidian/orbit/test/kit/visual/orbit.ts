@@ -1,3 +1,4 @@
+import { hintWords } from "../../../src/ui/hint.ts";
 import { outerClipOf } from "./clips.ts";
 import { createContext, isHidden, rectOf } from "./dom.ts";
 import type { InspectOptions } from "./inspect.ts";
@@ -21,16 +22,10 @@ export function orbitFailureIssues(surface: Element, name: string): string[] {
 }
 
 export function orbitFullTextOf(place: Element): string | null {
-  const tableCell = place.closest(".orbit-table-cell, .orbit-table-title, .orbit-table-name");
-  if (tableCell) {
-    const words = tableCell.querySelector(".orbit-table-words") ?? tableCell;
-    const belongs = tableCell.querySelector(".orbit-table-belongs");
-    const main = words.textContent ?? "";
-    const sub = belongs?.textContent ?? "";
-    return sub ? `${main} ${sub}` : main;
-  }
-  const listed = place.closest(".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts, .orbit-thread-passage-text");
-  if (listed) return listed.textContent;
+  const hint = hintWords(place);
+  if (hint) return hint;
+  const passage = place.closest(".orbit-thread-passage-text");
+  if (passage) return passage.textContent;
   const schedule = place.closest(".orbit-schedule-chip-title, .orbit-schedule-span-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
   if (schedule) return schedule.textContent;
   const margin = place.closest(".orbit-margin-brief");

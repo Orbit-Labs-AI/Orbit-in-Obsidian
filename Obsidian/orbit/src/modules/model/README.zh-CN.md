@@ -60,6 +60,8 @@ Orbit 不把价格未知的费用计入估算。每月估算金额达到限额�
 
 设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。最上面是状态：Agent 能否回答；不能时，说明唯一的原因并给出办法。下面各占一行的是模型、思考档位、付费账号、内容接收方和本月用量，每行都有说明；再下面是账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
 
+在电脑上，账号下方列出当前用户自己的模型服务。`model.server` 弹窗用于保存地址或确认移除。只有点**检查**才会执行 `model.check-server`。即使没有云端账号，也可以选择无需密钥的服务提供的模型。连接账号时，服务商列表根据服务商 ID 识别需要密钥的服务，并显示 `auth.other-ways` 提供的地址。
+
 弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
 
 连接、选择和同意连成一条路（[next.ts](next.ts)）：收到 `auth.connected` 后打开模型列表，并预先选中本人所用服务商的常用模型；选好后接着显示说明。别处发现还不能回答时，发出信号 `model.setting-up`，就在原处问还缺的那一件事。只有一个账号可以付费时，选模型也就选了它；但只在它的说明还没有同意过时才这样，因为说明会在发送之前写明由它付费。
