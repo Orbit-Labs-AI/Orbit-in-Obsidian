@@ -28,7 +28,7 @@ const source = (id: string, code: StateSource, more: Partial<Contract> = {}): Mo
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { [id + ".state"]: code } }) as never) }) };
 };
 
-async function desk(t: TestContext, modules: readonly Module[], { health = healthy, language = "en", services = [] }: { health?: Health; language?: "zh" | "en"; services?: readonly (readonly [unknown, unknown])[] } = {}) {
+async function desk(t: TestContext, modules: readonly Module[], { health = healthy, language = "en" }: { health?: Health; language?: "zh" | "en" } = {}) {
   const world = new World(3);
   const now = { health };
   const inspection: StoreInspection = {
@@ -38,7 +38,7 @@ async function desk(t: TestContext, modules: readonly Module[], { health = healt
   class Desk extends Device {
     override setup(): Setup {
       const base = super.setup();
-      return { ...base, language, services: [...base.services ?? [], offer(storeInspection, inspection), ...services as never] };
+      return { ...base, language, services: [...base.services ?? [], offer(storeInspection, inspection)] };
     }
   }
   const device = new Desk(world, [logs, store, ...modules], "ada");
