@@ -8,7 +8,7 @@ Place the cursor after the words you want to support. Type `[^` followed by part
 
 When you paste a DOI, ISBN, PubMed or arXiv identifier or a BibTeX entry, choose **Cite this work** to replace it. Until you choose, the pasted text stays in the note.
 
-Search starts offline. To query a register, turn on **Online reference lookup** under **Writing and export** on this device. Enter only an identifier or the title, then press **Look a work up**. The identifier or title goes to Crossref, DataCite, Europe PMC or Open Library. Typing and pasting do not send a request.
+Search starts offline. To query a register, turn on **Online reference lookup** under **Writing and export** on this device. Enter only an identifier or the title, then press **Look a work up**. If the field is empty, the cursor moves there and no request is sent. The identifier or title goes to Crossref, DataCite, Europe PMC or Open Library. Typing and pasting do not send a request.
 
 ## Check a reference
 
