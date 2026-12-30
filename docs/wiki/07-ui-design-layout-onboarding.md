@@ -105,7 +105,7 @@ Window layout decides how wide the text of a note is, which icons stand in the r
 
 The status bar shows entries from the modules that are on, in their declared order: as many as fit, and the rest under **More**. **Status bar items** in the advanced settings of **General** keeps chosen entries out of the bar on this device; a hidden entry is still in the command palette. The ribbon shows the actions of the modules that are on and adds no icons of its own, so a module that is switched off leaves no icon behind. The window keeps one bar that can be used from the keyboard even when this module is off.
 
-The views and notes that open at every start form a list of their own. In a personal workspace it is your list. In a team vault your list stays on this device, and the team's list opens by itself only in a vault where Obsidian has not stored a window layout yet; elsewhere it waits in **Window layout and tabs** beside the team's layouts. In such a new vault Orbit also opens its side views that need no input once in the right sidebar, and a reset can be undone.
+In **General**, expand **Advanced settings** and find **Window**. Under **My startup views and notes** you can choose the order and placement of items that open each time. In a team vault your list stays on this device. Only maintainers can edit the separate **Team startup recommendation**. It opens automatically only on first use without a saved layout. On a computer, **Default right sidebar tabs** lets you review and reset the default tabs. You can undo this reset without applying a previous layout.
 
 ### Offers from a team, tabs from your devices
 

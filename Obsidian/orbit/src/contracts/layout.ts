@@ -268,6 +268,7 @@ export const resetSidebarDefaults = operation({
   name: { zh: "恢复右侧边栏默认标签页", en: "Reset default right sidebar tabs" },
   what: { zh: "重置本机右侧边栏默认标签页记录并重新放入已启用的 Orbit 标签页。", en: "Resets seededRightTabs and keptCoreTabs and re-applies default enabled Orbit right-sidebar tabs." },
   input: emptyInput, output: shape({ closedCoreTabs: whole(0, 32), addedOrbitTabs: whole(0, 32) }),
+  refuses: layoutGuardsRefuses,
   says: (_input, lang) => lang === "zh" ? "恢复右侧边栏默认标签页" : "Reset default right sidebar tabs",
 });
 export const resetTextWidth = operation({
@@ -385,8 +386,9 @@ export const settingTextWidthDefault = setting({
 });
 
 export const cmdNarrowText = command(setTextWidth, { id: "layout.narrow-text", name: { zh: "收窄正文", en: "Make text narrower" }, input: { delta: -TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-narrower", "personal/orbit-personal/command/text-width-narrower"] });
-export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局和标签页", en: "Window layout and tabs" }, icon: "layout-panel-left", size: "medium" });
-export const offersPart = settingsPart({ id: "layout.window", feature: "layout.team-sidebars", name: dialogOffers.name, icon: "layout-panel-left", at: "general/window", order: 30 });
+export const windowInput = shape({ panel: maybe(one("person", "team", "publish", "reset")) });
+export const dialogOffers = dialog({ id: "layout.offers", input: windowInput, feature: "layout.team-sidebars", name: { zh: "窗口布局和标签页", en: "Window layout and tabs" }, icon: "layout-panel-left", size: "medium" });
+export const offersPart = settingsPart({ id: "layout.window", feature: "layout.team-sidebars", name: dialogOffers.name, icon: "layout-panel-left", at: "general/window", order: 30, words: [{ zh: "启动时打开笔记 视图 侧边栏 重置标签页", en: "startup notes views sidebars reset tabs" }] });
 export const statusOffers = give(statusItems, { id: "layout.offers-status", feature: "layout.account-tabs", order: 30, when: { device: "computer", workspace: "solo" }, data: { id: "layout.offers-status", feature: "layout.account-tabs", name: dialogOffers.name, icon: "layout-panel-left", opens: dialogOffers } });
 export const placeOffers = way("menu", openOffers, { id: "layout.places", at: "places", order: 40, icon: "layout-panel-left", name: dialogOffers.name });
 export const cmdResetTextWidth = command(resetTextWidth, { needs: "note", replaces: ["team/orbit-identity/command/text-width-reset", "personal/orbit-personal/command/text-width-reset"] });

@@ -32,6 +32,8 @@ If Orbit asks who is using this device after local storage was cleared, choose y
 
 ## What opens at the start, and what stands around
 
+In **General**, expand **Advanced settings** and find **Window**. Open **My startup views and notes** to add notes or views, choose a tab or sidebar for each, and use **More actions** to reorder, change or remove items. Save the list to use it each time you open the vault. On a computer, **Default right sidebar tabs** lets you review what will change before resetting those tabs. **Undo** reverses the reset.
+
 Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.
 
 On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, turn off its switch under Status bar items in the advanced settings of General. A phone has no status bar; there the same views are under the page title.
