@@ -3695,6 +3695,7 @@
     {
       "id": "publish",
       "group": "github",
+      "walked": "1c926de25036",
       "en": "Put a note on GitHub",
       "zh": "把笔记发布到 GitHub",
       "question": {
