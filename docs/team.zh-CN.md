@@ -116,7 +116,7 @@ Orbit 根据仓库内的文件识别空间类型，不靠安装包开关或版�
 1. 使用 Git 同步前，先在 Obsidian 原生设置中断开该仓库的 Obsidian Sync。只要团队仓库仍连接 Obsidian Sync，Git 同步就会保持阻塞。在 Orbit 的空间模型里，Obsidian Sync 用于个人仓库。
 2. 使用装有 Git 的电脑，保证仓库文件夹就是 Git 仓库根目录，已配置 Git 用户名和邮箱，已设置远程地址，并且分支至少推送过一次。
 3. 在每台新增的电脑上，用完整历史（非浅克隆）克隆该仓库，再把这个文件夹作为仓库打开。浅克隆无法通过 Orbit 的私有目录历史证明。在 Windows 上克隆时加上 `--config core.autocrlf=false`，因为 Orbit 不会通过[自动转换换行符](troubleshooting.zh-CN.md#git-同步被阻塞扣住文件或提示分支分歧)的仓库共享文件。
-4. 在 Git 中不要忽略记录根目录 `Orbit-Ob/`（共享事件日志在 `Orbit-Ob/log/`），同时保持 `/Orbit-Ob/private/` 和旧版 `/Orbit/private/` 处于忽略状态。维护者在电脑上设置一次即可：运行 **查看 Git 备份**，点 **核对 Git 设置**，再点 **更新 .gitignore 中的 Orbit 规则**。没有这些规则，Orbit 会拒绝在团队中保存私密对话和记忆。
+4. 在 Git 中不要忽略记录根目录 `Orbit-Ob/`（共享事件日志在 `Orbit-Ob/log/`），同时保持 `/Orbit-Ob/private/` 和旧版 `/Orbit/private/` 处于忽略状态。
 5. 手机和平板电脑不能运行 Git 子进程。在团队工作中，它们只能通过[各平台可用性](reference/platforms.zh-CN.md)声明的路径参与，或者另行在个人仓库中同步工作；Git 同步控制和提交扣留属于电脑端。
 
 ## 角色、超级管理员与维护者信任链

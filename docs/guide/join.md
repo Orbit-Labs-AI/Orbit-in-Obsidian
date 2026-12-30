@@ -8,8 +8,6 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
 
-If Orbit refuses to keep something private in the team's vault, such as a private chat or a memory, ask a maintainer to [exclude the private folders](lead-start.md#choose-how-the-vault-is-shared) once.
-
 ## Have your device confirmed
 
 For renaming this device, trusting your own devices, and removing a lost one, see [Your name and your devices](settings.md#your-name-and-your-devices). Each device keeps its list of confirmed and removed devices outside the vault and signs a record inside it. Until a device is confirmed, writing goes on as usual and what you wrote stays, while requests to agents wait.

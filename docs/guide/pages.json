@@ -4439,8 +4439,7 @@
           "zh": "选择怎样共享仓库",
           "for": "maintainer",
           "from": [
-            "sync",
-            "git"
+            "sync"
           ],
           "owns": [
             "sync.method-choice"
