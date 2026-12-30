@@ -125,7 +125,7 @@ Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Or
 
 | Role | What it may do |
 | --- | --- |
-| Member | Write, comment, vote and take on tasks, as far as the rules of a folder allow it |
+| Member | Write, comment, vote and take on tasks, as far as the rules of a folder allow it, and decide who may edit a note of their own |
 | Maintainer | Also change what holds for everybody: team settings, folder rules, protected paths, the first page of the team and its repository on GitHub |
 | Super administrator | One person, who also appoints and removes maintainers and can hand this role on |
 
