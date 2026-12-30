@@ -62,12 +62,13 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
   const scripts = JSON.parse(readFileSync(new URL("../../../../package.json", import.meta.url))).scripts;
   const checks = ["typecheck", "check:boundaries", "check:registry", "check:settings", "check:docs", "check:budgets", "check:craft"];
   const kernel = "src/kernel/flag.ts", page = "src/modules/story/line.ts";
+  const shared = [kernel, "src/contracts/terms.ts", "src/shared/values.ts", "src/platform/ports.ts"];
   const { dir, npm } = commands(t, {
     "package.json": JSON.stringify({ scripts: {
       "test:changed": scripts["test:changed"],
       ...Object.fromEntries(checks.map(name => [name, 'node -p "process.env.npm_lifecycle_event"'])),
     } }),
-    ["Obsidian/orbit/" + kernel]: "export default true",
+    ...Object.fromEntries(shared.map(file => ["Obsidian/orbit/" + file, "export default true"])),
     ["Obsidian/orbit/" + page]: "export default 'whole'",
     "Obsidian/orbit/test/modules/view/flag.test.ts": [
       'import { test } from "node:test";',
@@ -83,9 +84,18 @@ test("changed tests stop a landing on either side of the quick-file cutoff", asy
     ].join("\n"),
     "Obsidian/orbit/test/modules/story/slow.test.ts": 'throw Error("unrelated long test")',
     "times.json": JSON.stringify({ files: [
+      { file: "test/modules/view/flag.test.ts", durationMs: 10_000 },
       { file: "test/modules/story/slow.test.ts", durationMs: 10_001 },
       { file: "test/modules/story/page.test.ts", durationMs: 25_000 },
     ] }),
+  });
+  await t.test("the list for CI widens on all four shared layers without running checks or unrelated long files", () => {
+    for (const file of shared) {
+      writeFileSync(join(dir, file), "export default false");
+      const list = npm("test:changed", null, "--list", "--times", "times.json");
+      assert.equal(list.trim(), "test/modules/view/flag.test.ts", file);
+      writeFileSync(join(dir, file), "export default true");
+    }
   });
   await t.test("a kernel change breaks another module without a static import", () => {
     writeFileSync(join(dir, kernel), "export default false");
