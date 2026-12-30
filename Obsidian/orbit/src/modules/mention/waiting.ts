@@ -1,5 +1,5 @@
 import { whyNot } from "../../contracts/agent.ts";
-import { commentOf, type CommentKey } from "../../contracts/comment.ts";
+import { commentOf } from "../../contracts/comment.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { NotePaneId, NotePanelHost, NotePanelSpec, NotePanelsCode, NotePickAction, NotePickQuery, NotePickRun, PickedItem, PicksUpdate, TriggerCode } from "../../contracts/editor.ts";
 import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type Recipient, type RequestKey, type Send, type Stopped, type TermsShown } from "../../contracts/mention.ts";
@@ -8,7 +8,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { find, placeOf, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { AlertBar, asWritten, Button, h, mount, Native, sentence, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, h, mount, Native, sentence, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
 import type { AllLeft } from "./left.ts";
 import type { NoteCalls } from "./note-calls.ts";
 import type { Going, LineAct } from "./strip.ts";
@@ -85,7 +85,6 @@ export class Waiting {
   readonly #values = new Map<string, string>();
   readonly #said = new Map<string, { readonly says: Name; readonly retry?: boolean }>();
   readonly #asked = new Map<string, RequestKey>();
-  readonly #comments = new Map<RequestKey, CommentKey>();
   readonly #leaving = new Set<RequestKey>();
   /** What the person put away, and whether it was still at work then: an answer that finds no place shows up again. */
   readonly #hidden = new Map<RequestKey, boolean>();
@@ -274,8 +273,6 @@ export class Waiting {
     };
   }
   #request(one: Pane, request: RequestKey, retryable = false, beside = false): Child {
-    const comment = this.#comments.get(request);
-    if (comment) return h(Button, { key: comment, label: words.askedByComment, onPress: () => this.#ground.calls!.open(comment) });
     const again = retryable ? { ready: () => { void this.#drawn.value; return this.#retryableRequest(one, request); }, run: (event: Event) => { void this.#askAgain(one, request, event); } } : undefined;
     return h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life, () => this.#hide(one, request), beside, again) });
   }
@@ -299,7 +296,7 @@ export class Waiting {
     const remote = going.find(row => row.choice.wish.at);
     const blocked = remote && this.#ground.calls?.blocked(one.note, remote.agent);
     return [
-      ...[...new Map([...asked].map(request => [this.#comments.get(request) ?? request, request])).values()].map(request => this.#request(one, request, true, beside)),
+      ...[...asked].map(request => this.#request(one, request, true, beside)),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.says.zh, said.says.en] }),
       blocked || one.tree && this.#ground.lines(going, (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, { label: words.asked, leads: true, act }),
     ];
@@ -325,9 +322,15 @@ export class Waiting {
       return this.#look(one);
     }
     const previous = new Set(picks.flatMap(pick => { const had = this.#retryablePick(one, pick); return had ? [had] : []; }));
-    const terms: TermsShown = this.#asker?.terms() ?? new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(going.map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
+    const terms: TermsShown = this.#asker?.terms() ?? new Map(), key = `note:${crypto.randomUUID()}`;
+    const requests = new Map(going.filter(({ choice }) => !choice.wish.at).map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
     for (const old of previous) this.#leaving.add(old);
-    for (const pick of picks) { this.#taken.add(pick.id); this.#said.delete(pick.id); this.#asked.set(pick.id, requests.get(agentKey(pick))!); }
+    for (const pick of picks) {
+      this.#taken.add(pick.id);
+      this.#said.delete(pick.id);
+      const request = requests.get(agentKey(pick));
+      if (request) this.#asked.set(pick.id, request);
+    }
     for (const request of requests.values()) this.#leaving.add(request);
     one.refresh();
     this.#look(one);
@@ -369,9 +372,7 @@ export class Waiting {
       };
       const out = await asker.send(remote.length ? await this.#ground.calls!.prepare(from, file, note, tree.text) : from);
       if (remote.length && leftStore) {
-        const comment = commentOf(key);
-        for (const { agent } of remote) this.#comments.set(requestKey(key, agent), comment);
-        this.#ground.calls!.show(comment);
+        this.#ground.calls!.show(commentOf(key));
         return new Map();
       }
       if ("stopped" in out) return all(whyNot(out.stopped, out));

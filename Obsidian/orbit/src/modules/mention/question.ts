@@ -1,6 +1,6 @@
 import type { Gesture } from "../../kernel/index.ts";
 import type { Offer, Remote } from "../../contracts/mention.ts";
-import { asWritten, confirm, fill, sentence, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, claimKeys, confirm, fill, sentence, type Screens, type Words } from "../../ui/index.ts";
 import type { Shown } from "./ask.ts";
 import { words } from "./words.ts";
 
@@ -46,6 +46,7 @@ export function askPerson(ui: Screens, shown: Shown, signal: AbortSignal, nameOf
       tone: "main" as const, act: { label: publish ? words.send : words.request, onPress: ({ event }: { event: Event }) => { yes = ui.pressed(event); } } };
     const layer = signal.aborted ? null : confirm(spec)({ at: here.win.peek().document.body, ground: here, life: here.view, event: new (here.win.peek().Event)("question") });
     if (!layer) return resolve(undefined);
+    if (publish) claimKeys(here, layer.life, event => event.key === "Enter" && event.repeat && event.composedPath().includes(layer.element));
     const over = AbortSignal.any([signal]);
     over.onabort = () => layer.close("closed");
     layer.life.own(() => { over.onabort = null; resolve(yes); });
