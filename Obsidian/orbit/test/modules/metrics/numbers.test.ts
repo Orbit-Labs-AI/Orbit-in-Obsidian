@@ -9,7 +9,7 @@ import { createMetricsModule } from "../../../src/modules/metrics/index.ts";
 import { population } from "../../../src/modules/metrics/population.ts";
 import { dayScoreOf, scoreOf, scoreSeries } from "../../../src/modules/metrics/score.ts";
 import { writingOf } from "../../../src/modules/metrics/writing.ts";
-import { addDays } from "../../../src/shared/day.ts";
+import { addDays, dateWords } from "../../../src/shared/day.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -68,6 +68,9 @@ test("a phone can see Git days from a computer without double-counting attachmen
   ] }));
   const { out } = await world.finish(orbit.me.call(listMetrics, { days: 1, to: day, metrics: ["metrics.commits", "metrics.attachments"] }));
   assert.deepEqual([out.coverage.history, ...out.figures.map(f => f.value)], ["elsewhere", 2, 1]);
+  const week = await world.finish(orbit.me.call(listMetrics, { days: 7, to: day, metrics: ["metrics.words"] }));
+  const [zh, en] = dateWords(day, { base: day });
+  assert.ok(week.out.coverage.says.some(one => one.zh.includes(zh) && one.en.includes(en)), JSON.stringify(week.out.coverage.says));
   await device.close();
 });
 

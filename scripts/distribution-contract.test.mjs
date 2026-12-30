@@ -24,7 +24,8 @@ function project(t, changes = {}) {
   });
   for (const path of ["package.json", "package-lock.json", ".github/rulesets", "scripts/public-readiness.mjs",
     "scripts/rulesets.mjs", "scripts/provenance-guard.mjs", plugin + "/package.json", plugin + "/scripts", plugin + "/skills",
-    plugin + "/src/kernel/brand.ts", plugin + "/src/shared/usage.ts", plugin + "/src/shared/day.ts",
+    plugin + "/THIRD_PARTY_NOTICES.txt", plugin + "/src/kernel/brand.ts",
+    plugin + "/src/shared/usage.ts", plugin + "/src/shared/day.ts",
     plugin + "/src/shared/guide/book.ts",
     plugin + "/src/shared/match/pinyin-data.ts", plugin + "/src/shared/match/t2s-data.ts",
     plugin + "/src/shared/model/routes.ts"]) {

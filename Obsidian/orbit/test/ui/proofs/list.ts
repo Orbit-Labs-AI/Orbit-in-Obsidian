@@ -37,6 +37,93 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a message preview keeps the title in place and a long recipient stays on one line", async run({ screen }) {
+    for (const width of [1100, 390]) {
+      await screen.size(width, 780, width === 390);
+      await screen.run((width: number) => {
+        orbit.clear();
+        orbit.speak("en");
+        orbit.stand("letters", () => orbit.list<string>({
+          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview"], id: id => id, name: () => "Plates",
+          preview: true, more: id => id === "preview" ? "Northern shorebird survey. ".repeat(30) : null,
+          facts: [{ id: "to", name: ["收件人", "Recipient"], width: 148, draw: () => orbit.sentence(["给{to}", "To {to}"], { to: orbit.asWritten("Alexander Hoffmann-Lindqvist") }) }],
+        }), "width:" + (width - 48) + "px");
+      }, width);
+      await screen.rest(70);
+      const layout = await screen.run(() => {
+        const lines = [...document.querySelectorAll("#letters .orbit-list-line")].map(row => {
+          const top = row.querySelector(".orbit-list-words")!.getBoundingClientRect().top - row.getBoundingClientRect().top;
+          const recipient = row.querySelector(".orbit-sentence-pattern")!.getBoundingClientRect();
+          return { top, height: recipient.height };
+        });
+        const start = document.querySelector<HTMLElement>("#letters .orbit-list-more > span")!;
+        return { lines, height: start.clientHeight, one: parseFloat(getComputedStyle(start).lineHeight), width: start.clientWidth };
+      });
+      assert.ok(layout.lines.every(one => one.height <= 22 && one.top === layout.lines[0]!.top), JSON.stringify(layout));
+      assert.ok(layout.width <= 720 && Math.abs(layout.height - layout.one * 2) <= 1, JSON.stringify(layout));
+      if (width === 1100) {
+        await screen.move(await screen.at("#letters .orbit-list-cell"));
+        await screen.rest(520);
+        assert.match(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? ""), /Alexander Hoffmann-Lindqvist/);
+      }
+    }
+  } },
+  { name: "the request or event stays whole when a long actor or title gives way", async run({ screen }) {
+    for (const [width, touch] of [[1100, false], [390, true], [280, false]] as const) {
+      await screen.size(width, 660, touch);
+      await screen.run((width: number) => {
+        orbit.clear();
+        orbit.speak("en");
+        orbit.stand("events", () => orbit.list<string>({
+          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo"], id: id => id,
+          name: () => "Survey methods of the Chongming Dongtan wetlands for the next edition of the handbook".repeat(3),
+          after: id => {
+            const who = orbit.asWritten("AlphainO Shorebird Handbook Proofreader"), what = orbit.asWritten("New task");
+            return id === "ask" ? orbit.sentence(["{who} 请你审阅", "{who} asks for your review"], { who }, "side")
+              : id === "event" ? orbit.sentence(["{who}：{what}", "{who}: {what}"], { who, what }, "side")
+              : orbit.sentence(["{what}", "{what}"], { what }, "side");
+          },
+          facts: [{ id: "time", name: ["时间", "Time"], width: 104, end: true, draw: () => "Just now" }],
+        }), "width:" + (width - 48) + "px");
+      }, width);
+      await screen.rest(60);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#events .orbit-list-line")].map(row => {
+        const after = row.querySelector<HTMLElement>(".orbit-list-after")!, sentence = after.firstElementChild!;
+        const range = document.createRange();
+        range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
+        const box = range.getBoundingClientRect(), frame = after.getBoundingClientRect();
+        return box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
+      }));
+      assert.deepEqual(seen, [true, true, true], "at " + width);
+    }
+  } },
+  { name: "only drawn signs and facts take space and a name reaches the first fact in its row", async run({ screen }) {
+    await screen.run(() => {
+      const rows = orbit.state(["bare", "signed"]);
+      Object.assign(window, { rows });
+      orbit.stand("sparse", () => orbit.list<string>({
+        label: ["笔记", "Notes"], empty: ["空", "Empty"], place: "sparse", heads: true, rows: rows.value, id: id => id,
+        name: () => "The printer needs the cover paper confirmed before the handbook can go to press",
+        sign: id => id === "signed" && orbit.h(orbit.StateMark, { state: "in-progress", words: "none" }),
+        facts: [
+          { id: "where", name: ["位置", "Place"], width: 160, draw: id => id === "signed" && "Handbook" },
+          { id: "who", name: ["作者", "Author"], width: 200, draw: () => "" },
+          { id: "day", name: ["日期", "Day"], width: 108, end: true, draw: () => "Monday" },
+        ],
+      }), "width:700px");
+    });
+    for (const signed of [true, false, true]) {
+      await screen.run((signed: boolean) => { (window as unknown as { rows: { value: string[] } }).rows.value = signed ? ["bare", "signed"] : ["bare"]; }, signed);
+      await screen.rest(70);
+      const layout = await screen.run(() => [...document.querySelectorAll("#sparse .orbit-list-line")].map(row => {
+        const box = (selector: string) => row.querySelector(selector)!.getBoundingClientRect();
+        const name = box(".orbit-list-name"), day = box('[data-fact="day"]');
+        const first = row.getAttribute("data-id") === "signed" ? box('[data-fact="where"]') : day;
+        return [Math.round(box(".orbit-list-words").left - name.left), Math.round(first.left - name.right), Math.round(row.getBoundingClientRect().right - day.right), document.querySelectorAll("#sparse [role=columnheader]").length];
+      }));
+      assert.deepEqual(layout, signed ? [[24, 16, 0, 3], [24, 16, 0, 3]] : [[0, 16, 0, 2]]);
+    }
+  } },
   { name: "a column follows the font at the same text size and reveals a note that exceeds its cap", async run({ screen }) {
     await screen.size(1100, 740);
     const title = "Pneumonoultramicroscopicsilicovolcanoconiosis";

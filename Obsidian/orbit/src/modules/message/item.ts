@@ -11,7 +11,7 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay, stampText } from "../../shared/day.ts";
-import { h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { EmptyState, h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
 import { acknowledgementCounts, confirmCounts, invitedSenders, messageProof, replyPeople, replyWaitCounts } from "./proof.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { discoverTeamRecipients, teamParticipants } from "./recipients.ts";
@@ -217,14 +217,14 @@ function requestReplies(deps: ItemDeps, stay: Stay, row: Message, pending: reado
   const selected = state<string[]>([]);
   openDialog(ui.here, ui.host.life, {
     key: `${askPeople.id}:${row.message}`, title: words.askReply, width: "small", start: {},
-    draw: () => h(Picker, {
+    draw: () => options.length ? h(Picker, {
       label: words.pickReplies, note: words.askHint, kind: "people", workspace: "team",
       searchable: true, multiple: true, options, selected,
-    }),
-    save: {
+    }) : h(EmptyState, { reason: words.nobodyToAsk }),
+    ...options.length > 0 && { save: {
       label: words.askReply,
       run: async () => { await stay.call(askPeople, { message: row.message, people: selected.peek() }); },
-    },
+    } },
   });
 }
 

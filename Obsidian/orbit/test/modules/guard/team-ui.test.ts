@@ -5,6 +5,7 @@ import { approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInv
 import { keptVersions, type KeptVersions, type Version } from "../../../src/contracts/guard.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../../src/contracts/sync.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { localDay, stampText } from "../../../src/shared/day.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { pressedId, pressesOf } from "../../kit/lines.ts";
@@ -94,6 +95,7 @@ test("Maintenance opens local copies and only a confirmed preview restores the s
   await settle();
   assert.deepEqual(offsets, []);
   await click("Show copies");
+  assert.ok(el.textContent?.includes(stampText(copies[0]!.at, "en", localDay(stay.now()))));
   assert.deepEqual(seen, []);
   const select = async (path: string) => {
     const file = [...el.querySelectorAll<HTMLElement>('[role="row"]')].find(item => item.textContent?.includes(path));

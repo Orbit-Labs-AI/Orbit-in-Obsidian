@@ -545,7 +545,7 @@ export const logsPage = view({
   name: { zh: "日志与状态", en: "Logs and state" },
   icon: "scroll-text",
   place: "main",
-  rank: 80,
+  rank: 90,
   input: openLogs.input,
 });
 
