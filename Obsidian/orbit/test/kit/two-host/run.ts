@@ -10,7 +10,7 @@ import { pairGateArgs } from "./budget.ts";
 import { DEFAULT_ORDER_SEED, makeDayActions } from "./day-of-work.ts";
 import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
 import { judge, judgeAll } from "./judge.ts";
-import { machineTag } from "./machine.ts";
+import { machineTag, peerCommand } from "./machine.ts";
 import { readReports } from "./reports.ts";
 import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
 import { collectShots, parseGateOutLine } from "./shots.ts";
@@ -120,21 +120,27 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
   return { reports, activeMs: admitted ? Date.now() - admitted : 0, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null, shots };
 }
 
-async function playLocalRehearsal(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+async function playPeers(plans: readonly Plan[], repository: string, adapter: AdapterName, host?: string) {
+  if (host && !/^[\w][\w.-]*$/.test(host)) throw Error("Use an SSH host alias");
   const scratch = await mkdtemp(join(tmpdir(), "orbit-two-host-rehearsal-"));
-  const id = `rehearsal-${number()}`;
+  const id = host ? plans[0]!.run : `rehearsal-${number()}`;
   const startedAt = Date.now();
-  const orders = makeOrders(plans, repository, "", adapter, false);
+  const orders = makeOrders(plans, repository, host ? host + ":" : "", adapter, false);
   const dirs: Partial<Record<Side, string>> = {
     here: join(scratch, "gate-out", id, "here"),
     mini: join(scratch, "gate-out", id, "mini"),
   };
-  let reports: unknown[] = [];
+  const reports: unknown[] = [];
   const cleanups: Record<Side, unknown> = { here: null, mini: null };
   const exits: Record<Side, number | null> = { here: null, mini: null };
 
   try {
     const spawnPeer = (side: Side) => {
+      if (host && side === "mini") {
+        const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8", timeout: 5000 }).trim();
+        return spawn("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "UpdateHostKeys=no",
+          host, peerCommand(checkout, commit, JSON.stringify(orders.mini))], { stdio: ["pipe", "pipe", "pipe"] });
+      }
       const [, ...args] = peerArgv(orders[side]);
       return spawn(process.execPath, args, {
         cwd: checkout,
@@ -155,7 +161,9 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
         for await (const line of createInterface({ input: child.stdout })) {
           if (!line.startsWith(relayPrefix)) continue;
           const frame = JSON.parse(line.slice(relayPrefix.length));
-          if (frame.kind === "cleanup") {
+          if (frame.kind === "report" && host && from === "mini") {
+            reports.push(frame.report);
+          } else if (frame.kind === "cleanup") {
             cleanups[from] = { ok: frame.ok === true, pidsGone: frame.pidsGone === true, portsClosed: frame.portsClosed === true };
           } else if (!other.stdin.destroyed && !other.stdin.writableEnded) {
             other.stdin.write(`${line}\n`);
@@ -181,7 +189,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
       waitExit("here", here),
       waitExit("mini", mini),
     ]);
-    reports = await readReports(dirs, plans.map(plan => plan.journey));
+    reports.push(...await readReports(dirs, plans.map(plan => plan.journey)));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -216,6 +224,7 @@ const { values, positionals } = parseArgs({
     set: { type: "string" },
     all: { type: "boolean" },
     rehearse: { type: "boolean" },
+    host: { type: "string" },
     "out-dir": { type: "string" },
     adapter: { type: "string", default: "dev23" },
     package: { type: "string" },
@@ -267,8 +276,9 @@ try {
   }));
 
   const shotsDir = values.shots ? resolve(values.shots) : null;
-  const { reports, pair, activeMs, shots } = values.rehearse
-    ? await playLocalRehearsal(plans, repository, adapter)
+  if (values.host && (values.rehearse || shotsDir)) throw Error("Use --host without --rehearse or --shots");
+  const { reports, pair, activeMs, shots } = values.rehearse || values.host
+    ? await playPeers(plans, repository, adapter, values.host)
     : await playPair(plans, repository, adapter, shotsDir);
 
   if (plans.length === 1) {

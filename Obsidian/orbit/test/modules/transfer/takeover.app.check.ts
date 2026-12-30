@@ -4,7 +4,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
-import { buildPlugin, writePlugin } from "../../../scripts/build.ts";
+import { installProductionBuild } from "../../e2e/app.ts";
 
 const TEAM = [
   "orbit-identity", "orbit-board", "orbit-decisions", "orbit-comments", "orbit-notify",
@@ -16,7 +16,6 @@ const PERSONAL = ["orbit-personal", "orbit-board", "orbit-notify", "orbit-split-
 const scenario = process.argv[2] ?? "idle";
 const personal = scenario.startsWith("personal");
 const legacy = personal ? PERSONAL : TEAM;
-const files = await buildPlugin();
 const env = await createEnv({ devices: [{ name: "switch", login: "maint" }] });
 const device = env.devices[0] as any;
 const config = join(device.vault, ".obsidian");
@@ -56,7 +55,7 @@ try {
   }
   const keys = JSON.stringify({ "orbit-board:open-board": [{ modifiers: ["Mod", "Shift"], key: "b" }] });
   await writeFile(keysPath, keys);
-  writePlugin(join(plugins, "orbit"), files);
+  await installProductionBuild(join(plugins, "orbit"), 60_000);
   await host.launch();
   await host.openVault();
   const got = await host.enablePlugins(legacy);

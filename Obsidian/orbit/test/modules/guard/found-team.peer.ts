@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { openOrbitApp } from "../../e2e/app.ts";
+import { buildDigest, peerBuildPath } from "../../kit/two-host/seed.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import {
   CONTENT, checkCloneGitPrivacy, pressFoundingDialog, pressSyncNow, runFounderAlone,
@@ -15,6 +16,7 @@ import type { PeerOrder } from "../delivery/two-macs.run.ts";
 const SSH_CMD = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
 const RELAY = "ORBIT_PAIR ";
 const order = JSON.parse(process.argv[2] ?? "{}") as PeerOrder;
+if (order.candidate) process.env.ORBIT_APP_BUILD = await peerBuildPath(process.cwd(), order.candidate);
 const role = order.role === "bob" ? "joiner" : "founder";
 const zh = role === "founder";
 const scratch = process.env.ORBIT_GATE_SCRATCH ?? tmpdir();
@@ -74,6 +76,9 @@ try {
       ".gitignore": ".obsidian/workspace.json\n.DS_Store\n",
     } : {},
   });
+  if (order.candidate && await buildDigest(session.pluginDir) !== order.candidate.digest) {
+    throw Error("Installed founding plugin differs from the tested input");
+  }
   const vault = session.vault, home = session.home;
   const localGit = (...args: string[]) =>
     execFileSync("git", args, { cwd: vault, env: { ...shEnv, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, ".gitconfig") }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 }).trim();
