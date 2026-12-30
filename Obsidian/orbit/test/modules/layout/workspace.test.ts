@@ -5,6 +5,9 @@ import {
   deleteTeamLayout,
   deviceState,
   dismissTeamLayout,
+  dialogOffers,
+  startupConfig,
+  teamTemplate,
   layoutHost,
   layoutModule,
   listDeviceTabs,
@@ -22,7 +25,7 @@ import {
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
 import { guardModule, pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { contract, give, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, updateSettings, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
+import { contract, dialogs, give, implement, offer, Orbit, type Draw, Refusal, settingsParts, statusItems, undo, updateSettings, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
 import guardImpl from "../../../src/modules/guard/index.ts";
 import { undoLayout } from "../../../src/modules/layout/feedback.ts";
@@ -169,6 +172,7 @@ function createFakeWorkspaceHost(options: {
       return true;
     },
     registeredViews: () => options.registeredViews ?? [],
+    viewName: type => type === "graph" ? "Graph view" : null,
     rightSidebarTypes: () => [...rightTabs],
     otherLeafTypes: () => [],
     closeRightLeaves: indices => {
@@ -215,6 +219,7 @@ async function bootDevice(
     panels?: readonly Module[];
     privateFolders?: readonly string[];
     notices?: boolean;
+    person?: string;
   } = {},
 ) {
   const extraPrivate = options.privateFolders;
@@ -252,7 +257,7 @@ async function bootDevice(
     }),
   }] : [{ of: guardModule, load: async () => ({ default: guardImpl }) }];
   const modules: readonly Module[] = [...guardMod, { of: layoutModule, load: async () => ({ default: layoutImpl }) }, ...options.panels ?? []];
-  const dev = options.device ?? new Device(world, modules, "me", { carrier: { ...carrier(() => false), kind: "obsidian-sync" } });
+  const dev = options.device ?? new Device(world, modules, options.person ?? "me", { carrier: { ...carrier(() => false), kind: "obsidian-sync" } });
   let orbit!: Orbit;
   const notices = options.notices ? noticeScreens(() => orbit) : undefined;
   const base = dev.setup();
@@ -267,6 +272,145 @@ async function bootDevice(
   await world.finish(orbit.still());
   return { dev, orbit, notices };
 }
+
+async function windowSettings(world: World, fake: ReturnType<typeof createFakeWorkspaceHost>, options: Parameters<typeof bootDevice>[2]) {
+  const { orbit, dev, notices } = await bootDevice(world, fake, { ...options, notices: true });
+  const { env } = notices!, doc = env.win.document;
+  Object.assign(env.host, { notes: () => ["Notes/a.md", "Private/Salary.md"].map(path => ({ path, changed: 1 })) });
+  const draws = new Map<string, Draw>();
+  let lines: readonly Line[] = [], dialog: AbortController | undefined;
+  orbit.me.items(dialogs, items => { for (const item of items) if (item.code) draws.set(item.id, item.code); });
+  orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, rows => { lines = rows; }));
+  const settle = async () => { await world.run(); env.flushFrames(); assert.deepEqual(env.errors.map(String), []); };
+  await settle();
+  const names = () => lines.flatMap(line => line.kind === "row" ? [line.name.en] : []);
+  const open = async (name: string) => {
+    const line = lines.find(line => line.kind === "row" && line.name.en === name);
+    assert.ok(line, `Missing Window action: ${name}; found ${names().join(", ")}`);
+    const [press] = pressesOf(line);
+    assert.ok(press);
+    const draw = draws.get("opens" in press ? press.opens.id : dialogOffers.id);
+    assert.ok(draw);
+    const life = dialog = new AbortController(), el = doc.createElement("div");
+    doc.body.appendChild(el);
+    const close = () => { life.abort(); el.remove(); };
+    await draw({ el, host: env.host, signal: life.signal, input: press.input, title() {}, close, pressed: () => orbit.press() }, orbit.stay(orbit.me, life.signal));
+    await settle();
+    return el;
+  };
+  const click = async (label: string, index = 0) => {
+    const buttons = [...doc.querySelectorAll<HTMLElement>('button, [role="option"], [role="menuitem"], [role="menuitemradio"]')];
+    const button = buttons.filter(b => b.textContent?.trim() === label || b.getAttribute("aria-label") === label || b.getAttribute("data-opt") === label)[index];
+    assert.ok(button, `Missing ${label}; found ${buttons.map(b => b.textContent?.trim()).join(", ")}`);
+    button.click();
+    await settle();
+  };
+  const close = async () => { dialog?.abort(); await world.finish(orbit.close()); env.dispose(); };
+  return { orbit, dev, open, names, click, close, notices: notices!.shown };
+}
+
+describe("Window controls", { tags: ["layout.team-sidebars", "layout.startup-views", "layout.sidebar-defaults"] }, () => {
+  const workspace = { kind: "team", name: "Crew" } as const;
+  it("offers only the reviewed sidebar structure, even on the first offer; a member chooses whether to apply it", async () => {
+    const world = new World(), fake = createFakeWorkspaceHost();
+    const author = await windowSettings(world, fake, { workspace, role: "maintainer" });
+    const raw = {
+      ...sampleSnapshot("Private title", "search"), main: { file: "Private page.md" },
+      "left-ribbon": { hiddenItems: { "Private command": true } },
+    };
+    raw.right = { type: "split", children: [{ type: "tabs", children: [{ type: "leaf", state: {
+      type: "search", title: "Private query", state: { query: "Private query", nested: { file: "Private note.md", extra: "Private data" } },
+    } }] }] };
+    await fake.host.changeWorkspaceLayout!(raw);
+    await world.finish(author.orbit.me.call(setStartupViews, { scope: "person", entries: [{ kind: "note", target: "Private start.md", place: "tab" }] }));
+    const preview = await author.open("Offer sidebars to the team");
+    assert.match(preview.textContent!, /search/i);
+    assert.doesNotMatch(preview.textContent!, /Private/);
+    await author.click("Cancel");
+    assert.equal([...author.orbit.me.all(teamTemplate)].length, 0);
+    await author.open("Offer sidebars to the team");
+    await fake.host.changeWorkspaceLayout!(sampleSnapshot("Later", "bookmarks"));
+    await author.click("Offer to team");
+    const [offer] = [...author.orbit.me.all(teamTemplate)];
+    assert.ok(offer?.sidebars);
+    assert.match(JSON.stringify(offer.sidebars), /search/);
+    assert.doesNotMatch(JSON.stringify(offer), /Private|bookmarks/);
+    assert.deepEqual(offer.startupViews, []);
+    const hub = new Hub(world);
+    await world.finish(hub.meet(author.dev, "sync"));
+    await author.close();
+    const reader = createFakeWorkspaceHost(), before = JSON.stringify(reader.getLayout());
+    const member = await windowSettings(world, reader, { workspace, role: "member", person: "reader" });
+    await world.finish(hub.meet(member.dev, "sync"));
+    await world.finish(member.orbit.store.look());
+    assert.ok(!member.names().includes("Offer sidebars to the team"));
+    assert.ok(!member.names().includes("Team startup recommendation"));
+    const offered = await member.open(dialogOffers.name.en);
+    assert.match(offered.textContent!, /search/i);
+    assert.equal(JSON.stringify(reader.getLayout()), before);
+    await member.click("Apply this layout");
+    assert.match(JSON.stringify(reader.getLayout()), /search/);
+    await member.close();
+  });
+
+  it("edits ordered views and notes on this device without copying them to the team list, and opens them at startup", async () => {
+    const world = new World(), fake = createFakeWorkspaceHost({ registeredViews: ["graph"] });
+    const desk = await windowSettings(world, fake, { workspace, role: "maintainer", privateFolders: ["Private"] });
+    await desk.open("My startup views and notes");
+    await desk.click("Add view");
+    await desk.click("Graph view");
+    await desk.click("Add notes");
+    await desk.click("Notes/a.md");
+    await desk.click("Done");
+    await desk.click("New tab", 1);
+    await desk.click("Left sidebar");
+    await desk.click("More actions", 1);
+    await desk.click("Move up");
+    await desk.click("Save");
+    const expected = [{ kind: "note", target: "Notes/a.md", place: "left" }, { kind: "view", target: "graph", place: "tab" }];
+    assert.deepEqual([...desk.orbit.me.all(deviceState)][0]?.ownStartup, expected);
+    const edit = await desk.open("My startup views and notes");
+    assert.match(edit.textContent!, /Left sidebar.*Graph view/);
+    await desk.click("More actions");
+    await desk.click("Remove");
+    assert.doesNotMatch(edit.textContent!, /Left sidebar/);
+    await desk.click("Cancel");
+    const team = await desk.open("Team startup recommendation");
+    assert.doesNotMatch(team.textContent!, /Graph view|Notes\/a/);
+    await desk.click("Add notes");
+    await desk.click("Notes/a.md");
+    await desk.click("Private/Salary.md");
+    await desk.click("Done");
+    await desk.click("Save for team");
+    assert.match(team.textContent!, /Salary/);
+    assert.match(team.textContent!, /not shared/i);
+    assert.deepEqual(desk.orbit.me.get(startupConfig, "team")?.entries.map(e => e.target), ["Notes/a.md"]);
+    await desk.close();
+    const again = createFakeWorkspaceHost();
+    const reopened = await bootDevice(world, again, { workspace, role: "member", device: desk.dev, privateFolders: ["Private"] });
+    assert.deepEqual(again.getStartupOpened(), expected);
+    await world.finish(reopened.orbit.close());
+  });
+
+  it("keeps solo personal and resets default right tabs only on confirmation, with Undo", async () => {
+    const world = new World(), fake = createFakeWorkspaceHost({ rightTabs: ["backlink"] });
+    const desk = await windowSettings(world, fake, {});
+    assert.doesNotMatch(desk.names().join(" "), /team/i);
+    assert.ok(desk.names().includes("My startup views and notes"));
+    fake.setUnsavedDraft(true);
+    await assert.rejects(() => world.finish(desk.orbit.me.call(resetSidebarDefaults, {})), { reason: "unsaved-draft" });
+    fake.setUnsavedDraft(false);
+    await desk.open("Default right sidebar tabs");
+    assert.equal(fake.getClosedLeaves(), 0);
+    await desk.click("Reset tabs");
+    assert.equal(fake.getEditorsSaved(), 1);
+    assert.equal(fake.getClosedLeaves(), 1);
+    assert.ok(desk.notices().some(card => card.actions.includes("Undo")));
+    await desk.click("Undo");
+    assert.equal(fake.getEditorsSaved(), 2);
+    await desk.close();
+  });
+});
 
 describe("sidebar defaults", { tags: ["layout.sidebar-defaults"] }, () => {
   const panel = (module: string, id: string, type?: string): Module => {

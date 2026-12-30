@@ -78,8 +78,8 @@ export const standIn = (life: Life, ground?: Ground) => ({
     no.onclick = () => onCancel?.();
     const error = parent.ownerDocument.createElement("div");
     error.className = "standin-error";
-    yes.onclick = async () => {
-      const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" });
+    const submit = async (action: string) => {
+      const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: options.base, action, question: "none" });
       if (sent && "failed" in sent) {
         error.textContent = sent.failed;
         parent.append(error);
@@ -88,9 +88,16 @@ export const standIn = (life: Life, ground?: Ground) => ({
         if (sent && "done" in sent) drafts.delete(key);
       }
     };
+    for (const { id, label, icon } of options.more ?? []) {
+      const button = parent.ownerDocument.createElement("button");
+      if (icon) button.ariaLabel = label; else button.textContent = label;
+      button.onclick = () => submit(id);
+      bar.append(button);
+    }
+    yes.onclick = () => submit("send");
     names();
     bar.append(yes, no);
     parent.append(bar);
-    return { field, settle: async () => room.full && !field.empty ? "only here" : "kept" };
+    return { field, discard: async () => { drafts.delete(key); }, settle: async () => room.full && !field.empty ? "only here" : "kept" };
   },
 });

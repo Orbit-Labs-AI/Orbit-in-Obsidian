@@ -200,6 +200,8 @@ All members may vote unless you specify voters. **Minimum voters** sets how many
 
 Orbit checks that each ballot came from the voter and counts votes cast before the deadline even if they arrive later. If too few people voted, including none, the vote extends by three days, up to three times. Then the owner decides. After a two-minute counting period, the designated person breaks a tie. If no one is designated, the owner decides.
 
+When it’s your turn to decide, choose **Save privately** to keep your answer, reason and proposed task changes without voting or changing any tasks. Reopen the decision to revise the suggestion. It no longer appears if the question or counted ballots change.
+
 Choose an outcome, add a reason if useful and press **Decide**. You can include follow-up tasks in the same action or use **Carry it out** after a vote to create, start, cancel or assign tasks. If you decide and apply the changes together, one undo reverses both.
 
 **Correct the wording** keeps existing votes. **Ask anew** changes the question and starts a fresh vote, keeping old ballots in the history. On the **Day to look again**, you can keep the decision, decide again or replace it.
@@ -214,7 +216,8 @@ In a personal workspace, select a list and choose **Turn into a decision** to us
 
 | Purpose | Operations |
 | --- | --- |
-| Draft a question and options or privately propose an answer | `decision.create`, `decision.update`, `decision.propose` |
+| Draft a question and options | `decision.create`, `decision.update` |
+| Suggest an answer, reason and follow-up tasks in private | `decision.propose` |
 | Read or find decisions and inspect their history | `decision.get`, `decision.list`, `decision.history` |
 | Start a team vote or move its deadline | `decision.start`, `decision.update` |
 | Apply the outcome of a team vote | `decision.apply` |
