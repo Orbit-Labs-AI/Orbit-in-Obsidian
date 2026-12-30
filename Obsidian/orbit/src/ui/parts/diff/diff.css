@@ -5,14 +5,15 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-diff-head,
-  .orbit-diff[data-split] .orbit-diff-row {
+  .orbit-diff[data-split] :is(.orbit-diff-head, .orbit-diff-row) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 1em;
   }
 
   .orbit-diff-head {
+    display: flex;
+    gap: 1em;
     padding-block: 0.5em;
     border-block-end: 1px solid var(--orbit-line);
     font-weight: 600;

@@ -373,7 +373,7 @@ flowchart TD
     E -->|No| H[Skipped]
 ```
 
-All steps that need permission stand on one card. Choose **Allow** for all or selected steps, or **Don’t** to decline and suggest another approach.
+One change is the title of the window; several are listed there, each with its own box and what it would change. Choose **Allow** for all or selected changes, or **Don’t allow** to decline. The menu beside them lets you say what to do instead.
 
 An agent submits the changes of one answer together, with `tool.run-steps`. Independent steps that can be undone run at the same time; the others wait their turn. **Stop** takes effect between steps. The result lists completed and skipped steps with links to the items, and offers **Take back this change** or **Undo** where possible. The `read` tool refuses changes and requests to open pages, notes or settings.
 
