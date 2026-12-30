@@ -227,6 +227,9 @@ export default async function modelsTools(stage: Stage): Promise<void> {
   await stage.at("2026-11-18T10:24:00");
   await closeModals(stage);
 
+  await openFreshLogs(stage);
+  const lHs = new Set(await stage.hand.run(logSlices, 200, 1000));
+
   await prep(stage, "model.month-limit", 570);
   const accList = await stage.hand.run(settingsSlices, "accounts", 300, 1200);
   await closeModals(stage);
@@ -243,23 +246,11 @@ export default async function modelsTools(stage: Stage): Promise<void> {
   for (const a of [...aMap.values()].filter(x => x.h <= 1240).sort((x, y) => x.h - y.h)) {
     for (const p of [...pMap.values()].sort((x, y) => x.h - y.h)) {
       const lH = a.h - p.h - 20;
-      if (lH < 260 || lH > 900) continue;
+      if (lH < 260 || lH > 900 || !lHs.has(lH)) continue;
       pairs.push({ a, p, lH });
     }
   }
-  const byL = new Map<number, typeof pairs>();
-  for (const one of pairs) {
-    if (!byL.has(one.lH)) byL.set(one.lH, []);
-    byL.get(one.lH)!.push(one);
-  }
-  const lHsOrdered = [...byL.keys()].sort((x, y) => Math.abs(x - 380) - Math.abs(y - 380));
-  const ordered: typeof pairs = [];
-  for (let round = 0; round < 3; round += 1) {
-    for (const lH of lHsOrdered) {
-      const list = byL.get(lH)!;
-      if (round < list.length) ordered.push(list[round]!);
-    }
-  }
+  pairs.sort((x, y) => (Math.abs(x.lH - 380) + Math.abs(x.a.h - 800)) - (Math.abs(y.lH - 380) + Math.abs(y.a.h - 800)));
 
   const checkLogs = async (h: number): Promise<boolean> => {
     await openFreshLogs(stage);
@@ -289,22 +280,18 @@ export default async function modelsTools(stage: Stage): Promise<void> {
   };
 
   let doneAll = false, retries = 0;
-  for (const cand of ordered) {
+  for (const cand of pairs) {
     try {
       if (!await checkLogs(cand.lH)) continue;
-      await shootSettings(stage, "models-tools-accounts", "model.month-limit", "accounts", cand.a, accList);
-      await shootSettings(stage, "models-tools-programs", "agent.program-paths", "programs", cand.p, progList);
-      await openFreshLogs(stage);
-      const lr = await stage.fit(LOGS_MARK, 570, cand.lH);
       await markVisibleLogs(stage);
       const lr2 = await stage.rect(LOGS_MARK);
       const lInfo = await snapClip(stage, "models-tools-logs", { x: Math.round(lr2.x), y: Math.round(lr2.y), width: 570, height: cand.lH }, { rootSelector: LOGS_MARK });
-      console.log("MT L TRY lH=" + cand.lH + " actualH=" + Math.round(lr2.height) + " cutY=" + lInfo.cutY + " chars=" + lInfo.chars);
-      if (lInfo.cutY === 0 && lInfo.chars >= 80 && Math.round(lr2.height) === cand.lH && Math.round(lr.height) === cand.lH) {
-        console.log("MT TRIPLE OK a=" + cand.a.h + " p=" + cand.p.h + " l=" + cand.lH);
-        doneAll = true;
-        break;
-      }
+      if (lInfo.cutY !== 0 || lInfo.chars < 80 || Math.round(lr2.height) !== cand.lH) continue;
+      await shootSettings(stage, "models-tools-accounts", "model.month-limit", "accounts", cand.a, accList);
+      await shootSettings(stage, "models-tools-programs", "agent.program-paths", "programs", cand.p, progList);
+      console.log("MT TRIPLE OK a=" + cand.a.h + " p=" + cand.p.h + " l=" + cand.lH);
+      doneAll = true;
+      break;
     } catch (e) {
       retries += 1;
       if (retries <= 5 || retries % 10 === 0) console.log("MT TRIPLE RETRY " + String(e).slice(0, 100));

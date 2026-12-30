@@ -45,10 +45,20 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
     await mkdir(dirname(join(vaultDir, path)), { recursive: true });
     await writeFile(join(vaultDir, path), text);
   }
-  const before = await stage.hand.run((language: string, at: number) => {
+  await rm(join(vaultDir, ".obsidian", "workspace.json"), { force: true });
+  await rm(join(vaultDir, ".obsidian", "workspace-mobile.json"), { force: true });
+  const before = await stage.hand.run(async (language: string, at: number) => {
+    for (const key of Object.keys(localStorage)) if (key !== "language" && key !== "orbit-pictures-clock") localStorage.removeItem(key);
     localStorage.setItem("language", language);
     localStorage.setItem("orbit-pictures-clock", String(at));
-    const { vault } = (window as any).app;
+    const app = (window as any).app, { vault } = app;
+    if (app.customCss) {
+      await app.customCss.readThemes?.();
+      app.customCss.setTheme?.("");
+      await app.customCss.loadTheme?.();
+    }
+    vault.setConfig("cssTheme", "");
+    vault.setConfig("showInlineTitle", true);
     vault.setConfig("settingsPopoutWindow", false);
     vault.setConfig("userIgnoreFilters", Array.from(new Set([...(vault.getConfig("userIgnoreFilters") || []), "Orbit-Ob/"])));
     const t = performance.timeOrigin;
@@ -80,45 +90,59 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
 }
 
 async function prepareBackdrop(stage: Stage, reportPath: string, homeFolder: string, mobile: boolean, width: number, height: number): Promise<void> {
+  await stage.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile });
   await stage.hand.run(async (reportPath: string, homeFolder: string, mobile: boolean) => {
     const { app } = window as any;
     const file = app.vault.getAbstractFileByPath(reportPath);
-    if (file) {
-      const leaf = app.workspace.getLeaf(false);
-      await leaf.openFile(file, { active: true, state: { mode: "preview", source: false } });
-    }
+    if (!file) throw new Error("no report note " + reportPath);
+    const leaf = app.workspace.getLeaf(false);
+    await leaf.openFile(file, { active: true, state: { mode: "preview", source: false } });
     if (!mobile) {
       app.workspace.leftSplit?.expand?.();
       app.workspace.rightSplit?.collapse?.();
-      // Expand the story folder in the file explorer by data-path attribute
-      for (const t of document.querySelectorAll<HTMLElement>(".nav-folder-title")) {
-        if (t.getAttribute("data-path") === homeFolder && t.closest(".nav-folder")?.classList.contains("is-collapsed")) t.click();
-      }
     }
   }, reportPath, homeFolder, mobile);
-  if (!mobile) {
-    await stage.call("split.toggle-pane", { pane: "agent", collapsed: true }).catch(() => {});
-    await stage.hand.run((homeFolder: string) => {
+  await stage.still();
+  await stage.hand.run(({ homeFolder, mobile }: { homeFolder: string; mobile: boolean }) => {
+    const { app } = window as any;
+    if (!mobile) {
       for (const t of document.querySelectorAll<HTMLElement>(".nav-folder-title")) {
-        if (t.getAttribute("data-path") === homeFolder && t.closest(".nav-folder")?.classList.contains("is-collapsed")) (t as HTMLElement).click();
+        const p = t.getAttribute("data-path") ?? "", f = t.closest(".nav-folder");
+        if (!f) continue;
+        if (p === homeFolder && f.classList.contains("is-collapsed")) t.click();
+        else if (p.startsWith(homeFolder + "/") && !f.classList.contains("is-collapsed")) t.click();
       }
-    }, homeFolder).catch(() => {});
-    await untilLong(stage, "story folder expanded", () => stage.hand.run((homeFolder: string) => {
-      const t = document.querySelector<HTMLElement>('.nav-folder-title[data-path="' + CSS.escape(homeFolder) + '"]') ?? document.querySelector<HTMLElement>(".nav-folder-title");
-      const f = t?.closest(".nav-folder");
-      return !!f && !f.classList.contains("is-collapsed");
-    }, homeFolder).catch(() => true), 8_000).catch(() => {});
-  }
+    }
+    for (const el of document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view, .workspace-leaf.mod-active .cm-scroller")) el.scrollTop = 0;
+    const view = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content");
+    if (view) view.scrollTop = 0;
+  }, { homeFolder, mobile });
+  await stage.still();
+  await stage.hand.run(() => {
+    for (const el of document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view, .workspace-leaf.mod-active .cm-scroller")) el.scrollTop = 0;
+  });
   await stage.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile });
   await stage.still();
   await stage.hand.until("first window still up", () => {
     const d = document.querySelector<HTMLElement>(".orbit-dialog .orbit-setting-sheet");
     return !!d && d.getClientRects().length > 0;
   });
-  // Clear any stray notices without closing the dialog
-  await stage.hand.run(() => {
+  await stage.hand.run(({ homeFolder, mobile }: { homeFolder: string; mobile: boolean }) => {
     for (const n of document.querySelectorAll<HTMLElement>(".notice")) n.remove();
-  });
+    const { app } = window as any;
+    const worn = app.customCss?.theme ?? app.vault.getConfig("cssTheme") ?? "";
+    if (worn !== "") throw new Error("theme is still worn: " + worn + " (expected Obsidian default theme, not Orbit)");
+    for (const el of document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view, .workspace-leaf.mod-active .cm-scroller")) el.scrollTop = 0;
+    if (!mobile) {
+      const titles = [...document.querySelectorAll<HTMLElement>(".nav-folder-title")];
+      const home = titles.find(t => t.getAttribute("data-path") === homeFolder)?.closest(".nav-folder");
+      if (!home || home.classList.contains("is-collapsed")) throw new Error("story folder is not expanded");
+      for (const t of titles) {
+        const p = t.getAttribute("data-path") ?? "";
+        if (p.startsWith(homeFolder + "/") && !t.closest(".nav-folder")?.classList.contains("is-collapsed")) throw new Error("subfolder is expanded: " + p);
+      }
+    }
+  }, { homeFolder, mobile });
   await stage.still();
 }
 
