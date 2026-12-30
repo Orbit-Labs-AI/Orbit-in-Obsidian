@@ -1022,7 +1022,7 @@ test("smaller points: a hanging send warns after a few seconds and lets the pers
   assert.equal(c1.headlessField.locked, true);
 
   await clock.advance(4_000);
-  const bar1 = (c1.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  const bar1 = (c1.el as unknown as TestEl).children.flatMap(c => [c, ...c.children]).find(c => c.classes.has("orbit-writing-bar"))!;
   assert.ok(bar1.textContent.includes("Still sending"), `expected Still sending in bar, got ${bar1.textContent}`);
   host1.owner.unload();
   await clock.flushMicrotasks();
@@ -1046,7 +1046,7 @@ test("smaller points: a hanging send warns after a few seconds and lets the pers
   await c2.ready;
   assert.equal(c2.state, "sending");
   assert.equal(c2.headlessField.locked, true);
-  const bar2 = (c2.el as unknown as TestEl).children.find(c => c.classes.has("orbit-writing-bar"))!;
+  const bar2 = (c2.el as unknown as TestEl).children.flatMap(c => [c, ...c.children]).find(c => c.classes.has("orbit-writing-bar"))!;
   const backBtn = bar2.children.find(c => c.tagName === "BUTTON" && c.textContent === "Back to the text");
   assert.ok(backBtn, `expected Back to the text button, got ${bar2.textContent}`);
 

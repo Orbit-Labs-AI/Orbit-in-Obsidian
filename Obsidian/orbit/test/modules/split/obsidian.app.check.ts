@@ -1,11 +1,13 @@
+// Split explorer in the real Obsidian: node test/modules/split/obsidian.app.check.ts [ground|menus|looks|native|solo|solo-private|takeover|file-moves|team|scale|manager|hidden|mobile|legacy|strip|bar|expand|finger] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"].includes(scenario), scenario);
+export const appParts = ["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "file-moves", "team", "scale", "manager", "hidden", "mobile", "legacy", "strip", "bar", "expand", "finger"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts);
 const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
 const seedFiles: Record<string, string> = {
   ...scenario === "file-moves" && {

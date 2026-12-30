@@ -28,11 +28,11 @@ function sections(note: NoteText, stay: Stay, close: () => void) {
   };
 }
 
-function picker(list: NoteList, life: Life, label: Words, choose: (id: string) => void, close: () => void, create: boolean) {
+function picker(listOf: () => NoteList, life: Life, label: Words, choose: (id: string) => void, close: () => void, create: boolean) {
   const query = state("");
   const results = state<{ rows: readonly PickerOption[]; total: number; capped: boolean }>({ rows: [], total: 0, capped: false });
   life.effect(() => {
-    const pages = list.find(query.value), scan = life.child();
+    const pages = listOf().find(query.value), scan = life.child();
     const more = () => {
       const next = pages.next();
       if (!next.done) { results.value = next.value; scan.frame(more); }
@@ -57,9 +57,10 @@ function order(start: string[]) {
     draw(): Child {
       const rows = paths.value;
       return rows.map((path, i) => h(ActionRow, { key: path, label: asWritten(path), end: [
-        i > 0 && h(Button, { label: ["上移", "Up"], icon: "arrow-up", onPress: () => { paths.value = reorder(rows, i, -1); } }),
-        i + 1 < rows.length && h(Button, { label: ["下移", "Down"], icon: "arrow-down", onPress: () => { paths.value = reorder(rows, i, 1); } }),
-      ] }, sentence(asWritten("{path}"), { path: asWritten(path) }), h(Button, { label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } })));
+        i > 0 && h(Button, { key: "up", label: ["上移", "Up"], icon: "arrow-up", onPress: () => { paths.value = reorder(rows, i, -1); } }),
+        i + 1 < rows.length && h(Button, { key: "down", label: ["下移", "Down"], icon: "arrow-down", onPress: () => { paths.value = reorder(rows, i, 1); } }),
+        h(Button, { key: "remove", label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } }),
+      ] }, sentence(asWritten("{path}"), { path: asWritten(path) })));
     },
   };
 }
@@ -84,9 +85,10 @@ export function windowFor(journal: Journal): Draw {
     const label: Words = join ? ["加入笔记", "Add a note"] : action === "show" ? ["显示到哪篇笔记？", "Show in which note?"] : ["放到哪里？", "Where to?"];
     const latest = [...journal.context.own.all(works)].reverse().find(row => row.state === "done" && (row.does === "move" || row.does === "take-out"));
     const last = latest?.steps[0]?.path;
-    const list = new NoteList(ui.host.notes?.() ?? [], {
-      linked: () => join ? [] : [path], label: { zh: label[0], en: label[1] }, onApply: paths => files.add(paths[0]!),
+    const lists = () => new NoteList(ui.host.notes?.() ?? [], {
+      linked: () => join ? files.paths.value : [path], label: { zh: label[0], en: label[1] }, onApply: paths => files.add(paths[0]!),
     }, { ...last && { last }, headings: !join });
+    const list = lists();
     const send = async (id: string) => {
       if (!selected) { files.add(id); return; }
       if (id.startsWith("new:")) await stay.call(takeOut, { ...selected, title: id.slice(4) });
@@ -104,7 +106,7 @@ export function windowFor(journal: Journal): Draw {
     };
     mount(screen, stay, surface => {
       surface.title(join ? ["合并笔记", "Join notes"] : label);
-      const search = picker(list, surface.life, label, id => { void send(id).catch(error => ui.host.report(error, surface.ground)); }, close, action === "move");
+      const search = picker(join ? lists : () => list, surface.life, label, id => { void send(id).catch(error => ui.host.report(error, surface.ground)); }, close, action === "move");
       return () => {
         const rows = files.paths.value;
         const act = h(Button, { label: fill(["合并 {n} 篇笔记", "Join {n} notes"], { n: rows.length }), tone: "main", ...rows.length < 2 && { blocked: ["请再选一篇笔记。", "Choose another note."] as Words },
