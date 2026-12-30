@@ -214,6 +214,7 @@ const steps: [string, () => Promise<void>][] = [
 
     await session.relaunch({ enableOrbit: false });
     await ready(hand, "orbit:sync.open");
+    relaunchDoneAt = Date.now();
     await settle();
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await openSyncPage();
