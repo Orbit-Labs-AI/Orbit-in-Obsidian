@@ -56,6 +56,7 @@ import {
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { transport, type Transport } from "../../../src/contracts/sync.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { give, resolveConflict } from "../../../src/kernel/index.ts";
@@ -1427,7 +1428,69 @@ test("a Git-ignored note takes a private comment and never a shared one", { tags
   assert.equal(h.device.orbit.me.get(comments, comment)?.$.private, true);
 });
 
-test("a note the Git ignore lookup cannot classify is refused at once instead of waited for", { tags: ["comment.write"] }, async t => {
+test("a new note's first comment waits for Git's live answer without writing, and an ignored path never takes a shared key", { tags: ["comment.write"] }, async t => {
+  const asked: string[] = [];
+  let reply: (path: string) => Promise<boolean | null> = async () => null;
+  const road = { ignored: (path: string) => { asked.push(path); return reply(path); } } as unknown as Transport;
+  const h = await createHarness({ workspace: team, withGuard: true, withAnchors: true, initialNote: { path: NOTE_A, selected: false }, services: [offer(transport, road)] });
+  t.after(() => h.dispose());
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  h.device.orbit.setRole("maintainer");
+  await unconfirmedList(h.world, h.device.orbit);
+  await h.world.finish(h.device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  const guard = await guardOf(h);
+  guard.ignoresChanged(gitLookup({}));
+  await h.world.run();
+  const shared = () => h.device.disk.names("log/").map(name => h.device.disk.peek(name)).join("");
+  const before = shared();
+  const pending = Promise.withResolvers<boolean>();
+  reply = () => pending.promise;
+  const opening = h.device.orbit.me.call(openNew, {});
+  for (let i = 0; i < 20 && !asked.includes(NOTE_A); i++) await h.world.run(h.world.now + 50);
+  assert.deepEqual(asked, [NOTE_A]);
+  assert.equal(shared(), before);
+  assert.equal(h.openedDialogs.length, 0);
+  pending.resolve(false);
+  await h.world.finish(opening);
+  assert.equal(h.openedDialogs.length, 1);
+  const key = (await h.getRegister()).keyOf(NOTE_A, h.device.orbit.me);
+  assert.ok(key);
+  assert.equal(h.device.orbit.me.get(registeredFiles, key)?.$.private, false);
+
+  guard.ignoresChanged(gitLookup({}));
+  asked.length = 0;
+  const sendingPending = Promise.withResolvers<boolean>();
+  reply = () => sendingPending.promise;
+  const withKey = shared();
+  const sending = h.device.orbit.me.call(createComment, { on: { item: key }, text: "First thought", comment: commentOf("first-note") }, { key: "first-note" });
+  for (let i = 0; i < 20 && !asked.includes(NOTE_A); i++) await h.world.run(h.world.now + 50);
+  assert.ok(asked.includes(NOTE_A));
+  assert.equal(shared(), withKey);
+  sendingPending.resolve(false);
+  const sent = (await h.world.finish(sending)).out;
+  assert.equal(h.device.orbit.me.get(comments, sent.comment)?.$.private, false);
+
+  const ignored = "Secret/Chart.md";
+  h.services.files.put(ignored, NOTE_BODY);
+  h.services.files.flush();
+  await h.world.run();
+  const ignoredPending = Promise.withResolvers<boolean>();
+  reply = () => ignoredPending.promise;
+  const sharedBefore = shared();
+  const ensuring = h.device.orbit.me.call(ensureFile, { path: ignored });
+  for (let i = 0; i < 20 && !asked.includes(ignored); i++) await h.world.run(h.world.now + 50);
+  assert.ok(asked.includes(ignored));
+  assert.equal(shared(), sharedBefore);
+  ignoredPending.resolve(true);
+  const { out } = await h.world.finish(ensuring);
+  assert.equal(h.device.orbit.me.get(registeredFiles, out.file)?.$.private, true);
+  assert.equal(shared().includes(out.file), false);
+  assert.equal(shared().includes(ignored), false);
+});
+
+test("a note the Git ignore lookup cannot classify is refused at once with try-again words when no Git answers", { tags: ["comment.write"] }, async t => {
   const h = await createHarness({ withGuard: true, withAnchors: true });
   t.after(() => h.dispose());
   h.services.files.put(NOTE_A, NOTE_BODY);
@@ -1436,5 +1499,11 @@ test("a note the Git ignore lookup cannot classify is refused at once instead of
   const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
   (await guardOf(h)).ignoresChanged(gitLookup({}));
   await h.world.run();
-  await assert.rejects(h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Friday or Saturday?" })), { reason: "private" });
+  await assert.rejects(h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Friday or Saturday?" })), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.reason, "private");
+    assert.match(error.says.en, /try again/i);
+    assert.match(error.says.zh, /再试|重试/);
+    return true;
+  });
 });

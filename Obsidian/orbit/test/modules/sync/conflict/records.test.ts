@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { accessModule } from "../../../../src/contracts/access.ts";
 import { ensureFile, registeredFiles } from "../../../../src/contracts/document.ts";
-import { guardModule, privateFolder } from "../../../../src/contracts/guard.ts";
-import { contract, implement, resolveConflict, undo, updateSettings, type Eye, type Key, type Module } from "../../../../src/kernel/index.ts";
+import { guardModule, privateFolder, transferGuard, type Guard } from "../../../../src/contracts/guard.ts";
+import { transport, type Transport } from "../../../../src/contracts/sync.ts";
+import { contract, implement, offer, Refusal, resolveConflict, undo, updateSettings, type Eye, type Key, type Module, type Setup } from "../../../../src/kernel/index.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
@@ -42,7 +43,7 @@ const of = contract({
 });
 const revocation = contract({ id: "visibility", name: { en: "Visibility", zh: "可见性" }, guards: true });
 
-async function open(t: TestContext, world = new World(), person = "ada", team = false) {
+async function open(t: TestContext, world = new World(), person = "ada", team = false, extra: Setup["services"] = []) {
   let ledger!: ConflictLedger, reads = 0, visible = true;
   const local: string[] = [];
   const modules: Module[] = [
@@ -61,7 +62,13 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
   if (team) {
     const setup = device.setup.bind(device), host = device.host.bind(device);
     device.host = () => ({ ...host(), privacy: { tell() {} } });
-    device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" } });
+    device.setup = () => {
+      const base = setup();
+      return { ...base, workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" }, services: [...base.services ?? [], ...extra ?? []] };
+    };
+  } else if (extra?.length) {
+    const setup = device.setup.bind(device);
+    device.setup = () => { const base = setup(); return { ...base, services: [...base.services ?? [], ...extra] }; };
   }
   device.vault.seed(path, "Tue");
   const orbit = await device.open();
@@ -295,4 +302,56 @@ test("the inbox filters by person before paging; listing never cuts the saved ev
   assert.equal(mine.entries[0]?.conflict, conflict);
   assert.equal(mine.entries[0]?.preview.length, 400);
   assert.equal((await wait(ledger.find(conflict, me))).issue.anchor?.quote, quote);
+});
+
+test("a conflict on an unscanned path appears after Git's live answer, never on an ignored path, and refuses with try-again words", { tags: ["sync.conflict-records"] }, async t => {
+  const world = new World(169);
+  const asked: string[] = [];
+  let reply: (path: string) => Promise<boolean | null> = async () => null;
+  const road = { ignored: (path: string) => { asked.push(path); return reply(path); } } as unknown as Transport;
+  const s = await open(t, world, "ada", true, [offer(transport, road)]);
+  let guard: Guard | undefined;
+  s.orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(s.orbit.still());
+  assert.ok(guard);
+  guard.ignoresChanged(() => null);
+  const target = "Notes/New.md";
+  reply = async () => false;
+  await s.wait(s.ledger.save({ conflict, path: target, issue: sample() }, s.me));
+  assert.ok(asked.includes(target));
+  assert.equal((await s.list()).entries[0]?.path, target);
+
+  guard.ignoresChanged(() => null);
+  asked.length = 0;
+  const pending = Promise.withResolvers<boolean>();
+  reply = () => pending.promise;
+  const log = () => s.device.disk.names("log/").map(name => s.device.disk.peek(name)).join("");
+  const before = log();
+  const listing = s.me.call(listConflicts, {});
+  for (let i = 0; i < 20 && !asked.includes(target); i++) await world.run(world.now + 50);
+  assert.ok(asked.includes(target));
+  assert.equal(log(), before);
+  pending.resolve(false);
+  assert.equal((await world.finish(listing)).out.entries[0]?.path, target);
+
+  guard.ignoresChanged(() => null);
+  const ignored = "Secret/Chart.md";
+  reply = async () => true;
+  await assert.rejects(s.wait(s.ledger.save({ conflict: "conflict:ignored", path: ignored, issue: sample() }, s.me)), { code: "denied" });
+  assert.equal(s.me.get(conflicts, "conflict:ignored"), undefined);
+  assert.ok(!log().includes(ignored));
+
+  guard.ignoresChanged(() => null);
+  reply = () => new Promise<boolean | null>(() => {});
+  const slow = "Notes/Slow.md";
+  const began = world.now;
+  await assert.rejects(s.wait(s.ledger.save({ conflict: "conflict:slow", path: slow, issue: sample() }, s.me)), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "denied");
+    assert.match(error.says.en, /try again/i);
+    assert.match(error.says.zh, /再试|重试/);
+    return true;
+  });
+  assert.ok(world.now >= began + 2_000, `waited ${world.now - began} ms`);
+  assert.equal(s.me.get(conflicts, "conflict:slow"), undefined);
 });

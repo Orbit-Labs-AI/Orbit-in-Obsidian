@@ -6,6 +6,7 @@ import { goingRule, localRights, type Going } from "../../contracts/access.ts";
 import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { archiveFolder, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
+import { transport } from "../../contracts/sync.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
@@ -218,7 +219,44 @@ export default implement(guardModule, (context, caller) => {
   }
   context.defer(maintainersPart.maintainers.watch(changed));
   changed();
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
+  const live = new Map<string, boolean>();
+  let asking = 0;
+  const privacy: Guard["privacy"] = (path, ignored) => {
+    const answer = ignored !== undefined ? ignored : lookup ? lookup(path) ?? live.get(path) ?? null : false;
+    return context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored: answer });
+  };
+  async function privacyLive(path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>> {
+    const scope = privacy(path);
+    if (scope !== "unknown" || context.signal.aborted || signal?.aborted || privacy(path, false) !== "shared") return scope;
+    if (!context.has(transport)) return "unknown";
+    const road = context.use(transport);
+    if (!road.ignored) return "unknown";
+    const cut = new AbortController();
+    const { promise, resolve } = Promise.withResolvers<boolean | null>();
+    let done = false;
+    const finish = (value: boolean | null): void => { if (done) return; done = true; resolve(value); };
+    const stop = (): void => { cut.abort(); finish(null); };
+    const key = `ignored:${++asking}`;
+    const onAbort = (): void => stop();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    context.signal.addEventListener("abort", onAbort, { once: true });
+    context.work.after(2_000, key, stop, context.own);
+    const before = generation;
+    try {
+      void road.ignored(path, cut.signal).then(value => finish(typeof value === "boolean" ? value : null), () => finish(null));
+      const answer = await promise;
+      if (answer === null) return "unknown";
+      if (generation === before) {
+        if (live.size >= 4_096) live.clear();
+        live.set(path, answer);
+      }
+      return privacy(path);
+    } finally {
+      context.work.forget(key);
+      signal?.removeEventListener("abort", onAbort);
+      context.signal.removeEventListener("abort", onAbort);
+    }
+  }
 
   function reviewLosses(direction: Direction, since: string, { missing, earlier, pendingMoves }: Losses, hold: Hold) {
     const now = context.now(), recentFiles = recent[direction], old = reviews.get(direction);
@@ -344,7 +382,7 @@ export default implement(guardModule, (context, caller) => {
       "guard.check": {
       get audit() { return going?.audit; },
       get privacyReady() { return !context.signal.aborted && current().folder !== null; },
-      get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
+      get generation() { return generation; }, get limit() { return rules.limit; }, privacy, privacyLive,
       mayCreate(path, by) {
         if (privacy(path) === "unknown") return undefined;
         const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false };
@@ -359,7 +397,7 @@ export default implement(guardModule, (context, caller) => {
         return false;
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
-      ignoresChanged(read) { lookup = read; changed(); },
+      ignoresChanged(read) { lookup = read; live.clear(); changed(); },
       delivered(direction) {
         const review = reviews.get(direction), list = lists.get(direction);
         if (!review?.applied) return;
