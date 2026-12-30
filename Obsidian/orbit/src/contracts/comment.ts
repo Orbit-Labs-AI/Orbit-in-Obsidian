@@ -950,6 +950,8 @@ export const commentModule = contract({
     "resolve-again": { zh: "仍然解决", en: "Resolve it anyway" },
     "none-open": { zh: "没有未解决的讨论", en: "No open threads" },
     none: { zh: "这篇笔记还没有评论", en: "No comments on this note yet" },
+    unidentified: { zh: "还不能确认这是哪篇笔记，所以暂时没有列出评论。", en: "Orbit can't tell yet which note this is, so its comments aren't listed." },
+    "show-devices": { zh: "查看设备", en: "Show the devices" },
     "how-to": { zh: "选中一段文字，或直接评论整篇笔记。", en: "Select some words, or comment on the whole note." },
     "show-resolved": { zh: "显示 {n} 段已解决的讨论", en: "Show {n|resolved thread|resolved threads}" },
     edited: { zh: "已修改", en: "changed" },

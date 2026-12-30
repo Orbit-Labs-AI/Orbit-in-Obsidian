@@ -11,8 +11,8 @@ export { anonymous, markUnpublished, profile, profilePrefix, wasUnpublished, wri
 export { beforeSharing, privatePath } from "./store/private.ts";
 export { collection, command, contract, dialog, dialogs, event, fence, fences, files, filesChanged, give, operation, pages, point, property, service, setting, settingsPart, settingsParts, signal, statusItems, view, views, way, ways, writes } from "./declare.ts";
 export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, FileChange, FileInfo, Files, Origin, RequestVia, PageNow, PageWork, Pages, Pane, Property, ReachSpec, ReadSpec, SilentWriteSpec, Spec, StatusData, When, Writes, WriteSpec, Changed, DialogData, Draw, Event, Gesture, Given, Line, Lines, LineWord, PageData, Press, Sample, Says, Screen, ViewData, Way, Code, Collection, Contract, Feature, Follow, Happened, Module, Operation, Point, Rec, Service, Setting, Signal, Stamp, Values, NotePlace, NotePress } from "./declare.ts";
-export { looking } from "./gate.ts";
-export type { Asked, Call, Doing, Done, Eye, Guard, May, OperationEnd, Options, Outcome, Plan } from "./gate.ts";
+export { looking, type Doing, type Eye, type May, type Plan } from "./doing.ts";
+export type { Asked, Call, Done, Guard, OperationEnd, Options, Outcome } from "./gate.ts";
 export { implement, leaving, offer, operationEnded, Orbit, rereading, thrown } from "./orbit.ts";
 export { agentEntry, kernelErase, kernelProof, runtimeDiagnostics } from "./orbit.ts";
 export type { ActProver, KernelProof, ProofAnswer, Unconfirmed, AgentEntry, ProblemEvent, RuntimeDiagnostics, Context, Explained, Handlers, HandlersOf as Implementation, Item, KernelErase, ModuleState, Offered, Provider, Read, Reach, ServiceCall, SettingConflict, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";

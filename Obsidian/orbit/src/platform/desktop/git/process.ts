@@ -47,13 +47,15 @@ const causes: readonly (readonly [RegExp, string])[] = [
 
 export function failure(message: string, args: string[] = [], code?: number | null) {
   const command = args.find(arg => /^(?:fetch|push|rev-parse|log|cat-file|ls-tree|update-ref|check-ignore|worktree|fast-import|init|diff|for-each-ref|merge-base)$/.test(arg));
+  const existing = command === "fetch" && /^error: fetching ref (refs\/remotes\/\S+) failed: reference already exists$/im.exec(message)?.[1];
   const kind =
     /^fatal: (?:not a git repository|.* does not appear to be a git repository)/im.test(message) ? "not-repository"
     : /detected dubious ownership/i.test(message) ? "ownership"
     : /no space left on device|disk quota exceeded/i.test(message) ? "no-space"
     : /fatal: Pathspec .* is in submodule /i.test(message) ? "submodule"
     : /^fatal: couldn't find remote ref refs\/heads\//im.test(message) ? "branch-missing"
-    : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|cannot lock references|another git process|unable to lock .*\.lock/im.test(message) ? "locked"
+    : /^fatal: Unable to create '.+\.lock': File exists|cannot lock ref .*\.lock.*File exists|cannot lock references|another git process|unable to lock .*\.lock/im.test(message)
+      || (existing && args.some(arg => arg.endsWith(":" + existing))) ? "locked"
     : /^(?:fatal|error): (?:unable to|cannot|could not|failed to) (?:unlink|open|l?stat|remove|write|read file|create file) /im.test(message) ? "failed"
     : /hook declined|pre-receive hook|protected branch|GH006|GH013/i.test(message) ? "hook-refused"
     : /permission to .* denied to|write access .*not granted|not allowed to push|not permitted to push/i.test(message)

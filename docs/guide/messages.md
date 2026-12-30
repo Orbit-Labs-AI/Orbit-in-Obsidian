@@ -8,7 +8,7 @@ Run **Open the message board** to read reports or write to an agent outside a no
 
 Messages appear by day, newest first. Updates appear separately. Open a report to follow links to notes, tasks or decisions. When known, the device name appears beside Orbit’s own notices.
 
-- With multiple audiences, choose **To me** or **To my agents**. In the unfiltered list, **Written by me** starts collapsed if there are other groups.
+- With multiple audiences, choose **To me** or **To my agents**. In the unfiltered list, your messages are grouped under **Written by me**. If every group would start folded, the first group opens unless you closed it yourself.
 - Select the **Unread** or **Waiting for a reply** count to filter the list. Search by title or text to find expired messages, too.
 
 Opening a received message marks it read in the [inbox](waiting.md) too. You can mark it unread, choose **Put away** to collapse it into a group or **Put back** to return it to the board.

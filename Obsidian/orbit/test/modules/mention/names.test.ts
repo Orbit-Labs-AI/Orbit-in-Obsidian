@@ -29,6 +29,20 @@ test("names are read as dev.23 reads them: case, width, earlier names, braces, C
   assert.deepEqual(inText("@all请看 @所有人请看 @Everyone"), ["*", "*", "*"]);
 });
 
+test("a nested name lookup does not rewind the current scan", () => {
+  let inside = false;
+  class Directory extends Names {
+    override all(name: string) {
+      if (!inside) {
+        inside = true;
+        assert.deepEqual(inText("@Bob"), ["gh-bob"]);
+      }
+      return super.all(name);
+    }
+  }
+  assert.deepEqual(inText("@Bob @yining", new Directory(team.known, true)), ["gh-bob", "gh-yining"]);
+});
+
 test("several people with one name are nobody, and a person goes before an agent of that name", () => {
   assert.deepEqual(inText("@Sam @reviewer @alphaino"), ["gh-reviewer"]);
 });

@@ -32,6 +32,30 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("prints a matching opening H1 only once and keeps its link target without hiding other note titles", { tags: ["export.pdf-engine"] }, async () => {
+    const markup: Record<string, string> = {
+      "Notes/Page.md": '<pre class="frontmatter">title: Page</pre><h1> <em>PAGE</em> </h1><p><a class="internal-link" data-href="#PAGE">Top</a></p>',
+      "Notes/Other.md": "<h1>Another title</h1>",
+      "Notes/Third.md": "<p>Introduction</p><h1>Third</h1>",
+      "Notes/Last.md": "<h2>Last</h2>",
+    };
+    const world = await createMockPdfWorld({
+      files: { ...NOTES, "Notes/Last.md": "## Last" }, useRealEngine: true,
+      renderMarkdown: async (_, container, path) => { container.insertAdjacentHTML("beforeend", markup[path]!); },
+    });
+    const job = new PrintDocument(world.module.engineHost, Object.keys(markup).map(path => world.note(path)), "Report");
+    try {
+      await world.clock.until(job.build(DEFAULT_SETTINGS));
+      await world.clock.until(job.apply(DEFAULT_SETTINGS));
+      const root = job.preparedPage().root;
+      assert.deepEqual(Array.from(root.querySelectorAll(".inline-title"), title => title.textContent), ["Other", "Third", "Last"]);
+      const opening = root.querySelector("h1")!;
+      assert.equal(opening.querySelector("em")?.textContent, "PAGE");
+      assert.ok(opening.id);
+      assert.equal(root.querySelector("a.internal-link")?.getAttribute("href"), "#" + opening.id);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
   for (const internalLinks of ["obsidian", "embed", "path"] as const) {
     it(`leaves a private PDF ${internalLinks} link as words without reading its note or showing its path`, { tags: ["export.pdf-links"] }, async () => {
       const { world, job } = await mountedNote('<a class="internal-link" data-href="Local/Diary">Diary</a>', {

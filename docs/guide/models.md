@@ -58,11 +58,11 @@ In **Answers and spending**, set **Monthly cost limit (estimated)**. The default
 
 Before sending, Orbit reserves the highest estimate from published prices. If that would exceed your limit, the request stops. Requests stopped after sending or missing a complete usage count stay at the highest estimate. Unknown prices aren’t included, but reaching the limit still blocks requests to those models. Your own server is outside this limit.
 
-After your first usage this month, press the amount under **Use of this month**. **What models used this month** lists usage and estimates by model and account, including the number still at the highest estimate. For actual charges check your provider’s bill.
+Once this device has used tokens, click the cost on the **This month’s usage** row. The dialog shows estimated cost, token counts and how many requests used the highest estimate, grouped by model and account. For actual charges check your provider’s bill.
 
 ## When a model can't be used
 
-Check the reason at the top of **Model and accounts**. Where available, use the suggested action to connect, recheck or replace a key, approve sending, change the payer, **Change the limit** or **Choose a model**.
+Check the reason at the top of **Model and accounts**. Where available, use the suggested action to connect, recheck or replace a key, approve sending, change the payer, **Change limit** or **Choose a model**.
 
 ## Remove an account and its key
 

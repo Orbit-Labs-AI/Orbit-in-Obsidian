@@ -1,5 +1,5 @@
 import { isEntryPoint } from "./entry.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
 import { bundleInputs } from "./build.ts";
 import { imports } from "./imports.ts";
-import { discoverTestFiles, namedTests } from "./test-files.ts";
+import { discoverTestFiles, namedTests, quickModuleTest } from "./test-files.ts";
 import { begin, handOut, isGood, joinShares, keep, kept, report, shares, tell, timesOf, type Round } from "./test-round.ts";
 import { runTests, type Verdict } from "./test-run.ts";
 
@@ -109,6 +109,7 @@ export function selectTests(dir: string, changed: string[], candidates?: string[
           dependencies.push(edge.target);
         }
       }
+      if (file === "scripts/guide-pack.ts") dependencies.push("skills/");
       if (!candidates && file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
@@ -169,11 +170,28 @@ const git = (...args: string[]) => execFileSync("git", args, {
   cwd: resolve(import.meta.dirname, "../../.."), encoding: "utf8", timeout: 30_000, maxBuffer: 16_000_000,
 });
 
-function changes(base: string) {
+function changes(base?: string) {
+  if (base === undefined) {
+    const next = git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/next").trim();
+    if (!next) throw new Error("No origin/next. Specify a comparison commit: npm run test:changed -- --base <commit>");
+    base = git("merge-base", next, "HEAD").trim();
+  }
   const commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").trim();
   const files = git("diff", "--name-only", "--no-renames", "-z", commit, "--")
     + git("ls-files", "--others", "--exclude-standard", "-z");
   return files.split("\0").filter(Boolean).map(file => posix.relative("Obsidian/orbit", file));
+}
+
+function staticChecks() {
+  const npm = process.env.npm_execpath;
+  if (!npm) throw new Error("Use npm run test:changed for static checks");
+  for (const name of ["typecheck", "check:boundaries", "check:settings", "check:registry", "check:docs", "check:budgets", "check:craft"]) {
+    const result = spawnSync(process.execPath, [npm, "run", name], {
+      cwd: resolve(import.meta.dirname, "../../.."), stdio: "inherit", timeout: 300_000,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) process.exit(1);
+  }
 }
 
 if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
@@ -200,15 +218,22 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     options: {
       changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
       times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
-      join: { type: "string", multiple: true },
+      join: { type: "string", multiple: true }, check: { type: "boolean" },
     },
     allowPositionals: true,
   });
-  if (values.changed && (!values.base || positionals.length)) throw new Error("Use npm run test:changed -- --base <commit>");
+  if (values.changed && positionals.length) throw new Error("Use npm run test:changed [-- --base <commit>]");
+  const times = values.times ? timesOf(values.times) : new Map<string, number>();
   let files: string[];
   if (values.changed) {
-    const selection = selectTests(dir, changes(values.base!));
+    const changed = changes(values.base);
+    if (values.check && !values.list && !values.join) staticChecks();
+    const selection = selectTests(dir, changed);
     files = selection.tests;
+    if (changed.some(file => /^src\/(?:kernel|contracts|shared|platform)\//.test(file))) {
+      const reached = new Set(files);
+      files = discoverTestFiles(dir).filter(file => reached.has(file) || quickModuleTest(dir, file, times));
+    }
     if (!values.list && selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
   } else {
     files = namedTests(dir, positionals);
@@ -228,7 +253,6 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     process.exit(isGood(round) ? 0 : 1);
   }
   const [part, of] = values.share.split("/").map(Number) as [number, number];
-  const times = values.times ? timesOf(values.times) : new Map<string, number>();
   const chosen = shares(files, times, of)[part - 1];
   if (!chosen) throw new Error("--share takes 1/3, 2/3 or 3/3");
   const began = Date.now(), judged: Verdict[] = [], stop = new AbortController(), { signal } = stop;

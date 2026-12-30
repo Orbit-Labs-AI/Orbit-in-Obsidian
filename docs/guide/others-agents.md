@@ -16,7 +16,7 @@ When **Your approval is needed** appears below a comment or message, work hasnâ€
 - **Always allow this device** lets the same device ask this agent again without waiting. **Stop allowing this device** restores the approval step.
 - After **Always decline this device**, choose **Ask me again** to return to deciding each time.
 
-In advanced agent settings, **Daily remote requests** counts requests accepted from other members on this device per local day, not requests from your own devices. The default is 20. At the limit, even an allowed device must wait for your decision. With `0`, every otherwise eligible request needs a decision.
+In advanced agent settings, **Daily remote requests** limits how many requests from other people this device can answer automatically (20 by default). The count resets at local midnight and excludes your own devices. Once you reach the limit, choose **Allow once** or **Decline** for each further request. At `0`, every request from a colleague needs your approval, even from a device you always allow.
 
 ## Share a memory or allow it in a shared answer
 

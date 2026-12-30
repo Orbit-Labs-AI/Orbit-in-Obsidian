@@ -240,11 +240,12 @@ export function plan(files, changed, reads = () => "", { baseline = false, hoste
   );
   const scripts = root && (hostedRound || self || fullTests || product.length > 0);
   const docsEnabled = root && (hostedRound || checkDocs);
+  const readers = scripts || (root && documents);
   const registry = scripts || docsEnabled;
   const registryTests = root && !fullTests && changed.some(isRegistryFile);
   const windowsChecks = root && changed.some(isWindowsFile);
   return {
-    scripts, docs: docsEnabled, registry, registryTests, fullTests, windowsChecks,
+    scripts, docs: docsEnabled, readers, registry, registryTests, fullTests, windowsChecks,
     oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };
