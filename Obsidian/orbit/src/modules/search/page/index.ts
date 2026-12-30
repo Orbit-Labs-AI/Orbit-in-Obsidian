@@ -1,8 +1,10 @@
 import { identityReads, type IdentityReads } from "../../../contracts/identity.ts";
-import { recordProofOf } from "../../../shared/record-credit.ts";
+import { localSearch, status as modelStatus } from "../../../contracts/model.ts";
 import { find, itemSources, limits, openSearch, searchMoved, searchStatus, type Answer, type Question } from "../../../contracts/search.ts";
-import { Refusal, type AnyCollection, type Draw, type Key } from "../../../kernel/index.ts";
-import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, state, toast, together, type From, type Words } from "../../../ui/index.ts";
+import { Refusal, type AnyCollection, type Context, type Draw, type Key, type Of } from "../../../kernel/index.ts";
+import { recordProofOf } from "../../../shared/record-credit.ts";
+import { freeWords } from "../../../shared/search/conditions.ts";
+import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, screens, state, toast, together, type From, type Words } from "../../../ui/index.ts";
 import { filters } from "./chips.ts";
 import { history } from "./empty.ts";
 import { hasTerms, keys, start, title } from "./field.ts";
@@ -11,7 +13,7 @@ import { exitLabel, foot, nothing, type Meaning, type Status } from "./foot.ts";
 
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["搜索遇到问题，请重试。", "Search failed. Try again."];
 
-export const page: Draw = (screen, stay) => {
+export const page = (context: Context): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { ground, life } = surface, { el } = screen;
     surface.title(title);
@@ -35,7 +37,11 @@ export const page: Draw = (screen, stay) => {
     };
     const names = derived(() => Object.fromEntries(Object.entries(kinds.value).map(([id, { name }]) => [id, name])));
     const meaning = state<Meaning | null | undefined>(undefined);
-    const status = derived(() => meaning.value === undefined ? undefined : { form: ground.host.hands.value.form, meaning: meaning.value });
+    const status = derived<Status>(() => ({ form: ground.host.hands.value.form, platform: ground.host.platform, meaning: meaning.value }));
+    const needsModel = derived(() => ground.host.hands.value.form === "computer" && meaning.value === null
+      && !!freeWords(ask.value.words, ask.value.matchCase ?? false));
+    const { value: model, error: unavailable } = surface.answer<Of<typeof modelStatus.output>>(modelStatus, () => needsModel.value ? { work: "vectors" } : null);
+    const setup = { label: pair(localSearch.name), onPress: () => context.use(screens).open(localSearch, {}) };
     const readStatus = () => {
       void stay.call(searchStatus, {}).then(({ out }) => { if (!life.ended) meaning.value = out.meaning; }, () => { if (!life.ended) meaning.value = undefined; });
     };
@@ -108,19 +114,22 @@ export const page: Draw = (screen, stay) => {
       const next = () => { if (result?.next) { top = 0; pages.value = [...pages.peek(), result.next]; } };
       const back = pages.value.length ? () => { top = 0; pages.value = pages.peek().slice(0, -1); } : undefined;
       const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
-      const loading = !failed && !off && hasTerms(current) && !result?.complete;
+      const idle = !hasTerms(current);
+      const loading = !failed && !off && !idle && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
       const { tool, counts } = filters(current, names.value, apply);
+      const blocked = model.value?.blocked?.why;
+      const offer = !unavailable.value && (blocked === "local-download" || blocked === "local-off");
       return h(Page, {
         title, tools: [tool], counts: counts.length ? counts : undefined,
         find: { label: title, value: words, stays: true },
         more: () => [...kept.lines(ask.peek()), { id: "search.obsidian", icon: "arrow-up-right", label: exitLabel, section: "other", onPress: exit }],
-        foot: result && !off && foot(result, next, back, status.value),
+        foot: !off && (idle || result) && foot(result, next, back, status.value, offer ? setup : undefined),
       },
       failed || off ? h(FailedState, {
         cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,
         retry: { label: ["重试", "Try again"], onPress: again },
-      }) : !hasTerms(current) ? kept.empty(names.value) : [
+      }) : idle ? kept.empty(names.value) : [
         loading && h(LoadingState, { kind: "line", label: ["正在搜索…", "Searching…"], delay: 0 }),
         result && (result.found.length ? finds(rows.value, go, kinds.value, proofOf) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
       ]);

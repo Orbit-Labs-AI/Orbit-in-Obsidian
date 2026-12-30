@@ -383,6 +383,16 @@ test("field scope hotkeys and palette shortcut do not run while composing and ru
   stop.abort();
 });
 
+test("disposing an old suggestion cannot unregister the replacement fallback in the same app", () => {
+  const app = { workspace: {} } as never;
+  const old = new Triggers(app), current = new Triggers(app);
+  current.add(makeTrigger({ id: "current", opens: "@" }));
+  old.dispose();
+  assert.deepEqual([...registeredTriggers(app)].map(one => one.id), ["current"]);
+  current.dispose();
+  assert.deepEqual([...registeredTriggers(app)], []);
+});
+
 test("Triggers aborts in-flight Asking.signal on close and on field unload, and registeredTriggers exposes active triggers", () => {
   const signals: AbortSignal[] = [];
   const fieldStop = new AbortController();

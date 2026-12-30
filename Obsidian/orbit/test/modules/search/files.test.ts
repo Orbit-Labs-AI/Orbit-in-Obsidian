@@ -419,10 +419,12 @@ test("a phone searches attachments by name, reads one file when asked, and says 
   const calls = { count: 0 };
   const v = searching({ mobile: true, pdfCalls: calls });
   v.disk.seed("Attachments/Survey.pdf", pdfBytes({ pages: ["the quay is deep"] }));
+  v.disk.seed("Attachments/Timetable", "morning crossing");
   const named = await v.world.finish(v.find("Survey"));
   assert.deepEqual(named.found.map(row => [row.file, row.places[0]?.in]), [["Attachments/Survey.pdf", "name"]]);
   assert.equal(calls.count, 0);
-  assert.deepEqual(named.left.find(entry => entry.why === "inside-on-computer"), { why: "inside-on-computer", what: "pdf", count: 1 });
+  assert.deepEqual(named.left.find(entry => entry.what === "pdf"), { why: "inside-on-computer", what: "pdf", count: 1 });
+  assert.deepEqual(named.left.find(entry => entry.what === null), { why: "inside-on-computer", what: null, count: 1 });
   const one = await v.files.listExcerpts({ file: "Attachments/Survey.pdf" }, new AbortController().signal);
   assert.equal(one.pages, 1);
   assert.match(one.excerpts[0]!.text, /quay/);

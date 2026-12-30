@@ -216,14 +216,25 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
     options: {
+      all: { type: "boolean" }, release: { type: "boolean" },
+      distribution: { type: "string" }, usage: { type: "boolean" }, receiver: { type: "string" },
       changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
-      times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
+      times: { type: "string" }, share: { type: "string" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true }, check: { type: "boolean" },
     },
     allowPositionals: true,
   });
+  if (!values.release && (values.distribution !== undefined || values.usage || values.receiver !== undefined)) {
+    throw Error("Direct build options belong to test:release");
+  }
+  if (values.release || (values.all && !positionals.length && !values.changed && !values.join && !values.list && !values.share && !values.lines)) {
+    if (values.release && positionals.length !== 1) throw Error("Use npm run test:release -- COMMIT");
+    const { everything } = await import("./release-proof.ts");
+    process.exit(await everything(positionals[0], values));
+  }
   if (values.changed && positionals.length) throw new Error("Use npm run test:changed [-- --base <commit>]");
-  const times = values.times ? timesOf(values.times) : new Map<string, number>();
+  const prior = values.times ? kept(values.times).files : [];
+  const times = timesOf(prior);
   let files: string[];
   if (values.changed) {
     const changed = changes(values.base);
@@ -252,7 +263,8 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     console.log(report(round));
     process.exit(isGood(round) ? 0 : 1);
   }
-  const [part, of] = values.share.split("/").map(Number) as [number, number];
+  const [part, of] = (values.share ?? "1/1").split("/").map(Number) as [number, number];
+  const history = new Map(prior.map(row => [row.file, row]));
   const chosen = shares(files, times, of)[part - 1];
   if (!chosen) throw new Error("--share takes 1/3, 2/3 or 3/3");
   const began = Date.now(), judged: Verdict[] = [], stop = new AbortController(), { signal } = stop;
@@ -266,7 +278,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   if (values.lines) begin();
   const { jobs, unjudged } = values.on.length
     ? await handOut(dir, chosen, { on: values.on, times, args: ["--at-once", String(atOnce), "--limit", values.limit], signal, told })
-    : { jobs: [], unjudged: await runTests(dir, chosen, { atOnce, limit, signal, told }) };
+    : { jobs: [], unjudged: await runTests(dir, chosen, { atOnce, limit, signal, told, history }) };
   const round: Round = { at: new Date(began).toISOString(), seconds: Math.round((Date.now() - began) / 1000), jobs, files: judged, unjudged };
   if (values.out) keep({ commit: git("rev-parse", "HEAD").trim(), clean: !git("status", "--porcelain", "--untracked-files=no"), ...round }, values.out);
   if (!values.lines) console.log(report(round));

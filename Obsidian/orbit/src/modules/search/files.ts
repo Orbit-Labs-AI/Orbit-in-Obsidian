@@ -15,7 +15,8 @@ export const UNPACKED_BYTES = 200_000_000;
 
 const STOP = { en: "Reading stopped.", zh: "读取已停止。" };
 const TEXT_ENDINGS = ["txt", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm"] as const;
-const PICTURE_ENDINGS: readonly string[] = ["png", "jpg", "jpeg", "webp", "heic"];
+export const OCR_FORMATS = ["PNG", "JPG", "JPEG", "WebP", "HEIC", "BMP"] as const;
+const PICTURE_ENDINGS = OCR_FORMATS.map(cleanEnding);
 export const OCR_PAGE_LIMIT = 40;
 
 
@@ -126,6 +127,10 @@ function endingOf(path: string) {
 
 function cleanEnding(ending: string) {
   return ending.toLowerCase().replace(/^\./, "");
+}
+
+export function isOcrPicture(path: string) {
+  return PICTURE_ENDINGS.includes(endingOf(path) ?? "");
 }
 
 function damaged() {
