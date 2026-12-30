@@ -14,7 +14,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ## [Unreleased]
 
 ### Fixed
-- **Typing while many drafts are saved**: Each draft is now kept as its own entry in the device store, so a keystroke writes only the draft being typed instead of every saved draft and keeps other drafts safe across a crash.
+
+- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
+- A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
+- Importing again no longer shows the person who reacted to a comment as the one who wrote it.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

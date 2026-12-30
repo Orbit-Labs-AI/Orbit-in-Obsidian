@@ -5,16 +5,17 @@ import { fileRegister } from "../../contracts/document.ts";
 import { transferGuard } from "../../contracts/guard.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { implement, Refusal, type Item, type Point, type Words } from "../../kernel/index.ts";
-import { watchPoint } from "../../shared/points.ts";
+import { watchItems, watchPoint } from "../../shared/points.ts";
 import { discussions, recordOf } from "./format.ts";
 import { classifier, isCurrent, pack, type Moments } from "./pack.ts";
 import { checkStanding } from "./standing.ts";
 
 export default implement(contextModule, async context => {
-  const given = <Data, T>(point: Point<Data, T>): Promise<() => readonly Item<Data, T>[]> => new Promise(ready => {
-    let all: readonly Item<Data, T>[] = [];
-    context.items(point, now => { all = now; ready(() => all); });
-  });
+  const given = async <Data, T>(point: Point<Data, T>) => {
+    const items = watchItems<Item<Data, T>>(context.signal, show => context.items(point, show));
+    await items.ready;
+    return () => items.now;
+  };
   /** Nothing is read before it is known who judges what is private and who knows the notes. */
   const [classifiers, moments, engines, registers, nearby, guards] = await Promise.all([given(privacy), given(noteMoments), given(anchors), given(fileRegister), given(beside), given(transferGuard)]);
   async function first<T>(all: () => readonly Item<unknown, T>[], off: Words): Promise<T> {
