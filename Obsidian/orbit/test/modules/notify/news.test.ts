@@ -11,7 +11,7 @@ import { contract, give, implement, offer, type Module, type Setup, type Stay } 
 import { news } from "../../../src/modules/notify/news.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device, taskModules } from "../task/fixture.ts";
+import { Device, proven, taskModules } from "../task/fixture.ts";
 import { desk } from "../decision/fixture.ts";
 
 const at = "2026-12-30T00:00:00.000Z";
@@ -72,6 +72,8 @@ test("notify.news: each of two people hears the other once, never their own acts
   await meet();
   await ann.close(); await bob.close();
   parts.push({ of: notifyModule, load: () => import("../../../src/modules/notify/index.ts") });
+  ann.modules = [...parts, proven("ann")];
+  bob.modules = [...parts, proven("bob")];
   await ann.open(); await bob.open();
   assert.deepEqual([ann.sent.length, bob.sent.length], [0, 0]);
   await write(ann, "Paper"); await write(bob, "Ink");

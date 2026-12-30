@@ -4,7 +4,7 @@ import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads, RecordProof } from "../../../contracts/identity.ts";
 import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
-import { isCredited, proofNeedsSign, proofOf as proofOfStamps } from "../proof.ts";
+import { creditsProof, proofNeedsSign, proofOf as proofOfStamps } from "../proof.ts";
 import { authorPerson, commentAuthor, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
 
 export interface Writer {
@@ -180,7 +180,7 @@ export function writerOf(
   });
   const words = authorLabel(named);
   const label = sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300);
-  const resolvedPerson = proof && !isCredited(proof) ? null : tools.personOf(stamp);
+  const resolvedPerson = proof && !creditsProof(proof) ? null : tools.personOf(stamp);
   return {
     name: label,
     person: resolvedPerson ? sliceSafe(resolvedPerson, 80) : null,

@@ -4,7 +4,7 @@ import { tasks, type Beside, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Difference, type Item } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { isCredited, proofOf } from "./proof.ts";
+import { creditsProof, proofOf } from "./proof.ts";
 import type { PrivacyCheck } from "./privacy.ts";
 import { projectThread, readable, standingOf, unsettled } from "./rules.ts";
 
@@ -78,7 +78,7 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
           if (context.workspace.kind === "solo" && by?.person !== context.me) return [];
           const proof = proofOf([comment.$.made, comment.$.last], { workspace: context.workspace.kind, private: comment.$.private, identity: reads });
           if (proof.state === "unknown" && proof.why === "loading") throw notReady();
-          const name = isCredited(proof)
+          const name = creditsProof(proof)
             ? by?.agent?.id ?? by?.person ?? context.say({ en: "Unknown", zh: "未知" })
             : context.say({ en: "Somebody not known yet", zh: "尚未识别的人" });
           return [{ name, day: at ?? context.say({ en: "Unknown time", zh: "时间未知" }), text: comment.said.text, private: comment.$.private }];

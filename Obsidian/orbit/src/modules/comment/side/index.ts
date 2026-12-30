@@ -11,7 +11,7 @@ import {
 } from "../../../ui/index.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
-import { isCredited, proofOf as proofOfStamps, threadProofs } from "../proof.ts";
+import { creditsProof, proofOf as proofOfStamps, threadProofs } from "../proof.ts";
 import type { RecordProof } from "../../../contracts/identity.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
@@ -76,7 +76,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
           const made = row.$.made;
           const by = identity?.byline?.(made);
           const proof = proofOfStamps([made, row.$.last], { workspace: stay.workspace.kind, private: row.$.private, identity });
-          if (!isCredited(proof)) continue;
+          if (!creditsProof(proof)) continue;
           if (by?.person && !by.you && !made.by?.agent && !found.has(by.person)) found.set(by.person, { id: by.person, label: env.whoOf(made, [row.$.last], row.$.private).words });
         }
         return [...found.values()];

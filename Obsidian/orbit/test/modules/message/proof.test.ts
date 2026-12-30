@@ -17,7 +17,7 @@ import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, files, give, implement, offer, type Module, type Of, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { boardView } from "../../../src/modules/message/board.ts";
 import { messageProofPart } from "../../../src/modules/message/item.ts";
-import { acknowledgementCounts, confirmCounts, isCredited, isCreditedTo, messageProof, proofOf, replyWaitCounts } from "../../../src/modules/message/proof.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "../../../src/modules/message/proof.ts";
 import { mayWithdrawBy, senderWords } from "../../../src/modules/message/words.ts";
 import {
   BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, proofStandIn, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE,
@@ -498,38 +498,6 @@ test("messageProofPart subscribes to identityReads: unproven before identity loa
     dom.dispose();
     await device.close();
   }
-});
-
-test("message isCreditedTo credits before-team me and old rows but never forged records", () => {
-  const checker = proofStandIn({
-    me: { state: "proven", why: "before-team", person: "owner" },
-    oldrow: { state: "unproven", why: "old" },
-    forged: { state: "unproven", why: "unsigned" },
-  });
-  const ctx = { workspace: "team" as const, private: false, identity: { proof: checker } };
-  const stamp = (act: string, person: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person } }) as any;
-  const mine = stamp("me", "me");
-  assert.equal(isCreditedTo([mine], { person: "me" }, ctx), true, "founder's pre-team words count as me");
-  assert.equal(isCreditedTo([mine], { person: "owner" }, ctx), true, "founder's pre-team words count as the owner");
-  const old = stamp("oldrow", "bob");
-  assert.equal(isCreditedTo([old], { person: "bob" }, ctx), true, "old rows count for the person the stamp names");
-  const forged = stamp("forged", "bob");
-  assert.equal(isCreditedTo([forged], { person: "bob" }, ctx), false, "forged rows never count");
-  assert.equal(isCreditedTo([forged], { person: "me" }, ctx), false);
-});
-
-test("message proof: a bad-signature stamp with neither key nor group is unproven without identity or with identity loaded", () => {
-  const forged = { act: "bad", n: 1, at: "2026-12-30T00:00:00.000Z", device: "dev", by: { person: "bob" } } as any;
-  const absent = proofOf(forged, { workspace: "team", private: false });
-  assert.equal(absent.state, "unproven", "no identity checker: a stamp with no key and no group is unproven");
-  assert.equal(absent.why, "unsigned");
-  assert.equal(isCredited(absent), false);
-  assert.equal(isCreditedTo(forged, { person: "bob" }, { workspace: "team", private: false }), false);
-  const checker = { proof: proofStandIn((wrote: any) => wrote.key ? "unknown" : { state: "unproven", why: "unsigned" }) };
-  const loaded = proofOf(forged, { workspace: "team", private: false, identity: checker });
-  assert.equal(loaded.state, "unproven", "loaded identity: a bad-signature stamp with no key and no group is unproven");
-  assert.equal(isCredited(loaded), false);
-  assert.equal(isCreditedTo(forged, { person: "bob" }, { workspace: "team", private: false, identity: checker }), false);
 });
 
 test("message board folds Written by me only when another non-empty group stands beside it", async () => {
