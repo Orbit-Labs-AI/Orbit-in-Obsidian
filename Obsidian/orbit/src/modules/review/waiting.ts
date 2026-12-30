@@ -11,7 +11,7 @@ import type { Names } from "./names.ts";
 import { standingOf, type ReviewNow, type Reviews } from "./read.ts";
 import { shownHere } from "./state.ts";
 import { offeredOf, type Offering } from "./steps.ts";
-import { toldOf, type Looker, type Told } from "./told.ts";
+import { dueToldOf, toldOf, type Looker, type Told } from "./told.ts";
 
 const FIVE_MINUTES = 5 * 60 * 1_000;
 
@@ -89,7 +89,7 @@ export function waitingReviews(context: Context, reads: Reviews, names: Names): 
               !solo && sender ? { person: sender, agent: null } : null);
           }
         } else if (state === "waiting" || state === "revised") {
-          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, one.note.trim() || null, fromAsker);
+          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, [said(context, dueToldOf(due, looker)), one.note.trim()].filter(Boolean).join(" ") || null, fromAsker);
           else if (!solo && ((one.askedBy?.person === me && (nobodyLeft || backs.length > 0)) || (nobodyLeft && turn.includes(me)))) {
             push("settle", `${round}:settle:${digest(JSON.stringify(backs.length ? backs : ["nobody"]))}`, context.say(settleWords), fromAsker);
           }

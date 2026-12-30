@@ -90,6 +90,9 @@ export function toldOf(now: Standing, looker: Looker, { reason: why = true }: { 
   return done.length ? wait("partly", { people: named(turn), done: named(done) }) : wait("others", { people: named(turn) });
 }
 
+/** The day alone, for a row that already names who asks and what for. */
+export const dueToldOf = (due: Day | null, { today }: Pick<Looker, "today">): Told | null => due ? { words: { zh: "{day}截止。", en: "Due {day}." }, with: { day: dayOf(due, today) } } : null;
+
 export function shortToldOf(now: Standing, looker: Looker): Told | null {
   const { state, turn } = now, { me, solo } = looker, named = (all: readonly string[]) => peopleOf(all, looker);
   const who = (is: Standing["people"][number]["is"]) => solo ? [me] : now.people.filter(one => one.is === is).map(one => one.person);
