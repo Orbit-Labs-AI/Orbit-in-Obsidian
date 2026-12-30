@@ -1,9 +1,20 @@
 import { conclude, createDecision, decisions, getDecision, startVote, vote, type DecisionKey } from "../../../src/contracts/decision.ts";
-import { agentEntry, contract, implement, type Caller, type Context, type FieldOf, type Module, type Of, type Operation, type Options, type Stay } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, give, implement, type Caller, type Context, type FieldOf, type Module, type Of, type Operation, type Options, type Stay } from "../../../src/kernel/index.ts";
+import { members, type Member, type Members } from "../../../src/contracts/identity.ts";
 import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+const ann: Member = { key: "ann", name: "Ann", also: [], ids: ["ann"], hue: 0, me: false, left: false, stands: "confirmed" };
+const bob: Member = { key: "bob", name: "Bobby", also: ["B"], ids: ["bob"], hue: 0, me: false, left: false, stands: "confirmed" };
+const teamMembers: readonly Member[] = [ann, bob];
+const directory: Members = {
+  list: () => teamMembers, of: id => teamMembers.find(person => person.ids.includes(id)) ?? null,
+  groups: () => [], folder: () => null,
+};
+const identityOf = contract({ id: "identity", points: [members], gives: [give(members, { id: "identity.members", feature: "identity.members", data: {} })] });
+export const roster: Module = { of: identityOf, load: async () => ({ default: implement(identityOf, () => ({ gives: { "identity.members": directory } })) }) };
 
 export class Clock extends World {
   override run(until = this.now + 300) { return super.run(until); }

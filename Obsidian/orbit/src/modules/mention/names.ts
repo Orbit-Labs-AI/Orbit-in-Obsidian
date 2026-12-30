@@ -134,18 +134,18 @@ export function fieldTree(): (text: string) => MarkdownTree {
 
 export const nowhere: Look = { place: () => null, is: () => "unknown" };
 
-export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
+export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved, ranges?: readonly Span[]): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
   const found: Read[] = [], unclear: Unclear[] = [];
   const seen = new Set<Block>();
-  for (const match of tree.text.matchAll(/@|obsidian:\/\/orbit\?/g)) {
-    const block = tree.blockAt(match.index);
-    if (!block || seen.has(block)) continue;
+  const visit = (index: number): void => {
+    const block = tree.blockAt(index);
+    if (!block || seen.has(block)) return;
     seen.add(block);
     let quoted = false;
     for (let parent = tree.locate(block).parent; parent; parent = tree.locate(parent).parent) {
       if (parent.kind === "quote") quoted = true;
     }
-    if (block.kind === "properties" || block.kind === "code" || block.kind === "formula" || block.kind === "comment") continue;
+    if (block.kind === "properties" || block.kind === "code" || block.kind === "formula" || block.kind === "comment") return;
     const own = tree.locate(block).own;
     if (leaf(block) || block.kind === "heading" || block.kind === "callout") {
       const text = tree.text.slice(own.from, own.to), at = (span: Span): Span => ({ from: span.from - own.from, to: span.to - own.from });
@@ -159,8 +159,38 @@ export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved
         else if (target) found.push({ from, to, target, block, quoted });
       }
     }
+  };
+  if (ranges) {
+    for (const range of ranges) {
+      const slice = tree.text.slice(range.from, range.to);
+      for (const match of slice.matchAll(/@|obsidian:\/\/orbit\?/g)) visit(range.from + match.index!);
+    }
+  } else {
+    for (const match of tree.text.matchAll(/@|obsidian:\/\/orbit\?/g)) visit(match.index!);
   }
   return { names: found.sort((a, b) => a.from - b.from), unclear: unclear.sort((a, b) => a.from - b.from) };
+}
+
+export function touched(tree: MarkdownTree, spans: readonly Span[]): readonly Span[] {
+  const length = tree.text.length, ranges: Span[] = [];
+  if (!length) return ranges;
+  for (const span of spans) {
+    const from = Math.max(0, Math.min(span.from, length)), to = Math.max(from, Math.min(span.to, length));
+    for (const at of [from - 1, from, to - 1, to]) {
+      if (at < 0 || at >= length) continue;
+      const block = tree.blockAt(at);
+      if (!block) continue;
+      const { from: start, to: end } = tree.locate(block);
+      ranges.push({ from: start, to: end });
+    }
+  }
+  const merged: { from: number; to: number }[] = [];
+  for (const range of ranges.sort((a, b) => a.from - b.from)) {
+    const last = merged.at(-1);
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else merged.push({ from: range.from, to: range.to });
+  }
+  return merged;
 }
 
 const MARKUP = /[\\`$%<>[\]*~=#^|]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=www)\.|:(?=\/\/)|(?<=mailto):/giu;

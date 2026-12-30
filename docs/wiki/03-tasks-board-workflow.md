@@ -352,7 +352,9 @@ Turning an automation on, changing it and deleting it are not in this table: the
 
 **Statistics** counts writing, tasks, comments, decisions and reviews over a period and compares it with the one before. Choose a number and follow it over 7, 30, 90 or 365 days; **All numbers** opens the whole set, and **Customize** arranges, hides and restores the widgets on this device. **Copy as CSV** takes the daily rows out.
 
-Every number comes with its definition. **What counts** names what is counted, and an agent reads the same list of definitions. A day without data is shown as missing, never as a measured zero, and an estimate is labelled **Estimated**. A module that is switched off takes its numbers along.
+From the page menu, **Metric pages** composes pages of metric questions; a saved page keeps only the questions and the places of its tiles, and opening it asks again. Personal pages stay on this computer, and shared pages are published for the whole workspace.
+
+Every number comes from one dictionary, each with its name in both languages, version, unit, aggregation, allowed splits, sources and visibility; **What counts** names what is counted, and an agent reads the same definitions. A figure carries one of five states — known, nothing to divide by, incomplete with bounds, its source module off, or unknown — and only a known figure is shown as a number; the other four are never shown as zero. A total for several people is withheld while fewer than four people count, and an individual value is visible only to that person. **Explain** beside a figure shows its formula, definition version, counted numerator and denominator and what is missing, and **Forecast** estimates P50 and P85 completion days from 28 or 56 days of delivery throughput. A day without data is shown as missing, never as a measured zero, and an estimate is labelled **Estimated**. A number whose source module is switched off is shown as such, never as zero.
 
 **Words** separates what you typed, what an agent wrote, what came from outside and what was changed in bulk. **Activity score** puts writing, work outside the editor, checks, tasks and rhythm into one figure and shows its parts, weights, daily limit and points beside it.
 
@@ -366,6 +368,8 @@ In a personal workspace the figures are yours and your agents'. In a team you sw
 | --- | --- |
 | Read the numbers of a period, with the one before | `metrics.list` |
 | Read what each number counts | `metrics.list-definitions` |
+| Query a metric, explain it or forecast completion | `metrics.query`, `metrics.explain`, `metrics.forecast` |
+| Read saved metric pages | `metrics.page-list`, `metrics.page-get` |
 | Open the statistics at a period or a day | `metrics.open` |
 | Read the figures of a member | `metrics.by-member` |
 | Count the commits that Git has not given yet | `metrics.run-count` |

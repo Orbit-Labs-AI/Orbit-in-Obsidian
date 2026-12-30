@@ -82,7 +82,7 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
     const root = join(home, name), device = join(home, name + " device"), road = join(home, name + " road");
     await symlink(server, road);
     await at(home, "clone", "-q", road, root);
-    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"]]) await at(root, "config", key!, value!);
+    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"]]) await at(root, "config", key!, value!);
     await mkdir(device, { recursive: true });
     return { root, device };
   }
