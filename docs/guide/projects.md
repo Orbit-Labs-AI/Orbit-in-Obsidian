@@ -6,7 +6,7 @@ A project gathers the tasks, notes and decisions of one goal. Its page says what
 
 ## Make a project
 
-Run **New project** and give it a name; a name is enough. If you like, say in a few sentences what is to come of it, then create it. What you have typed is kept if you close the page before that.
+Run **New project**, enter a name and press **Create**. You can also describe the goal before you create the project. If you close the window early, run **New project** again and choose **Go on with it** to resume the draft.
 
 You can also make one while you put a task into it, as [Keep track of tasks](tasks.md#divide-a-task-or-let-it-wait) shows.
 
@@ -26,7 +26,7 @@ A project can also follow a flow template. Finishing a task, closing the project
 
 ## See what belongs to it
 
-Press the name of the project in one of its tasks, or **Open project** beside it on the board. The page tells how many of its tasks are done and shows the seven that come next.
+Press the project name in one of its tasks. On a computer, you can also group the board by project, point to a project heading and choose **Open project**. The page tells how many of its tasks are done and shows the seven that come next.
 
 - To add a task, press **New task**, type the title and press Enter. The line stays for the next one; Escape ends it.
 - To see all open tasks of the project, press **All on the board**. With more than seven, the button says how many there are.

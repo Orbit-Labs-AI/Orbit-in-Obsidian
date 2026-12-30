@@ -1797,6 +1797,7 @@
     {
       "id": "projects",
       "group": "work",
+      "walked": "05884ef186e0",
       "en": "Keep a project together",
       "zh": "管理项目",
       "question": {
