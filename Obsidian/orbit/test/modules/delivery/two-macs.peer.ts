@@ -506,11 +506,7 @@ async function questionOnAlice(question: string): Promise<Asking> {
 }
 
 async function checkAnswer(question: string, words: string, expectedCalls: number, credited = "Alice’s helper") {
-  await see("agent reply " + words, async () => {
-    await callOp("sync.now", {});
-    return (await readDialogEntries()).some(entry => entry.text.includes(words) && entry.text.includes(credited));
-  }, { tries: 30, waitMs: 350 });
-  const verified = await hand.run((question: string, words: string) => {
+  const checkStore = () => hand.run((question: string, words: string) => {
     const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
     const collection = orbit.part("comment").of.collections.find((c: { id: string }) => c.id === "comment.comments");
     const rows = [...orbit.store.lookUp.all(collection)];
@@ -518,7 +514,14 @@ async function checkAnswer(question: string, words: string, expectedCalls: numbe
     const replies = rows.filter(row => row.after === asks[0]?.comment && row.$.made.by.agent);
     return asks.length === 1 && replies.length === 1 && replies[0].said.text === words && replies[0].thread === asks[0].thread && replies[0].$.made.by.agent.id === "alphaino";
   }, question, words);
-  if (!verified || providers.answers.length !== expectedCalls) throw new Error("Expected exactly one agent run and one reply to " + question);
+  await see("agent reply " + words, async () => {
+    await callOp("sync.now", {});
+    const placed = (await readDialogEntries()).some(
+      entry => entry.text.includes(words) && entry.text.includes(credited) && !entry.text.includes(question) && !entry.text.includes("Being written"),
+    );
+    return placed && await checkStore();
+  }, { tries: 30, waitMs: 350 });
+  if (!(await checkStore()) || providers.answers.length !== expectedCalls) throw new Error("Expected exactly one agent run and one reply to " + question);
 }
 
 async function afterOutage() {
