@@ -32,7 +32,7 @@ export const idOf = (value: unknown): string => typeof value === "string" ? valu
 export const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
 
 export const words = {
-  state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
+  state: ["状态", "State"], add: ["添加", "Add"], all: ["更多", "More"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
   refused: ["{field}未修改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["操作未完成：{reason}", "Action could not be completed: {reason}"], close: ["知道了", "Understood"],
   loading: ["正在打开…", "Opening…"], away: ["这项内容尚未同步到这台设备。连接同步后会自动出现。", "This item hasn’t synced to this device yet. It will appear automatically once synced."], unknown: ["找不到这一条。它可能已删除，或你没有查看权限。", "This item can’t be found. It may have been deleted, or you may not have permission to view it."],
   deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分暂时无法显示。", "This section could not be displayed."],

@@ -90,7 +90,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(a!, [a!, b!]);
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" twice");
-    await press("All actions"); await press("Next");
+    await press("More"); await press("Next");
     await until((shown: string) => JSON.stringify((0, eval)(`(${shown})`)()) === '["Second","Of the second"]', String(shown));
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type("!");
@@ -143,7 +143,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Undo");
     await are("todo");
     await screen.run((key: TaskKey) => detail.hide(key), secret!);
-    await press("All actions");
+    await press("More");
     await press("Delete");
     await until((key: TaskKey) => detail.get(key) === undefined, report!);
     strictEqual(await screen.run(() => document.querySelector("[role=alertdialog]")), null);
@@ -281,7 +281,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     });
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" half");
-    for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("All actions"); await press("Next"); }, () => press("Close")]) {
+    for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("More"); await press("Next"); }, () => press("Close")]) {
       await leave();
       await until(asked);
       await press("Cancel");
@@ -303,7 +303,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog *")].filter(one => { const { right, width } = one.getBoundingClientRect(); return width > 0 && right > innerWidth + 1; }).map(one => one.className)), []);
     const actions = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-action-row button")].map(one => { const { width, height } = one.getBoundingClientRect(); return { words: one.innerText.trim(), big: Math.min(width, height) >= 44 }; }));
-    deepStrictEqual(actions, ["Add a subtask", "Done", "All actions"].map(words => ({ words, big: true })));
+    deepStrictEqual(actions, ["Add a subtask", "Done", "More"].map(words => ({ words, big: true })));
   }, { width: 360, height: 740, touch: true }));
 
   test("a long text and two hundred subtasks open quickly, and a change of one fact leaves the text, the title and the rows as they stand", t => use(t, async ({ screen, make, open, until }) => {
