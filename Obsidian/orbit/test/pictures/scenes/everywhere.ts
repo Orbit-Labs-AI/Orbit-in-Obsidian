@@ -111,7 +111,28 @@ export default async function everywhere(stage: Stage): Promise<void> {
   await stage.send("Emulation.setDeviceMetricsOverride", { width: 750, height: Math.ceil(r.height + 120), deviceScaleFactor: 2, mobile: false });
   await stage.still();
   r = await stage.rect(".modal.mod-settings");
-  const settingsH = r.height;
+  const panelInk = await stage.hand.run(() => {
+    const modal = document.querySelector<HTMLElement>(".modal.mod-settings")!;
+    const top = modal.getBoundingClientRect().top;
+    let bottom = 0;
+    const walker = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const p = node.parentElement;
+      if (!p || !p.getClientRects().length) continue;
+      const cs = getComputedStyle(p);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const b of range.getClientRects()) if (b.width > 0 && b.height > 0) bottom = Math.max(bottom, b.bottom - top);
+    }
+    for (const el of modal.querySelectorAll<HTMLElement>("button, input, .orbit-setting-find")) {
+      if (el.getClientRects().length) bottom = Math.max(bottom, el.getBoundingClientRect().bottom - top);
+    }
+    return Math.ceil(bottom);
+  });
+  const settingsH = Math.min(r.height, panelInk + 16);
   const settingsClip = { x: Math.round(r.x), y: Math.round(r.y), width: 750, height: settingsH };
   const sa = await shoot(stage, "everywhere-settings", settingsClip);
   console.log("settings dialog " + JSON.stringify(settingsClip) + " audit " + JSON.stringify(sa));
@@ -143,6 +164,10 @@ export default async function everywhere(stage: Stage): Promise<void> {
     }
     return out;
   });
+  const phoneBar = await stage.hand.run(() => {
+    const bars = [...document.querySelectorAll<HTMLElement>(".mobile-navbar, .mobile-toolbar")].filter(e => e.getClientRects().length > 0).map(e => e.getBoundingClientRect()).filter(r => r.height > 0);
+    return bars.length ? Math.ceil(900 - Math.min(...bars.map(r => r.top))) : 0;
+  });
   await phoneLeave(stage);
 
   // 3. Guide on desktop with coach card started by operation
@@ -169,26 +194,39 @@ export default async function everywhere(stage: Stage): Promise<void> {
   const boardM = await measureIntervals(stage, VIEW, ".orbit-card");
   const guideIv = [...boardM.intervals, ...cardM.intervals];
   const vx = boardM.rect.x, vy = boardM.rect.y;
+  const footH = await stage.hand.run(() => {
+    const foot = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line")].filter(e => e.getClientRects().length).at(-1);
+    return foot ? Math.ceil(foot.getBoundingClientRect().height) : 0;
+  });
 
+  const phoneCleanAt = (hp: number): boolean => {
+    const top = hp - phoneBar;
+    for (const { t, b } of phoneIvRows) {
+      if (b <= top - 1 + 0.5) continue;
+      if (t >= top + 2) continue;
+      return false;
+    }
+    return true;
+  };
   const hpCandidates: number[] = [];
   for (let hp = 560; hp <= 900; hp += 1) hpCandidates.push(hp);
   hpCandidates.sort((a, b) => Math.abs(a - 700) - Math.abs(b - 700));
   let pair: { hg: number; hp: number } | null = null;
   for (const hp of hpCandidates) {
-    if (!cleanAt(phoneIvRows, 0, 0, 390, hp)) continue;
+    if (!phoneCleanAt(hp)) continue;
     const hg = hp - settingsH - 20;
-    if (hg < 240) continue;
-    if (!cleanAt(guideIv, vx, vy, 750, hg)) continue;
+    if (hg - footH - 4 < 240) continue;
+    if (!cleanAt(guideIv, vx, vy, 750, hg - footH - 4)) continue;
     if (!(cardR.x >= vx + 4 && cardR.x + cardR.width <= vx + 750 - 8 && cardR.y >= vy + 4 && cardR.y + cardR.height <= vy + hg - 12)) continue;
     pair = { hg, hp };
     break;
   }
   if (!pair) {
-    const pc = hpCandidates.filter(hp => cleanAt(phoneIvRows, 0, 0, 390, hp)).slice(0, 20);
-    const gc = hpCandidates.map(hp => hp - settingsH - 20).filter(hg => cleanAt(guideIv, vx, vy, 750, hg)).slice(0, 20);
-    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
+    const pc = hpCandidates.filter(phoneCleanAt).slice(0, 20);
+    const gc = hpCandidates.map(hp => hp - settingsH - 20).filter(hg => cleanAt(guideIv, vx, vy, 750, hg - footH - 4)).slice(0, 20);
+    throw new Error("no pair; phoneClean=" + JSON.stringify(pc) + " guideCleanHg=" + JSON.stringify(gc) + " footH=" + footH + " phoneBar=" + phoneBar + " cardR=" + JSON.stringify(cardR) + " v=" + JSON.stringify(boardM.rect));
   }
-  console.log("everywhere heights " + JSON.stringify({ settingsH, ...pair }));
+  console.log("everywhere heights " + JSON.stringify({ settingsH, footH, phoneBar, ...pair }));
 
   await fitRect(stage, VIEW, 750, pair.hg, "main");
   const gm2 = await measureIntervals(stage, VIEW, ".orbit-card");

@@ -11,7 +11,7 @@
 | `ask-first` | 请先在 Orbit 中确认要执行的操作。 | 0 |
 | `busy` | 有多项任务正在运行，请在其中一项结束后重试。 | 18 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
-| `changed` | 记录或所选版本在你查看后发生了变化。 | 40 |
+| `changed` | 记录或所选版本在你查看后发生了变化。 | 41 |
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 3 |
 | `erased` | 这条记录已彻底抹除，无法恢复。 | 1 |
 | `failed` | Orbit 无法保存这个私密文件。 | 4 |
@@ -137,6 +137,7 @@
 | `changed` | [`compose.edit-through`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`compose.join`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`compose.move`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
+| `changed` | [`compose.open`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`compose.show`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`compose.split`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
 | `changed` | [`compose.take-out`](compose.zh-CN.md) | 这些块刚被改过，什么也没有动。 |
@@ -270,6 +271,7 @@
 | `empty` | [`compose.edit-through`](compose.zh-CN.md) | 请选择要移动的块。 |
 | `empty` | [`compose.join`](compose.zh-CN.md) | 请选择要移动的块。 |
 | `empty` | [`compose.move`](compose.zh-CN.md) | 请选择要移动的块。 |
+| `empty` | [`compose.open`](compose.zh-CN.md) | 请先选中内容，或把光标放进那一段。 |
 | `empty` | [`compose.show`](compose.zh-CN.md) | 请选择要移动的块。 |
 | `empty` | [`compose.split`](compose.zh-CN.md) | 请选择要移动的块。 |
 | `empty` | [`compose.take-out`](compose.zh-CN.md) | 请选择要移动的块。 |
@@ -551,6 +553,7 @@
 | `no-git` | [`guard.found-team`](guard.zh-CN.md) | 团队空间需要 Git 远程仓库，这个仓库还没有。请先用 Git 建立仓库并连接远程仓库。 |
 | `no-group` | [`identity.delete-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
 | `no-group` | [`identity.update-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
+| `no-headings` | [`compose.open`](compose.zh-CN.md) | 这篇笔记没有小标题，无法拆分。 |
 | `no-headings` | [`compose.split`](compose.zh-CN.md) | 这篇笔记没有可以拆分的小标题。 |
 | `no-home` | [`agent.create-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
 | `no-home` | [`agent.receive-request`](agent.zh-CN.md) | 这台设备上没有这个 Agent |
@@ -599,6 +602,7 @@
 | `no-note` | [`compose.edit-through`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`compose.join`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`compose.move`](compose.zh-CN.md) | 没有这篇笔记。 |
+| `no-note` | [`compose.open`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`compose.show`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`compose.split`](compose.zh-CN.md) | 没有这篇笔记。 |
 | `no-note` | [`compose.take-out`](compose.zh-CN.md) | 没有这篇笔记。 |
@@ -955,6 +959,7 @@
 | `on-its-way` | [`review.send-back`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `on-its-way` | [`review.submit`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `one-answer` | [`decision.vote`](decision.zh-CN.md) | 只能选一个 |
+| `one-block` | [`compose.open`](compose.zh-CN.md) | 一次只能显示一段，请只选一段。 |
 | `only-pull` | [`forge.update-item`](forge.zh-CN.md) | 只有拉取请求可以这样做。 |
 | `only-self` | [`metrics.explain`](metrics.zh-CN.md) | 个人的指标只有本人可以查看；团队合计请用“全体”。 |
 | `only-self` | [`metrics.forecast`](metrics.zh-CN.md) | 个人的指标只有本人可以查看；团队合计请用“全体”。 |

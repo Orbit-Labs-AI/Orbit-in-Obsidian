@@ -1,11 +1,11 @@
 import { boardLimits, listBoard, type BoardAnswer, type BoardView, type Head, type Name } from "../../contracts/board.ts"
-import type { IdentityReads } from "../../contracts/identity.ts"
 import { projects as projectRecords, type ProjectKey } from "../../contracts/project.ts"
 import { tasks as taskRecords, type DeletedPlace, type TaskKey, type TieSources } from "../../contracts/task.ts"
 import { Refusal, type Json, type Look } from "../../kernel/index.ts"
 import { nameAuthor } from "../../shared/author.ts"
 import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
+import type { IdentityReads } from "../../contracts/identity.ts"
 import { placeBeyond } from "./belongs.ts"
 import { noteFiles } from "./notes.ts"
 import { boardRows } from "./rows/rows.ts"
@@ -101,7 +101,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
     beforeMove: one.beforeMove && look.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
   }]))
   const scope = look.by.person !== context.me ? "shared" : undefined, notes = noteFiles(context.ties.register, look)
-  const { items } = new Tasks([...look.all(taskRecords, scope)], { look, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
+  const { items } = new Tasks([...look.all(taskRecords, scope)], { look, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces, identity: context.identity })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => look.nameOf(key as never) }).name)
   const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({

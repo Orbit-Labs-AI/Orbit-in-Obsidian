@@ -1,3 +1,4 @@
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { listMoves, openPreview, retryMove, states, type Listed } from "../../contracts/lifecycle.ts";
 import type { Screen, Stay } from "../../kernel/index.ts";
 import {
@@ -7,11 +8,15 @@ import {
 export async function showMoves(screen: Screen, stay: Stay) {
   const rows = state<readonly Listed[]>([]);
   const reload = async () => {
+    if (screen.signal.aborted) return;
     const { out } = await stay.call(listMoves, { limit: 100 });
     if (!screen.signal.aborted) rows.value = out.rows;
   };
   await reload();
   if (screen.signal.aborted) return;
+  const again = () => { void Promise.resolve().then(reload); };
+  if (typeof stay.on === "function") stay.on(identityChanged, again);
+  if (typeof stay.items === "function") stay.items(identityReads, again);
 
   mount(screen, stay, ui => () => [
     rows.value.length === 0

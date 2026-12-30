@@ -67,7 +67,7 @@ sequenceDiagram
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere.
+A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere. In a team, a small shield beside a comment or a message means that Orbit could not confirm the device that wrote it; [Identity](02-sync-history-security.md#identity-identity) says what follows from that.
 
 Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The sidebar lists every thread of the note in the order of the text. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
 

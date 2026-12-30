@@ -20,13 +20,13 @@ GitHub 上的空白议题已关闭，以确保每份报告都包含复现所需�
 
 ## 平台支持状态
 
-Orbit 要求的最低 Obsidian 版本为 `1.15.0`（见 `Obsidian/orbit/manifest.json`），清单中的 `isDesktopOnly` 为 false。`npm run typecheck` 还会运行 `Obsidian/orbit/scripts/mobile.ts` 进行移动端类型检查。下表区分声明兼容与实测验证范围。按功能逐项生成的平台差异（源自 `src/modules/*/features.ts`）见[各平台可用性](docs/reference/platforms.zh-CN.md)与[验证状态](docs/release-notes/0.1.0-dev.24.zh-CN.md#验证状态)。
+Orbit 要求的最低 Obsidian 版本为 `1.15.0`（见 `Obsidian/orbit/manifest.json`），清单中的 `isDesktopOnly` 为 false。`npm run typecheck` 还会运行 `Obsidian/orbit/scripts/mobile.ts` 进行移动端类型检查。当前版本试过什么，见[怎样测试的](docs/release-notes/0.1.0-dev.24.zh-CN.md#验证状态)；每项功能在各平台上的差别，见[各平台支持情况](docs/reference/platforms.zh-CN.md)。
 
 | 平台 | 状态 | 已验证范围与当前限制 |
 | --- | --- | --- |
-| macOS | 主要桌面目标 | 主要开发环境与本地 Obsidian 应用测试宿主。任务、评论、审阅、导出、设置和隔离测试仓库均在 macOS 上运行检查。尚未记录使用经校验的正式发布包完成安装的验证结果。 |
-| Windows | 支持的桌面目标，验证尚不完整 | `src/platform/desktop/` 中已有桌面打包代码以及 Windows 路径、进程与原子写入处理，`.github/workflows/windows-app.yml` 也定义了 Windows 上的 Obsidian 应用检查。但在 2026-12-30 查看的近期托管工作流运行均为跳过状态，尚未在 Windows 硬件上用正式发布包完成完整人工走查。 |
-| Linux | 可运行桌面构建，人工验证尚不完整 | 使用同一插件产物，并提供 Linux 安装启动脚本（`install.sh`）。Linux 已用于自动化构建与测试，但用打包发布物完成完整人工走查仍待执行。在 Windows 或 Linux 导出 PDF 时，如有需要请在 **中日韩字体** 下选择对应字体。 |
+| macOS | 主要的桌面系统 | Orbit 在这里开发，完整的测试也在这里的真实 Obsidian 应用中运行。 |
+| Windows | 支持，但还没有人在 Windows 电脑上亲手试用过 | 插件在 `src/platform/desktop/` 中单独处理 Windows 的路径、进程和文件写入，`.github/workflows/windows-app.yml` 会在托管的 Windows 电脑上用 Obsidian 检查它。 |
+| Linux | 支持，但还没有人亲手完整走过一遍 | 插件相同，用 `install.sh` 安装。构建和自动测试会在 Linux 上运行。在 Windows 或 Linux 上导出 PDF 时，如果缺字，请在**中日韩字体**下选择字体。 |
 | iOS（iPhone） | 未用正式发布包在实体设备上验证 | 移动端类型检查随 `npm run typecheck` 运行，界面适配手机抽屉与底部面板。Git 子进程、本地模型服务、向量语义搜索和外部 Agent 程序改由电脑承担；手机使用关键词搜索与网页模型接口。移动端 PDF 导出依赖 Obsidian `1.16` 及以上版本的原生打印能力，并受相应平台限制。 |
 | iPadOS（iPad） | 未用正式发布包在实体设备上验证 | 触控布局、个人仓库的 Obsidian Sync、Word 与 Markdown 导出以及网页模型 AlphainO 调用均已声明支持平板。Git 同步、本地模型服务与向量搜索模型仍在电脑上运行；PDF 导出在 Obsidian `1.16` 及以上版本使用原生打印，不支持 CSS 页眉页脚。使用正式发布包的 iPad 实机验证仍待完成。 |
 | Android | 暂停 | 项目负责人已暂停 Android 的主动开发与模拟器测试。当前发布计划不依赖 Android 验证，在测试恢复前不声明支持 Android。 |

@@ -43,7 +43,7 @@ function returning(context: Context, work: Work, hasFiles: boolean, keys: readon
   for (const { row, gone } of candidates) {
     const files = (row.home ? [row.home.file, ...row.files] : row.files).filter(file => matches.has(file));
     if (!files.length) continue;
-    const allowed = rights(context, look, look.by, row, gone).may(gone ? "restore" : "unarchive");
+    const allowed = rights(context, look, look.by, row, gone, work.identity).may(gone ? "restore" : "unarchive");
     let along: readonly Task[] = [];
     if (gone && allowed) {
       trash ??= new Trash(work, look, trashRows);
@@ -161,7 +161,7 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
     if (action === "restore") return returning(context, work, hasFiles, keys, look);
     const matches = new Set<string>(keys);
     const hit = (file: FileKey) => matches.has(file);
-    const may = fileRights(context, look, action);
+    const may = fileRights(context, look, action, work.identity);
     const seenPrivate = new Map<FileKey, boolean | null>();
     const isPrivateOf: PrivateOf = file => {
       let personal = seenPrivate.get(file);
@@ -225,7 +225,7 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
       const along = !stays && index && parentsWithChildren!.has(row.key)
         ? goingWith(row, index, (one, act) => {
           if (act === "delete") return taskRights.delete.from.includes(one.status) && allowedFor(one).yes;
-          return index.children.has(one.key) && rights(context, look, look.by, one).may(act);
+          return index.children.has(one.key) && rights(context, look, look.by, one, false, work.identity).may(act);
         }).along
         : noAlong;
       found.push(new DeleteRef(row, matched, stays, along));

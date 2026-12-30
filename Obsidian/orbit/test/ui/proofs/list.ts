@@ -748,4 +748,82 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(seen, { nameCut: true, afterWhole: true, afterText: "进行中", factWhole: true });
   } },
+  { name: "in a narrow list with actions a long end moves below the name, and a day still ends the first line", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      orbit.clear();
+      type Row = { readonly id: string; readonly name: string; readonly end: string };
+      const rows: readonly Row[] = [
+        { id: "en", name: "Please check the budget before Friday", end: "Alexander Hoffmann, 25 minutes ago" },
+        { id: "zh", name: "请在周五前核对预算", end: "尚未认识的人，刚刚" },
+      ];
+      const act = (id: string) => ({ id, icon: "trash-2", label: ["删除", "Delete"] as const, onPress: () => {} });
+      const draw = (place: string, width: number, given: readonly Row[]) => orbit.stand(place, () => orbit.list<Row>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place, rows: given, id: row => row.id, name: row => row.name,
+        facts: [{ id: "when", name: ["时间", "When"] as const, width, end: true, draw: row => row.end }],
+        actions: () => [act("a"), act("b")], onOpen: () => {},
+      }), "width:245px");
+      draw("narrow-end-a", 184, rows);
+      draw("narrow-end-b", 104, [{ id: "day", name: "重画潮汐图", end: "1月4日周一" }]);
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const parts = (place: string) => [...document.querySelectorAll<HTMLElement>(`#${place} .orbit-list-line`)].map(row => {
+        const line = row.getBoundingClientRect(), words = row.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect();
+        const under = row.querySelector<HTMLElement>(".orbit-list-under"), end = row.querySelector<HTMLElement>(".orbit-list-fact[data-end]")!, box = end.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(end.lastChild!);
+        const text = [...range.getClientRects()].filter(one => one.width > 0 && one.height > 0);
+        return {
+          id: row.dataset.id!, row: Math.round(line.width * 10) / 10, high: Math.round(line.height * 10) / 10, edge: Math.round(line.right),
+          name: [Math.round(words.left), Math.round(words.top), Math.round(words.right), Math.round(words.bottom)] as const,
+          end: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)] as const,
+          lines: new Set(text.map(one => Math.round(one.top))).size, under: under !== null,
+        };
+      });
+      return { a: parts("narrow-end-a"), b: parts("narrow-end-b") };
+    });
+    assert.equal(seen.a.length, 2, JSON.stringify(seen));
+    for (const row of seen.a) {
+      assert.ok(row.under && row.name[2] - row.name[0] > row.row / 2, `the name of ${row.id} has ${row.name[2] - row.name[0]} of ${row.row}: ${JSON.stringify(seen)}`);
+      assert.ok(row.name[1] < row.end[1] && row.name[3] <= row.end[1] + 1, `the end of ${row.id} does not stand below the name: ${JSON.stringify(seen)}`);
+      assert.ok(Math.abs(row.end[0] - row.name[0]) <= 1, `the end of ${row.id} does not begin below the first letter: ${JSON.stringify(seen)}`);
+    }
+    const day = seen.b[0]!;
+    assert.ok(!day.under && day.lines === 1, `the day leaves its first line: ${JSON.stringify(seen)}`);
+    assert.ok(Math.abs(day.end[2] - day.edge) <= 1, `the day ends at ${day.end[2]}, the row at ${day.edge}: ${JSON.stringify(seen)}`);
+    assert.ok(Math.abs((day.end[1] + day.end[3]) / 2 - (day.name[1] + day.name[3]) / 2) <= 2, `the day stands on the name's line: ${JSON.stringify(seen)}`);
+  } },
+  { name: "a name stays whole before its path is cut, and in a narrow row a name and a name that waits keep six letters", async run({ screen }) {
+    for (const width of [960, 520] as const) {
+      await screen.size(1100, 800, false);
+      await screen.run((width: number) => {
+        const { createElement } = orbit, steps = [
+          { id: "p", name: ["长江口海岸候鸟手册", "Spring bird guide"] as const },
+          { id: "1", name: ["交付《长江口海岸候鸟手册》第一版给印厂", "Hand the first edition of the guide to the printer"] as const },
+          { id: "2", name: ["定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位", "Finish chapter three: 28 species pages, checked one by one"] as const },
+        ];
+        orbit.clear();
+        orbit.stand("path-name", () => orbit.list<string>({
+          label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-name", rows: ["a", "w"], id: row => row,
+          name: row => row === "a" ? "写勺嘴鹬的图注" : "定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位",
+          after: row => row === "a" ? createElement(orbit.StateMark, { state: "in-progress", words: "shown" }) : createElement(orbit.StateMark, { state: "waiting", label: ["等“定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位”完成", "Waits for chapter three to be finished"] }),
+          belongs: () => createElement(orbit.Path, { steps }),
+          facts: [{ id: "due", name: ["截止日期", "Due"] as const, width: 168, end: true, draw: () => "1月2日周六截止" }],
+          onOpen: () => {},
+        }), `width:${width}px`);
+      }, width);
+      await screen.rest(80);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#path-name .orbit-list-line")].map(row => {
+        const name = row.querySelector<HTMLElement>(".orbit-list-words")!, after = row.querySelector<HTMLElement>(".orbit-list-after")!, belongs = row.querySelector<HTMLElement>(".orbit-list-belongs")!;
+        const size = parseFloat(getComputedStyle(name).fontSize);
+        return { id: row.dataset.id!, nameEm: Math.round(name.getBoundingClientRect().width / size * 100) / 100, nameWhole: name.scrollWidth <= name.clientWidth + 1, afterWhole: after.scrollWidth <= after.clientWidth + 1, pathCut: belongs.scrollWidth > belongs.clientWidth + 1 };
+      }));
+      const named = seen.find(row => row.id === "a")!, waits = seen.find(row => row.id === "w")!;
+      assert.ok(named.nameEm >= 6, `at ${width} px the name has ${named.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(waits.nameEm >= 6, `at ${width} px the waiting row's name has ${waits.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(named.afterWhole, `at ${width} px the state is cut: ${JSON.stringify(named)}`);
+      if (width === 960) assert.deepEqual({ nameWhole: named.nameWhole, pathCut: named.pathCut }, { nameWhole: true, pathCut: true }, JSON.stringify(named));
+    }
+  } },
 ];

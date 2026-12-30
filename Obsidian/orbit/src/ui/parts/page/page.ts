@@ -185,8 +185,10 @@ export const Page = component({
   });
 
   const cut = () => {
-    const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!;
-    return words.scrollWidth > words.clientWidth + 1;
+    const at = title.current!, words = at.querySelector<HTMLElement>(".orbit-button-words") ?? at;
+    const range = at.ownerDocument.createRange();
+    range.selectNodeContents(words);
+    return range.getBoundingClientRect().width > words.getBoundingClientRect().width + 0.01;
   };
   const writing = (at: HTMLElement) => Boolean(at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement));
   const narrow = (at: HTMLElement, line: RefObject<HTMLElement | null>, mark: "fold" | "turn", from: number, most: number, fits: () => boolean) => {
@@ -204,7 +206,8 @@ export const Page = component({
     /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
     const phone = ui.host.hands.peek().form === "phone";
     const size = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font}`;
-    const now = `${size} ${line.textContent} ${second.current?.textContent}`;
+    /** Counted as drawn: folding hides buttons without removing them, so a second call without a change returns here. */
+    const now = `${size} ${line.querySelectorAll("button").length} ${line.textContent} ${second.current?.textContent}`;
     if (measured === now || writing(at) && measuredSize === size) return;
     measured = now;
     measuredSize = size;
@@ -280,7 +283,7 @@ export const Page = component({
     if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
     const guide = ui.host.guide, link = guideHere;
-    if (guide && link && step() >= FOLDS.tools && !root.current?.querySelector(".orbit-empty-state[data-guide-word]")) lines.push({ id: "page.guide", label: GUIDE_WORD, icon: "circle-help", section: "change", order: 40, onPress: from => guide.open({ page: link.page, section: link.section }, from.event) });
+    if (guide && link && step() >= FOLDS.search && !root.current?.querySelector(".orbit-empty-state[data-guide-word]")) lines.push({ id: "page.guide", label: GUIDE_WORD, icon: "circle-help", section: "change", order: 40, onPress: from => guide.open({ page: link.page, section: link.section }, from.event) });
     return [...lines, ...acted, ...(typeof more === "function" ? more() : more)];
   });
   const others = Object.assign((from: From) => {

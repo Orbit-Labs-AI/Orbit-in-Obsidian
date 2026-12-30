@@ -11,7 +11,7 @@ Refusal codes declared by the kernel and by module operations.
 | `ask-first` | Confirm the proposed action in Orbit before it runs. | 0 |
 | `busy` | Several runs are active. Try again when one finishes. | 18 |
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
-| `changed` | The record or the selected version has changed since you reviewed it. | 40 |
+| `changed` | The record or the selected version has changed since you reviewed it. | 41 |
 | `conflict` | Choose between the competing values before approving this record. | 3 |
 | `erased` | This record was erased for good and cannot be restored. | 1 |
 | `failed` | Orbit could not save this private file. | 4 |
@@ -137,6 +137,7 @@ Refusal codes declared by the kernel and by module operations.
 | `changed` | [`compose.edit-through`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`compose.join`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`compose.move`](compose.md) | The blocks changed. Nothing moved. |
+| `changed` | [`compose.open`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`compose.show`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`compose.split`](compose.md) | The blocks changed. Nothing moved. |
 | `changed` | [`compose.take-out`](compose.md) | The blocks changed. Nothing moved. |
@@ -270,6 +271,7 @@ Refusal codes declared by the kernel and by module operations.
 | `empty` | [`compose.edit-through`](compose.md) | Choose blocks to move. |
 | `empty` | [`compose.join`](compose.md) | Choose blocks to move. |
 | `empty` | [`compose.move`](compose.md) | Choose blocks to move. |
+| `empty` | [`compose.open`](compose.md) | Select text first, or put the cursor in the paragraph. |
 | `empty` | [`compose.show`](compose.md) | Choose blocks to move. |
 | `empty` | [`compose.split`](compose.md) | Choose blocks to move. |
 | `empty` | [`compose.take-out`](compose.md) | Choose blocks to move. |
@@ -551,6 +553,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-git` | [`guard.found-team`](guard.md) | A team workspace needs a Git remote, and this vault has none yet. Create a Git repository and connect a remote first. |
 | `no-group` | [`identity.delete-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-group` | [`identity.update-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
+| `no-headings` | [`compose.open`](compose.md) | This note has no headings to split at. |
 | `no-headings` | [`compose.split`](compose.md) | This note has no headings to split at. |
 | `no-home` | [`agent.create-request`](agent.md) | This agent isn’t on this device |
 | `no-home` | [`agent.receive-request`](agent.md) | This agent isn’t on this device |
@@ -599,6 +602,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-note` | [`compose.edit-through`](compose.md) | There is no such note. |
 | `no-note` | [`compose.join`](compose.md) | There is no such note. |
 | `no-note` | [`compose.move`](compose.md) | There is no such note. |
+| `no-note` | [`compose.open`](compose.md) | There is no such note. |
 | `no-note` | [`compose.show`](compose.md) | There is no such note. |
 | `no-note` | [`compose.split`](compose.md) | There is no such note. |
 | `no-note` | [`compose.take-out`](compose.md) | There is no such note. |
@@ -955,6 +959,7 @@ Refusal codes declared by the kernel and by module operations.
 | `on-its-way` | [`review.send-back`](review.md) | This note is still syncing. Try again in a moment. |
 | `on-its-way` | [`review.submit`](review.md) | This note is still syncing. Try again in a moment. |
 | `one-answer` | [`decision.vote`](decision.md) | Only one answer is allowed |
+| `one-block` | [`compose.open`](compose.md) | Only one paragraph can be shown at a time. Select just one. |
 | `only-pull` | [`forge.update-item`](forge.md) | Only a pull request can do this. |
 | `only-self` | [`metrics.explain`](metrics.md) | Individual metrics are visible only to that person; ask for everyone for a team total. |
 | `only-self` | [`metrics.forecast`](metrics.md) | Individual metrics are visible only to that person; ask for everyone for a team total. |

@@ -5,7 +5,8 @@ import { createTask, getDescription, getTask, submitTask, taskItem, tasks, updat
 import { agentEntry, contract, implement, resolveConflict, undo, type Act, type AgentEntry, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device, only, taskModules, two } from "./fixture.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { Device, only, proofSeat, taskModules, two } from "./fixture.ts";
 
 async function pair(t: TestContext, first = {}) {
   const scene = await two(first);
@@ -133,8 +134,9 @@ test("choosing the submission in an offline status conflict preserves the submit
   }
 });
 
-test("an imported task without an author is not credited to the importer, and a known author survives", async t => {
-  const world = new World(35), device = new Device(world, taskModules, "gh-importer");
+test("an imported task without an author is not credited to the importer, and a known author survives unless the import is forged", async t => {
+  let why: "old" | "unsigned" = "old";
+  const world = new World(35), device = new Device(world, [...taskModules, proofSeat("gh-importer", proofStandIn(() => ({ state: "unproven", why })))], "gh-importer");
   const orbit = await device.open(), { me, store } = orbit;
   t.after(() => device.close());
   await world.finish(orbit.part("task").start());
@@ -148,13 +150,31 @@ test("an imported task without an author is not credited to the importer, and a 
       by: me.by, via: "window", op: createTask.id,
       do: [{ in: tasks.id, id: item, seen: [], made: true, set, old: { from: "dev23", place, sum, ...(by && at && { by, at }) } }],
     }));
-    const { out } = await world.finish(me.call(listChanges, { item }));
-    assert.equal(out.changes.length, 1);
-    assert.equal(out.changes[0]?.act, act);
-    assert.equal(out.changes[0]?.by?.person ?? null, by?.person ?? null);
-    assert.equal(out.changes[0]?.at, at ?? null);
+    for (const [reason, author] of [["old", by?.person ?? null], ["unsigned", null]] as const) {
+      why = reason;
+      const { out } = await world.finish(me.call(listChanges, { item }));
+      assert.equal(out.changes.length, 1);
+      assert.equal(out.changes[0]?.act, act);
+      assert.equal(out.changes[0]?.by?.person ?? null, author);
+      assert.equal(out.changes[0]?.at, at ?? null);
+    }
     assert.equal((await world.finish(me.call(getTask, { task: item }))).out.said, null);
   }
+});
+
+test("the history of a much-edited task credits each superseded edit by its own stamp, without rereading the log", async t => {
+  const world = new World(36), forged = new Set<string>();
+  const device = new Device(world, [...taskModules, proofSeat("ada", proofStandIn(wrote => forged.has(wrote.act!) ? { state: "unproven", why: "mismatch" } : undefined))], "ada");
+  const orbit = await device.open(), { me, store } = orbit;
+  t.after(() => device.close());
+  await world.finish(orbit.part("task").start());
+  const asOf = t.mock.method(store.archive, "asOf"), acts: string[] = [];
+  const [item] = (await world.finish(me.call(createTask, { title: "Draft 0" }))).out.tasks as [TaskKey];
+  for (const title of ["Draft 1", "Draft 2", "Draft 3"]) acts.push((await world.finish(me.call(updateTask, { tasks: [item], set: { title } }))).act!);
+  forged.add(acts[1]!);
+  const { out } = await world.finish(me.call(listChanges, { item }));
+  assert.deepEqual(acts.map(act => out.changes.find(one => one.act === act)?.by?.person ?? null), ["ada", null, "ada"]);
+  assert.equal(asOf.mock.callCount(), 0);
 });
 
 function take(field: "title" | "description", shown: Seen, before: unknown) {

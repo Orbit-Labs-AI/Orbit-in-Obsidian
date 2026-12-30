@@ -2,19 +2,20 @@ import { isActive, requests } from "../../contracts/agent.ts";
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { act, openItem, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
 import { registerChanged, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, mayWithdraw, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
   type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { h, ItemLink, mount, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { h, ItemLink, mount, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  formatMoment, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  formatMoment, mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -142,7 +143,9 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
           }
           if (key.startsWith("message:")) {
             const other = stay.get(messages, key as MessageKey);
-            if (other && messageConcern(other, { person: stay.me }, mine, stay, stay.workspace.kind === "solo") !== null) {
+            const idReads = identity();
+            const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, stay.workspace.kind);
+            if (other && messageConcern(other, { person: stay.me }, mine, stay, stay.workspace.kind === "solo", waitCounts, { identity: idReads, workspace: stay.workspace.kind }) !== null) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "message", title: other.title, hang: true, onOpen: () => open(key) }),
               });
@@ -164,6 +167,42 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
   };
 }
 
+export function messageProofPart(deps: ItemDeps): { readonly draw: Draw } {
+  return {
+    draw(screen, stay) {
+      mount(screen, stay, surface => {
+        const key = (screen.input as { readonly item: MessageKey }).item;
+        const live = surface.live<Message>(messages, { where: (row: Message) => row.message === key });
+        const idNow = state<IdentityReads | undefined>(deps.identity());
+        surface.life.own(stay.items(identityReads, items => {
+          const item = items[0];
+          if (!item) { idNow.value = undefined; return; }
+          if (item.code) { idNow.value = item.code; return; }
+          void item.load().then(code => { if (!surface.life.ended) idNow.value = code; }, () => {});
+        }));
+        const tick = state(0);
+        stay.on(identityChanged, () => { tick.value += 1; });
+        return () => {
+          void tick.value;
+          void idNow.value;
+          const row = live.value[0];
+          if (!row) return null;
+          const proof = messageProof(row, { workspace: surface.stay.workspace.kind, private: row.$.private, identity: idNow.value });
+          if (!proof) return null;
+          return h(ProofMark, {
+            key: "proof",
+            proof,
+            mode: "line",
+            onInspect: (signer: string) => {
+              void surface.stay.call(openIdentity, { source: signer }).then(undefined, error => { surface.ground.host.report(error); });
+            },
+          });
+        };
+      });
+    },
+  };
+}
+
 export function messageItemCode(deps: ItemDeps): ItemCode {
   const { context, identity } = deps;
   const findRow = (stay: Stay, key: MessageKey): Message | undefined => stay.get(messages, key) ?? context.deleted(messages, key);
@@ -179,9 +218,15 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           return;
         }
         const alone = stay.workspace.kind === "solo";
-        const mine = mineOf(stay.workspace.kind, stay.me, identity());
+        const idReads = identity();
+        const mine = mineOf(stay.workspace.kind, stay.me, idReads);
         const meBy = { person: stay.me };
-        const concern = messageConcern(row, meBy, mine, stay, alone);
+        const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, stay.workspace.kind);
+        const confirmedFor = (sender: CoSender): boolean => {
+          const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(key, coSenderKey(sender)));
+          return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, sender));
+        };
+        const concern = messageConcern(row, meBy, mine, stay, alone, waitCounts, { identity: idReads, workspace: stay.workspace.kind });
         if (concern === null) {
           show({ fate: "unknown" });
           return;
@@ -190,7 +235,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const target = { entries: [markedAs(key)], ...(row.$.private && { private: true }) };
         const untilMs = standsUntil(row);
-        const markable = !(untilMs <= context.now()) || waitsInInbox(row, meBy, mine, stay, alone, concern, mark);
+        const markable = !(untilMs <= context.now()) || waitsInInbox(row, meBy, mine, stay, alone, concern, mark, { identity: idReads, workspace: stay.workspace.kind });
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
         const bodyText = rawText === row.title.trim() ? "" : row.said.text;
@@ -234,24 +279,25 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords([words.waitingAgentsLine[0].replace("{n}", String(activeAgents.length)), words.waitingAgentsLine[1].replace("{n}", String(activeAgents.length))]) });
         }
         const pendingCo = !alone && !row.$.made.old
-          ? (row.coSenders ?? []).find(one => one.to === "person" && mine(one.person, row.$.made) && stay.get(coSenderConfirms, coSenderConfirmOf(key, coSenderKey(one)))?.confirmed !== true)
+          ? (row.coSenders ?? []).find(one => one.to === "person" && mine(one.person, row.$.made) && !confirmedFor(one))
           : undefined;
         if (pendingCo) {
           lines.push({ words: nameOfWords(words.coSenderPending) });
         }
-        const myWait = !alone ? stay.get(replyWaits, waitOf(key, stay.me)) : undefined;
+        const rawMyWait = !alone ? stay.get(replyWaits, waitOf(key, stay.me)) : undefined;
+        const myWait = rawMyWait && replyWaitCounts(row, rawMyWait, idReads, stay.workspace.kind) ? rawMyWait : undefined;
         if (myWait?.status === "waiting") {
           lines.push({ words: nameOfWords(words.askingYouToReply) });
         }
         const pendingPeople = !alone
-          ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting").map(w => w.person)
+          ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting" && replyWaitCounts(row, w, idReads, stay.workspace.kind)).map(w => w.person)
           : [];
         if (pendingPeople.length > 0) {
           const names = pendingPeople.map(p => stay.nameOf(p));
           lines.push({ words: nameOfWords([words.waitingOnPeople[0].replace("{who}", names.join("、")), words.waitingOnPeople[1].replace("{who}", names.join(", "))]) });
         }
         const acks = !alone
-          ? [...stay.all(acknowledgements)].filter(a => a.message === key)
+          ? [...stay.all(acknowledgements)].filter(a => a.message === key && acknowledgementCounts(idReads, stay.workspace.kind, a))
           : [];
         if (acks.length > 0) {
           const names = acks.map(a => stay.nameOf(a.person));
@@ -299,7 +345,8 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             act: () => act(confirmCoSender, { message: key, confirm: true }, []),
           });
         }
-        if (!alone && concern !== "from-me" && !stay.get(acknowledgements, ackOf(key, stay.me))) {
+        const mineAck = !alone ? stay.get(acknowledgements, ackOf(key, stay.me)) : undefined;
+        if (!alone && concern !== "from-me" && !(mineAck && acknowledgementCounts(idReads, stay.workspace.kind, mineAck))) {
           steps.push({
             id: "got-it",
             name: nameOfWords(words.gotIt),
@@ -319,7 +366,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             act: () => act(endWaiting, { message: key, person: stay.me, as: "replied" }, []),
           });
         }
-        if (!alone && pendingPeople.length > 0 && mayWithdraw(row, meBy, mine)) {
+        if (!alone && pendingPeople.length > 0 && mayWithdrawBy(row, meBy, stay.workspace.kind, idReads)) {
           steps.push({
             id: "end-waiting",
             name: nameOfWords(words.endWaiting),
@@ -329,7 +376,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             act: () => act(endWaiting, { message: key }, []),
           });
         }
-        if (mayWithdraw(row, meBy, mine)) {
+        if (mayWithdrawBy(row, meBy, stay.workspace.kind, idReads)) {
           steps.push({
             id: "withdraw",
             name: withdrawMessage.name,
@@ -372,9 +419,11 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const ctx = namingFor(stay, context, identity());
         if (of === "from" && stay.workspace.kind === "team" && row.coSenders?.length) {
           const base = senderWords(row, ctx);
-          const confirmed = row.coSenders.filter((one: CoSender) =>
-            stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed === true,
-          );
+          const idReads = identity();
+          const confirmed = row.coSenders.filter((one: CoSender) => {
+            const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
+            return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one));
+          });
           if (confirmed.length) {
             const names = confirmed.map((one: CoSender) => one.to === "agent" ? `${stay.nameOf(one.person)}/${one.agent}` : stay.nameOf(one.person));
             return stay.say({ zh: `${base[0]}、${names.join("、")}`, en: `${base[1]}, ${names.join(", ")}` });

@@ -19,6 +19,9 @@ import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { anchor, Device as Member, module, project } from "../task/fixture.ts"
+import { proofStandIn } from "../../../src/shared/record-proof.ts"
+
+const proof = { proof: proofStandIn("proven") }
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
@@ -28,7 +31,7 @@ async function desk(Kind: typeof Alone = Alone) {
   const world = new World(5), device = new Kind(world, [project, anchor, module, ...beside, board], "ada"), orbit: Orbit = await device.open(), { me } = orbit
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0] as TaskKey, row = (key: TaskKey) => me.get(tasks, key)!
-  const seen = (today = "2026-12-29") => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today })
+  const seen = (today = "2026-12-29") => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today, identity: proof })
   const drop = (key: TaskKey, to: Parameters<typeof dropOf>[1], shown = seen(), along = shown.openBelow(key)) => {
     const found = dropOf({ key, status: shown.byKey.get(key)!.row.status }, to, to.status === "done" ? along.map(one => one.key) : [])
     if ("refused" in found) throw new Error(found.refused)
@@ -151,7 +154,7 @@ async function apart() {
 
 test("a day that two people have set apart from each other is marked on the row, before anything else, until one of them sets it again", async () => {
   const { world, desks, meet, ada, bob, key } = await apart(), at = ({ me }: Orbit, due: Task["due"]) => world.finish(me.call(updateTask, { tasks: [key], set: { due } }, { expect: [me.get(tasks, key)!.$.revision] }))
-  const lines = () => desks.map(({ orbit: { me, store } }) => { const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: store.device, workspace: "team", today: "2026-12-29" }); return lineOf({ stay: me, today: { value: "2026-12-29" } } as unknown as Board, items[0]!) })
+  const lines = () => desks.map(({ orbit: { me, store } }) => { const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: store.device, workspace: "team", today: "2026-12-29", identity: proof }); return lineOf({ stay: me, today: { value: "2026-12-29" } } as unknown as Board, items[0]!) })
   await at(ada.orbit, "2027-01-06")
   await at(bob.orbit, "2027-01-10")
   deepStrictEqual(lines(), [null, null])
@@ -221,7 +224,7 @@ test("a task whose parent was deleted stands at the top level, says so and is re
   let places: ReadonlyMap<string, DeletedPlace> = new Map(), all = 0
   me.answer(deletedPlaces, {}, out => { all = out.all; places = new Map(out.places.map(one => [one.key, one])) })
   await world.run()
-  const items = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "solo", today: "2026-12-29", deleted: places }).byKey
+  const items = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "solo", today: "2026-12-29", deleted: places, identity: proof }).byKey
   strictEqual(all, 0)
   const { act } = await world.finish(me.call(deleteTask, { tasks: [book] }, { expect: [me.get(tasks, book)!.$.revision] }))
   await world.run()
@@ -258,7 +261,7 @@ test("#4371: an imported in-review task with unknown acceptor does not credit th
     const set = { title: "Old review", status: "in-review", priority: "none", rank: "s", archived: false }
     const sum = await orbit.store.hash(["book.md", null, null, null, set])
     await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }))
-    const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: mode, today: "2026-12-29" })
+    const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: mode, today: "2026-12-29", identity: proof })
     const line = lineOf({ alone: mode === "solo", stay: me, today: { value: "2026-12-29" }, personOf: (id: string) => id } as unknown as Board, items[0]!)
     strictEqual(line?.label[1], mode === "team" ? "Waits for acceptance; acceptor unknown" : "Waits for you to accept")
   }
@@ -270,7 +273,7 @@ test("quality-60: an imported authored team task keeps its asker, acceptor, assi
   const set = { title: "Imported review", status: "in-review", priority: "none", rank: "s", archived: false, askedBy: "ada", [`assignees/${nameOfAssignee(bob)}`]: bob }
   const sum = await orbit.store.hash(["book.md", "2026-09-01T10:00:00.000Z", { person: "ada" }, null, set])
   await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", at: "2026-09-01T10:00:00.000Z", by: { person: "ada" }, sum } }] }))
-  const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "team", today: "2026-12-29" })
+  const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: "team", today: "2026-12-29", identity: proof })
   const item = items[0]!
   strictEqual(item.askedBy, "ada")
   strictEqual(item.acceptor, "ada")
