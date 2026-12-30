@@ -1,4 +1,5 @@
 // The way of one person through the whole package, in one empty vault and across a restart and a crash; what one module does alone is checked beside that module: node test/e2e/person.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -9,7 +10,7 @@ import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-v
 import { openOrbitApp } from "./app.ts";
 import { Hand } from "./hand.ts";
 
-const [shots] = process.argv.slice(2), ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, MOD = process.platform === "darwin" ? 4 : 2;
+const { shots } = appCheckArgs(), ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, MOD = process.platform === "darwin" ? 4 : 2;
 const TYPED = [
   "# 秋季观鸟 Autumn birds", "", "含 **粗体强调**、*italics* 与公式 $e^{i\\pi}$。%%SECRET%%", "", "编号 2026-24 stands in the last line.",
 ];

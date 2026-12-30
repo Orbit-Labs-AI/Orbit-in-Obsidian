@@ -1,4 +1,5 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart | phone]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [comment|passage|note|task|restart|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -7,7 +8,8 @@ import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 import { COMMENT_BOX, composerFocused, SURFACE } from "../../kit/comment-surface.ts";
 
-const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+export const appParts = ["comment", "passage", "note", "task", "restart", "phone"] as const;
+const { part, shots } = appCheckArgs(appParts), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
