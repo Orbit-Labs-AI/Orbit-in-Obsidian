@@ -376,7 +376,7 @@ export const listCitations = operation({
 });
 
 export const exportReferences = operation({
-  id: "cite.export-references", feature: "cite.files", does: "reach", agent: "asks", uses: [files],
+  id: "cite.export-references", feature: "cite.files", does: "reach", agent: "asks", uses: [files], intoVault: true,
   name: { zh: "导出文献文件", en: "Write a reference file" },
   what: { zh: "把文献写成仓库里的 .bib 或 CSL JSON 文件，供 Zotero、LaTeX 和 Pandoc 使用。", en: "Writes references into the vault as a .bib or CSL JSON file, for Zotero, LaTeX and Pandoc." },
   input: shape({
