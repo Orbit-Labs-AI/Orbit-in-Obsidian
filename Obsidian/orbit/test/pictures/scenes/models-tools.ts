@@ -1,4 +1,4 @@
-import { closeModals, openSettingsAt, snapClip, type Stage } from "../kit.ts";
+import { closeModals, settingsWindow, snapClip, type Stage } from "../kit.ts";
 import { GAP, INNER } from "../plates.ts";
 import { gatherSolo, paths, TODAY } from "../story.ts";
 
@@ -6,49 +6,8 @@ const WIDTH = (INNER - GAP) / 2;
 const CONTENT = ".modal.mod-settings .vertical-tab-content";
 const LOGS = '.workspace-leaf-content[data-type="orbit-logs.page"] .view-content';
 
-async function prep(stage: Stage, setting: string, width: number): Promise<void> {
-  await openSettingsAt(stage, "agents", setting);
-  await stage.size(Math.max(900, width + 260), 1600);
-  await stage.hand.run(() => { const m = document.querySelector<HTMLElement>(".modal.mod-settings[data-pic-modal='mt']"); if (m) m.style.top = "0px"; });
-  await stage.hand.run(({ width }: { width: number }) => {
-    for (const m of document.querySelectorAll<HTMLElement>(".modal.mod-settings")) m.removeAttribute("data-pic-modal");
-    const modal = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings")].filter(e => e.getClientRects().length).at(-1)!;
-    modal.dataset["picModal"] = "mt";
-    const content = [...modal.querySelectorAll<HTMLElement>(".vertical-tab-content")].filter(e => e.getClientRects().length).at(-1)!;
-    let el: HTMLElement | null = content;
-    while (el && el !== document.body) { el.scrollTop = 0; el = el.parentElement; }
-    const nav = modal.querySelector<HTMLElement>(".vertical-tab-header");
-    if (nav) nav.style.display = "none";
-    modal.style.position = "fixed";
-    modal.style.left = "0px";
-    modal.style.top = "0px";
-    modal.style.margin = "0px";
-    modal.style.transform = "none";
-    modal.style.width = width + "px";
-    modal.style.minWidth = width + "px";
-    modal.style.maxWidth = width + "px";
-    modal.style.height = "auto";
-    modal.style.maxHeight = "none";
-    modal.style.padding = "0px";
-    modal.style.border = "0px";
-    modal.style.boxShadow = "none";
-    modal.style.borderRadius = "0px";
-    const body = modal.querySelector<HTMLElement>(".modal-content") ?? modal;
-    if (body !== modal) { body.style.height = "auto"; body.style.maxHeight = "none"; body.style.overflow = "visible"; }
-    content.style.width = width + "px";
-    content.style.maxWidth = width + "px";
-    content.style.height = "auto";
-    content.style.maxHeight = "none";
-    content.style.paddingTop = "0";
-    content.style.paddingBottom = "0px";
-    content.style.overflow = "hidden";
-    content.style.position = "static";
-  }, { width });
-  await stage.still();
-}
-
 async function settings(stage: Stage, pane: "accounts" | "programs") {
-  await prep(stage, pane === "accounts" ? "model.month-limit" : "agent.program-paths", WIDTH);
+  await settingsWindow(stage, "agents", pane === "accounts" ? "model.month-limit" : "agent.program-paths", WIDTH);
   await stage.hand.run((pane: string) => {
     const page = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .vertical-tab-content")].find(el => el.getClientRects().length)!;
     const title = page.querySelector<HTMLElement>(".setting-page-title")!;
