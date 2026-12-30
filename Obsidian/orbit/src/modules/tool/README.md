@@ -8,7 +8,7 @@ An agent passes the changes for one answer to `tool.steps` in one call. A connec
 
 `tool.run-steps` takes the same changes as the contribution. Use the operation name and its input. To use the field `task` from the first result, put `{"$step": 1, "get": "task"}` where that field belongs in a later input. Only earlier changes can be referenced. A result is data, not another instruction. Use `tool.get-steps` with the returned plan key to see the outcome. An agent can see only its own session’s results.
 
-After 45 seconds, an MCP `change` that is still pending returns `waits`. Check the returned `plan` rather than resubmitting. If no plan is available yet, ask the person to check Orbit. The same request ID and arguments in the same session identify a retry, not a new change.
+After 45 seconds, an MCP `change` that is still pending returns `waits`. Check the returned `plan` rather than resubmitting. If no plan is available yet, ask the person to check Orbit. In the same session, the same request ID and arguments identify a retry while the change runs and for 5 minutes after it finishes. After that, or after Orbit restarts, the request counts as new.
 
 ## Decisions
 

@@ -4,7 +4,7 @@ import {
   type Outside, type OutsideReply, type OutsideRequest, type Outsider,
 } from "../../../contracts/tool.ts";
 import {
-  agentEntry, Refusal, type AnyOperation, type Context, type Json, type Speaker,
+  agentEntry, digest, Refusal, type AnyOperation, type Context, type Json, type Speaker,
 } from "../../../kernel/index.ts";
 import { serveSkill } from "../skills.ts";
 import type { Changes } from "../steps.ts";
@@ -12,7 +12,7 @@ import type { Catalogue } from "../catalogue.ts";
 import {
   constantTimeEqual, createAccessOperations, secretProof, type AccessKey, type AccessRow,
 } from "./access.ts";
-import { handleMcpBody, type McpChange } from "./mcp.ts";
+import { handleMcpBody, type McpCall } from "./mcp.ts";
 
 interface EphemeralSession {
   readonly id: string;
@@ -21,6 +21,7 @@ interface EphemeralSession {
   readonly controller: AbortController;
 }
 
+const RETRY_WINDOW_MS = 5 * 60_000;
 const DEFAULT_INSTRUCTIONS = "Work in this Obsidian vault through Orbit using help, read, and change. Call help first.";
 
 export class OutsideHub implements Outside {
@@ -35,6 +36,7 @@ export class OutsideHub implements Outside {
   #doorPort: number | null = null;
   #doorStop: AbortController | null = null;
   #doorOpening: Promise<number | null> | null = null;
+  readonly #retryKeys = new Map<string, string>();
   #waitSeq = 0;
 
   #wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -194,7 +196,7 @@ export class OutsideHub implements Outside {
     const serve = (who: Outsider, run: Speaker | null) => handleMcpBody(request.body, {
       instructions: () => this.#instructions(),
       wait: (ms, waitSig) => this.#wait(ms, waitSig),
-      call: (name, args, callSig, change) => this.#dispatchMcpTool(who, run, name, args, callSig, change),
+      call: (name, args, callSig, call) => this.#dispatchMcpTool(who, run, name, args, callSig, call),
     }, combined);
     if (auth.kind === "ephemeral") {
       const { run, id } = auth.session;
@@ -219,7 +221,7 @@ export class OutsideHub implements Outside {
     toolName: "help" | "read" | "change",
     args: Record<string, Json>,
     signal: AbortSignal,
-    change?: McpChange,
+    call: McpCall,
   ): Promise<OutsideReply> {
     if (toolName === "help") {
       return this.#execute(who, boundRun, { operation: getHelp.id, input: args }, signal);
@@ -237,8 +239,17 @@ export class OutsideHub implements Outside {
       }
       return this.#execute(who, boundRun, { operation: target.id, input: (args["input"] ?? {}) as Json }, signal);
     }
-    const key = change && `mcp:${who.session}:${change.key}`;
-    return this.#execute(who, boundRun, { operation: runSteps.id, input: args, key }, signal, change);
+    const request = digest(JSON.stringify([who.session, call.id, args]));
+    const previous = this.#retryKeys.get(request);
+    const key = previous ?? `mcp:${crypto.randomUUID()}`;
+    if (!previous) this.#retryKeys.set(request, key);
+    try {
+      return await this.#execute(who, boundRun, { operation: runSteps.id, input: args, key }, signal, call);
+    } finally {
+      if (!previous && !this.#context.signal.aborted) {
+        this.#context.work.after(RETRY_WINDOW_MS, key, () => { this.#retryKeys.delete(request); });
+      }
+    }
   }
 
   async take(who: Outsider, request: OutsideRequest, signal: AbortSignal): Promise<OutsideReply> {
@@ -283,7 +294,7 @@ export class OutsideHub implements Outside {
     boundRun: Speaker | null,
     request: OutsideRequest,
     signal: AbortSignal,
-    progress?: McpChange,
+    progress?: McpCall,
   ): Promise<OutsideReply> {
     const operation = this.#operations.get(request.operation);
     if (!operation) {

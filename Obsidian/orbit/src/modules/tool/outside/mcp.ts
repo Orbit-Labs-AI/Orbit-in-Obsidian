@@ -1,15 +1,15 @@
 import { getHelp, runSteps, tools, type OutsideReply } from "../../../contracts/tool.ts";
-import { digest, type Json } from "../../../kernel/index.ts";
+import type { Json } from "../../../kernel/index.ts";
 import type { PlanProgress } from "../steps.ts";
 
-export interface McpChange extends PlanProgress {
-  readonly key: string;
+export interface McpCall extends PlanProgress {
+  readonly id: JsonRpcRequest["id"];
 }
 
 export interface McpBridge {
   instructions(): string;
   wait(ms: number, signal: AbortSignal): Promise<void>;
-  call(toolName: "help" | "read" | "change", args: Record<string, Json>, signal: AbortSignal, change?: McpChange): Promise<OutsideReply>;
+  call(toolName: "help" | "read" | "change", args: Record<string, Json>, signal: AbortSignal, call: McpCall): Promise<OutsideReply>;
 }
 
 const PROTOCOL_VERSION = "2025-03-26";
@@ -98,13 +98,13 @@ export async function handleMcpBody(
       return rpcError(req.id, -32602, `Unknown tool: ${String(name)}`);
     }
 
+    const call: McpCall = { id: req.id };
+    const work = bridge.call(name, args, signal, call);
     let reply: OutsideReply;
     if (name === "change") {
-      const change: McpChange = { key: digest(JSON.stringify([req.id, args])) };
-      const work = bridge.call(name, args, signal, change);
       const waitStop = new AbortController();
       const timeout = bridge.wait(waitMs, AbortSignal.any([signal, waitStop.signal])).then((): OutsideReply => {
-        const plan = change.current?.();
+        const plan = call.current?.();
         return { ok: true, result: plan
           ? { state: "waits", plan, note: "Use read with tool.get-steps and this plan in the same session. Do not send the change again." }
           : { state: "waits", note: "No plan is available yet. Ask the person to check Orbit. Do not send the change again." } };
@@ -115,7 +115,7 @@ export async function handleMcpBody(
         waitStop.abort();
       }
     } else {
-      reply = await bridge.call(name, args, signal);
+      reply = await work;
     }
 
     if (!reply.ok) {

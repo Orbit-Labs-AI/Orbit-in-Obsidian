@@ -350,13 +350,22 @@ test("a late MCP decision can be checked by plan and a retry never repeats a com
     const check = () => desk.mcp("read", { operation: getSteps.id, input });
     assert.equal(((await check()).result as { state: string }).state, "waits");
     assert.equal((await desk.take(getSteps.id, input)).ok, false);
+    await desk.world.run(desk.world.now + 10 * 60_000);
     const retry = await desk.mcp("change", args);
     assert.equal((retry.result as { plan?: string }).plan, waiting.plan);
     await desk.world.finish(orbit.me.call(declineSteps, input, { press: orbit.press() }));
     assert.equal(((await check()).result as { state: string }).state, "declined");
+    await desk.world.run(desk.world.now + 60_000);
     assert.equal(((await desk.mcp("change", args)).result as { state: string }).state, "declined");
     assert.equal([...orbit.me.all(entries)].length, 1);
     assert.equal([...orbit.me.all(plans)].length, 1);
+
+    await desk.world.run(desk.world.now + 86_400_000);
+    const tomorrow = await desk.mcp("change", args);
+    assert.equal([...orbit.me.all(entries)].length, 2, "the same script can start at request 1 again tomorrow");
+    const next = getSteps.input.check({ plan: (tomorrow.result as { plan: string }).plan }, "input");
+    assert.notEqual(next.plan, waiting.plan);
+    await desk.world.finish(orbit.me.call(declineSteps, next, { press: orbit.press() }));
   } finally { await desk.close(); }
 });
 

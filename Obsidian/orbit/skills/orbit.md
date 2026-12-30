@@ -25,7 +25,7 @@ English | [简体中文](orbit.zh-CN.md)
 10. Answer product questions from the guide, not from guesswork. `help` does not serve guide pages; show the person the page that explains it instead.
 
 <!-- with: tool -->
-When `change` returns `waits`, do not send it again. If the reply includes a `plan`, pass that ID to `tool.get-steps` through `read` in the same session to see each step’s result. If there is no plan yet, ask the person to check Orbit.
+When `change` returns `waits`, do not send it again. If the reply includes a `plan`, pass that ID to `tool.get-steps` through `read` in the same session to see each step’s result. If there is no plan yet, ask the person to check Orbit. Orbit recognizes a repeat with the same request ID and arguments in that session only while the change runs and for 5 minutes afterward, not after a restart.
 <!-- end -->
 
 <!-- with: system -->
