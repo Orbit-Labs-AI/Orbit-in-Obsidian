@@ -8,6 +8,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../../shared/author.ts";
+import { creditsProof } from "../proof.ts";
 import { standingOf, unsettled } from "../rules.ts";
 import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
 import type { ResolvedTarget } from "./targets.ts";
@@ -190,19 +191,26 @@ export function matchesCheapFilter(
     })) return false;
   }
 
+  const provenRow = (row: Comment): boolean => {
+    const proof = tools.proofOf([row.$.made, row.$.last], row.$.private);
+    return !proof || creditsProof(proof);
+  };
+
   if (input.with === "me") {
     if (!visible.some(row => {
+      if (!provenRow(row)) return false;
       const person = tools.personOf(row.$.made);
       return person !== null && myIds.has(person);
     })) return false;
   } else if (input.with === "agents") {
-    if (!visible.some(row => Boolean(authorOf(row.$.made)?.agent))) return false;
+    if (!visible.some(row => provenRow(row) && Boolean(authorOf(row.$.made)?.agent))) return false;
   }
 
   if (input.person !== undefined) {
     const wantedPerson = input.person;
     if (tools.workspace === "solo" && !myIds.has(wantedPerson)) return false;
     if (!visible.some(row => {
+      if (!provenRow(row)) return false;
       const resolved = tools.personOf(row.$.made);
       return resolved === wantedPerson || (myIds.has(wantedPerson) && resolved !== null && myIds.has(resolved));
     })) return false;
@@ -288,11 +296,17 @@ export function rivalWordingsOf(row: Comment, tools: AuthorTools): readonly { re
   return out;
 }
 
-export function reactionsOf(row: Comment, solo: boolean, myIds: ReadonlySet<string>): { readonly person: string; readonly is: "like" | "dislike" }[] {
+export function reactionsOf(
+  row: Comment,
+  solo: boolean,
+  myIds: ReadonlySet<string>,
+  proven?: (person: string) => boolean,
+): { readonly person: string; readonly is: "like" | "dislike" }[] {
   const out: { readonly person: string; readonly is: "like" | "dislike" }[] = [];
   for (const [person, reaction] of Object.entries(row.reactions)) {
     if (reaction !== "like" && reaction !== "dislike") continue;
     if (solo && !myIds.has(person)) continue;
+    if (proven && !proven(person)) continue;
     out.push({ person: sliceSafe(person, 80), is: reaction });
   }
   out.sort((a, b) => (a.person < b.person ? -1 : a.person > b.person ? 1 : 0));

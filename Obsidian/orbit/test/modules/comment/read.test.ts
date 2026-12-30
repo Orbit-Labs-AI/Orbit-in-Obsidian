@@ -3,7 +3,7 @@ import test from "node:test";
 import { anchorModule, passages, seen, type AnchorKey } from "../../../src/contracts/anchor.ts";
 import { itemRules, type ItemRule, type ItemTalk } from "../../../src/contracts/comment-items.ts";
 import {
-  commentModule, comments, createComment, deleteComment, deleteThread, getThread,
+  commentModule, commentOf, comments, createComment, deleteComment, deleteThread, getThread,
   listThreads, replyTo, resolveThread, threads,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
@@ -22,6 +22,7 @@ import { createCommentModule, type CommentOptions } from "../../../src/modules/c
 import { readOneThread } from "../../../src/modules/comment/read/get.ts";
 import { readThreadList } from "../../../src/modules/comment/read/list.ts";
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
@@ -592,6 +593,59 @@ test("comment.list follows intermediate paths but a new file at the same path ow
   assert.deepEqual(await list(c, b), [second, first]);
 });
 
+test("imported comments credited as old keep their author in with-me, person and getThread, while forged ones appear in none", { tags: ["comment.agent-read", "comment.find"] }, async () => {
+  const forgedActs = new Set<string>();
+  const proof = proofStandIn((wrote) => {
+    if (wrote.old) return { state: "unproven", why: "old" };
+    if (wrote.act && forgedActs.has(wrote.act)) return { state: "unproven", why: "unsigned" };
+    return "proven";
+  });
+  const { world, all } = await startSimple(["gh-ann"], {
+    workspace: { kind: "team", name: "Harbour" },
+    commentOptions: {
+      identity: {
+        author: wrote => wrote.by?.person ?? null,
+        byline: wrote => {
+          const person = wrote.by?.person ?? null;
+          return { you: false, name: person === "gh-ann" ? "Ann" : person === "gh-bo" ? "Bo" : "", person, agent: null, sure: "known" };
+        },
+        mine: () => ["gh-ann"],
+        proof: proof as any,
+      },
+    },
+  });
+  const ann = all[0]!;
+  const store = ann.device.orbit.store;
+  const put = async (tag: string, person: string, text: string, old: boolean) => {
+    const thread = ("thread:" + tag) as ThreadKey, comment = commentOf(tag);
+    const cset = { thread, after: null, said: { text, names: [] } };
+    const tset = { on: NOTE, anchors: [] };
+    const at = "2026-12-28T00:00:00.000Z";
+    const ob = { from: "dev23", place: "old.md", by: { person }, at, made: { by: { person }, at } };
+    const tb = { from: "dev23", place: "old-thread.md", by: { person }, at, made: { by: { person }, at } };
+    const cchange: any = { in: comments.id, id: comment, made: true, seen: [], set: cset, ...(old && { old: { ...ob, sum: await store.hash([ob.place, ob.by, at, ob.made, cset]) } }) };
+    const tchange: any = { in: threads.id, id: thread, made: true, seen: [], set: tset, ...(old && { old: { ...tb, sum: await store.hash([tb.place, tb.by, at, tb.made, tset]) } }) };
+    await world.finish(store.commit({ by: { person }, via: "window", op: createComment.id, do: [tchange, cchange] }));
+    return { thread, comment, threadAct: ann.device.orbit.me.get(threads, thread)!.$.made.act!, commentAct: ann.device.orbit.me.get(comments, comment)!.$.made.act! };
+  };
+  const oldAnn = await put("old-ann", "gh-ann", "Old Ann words", true);
+  const signedAnn = await put("signed-ann", "gh-ann", "Signed Ann words", false);
+  const oldBo = await put("old-bo", "gh-bo", "Old Bo words", true);
+  const signedBo = await put("signed-bo", "gh-bo", "Signed Bo words", false);
+  const forged = await put("forged-ann", "gh-ann", "Forged Ann words", false);
+  forgedActs.add(forged.threadAct).add(forged.commentAct);
+  const list = async (input: Record<string, unknown>) => (await ann.call(listThreads, input)).out.threads.map(row => row.thread).sort();
+  assert.deepEqual(await list({ with: "me" }), [oldAnn.thread, signedAnn.thread].sort(), "with me keeps old Ann words and drops forged Ann words");
+  assert.deepEqual(await list({ person: "gh-bo" }), [oldBo.thread, signedBo.thread].sort(), "person filter keeps old Bo words and drops forged Ann words");
+  const byPerson = async (thread: ThreadKey) => (await ann.call(getThread, { thread })).out.comments.find(row => row.is === "here")!.by?.person ?? null;
+  assert.equal(await byPerson(oldAnn.thread), await byPerson(signedAnn.thread), "old Ann comment keeps the same by.person as signed Ann");
+  assert.equal(await byPerson(oldBo.thread), await byPerson(signedBo.thread), "old Bo comment keeps the same by.person as signed Bo");
+  assert.equal(await byPerson(oldAnn.thread), "gh-ann");
+  assert.equal(await byPerson(oldBo.thread), "gh-bo");
+  assert.equal(await byPerson(forged.thread), null, "forged comment names nobody");
+  await ann.device.close();
+});
+
 test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo/team authorship without IDs, and foreign caller bylines", { tags: ["comment.agent-read", "comment.authorship", "comment.unreadable"] }, async () => {
   const { all, meet, world } = await startSimple(["gh-ann", "gh-bo"], {
     sharedNotes: true, workspace: { kind: "team", name: "Harbour" },
@@ -608,6 +662,7 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
           return { you: !wrote.by?.agent && p === "gh-ann", name, person: p, agent };
         },
         mine: () => ["gh-ann"],
+        proof: proofStandIn("proven"),
       },
     },
   });

@@ -19,7 +19,7 @@ export async function setup(store: string, world = new World(), person = "keeper
   const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
   let ties: TieSources;
   let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
-  const device = new Device(world, [...taskModules, ...host.workspace === "team" ? [proven(person)] : [], ...modules.filter(m => also.includes(m.of.id)), { of, load: async () => ({ default: implement(of, context => {
+  const device = new Device(world, [...taskModules, ...host.workspace === "team" && !also.includes("identity") ? [proven(person)] : [], ...modules.filter(m => also.includes(m.of.id)), { of, load: async () => ({ default: implement(of, context => {
     ties = new TieSources(context);
     const readers = Promise.withResolvers<readonly OldKind[]>();
     context.items(oldKinds, items => readers.resolve(Promise.all(items.map(item => item.load()))));

@@ -10,9 +10,11 @@ import {
   ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, createMessage, endWaiting,
   getMessage, listMessages, messageModule, messages, oldMessageWriter, replyWaits, waitOf, withdrawMessage, type MessageKey,
 } from "../../../src/contracts/message.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
-import { undo, type AnyCollection, type By, type Key, type Module, type Operation, type Options, type Setup, type Speaker, type Stay } from "../../../src/kernel/index.ts";
+import { contract, give, implement, undo, type AnyCollection, type By, type Key, type Module, type Operation, type Options, type Setup, type Speaker, type Stay } from "../../../src/kernel/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
@@ -28,10 +30,24 @@ const extraModules: readonly Module[] = [
   { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
 ];
 
+const provenContract = contract({ id: "proven-identity-stub", gives: [give(identityReads, { id: "proven-identity-stub.reads", feature: "identity.me", data: {} })] });
+const provenReads = {
+  here: () => ({ device: "dev-test", key: null, code: null, person: "me", called: "Me", name: "Mac", agents: [], stoppedBy: [], stoppedKeys: [], restoredConflict: false, waiting: 0, others: [] }),
+  localAgents: () => [],
+  owner: () => null,
+  byline: ({ by }: any) => ({ you: by?.person === "me", name: by?.person ?? "", person: by?.person ?? null, agent: by?.agent ? { name: by.agent.id, model: null, mine: false } : null, sure: "known" }),
+  who: (id: string) => id,
+  author: ({ by }: any) => by?.person ?? null,
+  mine: () => ["me"],
+  places: () => [],
+  proof: proofStandIn("proven"),
+} as unknown as IdentityReads;
+const provenIdentity: Module = { of: provenContract, load: async () => ({ default: implement(provenContract, () => ({ gives: { "proven-identity-stub.reads": provenReads } })) }) };
+
 class WorkspaceDevice extends BaseVaultDevice {
   readonly #kind: "solo" | "team";
   constructor(world: World, kind: "solo" | "team", person: string) {
-    super(world, extraModules, person);
+    super(world, [...extraModules, provenIdentity], person);
     this.#kind = kind;
   }
   override setup(): Setup {
