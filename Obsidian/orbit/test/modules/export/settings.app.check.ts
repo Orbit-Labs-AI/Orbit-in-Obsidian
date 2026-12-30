@@ -1,10 +1,11 @@
 // The two settings of the export in the real Obsidian, over what orbit-pdf had stored: node test/modules/export/settings.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const oldCss = "h1 { color: teal }", css = "h1 { color: crimson }";
 const session = await openOrbitApp({
   name: "export-settings", deadlineMs: 170_000,
