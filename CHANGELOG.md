@@ -50,6 +50,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
+- The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
+- Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
+- With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
+- The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

@@ -72,7 +72,7 @@ Open **Agents** in Orbit's settings. The first sentence under **Model and accoun
 | No account, no key, or a key that is refused | Press **Connect an account** or **Enter another key**; if the key only waits to be checked, press **Check again**. If the key storage of the system is locked, unlock it first. After a new key, Orbit asks for your consent again |
 | You have not agreed yet | Press **Read and decide**. Each purpose has a consent of its own, and a new key, address, model or price needs a new one |
 | No model, or a thinking level that it doesn't offer | Press **Choose a model** and take a level that is offered. Orbit never replaces it silently |
-| The monthly limit is reached (`month-limit`) | Press **Change the limit**, choose another model, or use a model server of your own, which the limit doesn't stop. The amount beside **Use of this month** opens the single requests; those that broke off count with their highest estimate |
+| The monthly limit is reached (`month-limit`) | Press **Change limit**, choose another model, or use a model server of your own, which the limit doesn't stop. The amount beside **This month’s usage** opens the single requests; those that broke off count with their highest estimate |
 | The answer has no room | Raise **Maximum tokens per answer**, or set it to `0` so that the model decides. The thinking of the model counts as well. If a model can't keep to a limit, nothing is sent |
 | Your model server doesn't answer (`unreachable`, `refused`, `no-list`) | Check that it runs and that the address is right, for example `http://localhost:11434`. If the list of models arrives but no answer, compare the name of the model letter by letter, and enter a key only if the server wants one |
 
