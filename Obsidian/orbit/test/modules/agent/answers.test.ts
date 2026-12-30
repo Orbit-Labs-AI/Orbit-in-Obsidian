@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
+import { offer, Refusal } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
 import { answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
@@ -361,4 +363,43 @@ test("a request that was asked in a thread on a task stands below its comment an
   await desk.send(desk.request({ about: [question, TASK].map(item => ({ on: { to: "item", item }, seen: null, words: null, why: "here" })) as never }));
   await desk.pass();
   assert.deepEqual(seen, { comment: 1, task: 0 });
+});
+
+test("after a crash the partial reply waits for the shell and never keeps a starting refusal as its reason", { tags: ["agent.answer-in-note", "agent.go-on"] }, async () => {
+  const desk = new Desk();
+  let attached = true;
+  const waiting: ((session: AbortSignal) => void)[] = [];
+  const starting = { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." };
+  const ui = {
+    stay(signal: AbortSignal) {
+      if (!attached) throw new Refusal("off", starting);
+      return desk.orbit.stay(desk.orbit.me, signal);
+    },
+    whenAttached(run: (session: AbortSignal) => void) {
+      if (attached) { run(new AbortController().signal); return () => {}; }
+      waiting.push(run);
+      return () => { const at = waiting.indexOf(run); if (at >= 0) waiting.splice(at, 1); };
+    },
+  } as unknown as Screens;
+  const setup = desk.device.setup.bind(desk.device);
+  desk.device.setup = () => { const base = setup(); return { ...base, services: [...base.services ?? [], offer(screens, ui)] }; };
+  desk.gate.may = asked => asked.operation.id === replyTo.id && !attached ? { yes: false, code: "off", says: starting } : { yes: true };
+  await desk.open();
+  const question = await desk.question();
+  const never = Promise.withResolvers<Why | null>();
+  desk.program.work = handoff => { desk.begin(handoff).say("Twelve la"); return never.promise; };
+  const sent = await desk.ask(question);
+  await desk.pass();
+  assert.equal(desk.became(sent)?.text, "Twelve la");
+  desk.device.cut("killed");
+  attached = false;
+  await desk.open();
+  await desk.pass();
+  assert.notEqual(desk.became(sent)?.says?.en, starting.en);
+  assert.equal(desk.by("Twelve la").length, 0);
+  attached = true;
+  for (const run of waiting.splice(0)) run(new AbortController().signal);
+  await desk.pass();
+  assert.equal(desk.by("Twelve la").length, 1);
+  assert.equal(desk.became(sent)?.state, "placed");
 });

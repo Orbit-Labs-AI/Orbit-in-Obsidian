@@ -10,6 +10,7 @@ import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
@@ -76,10 +77,28 @@ export class Answers implements Answering {
     context.hear(filesChanged, changed);
     context.defer(onNoteEditor(changed, changed));
     context.work.once("answers", "soon", async () => {
+      if (!await this.#attached()) return;
       for (const row of context.all(answers)) if (row.session !== runs.session) {
         if (pending(row)) await this.#ready(row.request);
         else if (row.why === "broken") this.resumePlacement(row.request);
       }
+    });
+  }
+
+  #attached(): Promise<boolean> {
+    const ui = this.#context.has(screens) ? this.#context.use(screens) : undefined;
+    if (!ui?.whenAttached || this.#context.signal.aborted) return Promise.resolve(!this.#context.signal.aborted);
+    return new Promise(resolve => {
+      let done = false, stop: (() => void) | undefined;
+      const finish = (yes: boolean): void => {
+        if (done) return;
+        done = true;
+        stop?.();
+        resolve(yes);
+      };
+      stop = ui.whenAttached!(session => finish(!session.aborted));
+      if (done) stop?.();
+      else this.#context.defer(() => finish(false));
     });
   }
 
@@ -231,6 +250,7 @@ export class Answers implements Answering {
   resumePlacement(request: RequestKey): void {
     if (this.#context.signal.aborted || this.#drafts.has(request) || this.#context.get(answers, request)?.why !== "broken") return;
     this.#context.work.once(`partial:${request}`, "now", async from => {
+      if (!await this.#attached()) return;
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
         asked.from || row.to?.how === "turn" && isTeamTurn(row.to.turn) || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
@@ -245,7 +265,7 @@ export class Answers implements Answering {
       try {
         await this.#settle(request, ready, { signal: from.signal, from, isLive: () => !from.signal.aborted, expect: row.$.revision });
       } catch (error) {
-        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale"].includes(error.code)) throw error;
+        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale", "off"].includes(error.code)) throw error;
       }
     });
   }
@@ -264,7 +284,7 @@ export class Answers implements Answering {
     }
     catch (error) {
       if (!(error instanceof Refusal)) this.#report(error);
-      row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
+      row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal && error.code !== "off" ? error.says : null });
     }
     await this.#keep(request, row);
     if (!handoff.signal.aborted && row.text !== draft.shown) this.#tell(request, draft.shown = row.text);
@@ -382,6 +402,7 @@ export class Answers implements Answering {
             fate = { is: "never" };
           } else fate = await way.put(run, turn.press);
         } catch (error) {
+          if (error instanceof Refusal && error.code === "off") throw error;
           if (error instanceof Refusal) failure = error;
           else this.#report(error);
         }

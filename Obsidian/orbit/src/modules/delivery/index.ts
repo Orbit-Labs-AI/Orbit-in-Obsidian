@@ -1,5 +1,5 @@
 import {
-  canDeliver, cannot, desk, isActive, receiveRequest, requestEnded, requests, type Permit, type RequestRow,
+  canDeliver, cannot, desk, isActive, receiveRequest, requests, type Permit, type RequestRow,
 } from "../../contracts/agent.ts";
 import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
@@ -119,20 +119,31 @@ export default implement(deliveryModule, context => {
         grants.delete(request);
       }
     }
-    if (has(route, "answered") || has(route, "refused")) {
+    const ours = row?.from?.letter === idOf(sent);
+    if (has(route, "answered")) {
       active.delete(idOf(sent));
       verified.delete(idOf(sent));
       context.work.forget(request);
       return;
     }
-    if (row?.from?.letter === idOf(sent)) {
-      await receipt("started", null, row.$.made.at);
-      if (isActive(row.state)) return;
-      if (answered(route, row)) await receipt("answered", null, row.$.last.at);
-      else {
+    if (ours) {
+      await receipt("started", null, row!.$.made.at);
+      if (isActive(row!.state)) return;
+      if (answered(route, row!)) {
+        await receipt("answered", null, row!.$.last.at);
+        active.delete(idOf(sent));
+        verified.delete(idOf(sent));
+        context.work.forget(request);
+      } else if (!has(route, "refused")) {
         const why = valid(route);
-        await receipt("refused", why === "stopped" ? "stopped" : row.state === "stopped" ? "owner-stop" : why ?? row.why ?? "not-placed");
+        await receipt("refused", why === "stopped" ? "stopped" : row!.state === "stopped" ? "owner-stop" : why ?? row!.why ?? "not-placed");
       }
+      return;
+    }
+    if (has(route, "refused")) {
+      active.delete(idOf(sent));
+      verified.delete(idOf(sent));
+      context.work.forget(request);
       return;
     }
     if (has(route, "started")) return;
@@ -262,12 +273,10 @@ export default implement(deliveryModule, context => {
     }
     reconsider();
   });
-  context.live(requests, { where: row => isActive(row.state) }, (rows, _change, caller) => {
-    working = rows;
-    if (caller.via !== "module") reconsider();
-  });
-  context.hear(requestEnded, (_value, caller) => {
-    if (caller.via !== "module" && !caller.by.agent) reconsider();
+  context.live(requests, { where: row => isActive(row.state) || Boolean(row.from) && row.state === "answered" }, (rows, _change, caller) => {
+    working = rows.filter(row => isActive(row.state));
+    if (caller.via === "module") void Promise.resolve().then(reconsider);
+    else reconsider();
   });
   context.items(desk, ([item]) => {
     if (item && !item.code && [...context.all(requests)].some(row => row.from && isActive(row.state))) context.work.once("resume", "soon", async () => { await item.load(); });
