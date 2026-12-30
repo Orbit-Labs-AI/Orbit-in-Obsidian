@@ -1,8 +1,19 @@
-import { snapBox, boxesCut, cleanAt, closeModals, fitClean, fitRect, measureIntervals, openSettingsAt, shoot, type Stage } from "../kit.ts";
+import { snapBox, closeModals, fitRect, measureIntervals, openSettingsAt, shoot, type Stage } from "../kit.ts";
 import { paths, gatherSolo } from "../story.ts";
 import { setTimeout as wait } from "node:timers/promises";
 
-const SETTINGS_PAGE_JS = "function __outerRows(content){ const sel=\".setting-item, .orbit-setting-item, .orbit-setting-row\"; const all=[...content.querySelectorAll(sel)].filter(el => el.getClientRects().length && !el.classList.contains(\"setting-item-heading\") && el.offsetHeight > 16); return all.filter(el => !(el.parentElement && el.parentElement.closest(sel))); }\nfunction __modalIntervals(modal){ const out=[]; const walker=document.createTreeWalker(modal, NodeFilter.SHOW_TEXT); let node; while((node=walker.nextNode())){ if(!node.textContent || !node.textContent.trim()) continue; const p=node.parentElement; if(!p || /^(?:SCRIPT|STYLE)$/.test(p.tagName) || p.closest(\"[hidden]\")) continue; const cs=getComputedStyle(p); if(cs.display===\"none\" || cs.visibility===\"hidden\" || cs.opacity===\"0\") continue; const range=document.createRange(); range.selectNodeContents(node); for(const r of range.getClientRects()) if(r.width>0 && r.height>0) out.push({t:r.top, b:r.bottom}); } return out; }\nfunction __bounds(kind, w){\n  const content=[...document.querySelectorAll(\".modal.mod-settings .vertical-tab-content\")].filter(e=>e.getClientRects().length).at(-1);\n  const rows=__outerRows(content);\n  const slices=(list, idxs)=>{ const out=[]; const seen=new Set(); for(const [s0,e0] of idxs){ const key=s0+\":\"+e0; if(s0>=0 && e0<list.length && e0>s0 && !seen.has(key)){ seen.add(key); out.push({firstTop:list[s0].getBoundingClientRect().top, lastBottom:list[e0].getBoundingClientRect().bottom}); } } return out; };\n  if(kind===\"accounts\"){\n    let idx=rows.findIndex(r=>[...r.querySelectorAll(\"input\")].some(i=>i.value===\"25\"));\n    if(idx<0) idx=rows.findIndex(r=>/费用限额|cost limit/i.test(r.innerText));\n    if(idx<0) throw new Error(\"month limit row not found in \"+rows.length+\" rows\");\n    const pairs=[];\n    for(let span=1; span<=6; span++) for(let st=Math.max(0,idx-span+1); st<=Math.min(idx, rows.length-2); st++){ const en=Math.min(rows.length-1, Math.max(idx, st+span-1)); if(en>st) pairs.push([st,en]); }\n    return slices(rows, pairs);\n  }\n  if(kind===\"looks\"){\n    let idx=rows.findIndex(r=>/窗口的外观|Look of the window/.test((r.querySelector(\".setting-item-name\")?.textContent || r.innerText)));\n    if(idx<0) idx=rows.findIndex(r=>r.innerText.includes(\"窗口的外观\") || r.innerText.includes(\"Look of the window\"));\n    if(idx<0) throw new Error(\"look row not found in \"+rows.length+\" rows\");\n    const pairs=[]; for(let e=idx+1; e<=Math.min(rows.length-1, idx+5); e++) pairs.push([idx,e]);\n    if(!pairs.length) pairs.push([Math.max(0,idx-1), Math.min(rows.length-1, idx+1)]);\n    return slices(rows, pairs);\n  }\n  throw new Error(\"unknown kind \"+kind);\n}\n";
+function lookRows(): Pair[] {
+  const content = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .vertical-tab-content")].filter(e => e.getClientRects().length).at(-1)!;
+  const selector = ".setting-item, .orbit-setting-item, .orbit-setting-row";
+  const rows = [...content.querySelectorAll<HTMLElement>(selector)].filter(el =>
+    el.offsetHeight > 16 && !el.classList.contains("setting-item-heading") && !el.parentElement?.closest(selector));
+  const index = rows.findIndex(r => /窗口的外观|Look of the window/.test(r.innerText));
+  if (index < 0) throw new Error("look row not found in " + rows.length + " rows");
+  const firstTop = rows[index]!.getBoundingClientRect().top;
+  const below = rows.slice(index + 1, index + 6);
+  if (!below.length && index > 0) return [{ firstTop: rows[index - 1]!.getBoundingClientRect().top, lastBottom: rows[index]!.getBoundingClientRect().bottom }];
+  return below.map(row => ({ firstTop, lastBottom: row.getBoundingClientRect().bottom }));
+}
 
 async function prepSettings(stage: Stage, innerW: number): Promise<void> {
   await stage.hand.run((w: number) => {
@@ -147,12 +158,8 @@ export default async function layoutScene(stage: Stage): Promise<void> {
 
   await openSettingsAt(stage, "general", "ui.look");
   await prepSettings(stage, 780);
-  const measured = await stage.hand.run(({ js }: { js: string }) => {
-    const run = (expr: string) => new Function("document", "window", js + "; return " + expr + ";")(document, window);
-    const modal = document.querySelector<HTMLElement>(".modal.mod-settings")!;
-    return { pairs: run("__bounds")("looks", 780), iv: run("__modalIntervals")(modal) };
-  }, { js: SETTINGS_PAGE_JS });
-  const opts = looksOptions(measured.pairs, measured.iv);
+  const rows = await stage.hand.run(lookRows);
+  const opts = looksOptions(rows, (await measureIntervals(stage, ".modal.mod-settings")).intervals);
   await closeModals(stage);
 
   await setupSplit(stage, agentDir);
@@ -183,13 +190,8 @@ export default async function layoutScene(stage: Stage): Promise<void> {
 
   await openSettingsAt(stage, "general", "ui.look");
   await prepSettings(stage, 780);
-  const delta = await stage.hand.run(({ js, target }: { js: string; target: number }) => {
-    const f = new Function("document", "window", js + "; return __bounds;");
-    const pairs: Pair[] = f(document, window)("looks", 780);
-    const match = pairs.find(p => Math.abs(p.firstTop - target) < 2) ?? pairs[0]!;
-    return match.firstTop - target;
-  }, { js: SETTINGS_PAGE_JS, target: chosen.opt.firstTop });
-  const topEdge = Math.round(chosen.opt.topEdge + delta);
+  const current = await stage.hand.run(lookRows);
+  const topEdge = Math.round(chosen.opt.topEdge + current[0]!.firstTop - chosen.opt.firstTop);
   await stage.hand.run((mh: number) => { document.querySelector<HTMLElement>(".modal.mod-settings")!.style.height = mh + "px"; }, topEdge + chosen.Hlooks);
   await stage.send("Emulation.setDeviceMetricsOverride", { width: 780, height: topEdge + chosen.Hlooks + 60, deviceScaleFactor: 2, mobile: false });
   await stage.still();
@@ -201,20 +203,9 @@ export default async function layoutScene(stage: Stage): Promise<void> {
   const splitRect = await fitRect(stage, SPLIT_VIEW, 360, chosen.Hsplit, "left");
   const splitShot = await shoot(stage, "layout-split", splitRect);
   if (splitShot.cutY) console.log("AUDIT-WARN layout-split " + JSON.stringify(splitShot));
-  const sc = { clip: splitRect };
   const internal = await stage.hand.run((clip: { x: number; y: number; width: number; height: number }) => {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null, found = "";
-    while ((node = walker.nextNode())) {
-      const t = node.textContent ?? "";
-      if (!t.includes("Orbit-Ob")) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width > 0 && r.height > 0 && r.right > clip.x && r.left < clip.x + clip.width && r.bottom > clip.y && r.top < clip.y + clip.height) found += t.trim();
-      }
-    }
-    return found;
-  }, sc.clip);
+    for (const { text } of window.orbitPictureLines(document.body, clip)) if (text.includes("Orbit-Ob")) return text;
+    return "";
+  }, splitRect);
   if (internal) throw new Error("Orbit-Ob visible in layout-split: " + internal);
 }
