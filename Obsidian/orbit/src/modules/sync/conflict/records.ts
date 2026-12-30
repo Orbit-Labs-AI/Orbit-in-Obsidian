@@ -78,13 +78,15 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
   context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
   context.defer(context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; }));
 
-  const pathsOf = (row: Pick<Row, "path" | "issue">): readonly string[] =>
-    [row.path, row.issue.first.copy?.path, row.issue.second.copy?.path].filter((one): one is string => one !== undefined);
+  const pathsOf = (row: Pick<Row, "path" | "issue">, eye: Pick<Look, "get">): readonly string[] =>
+    [row.path, row.issue.first.copy?.path, row.issue.second.copy?.path, row.issue.file ? eye.get(registeredFiles, row.issue.file)?.path : undefined]
+      .filter((one): one is string => one !== undefined);
   async function askPaths(paths: readonly string[], signal?: AbortSignal): Promise<void> {
     const unknown = [...new Set(paths)].filter(path => guard?.privacy(path) === "unknown");
     if (unknown.length) await Promise.all(unknown.map(path => livePrivacy(guard, path, signal)));
   }
-  const unknownPaths = (row: Pick<Row, "path" | "issue">): boolean => pathsOf(row).some(path => guard?.privacy(path) === "unknown");
+  const unknownPaths = (row: Pick<Row, "path" | "issue">, eye: Pick<Look, "get">): boolean =>
+    pathsOf(row, eye).some(path => guard?.privacy(path) === "unknown");
 
   function place(row: Pick<Row, "path" | "issue">, eye: Look, personal: boolean) {
     const { file, first, second } = row.issue;
@@ -105,6 +107,8 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
   }
 
   const localOwner = (by: By) => by.person === context.me && !by.agent;
+  const openTo = (row: Row, eye: Look): boolean =>
+    !(row.choice && !row.$.open.length) && !(row.$.private && !localOwner(eye.by)) && !(row.issue.file && !eye.get(registeredFiles, row.issue.file));
   async function local({ by, signal }: Pick<Speaker, "by" | "signal">): Promise<Local[]> {
     if (!source || !localOwner(by)) return [];
     const entries: Local[] = [];
@@ -147,7 +151,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
       if (entry && (path === undefined || path === entry.path)) entries.push(entry);
     }
     const rows = [...eye.all(conflicts, localOwner(eye.by) ? undefined : "shared")];
-    await askPaths(rows.flatMap(pathsOf), eye.signal);
+    await askPaths(rows.filter(row => openTo(row, eye)).flatMap(row => pathsOf(row, eye)), eye.signal);
     for (const row of rows) {
       const found = visible(row, eye);
       if (!found || path !== undefined && path !== found.entry.path) continue;
@@ -164,9 +168,10 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
   const find: ConflictLedger["find"] = async (key, eye) => {
     if (shared(key)) {
       const row = eye.get(conflicts, key);
-      if (row) await askPaths(pathsOf(row), eye.signal);
-      const found = row && visible(row, eye);
-      if (!found) throw row && unknownPaths(row) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
+      if (!row || !openTo(row, eye)) throw denied();
+      await askPaths(pathsOf(row, eye), eye.signal);
+      const found = visible(row, eye);
+      if (!found) throw unknownPaths(row, eye) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
       return { ...found, check() {
         const current = eye.get(conflicts, key);
         const view = current && visible(current, eye);
@@ -194,14 +199,14 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
     const row = tx.visible.get(conflicts, input.conflict);
     if ("issue" in update) {
       const personal = !!update.private;
-      if (!place(update, tx.visible, personal)) throw unknownPaths(update) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
+      if (!place(update, tx.visible, personal)) throw unknownPaths(update, tx.visible) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
       if (!row) tx.create(conflicts, { path: update.path, issue: update.issue }, { key: input.conflict, private: personal });
       else if (row.$.private !== personal || !same(row.issue, update.issue) || row.path !== update.path && !row.issue.file) throw stale();
       return;
     }
     if (!row || row.$.revision !== update.revision) throw stale();
     const view = visible(row, tx.visible);
-    if (!view) throw unknownPaths(row) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
+    if (!view) throw unknownPaths(row, tx.visible) ? new Refusal("denied", askingAgain(conflictHelp.denied)) : denied();
     if (view.entry.state === "waiting") throw waiting();
     const receipt = tx.visible.get(conflictReceipts, receiptKey(row.key));
     if (!receipt || receipt.stage !== "saved" || receipt.binding !== view.entry.round ||
@@ -241,7 +246,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
       finally { pending.delete(input); }
     } else {
       const row = "issue" in proposal ? proposal : context.get(conflicts, proposal.conflict);
-      if (row) await askPaths(pathsOf(row), signal);
+      if (row) await askPaths(pathsOf(row, context), signal);
       const input = Object.freeze({ conflict: proposal.conflict, step: "issue" in proposal ? "open" as const : "choose" as const });
       pending.set(input, { by, proposal });
       try { await caller.call(recordConflict, input, { signal, ...("revision" in proposal && { expect: proposal.revision }) }); }
@@ -261,7 +266,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
       let binding: string;
       if (shared(conflict)) {
         const row = context.get(conflicts, conflict);
-        if (row) await askPaths(pathsOf(row), caller.signal);
+        if (row) await askPaths(pathsOf(row, context), caller.signal);
         const target = row && place(row, context, row.$.private);
         if (!row || !target?.ready) throw waiting();
         binding = round(row, target.path);

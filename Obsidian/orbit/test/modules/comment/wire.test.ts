@@ -39,6 +39,9 @@ import {
 } from "../../../src/contracts/editor.ts";
 import {
   agentEntry,
+  operation,
+  shape,
+  text,
   contract,
   implement,
   offer,
@@ -54,6 +57,7 @@ import {
   type Setup,
 } from "../../../src/kernel/index.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
+import { itemSources, type ItemSource } from "../../../src/contracts/search.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { transport, type Transport } from "../../../src/contracts/sync.ts";
@@ -1506,4 +1510,73 @@ test("a note the Git ignore lookup cannot classify is refused at once with try-a
     assert.match(error.says.zh, /再试|重试/);
     return true;
   });
+});
+
+test("an agent's waiting inbox and comment search skip an unknown-path thread instead of aborting", { tags: ["comment.agent-read"] }, async t => {
+  const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const probeEye = operation({
+    id: "comment.probe-eye", feature: "comment.agent-read", name: { en: "Probe reader", zh: "探测读取者" }, what: { en: "Lists threads for the reader", zh: "列出读者可见的讨论" }, does: "read", agent: "may",
+    input: shape({}), output: shape({ items: text(20_000) }),
+  });
+  const agentClientContract = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry], operations: { probeEye } });
+  let entry!: AgentEntry, foundSource: ItemSource | undefined;
+  const client: Module = { of: agentClientContract, load: async () => ({ default: implement(agentClientContract, context => {
+    entry = context.use(agentEntry);
+    context.defer(context.items(itemSources, items => {
+      foundSource = items.find(item => item.id === "comment.found")?.code as ItemSource | undefined;
+    }));
+    return { operations: { probeEye: async (_input, eye) => {
+      const rows: string[] = [];
+      if (foundSource) for await (const row of foundSource.entries(eye, "shared", () => false)) rows.push(row.item);
+      return { items: rows.join(",") };
+    } } };
+  }) }) };
+  const GOOD = "Notes/Good.md", STALE = "Notes/Stale.md";
+  const road = { ignored: () => Promise.resolve(null) } as unknown as Transport;
+  const h = await createHarness({
+    workspace: { kind: "team", name: "Team" }, withGuard: true, withAnchors: true,
+    extra: [inbox, client], services: [offer(transport, road)],
+  });
+  t.after(() => h.dispose());
+  h.services.files.put(GOOD, NOTE_BODY);
+  h.services.files.put(STALE, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  h.device.orbit.setRole("maintainer");
+  await unconfirmedList(h.world, h.device.orbit);
+  await h.world.finish(h.device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  const guard = await guardOf(h);
+  guard.ignoresChanged(gitLookup({ [GOOD]: false, [STALE]: false }));
+  await h.world.run();
+
+  const me = h.device.orbit.me, mePerson = me.me;
+  const goodKey = (await h.world.finish(me.call(ensureFile, { path: GOOD }))).out.file;
+  const staleKey = (await h.world.finish(me.call(ensureFile, { path: STALE }))).out.file;
+  assert.equal(me.get(registeredFiles, goodKey)?.$.private, false);
+  assert.equal(me.get(registeredFiles, staleKey)?.$.private, false);
+
+  const writer = h.device.orbit.as({ person: "bob" }, "window");
+  const names = [{ from: 0, to: 4, target: { to: "person", person: mePerson } }];
+  const good = (await h.world.finish(writer.call(createComment, { on: { item: goodKey }, text: "@ada answer good", names }))).out;
+  const stale = (await h.world.finish(writer.call(createComment, { on: { item: staleKey }, text: "@ada answer stale", names }))).out;
+  assert.equal(h.device.orbit.me.get(threads, good.thread)?.$.private, false);
+  assert.equal(h.device.orbit.me.get(threads, stale.thread)?.$.private, false);
+
+  guard.ignoresChanged(gitLookup({ [GOOD]: false }));
+  await h.world.run();
+  await h.world.finish(h.device.orbit.part("agent").start());
+
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const agentRun = entry.open({ from: me, agent: { id: "inbox-reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+
+  const inboxOut = (await h.world.finish(agentRun.call(listWaiting, { of: "waiting" }))).out;
+  assert.ok(!inboxOut.missing.some(m => m.source === "comment.waiting"), "no comment.waiting source failure: " + JSON.stringify(inboxOut.missing));
+  assert.ok(inboxOut.entries.some(e => e.item === good.thread), "known-shared Good thread reaches agent inbox");
+  assert.ok(!inboxOut.entries.some(e => e.item === stale.thread), "unknown-path Stale thread is skipped");
+
+  assert.ok(foundSource, "comment.found source is registered");
+  const foundItems = (await h.world.finish(agentRun.call(probeEye, {}))).out.items.split(",").filter(Boolean);
+  assert.ok(foundItems.includes(good.thread), "known-shared Good thread reaches foundComments: " + JSON.stringify(foundItems));
+  assert.ok(!foundItems.includes(stale.thread), "unknown-path Stale thread is not in foundComments");
 });

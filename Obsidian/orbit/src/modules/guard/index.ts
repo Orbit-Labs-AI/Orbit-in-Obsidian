@@ -184,8 +184,10 @@ export default implement(guardModule, (context, caller) => {
     return rules;
   };
   const team = teamProtection(context, maintainersPart, signing.remember, sorting.status, () => current().additional);
+  const live = new Map<string, boolean>();
   const changed = () => {
     generation++;
+    live.clear();
     reviews.clear();
     context.emit(policyChanged, null);
   };
@@ -219,8 +221,7 @@ export default implement(guardModule, (context, caller) => {
   }
   context.defer(maintainersPart.maintainers.watch(changed));
   changed();
-  const live = new Map<string, boolean>();
-  let asking = 0;
+  let liveRoad: object | undefined, asking = 0;
   const privacy: Guard["privacy"] = (path, ignored) => {
     const answer = ignored !== undefined ? ignored : lookup ? lookup(path) ?? live.get(path) ?? null : false;
     return context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored: answer });
@@ -230,6 +231,7 @@ export default implement(guardModule, (context, caller) => {
     if (scope !== "unknown" || context.signal.aborted || signal?.aborted || privacy(path, false) !== "shared") return scope;
     if (!context.has(transport)) return "unknown";
     const road = context.use(transport);
+    if (road !== liveRoad) { liveRoad = road; live.clear(); }
     if (!road.ignored) return "unknown";
     const cut = new AbortController();
     const { promise, resolve } = Promise.withResolvers<boolean | null>();
@@ -397,7 +399,7 @@ export default implement(guardModule, (context, caller) => {
         return false;
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
-      ignoresChanged(read) { lookup = read; live.clear(); changed(); },
+      ignoresChanged(read) { lookup = read; changed(); },
       delivered(direction) {
         const review = reviews.get(direction), list = lists.get(direction);
         if (!review?.applied) return;

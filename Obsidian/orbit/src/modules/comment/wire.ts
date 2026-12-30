@@ -100,7 +100,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     const id = identityPoint.now;
     return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
   };
-  const privacy: PrivacyCheck = (target, eye, change) => isRegisterReady() ? currentPrivacy(target, change, eye) : waitRegister().then(() => currentPrivacy(target, change, eye));
+  const readPrivacy: PrivacyCheck = (target, eye, change) => isRegisterReady() ? currentPrivacy(target, change, eye) : waitRegister().then(() => currentPrivacy(target, change, eye));
 
   const keyFor = async (path: string, ui: Screens, eye: Look & { readonly signal?: AbortSignal }): Promise<FileKey> => {
     const reg = await waitRegister();
@@ -367,16 +367,16 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   })();
 
   const mayComment: PrivacyCheck = async (target, eye, change) => {
-    let scope = await privacy(target, eye, change);
+    let scope = await readPrivacy(target, eye, change);
     if (scope === "unknown" && target.startsWith("file:")) {
       const path = storedPath(target, eye);
       if (path !== undefined) await livePrivacy(guard.now, path, eye.signal);
-      scope = await privacy(target, eye, change);
+      scope = await readPrivacy(target, eye, change);
       if (scope === "unknown") throw new Refusal("private", askingAgain(discussionPrivacy(!eye.by.agent && eye.by.person === context.me ? path : undefined)));
     }
     return scope;
   };
-  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), registerNow: () => register.now, async nameOf(on, eye) { await waitRegister(); return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, readPrivacy, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), registerNow: () => register.now, async nameOf(on, eye) { await waitRegister(); return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

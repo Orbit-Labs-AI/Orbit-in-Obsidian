@@ -696,3 +696,35 @@ test("a live Git question answers an unscanned path once, and stays unknown on e
   strictEqual(await world.finish(live("Notes/New.md")), "unknown");
   ok(world.now >= began + 2_000, `the live question waits two seconds (waited ${world.now - began} ms)`);
 });
+
+test("a live ignore answer never outlives a generation bump or overrides a null lookup after invalidation", { tags: ["guard.private-folder"] }, async t => {
+  const world = new World(169);
+  let reply: (path: string) => Promise<boolean | null> = async () => false;
+  const road = { ignored: (path: string) => reply(path) } as unknown as Transport;
+  const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me");
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" }, services: [offer(transport, road)] });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  const stop = orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  ok(guard);
+  const live = guard.privacyLive?.bind(guard);
+  ok(live);
+  guard.ignoresChanged(() => null);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }, { press: orbit.press() }));
+  strictEqual(await live("Notes/Cached.md"), "shared");
+  strictEqual(guard.privacy("Notes/Cached.md"), "shared");
+
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [deletionLimit.id]: 7 } }, { press: orbit.press() }));
+  strictEqual(guard.privacy("Notes/Cached.md"), "unknown", "a generation bump clears the live cache rather than letting it override lookup null");
+
+  const pending = Promise.withResolvers<boolean | null>();
+  reply = () => pending.promise;
+  const inflight = live("Notes/InFlight.md");
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [deletionLimit.id]: 8 } }, { press: orbit.press() }));
+  pending.resolve(false);
+  strictEqual(await world.finish(inflight), "unknown", "an answer from an older generation is not kept");
+  strictEqual(guard.privacy("Notes/InFlight.md"), "unknown");
+});
