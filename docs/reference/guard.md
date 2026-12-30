@@ -783,6 +783,7 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `none` | `object` | Yes | — |
 | `held` | `array<object> (<= 200)` | Yes | — |
 | `counts` | `array<object> (<= 17)` | Yes | — |
+| `founderDevice` | `object` | No | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 
@@ -816,6 +817,7 @@ No input.
 | `administrator` | `string (<= 120) \| null` | Yes | Person ID or confirmed GitHub login |
 | `canBegin` | `boolean` | No | — |
 | `earlierMaintainers` | `array<string (<= 80)> (<= 100)` | No | — |
+| `founderDevice` | `object` | No | — |
 | `waitingForRoster` | `enum: team \| takeover` | No | — |
 | `founders` | `array<string (<= 120)> (<= 100)` | No | — |
 | `maintains` | `boolean \| null` | Yes | — |

@@ -95,6 +95,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 #### Coming from an earlier version
 
+- If Git history contains an earlier team’s maintainer list, Team settings show the logins Orbit could read and explain why you need a new Git repository.
 - Orbit needs Obsidian `1.15.0` or later.
 - While an earlier Orbit plugin is enabled, the new Orbit stays asleep, so that the two never write at once. [Switch](docs/guide/earlier.md) from the status bar: the window names what is still missing before you press **Switch and reload**, and the earlier plugins stay installed.
 - **Import records** brings over tasks with their completion dates, projects, comments, reviews, messages, card positions, edit rules and the earlier daily counts of tasks and words, and **Import old drafts on this device** what you had not sent.
@@ -169,8 +170,6 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 ### Fixed
 
-- If Git history contains an earlier team’s maintainer list, Team settings show the logins Orbit could read and explain why you need a new Git repository.
-- When a vault has earlier team records but no names on an earlier maintainer list, new members now see the person who started the team as its super administrator.
 - [Link cards](docs/guide/cards.md) load behind a proxy and in networks with fake-IP addresses, which dev.23 refused. Links to private addresses are still refused.
 
 Most of the entries in the groups below concern previews of this version.
@@ -282,6 +281,8 @@ Most of the entries in the groups below concern previews of this version.
 
 #### Working in a team
 
+- When a vault has earlier team records but no names on an earlier maintainer list, new members now see the person who started the team as its super administrator.
+- When the team’s rules are waiting for you to confirm the founder’s device, Sync and Team settings show the name the person gave and open **Check devices**.
 - On a phone, the Members list shows each verified role below the name, aligned with its first letter.
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.

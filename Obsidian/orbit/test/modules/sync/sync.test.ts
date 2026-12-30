@@ -5,7 +5,8 @@ import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { goingRule, listCrossings, type Going } from "../../../src/contracts/access.ts";
-import { privateFolder, type IncomingHoldInfo } from "../../../src/contracts/guard.ts";
+import { openIdentity } from "../../../src/contracts/identity.ts";
+import { guardStatus, privateFolder, type IncomingHoldInfo } from "../../../src/contracts/guard.ts";
 import { listWaiting, waiting as inboxWaiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { backupStatus, gitModule } from "../../../src/contracts/git.ts";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
@@ -301,6 +302,34 @@ test("a held incoming edit says who, what and when in words and keeps the commit
   road.tell();
   await settle(world, dom);
   deepStrictEqual(acts(), [], "of two edits none is the main one before it is compared");
+});
+
+test("the sync panel opens the device check for the unconfirmed founder", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { team: true, carrier: "git" });
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const founderDevice = { source: "alice-key", invitedBy: "林青" };
+  const opened: unknown[] = [];
+  const call: Stay["call"] = (operation, input, options) => {
+    if (operation.id === guardStatus.id) return Promise.resolve({ out: { waiting: [], founderDevice } }) as never;
+    if (operation.id === openIdentity.id) {
+      opened.push(input);
+      return Promise.resolve({ out: undefined }) as never;
+    }
+    return base.call(operation, input, options);
+  };
+  await page(screen, { ...base, call });
+  await settle(world, dom);
+  match(el.textContent ?? "", /Nothing is sent yet.*another device.*“林青”\. Confirm that device first/);
+  const check = [...el.querySelectorAll("button")].find(one => one.textContent === "Check devices");
+  ok(check);
+  check.click();
+  await settle(world, dom);
+  deepStrictEqual(opened, [founderDevice]);
+  deepStrictEqual(dom.errors, []);
 });
 
 test("the sync panel reads the backup state as it opens, and a failed call is never shown", { tags: ["sync.panel"] }, async t => {

@@ -155,11 +155,13 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
     },
     async teamGuardStatus(_: unknown, eye: Eye): Promise<Of<typeof teamGuardStatus.output>> {
       const canBegin = await part.canBegin(eye);
+      const founderDevice = !eye.by.agent && part.founderDevice();
       const roster = part.snapshot(), { rules, fallbackActive } = protection();
       const held = [...eye.all(heldConfig)], latest = [...eye.all(privateMoves)].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0];
       const signing = git && roster.verified ? await git.signerStatus(eye.signal) : null;
       return {
         canBegin, founders: [...roster.founders ?? []],
+        ...founderDevice && { founderDevice },
         ...(!eye.by.agent && roster.earlierMaintainers && { earlierMaintainers: roster.earlierMaintainers }),
         ...(roster.waitingForRoster && { waitingForRoster: roster.waitingForRoster }),
         verified: roster.verified, administrator: roster.administrator, maintains: roles.maintains(context.me),

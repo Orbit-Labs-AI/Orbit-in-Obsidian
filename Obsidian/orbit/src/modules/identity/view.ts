@@ -50,7 +50,7 @@ import {
   type Surface,
   type Words,
 } from "../../ui/index.ts";
-import { isOpaqueId } from "../../shared/author.ts";
+import { isOpaqueId, saidName } from "../../shared/author.ts";
 import { localDay, stampText } from "../../shared/day.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
 import { joining } from "./team/join/view.ts";
@@ -94,11 +94,6 @@ const dayLabel = (day: string, nowMs: number): Words => {
   ];
 };
 
-/** The name that an act which doesn't count gives to its own author: his word, and nobody's proof. */
-const saidName = ({ do: changes }: Unconfirmed["act"]): string | undefined => {
-  const name = changes.map(({ set }) => set["name"]).find(value => typeof value === "string")?.trim();
-  return name && !isOpaqueId(name) ? name : undefined;
-};
 
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;

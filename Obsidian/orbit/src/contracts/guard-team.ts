@@ -388,6 +388,16 @@ export const teamOrigin = service<TeamOrigin>("host.team-origin", {
   en: "Start team setup on a computer that can read the vault and its Git history.",
 }, ["guard"]);
 
+export const founderDevice = shape({
+  source: text(60, { en: "Device to check", zh: "待核对的设备" }),
+  invitedBy: text(80, { en: "Name given by the device owner, not yet confirmed", zh: "设备主人自报的名字，尚未确认" }),
+});
+export const checkDevices: Words = { en: "Check devices", zh: "核对设备" };
+export const checkFounder = ({ invitedBy }: Of<typeof founderDevice>): Words => ({
+  en: `Nothing is sent yet. This team was started on another device, which gives its name as “${invitedBy}”. Confirm that device first, so Orbit can read the team’s rules.`,
+  zh: `暂不发送。这个团队是在另一台设备上创建的，对方自称“${invitedBy}”。请先核对并确认那台设备，Orbit 才能读取团队的规则。`,
+});
+
 export const earlierTeamNotice = (names: readonly string[]): Words => ({
   en: `This vault’s Git history holds the maintainer list of an earlier team: ${names.join(", ")}. Start the new team in a new Git repository.`,
   zh: `仓库的 Git 历史里有旧版团队的维护者名单：${names.join("、")}。请在新的 Git 仓库里创建团队。`,
@@ -530,6 +540,7 @@ export const teamGuardStatus = operation({
     administrator: orNull(personId),
     canBegin: maybe(flag()),
     earlierMaintainers: maybe(list(loginName, MOST_MAINTAINERS)),
+    founderDevice: maybe(founderDevice),
     waitingForRoster: maybe(one({
       team: { en: "Waiting for the team's maintainer list", zh: "正在等待团队维护者名单" },
       takeover: { en: "Waiting for an earlier team’s maintainer to import the list", zh: "正在等待旧版团队的维护者接管名单" },

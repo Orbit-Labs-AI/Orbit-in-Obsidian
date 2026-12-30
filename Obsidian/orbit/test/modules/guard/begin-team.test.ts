@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { offer, settings, updateSettings, type Setup } from "../../../src/kernel/index.ts";
+import { offer, settings, updateSettings, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import { beginTeam, handOverMaintainers, maintainerRoster, teamGuardStatus, teamOrigin, type TeamOrigin } from "../../../src/contracts/guard-team.ts";
 import { excludedFolders, watchedFolders } from "../../../src/contracts/document.ts";
 import { readScopeConfig } from "../../../src/modules/document/scope.ts";
-import { deletionLimit, guardStatus, privateFolder } from "../../../src/contracts/guard.ts";
+import { deletionLimit, guardStatus, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { canLockValue } from "../../../src/modules/config/sentence.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
@@ -14,6 +14,8 @@ import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { stubIdentityModule } from "./team-fixtures.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { join } from "../../../src/contracts/identity.ts";
+import { createHarness } from "./exam-harness.ts";
 
 async function seat(t: TestContext, world: SigningWorld, person: string, mayBegin: TeamOrigin["mayBegin"] = async () => true, before?: (device: Device) => void) {
   const dev = new class extends Device {
@@ -96,6 +98,38 @@ test("only a maintainer can suggest, lock, change and unlock the team deletion l
   assert.equal(alice.orbit.me.explain(deletionLimit).locked, true);
   await world.finish(owner.update(deletionLimit.id, 16, "team", false));
   assert.equal(alice.orbit.me.explain(deletionLimit).locked, false);
+});
+
+test("a joining device can check the founder before the team rules take effect", { tags: ["guard.hand-over-maintainers", "guard.private-folder"] }, async t => {
+  const { openSeat } = createHarness(t, "new-team");
+  const alice = await openSeat("alice", "Alice laptop"), bob = await openSeat("bob", "Bob laptop");
+  const orbit: Orbit = bob.orbit;
+  const team = async () => (await orbit.me.call(teamGuardStatus, {})).out;
+  const sync = async () => (await orbit.me.call(guardStatus, {})).out;
+  let guard: Guard | undefined;
+  const stop = orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  t.after(stop);
+  assert.equal((await team()).founderDevice, undefined);
+  assert.equal((await sync()).setup?.role, "maintainer");
+  await alice.begin("Drafts");
+  await alice.orbit.me.call(join, { name: "林青" }, { press: alice.orbit.press() });
+  await alice.rest();
+  await bob.receive(alice.files());
+  assert.ok(guard);
+  await guard.going([{ path: "Notes/Todo.md", tracked: false, ignored: false, gone: false }], t.signal);
+  const waiting = await team(), held = await sync();
+  assert.equal(held.held[0]?.role, "person");
+  assert.match(held.held[0]!.says.en, /another device.*“林青”\. Confirm that device first/);
+  assert.equal(waiting.administrator, null);
+  const device = { source: alice.host.key, invitedBy: "林青" };
+  assert.deepEqual(waiting.founderDevice, device);
+  assert.deepEqual(held.founderDevice, device);
+  assert.equal(held.setup, null);
+  await bob.trust(alice);
+  assert.equal((await team()).administrator, "alice");
+  assert.equal((await team()).founderDevice, undefined);
+  assert.equal((await sync()).founderDevice, undefined);
+  assert.equal(bob.orbit.me.setting(privateFolder), "Drafts");
 });
 
 test("a prior roster or unreadable history cannot become a fresh team", { tags: ["guard.hand-over-maintainers"] }, async t => {
