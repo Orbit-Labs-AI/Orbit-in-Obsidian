@@ -40,6 +40,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Team workspace setup with a large log**: When a personal vault holds a log file over 8 MB, setting up a team workspace now says the Git history could not be checked instead of saying the repository already is a team workspace.
 - **Archive folder with spacing**: An archive folder setting with surrounding spaces, backslashes or trailing slashes is read the same way by protection and automatic edits as by archiving.
 - **Git ignore update during a sync**: While a sync is running, **Update Orbit .gitignore rules** waits a few seconds for the sync lock and then says the vault is syncing instead of reporting that setup changed.
 - **Orbit stays awake on a half-written plugin list**: With no older Orbit plugin installed, a computer and a phone now start even while Obsidian is halfway through writing `community-plugins.json`; with older plugins installed the list is read again for about two seconds before Orbit sleeps, a computer then says so with a lasting notice and the switch dialog or **Reload Obsidian**, and a start that ends without Orbit running says **Orbit did not start** with **Start again**.

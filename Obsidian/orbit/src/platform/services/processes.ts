@@ -31,6 +31,7 @@ export interface ProcessStats {
 export interface ProcessesController {
   readonly service: Processes;
   readonly stats: ProcessStats;
+  reap?(): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -214,6 +215,7 @@ export async function createObsidianProcesses(options: {
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
   readonly vault?: string;
+  readonly told?: (words: { readonly en: string; readonly zh: string }) => void;
 }) {
   if (!options.desktop) return undefined;
   const mod = await import("../desktop/processes.ts");
@@ -222,5 +224,6 @@ export async function createObsidianProcesses(options: {
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
     ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
     ...(options.vault !== undefined ? { vault: options.vault } : {}),
+    ...(options.told !== undefined ? { told: options.told } : {}),
   });
 }
