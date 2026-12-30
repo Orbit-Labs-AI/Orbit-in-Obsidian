@@ -18,7 +18,7 @@ No. Notes remain ordinary Markdown files, and earlier `orbit-decision` and `orbi
 
 ## Can I install the current preview in my main vault today?
 
-No. Use a new, empty test vault with made-up notes, and rehearse migration only on a complete disposable copy of your vault (including `.obsidian/`) with sync paused. `0.1.0-dev.24` is a development build: no final release package has been selected, hosted CI runs inspected on 2026-12-30 were skipped, and real data-loss, permissions, and narrow-layout risks remain open. Read [Known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing.
+No. Use a new, empty test vault with made-up notes, and rehearse migration only on a complete disposable copy of your vault (including `.obsidian/`) with sync paused. `0.1.0-dev.24` is a development build. No team has worked with it day after day yet and not every device has been tried, so a defect that costs data or shows something to the wrong person can't be ruled out. Read [Known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing.
 
 ## How do I move from the 10-plugin Team suite or the 8-plugin Personal suite?
 
@@ -65,7 +65,7 @@ A custom direct build compiled with `--usage` includes the sender, but `telemetr
 
 ## Which platforms are supported today?
 
-The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declares mobile compatibility (`isDesktopOnly` is false). macOS is the main development and local app-test host. Windows and Linux run desktop builds, but complete release-package verification on them is not finished. iPhone and iPad have mobile layouts and feature adaptations, with Git, local model servers, vector search models, and multi-note PDF export kept on computers; physical-device verification with a release package is still pending. Android development is paused. See [Platform status](../SUPPORT.md#platform-status) and [Verification status](release-notes/0.1.0-dev.24.md#verification-status).
+The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declares mobile compatibility (`isDesktopOnly` is false). macOS is the main development and local app-test host. Windows and Linux run the same desktop build. iPhone and iPad have layouts of their own, while Git, local model servers, vector search models, and multi-note PDF export stay on computers. Android development is paused. What was checked on each system, and what nobody has tried yet, stands in [Verification status](release-notes/0.1.0-dev.24.md#verification-status) and [Platform status](../SUPPORT.md#platform-status).
 
 ## Can an agent approve a review, cast a binding vote, or grant permission to send my notes to a model?
 
