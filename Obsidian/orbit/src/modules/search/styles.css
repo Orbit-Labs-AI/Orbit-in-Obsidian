@@ -49,11 +49,17 @@
     display: none;
   }
 
-  .orbit-search .orbit-list-line[aria-level="2"] {
+  .orbit-search [aria-level="2"] {
     --orbit-sign: 0px;
   }
 
+  .orbit-search [aria-level="2"] > .orbit-list-actions {
+    grid-row: 1 / 3;
+    align-self: end;
+  }
+
   .orbit-search-excerpt {
+    display: inline;
     color: var(--orbit-ink);
     white-space: pre-wrap;
   }
@@ -66,7 +72,6 @@
 
   .orbit-search .orbit-foot-line {
     border: none;
-    padding-block: 4px;
     gap: 4px;
     flex-wrap: nowrap;
   }

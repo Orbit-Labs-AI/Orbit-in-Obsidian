@@ -49,6 +49,20 @@
     inline-size: var(--orbit-target);
   }
 
+  .orbit-disclosure:has([data-fold="sources"]) .orbit-item-link-sign {
+    display: grid;
+    align-items: center;
+    inline-size: 16px;
+    block-size: 1lh;
+    margin: 0 8px 0 0;
+    font-size: inherit;
+  }
+
+  .orbit-disclosure:has([data-fold="sources"]) .orbit-sentence-pattern-place + .orbit-sentence-pattern-place {
+    display: block;
+    padding-inline-start: 24px;
+  }
+
   .orbit-chat-line {
     grid-area: 5 / 2;
   }
@@ -63,5 +77,36 @@
     align-items: center;
     gap: 2px;
     max-inline-size: 100%;
+  }
+
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern:has(.orbit-button) {
+    flex: 0 1 auto;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-sentence-pattern:has(> :only-child) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    max-inline-size: none;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern-place:first-child {
+    min-inline-size: 0;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern-place:has(> .orbit-unfolding-action) {
+    flex: none;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-button {
+    margin-inline-start: 0;
+    padding-inline: 0;
+    max-inline-size: 100%;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-button-words {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

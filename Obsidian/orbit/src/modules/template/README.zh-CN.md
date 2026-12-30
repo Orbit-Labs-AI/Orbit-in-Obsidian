@@ -31,7 +31,7 @@
 | `make.ts` | 可续跑的 `template.create-note` 与 `template.insert` 及任务创建 |
 | `undo.ts` | 一步 `template.undo`，保留此后被修改的笔记或任务 |
 | `save.ts` | 实现从笔记或示例创建模板的 `template.create` |
-| `dialog.ts` | 模板选择、填空表单、任务勾选与预览弹窗 |
+| `dialog.ts` | 用勾号标出选中的模板，显示填空数量和可选任务。预览只显示文字，不改动待插入的 Markdown |
 | `typing.ts` | 插入模板的斜杠触发菜单 `/` 贡献 |
 | `for-folder.ts` | 文件夹默认模板监听与中断套用恢复提示 |
 | `index.ts` | 连接各项操作与贡献点 |

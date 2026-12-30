@@ -22,13 +22,13 @@ Phones and tablets can’t check addresses and redirects in advance. Tap each un
 
 ## Change its size, or make it a link again
 
-Point at a card on a computer, or press and hold it or tap its menu on a phone or tablet. You can open or copy the link, refresh the card, change its width or switch back to a link. With edit access, you can also drag a side handle on a computer. The width, from 320 to 800 px, is stored in the link text, as in `[Field guide|440](https://example.org/)`.
+Point at a card on a computer, or press and hold it or tap its menu on a phone or tablet. You can open or copy the link, refresh the card, change its width or switch back to a link. With edit access, you can also drag a side handle on a computer. The link text stores the width of that card, as in `[Field guide|440](https://example.org/ "card")`.
 
 ## Choose how cards look
 
 In **Writing and export**, set **Paste links as cards** and **Fetch link cards online**. Open **Advanced settings**:
 
-- Under **Link card appearance**, choose placement, density, default width, maximum media height, alignment, colors and date format. **What cards of X posts show** has eight switches. Default width, maximum media height, color scheme and online fetching apply only to this device.
+- Under **Link card appearance**, choose placement, density, default width (320 to 800 px), maximum media height, alignment, colors and date format. **Content of X post cards** has eight switches. Default width, maximum media height, color scheme and online fetching apply only to this device.
 - Under **Link card loading and cache**, choose **Open** beside **How link cards look** to preview changes. Once cards are cached, **Clear** appears beside **Link cards kept on this device**.
 
 ## When a card stays empty

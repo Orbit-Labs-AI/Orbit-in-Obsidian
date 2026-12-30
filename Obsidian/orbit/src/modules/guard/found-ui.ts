@@ -31,11 +31,8 @@ const tooLong = (now: number): Words => [`最多 ${TOO_LONG} 个字符，现在�
 
 const said = (error: unknown): Words => pair(error instanceof Refusal ? error.says : failed);
 
-const ready = ({ remote, syncOn }: FoundTeamState): Words => {
-  const at = remote ?? "";
-  return syncOn ? [`Git 已就绪：${at}`, `Git is ready: ${at}`]
-    : [`Git 已就绪：${at}，同步会一起开启`, `Git is ready: ${at}; sync is switched on with it`];
-};
+const gitReady: Words = ["Git 已就绪", "Git is ready"];
+const syncComesOn: Words = ["建立团队空间时会一并开启同步。", "Setting up the team workspace also turns sync on."];
 
 const FoundTeam = component({
   id: "guard-found-team",
@@ -90,7 +87,7 @@ const FoundTeam = component({
       h(Button, { label: openSync, icon: "settings", onPress: () => { void stay.call(openSettings, { page: "sync" }); screen.close(); } }));
     if (s.why) return h(SettingState, { tone: "warn", name: pair(foundTeamStops[s.why]) },
       s.why !== "already-team" && h(Button, { label: retry, icon: "refresh-cw", onPress: () => { reading.value += 1; } }));
-    return h(SettingState, { tone: "good", name: ready(s) });
+    return h(SettingState, { tone: "good", name: gitReady, ...s.remote && { place: s.remote }, ...!s.syncOn && { says: syncComesOn } });
   };
   const bound = (value: string) => value.trim().length > TOO_LONG ? tooLong(value.trim().length) : undefined;
   return () => h(SettingSheet, {

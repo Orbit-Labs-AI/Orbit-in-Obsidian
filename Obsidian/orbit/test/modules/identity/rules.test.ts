@@ -46,6 +46,38 @@ test("only a card that was checked can be heard, and malformed keys never throw"
   assert.equal(await rules.Proven.read({ ...good, key: "_".repeat(43), signature: "_".repeat(86) }), null);
 });
 
+test("only the current, verified card of the writer resolves a listed recipient", { tags: ["identity.trust", "identity.devices", "identity.remove-device"] }, async () => {
+  const [self, writer, other] = await Promise.all([host(), host(), host()]);
+  const me = meOf(self), key = writer.key!, alias = "gh-lin";
+  const stamp = { device: writer.id, key, by: { person: "writer" }, act: "written" };
+  const plain = cardOf(writer, "writer", { called: "Lin" });
+  const listing = { ...plain, knows: [me.key], listed: { [me.key]: alias } };
+  const card = await proven(writer, listing), elsewhere = await proven(other, { ...listing, key: other.key!, device: other.id });
+  const found = new Map([[key, card], [other.key!, elsewhere]]);
+  const local = rules.begin(me, { name: "Phone", form: "phone", called: "Lin" });
+  const list = accept(local, me, found, writer, "writer");
+  const read = (source: rules.Found, current = true, rows: List = list) =>
+    rules.who(rows, me, alias, stamp, false, null, source, current) ?? alias;
+  assert.equal(read(new Map()), alias, "missing card");
+  assert.equal(read(new Map([[other.key!, elsewhere]])), alias, "someone else's card");
+  assert.equal(read(found, false), alias, "still loading");
+  assert.equal(read(found, true, local), alias, "unconfirmed writer");
+  const changed = await signed(writer, plain);
+  const rejected = await rules.Proven.read({ ...changed, line: JSON.stringify(listing) });
+  assert.equal(rejected, null);
+  assert.equal(read(new Map(rejected ? [[key, rejected]] : [])), alias, "invalid card");
+  for (const [reason, values] of [
+    ["same name only", plain],
+    ["unconfirmed", { ...listing, knows: [] }],
+    ["removed", { ...listing, gone: [me.key] }],
+  ] as const) {
+    const other = await proven(writer, values);
+    assert.equal(read(new Map([[key, other]])), alias, reason);
+    assert.equal(read(new Map([[key, rules.Proven.together([card, other])!]])), alias, `conflicting cards: ${reason}`);
+  }
+  assert.equal(read(found), me.person);
+});
+
 test("a card of a newer Orbit still stops what it says is gone", { tags: ["identity.remove-device"] }, async () => {
   const [a, b] = await Promise.all([host(), host()]);
   assert.deepEqual((await proven(a, { ...cardOf(a, "a", { gone: [b.key!] }), mood: "new" })).card.gone, [b.key]);

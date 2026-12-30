@@ -13,6 +13,19 @@ const article = collection({ id: "article.notes", feature: "article.write", show
     stage: one(["draft", "ready"]), point: maybe(text(30)) },
   countsFor: { approved: ["title"] }, furthest: { stage: ["draft", "ready"] }, quiet: ["point"],
 });
+test("optional map entries use the member schema and still enforce the key and value limits", { tags: ["store.field-merge"] }, () => {
+  const table = new Table(collection({
+    id: "article.properties", feature: "article.write", key: { key: key("note") },
+    fields: { extra: maybe(named(text(6), 3, text(4))) },
+  }));
+  assert.equal(table.accepts("extra/id", "summer"), true);
+  assert.equal(table.accepts("extra/id", null), true);
+  assert.equal(table.accepts("extra/id", { id: "summer" }), false);
+  assert.equal(table.accepts("extra/title", "summer"), false);
+  assert.equal(table.accepts("extra/id", "overlong"), false);
+  assert.equal(table.accepts("extra", { id: "summer" }), false);
+});
+
 const id = "note:one";
 async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = article, revision?: Revision) {
   await d.store.load(of);

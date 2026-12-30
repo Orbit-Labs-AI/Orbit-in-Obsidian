@@ -3,31 +3,41 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-tool-steps,
-  .orbit-tool-card,
+  .orbit-tool-card > .orbit-root,
   .orbit-tool-connect {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
   }
 
-  .orbit-tool-step-head {
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    min-inline-size: 0;
+  .orbit-tool-card > .orbit-root > .orbit-button {
+    justify-self: start;
+    margin-inline-start: -10px;
   }
 
-  .orbit-tool-step-detail {
-    display: grid;
-    gap: 6px;
-    padding-inline-start: 26px;
+  .orbit-tool-card .orbit-sentence-pattern + .orbit-sentence-pattern {
+    margin-block-start: -8px;
   }
 
-  .orbit-tool-decline-box {
-    display: grid;
-    gap: 8px;
-    min-inline-size: 0;
+  /* What a change holds stands under the first letter of its sentence, close to it, down to the acts of the card. */
+  .orbit-tool-card .orbit-checkbox ~ :is(.orbit-sentence-pattern, .orbit-property-list, .orbit-disclosure, .orbit-native):not(.orbit-action-row ~ *) {
+    margin: -10px 0 0 26px;
+  }
+
+  .orbit-tool-card .orbit-checkbox ~ .orbit-property-list .orbit-property-list-line {
+    grid-template-columns: 6.5em minmax(0, 1fr);
+    padding-block: 0;
+  }
+
+  .orbit-tool-card .orbit-checkbox ~ .orbit-property-list .orbit-property-list-value {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  /* Inline, so that the name stands beside the first of several lines. */
+  .orbit-tool-card .orbit-property-list-part {
+    display: inline;
+    white-space: pre-wrap;
   }
 
   .orbit-tool-command {
@@ -44,8 +54,7 @@
     .orbit-tool-card .orbit-button,
     .orbit-tool-card .orbit-disclosure-word,
     .orbit-tool-card .orbit-unfolding-action,
-    .orbit-tool-connect .orbit-button,
-    .orbit-tool-step-head {
+    .orbit-tool-connect .orbit-button {
       min-block-size: 44px;
     }
   }
@@ -56,10 +65,6 @@
     .orbit-tool-card .orbit-unfolding-action,
     .orbit-tool-connect .orbit-button {
       min-block-size: 44px;
-    }
-
-    .orbit-tool-step-detail {
-      padding-inline-start: 14px;
     }
   }
 }

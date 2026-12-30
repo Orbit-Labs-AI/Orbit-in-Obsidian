@@ -208,6 +208,23 @@ test("buildProgramCommand matches verified CLI --help syntax for Claude Code, Co
   assert.ok(tricky.includes('a\\"b\\$c\\`d\\\\e'));
 });
 
+test("one row says what agents do at once, what they ask first and what only people do", { tags: ["tool.without-asking", "agent.rules"] }, async () => {
+  const desk = await openSettingsDesk({ workspace: "team" });
+  try {
+    const part = await desk.getPart(approvalsPart.id), render = part.code ?? await desk.world.finish(part.load());
+    let lines: readonly Line[] = [];
+    const stop = render(desk.orbit.me, next => { lines = next; });
+    assert.equal(lines.length, 1);
+    const [rule] = lines;
+    assert.ok(rule?.kind === "row");
+    assert.match(rule.what.en, /changes that can be undone go ahead.*ask you first.*archive, delete or restore notes.*can’t be undone.*outside Orbit.*shared.*private.*external link.*only people vote, approve, conclude/i);
+    assert.match(rule.what.zh, /能撤销的修改直接执行.*先问你.*归档、删除或恢复笔记.*无法撤销.*Orbit 之外.*私密.*共享.*外部链接.*投票、批准、结论.*只能由人/);
+    stop?.();
+  } finally {
+    await desk.close();
+  }
+});
+
 test("tool.approvals shows one solo-safe default sentence, orders AlphainO first, and enforces saw-time revision on delete", { tags: ["tool.without-asking"] }, async () => {
   const desk = await openSettingsDesk({ workspace: "solo" });
   try {

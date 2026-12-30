@@ -42,11 +42,26 @@
     margin-inline-end: 0.75em;
   }
 
+  /* A box beside a name stands at the name's height with its last line, running words with their first. */
+  .orbit-property-list-value > .orbit-property-list-part:only-of-type {
+    display: inline;
+  }
+
   .orbit-property-list-why {
     padding-block-start: 4px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     line-height: 1.5;
+  }
+
+  @media (hover: none) {
+    .orbit-property-list-value:has(> .orbit-editable-word) {
+      line-height: 44px;
+    }
+
+    .orbit-property-list-value > .orbit-editable-word {
+      vertical-align: top;
+    }
   }
 
   .orbit-property-list-row,

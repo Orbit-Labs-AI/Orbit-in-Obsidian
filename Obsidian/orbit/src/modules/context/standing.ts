@@ -1,11 +1,13 @@
 import { passages, type AnchorKey, type Anchors } from "../../contracts/anchor.ts";
 import { commentModule, comments, threads, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import type { ItemRule } from "../../contracts/comment-items.ts";
 import type { SourceCheck, SourceStanding } from "../../contracts/context.ts";
 import { getBlocks, type NoteMoments } from "../../contracts/docmodel.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import { documentModule, getFile, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { livePrivacy, type Guard } from "../../contracts/guard.ts";
 import { entries, getEntry, memoryModule, type MemoryKey } from "../../contracts/memory.ts";
+import { getMessage, messages, type MessageKey } from "../../contracts/message.ts";
 import { getProject, projectModule, projects, type ProjectKey } from "../../contracts/project.ts";
 import { getTask, taskModule, tasks, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Eye, type Fate, type Key } from "../../kernel/index.ts";
@@ -22,6 +24,7 @@ export interface StandingDeps {
   anchors(): Promise<Anchors | undefined>;
   guard(): Promise<Guard | undefined>;
   identity?(): IdentityReads | undefined;
+  messageRule(): Promise<ItemRule | undefined>;
 }
 
 type OpenedNote =
@@ -168,6 +171,19 @@ export async function checkStanding(
     return { title: row.name, state: same ? "same" : "changed" };
   }
 
+  async function checkMessage(message: MessageKey, revision: string): Promise<SourceStanding> {
+    const denied = { title: null, state: "not-allowed" } as const;
+    if (!eye.may(getMessage).yes) return denied;
+    const rule = await deps.messageRule();
+    const talk = rule?.of(message, eye);
+    if (talk?.is === "deleted") return { title: null, state: "gone" };
+    if (talk?.is !== "open" || (talk.private || await classify(message)) && !eye.readPrivate()) return denied;
+    const row = eye.get(messages, message);
+    if (!row) return denied;
+    const same = !row.$.open.length && (revision === row.$.revision || revision === digest(row.$.revision));
+    return { title: row.title, state: same ? "same" : "changed" };
+  }
+
   async function checkDiscussion(address: Key<"thread" | "comment">, revision: string): Promise<SourceStanding> {
     if (!context.isOn(commentModule)) return { title: null, state: "not-allowed" };
     const [row] = discussions(context, eye, address, deps.identity?.());
@@ -198,6 +214,7 @@ export async function checkStanding(
     else if (address.startsWith("memory:")) results.push(await checkMemory(address as MemoryKey, revision));
     else if (address.startsWith("task:")) results.push(await checkTask(address as TaskKey, revision));
     else if (address.startsWith("project:")) results.push(await checkProject(address as ProjectKey, revision));
+    else if (address.startsWith("message:")) results.push(await checkMessage(address as MessageKey, revision));
     else if (address.startsWith("thread:") || address.startsWith("comment:")) {
       results.push(await checkDiscussion(address as Key<"thread" | "comment">, revision));
     } else results.push({ title: null, state: "gone" });

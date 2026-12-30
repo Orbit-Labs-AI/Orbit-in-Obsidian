@@ -1,4 +1,5 @@
 import { anchors } from "../../contracts/anchor.ts";
+import { itemRules } from "../../contracts/comment-items.ts";
 import { beside, contextModule, privacy, type Visibility } from "../../contracts/context.ts";
 import { noteMoments } from "../../contracts/docmodel.ts";
 import { fileRegister } from "../../contracts/document.ts";
@@ -17,7 +18,7 @@ export default implement(contextModule, async context => {
     return () => items.now;
   };
   /** Nothing is read before it is known who judges what is private and who knows the notes. */
-  const [classifiers, moments, engines, registers, nearby, guards] = await Promise.all([given(privacy), given(noteMoments), given(anchors), given(fileRegister), given(beside), given(transferGuard)]);
+  const [classifiers, moments, engines, registers, nearby, guards, items] = await Promise.all([given(privacy), given(noteMoments), given(anchors), given(fileRegister), given(beside), given(transferGuard), given(itemRules)]);
   async function first<T>(all: () => readonly Item<unknown, T>[], off: Words): Promise<T> {
     const [one] = all();
     if (!one) throw new Refusal("off", off);
@@ -55,6 +56,7 @@ export default implement(contextModule, async context => {
     anchors: () => optional(engines),
     guard: () => optional(guards),
     identity: () => identity,
+    messageRule: () => optional(() => items().filter(item => item.module === "message" && item.data.kind === "message")),
   };
 
   return {

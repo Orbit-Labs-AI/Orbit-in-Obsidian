@@ -82,30 +82,27 @@ export async function open(stay: Stay, row: Row, beside: boolean) {
   return (await stay.call(openPlace, openAt(row, beside))).out.shown === "here";
 }
 
-function excerpt(place: Place, note?: string) {
+function excerpt(place: Place) {
   return h(Native, {
-    key: JSON.stringify([note, place.in, place.excerpt, place.marks]),
-    mount(el) {
-      if (note) {
-        const label = el.ownerDocument.createElement("span");
-        label.className = "orbit";
-        label.dataset.unseen = "";
-        label.textContent = note + " ";
-        el.append(label);
+    key: JSON.stringify([place.in, place.excerpt, place.marks]),
+    mount(text) {
+      text.classList.add("orbit-search-excerpt");
+      const letters = place.excerpt.split("");
+      if (place.in === "text") {
+        // Empty slots preserve the UTF-16 offsets of matches after Markdown prefixes.
+        for (const prefix of place.excerpt.matchAll(/^[ \t]*(?:(?:#{1,6}|[-+*>]|\d{1,9}[.)])[ \t]+)+(?:\[[ xX]\][ \t]+)?(?=\S)/gm)) {
+          letters.fill("", prefix.index, prefix.index + prefix[0].length);
+        }
       }
-      const text = el.ownerDocument.createElement("span");
-      text.className = "orbit-search-excerpt";
-      el.append(text);
-      const prefix = place.in === "text" && /^[ \t]*(?:(?:#{1,6}|[-+*>]|\d{1,9}[.)])[ \t]+)+(?:\[[ xX]\][ \t]+)?(?=\S)/.exec(place.excerpt);
-      let start = prefix ? prefix[0].length : 0;
+      let start = 0;
       for (const { from, to } of place.marks) {
         if (to <= start) continue;
-        const mark = el.ownerDocument.createElement("mark");
-        mark.textContent = place.excerpt.slice(Math.max(start, from), to);
-        text.append(place.excerpt.slice(start, from), mark);
+        const mark = text.ownerDocument.createElement("mark");
+        mark.textContent = letters.slice(Math.max(start, from), to).join("");
+        text.append(letters.slice(start, from).join(""), mark);
         start = to;
       }
-      text.append(place.excerpt.slice(start));
+      text.append(letters.slice(start).join(""));
     },
   });
 }
@@ -123,7 +120,13 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, 
   return list<Row>({
     label, place: "search.main", rows, id: row => row.id, parent: row => row.parent,
     name, title: row => {
-      if (row.parent && row.place) return excerpt(row.place, name(row));
+      if (row.parent) return h(Native, {
+        key: name(row),
+        mount(el) {
+          el.dataset.unseen = "";
+          el.textContent = name(row);
+        },
+      });
       return row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row));
     },
     after: ({ found, parent }) => {
@@ -143,7 +146,7 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, 
       const where = [found.where, ...place?.under ?? []].filter(part => part && part !== found.title).join(" › ");
       return where ? asWritten(where) : null;
     },
-    more: row => !row.parent && row.place && (row.place.in !== "name" || row.place.excerpt !== name(row)) ? excerpt(row.place) : null,
+    more: row => row.place && (row.parent || row.place.in !== "name" || row.place.excerpt !== name(row)) ? excerpt(row.place) : null,
     empty: label, onOpen,
     actions: row => [
       { id: "search.open", icon: "arrow-up-right", label: ["打开", "Open"], onPress: from => onOpen(row, false, from) },

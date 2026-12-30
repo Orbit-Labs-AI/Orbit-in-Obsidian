@@ -211,7 +211,7 @@ History checks read access at each earlier path, including for line authors. Mov
 
 ### Compare and restore
 
-**With previous** shows what changed in the selected version. On wide screens, **Highlight in the note** locates the passage in today's note or explains why it cannot. **With note now** compares the version with today's text. Wide screens offer **Inline** and **Split** views.
+Select **vs previous** to see what changed in the selected version. On wide screens, **Highlight in the note** locates the passage in today's note or explains why it cannot. Select **vs current** to compare the version with the current note. Wide screens offer **Inline** and **Split** views.
 
 Choose the earlier wording in the comparison to restore just that passage. Other edits and hidden properties stay intact. **Restore this version** replaces the entire note. Versions over 1 MB cannot be displayed or restored.
 
@@ -371,7 +371,7 @@ Permissions decide who may edit a folder, a note or a record. The same rules hol
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Open **Who can edit** from the note menu, status bar or command palette. It summarizes the rule, lists **People in charge**, **Responsibility** and **Selected editors**, and shows the parent rule and whether it is enforced. On a computer, hover over a folder to see inherited responsibilities. On a touch screen, open the folder menu.
+Open **Who can edit** from the note menu, status bar or command palette. It shows who **Can edit** and, for a selection, the **Members**. **More rules** lists **People in charge**, **Responsibility** and the folder or note the rule comes from. A reason appears when you can’t edit or the team only reminds. On a computer, hover over a folder to see inherited responsibilities. On a touch screen, open the folder menu.
 
 Maintainers can change folder rules here or in team settings. Anyone who can edit a note may set its **Priority**. Its owner or a maintainer chooses the scope: **Every member**, **Whoever is in charge, and chosen people**, **Only whoever is in charge** or **Use the parent rule**.
 

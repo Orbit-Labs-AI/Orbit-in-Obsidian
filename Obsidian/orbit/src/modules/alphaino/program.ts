@@ -13,7 +13,7 @@ import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
 import { getHelp, isSideEffectFreeRead, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
 import { digest, Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
-import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
+import { askingIn, atPublication, beforePosting, isConfirmed, NOT_THERE, readQuestion, sentOf } from "../../shared/agent/question.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
 import { noteTitle } from "../../shared/path.ts";
@@ -32,8 +32,6 @@ const MOST_READ = 60_000;
 const ROOM = 4_000;
 const PATIENCE = 5_000;
 const PERSON_WAIT = 5_000, PERSON_PAUSE = 10;
-const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
-const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 const PI_SYSTEM = "You are AlphainO, the agent that lives in Orbit, inside the person's own notes. Answer the question in the prompt, and call only the orbit_* tools offered to you when you need to read or change Orbit or ask the person.";
 
 const MODEL_TOOLS: readonly ToolSpec[] = [
@@ -211,8 +209,9 @@ export class Program implements Driver {
             const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
             return { model, thinking: level, account, destination, seal };
           })();
-      const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
-      if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
+      const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); });
+      const changed = beforePosting(ask, reading, as);
+      if (changed) throw cannot("unavailable", changed);
       if (reading.chat) this.#confirmed.set(ask, this.#stamp(reading));
       this.#there.set(terms, there);
       return terms;
@@ -312,7 +311,7 @@ export class Program implements Driver {
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
     if (signal.aborted) return "interrupted";
-    try { return await draft.finish(shared && sharedAtPublication(ask, shared, latest)); }
+    try { return await draft.finish(atPublication(ask, shared, latest)); }
     catch (error) {
       if (signal.aborted && error instanceof Refusal && error.code === "not-running") return "interrupted";
       throw error;

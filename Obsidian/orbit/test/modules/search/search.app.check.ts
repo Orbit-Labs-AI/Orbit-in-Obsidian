@@ -129,6 +129,16 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
       return keys.some(id => id?.startsWith("search:")) && keys.some(id => id?.startsWith("recent:"));
     });
     await hand.picture("kept");
+    const saved = '.orbit-search [data-id^="search:"] .orbit-list-name';
+    const point = await hand.run(selector => {
+      const { left, top, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    }, saved);
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await hand.press("remove just the saved search", "Delete saved search");
+    await hand.until("only the recent entry remains", selector => !document.querySelector(selector) && !!document.querySelector('.orbit-search [data-id^="recent:"]'), saved);
+    await hand.press("undo from the deletion notice", "Undo");
+    await hand.until("the saved name returns", selector => document.querySelector<HTMLElement>(selector)?.innerText.includes("Morning departures"), saved);
     await hand.reach("reopen", () => document.querySelector('.orbit-search [data-id^="search:"] .orbit-list-name'));
     await hand.until("saved words", field => document.querySelector<HTMLInputElement>(field)?.value === "港口" && document.querySelector(".orbit-search mark"), field);
   }],

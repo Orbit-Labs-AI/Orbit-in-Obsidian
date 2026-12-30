@@ -31,7 +31,7 @@ Under **Writing and export**, **Advanced settings**, pair a folder with a templa
 | `make.ts` | Resumable `template.create-note` and `template.insert` with task creation |
 | `undo.ts` | One-step `template.undo` keeping externally modified notes or tasks |
 | `save.ts` | Implements `template.create` from notes or examples |
-| `dialog.ts` | Template picker, blank form, task selection and preview dialog |
+| `dialog.ts` | Marks the chosen template with a check, shows blank counts and task choices, and previews plain text without changing the Markdown used for insertion |
 | `typing.ts` | Slash trigger `/` contribution for inserting templates |
 | `for-folder.ts` | Folder default template watcher and interrupted-run recovery prompt |
 | `index.ts` | Wires operations and contributions |

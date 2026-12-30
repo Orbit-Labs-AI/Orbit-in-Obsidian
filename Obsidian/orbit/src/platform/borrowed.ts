@@ -30,6 +30,7 @@ export interface DesktopProbes {
 
 export interface NewMarkdown {
   createNewMarkdownFile(...args: unknown[]): Promise<import("obsidian").TFile>;
+  createNewNote?: NewMarkdown["createNewMarkdownFile"];
 }
 
 export interface BorrowedMap {
@@ -103,7 +104,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
   },
   {
     id: "newMarkdown",
-    path: "app.fileManager.createNewMarkdownFile",
+    path: "app.fileManager.createNewMarkdownFile, app.fileManager.createNewNote",
     feature: "document.auto-attribution",
     desktopOnly: false,
     missing: {

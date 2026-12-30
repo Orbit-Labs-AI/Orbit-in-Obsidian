@@ -198,6 +198,16 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   assert.equal(pressesOf(readyLine)[0]?.name?.en, "Confirm and start");
   settled.end?.();
 
+  for (const waitingForRoster of ["team", "takeover"] as const) {
+    const pending = run({ ...empty, canBegin: false, waitingForRoster });
+    const notice = pending.lines[0]!;
+    assert.ok(notice.kind === "todo");
+    assert.match(notice.says.en, waitingForRoster === "team" ? /waiting for the team.*list/i : /earlier team/i);
+    assert.match(notice.says.zh, waitingForRoster === "team" ? /等待.*名单/ : /旧版团队/);
+    assert.deepEqual(pressesOf(notice), []);
+    pending.end?.();
+  }
+
   const known: Partial<Stay> = { nameOf: id => id === "alice" ? "Alice" : id === "bob" ? "Bob" : id };
   const team = run({ ...status, canBegin: false }, known);
   const maintainers = team.lines.find(line => line.kind === "row" && line.id === "maintainers");

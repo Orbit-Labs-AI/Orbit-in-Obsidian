@@ -595,10 +595,12 @@ test("an explicit vault path previews and inserts even without a general templat
   const path = "Daily/New.md";
   dev.pages.files.set(path, "");
   await dev.world.finish(dev.orbit.part(dev.bridge.module.of.id).start());
-  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "typed" } }], moved: [] });
+  const local = new Set([path]);
+  dev.hostConfig.takeLocalCreation = name => local.delete(name);
+  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "other" } }], moved: [] });
   await settle();
   const box = ui.dom.document.body;
-  assert.match(box.textContent ?? "", /Preview: # Plan for today/);
+  assert.match(box.textContent ?? "", /Preview: Plan for today/);
   assert.doesNotMatch(box.textContent ?? "", /No matching templates|No templates in your template folder/);
   const insert = [...box.querySelectorAll("button")].find(button => button.textContent === "Insert template");
   assert.ok(insert);
@@ -761,7 +763,7 @@ test("the template dialog marks the chosen row and keeps its fields after the li
   await settle();
   assert.deepEqual(ui.errors, []);
   const rows = () => [...el.querySelectorAll<HTMLElement>('.orbit-list-line[data-kind="row"]')];
-  const marked = () => rows().filter(row => row.textContent?.includes("Chosen"));
+  const marked = () => rows().filter(row => row.querySelector(".orbit-stem-sign .orbit-icon") && row.querySelector(".orbit-stem-sign [data-unseen]")?.textContent === "Chosen");
   assert.equal(rows().length, 2, "both templates are listed");
   assert.equal(marked().length, 1, "the chosen row is marked");
   assert.ok(marked()[0]!.textContent?.includes("Alpha"), "the first template is chosen at first");

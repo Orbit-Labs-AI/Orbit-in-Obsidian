@@ -105,7 +105,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
             :local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
         ];
         if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual}),beside:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})},
-          h(PlainField,{label:findLabel,placeholder:prompt,value:query,kind:"words",icon:"search",clearable:true,first:true}),
+          h(PlainField,{label:findLabel,place:"cell",placeholder:prompt,value:query,kind:"words",icon:"search",clearable:true,first:true}),
           ...content);
         return h(Page,{title,find:{label:prompt,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},

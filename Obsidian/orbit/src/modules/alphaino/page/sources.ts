@@ -25,10 +25,7 @@ const words = {
   earlier: ["更早的 {n} 条对话没有交给模型。", "{n} earlier entries were not given to the model."],
   earlierOne: ["更早的 1 条对话没有交给模型。", "1 earlier entry was not given to the model."],
   omittedTitle: ["回答的依据", "What was read"],
-  rowChanged: ["{item} · 读过之后改过", "{item} · Changed since it was read"],
-  rowGone: ["{item} · 已经不在了", "{item} · No longer there"],
-  rowNotHere: ["{item} · 还没有同步到这台设备", "{item} · Not on this device yet"],
-  rowPlain: ["{item}", "{item}"],
+  row: ["{item}{status}", "{item}{status}"],
 } as const satisfies Record<string, Words>;
 
 const isNoteAddress = (address: string | null): boolean =>
@@ -174,10 +171,8 @@ export function drawSources(context: Context): { readonly draw: Draw } {
             void openSource(address, stay, ui, getRegister).catch(error => { surface.ground.host.report(error, surface.ground); });
           },
         });
-        if (source.state === "changed") return sentence(words.rowChanged, { item: link }, "side");
-        if (source.state === "gone") return sentence(words.rowGone, { item: link }, "side");
-        if (source.state === "not-here") return sentence(words.rowNotHere, { item: link }, "side");
-        return sentence(words.rowPlain, { item: link });
+        const status = source.state === "changed" ? words.changed : missing;
+        return sentence(words.row, { item: link, status: status ?? null }, "side");
       };
 
       return () => {

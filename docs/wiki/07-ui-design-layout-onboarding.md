@@ -58,7 +58,7 @@ Orbit keeps your theme on installation and update. A one-time prompt offers **Tr
 
 A view can show its controls while the content is still loading. If loading fails or takes too long, use **Retry**. An error in a single row appears in that row, and the others stay readable. If a save is refused and the window has already closed, a prompt offers to recover the unsent text.
 
-Filters, searches, open details and drafts stay when you move or reopen a tab or switch languages. Escape closes the topmost overlay; on a phone, pull a sheet down to close it. For a date, type it in plain words, use a shortcut or pick it in the calendar, then confirm.
+Filters, searches, open details and drafts stay when you move or reopen a tab or switch languages. In a search field that can close, use the cross or press Escape to clear the words, then repeat to close it. Otherwise Escape closes the topmost overlay; on a phone, pull a sheet down to close it. For a date, type it in plain words, use a shortcut or pick it in the calendar, then confirm.
 
 Comments and quotes display Markdown. For safety, HTML inside them appears as text, and remote images and unsafe addresses are blocked.
 
@@ -146,7 +146,7 @@ Files whose names begin with a dot start in the Agent section, because programs 
 
 ### Panes, moves and history
 
-In **Manage panes** you can create, rename, reorder or hide panes and assign top-level folders to them; a folder takes its contents along. The folder icons beside the name of a pane limit it to one folder. A pane collapses to one row. Drag a divider to change the heights, which are saved on this device. Dividers also work with the keyboard, and a screen reader announces the change.
+In **Manage panes** you can create, rename, reorder or hide panes and assign top-level folders to them; a folder takes its contents along. Choose a folder icon beside the pane name to see just that folder. Point at the row or focus it to reveal folders without icons. On a phone or tablet, choose **Show one folder** from **Pane options**. A pane collapses to one row. Drag a divider to change the heights, which are saved on this device. Dividers also work with the keyboard, and a screen reader announces the change.
 
 You can move files by dragging them between panes or, on a phone, by holding an item and choosing **Move to a folder…**. Before it starts and at each step, Orbit checks your rights for the destination and every item. It updates links to the moved files and never overwrites an existing file. If a move is interrupted, Orbit asks after the restart whether to finish it, undo what was already moved or leave things as they are.
 

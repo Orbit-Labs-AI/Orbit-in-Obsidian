@@ -7,15 +7,16 @@ import {
   type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  AlertBar, derived, Disclosure, fill, h, mount, screens, sentence, state, toast,
-  type Child, type From, type Opened, type Words,
+  AlertBar, derived, Disclosure, fill, h, mount, screens, state, toast,
+  type Child, type From, type Opened, type PersonNames, type Words,
 } from "../../../ui/index.ts";
+import type { Operations } from "./fields.ts";
 import { liveReports } from "./history.ts";
 import { renderQuestionCard } from "./question.ts";
 import { countChangesTitle, rewriteMark, targetOfStep, words } from "./words.ts";
 import {
-  drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap,
-  changeCounts, undoFeedback,
+  aside, drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap,
+  changeCounts, readerFor, undoFeedback,
 } from "./shared.ts";
 
 export { drawAskSteps, drawPlanReportBody, drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap, openTarget } from "./shared.ts";
@@ -51,7 +52,8 @@ function rewriteSummaryOf(rows: readonly Plan[], stay: Stay, language: "zh" | "e
 
 export function drawBelowAnswer(
   context: Context,
-  initialOperations?: () => ReadonlyMap<string, AnyOperation>,
+  initialOperations?: () => Operations,
+  people?: PersonNames,
 ): Draw {
   return (screen, stay) => {
     const host = screen.host ?? (context.has(screens) ? context.use(screens).host : undefined);
@@ -66,13 +68,13 @@ export function drawBelowAnswer(
       el.classList.add("orbit-tool-card");
       labelRegion(el, life, ground, words.region, () => myPlans.value.length > 0);
       const myApprovals = surface.live<Approval>(approvals, {});
-      const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
+      const ops = derived((): Operations => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const open = state<Opened>(null);
       const sorted = derived(() => [...myPlans.value].sort((a, b) => a.$.made.n - b.$.made.n));
       const finished = derived(() => sorted.value.filter(row => row.state !== "waits" && row.state !== "working"));
       const feedback = undoFeedback(surface, () => finished.value);
       const trouble = state<Words | null>(null);
-      const questionCards = new Map<Plan["plan"], () => Child>();
+      const questionCards = new Map<Plan["plan"], () => Child>(), reader = readerFor(stay, people);
 
       const toggleAsk = async (plan: Plan, step: Step, existing: Approval | undefined, from: From) => {
         trouble.value = null;
@@ -97,7 +99,7 @@ export function drawBelowAnswer(
             plan: livePlan,
             approvals: myApprovals,
             operations: ops,
-            inline: true,
+            reader,
           });
           questionCards.set(planKey, draw);
         }
@@ -143,7 +145,7 @@ export function drawBelowAnswer(
               says: foldedTitleOf(finishedRows),
               draw: () => [
                 ...finishedRows.flatMap(plan => plan.said
-                  ? [sentence(fill(words.declinedWithNote, { said: [plan.said, plan.said] }), {}, "side")]
+                  ? [aside(fill(words.declinedWithNote, { said: [plan.said, plan.said] }))]
                   : []),
                 drawReportSteps({
                   plans: finishedRows,
@@ -159,7 +161,7 @@ export function drawBelowAnswer(
               ],
             }],
           }));
-          if (note) blocks.push(sentence(note, {}, "side"));
+          if (note) blocks.push(aside(note));
         }
 
         return blocks;

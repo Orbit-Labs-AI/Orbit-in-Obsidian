@@ -274,6 +274,33 @@ export const dialog: readonly Proof[] = [
     await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
+  { name: "a narrow dialog title uses the room up to the first tool before breaking", async run({ screen }) {
+    for (const touch of [false, true]) {
+      await screen.size(390, 844, touch);
+      await screen.run(() => {
+        orbit.clear();
+        orbit.speak("zh");
+        orbit.wear("orbit-dark", "16");
+        orbit.stand("approval", () => null);
+        orbit.openDialog(orbit.grounds.get("approval")!, orbit.lives.get("approval")!, {
+          key: "tool:approval", title: ["AlphainO 想做 3 项修改", "AlphainO wants to make 3 changes"], start: {},
+          tools: () => [{ id: "guide", icon: "circle-help", label: ["怎么用", "How this works"], onPress() {} }],
+          draw: () => orbit.sentence(["核对修改", "Review changes"], {}),
+        });
+      });
+      await screen.rest(80);
+      if (!touch) await screen.move(await screen.at(".orbit-dialog-title"));
+      const head = await screen.run(() => {
+        const words = document.querySelector(".orbit-dialog-words")!;
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        const tools = [...document.querySelectorAll(".orbit-dialog-head button")].filter(el => getComputedStyle(el).visibility !== "hidden").map(el => el.getBoundingClientRect());
+        return { lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size, title: words.getBoundingClientRect().right, tools: tools.map(rect => [rect.left, rect.right]) };
+      });
+      assert.equal(head.lines, 1, JSON.stringify({ touch, head }));
+      assert.ok(head.tools.length >= 2 && head.title <= head.tools[0]![0]! + 1, JSON.stringify(head));
+    }
+  } },
   { name: "tools, move and close share one height and one step, including the phone close sign", async run({ screen }) {
     for (const [width, size] of [[1100, 16], [700, 20], [390, 16]] as const) {
       const phone = width === 390;

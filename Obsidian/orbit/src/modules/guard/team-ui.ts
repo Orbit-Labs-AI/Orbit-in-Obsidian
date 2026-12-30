@@ -70,7 +70,12 @@ const teamLines = (names: PersonNames): Lines => (stay, show) => {
               act: { opens: beginTeamDialog, name: confirmStart } });
           }
         } else if (!s.verified && !s.diverged) {
-          lines.push({ kind: "todo", id: "unverified", says: beginTeam.refuses.existing });
+          const says = s.waitingForRoster === "team"
+            ? { en: "Waiting for the team’s maintainer list to sync to this device.", zh: "正在等待团队的维护者名单同步到这台设备。" }
+            : s.waitingForRoster === "takeover"
+              ? { en: "This vault contains records from an earlier team. A maintainer of that team needs to import the list first.", zh: "仓库中有旧版团队的记录，请先由原维护者接管名单。" }
+              : beginTeam.refuses.existing;
+          lines.push({ kind: "todo", id: "unverified", says });
         }
         if (s.founders?.length) {
           const people = listed(s.founders), other = s.founders.length === 2 && s.founders.includes(stay.me) && s.founders.find(id => id !== stay.me);

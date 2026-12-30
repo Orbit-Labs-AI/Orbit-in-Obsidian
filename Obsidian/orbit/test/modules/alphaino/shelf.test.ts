@@ -453,7 +453,7 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
   await wait(40);
   for (const file of alongHandle.now.peek().files) {
     const label = [...box.querySelectorAll(".orbit-chip")].find(chip => chip.textContent?.includes(file.title));
-    assert.match(label?.closest(".orbit-sentence-pattern")?.textContent ?? "", /Not sent because Plain Text can’t read images\./, file.title);
+    assert.equal(label?.textContent, `${file.title}: Not sent because Plain Text can’t read images.`, "the filename and reason must wrap together without splitting the name into a separate narrow column");
   }
   assert.equal(alongHandle.sendable.peek().files.length, 0, "blind model excludes pictures from sendable files");
   assert.equal(alongHandle.now.peek().files.length, 3, "pictures stay kept if user switches back to a vision model");
