@@ -15,10 +15,12 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
 
 ### Fixed
 
+- Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
 - Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
@@ -55,6 +57,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
 - With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
+- Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
 
 ## [0.1.0-dev.24] — 2026-12-30

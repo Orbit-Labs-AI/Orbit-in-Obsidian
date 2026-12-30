@@ -87,7 +87,7 @@ Before you turn an existing vault into a team space, look into its past. Everybo
 
 The released packages contain nothing that sends usage data: no sender, no switch and no address. The same holds for what you build with `npm run build`, and `npm run check:public` checks it.
 
-Only somebody who builds with `--usage` gets a version that can send, and there it is off. Nothing is counted before the first window has told you about it and you have turned on **Send usage data** yourself; an agent has to ask you. In the current source the receiver is `http://127.0.0.1:8411`, which is the same computer, so no message can reach anybody else. Turning it off stops a transfer under way and the counting. Counts that are not yet part of a message are deleted. A message that was ready is never sent any more, but stays on this device for 30 days, marked **May have arrived**. **Maintenance** → **See what was sent** shows every message word for word.
+Only a direct build made with `--usage` and an explicit HTTPS receiver can send usage data. Sending is off by default. Nothing is counted before the first window has told you about it and you have turned on **Send usage data** yourself; an agent has to ask you. If you turn it on, summaries go to the receiver specified by the builder. Turning it off stops a transfer under way and the counting. Counts that are not yet part of a message are deleted. A message that was ready is never sent any more, but stays on this device for 30 days, marked **May have arrived**. **Maintenance** → **See what was sent** shows every message word for word.
 
 ### What a message contains
 

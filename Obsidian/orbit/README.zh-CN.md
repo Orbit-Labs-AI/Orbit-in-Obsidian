@@ -71,7 +71,7 @@ Orbit 把共享记录保存在 `Orbit-Ob/log/`，把私密记录保存在 `Orbit
 
 ## 使用数据
 
-默认构建（`npm run build`）不包含发送模块、使用数据设置和接收地址；`scripts/distribution.ts` 会拒绝包含其中任何一项的社区版构建。只有在本机做集成测试时，`npm run build -- --usage --out <folder>/orbit` 才会包含发送模块，并在 `<folder>/usage/` 下写出匹配的 map。这种构建只向 `127.0.0.1:8411` 发送，不跟随重定向。
+默认构建（`npm run build`）不包含发送模块、使用数据设置和接收地址；`scripts/distribution.ts` 会拒绝包含其中任何一项的社区版构建。要在直接分发的版本中加入发送模块，请运行 `npm run build -- --distribution=direct --usage --receiver=HTTPS_URL --out <folder>/orbit`。必须指定 HTTPS 基础地址，不能包含凭据、查询参数或片段。没有默认地址。发送器会在地址后加上 `/v1/days`，不会跟随重定向。源码映射和构建记录保存在插件目录外的 `<folder>/usage/` 下。
 
 在 `--usage` 构建中，`telemetry.send` 设置默认关闭（见 `src/contracts/telemetry.ts` 中的 `normal: false`）。在首次启动页展示使用数据说明并且本人开启**发送使用数据**之前，Orbit 既不统计也不发送任何数据。开启之后，Orbit 才统计操作和出错记录，形成每日汇总并在联网时发送；汇总从不包含笔记内容、标题、路径、姓名、评论、提示词或凭据。
 
