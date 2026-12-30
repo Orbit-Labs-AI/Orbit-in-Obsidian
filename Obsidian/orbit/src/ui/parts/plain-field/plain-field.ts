@@ -65,6 +65,8 @@ export const PlainField = component({
     validate: s.optional(s.own<(value: string) => Words | undefined>()),
     /** Stores it. The event is the press, the key or the letters that asked for it, for an operation that only a person may start. */
     onCommit: s.optional(s.act<[value: string, event: Event | undefined]>()),
+    /** A compound draft accepts or discards all of its fields together, never one field on blur. */
+    onDraftKey: s.optional(s.own<(key: "Enter" | "Escape", at: Element) => boolean>()),
     /** While the slider is being dragged: what a view may show already, before it is let go and stored. */
     onSlide: s.optional(s.act<[value: string]>()),
     /** This value is stored and stands in the field, so a slip can close; nothing is said while newer words stand there. */
@@ -234,6 +236,10 @@ export const PlainField = component({
       return true;
     },
   };
+  const draftKey = (event: KeyboardEvent): boolean => {
+    const { onDraftKey, locked } = ui.props.peek(), at = inputRef.current;
+    return !writer && !locked && !!at && !event.repeat && (event.key === "Enter" || event.key === "Escape") && !!onDraftKey?.(event.key, at);
+  };
   const revertToStored = (): boolean => {
     /** Sentences are too dear for one Escape: in a form they stay, and the dialog keeps them. */
     if (!writer?.words.edit.peek() || own.props.editor && !own.props.onCommit) return false;
@@ -247,7 +253,7 @@ export const PlainField = component({
     if (event.key !== "Escape" || composing(event)) return false;
     const active = ui.ground.win.peek().document.activeElement;
     if (!active || !wrapBox.current?.contains(active) || atRisk() && ground !== wrapBox.current) return false;
-    return revertToStored();
+    return draftKey(event) || revertToStored();
   });
 
   /** The button at this place whose press decides about the field: one of its own, or one beside it in its slip, such as "Use default". */
@@ -324,7 +330,14 @@ export const PlainField = component({
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (composing(event)) return;
-    const { kind, locked } = ui.props.peek();
+    const { kind, locked, onDraftKey } = ui.props.peek();
+    if (!writer && onDraftKey) {
+      if (draftKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (event.key === "Escape") {
       if (revertToStored()) {
         event.preventDefault();

@@ -2,42 +2,58 @@
 
 English | [简体中文](settings.zh-CN.md)
 
-Open Orbit in Obsidian inside Obsidian's settings to adjust how Orbit behaves, turn off features you do not need, and manage your devices. Every setting has a name, an explanation and a control at the right, and is saved as soon as you change it.
+Open Settings → Orbit in Obsidian to browse by topic. If you know what you want to change but not its name, search for the problem.
 
 ## Say what is wrong, or find a setting
 
-When something looks wrong or you are not sure where a setting lives, open **Find in settings** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) and type into **Find**.
+Open the command palette (Cmd+P on macOS, Ctrl+P on Windows or Linux), run **Find in settings** and type in **Find**. The same terms work in Obsidian’s settings search.
 
-You can search by name in English or Chinese, by pinyin, by a former name or a typo, or by describing the problem in your own words. When a problem description leads, Orbit puts the first matching cause and its fix at the top; otherwise the closest match type leads, and matching settings can be changed right in the result (for a text field, leave the box to save what you typed).
+Try an English or Chinese name, pinyin, a former name or a few words about the problem. Small typos are fine. If a problem matches best, its likely cause and fix appear first. Results also include pages, features and available commands. You can change a setting right in the results.
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Each one has its name and a full explanation at the left and its control at the right: a switch, a choice, a number or a field. On a narrow screen, controls sit below the explanation, except for switches. Orbit saves a change at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
+Read the explanation beside each switch, choice, number or text field. On narrow screens, look below it too. Changes save immediately; for text, leave the field to save. On a phone, **More** beside a model account lets you check it, replace its key, rename it or remove it.
 
-The explanation says when a setting counts for this device only; the others follow you to all your devices when your vault is synced. At the end of the page, **Advanced settings** summarizes the less common settings. Open it to see the controls instead. A setting that you have changed shows a small arrow beside its name, which brings back the default value.
+Device settings stay here. Personal settings follow you when the vault syncs. Expand **Advanced settings** at the bottom for less common options. The arrow beside a changed, unlocked setting clears your change and restores the inherited value above it, or the built-in default if none is set. Locked settings can’t be changed here.
 
 ## Switch a feature off
 
-Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
+In Features, turn off a module to stop it on this device without deleting notes or records. The notice lists any modules that stopped because they depend on it. Choose Undo there, or enable them later in Features, starting with the ones they need.
 
-Open Features in Orbit's settings and turn the feature off. The notice names the features that stopped with it. Press Undo in the notice to turn it back on. You can also turn it on later in Features. If a feature it needs is off, enable that one first. An agent can switch ordinary features on or off. Only you can switch protected features.
+Built-in modules that Orbit requires stay on. Agents can switch ordinary modules on or off, but never permission, storage-guard, agent, model, tool, sign-in, context, mention, memory or log modules, or modules that depend on them. Only you can switch those in a window.
 
 ## Your name and your devices
 
-Use **Open identity and devices** to set **My name** (used on this device and in exports), see **My devices** and **Agents here**, and rename this device or a local agent. Press **Rename**, enter 1 to 40 characters (1 to 80 for **My name**), then press Enter or click outside to save (Escape cancels).
+Run **Open identity and devices**. Set **My name** for this device and exports (1 to 80 characters). Under **My devices** or **Agents here**, choose **Rename** for this device or a local agent (1 to 40 characters). Press Enter or click outside to save, Escape to cancel.
 
-When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: Orbit permanently removes that device but keeps what it wrote. Repeat this step on any other devices that have not yet synced. **Start this device anew** under **Advanced settings** gives this device a new code.
+When asked about a device, compare the codes on both devices before choosing **It’s mine** or **Not mine**.
 
-If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. Compare the new code before trusting the device again.
+For a lost device, choose **Remove** (under **More** on compact rows), check the warning and confirm with **Remove device**. Removal is permanent and keeps what it wrote. After sync, check for devices still accepting it and remove it there too. This neither stops sync nor erases files on the lost device. Revoke access in your Obsidian account or on GitHub as well.
+
+If Orbit asks who is using this device after local storage was cleared, you can read shared records while you decide. Drafts may already be missing. You can also start over from **Advanced settings** with **Start this device anew**.
+
+Choose **Still me** to keep your drafts and device list, an earlier name to return to that author’s drafts, or **Somebody new** to leave earlier drafts with their author. Press **Start anew**. Compare the new code before trusting this device again.
 
 ## What opens at the start, and what stands around
 
-Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.
+Orbit opens the notes and views on your personal startup list each time, skipping missing or already open items. In a personal workspace, when another device closes Obsidian or has been idle for ten minutes, Orbit can offer its open tabs, excluding private folders. You decide whether to open them and can undo the change.
 
-On a computer, the icons in the ribbon and the entries in the status bar belong to the features that are on: switch a feature off, and its icon goes with it. To keep an entry out of the status bar, turn off its switch under Status bar items in the advanced settings of General. A phone has no status bar; there the same views are under the page title.
+Select an Orbit page title to switch pages in the same tab or open settings. Views are below the title, search and tools on the right. Look under **More** for less common actions and anything that doesn’t fit.
+
+On a computer, disabling a feature removes its ribbon and status bar icons. To hide just a status bar entry, go to General → **Advanced settings** → **Status bar items**. Phones have no status bar; use the page title menu. For the Files sidebar, see [Arrange the file list](panes.md).
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Orbit keeps your theme on install and update, offering its look once in a quiet notice after the first start (with **Try it** and **Undo**). Under General you can switch between Orbit's own look (Obsidian's Orbit theme, light and dark) and your own Obsidian theme at any time, or run **Use Orbit's own look** and **Go back to my own theme**; light or dark mode and theme colors follow Obsidian. On the same page, the **Workspace** row shows who this vault is for. Orbit recognizes this from the files in the vault. On a computer, you can open a personal vault to several people from that row; the setup guide describes the dialog.
+Under General, let Orbit follow Obsidian’s language or choose Simplified Chinese or English. Views, commands and dialogs update immediately. Open threads stay open and note text doesn’t change.
 
-For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust this device's default while a note is open with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own `editor-width` property overrides the device default.
+In General’s window look, choose Orbit’s own light and dark look (which follows Obsidian’s light/dark setting) or your own theme. You can also run **Use Orbit's own look** or **Go back to my own theme**. Switching back to your own theme restores the theme you had before. The **Workspace** row identifies who uses this vault from its files. On a computer, start setup there to share a personal vault with others.
+
+Set **Default text width** to 700–1700 px on this device. With a note open, use the desktop status bar slider or run **Make text wider**, **Make text narrower** or **Reset text width**. A note’s `editor-width` property takes precedence.
+
+## What usage data is sent
+
+If your build includes usage data, **Send usage data** in Maintenance is off by default. Other builds have neither the switch nor a sender. An agent must ask before changing this setting.
+
+When enabled, Orbit sends daily totals after each UTC day ends to the configured receiver: operation counts, error categories, Orbit version, operating system, workspace type, sync method and approximate note count. No note text, titles, paths or names are included.
+
+Choose **Show** beside **See what was sent** to inspect messages sent in the last 30 days, pending days and today’s counts. Turning the switch off stops counting and sending immediately and clears unsent counts.

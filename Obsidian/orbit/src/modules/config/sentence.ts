@@ -1,10 +1,11 @@
 import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
+import { same as equalValue } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { readingsOf } from "../../shared/match/index.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
 import { speaksOf } from "./speaks.ts";
 
-export type SettingKind = "flag" | "one" | "whole" | "text" | "list";
+export type SettingKind = "flag" | "one" | "whole" | "text" | "list" | "folder-templates";
 
 export interface SettingEnv {
   readonly workspace: Workspace;
@@ -33,12 +34,10 @@ export function settingKind(setting: Setting): SettingKind {
   return "text";
 }
 
-export function equalValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => equalValue(item, b[index]));
-  }
-  return false;
+export { equalValue };
+
+export function isTemplateMap(value: Json): value is Readonly<Record<string, string>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(item => typeof item === "string");
 }
 
 export function writeSentence(template: string, value: Json, mod = "⌘"): string {
@@ -63,6 +62,7 @@ function isSayable(setting: Setting, value: Json): boolean {
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   if (kind === "flag") return typeof value === "boolean";
   if (kind === "whole") return typeof value === "number";
+  if (kind === "folder-templates") return isTemplateMap(value);
   if (kind === "list") return Array.isArray(value) && value.every(entry => typeof entry === "string");
   return typeof value === "string" && (kind === "one" ? says[value] !== undefined : value.trim() !== "" || says.none !== undefined);
 }
@@ -72,8 +72,8 @@ export function saysKeyOf(setting: Setting, value: Json): string {
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   if (kind === "flag") return value ? "on" : "off";
   if (kind === "one") return String(value);
-  if (kind === "list") {
-    const len = Array.isArray(value) ? value.length : 0;
+  if (kind === "list" || kind === "folder-templates") {
+    const len = Array.isArray(value) ? value.length : isTemplateMap(value) ? Object.keys(value).length : 0;
     return len > 1 ? "some" : len === 1 ? "one" : "none";
   }
   if ((value === 0 || typeof value === "string" && !value.trim()) && says.none) return "none";
@@ -116,8 +116,9 @@ export function splitSentence(setting: Setting, value: Json, mod = "⌘"): Split
       plain: { zh: `${setting.name.zh}：${word[0]}。`, en: `${setting.name.en}: ${word[1]}.` },
     };
   }
-  const zh = splitOne(text.zh, value, mod);
-  const en = splitOne(text.en, value, mod);
+  const shown = settingKind(setting) === "folder-templates" && isTemplateMap(value) ? Object.keys(value) : value;
+  const zh = splitOne(text.zh, shown, mod);
+  const en = splitOne(text.en, shown, mod);
   return {
     template: [zh.template, en.template],
     word: [zh.word, en.word],

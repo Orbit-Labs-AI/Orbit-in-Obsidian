@@ -223,7 +223,7 @@ No output.
 
 ### Read the words of an attachment (`search.list-excerpts`)
 
-Gives the words of a PDF, a Word file, a canvas or a text file page by page, also if it isn't in the index. Notes are read with docmodel.get.
+Reads text from a PDF, DOCX, Canvas or text file on demand, even before indexing. On computers with local text recognition, it also reads words in supported pictures and scanned pages. Use docmodel.get for notes.
 
 | Property | Value |
 | --- | --- |
@@ -260,7 +260,7 @@ Gives the words of a PDF, a Word file, a canvas or a text file page by page, als
 | `locked` | This file is locked with a password |
 | `no-file` | There is no such file |
 | `no-reader` | Orbit can't read this kind of file yet |
-| `no-text` | This file holds pictures only, no words; it may be a scan |
+| `no-text` | No searchable text was found in this file. |
 | `too-large` | This file is too large to read |
 
 #### Example

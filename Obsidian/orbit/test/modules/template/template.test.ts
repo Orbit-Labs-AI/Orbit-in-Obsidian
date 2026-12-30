@@ -10,11 +10,14 @@ import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import { reconcileNote } from "../../../src/contracts/task-notes.ts";
 import {
-  createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
+  createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, keepRun, listTemplates, openTemplates,
   templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
-import { files, offer, pages, Refusal, switchModule, undo, updateSettings } from "../../../src/kernel/index.ts";
+import { files, filesChanged, offer, pages, Refusal, switchModule, undo, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
+import { drawSettingRow } from "../../../src/modules/config/rows.ts";
+import { settingsStay } from "../../../src/modules/config/stay.ts";
+import { createSignalBridge } from "../../../src/platform/services/bridge.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
 import { sanitizeFileName } from "../../../src/modules/template/read.ts";
@@ -25,6 +28,7 @@ import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class TemplateDevice extends Device {
+  readonly bridge: ReturnType<typeof createSignalBridge>;
   readonly pages = new MemoryPages();
   readonly trashed: string[] = [];
   scans = 0;
@@ -40,7 +44,9 @@ class TemplateDevice extends Device {
   screensService?: Screens;
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
+    const bridge = createSignalBridge();
     super(world, [
+      bridge.module,
       { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
       { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
       { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
@@ -50,6 +56,7 @@ class TemplateDevice extends Device {
       { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
       { of: templateModule, load: () => import("../../../src/modules/template/index.ts") },
     ], "ada");
+    this.bridge = bridge;
     this.ws = workspace;
   }
 
@@ -507,16 +514,19 @@ test("template.insert merges missing frontmatter, undoes cleanly, works with tas
   await dev.close();
 });
 
-async function templateWindow(t: import("node:test").TestContext, template?: string, extra?: Readonly<Record<string, string>>) {
+async function templateWindow(t: import("node:test").TestContext, template?: string, extra?: Readonly<Record<string, string>>, folders?: readonly string[]) {
   const ui = domHost();
   const dev = new TemplateDevice(new World());
+  if (folders) dev.hostConfig = { ...dev.hostConfig, folders };
   if (template) dev.pages.files.set("Templates/Plan.md", template);
   for (const [path, text] of Object.entries(extra ?? {})) dev.pages.files.set(path, text);
   const presses: unknown[] = [];
   dev.screensService = {
     host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
     notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
-    open: async () => {}, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
+    open: async (_what: unknown, input: unknown) => {
+      pages.open(ui.dom.document.body, templateModule, templateDialog, { input });
+    }, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
     stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
   } as unknown as Screens;
   await startTemplates(dev);
@@ -529,6 +539,94 @@ async function templateWindow(t: import("node:test").TestContext, template?: str
   });
   return { ui, dev, pages, settle, presses };
 }
+
+test("a folder template saved in Settings opens for a new empty note and leaves existing notes alone", { tags: ["template.for-folder"] }, async t => {
+  const { ui, dev, settle } = await templateWindow(t, "# Agenda\n\nNext steps.", {
+    "Templates/Another.md": "Another template",
+    "Daily/Existing.md": "Already written",
+  });
+  const settings = ui.dom.document.createElement("div");
+  const openSettings = () => {
+    const end = new AbortController();
+    const stay = settingsStay(dev.orbit.stay(dev.orbit.me, end.signal), {
+      device: { form: "computer", carrier: null }, pressed: () => dev.orbit.press(), open: async () => {}, note: () => null,
+    });
+    const stop = drawSettingRow(ui.host, stay, folderTemplates, templateModule.name!)(settings);
+    return () => { stop(); end.abort(); };
+  };
+  let close = openSettings();
+  for (const [i, path] of ["Daily", "Templates/Plan.md"].entries()) {
+    const input = settings.querySelectorAll("input")[i]!;
+    input.value = path;
+    input.dispatchEvent(new ui.win.Event("input", { bubbles: true }));
+  }
+  await settle();
+  const add = [...settings.querySelectorAll("button")].find(b => b.textContent === "Add");
+  assert.ok(add);
+  add.click();
+  await settle();
+  close();
+  close = openSettings();
+  assert.match(settings.textContent ?? "", /Templates\/Plan\.md/);
+  close();
+  assert.deepEqual(dev.orbit.me.setting(folderTemplates), { Daily: "Templates/Plan.md" });
+  const path = "Daily/Today.md";
+  dev.pages.files.set(path, "");
+  await dev.world.finish(dev.orbit.part(dev.bridge.module.of.id).start());
+  dev.bridge.emit(filesChanged, { files: [
+    { path: "Daily/Existing.md", is: "changed", origin: { is: "typed" } },
+    { path, is: "created", origin: { is: "typed" } },
+  ], moved: [] });
+  await settle();
+  const insert = [...ui.dom.document.querySelectorAll("button")].find(b => b.textContent === "Insert template");
+  assert.deepEqual(ui.errors, []);
+  assert.ok(insert, ui.dom.document.body.textContent ?? "");
+  assert.equal(dev.pages.files.get(path), "");
+  insert.click();
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.equal(dev.pages.files.get(path)?.trim(), "# Agenda\n\nNext steps.");
+  assert.equal(dev.pages.files.get("Daily/Existing.md"), "Already written");
+});
+
+test("an explicit vault path previews and inserts even without a general template folder", { tags: ["template.for-folder"] }, async t => {
+  const { ui, dev, settle } = await templateWindow(t, undefined, { "Shared/Day.md": "# Plan for today" }, []);
+  await dev.world.finish(dev.orbit.me.call(updateSettings, { for: "team", set: { [folderTemplates.id]: { Daily: "Shared/Day.md" } } }));
+  const path = "Daily/New.md";
+  dev.pages.files.set(path, "");
+  await dev.world.finish(dev.orbit.part(dev.bridge.module.of.id).start());
+  dev.bridge.emit(filesChanged, { files: [{ path, is: "created", origin: { is: "typed" } }], moved: [] });
+  await settle();
+  const box = ui.dom.document.body;
+  assert.match(box.textContent ?? "", /Preview: # Plan for today/);
+  assert.doesNotMatch(box.textContent ?? "", /No matching templates|No templates in your template folder/);
+  const insert = [...box.querySelectorAll("button")].find(button => button.textContent === "Insert template");
+  assert.ok(insert);
+  insert.click();
+  await settle();
+  assert.equal(dev.pages.files.get(path)?.trim(), "# Plan for today");
+  assert.deepEqual(ui.errors, []);
+});
+
+test("Open template on an interrupted run uses the person's press to show the saved template", { tags: ["template.undo"] }, async t => {
+  const { ui, dev, settle } = await templateWindow(t, "# Plan", { "Daily/Old.md": "Keep me" });
+  await dev.world.finish(dev.orbit.me.call(keepRun, {
+    run: "partial", template: "Templates/Plan.md", path: "Daily/Old.md", isNew: false,
+    version: "v1", back: [], acts: [], tasks: [], state: "noted", at: new Date(dev.world.now).toISOString(),
+  }, { press: dev.orbit.press() }));
+  const part = dev.orbit.part("template");
+  await dev.world.finish(part.stop());
+  await dev.world.finish(part.start());
+  await settle();
+  const button = (label: string) => [...ui.dom.document.querySelectorAll("button")].find(item => item.textContent === label);
+  const open = button("Open template");
+  assert.ok(open);
+  open.click();
+  await settle();
+  assert.ok(button("Insert template"));
+  assert.equal(dev.pages.files.get("Daily/Old.md"), "Keep me");
+  assert.deepEqual(ui.errors, []);
+});
 
 test("Take back keeps a note changed since beside the tasks it made", { tags: ["template.undo"] }, async () => {
   const tpl = [
