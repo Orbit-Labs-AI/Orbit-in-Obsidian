@@ -4,7 +4,8 @@ import type { EntryShown } from "../../../src/contracts/memory.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] || process.env.ORBIT_APP_PICTURES, language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const [language = appParts[0], shotsArg] = process.argv.slice(2), shots = shotsArg || process.env.ORBIT_APP_PICTURES;
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const title = say("渡船时刻表", "Ferry timetable"), path = title + ".md";
 const quote = say("周六的末班渡船六点出发。", "The last ferry leaves at six on Saturdays.");

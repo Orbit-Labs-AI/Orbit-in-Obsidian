@@ -9,7 +9,8 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 import { agent, Mac } from "./pair.ts";
 
-const shots = process.argv[2] || process.env.ORBIT_APP_PICTURES, language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const [language = appParts[0], shotsArg] = process.argv.slice(2), shots = shotsArg || process.env.ORBIT_APP_PICTURES;
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const secret = say("尚未公开的报价是九百元。", "Our unpublished quotation is nine hundred.");
 const session = await openOrbitApp({ name: "delivery", deadlineMs: 120_000, seedFiles: { "Private/Quotation.md": secret } });

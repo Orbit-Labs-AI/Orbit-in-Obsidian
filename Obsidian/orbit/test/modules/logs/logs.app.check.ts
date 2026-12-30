@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] || process.env.ORBIT_APP_PICTURES, language = process.argv[3] ?? "en";
+export const appParts = ["en", "zh"] as const;
+const [language = appParts[0], shotsArg] = process.argv.slice(2), shots = shotsArg || process.env.ORBIT_APP_PICTURES;
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const session = await openOrbitApp({ name: "logs", deadlineMs: 55_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
@@ -19,6 +20,10 @@ await walk(session, hand, "logs", ready, [["opened by command it is calm; a reco
   await hand.run(() => { const { app } = window as any; app.workspace.leftSplit.collapse(); app.workspace.rightSplit.collapse(); return app.workspace.openLinkText("Harbour guide.md", ""); });
   await command("logs.open");
   await shows(say("日志与状态", "Logs and state"));
+  await hand.press("day picker", say("今天", "Today"));
+  await hand.until("day picker opens", () => !!document.querySelector(".orbit-popover"));
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("day picker closes", () => !document.querySelector(".orbit-popover"));
   await command("logs.open-state");
   await shows(say("没有什么停着", "Nothing stands still"));
   await hand.picture("calm");
