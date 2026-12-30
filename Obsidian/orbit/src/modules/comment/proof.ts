@@ -40,15 +40,13 @@ export function provenSubject(
   subject: { readonly person: string; readonly agent?: string | null | undefined },
   context: ProofContext,
 ): boolean {
-  const list = (Array.isArray(stamps) ? stamps : [stamps]).filter((one): one is ProofStamp => Boolean(one));
-  const proof = proofOf(stamps, context);
-  if (proof.state !== "proven" || proof.person !== subject.person) return false;
-  for (const stamp of list) {
-    if (subject.agent) {
-      if (stamp.by?.agent?.id !== subject.agent) return false;
-    } else if (stamp.by?.agent) return false;
-  }
-  return true;
+  const list = filteredStamps(stamps);
+  if (!list.length) return false;
+  return list.every(stamp => {
+    const proof = proofOf(stamp, context);
+    return proof.state === "proven" && proof.person === subject.person &&
+      (subject.agent ? stamp.by?.agent?.id === subject.agent : !stamp.by?.agent);
+  });
 }
 
 export const attachProof = <T extends { readonly thread: K }, K>(rows: readonly T[], proofFor: (thread: K) => RecordProof): readonly (T & { readonly proof: RecordProof })[] =>

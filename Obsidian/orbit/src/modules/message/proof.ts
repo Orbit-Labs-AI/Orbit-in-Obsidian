@@ -33,10 +33,13 @@ export function subjectProven(
   subject: { readonly person: string; readonly agent?: string | null | undefined },
   context: ProofContext,
 ): boolean {
-  const proof = proofOf(stamps, context);
-  if (proof.person !== subject.person || proof.state !== "proven") return false;
-  const list = Array.isArray(stamps) ? stamps as readonly (ProofStamp | null | undefined)[] : [stamps as ProofStamp];
-  return list.every(one => Boolean(one) && (subject.agent ? one!.by?.agent?.id === subject.agent : !one!.by?.agent));
+  const list = (Array.isArray(stamps) ? stamps : [stamps]).filter((one): one is ProofStamp => Boolean(one));
+  if (!list.length) return false;
+  return list.every(one => {
+    const proof = proofOf(one, context);
+    return proof.state === "proven" && proof.person === subject.person &&
+      (subject.agent ? one.by?.agent?.id === subject.agent : !one.by?.agent);
+  });
 }
 
 export const confirmCounts = (

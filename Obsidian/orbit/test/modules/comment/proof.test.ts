@@ -279,6 +279,21 @@ test("comment read reactions bind proof.person to the reacting colleague", async
   }
 });
 
+test("comment provenSubject binds every stamp's proven person to the subject", () => {
+  const source = {
+    proof: proofStandIn({
+      bobMade: { state: "proven", person: "bob" },
+      malloryLast: { state: "proven", person: "mallory" },
+    }),
+  } as unknown as IdentityReads;
+  const stamp = (act: string, person: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", key: K, by: { person } });
+  const bobMade = stamp("bobMade", "bob");
+  const malloryLast = stamp("malloryLast", "bob");
+  const context = { workspace: "team" as const, identity: source };
+  assert.equal(provenSubject([bobMade, undefined], { person: "bob" }, context), true);
+  assert.equal(provenSubject([bobMade, malloryLast], { person: "bob" }, context), false, "a proven last edit by Mallory fails Bob's subject");
+});
+
 test("comment thread proof includes ALL visible comments, even middle ones", async () => {
   const states = new Map<string, ProofStandInAnswer>([
     ["bob", "proven"],

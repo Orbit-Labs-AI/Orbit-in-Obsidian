@@ -18,7 +18,7 @@ import { contract, files, give, implement, offer, type Module, type Of, type Ope
 import { boardView } from "../../../src/modules/message/board.ts";
 import { messageProofPart } from "../../../src/modules/message/item.ts";
 import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "../../../src/modules/message/proof.ts";
-import { senderWords } from "../../../src/modules/message/words.ts";
+import { mayWithdrawBy, senderWords } from "../../../src/modules/message/words.ts";
 import {
   BEFORE_TEAM_SENTENCE, EARLIER_ORBIT_SENTENCE, proofStandIn, UNPROVEN_CHECK_DEVICE, UNPROVEN_LABEL, UNPROVEN_SENTENCE,
   type ProofStandInAnswer,
@@ -357,6 +357,47 @@ test("message secondary proof binds the subject and replyWait author/status edit
   assert.equal(replyWaitCounts(message, wait(stamp("w5", "bob"), edit("w5", "carol")), identity, "team"), false, "another colleague cannot edit Bob's replyWait");
   const carolWait = row(stamp("w6", "bob"), edit("w6", "carol"), { person: "carol" });
   assert.equal(replyWaitCounts(message, carolWait, identity, "team"), true, "wait.person may mark a reply");
+});
+
+test("message secondary proof handles a missing last stamp", () => {
+  const identity = {
+    proof: proofStandIn({ madeBob: { state: "proven", person: "bob" } }),
+  } as unknown as IdentityReads;
+  const stamp = (act: string, person: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person }, key: K });
+  const row = (made: any, last: any, extra: Record<string, unknown> = {}) => ({ $: { made, last, private: false }, ...extra }) as any;
+  const sender = { to: "person", person: "bob" };
+  const made = stamp("madeBob", "bob");
+  assert.equal(acknowledgementCounts(identity, "team", row(made, undefined, { person: "bob" })), true, "acknowledgement counts when $.last is undefined");
+  assert.equal(confirmCounts(identity, "team", row(made, undefined, { confirmed: true, sender }), sender), true, "coSenderConfirm counts when $.last is undefined");
+});
+
+test("message secondary proof binds every stamp to the subject", () => {
+  const identity = {
+    proof: proofStandIn({
+      madeBob: { state: "proven", person: "bob" },
+      lastMallory: { state: "proven", person: "mallory" },
+    }),
+  } as unknown as IdentityReads;
+  const stamp = (act: string, person: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person }, key: K });
+  const row = (made: any, last: any, extra: Record<string, unknown> = {}) => ({ $: { made, last, private: false }, ...extra }) as any;
+  const sender = { to: "person", person: "bob" };
+  const made = stamp("madeBob", "bob");
+  const last = stamp("lastMallory", "bob");
+  assert.equal(acknowledgementCounts(identity, "team", row(made, last, { person: "bob" })), false, "Mallory's proven last edit does not acknowledge as Bob");
+  assert.equal(confirmCounts(identity, "team", row(made, last, { confirmed: true, sender }), sender), false, "Mallory's proven last edit does not confirm as Bob");
+});
+
+test("mayWithdrawBy requires the stamp's proven person to be the claimed author", () => {
+  const identity = {
+    proof: proofStandIn({
+      malloryClaim: { state: "proven", person: "mallory" },
+      adaReal: { state: "proven", person: "ada" },
+    }),
+  } as unknown as IdentityReads;
+  const stamp = (act: string, person: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person }, key: K });
+  const row = (made: any) => ({ $: { made, private: false } }) as any;
+  assert.equal(mayWithdrawBy(row(stamp("malloryClaim", "ada")), { person: "ada" }, "team", identity), false, "a proven Mallory stamp claiming Ada cannot withdraw as Ada");
+  assert.equal(mayWithdrawBy(row(stamp("adaReal", "ada")), { person: "ada" }, "team", identity), true, "a proven Ada stamp withdraws as Ada");
 });
 
 test("message ownership: unsigned claim of me is not from-me; tampered self message shows ProofMark; mayWithdraw needs proven made", async () => {
