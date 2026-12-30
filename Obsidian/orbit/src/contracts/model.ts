@@ -315,9 +315,12 @@ const localActions = {
 export const manageLocal = operation({
   id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
   name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
-  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice." },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；电脑上没有 llama.cpp 时会一并下载官方构建。其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; where the computer has no llama.cpp, the official build is downloaded with it. While another member on this device still uses the model, removing only clears your own choice." },
   input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
-  output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
+  output: orNull(shape({
+    bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80),
+    program: maybe(shape({ name: text(80), licence: text(40), url: text(600), bytes: whole(1, most) })),
+  })),
   progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },
 });
 

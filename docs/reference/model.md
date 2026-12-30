@@ -379,7 +379,7 @@ No input.
 
 ### Manage the local search model (`model.manage-local`)
 
-Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice.
+Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; where the computer has no llama.cpp, the official build is downloaded with it. While another member on this device still uses the model, removing only clears your own choice.
 
 | Property | Value |
 | --- | --- |
