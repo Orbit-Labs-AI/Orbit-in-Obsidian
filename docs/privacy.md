@@ -2,15 +2,17 @@
 
 English | [简体中文](privacy.zh-CN.md)
 
-Orbit has no account and no server of its own. Your notes, and what Orbit records about them, lie in your vault and on your devices. Something leaves a device only in one of these ways, and you switch on each of them yourself:
+Orbit has no account and no server of its own. Your notes, and what Orbit records about them, lie in your vault and on your devices. Something leaves a device only in one of these ways. You switch on each of them yourself; only the check of a new version can also run by itself:
 
 | What leaves | Who receives it | Since when | How to stop it |
 | --- | --- | --- | --- |
 | Notes, attachments and shared records | Your other devices and, in a team, its members, through Obsidian Sync or your Git remote | Since you set up sync or backup | Turn it off under **Sync and backup** |
 | Your question and the passages that are read to answer it | The model service you chose, or your own model server | After you have agreed for this account, model and price | Press **Stop sending** |
 | The address of a link | The website behind it | Since you allowed link cards to go online | Turn off **Fetch link cards online** |
+| The number or title of a work that you look up or check | Crossref, DataCite, Europe PMC or Open Library | Since you turned on **Online reference lookup** | Turn it off again |
 | Issues, comments and notes that you publish | GitHub | Since you connected an account | Disconnect the account |
 | What a connected program asks for | That program and the model it uses | Since you connected it | Disconnect the program |
+| Only the request itself, no content | GitHub and Hugging Face | When you download the model for search or press **Check for updates**, and when newer program files of Orbit arrive in the vault while it runs: Orbit then fetches the checksums of that release to verify them | Don't start the download; the check of new files cannot be turned off |
 
 The released packages send [no usage data](#usage-data).
 
