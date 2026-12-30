@@ -141,10 +141,6 @@
   }
 
   @media (hover: none) {
-    .orbit-property-list-value:has(.orbit-item-link) {
-      line-height: 45px;
-    }
-
     .orbit-property-list-row :is(.orbit-editable-word, .orbit-property-list-part) {
       min-block-size: var(--orbit-target);
     }
