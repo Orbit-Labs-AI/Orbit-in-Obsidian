@@ -1,10 +1,11 @@
-// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts ask|still|big|line|asked|cut
+// An agent's name in the text of a note, in the real Obsidian: node test/modules/mention/note.app.check.ts [ask|still|big|line|asked|cut] [folder for pictures]
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "ask"] = process.argv.slice(2), shots = process.env["ORBIT_SHOTS_DIR"], NOTE = "Notes/Harbour.md";
+export const appParts = ["ask", "still", "big", "line", "asked", "cut"] as const;
+const [which = appParts[0], shotsArg] = process.argv.slice(2), shots = shotsArg ?? process.env["ORBIT_APP_PICTURES"] ?? process.env["ORBIT_SHOTS_DIR"], NOTE = "Notes/Harbour.md";
 const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nTwelve boats lie here.\n\n\n\nThe harbour closes at ten.\n", "Notes/Tide.md": "# Tide\n",
 } });
@@ -224,9 +225,28 @@ const pictures = async (name: string) => {
     await show(night, language, width);
     await hand.run(() => { const { workspace } = (window as any).app; if (innerWidth < 500) workspace.leftSplit.collapse(); workspace.rightSplit.collapse(); });
     await wait(250);
-    const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")].filter(one => !one.hasAttribute("data-beside") && one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
+    const outside = await hand.run(() => {
+      const panels = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")].filter(one => one.getClientRects().length > 0);
+      const range = document.createRange();
+      return panels.flatMap(panel => {
+        const bounds = panel.getBoundingClientRect(), over: string[] = [];
+        if (bounds.right > innerWidth + 1 || bounds.left < -1) over.push("panel");
+        const inside = panel.hasAttribute("data-beside") ? () => true : (box: DOMRect) => box.right <= bounds.right + 1 && box.left >= bounds.left - 1;
+        const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim() || getComputedStyle(node.parentElement!).visibility === "hidden") continue;
+          range.selectNodeContents(node);
+          for (const box of range.getClientRects()) if (box.width > 1 && box.height > 1 && (!inside(box) || box.right > innerWidth + 1 || box.left < -1)) over.push("text " + node.textContent.trim().slice(0, 24));
+        }
+        for (const el of panel.querySelectorAll<HTMLElement>(".orbit-icon svg, .orbit-icon, svg, img")) {
+          const style = getComputedStyle(el), box = el.getBoundingClientRect();
+          if (style.visibility !== "hidden" && style.display !== "none" && box.width > 1 && box.height > 1 && (!inside(box) || box.right > innerWidth + 1 || box.left < -1)) over.push("icon " + el.className);
+        }
+        return over.length ? [over.slice(0, 4)] : [];
+      });
+    });
     await hand.picture(`${name}-${width}-${night ? "dark" : "light"}-${language}`);
-    assert.equal(outside, 0, `${name} ${width}: something stands outside`);
+    assert.deepEqual(outside, [], `${name} ${width}: something stands outside`);
   }
   await show(false, "en", 1100);
   await send("Emulation.clearDeviceMetricsOverride");
@@ -261,19 +281,20 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await states("working");
     assert.deepEqual(await hand.run(() => (window as any).standIn.asked.map(({ ask }: any) => ask.wish.model)), ["sample/large"]);
   }],
-  ["while it works another name is refused in words and goes on waiting", async () => {
+  ["while it works another question waits in line with Answer now", async () => {
     await enter(); await enter();
     await pick("", "and who else?");
     await waits(1);
     await enter(COMMAND);
-    await hand.until("the reason", shows, "Another request is being worked on");
-    await waits(1);
-    await states("working");
-    const isOff = () => hand.run((ask: string) => document.querySelector(ask)?.getAttribute("aria-disabled") === "true", ASK);
-    assert.equal(await isOff(), true, "Ask is off beside its reason");
-    await pictures("refused");
+    await states("working", "waiting");
+    await waits(0);
+    await hand.until("the waiting line", shows, "Waiting in line");
+    await hand.until("Answer now", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel button")].some(one => one.getClientRects().length && one.innerText.trim() === "Answer now"));
+    await pictures("waiting");
     await answer("Nine of them pay.");
-    await hand.until("Ask is on once the other one has answered", (ask: string) => !!document.querySelector(ask + ":not([aria-disabled])"), ASK);
+    await states("answered", "working");
+    await answer("Ten of them pay.");
+    await states("answered", "answered");
   }],
 ];
 
