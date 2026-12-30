@@ -1046,6 +1046,7 @@ async function privateChatAsMember(ranEarlier: boolean) {
     await capture("s8-3-alice-no-leak");
     say("s8-alice-checked");
     await hear("s8-bob-checked");
+    await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-alphaino.chat"); });
     await trace("after member private chat");
     return {
       maintains: teamStatus.maintains,
@@ -1206,6 +1207,7 @@ async function privateChatAsMember(ranEarlier: boolean) {
     throw new Error(`s8 (bob): private files entered Bob git state after sync: ${JSON.stringify({ bobAuditFinal, dryAddFinal })}`);
   }
   say("s8-bob-checked");
+  await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-alphaino.chat"); });
   await trace("after member private chat");
   return {
     maintains: teamStatus.maintains,
