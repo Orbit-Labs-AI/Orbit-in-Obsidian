@@ -45,10 +45,7 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
     await mkdir(dirname(join(vaultDir, path)), { recursive: true });
     await writeFile(join(vaultDir, path), text);
   }
-  await rm(join(vaultDir, ".obsidian", "workspace.json"), { force: true });
-  await rm(join(vaultDir, ".obsidian", "workspace-mobile.json"), { force: true });
   const before = await stage.hand.run(async (language: string, at: number) => {
-    for (const key of Object.keys(localStorage)) if (key !== "language" && key !== "orbit-pictures-clock") localStorage.removeItem(key);
     localStorage.setItem("language", language);
     localStorage.setItem("orbit-pictures-clock", String(at));
     const app = (window as any).app, { vault } = app;

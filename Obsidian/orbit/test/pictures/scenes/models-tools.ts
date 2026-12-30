@@ -174,9 +174,21 @@ async function openFreshLogs(stage: Stage): Promise<void> {
     return els.some(e => e.querySelectorAll("[role='row'][data-id]").length >= 8);
   }, LOGS_VIEW), 20_000);
   await markVisibleLogs(stage);
+  await resetLogsScroll(stage);
   await stage.fit(LOGS_MARK, 570, 640);
+  await resetLogsScroll(stage);
   await stage.still();
   await markVisibleLogs(stage);
+}
+
+async function resetLogsScroll(stage: Stage): Promise<void> {
+  await stage.hand.run((sel: string) => {
+    const view = document.querySelector<HTMLElement>(sel);
+    if (!view) return;
+    for (const el of [view, ...view.querySelectorAll<HTMLElement>("*")]) {
+      if (el === view || el.scrollHeight > el.clientHeight) el.scrollTop = 0;
+    }
+  }, LOGS_VIEW);
 }
 
 async function shootSettings(stage: Stage, name: string, setting: string, kind: Kind, slice: { h: number; topRel: number }, allList: Array<{ h: number; topRel: number }>): Promise<void> {
@@ -252,9 +264,16 @@ export default async function modelsTools(stage: Stage): Promise<void> {
   }
   pairs.sort((x, y) => (Math.abs(x.lH - 380) + Math.abs(x.a.h - 800)) - (Math.abs(y.lH - 380) + Math.abs(y.a.h - 800)));
 
+  const checkCache = new Map<number, boolean>();
   const checkLogs = async (h: number): Promise<boolean> => {
-    await openFreshLogs(stage);
+    const cached = checkCache.get(h);
+    if (cached !== undefined) return cached;
+    const hasLogs = await stage.hand.run((sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length), LOGS_MARK);
+    if (!hasLogs) await openFreshLogs(stage);
+    else await resetLogsScroll(stage);
     const lr = await stage.fit(LOGS_MARK, 570, h);
+    await resetLogsScroll(stage);
+    await stage.still();
     await markVisibleLogs(stage);
     const lr2 = await stage.rect(LOGS_MARK);
     const clean = await stage.hand.run(({ sel, clip }: { sel: string; clip: { x: number; y: number; width: number; height: number } }) => {
@@ -276,13 +295,19 @@ export default async function modelsTools(stage: Stage): Promise<void> {
       }
       return cutY === 0 && scope.innerText.trim().length >= 80;
     }, { sel: LOGS_MARK, clip: { x: Math.round(lr2.x), y: Math.round(lr2.y), width: 570, height: h } });
-    return clean && Math.round(lr.height) === h && Math.round(lr2.height) === h;
+    const ok = clean && Math.round(lr.height) === h && Math.round(lr2.height) === h;
+    checkCache.set(h, ok);
+    return ok;
   };
 
   let doneAll = false, retries = 0;
   for (const cand of pairs) {
     try {
       if (!await checkLogs(cand.lH)) continue;
+      await resetLogsScroll(stage);
+      await stage.fit(LOGS_MARK, 570, cand.lH);
+      await resetLogsScroll(stage);
+      await stage.still();
       await markVisibleLogs(stage);
       const lr2 = await stage.rect(LOGS_MARK);
       const lInfo = await snapClip(stage, "models-tools-logs", { x: Math.round(lr2.x), y: Math.round(lr2.y), width: 570, height: cand.lH }, { rootSelector: LOGS_MARK });
