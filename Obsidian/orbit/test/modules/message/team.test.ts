@@ -12,7 +12,7 @@ import {
   acknowledgeMessage, askPeople, coSenderConfirms, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
-import { createMember, identityReads, join, members, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
+import { identityReads, join, members, removeDevice, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
@@ -24,7 +24,7 @@ import { discoverSoloRecipients, discoverTeamRecipients, somebodies, teamPartici
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
-import { Mac } from "../delivery/pair.ts";
+import { listedPair, type Mac } from "../delivery/pair.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
@@ -118,17 +118,7 @@ test("message note searches exclude moved private paths and mask a deleted note 
 });
 
 test("a person who joined under a listed name can confirm the invitation selected before any prior message", { tags: ["message.co-senders", "message.recipients"] }, async t => {
-  const writer = new Mac("Writer", 31), phone = new Mac("Phone", 32);
-  for (const mac of [writer, phone]) {
-    mac.messages = mac.signs = true;
-    await mac.open();
-    t.after(() => mac.orbit.close());
-  }
-  await phone.copy(writer);
-  await writer.copy(phone);
-  await phone.trust(writer);
-  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
-  assert.ok(key);
+  const { writer, phone, key } = await listedPair(t);
   await writer.trust(phone, key);
   await phone.copy(writer);
   await phone.press(join, { as: key, name: "Lin" });
@@ -161,20 +151,46 @@ test("a person who joined under a listed name can confirm the invitation selecte
   assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
 });
 
+test("a message to a listed person appears only while the writer confirms that device", { tags: ["message.recipients", "message.in-inbox"] }, async t => {
+  const { writer, phone, key } = await listedPair(t);
+  const { message } = await writer.press(createMessage, { text: "Welcome, Lin", to: [{ to: "person", person: key }] });
+  const read = async () => phone.orbit.me.call(getMessage, { message });
+  await phone.copy(writer);
+  await assert.rejects(read, only("missing"));
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  assert.equal((await read()).out.text, "Welcome, Lin");
+  assert.ok((await phone.orbit.me.call(listWaiting, {})).out.entries.some(e => e.entry === markedAs(message).entry));
+  await writer.press(removeDevice, { key: phone.address.key });
+  await phone.copy(writer);
+  await assert.rejects(read, only("missing"));
+});
+
+for (const later of [false, true]) {
+  test(`a reply requested ${later ? "after sending" : "when sending"} under a listed name stays in the Inbox until answered`, { tags: ["message.ask-people", "message.in-inbox"] }, async t => {
+    const { writer, phone, key } = await listedPair(t);
+    const { message } = await writer.press(createMessage, {
+      text: "Can you check?", to: [{ to: "person", person: writer.person }], ...!later && { askReply: [key] },
+    });
+    if (later) await writer.press(askPeople, { message, people: [key] });
+    await phone.copy(writer);
+    await assert.rejects(() => phone.press(endWaiting, { message }), only("missing"));
+    await writer.trust(phone, key);
+    await phone.copy(writer);
+    const inInbox = async () => (await phone.orbit.me.call(listWaiting, {})).out.entries.filter(e => e.entry === markedAs(message).entry).length;
+    assert.equal(await inInbox(), 1);
+    await phone.press(updateEntries, { entries: [markedAs(message)], set: { read: true } });
+    assert.equal(await inInbox(), 1);
+    await phone.press(endWaiting, { message });
+    assert.equal(await inInbox(), 0);
+    await writer.copy(phone);
+    assert.deepEqual((await writer.orbit.me.call(getMessage, { message })).out.waitingPeople, [{ person: key, status: "replied" }]);
+  });
+}
+
 for (const joined of [false, true]) {
   test(`a co-sender invited ${joined ? "after joining but before device confirmation" : "before joining"} can respond once confirmed under the listed key`, { tags: ["message.co-senders", "message.recipients"] }, async t => {
-    const writer = new Mac("Writer", 41), phone = new Mac("Phone", 42);
-    for (const mac of [writer, phone]) {
-      mac.messages = mac.signs = true;
-      await mac.open();
-      t.after(() => mac.orbit.close());
-    }
-    await phone.copy(writer);
-    await writer.copy(phone);
-    await phone.trust(writer);
-    const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
-    assert.ok(key);
-    await phone.copy(writer);
+    const { writer, phone, key } = await listedPair(t);
     const enter = async () => {
       await phone.press(join, { as: key, name: "Lin" });
       await writer.copy(phone);

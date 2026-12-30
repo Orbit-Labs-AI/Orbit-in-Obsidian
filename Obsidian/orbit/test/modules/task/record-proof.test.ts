@@ -5,6 +5,7 @@ import { listChanges } from "../../../src/contracts/detail.ts";
 import { createTask, deleteTask, getTask, listDeleted, listTasks, nameOfAssignee, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
+import { listedPair } from "../delivery/pair.ts";
 import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
 import { needsUnprovenSign, proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
 import { recordProofOf } from "../../../src/shared/record-credit.ts";
@@ -51,6 +52,26 @@ async function pair() {
 }
 
 const proofFor = (rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined }) => ({ proof: proofStandIn(wrote => rule.answer(wrote)) });
+
+test("a listed assignee can submit once confirmed by the assigner; both names count once", { tags: ["task.permission", "task.acceptance"] }, async t => {
+  const { writer, phone, key } = await listedPair(t);
+  const make = async (people: string[]) => (await writer.press(createTask, {
+    title: "Proofread", editing: "asker", assignees: people.map(person => ({ to: "person" as const, person })),
+  })).tasks[0] as TaskKey;
+  const task = await make([key]), both = await make([key, phone.person]);
+  const names = async (task: TaskKey) => (await phone.orbit.me.call(getTask, { task })).out.assignees.rows.map(a => a.person);
+  await phone.copy(writer);
+  deepStrictEqual(await names(task), [key]);
+  const submit = () => phone.press(submitTask, { tasks: [task], report: "Checked" });
+  await rejects(submit, { code: "not-allowed" });
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  deepStrictEqual(await names(task), [phone.person]);
+  deepStrictEqual(await names(both), [phone.person]);
+  await submit();
+  await writer.copy(phone);
+  strictEqual((await writer.orbit.me.call(getTask, { task })).out.said?.words, "Checked");
+});
 
 test("a proven task keeps its author, acceptor and status report", async () => {
   const { alice, bob, meet, rule, world } = await pair();

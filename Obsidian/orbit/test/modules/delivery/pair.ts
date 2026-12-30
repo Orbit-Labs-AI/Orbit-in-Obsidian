@@ -6,7 +6,7 @@ import { answering, type Answering } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
 import { allow, send, status } from "../../../src/contracts/delivery.ts";
 import { fields, type FieldsService } from "../../../src/contracts/editor.ts";
-import { getIdentity, identityModule, identityReads, identitySeed, thisDevice, trustDevice, updateAgent, type IdentityReads, type ThisDevice } from "../../../src/contracts/identity.ts";
+import { createMember, getIdentity, identityModule, identityReads, identitySeed, thisDevice, trustDevice, updateAgent, type IdentityReads, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { asks, mentionModule, type RequestKey } from "../../../src/contracts/mention.ts";
 import { net, secrets, workers, type Net, type Secrets } from "../../../src/contracts/services.ts";
 import { tasks } from "../../../src/contracts/task.ts";
@@ -140,6 +140,22 @@ export class Mac {
       about: [{ on: { to: "item", item: commentOf(key) }, why: "here", seen: null, words: null }, { on: { to: "file", file: note }, why: "here", seen: null, words: null }] });
     return { ask: ask!, until: new Date(this.clock.now() + 60_000).toISOString(), to: to.address };
   }
+}
+
+export async function listedPair(t: TestContext) {
+  const writer = new Mac("Writer", 41), phone = new Mac("Phone", 42);
+  for (const mac of [writer, phone]) {
+    mac.messages = mac.signs = true;
+    await mac.open();
+    t.after(() => mac.orbit.close());
+  }
+  await phone.copy(writer);
+  await writer.copy(phone);
+  await phone.trust(writer);
+  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
+  assert.ok(key);
+  await phone.copy(writer);
+  return { writer, phone, key };
 }
 
 export async function pair(t: TestContext, ui?: ReturnType<typeof domHost>, worker?: Lab, provider?: Mac["provider"]) {
