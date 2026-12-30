@@ -1,3 +1,5 @@
+// Comment marks in the real Obsidian: node test/modules/comment/marks.app.check.ts [default|large] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,7 +12,8 @@ const BODY = [
   "- [ ] Paint the mast\n- Count the ropes", "| Boat | Fee |\n| --- | --- |\n| Anna | 40 |\n| Bera | 45 |", "$$\na^2+b^2=c^2\n$$", "> [!note] Ropes\n> Every rope is counted twice.",
   "Skippers report cargo before the northern gate opens.", "The last paragraph stays as it is.",
 ].join("\n\n") + "\n";
-const shots = process.env["ORBIT_SHOTS"];
+export const appParts = ["default", "large"] as const;
+const { part, shots } = appCheckArgs(appParts);
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 interface Mark { readonly text: string; readonly tone: string; readonly line: string; readonly title: string; readonly pane: number; readonly high: number }
@@ -249,6 +252,6 @@ async function large(): Promise<void> {
     await session.close();
   }
 }
-if (process.argv.includes("--large")) await large();
+if (part === "large") await large();
 else await run();
 console.log("comment marks: ok");

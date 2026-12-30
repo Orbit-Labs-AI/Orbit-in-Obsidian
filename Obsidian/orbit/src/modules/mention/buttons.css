@@ -22,4 +22,10 @@
     color: var(--orbit-here, var(--text-accent));
     text-decoration: underline;
   }
+
+  .orbit-dialog-text .orbit-root > .orbit-sentence-pattern:first-child:has(+ .orbit-writing-field + .orbit-segmented) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

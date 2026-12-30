@@ -653,7 +653,7 @@ export class PageView extends View {
     groups.sort((a, b) => a.order - b.order);
     const hasPrivacy = this.workspace === "team" && Boolean(shown?.private || shown?.privateCopy);
     const hasFacts = n + advanced.length > 0 || hasPrivacy;
-    const inlineAdd = this.isPhone() || (groups.length + (hasFacts ? 1 : 0)) <= 1;
+    const inlineAdd = !this.isPhone() && (groups.length + (hasFacts ? 1 : 0)) <= 1;
     const all: Fold[] = groups.map(group => {
       const addable = this.#addableFor(group);
       const end = !inlineAdd && addable.length > 0 ? () => this.#tabAdd(addable, `end:${group.id}`, true) : undefined;

@@ -1,4 +1,5 @@
 // What goes wrong while one's own agent answers, in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/alphaino/answer.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -6,7 +7,7 @@ import { Hand, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
-const [shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+const { shots } = appCheckArgs(), providers = new StandInProviders(), server = await providers.serve();
 const session = await openOrbitApp({ name: "answer-ends", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "ends-"))
   , SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`

@@ -1,15 +1,16 @@
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
-import { EmbeddingPrograms, entry } from "./program.ts";
+import { EmbeddingPrograms, entry, OcrPrograms } from "./program.ts";
 import { jobFailureReason, jobsAvailable, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
@@ -34,6 +35,132 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
 function signalPid(pid: number, signal: NodeJS.Signals | 0): boolean {
   try { process.kill(pid, signal); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+interface Kept {
+  readonly pid: number;
+  readonly start: string;
+  readonly folder: string;
+  readonly owner: { readonly pid: number; readonly start: string };
+}
+type Words = { readonly en: string; readonly zh: string };
+
+const tidy = (text: string): string => text.trim().replace(/\s+/g, " ");
+const psEnv = { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" };
+
+function psField(pid: number, field: string): string | undefined {
+  try {
+    const out = execFileSync("ps", ["-o", field + "=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, env: psEnv });
+    return tidy(out) || undefined;
+  } catch { return undefined; }
+}
+const startOf = (pid: number): string | undefined => psField(pid, "lstart");
+
+function commandOf(pid: number): string {
+  try { return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000, env: psEnv }); }
+  catch { return ""; }
+}
+
+function cwdOf(pid: number): string | undefined {
+  if (process.platform === "linux") {
+    try { return realpathSync(readlinkSync("/proc/" + pid + "/cwd")); } catch { return undefined; }
+  }
+  try {
+    const out = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 });
+    const line = out.split("\n").find(one => one.startsWith("n"));
+    return line ? realpathSync(line.slice(1)) : undefined;
+  } catch { return undefined; }
+}
+
+function isOwnFolder(folder: unknown): folder is string {
+  if (typeof folder !== "string" || !folder || basename(folder).indexOf("orbit-program-") !== 0) return false;
+  try { return join(dirname(folder), basename(folder)) === folder && realpathSync(dirname(folder)) === realpathSync(tmpdir()); }
+  catch { return false; }
+}
+
+class Running {
+  readonly #file: string | undefined;
+  readonly #kept: Map<number, Kept>;
+  constructor(file: string | undefined) {
+    this.#file = file;
+    this.#kept = new Map(file ? Running.#read(file).map(one => [one.pid, one]) : []);
+  }
+  static #read(file: string): Kept[] {
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return []; }
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap(one => {
+      if (one === null || typeof one !== "object") return [];
+      const item = one as Record<string, unknown>, owner = item.owner as Record<string, unknown> | undefined;
+      if (typeof item.pid !== "number" || !Number.isInteger(item.pid) || item.pid <= 0) return [];
+      if (!isOwnFolder(item.folder) || typeof item.start !== "string" || !item.start) return [];
+      if (!owner || typeof owner.pid !== "number" || !Number.isInteger(owner.pid) || owner.pid <= 0 || typeof owner.start !== "string" || !owner.start) return [];
+      return [{ pid: item.pid, start: item.start, folder: item.folder, owner: { pid: owner.pid, start: owner.start } }];
+    });
+  }
+  get file(): string | undefined { return this.#file; }
+  all(): readonly Kept[] { return [...this.#kept.values()]; }
+  #write(): void {
+    if (!this.#file) return;
+    if (!this.#kept.size) { rmSync(this.#file, { force: true }); return; }
+    mkdirSync(dirname(this.#file), { recursive: true });
+    const temp = this.#file + ".part";
+    writeFileSync(temp, JSON.stringify([...this.#kept.values()]), { mode: 0o600 });
+    renameSync(temp, this.#file);
+  }
+  keep(one: Kept): void { this.#kept.set(one.pid, one); this.#write(); }
+  drop(pid: number): void { if (this.#kept.delete(pid)) this.#write(); }
+}
+
+function removeOwnFolder(folder: string): void {
+  if (!isOwnFolder(folder)) return;
+  try { rmSync(folder, wholly); } catch { return; }
+}
+
+function leftoverWords(pid: number, why: "owner" | "unsure"): Words {
+  return why === "owner"
+    ? {
+      en: `Orbit left process ${pid} running because the Obsidian that started it is still open.`,
+      zh: `启动进程 ${pid} 的 Obsidian 仍开着，Orbit 没有结束它。`,
+    }
+    : {
+      en: `Orbit found process ${pid}, which it started in an earlier session, but it can no longer be sure it is the same process. It left it running.`,
+      zh: `Orbit 找到了它在之前的会话中启动的进程 ${pid}，但已无法确认现在还是同一个进程，因此没有结束它。`,
+    };
+}
+
+async function reapAll(running: Running, told: ((words: Words) => void) | undefined): Promise<void> {
+  for (const one of running.all()) {
+    const { pid, folder, owner } = one;
+    if (pid === process.pid || pid === process.ppid) { running.drop(pid); continue; }
+    if (!signalPid(pid, 0)) { running.drop(pid); removeOwnFolder(folder); continue; }
+    if (pid === owner.pid || owner.pid === process.ppid) { running.drop(pid); continue; }
+    if (signalPid(owner.pid, 0) && startOf(owner.pid) === owner.start) {
+      told?.(leftoverWords(pid, "owner"));
+      running.drop(pid);
+      continue;
+    }
+    const start = startOf(pid), group = Number(psField(pid, "pgid"));
+    let real: string | undefined;
+    try { real = realpathSync(folder); } catch { real = undefined; }
+    const inFolder = real !== undefined && (cwdOf(pid) === real || commandOf(pid).includes(folder) || commandOf(pid).includes(real));
+    const sure = start !== undefined && start === one.start && group === pid && inFolder;
+    if (!sure) { told?.(leftoverWords(pid, "unsure")); running.drop(pid); continue; }
+    signalGroup(pid, "SIGTERM");
+    signalPid(pid, "SIGTERM");
+    for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
+      if (!signalPid(pid, 0) && signalGroup(pid, 0) === "gone") break;
+      await delay(ms);
+    }
+    if (signalPid(pid, 0) || signalGroup(pid, 0) !== "gone") {
+      signalGroup(pid, "SIGKILL");
+      signalPid(pid, "SIGKILL");
+      await delay(32);
+    }
+    if (signalPid(pid, 0)) { running.keep(one); told?.(leftoverWords(pid, "unsure")); continue; }
+    running.drop(pid);
+    removeOwnFolder(folder);
+  }
 }
 
 function descendantsOf(roots: Iterable<number>): number[] {
@@ -215,12 +342,22 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly vault?: string;
   readonly home?: string;
-}): ProcessesController & { programs: EmbeddingPrograms } {
+  readonly state?: string;
+  readonly told?: (words: Words) => void;
+}): ProcessesController & { programs: EmbeddingPrograms; reap(): Promise<void>; ocrCommand: OcrPrograms["command"]; ocrBinary: string } {
   const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
+  const ocr = new OcrPrograms(AbortSignal.any([options.signal, end.signal]));
+  const record = process.platform === "win32" ? undefined
+    : options.state !== undefined ? join(options.state, "processes.json")
+    : options.vault !== undefined ? join(homedir(), ".cache", "orbit", "processes", createHash("sha256").update(options.vault).digest("hex").slice(0, 16) + ".json")
+    : undefined;
+  const running = new Running(record);
+  let reaping: Promise<void> | undefined;
+  const ownStart = record ? startOf(process.pid) ?? "" : "";
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault, mode, options.home, embeddings);
+      const start = await entry(command, options.vault, mode, options.home, embeddings, ocr);
       at = start.at;
       start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));
@@ -232,7 +369,13 @@ export function createDesktopProcesses(options: {
     }
 
     const pid = child.pid;
-    if (pid) trackGroup(pid, child, own);
+    if (pid) {
+      trackGroup(pid, child, own);
+      if (record && own) {
+        const start = startOf(pid);
+        if (child.exitCode === null && child.signalCode === null && start && ownStart) running.keep({ pid, start, folder: own, owner: { pid: process.pid, start: ownStart } });
+      }
+    }
     let failure: Refusal | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reaping: Promise<boolean> | undefined;
@@ -284,6 +427,7 @@ export function createDesktopProcesses(options: {
               : new Refusal("failed", { en: "Could not start the external process.", zh: "无法启动外部进程。" }, why ?? null);
           }
           untrackGroup(pid);
+          running.drop(pid);
         }
         // What can't be removed now goes when the system clears its temporary files; the answer of the program counts all the same.
         if (own) await rm(own, wholly).catch(() => undefined);
@@ -334,6 +478,9 @@ export function createDesktopProcesses(options: {
   const dispose = controller.dispose;
   return Object.assign(controller, {
     programs: embeddings,
+    reap() { return reaping ??= record ? reapAll(running, options.told).catch(() => undefined) : Promise.resolve(); },
+    ocrCommand: ocr.command,
+    ocrBinary: ocr.binary,
     dispose() { end.abort(); return dispose(); },
   });
 }

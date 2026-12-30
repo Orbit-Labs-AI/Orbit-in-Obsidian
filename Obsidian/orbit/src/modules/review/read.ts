@@ -3,7 +3,7 @@ import { localRights } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
-import { Reviewers, type Roster } from "./team.ts";
+import { Reviewers, type ReviewExtras, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
 import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, refuse, reviewsOf, visibleNote, type Seen } from "./state.ts";
@@ -34,8 +34,8 @@ export class Reviews {
   readonly #context: Context;
   readonly register: () => Promise<FileRegister | undefined>;
   readonly reviewers: Reviewers;
-  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster) {
-    this.reviewers = new Reviewers(context, members);
+  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster, extras: ReviewExtras = {}) {
+    this.reviewers = new Reviewers(context, members, extras);
     this.#context = context;
     this.register = register;
     this.versions = new Versions(() => this.vault, () => context.has(noteLinks) ? context.use(noteLinks) : undefined);
@@ -79,7 +79,8 @@ export class Reviews {
     const now = matches.size ? this.of(eye, register, rows, version, holds) : strict;
     const publishable = async () => {
       if (!note || note.unchecked.length || now.state !== "approved" || !now.approvedVersion) return false;
-      const required = now.enough === "every" && !this.solo ? now.people.filter(one => one.is === "approved").map(one => one.decision!.version) : [now.approvedVersion];
+      const required = now.seats.length ? now.seats.flatMap(seat => seat.filled.map(person => now.people.find(one => one.person === person)?.decision?.version))
+        : now.enough === "every" && !this.solo ? now.people.filter(one => one.is === "approved").map(one => one.decision!.version) : [now.approvedVersion];
       for (const key of new Set(required)) if (!key || !stillApproved(await kept(key), note, free)) return false;
       return true;
     };
@@ -100,7 +101,7 @@ export class Reviews {
     if (this.solo || rows.length < 2) return rows[0];
     return rows.find(row => {
       const { held, evaluation } = this.standing(look, [row], null);
-      return as === "reviewer" ? evaluation.state !== "withdrawn" && held.asked.includes(look.by.person) : askerOf(held)?.by === look.by.person;
+      return as === "reviewer" ? evaluation.state !== "withdrawn" && evaluation.people.some(one => one.person === look.by.person && one.is !== "left") : askerOf(held)?.by === look.by.person;
     });
   }
 
@@ -166,8 +167,8 @@ export class Reviews {
 
 export const summaryOf = ({ id, round, kind, version, versionAt, reason, by, at }: ReviewEvaluation["others"][number]) => ({ id, round, kind, version, versionAt, reason, by, at });
 /** The part of an answer that a list, the page and publishing have in common. */
-export const standingOf = ({ askedBy, people, turn, enough, due, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can" | "seen">) => ({
-  askedBy, turn, enough, due, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at || null, reason: decision?.reason ?? "", version: decision?.version || null })),
+export const standingOf = ({ askedBy, people, turn, enough, due, rule, seats, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "rule" | "seats" | "can" | "seen">) => ({
+  askedBy, turn, enough, due, rule, seats, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at || null, reason: decision?.reason ?? "", version: decision?.version || null })),
 });
 export const rowOf = (now: ReviewNow): ReviewRow => ({
   review: now.review, file: now.file, path: now.path, title: now.title, fileState: now.fileState, state: now.state, round: now.round, version: now.version, approvedVersion: now.approvedVersion,

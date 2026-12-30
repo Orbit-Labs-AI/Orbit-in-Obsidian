@@ -14,7 +14,7 @@ import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { GONE, same, Table, type DeviceAnswer, type Recovery } from "./table.ts";
+import { GONE, ORDER, same, Table, type DeviceAnswer, type Recovery } from "./table.ts";
 import type { Work } from "../work.ts";
 import type { ActProver, ProofAnswer, Unconfirmed } from "../orbit.ts";
 
@@ -31,7 +31,7 @@ export interface Head {
   pendingEraseFiles?: string[];
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
   personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
-  catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean, string?][]; held?: [ActId, "signature" | "device"][];
+  catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean, (string | null)?, string?][]; held?: [ActId, "signature" | "device"][]; unproven?: [ActId, number][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
 type HeldReason = "signature" | "device";
@@ -141,7 +141,7 @@ export class Store {
   }
   readonly archive: Pick<Archive, "asOf" | "travel" | "text" | "texts"> = {
     asOf: async (of, id, at) => {
-      const log = await this.history(of, id), wanted = new Set([this.#order.name(at)]), table = new Table(of, this.#order);
+      const log = await this.history(of, id), wanted = new Set([this.#order.name(at)]), table = new Table(of, this.#order, undefined, undefined, undefined, this.#stampOf, this.#rankAct);
       for (const act of [...this.#order.replay(log)].reverse()) if (wanted.has(this.#order.name(act.act))) {
         for (const c of act.do) if (c.in === of.id && c.id === id) for (const parent of parents(c)) wanted.add(this.#order.name(parent));
       }
@@ -172,7 +172,13 @@ export class Store {
       }));
     },
   };
-  #order = new Order();
+  #stampOf = (act: Act): Stamp => {
+    const key = this.log.signers.get(act);
+    if (key !== undefined) return stampOf(act, { key });
+    const group = this.log.groupSums.get(act);
+    return group !== undefined ? stampOf(act, { group }) : stampOf(act);
+  };
+  #order = new Order(this.#stampOf);
   #scrubEpoch = 0;
   #scrubbedEpoch = 0;
   #redacting = false;
@@ -191,7 +197,8 @@ export class Store {
   readonly #seenEvidence = new Set<ActId>();
   readonly #sharedMasks = new Map<ActId, [Act, boolean]>();
   readonly #approved = new WeakSet<Act>();
-  readonly #proven = new Set<string>();
+  readonly #proven = new Map<string, true | ReadonlySet<string>>();
+  readonly #unprovenSeen = new Map<ActId, number>();
   readonly #unconfirmed = new Map<ActId, HeldAct[]>();
   readonly #unconfirmedRestore = new Map<ActId, HeldReason>();
   readonly #proofWatchers = new Set<() => void>();
@@ -231,21 +238,35 @@ export class Store {
       this.#proofForce = false;
       if (this.#stop.aborted) return;
       await this.#recheckUnconfirmed();
-      for (const id of this.#proven) {
+      for (const id of this.#proven.keys()) {
         const image = this.#images.get(id);
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(id);
       }
       if (!rebuild) return;
       let retry = false;
-      for (const id of this.#proven) if (this.#tables.has(id)) { this.#retry.add(id); retry = true; }
+      for (const id of this.#proven.keys()) if (this.#tables.has(id)) { this.#retry.add(id); retry = true; }
       if (retry) await this.#rebuild();
       else this.#retry.clear();
     });
   }
+  ownUnsignedGroups(allowUnowned = false): Promise<readonly string[]> {
+    return this.log.ownUnsignedGroups(this.person, allowUnowned);
+  }
+  #changeNeedsProof(c: Act["do"][number]): boolean {
+    const rule = this.#proven.get(c.in);
+    if (!rule) return false;
+    if (rule === true) return true;
+    for (const path of Object.keys(c.set)) {
+      if (path === GONE) return true;
+      const field = path.startsWith(ORDER) ? path.slice(ORDER.length) : path.slice(0, path.indexOf("/") < 0 ? path.length : path.indexOf("/"));
+      if (rule.has(field)) return true;
+    }
+    return false;
+  }
   #needsProof(act: Act): boolean {
     if (!this.#team || !this.#host.keys || !this.#proven.size || this.#order.personal.has(act.act)) return false;
-    return act.do.some(c => this.#proven.has(c.in));
+    return act.do.some(c => this.#changeNeedsProof(c));
   }
   #ownAct(act: Act): boolean {
     if (act.device !== this.device) return false;
@@ -263,6 +284,15 @@ export class Store {
   #admitsAct = (act: Act): boolean => {
     const verdict = this.#decide(act);
     return verdict === "yes" || verdict === "wait" && this.#order.seen.has(act.act);
+  };
+  #rankAct = (act: Act): number => {
+    if (!this.#admitsAct(act)) return 0;
+    if (!this.#team || !this.#host.keys || this.privateAct(act.act)) return 3;
+    if (this.#ownAct(act)) return 3;
+    const key = this.log.signers.get(act);
+    if (!key) return 1;
+    if (!this.#prover) return 2;
+    try { return this.#prover(key, act) === "yes" ? 3 : 2; } catch { return 2; }
   };
   #holdAct(raw: Act, line: Act, past: boolean, mine: boolean, verdict: ProofAnswer, seen = false): void {
     const reason: HeldReason = verdict === "no" ? "signature" : "device";
@@ -284,7 +314,7 @@ export class Store {
     let changed = false, told = false;
     if (this.#unconfirmed.size) {
       const ids = new Set(this.#unconfirmed.keys());
-      const found = await this.log.findAll(ids, this.#admitsAct);
+      const found = await this.log.findAll(ids, this.#rankAct);
       for (const [id, act] of found) {
         if (!this.#unconfirmed.has(id) || this.#order.seen.has(id) || this.#order.blocked.has(id)) continue;
         const line = this.#readAct(act, false);
@@ -433,6 +463,8 @@ export class Store {
     if (to !== from) {
       const key = this.log.signers.get(from);
       if (key !== undefined) this.log.signers.set(to, key);
+      const group = this.log.groupSums.get(from);
+      if (group !== undefined) this.log.groupSums.set(to, group);
     }
     return to;
   }
@@ -1011,12 +1043,13 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
-    this.log.admit = act => this.#admitsAct(act);
+    this.log.admit = act => this.#rankAct(act);
     if (team) {
-      this.log.checkWriter = act => act.do.some(c => !!this.#schemas.get(c.in)?.teamRight || !!this.#schemas.get(c.in)?.proven);
+      this.log.checkWriter = () => true;
       this.teamRights = new TeamRights({
         canCheck: !!host.keys,
         order: () => this.#order,
+        stamp: this.#stampOf,
         proof: act => {
           const signedBy = this.log.signers.get(act) ?? null, here = act.device === this.device && (this.log.justWritten.has(act) || this.origin(act));
           return { signedBy, here, local: here && act.by.person === this.person && (this.log.justWritten.has(act) || signedBy !== null && signedBy === host.keys?.id) };
@@ -1046,7 +1079,7 @@ export class Store {
     for (const of of cols) {
       this.#schemas.set(of.id, of);
       if (of.neverShared) this.#neverShared.add(of.id);
-      if (of.proven) this.#proven.add(of.id);
+      if (of.proven) this.#proven.set(of.id, of.proven === true ? true : new Set(of.proven));
       const fields = new Map(Object.entries(of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
@@ -1109,8 +1142,13 @@ export class Store {
     for (const [name, root] of head.names) order.names.set(name, root);
     for (const [name, stamp] of head.first) order.first.set(name, stamp);
     for (const id of head.skips) order.skipped.add(id);
-    for (const [act, past, signer] of head.blocked) { if (signer) this.log.signers.set(act, signer); this.#receive(act, past); }
+    for (const [act, past, signer, group] of head.blocked) {
+      if (signer) this.log.signers.set(act, signer);
+      else if (group) this.log.groupSums.set(act, group);
+      this.#receive(act, past);
+    }
     for (const [id, reason] of head.held ?? []) this.#unconfirmedRestore.set(id, reason);
+    for (const [id, rank] of head.unproven ?? []) this.#unprovenSeen.set(id, rank);
     this.#previous = JSON.stringify(head);
     await this.#scrubAtOpening();
   }
@@ -1262,7 +1300,7 @@ export class Store {
     }
     const restored = line.do.filter(c => missed.has(targetKey(c)));
     if (!restored.length) return;
-    const stamp = stampOf(line), twin = order.name(line.act) !== line.act;
+    const stamp = this.#stampOf(line), twin = order.name(line.act) !== line.act;
     for (const c of restored) {
       missed.delete(targetKey(c));
       const table = this.#tables.get(c.in);
@@ -1286,7 +1324,16 @@ export class Store {
       if (line) this.#fillWithheld(raw, line, history);
       return;
     }
-    if (order.seen.has(raw.act) || order.blocked.has(raw.act)) return;
+    if (order.seen.has(raw.act) || order.blocked.has(raw.act)) {
+      if (!mine && this.#team && this.#host.keys) {
+        const seenRank = this.#unprovenSeen.get(raw.act);
+        if (seenRank !== undefined && this.#rankAct(raw) > seenRank) {
+          this.#late = true;
+          if (this.ready && !this.#during) void this.#work.once("kernel:late-proof", "now", () => this.#rebuild());
+        }
+      }
+      return;
+    }
     const line = this.#readAct(raw, mine);
     if (!line) {
       if (!mine && raw.redacted && this.log.signed.has(raw)) this.#sharedMasks.set(raw.act, [raw, history]);
@@ -1321,7 +1368,12 @@ export class Store {
       if (act.after && order.absent(act.after)) this.#missing.add(act.after);
       if (order.skipped.has(act.act)) this.#late = true;
       this.#during?.push(act);
-      const stamp = stampOf(act);
+      if (!mine && this.#team && this.#host.keys) {
+        const rank = this.#rankAct(act);
+        if (rank < 3) this.#unprovenSeen.set(act.act, rank);
+        else this.#unprovenSeen.delete(act.act);
+      }
+      const stamp = this.#stampOf(act);
       for (const change of act.do) {
         if (this.ready && this.#files.droppedBy(change)) deletedPrivateFile = true;
         const table = this.#tables.get(change.in);
@@ -1345,7 +1397,7 @@ export class Store {
   }
   commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
     const reachesOnly = what.op === "store.erase" && what.do.length > 0 && what.do.every(c => c.in === "ops.reaches");
-    if (this.#team && !this.#host.keys && this.#host.device?.key === null && !privateOnly && what.do.some(c => this.#proven.has(c.in)))
+    if (this.#team && !this.#host.keys && this.#host.device?.key === null && !privateOnly && what.do.some(c => this.#changeNeedsProof(c)))
       throw new Refusal("not-allowed", {
         en: "This device cannot sign, so approvals, votes, decisions and member names written here would not count for anyone. Use a device that can sign.",
         zh: "这台设备无法签名，在这里作出的通过、投票、决定和成员改名都不会被别人计入。请在能签名的设备上操作。",
@@ -1585,14 +1637,14 @@ export class Store {
   }
   #restore(acts: Act[]): void {
     const { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld } = this.#order;
-    this.#order = Object.assign(new Order(), { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld });
+    this.#order = Object.assign(new Order(this.#stampOf), { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld });
     this.#partial.clear();
     this.#since.clear();
     this.#missing.clear();
-    const best = new Map<ActId, Act>();
+    const best = new Map<ActId, Act>(), bestRank = new Map<ActId, number>();
     for (const line of acts) {
-      const prev = best.get(line.act);
-      if (!prev || this.#admitsAct(line) && !this.#admitsAct(prev) || this.#admitsAct(line) === this.#admitsAct(prev) && line.do.length > prev.do.length) best.set(line.act, line);
+      const prev = best.get(line.act), rank = this.#rankAct(line), prevRank = bestRank.get(line.act) ?? -1;
+      if (!prev || rank > prevRank || rank === prevRank && line.do.length > prev.do.length) { best.set(line.act, line); bestRank.set(line.act, rank); }
     }
     let shared: Act | undefined, mine: Act | undefined;
     for (const line of best.values()) for (const { act } of this.#order.take(line, true, this.#mark)) {
@@ -1670,9 +1722,18 @@ export class Store {
         if (failed || this.#late || this.#retry.size || this.log.waiting || request.known !== this.known) throw new Refusal("stale", "record replay is incomplete");
       }
       if (failed) return this.#again();
+      const teamProof = this.#team && !!this.#host.keys;
       if (this.#late) {
-        if (!this.ready) this.#restore(acts);
-        this.#order.repair(acts, act => this.#admitsAct(act));
+        if (!this.ready || this.#order.blocked.size) this.#restore(acts);
+        this.#order.repair(acts, this.#rankAct);
+        if (teamProof) {
+          this.#unprovenSeen.clear();
+          for (const act of this.#order.replay(acts, this.#rankAct)) {
+            if (this.privateAct(act.act)) continue;
+            const rank = this.#rankAct(act);
+            if (rank < 3) this.#unprovenSeen.set(act.act, rank);
+          }
+        }
         for (const image of this.#images.values()) this.#obsolete.add(image.file);
         this.#images.clear();
       }
@@ -1683,7 +1744,7 @@ export class Store {
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
-        const table = old.review ? await this.#reviewedTable(old.of, this.teamRights!, old.recovery) : new Table(old.of, this.#order, old.recovery, undefined, this.#admitsAct);
+        const table = old.review ? await this.#reviewedTable(old.of, this.teamRights!, old.recovery) : new Table(old.of, this.#order, old.recovery, undefined, this.#admitsAct, this.#stampOf, this.#rankAct, teamProof);
         if (!table.review) table.replay(acts);
         ready.push(table);
       }
@@ -1764,7 +1825,8 @@ export class Store {
         if (this.#retry.has(name)) this.#again();
         return;
       }
-      let table = new Table(of, this.#order, recovery, undefined, this.#admitsAct), restored = false;
+      const teamProof = this.#team && !!this.#host.keys;
+      let table = new Table(of, this.#order, recovery, undefined, this.#admitsAct, this.#stampOf, this.#rankAct, teamProof), restored = false;
       if (image && image.print === table.print) try {
         const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
@@ -1775,7 +1837,7 @@ export class Store {
             if (ids.some(id => !tail.has(id))) throw new Error("missing image tail");
             for (const id of ids) {
               const act = tail.get(id)!;
-              if (table.admits(act)) for (const c of act.do) if (c.in === name) table.fold(stampOf(act), c, this.#order.name(id) !== id);
+              if (table.admits(act)) for (const c of act.do) if (c.in === name) table.fold(this.#stampOf(act), c, this.#order.name(id) !== id);
             }
             i += ids.length;
           }
@@ -1785,7 +1847,7 @@ export class Store {
       if (!restored) {
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(name);
-        table = new Table(of, this.#order, recovery, undefined, this.#admitsAct);
+        table = new Table(of, this.#order, recovery, undefined, this.#admitsAct, this.#stampOf, this.#rankAct, teamProof);
         const acts: Act[] = this.#during = [];
         try {
           for await (const batch of this.log.all(() => this.#retry.add(name))) {
@@ -1906,8 +1968,13 @@ export class Store {
       ...(order.hasErased() && { copyWork: { device: this.device, pending: [...this.#copyWork.keys()] } }),
       ...(this.#pendingEraseFiles().length && { pendingEraseFiles: this.#pendingEraseFiles() }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
-      since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()].map(([act, past]) => { const signer = this.log.signers.get(act); return [act, past, ...(signer !== undefined ? [signer] : [])] as [Act, boolean, string?]; }), skips: [...order.skipped], names: [...order.names], first: [...order.first],
+      since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()].map(([act, past]) => {
+        const signer = this.log.signers.get(act);
+        const group = signer === undefined ? this.log.groupSums.get(act) : undefined;
+        return [act, past, ...(signer !== undefined ? [signer] : group !== undefined ? [null, group] : [])] as [Act, boolean, (string | null)?, string?];
+      }), skips: [...order.skipped], names: [...order.names], first: [...order.first],
       ...(this.#unconfirmed.size && { held: [...this.#unconfirmed].flatMap(([id, list]) => list.length ? [[id, list[0]!.reason] as [ActId, HeldReason]] : []) }),
+      ...(this.#unprovenSeen.size && { unproven: [...this.#unprovenSeen] }),
       images: [...this.#images], more: this.#more(),
     };
     const text = JSON.stringify(head);

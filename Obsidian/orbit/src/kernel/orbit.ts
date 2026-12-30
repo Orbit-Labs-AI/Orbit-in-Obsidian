@@ -105,6 +105,8 @@ export interface KernelProof {
   /** Acts on the proven collections that have no effect, each with why. */
   unconfirmed(): readonly Unconfirmed[];
   watch(hear: () => void, signal: AbortSignal): () => void;
+  /** Sorted 20-char seal.sums of pre-existing unsigned shared groups written by this device, captured once at team founding. */
+  ownUnsignedGroups(allowUnowned?: boolean): Promise<readonly string[]>;
 }
 export const kernelProof = freeze(service<KernelProof>("kernelProof", { en: "Checking whether an act counts is unavailable here.", zh: "此处无法核对操作是否有效。" }, ["identity"]));
 export type Stop = () => void;
@@ -634,6 +636,7 @@ export class Orbit {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+    await this.host.local.flush("kernel").catch(() => undefined);
   }
 
   #settingLoopKey(tableId: string, rowId: string, path: string): string {
@@ -1091,6 +1094,7 @@ export class Orbit {
           share: (judge, stop) => this.store.shareProof(judge, stop),
           unconfirmed: () => this.store.unconfirmed(),
           watch: (hear, stop) => this.store.watchProof(hear, stop),
+          ownUnsignedGroups: allowUnowned => this.store.ownUnsignedGroups(allowUnowned),
         })) as T;
         if (service === kernelErase) return slot(services, service, (): KernelErase => ({
           device: this.store.device,

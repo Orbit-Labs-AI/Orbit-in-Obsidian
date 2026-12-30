@@ -66,7 +66,7 @@ export function patchBetween(from: BoardView, to: BoardView): { readonly set?: B
 const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "白板布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" } }
 export const unsupportedIn = ({ layout, swimlane }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
   ...layout && !(layout in layouts) && !guests.some(one => one.layout === layout) ? [MISSING[layout] ?? { zh: `布局“${layout}”`, en: `“${layout}” layout` }] : [],
-  ...swimlane ? [MISSING["swimlane"]!] : [],
+  ...swimlane && layout !== "columns" ? [MISSING["swimlane"]!] : [],
 ]
 
 const isMaker = (row: SavedView, by: By, { workspace, me, device, identity }: ViewContext) => {

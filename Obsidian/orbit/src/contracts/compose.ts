@@ -283,7 +283,7 @@ export const leaveSetting = setting({
 
 const openAs = one({ move: { zh: "移到另一篇笔记", en: "Move to another note" }, split: { zh: "拆分笔记", en: "Split the note" }, join: { zh: "合并笔记", en: "Join notes" }, show: { zh: "在另一篇笔记里显示", en: "Show in another note" } });
 export const openCompose = operation({
-  id: "compose.open", feature: "compose.choose", does: "read", agent: "may",
+  id: "compose.open", feature: "compose.choose", does: "read", agent: "may", opens: "page",
   name: { zh: "重组笔记", en: "Rearrange notes" },
   what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Choose a destination or notes to split or join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),
@@ -313,7 +313,7 @@ export const composeModule = contract({
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
-    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split }),
+    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split, menuGroup: 2, menuOrder: 30 }),
     command(openCompose, { id: "compose.split-note", ...split, needs: "note" }),
     composeDialog,
   ],

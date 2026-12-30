@@ -12,7 +12,7 @@ import { surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import {
-  ActionRow, Advanced, Button, fill, h, mount, Native, Picker, screens, sentence, state, TextField, toast,
+  Advanced, Button, fill, h, mount, Native, Picker, screens, sentence, state, TextField, toast,
   type Life, type Words,
 } from "../../ui/index.ts";
 import {
@@ -527,21 +527,21 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         });
 
         const composerRoot = element.querySelector<HTMLElement>(".orbit-composer");
+        const frame = composerRoot?.querySelector<HTMLElement>(".orbit-composer-frame");
         const foot = composerRoot?.querySelector<HTMLElement>(".orbit-composer-foot");
         if (composerRoot && foot) {
           const doc = element.ownerDocument;
+          const under = doc.createElement("div");
+          under.className = "orbit-composer-under";
           const p = doc.createElement("p");
           p.className = "orbit";
-          p.style.margin = "8px 0 0";
-          p.style.fontSize = "var(--orbit-side)";
-          p.style.color = "var(--orbit-soft)";
-          p.style.lineHeight = "1.45";
           noteEl = p;
           const askSlot = doc.createElement("div");
           askSlot.dataset["slot"] = "ask";
           askSlotEl = askSlot;
-          composerRoot.insertBefore(p, foot);
-          composerRoot.insertBefore(askSlot, foot);
+          under.append(p, askSlot);
+          if (frame) frame.after(under);
+          else composerRoot.append(under);
           own.on(composerRoot, "input", () => { bodyTick.value += 1; });
           updatePreSend();
           const scroller = element.closest<HTMLElement>(".orbit-dialog-body");
@@ -553,7 +553,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
               if (shift > 0) scroller.scrollTop += shift;
             };
             const sizes = own.sizes(showFoot);
-            for (const watched of [scroller, p, askSlot, foot]) sizes.add(watched);
+            for (const watched of [scroller, under, foot]) sizes.add(watched);
             own.on(composerRoot, "focusin", showFoot);
           }
         }
@@ -624,13 +624,11 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           }),
           titleOpen.value
             ? h(Native, { key: "title", mount: mountTitle })
-            : h(ActionRow, { label: words.titleField },
-              h(Button, {
-                label: words.addTitle,
-                icon: "heading",
-                onPress: () => { titleOpen.value = true; },
-              }),
-            ),
+            : h(Button, {
+              label: words.addTitle,
+              icon: "heading",
+              onPress: () => { titleOpen.value = true; },
+            }),
           h(Native, { key: "composer", mount: mountComposer }),
           h(
             Advanced,

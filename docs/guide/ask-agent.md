@@ -18,17 +18,17 @@ On a computer, press `F6` or run **Focus note panel** from the command palette t
 
 Type `@` in a note or comment box to choose an agent, a note, a skill or an available tool. Naming a tool does not run it. If it sends your words outside Orbit, check the destination before you confirm. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.
 
-To change **Model** or **Thinking level** for this request only, select the current value below the waiting name or above the send button. Choose **Model default** to reset it.
+To change **Model** or **Thinking level** for this request only, select the current value below the waiting name, in the ask box above **Ask**, or above the send button. Choose **Model default** to reset it.
 
 ## See beforehand what it reads and what it costs
 
 Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, thinking level, account and destination before anything leaves your device. To keep the name without sending a request, open the arrow beside that agent in the comment box and select **Don’t ask it, keep only the name**.
 
-Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources.
+Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources. When Tools is on, notes AlphainO reads by itself while answering are listed below the answer with their versions too; a private note it reads that way stays out of an answer others can see.
 
 ## Follow it, correct it, stop it
 
-After you send, the request line shows AlphainO beside **Waiting in line**, **Working**, **Writing the answer**, **Answered**, **Stopped**, or **Not finished** along with any reason. While it runs, the answer grows live below the comment or paragraph. Only one request runs at a time on this device; up to 5 more of your own requests wait in line and start in turn, and further ones are refused until space opens.
+After you send, the request line shows AlphainO beside **Waiting in line**, **Working**, **Writing the answer**, **Answered**, **Stopped**, or **Not finished** along with any reason. While it runs, an answer for a comment grows live below the comment; an answer that will go into a note grows at its place in the note, over the editor (or below the paragraph if the overlay cannot open). The file itself changes once, with the finished answer. Closing the note tab does not drop the growing text; reopening the note shows it again while the run goes on. Only stopping the run, an error, finishing or leaving Orbit ends it. Only one request runs at a time on this device; up to 5 more of your own requests wait in line and start in turn, and further ones are refused until space opens.
 
 - Press **Stop** while the line says **Waiting in line** or **Working** to end the run before writing starts. Once **Writing the answer** begins, **Stop** disappears.
 - In a note, press **Hide** on a finished request to tuck it away on this device. A notice offers **Undo**, and any kept answer stays on this device. Hiding an active request lasts only until it finishes without placing an answer.

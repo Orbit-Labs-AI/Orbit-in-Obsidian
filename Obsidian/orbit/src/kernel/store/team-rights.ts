@@ -70,9 +70,9 @@ class Write implements TeamWrite {
   readonly change: Change;
   readonly #act: Act;
   #sum: string | undefined;
-  constructor(role: TeamWrite["role"], act: Act, change: Change, { signedBy, local }: Proof) {
+  constructor(role: TeamWrite["role"], act: Act, change: Change, { signedBy, local }: Proof, stamp?: Stamp) {
     this.role = role;
-    this.wrote = stampOf(act);
+    this.wrote = stamp ?? stampOf(act, signedBy ? { key: signedBy } : undefined);
     this.signedBy = signedBy;
     this.local = local;
     this.change = change;
@@ -94,6 +94,7 @@ export interface TeamStore {
   readonly canCheck: boolean;
   order(): Order;
   proof(act: Act): Proof;
+  stamp?(act: Act): Stamp;
   changed(of: string, id: string, act: Act | undefined): void;
 }
 
@@ -122,14 +123,16 @@ export class TeamRights {
     this.#order = this.#newOrder();
   }
 
+  #stampOf = (act: Act): Stamp => this.#store.stamp ? this.#store.stamp(act) : stampOf(act, this.#store.proof(act).signedBy ? { key: this.#store.proof(act).signedBy! } : undefined);
+
   #newOrder(): Order {
     const shared = ["personal", "privateIds", "erasedPrivate", "erasedShared", "erasedDigests", "withheld"] as const;
-    return Object.defineProperties(new Order(), Object.fromEntries(shared.map(name => [name, { get: () => this.#store.order()[name] }])));
+    return Object.defineProperties(new Order(this.#stampOf), Object.fromEntries(shared.map(name => [name, { get: () => this.#store.order()[name] }])));
   }
 
   table(of: AnyCollection, acts: Iterable<readonly [Act, boolean]>, recovery?: Recovery): Table {
     this.close(of.id);
-    const table = new Table(of, this.#order, recovery, (act, change) => this.#at(of.id, change.id, act).some(node => node.accepted && canonical(node.write.change) === canonical(change)));
+    const table = new Table(of, this.#order, recovery, (act, change) => this.#at(of.id, change.id, act).some(node => node.accepted && canonical(node.write.change) === canonical(change)), undefined, this.#stampOf);
     const shelf: Shelf = { of, table, records: new Map(), folded: new Map(), waiting: new Map(), open: false };
     this.#shelves.set(of.id, shelf);
     for (const [act, mine] of acts) this.#add(shelf, act, mine);
@@ -184,7 +187,7 @@ export class TeamRights {
   #add({ of, records }: Shelf, act: Act, mine: boolean): string[] {
     const role = of.teamRight!, proof = this.#store.proof(act), changes = act.do.filter(change => change.in === of.id), added: string[] = [];
     for (const id of new Set(changes.map(change => change.id))) {
-      const [change, second] = changes.filter(one => one.id === id), write = new Write(role, act, change!, proof);
+      const [change, second] = changes.filter(one => one.id === id), write = new Write(role, act, change!, proof, this.#stampOf(act));
       const own = mine || !this.#store.canCheck || personalRow(write) && proof.here && ownRow(id, act.by.person);
       const same = slot(slot(records, id, (): History => new Map()), act.act, (): Node[] => []);
       const copy = same.findIndex(one => one.own === own && (one.write.signedBy === write.signedBy || !one.write.signedBy || !write.signedBy) && one.write.sum === write.sum);
@@ -211,8 +214,8 @@ export class TeamRights {
     const { seen, skipped } = this.#store.order(), next: Node[] = [], late: Node[] = [];
     let running: Table | undefined;
     const read = (acts: Iterable<Node>) => {
-      const before = new Table(of, this.#order);
-      for (const node of acts) before.fold(stampOf(node.act), node.write.change);
+      const before = new Table(of, this.#order, undefined, undefined, undefined, this.#stampOf);
+      for (const node of acts) before.fold(this.#stampOf(node.act), node.write.change);
       return before;
     };
     for (const node of this.#ordered(nodes, named)) {
@@ -229,7 +232,7 @@ export class TeamRights {
       if (node.waits) { if (allowed) late.push(node); continue; }
       node.accepted = allowed;
       if (!allowed) continue;
-      running?.fold(stampOf(node.act), node.write.change);
+      running?.fold(this.#stampOf(node.act), node.write.change);
       next.push(node);
     }
     const before = folded.get(id) ?? [], kept = before.every((node, i) => node === next[i]), waited = waiting.get(id) ?? [];
@@ -287,7 +290,7 @@ export class TeamRights {
 
   #fold(table: Table, { act, write: { change } }: Node): void {
     if (!this.#twins.has(act.act)) this.#twins.set(act.act, this.#order.admit(act));
-    table.fold(stampOf(act), change, this.#twins.get(act.act));
+    table.fold(this.#stampOf(act), change, this.#twins.get(act.act));
   }
 
   /** A request that no longer counts may have lent its name to a repetition that does. */

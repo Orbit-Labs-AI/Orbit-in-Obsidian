@@ -60,7 +60,6 @@ interface HomeRow {
   readonly id: string;
   readonly group: string;
   readonly page: GuidePageMeta;
-  readonly featured: boolean;
 }
 
 const words = {
@@ -441,8 +440,8 @@ const GuideSurface = component({
         ...groupList.map(({ group }) => ({ id: group.id, name: [group.zh, group.en] as Words })),
       ];
       const homeRows: HomeRow[] = [
-        ...topList.map(page => ({ id: `top:${page.id}`, group: "top", page, featured: true })),
-        ...groupList.flatMap(({ group, pages }) => pages.map(page => ({ id: page.id, group: group.id, page, featured: false }))),
+        ...topList.map(page => ({ id: `top:${page.id}`, group: "top", page })),
+        ...groupList.flatMap(({ group, pages }) => pages.map(page => ({ id: page.id, group: group.id, page }))),
       ];
       bodyNode = [
         ...(topContributions.length > 0 && program
@@ -462,12 +461,8 @@ const GuideSurface = component({
           id: row => row.id,
           group: row => row.group,
           groups: homeGroups,
-          name: row => row.featured
-            ? (lang === "zh" ? row.page.zh : row.page.en)
-            : (lang === "zh" ? row.page.question.zh : row.page.question.en),
-          more: row => asWritten(row.featured
-            ? (lang === "zh" ? row.page.question.zh : row.page.question.en)
-            : (lang === "zh" ? row.page.zh : row.page.en)),
+          name: row => lang === "zh" ? row.page.zh : row.page.en,
+          more: row => asWritten(lang === "zh" ? row.page.question.zh : row.page.question.en),
           facts: [],
           empty: h(EmptyState, { reason: words.empty, kind: "empty" }),
           onOpen: row => navigateTo({ page: row.page.id }),

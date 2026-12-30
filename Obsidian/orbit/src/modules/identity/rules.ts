@@ -21,6 +21,7 @@ import type {
   OldName,
   PersonId,
   Place,
+  RecordProof,
   SeenActs,
   Signed,
   Source,
@@ -40,6 +41,7 @@ export interface Row {
   readonly source: Source;
   readonly self: boolean;
   readonly autoName?: boolean | null;
+  readonly broughtChecked?: boolean | null;
   readonly beforeJoin?: string | null;
   readonly answer: "yes" | "words" | "no" | null;
   readonly whose: PersonId | null;
@@ -416,6 +418,7 @@ export function begin(
   const card: Card = {
     n: 0, key: me.key, device: me.device, person: me.person, name: was?.card?.name ?? first.name, form: first.form,
     called: was?.card?.called ?? first.called, agents: [], knows: [], gone: [],
+    ...(whole && was?.card?.brought?.length ? { brought: was.card.brought } : undefined),
   };
   const seeded = new Map<Source, Row>([
     ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
@@ -453,6 +456,7 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null, a
     return seen ? [[one, seen] as const] : [];
   });
   const knew = until.map(([one]) => one).filter(one => list.get(one)?.answer === "yes");
+  const brought = own.card?.brought?.length ? own.card.brought : undefined;
   const says = {
     key, device, person, name, form, called,
     agents: agentsOf(own).map(one => ({ ...one, answers: answers(list, me, one.id, me.key, admin) })),
@@ -461,6 +465,7 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null, a
     ...(heard.length > 0 && { heard: Object.fromEntries(heard) }),
     ...(until.length > 0 && { until: Object.fromEntries(until) }),
     ...(knew.length > 0 && { knew }),
+    ...(brought && { brought }),
   };
   if (now && (!heads || heads.acknowledgedBy(now))) {
     const { n: _, settles: __, ...said } = now;
@@ -503,8 +508,135 @@ export function who(
   return (named.find(row => !isGone(list, me, row.source, admin)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
-export function author(list: List, me: Me, wrote: Wrote, isPrivate = false, admin: AdminCheck = null): PersonId | null {
+const broughtBy = (
+  list: List,
+  me: Me,
+  group: string | undefined,
+  byPerson: PersonId | undefined,
+  admin: AdminCheck,
+): { readonly person: PersonId; readonly key: KeyText; readonly deviceName: string | null } | null => {
+  if (!group) return null;
+  for (const row of list.values()) {
+    const card = row.card;
+    if (!card?.brought?.includes(group)) continue;
+    const isSelf = row.source === me.key;
+    if (isSelf) {
+      if (hasLeft(row) || isGone(list, me, me.key, admin) || stops(list, me, me.key).length > 0) continue;
+    } else if (row.answer !== "yes" || row.whose === null || standing(list, me, row.source, admin) !== "alive") {
+      continue;
+    }
+    const owner = isSelf ? me.person : row.whose!;
+    if (admin !== null && !matchesAdmin(admin, owner)) continue;
+    if (byPerson !== undefined && byPerson !== card.person && byPerson !== owner && byPerson !== ME) continue;
+    return { person: owner, key: card.key, deviceName: card.name || null };
+  }
+  return null;
+};
+
+export function proof(
+  list: List,
+  me: Me,
+  found: Found,
+  wrote: Wrote,
+  isPrivate = false,
+  admin: AdminCheck = null,
+  current = true,
+  team = true,
+): RecordProof {
+  if (!team || isPrivate) {
+    return {
+      state: "proven",
+      device: wrote.device ?? null,
+      deviceName: null,
+      signer: wrote.key ?? null,
+      person: wrote.by?.person ?? null,
+    };
+  }
+  if (wrote.old) {
+    const oldBrought = typeof wrote.old === "object" && wrote.old !== null && "broughtBy" in wrote.old
+      ? (wrote.old as { readonly broughtBy?: { readonly person?: string } }).broughtBy?.person
+      : undefined;
+    if (wrote.key) {
+      const row = list.get(wrote.key);
+      const card = row?.card ?? found.get(wrote.key)?.card;
+      if (wrote.key === me.key && (!oldBrought || oldBrought === me.person || oldBrought === ME)) {
+        return { state: "unproven", why: "old", device: null, deviceName: card?.name ?? null, signer: wrote.key, person: null };
+      }
+      if (card) {
+        const importer = oldBrought ?? card.person;
+        const verdict = proves(list, me, found, wrote.key, card.device, importer, wrote.act ?? "", admin, current);
+        if (verdict === "yes") {
+          return { state: "unproven", why: "old", device: null, deviceName: card.name || null, signer: wrote.key, person: null };
+        }
+        if (verdict === "wait" || verdict === "device") {
+          return { state: "unknown", why: verdict === "wait" ? "loading" : "device", device: null, deviceName: card.name || null, signer: wrote.key, person: null };
+        }
+      }
+      return { state: "unproven", why: "unsigned", device: null, deviceName: null, signer: wrote.key, person: null };
+    }
+    const pre = broughtBy(list, me, wrote.group, oldBrought, admin);
+    if (pre) {
+      return { state: "unproven", why: "old", device: null, deviceName: pre.deviceName, signer: pre.key, person: null };
+    }
+    if (isUnsigned(me.key) && (!oldBrought || oldBrought === me.person || oldBrought === ME)) {
+      return { state: "unproven", why: "old", device: null, deviceName: null, signer: null, person: null };
+    }
+    return { state: "unproven", why: "unsigned", device: null, deviceName: null, signer: null, person: null };
+  }
+  if (!wrote.key) {
+    const pre = broughtBy(list, me, wrote.group, wrote.by?.person, admin);
+    if (pre) {
+      return {
+        state: "proven",
+        why: "before-team",
+        device: wrote.device ?? null,
+        deviceName: pre.deviceName,
+        signer: pre.key,
+        person: pre.person,
+      };
+    }
+    if (isUnsigned(me.key) && wrote.device === me.device && wrote.by && (wrote.by.person === me.person || wrote.by.person === ME)) {
+      const ownName = list.get(me.key)?.card?.name ?? null;
+      return { state: "proven", device: me.device, deviceName: ownName, signer: null, person: me.person };
+    }
+    return { state: "unproven", why: "unsigned", device: wrote.device ?? null, deviceName: null, signer: null, person: null };
+  }
+  if (!wrote.device || !wrote.by) {
+    return { state: "unproven", why: "mismatch", device: wrote.device ?? null, deviceName: null, signer: wrote.key, person: null };
+  }
+  const verdict = proves(list, me, found, wrote.key, wrote.device, wrote.by.person, wrote.act ?? "", admin, current);
+  const row = list.get(wrote.key);
+  const card = row?.card ?? found.get(wrote.key)?.card;
+  const deviceName = card?.name ?? null;
+  if (verdict === "yes") {
+    const person = wrote.key === me.key ? me.person : row?.whose ?? card?.person ?? null;
+    return { state: "proven", device: wrote.device, deviceName, signer: wrote.key, person };
+  }
+  if (verdict === "wait") {
+    return { state: "unknown", why: "loading", device: wrote.device, deviceName, signer: wrote.key, person: null };
+  }
+  if (verdict === "device") {
+    return { state: "unknown", why: "device", device: wrote.device, deviceName, signer: wrote.key, person: null };
+  }
+  const removed = wrote.key !== me.key && (isGone(list, me, wrote.key, admin) || stops(list, me, wrote.key).length > 0);
+  return { state: "unproven", why: removed ? "removed" : "mismatch", device: wrote.device, deviceName, signer: wrote.key, person: null };
+}
+
+export function author(
+  list: List,
+  me: Me,
+  wrote: Wrote,
+  isPrivate = false,
+  admin: AdminCheck = null,
+  found: Found = new Map(),
+  current = true,
+  team = false,
+): PersonId | null {
   if (wrote.old || !wrote.by) return null;
+  if (team && !isPrivate && wrote.act !== undefined) {
+    const checked = proof(list, me, found, wrote, isPrivate, admin, current, team);
+    return checked.state === "proven" ? checked.person : null;
+  }
   if (wrote.device === me.device) return wrote.by.person === me.person || wrote.by.person === ME ? me.person : null;
   const row = writerAt(list, me, wrote, isPrivate, admin);
   return row?.answer === "yes" && (row.card?.person === wrote.by.person || wrote.by.person === ME) ? row.whose : null;
@@ -547,6 +679,11 @@ export function byline(
   claimOf: (device: DeviceId, person: PersonId) => Card | undefined,
   language: "zh" | "en" = "en",
   former?: readonly FormerDevice[],
+  found: Found = new Map(),
+  admin: AdminCheck = null,
+  current = true,
+  team = false,
+  isPrivate = false,
 ): Byline {
   const { by, device, old } = wrote;
   if (!by) return { you: false, name: "", person: null, agent: null, sure: old ? "as-written" : "open" };
@@ -559,6 +696,22 @@ export function byline(
     const named = by.agent ? agentCredit(oldAgentDisplayName(by.agent.id), by.agent, mine) : null;
     const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
+  }
+  if (team && !isPrivate && wrote.act !== undefined) {
+    const checked = proof(list, me, found, wrote, isPrivate, admin, current, team);
+    const removedKnown = checked.why === "removed" && wrote.key !== undefined && list.get(wrote.key)?.answer === "yes";
+    if (checked.state !== "proven" && !removedKnown) {
+      const claimed = device === null ? undefined : claimOf(device, by.person);
+      const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, claimed?.agents ?? []), by.agent, false) : null;
+      return { you: false, name: "", person: null, agent: named, sure: "open" };
+    }
+    if (checked.why === "before-team" && checked.person !== null) {
+      const mine = checked.person === me.person;
+      const ownerRow = checked.signer ? list.get(checked.signer) : undefined;
+      const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, mine ? selfCard.agents : ownerRow?.card?.agents ?? []), by.agent, mine) : null;
+      const name = mine ? selfCard.called : ownerRow?.card?.called || ownerRow?.card?.name || "";
+      return { you: mine && !named, name, person: checked.person, agent: named, sure: "known" };
+    }
   }
   if (device === me.device) {
     if (by.person !== me.person && by.person !== ME) {
@@ -677,14 +830,15 @@ export function proves(
   list: List, me: Me, found: Found, key: KeyText, device: DeviceId, person: PersonId, act: string, admin: AdminCheck = null, current = true,
 ): "yes" | "no" | "device" | "wait" {
   if (!current) return "wait";
-  if (key === me.key) return device === me.device && person === me.person ? "yes" : "no";
-  const row = list.get(key), claimed = row?.card ?? found.get(key)?.card;
-  if (!claimed) return "device";
-  if (claimed.device !== device || claimed.person !== person) return "no";
+  if (key === me.key) return device === me.device && (person === me.person || person === ME) ? "yes" : "no";
+  if (device === me.device) return "no";
   for (const other of list.values()) {
     if (other.source === key || other.answer !== "yes" || !other.card || isGone(list, me, other.source, admin)) continue;
     if (other.card.device === device && other.card.key !== key) return "no";
   }
+  const row = list.get(key), claimed = row?.card ?? found.get(key)?.card;
+  if (!claimed) return "device";
+  if (claimed.device !== device || claimed.person !== person) return "no";
   if (row?.answer === "no") return "no";
   const ended = isGone(list, me, key, admin) || stops(list, me, key).length > 0;
   if (row?.answer !== "yes") return ended ? "no" : "device";

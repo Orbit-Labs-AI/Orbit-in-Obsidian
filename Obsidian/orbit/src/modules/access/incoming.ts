@@ -107,6 +107,11 @@ export async function replayCommitLogs(
   keyCache: Map<string, Promise<CryptoKey>> = new Map(),
 ): Promise<ReplayedCommit> {
   const verifiedActs: Act[] = [];
+  const actKeys = new WeakMap<Act, string>();
+  const stampFor = (act: Act): Stamp => {
+    const key = actKeys.get(act);
+    return key ? stampOf(act, { key }) : stampOf(act);
+  };
   const names = [...logFiles.keys()].sort();
   const hashText = async (text: string) => sha256(text);
 
@@ -127,6 +132,7 @@ export async function replayCommitLogs(
       }
       if (!seal.sum || !await check) return "untrusted";
       if (!env.vouches(seal.seal, entry.device, entry.by.person, entry, seal.sum)) return "untrusted";
+      actKeys.set(entry, seal.seal);
       return undefined;
     });
     for (const act of decoded.acts) verifiedActs.push(act);
@@ -138,8 +144,8 @@ export async function replayCommitLogs(
 
   const settingsTable = new Table(settings, order, undefined, (act, change) => {
     if (change.id !== "access") return true;
-    return !act.by.agent && env.maintained(stampOf(act));
-  });
+    return !act.by.agent && env.maintained(stampFor(act));
+  }, undefined, stampFor);
   const placesTable = new Table(places, order, undefined, (act, change) => {
     const sets = change.set;
     if (act.by.agent && ("locked" in sets || "agents" in sets || "$gone" in sets || "path" in sets)) return false;
@@ -150,16 +156,16 @@ export async function replayCommitLogs(
       || (!isNote && (("path" in sets && !change.made) || ("note" in sets && sets.note !== null)));
     if (!weakens) return true;
     if (act.by.agent) return false;
-    if (!isNote) return env.maintained(stampOf(act));
-    if (env.maintained(stampOf(act))) return true;
+    if (!isNote) return env.maintained(stampFor(act));
+    if (env.maintained(stampFor(act))) return true;
     const row = placesTable.rows.get(change.id);
     return !!(existing?.owners.includes(act.by.person) || row?.made?.by?.person === act.by.person);
-  });
-  const filesTable = new Table(registeredFiles, order);
+  }, undefined, stampFor);
+  const filesTable = new Table(registeredFiles, order, undefined, undefined, undefined, stampFor);
   const attestations: AttestedPush[] = [];
 
   for (const act of ordered) {
-    const stamp = stampOf(act);
+    const stamp = stampFor(act);
     for (const change of act.do) {
       if (change.in === settings.id) {
         if (settingsTable.admits(act) && settingsTable.review?.(act, change) !== false) settingsTable.fold(stamp, change);
@@ -297,7 +303,7 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
       const identity = here.identity();
       if (!identity) return false;
       if (identity.vouches(key, device, person, { sum }) || identity.vouches(key, device, person)) return true;
-      return identity.wasVouched?.(key, device, person) === true && identity.author(stampOf(act)) === person;
+      return identity.wasVouched?.(key, device, person) === true && identity.author(stampOf(act, { key })) === person;
     },
     maintained(stamp) {
       const person = authorOf(stamp)?.person;

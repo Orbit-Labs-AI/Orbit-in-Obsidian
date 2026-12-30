@@ -408,7 +408,7 @@ test("workers/index.ts binds real self.onmessage and posts search answers", asyn
       do: "ask",
       ask: 1,
       input: { words: "sediment" },
-      limits: { words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100, budget: 200_000, usualBudget: 12_000, excerpts: 2_000 },
+      limits: { words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100, budget: 200_000, usualBudget: 12_000, excerpts: 2_000, reached: 30 },
       today: "2026-12-29",
       set: null,
     });
