@@ -20,7 +20,7 @@ function visualProbeBundle(): Promise<string> {
       stdin: {
         contents: `
           export { inspect } from "./test/kit/visual/inspect.ts";
-          export { orbitFullTextOf, orbitInspectOptions } from "./test/kit/visual/orbit.ts";
+          export { orbitFailureIssues, orbitFullTextOf, orbitInspectOptions } from "./test/kit/visual/orbit.ts";
         `,
         resolveDir: packageRoot,
         loader: "ts",
