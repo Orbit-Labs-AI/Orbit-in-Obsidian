@@ -30,7 +30,7 @@ Opening or restarting a vault without editing doesn’t add an empty day to the 
 
 - Added words include pasted text. Net change subtracts deletions. Replacing a paragraph with one of equal length can add words without increasing the net count. Chinese counts by character. Properties, formatting marks and moved passages don’t count.
 - **Writing sources** separates your edits, agent writing and outside changes. Typing in a note created by an agent still counts as your writing. An outside edit alone doesn’t prove an agent wrote it.
-- An unidentified outside edit that adds or removes more than 200 words in one note at once counts as a bulk change. Git history can fill gaps. Without a source label or evidence of an agent, Git changes adding and removing at most 200 words each are credited to the author by inference.
+- An outside edit from an unknown source that changes more than 200 words in one note at once counts as a bulk change. Smaller changes found in Git history are credited to the author by inference, unless a label or other evidence points to an agent.
 - A task counts on its completion date. Reopening it removes it from that day’s total. Archiving it doesn’t.
 
 ## See where you work most
