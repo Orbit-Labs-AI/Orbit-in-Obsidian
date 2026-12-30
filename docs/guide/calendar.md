@@ -10,7 +10,7 @@ Switch between **Month** and **Week**. On a narrow screen, pick a day in the str
 
 To add a task, press the date in the month grid. On a narrow screen, select the day first and then choose **New task**. Check the due date, write the title and [create the task](tasks.md).
 
-You can also [ask your agent from a note](ask-agent.md), “What tasks and decisions do I have from today through Friday? Include open tasks with no date.” You can also ask about a single day or limit the tasks to one project.
+You can also [ask your agent from a note](ask-agent.md), “What tasks and decisions do I have from today through Friday? Include open tasks with no date.” A question can also cover a single day or one project.
 
 When the dates you ask about include today, the list also shows overdue tasks and earlier decisions that are due for another look. Open tasks without a date come last, up to 200, and appear only if you ask for them.
 

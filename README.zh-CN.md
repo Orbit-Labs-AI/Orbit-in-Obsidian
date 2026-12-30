@@ -41,7 +41,7 @@ Orbit in Obsidian 是一个 Obsidian 插件，一个人能用，一个团队也�
 
 ### 在原文旁边讨论和审阅
 
-选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自己上次审阅以来的改动，还没有审阅过的，就是上次通过以来的改动；通过之后又有修改，笔记顶部会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
+选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自己上次审阅以来的修改，第一次审阅时，看到的是上次通过以来的修改。通过之后笔记又有修改，顶部会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: discuss -->
@@ -79,7 +79,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型，在你同意下载以后在电脑上运行，搜索时什么都不上传。如果你改用某个服务的模型，搜索词和匹配的段落会发给那个服务，同样要先经过你同意。手机和平板按字词和名称搜索笔记，按文件名搜索附件。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，但不按画面相似度查找图片。文字由电脑自带的识别功能读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)），图片不会为此上传。
+搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型，在你同意下载以后在电脑上运行，搜索时什么都不上传。如果你改用某个服务的模型，搜索词和匹配的段落会发给那个服务，同样要先经过你同意。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字：文字由电脑自带的识别功能读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)），图片不会为此上传。按画面内容找图片，目前还做不到。手机和平板按字词和名称搜索笔记，按文件名搜索附件。
 
 回答问题的模型，可以用十家服务商之一的 API 密钥，例如 Anthropic、OpenAI、Google 和 DeepSeek，也可以用自己的模型服务器，例如 Ollama。在电脑上，用 Pi 登录过的 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅也能用。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
@@ -90,7 +90,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/agent-collaboration-flow-zh-dark.svg">
     <img src="docs/assets/readme/agent-collaboration-flow-zh-light.svg" alt="一次提问分四步：选中笔记里的一句话并输入 @AlphainO；它在这台设备上找到一篇笔记、一项任务和一条记忆，私密笔记不会用在别人能看到的回答里；第一次发送之前列出发给谁、发什么、谁付费和价格，由你同意；回答附上出处，可以放进笔记，也可以撤销。" width="100%">
   </picture><br>
-  <em>从选中一句话到带出处的回答：找资料在本机完成，发送要你同意，写进笔记也由你决定。</em>
+  <em>从选中一句话到带出处的回答：找资料在这台设备上完成，发送要你同意，写进笔记也由你决定。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -128,7 +128,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 ## 笔记留在你手里
 
-刚装好的 Orbit 不联网。同步、链接卡片、GitHub 和模型服务都要由你打开。几台设备怎样保持一致，有四种方式可选；其他功能不受影响，以后也能更换。
+刚装好的 Orbit 不联网。同步、链接卡片、GitHub 和模型服务都要由你打开。仓库只留在一台设备上，还是在几台设备之间保持一致，由什么来传送，都由你决定。其他功能不受影响，以后也能更换。
 
 | 方式 | 适合 | 要知道的事 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 需要一台电脑和 Obsidian `1.15.0` 或更新版本。先新建一个空仓库，例如 `Orbit Test`，打开一次，再完全退出 Obsidian。
 
-1. 从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip` 和 `SHA256SUMS`，[核对校验值](docs/install.zh-CN.md#环境要求)，再把安装包解压到仓库以外的文件夹。发布页上还没有这个版本时，可以[从源码构建](docs/install.zh-CN.md#从源码构建)。
+1. 从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip`，[核对下载的文件](docs/install.zh-CN.md#核对下载的文件)，再解压到仓库以外的文件夹。发布页上还没有这个版本时，可以[从源码构建](docs/install.zh-CN.md#从源码构建)。
 2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`，Linux 上在终端运行 `bash ./install.sh`。核对窗口里显示的仓库路径，再确认安装。
 3. 重新打开这个仓库，在第三方插件里确认 Orbit in Obsidian 已经启用，然后从命令面板运行**打开看板**。
 
@@ -199,13 +199,13 @@ flowchart LR
 
 ## 平台
 
-Orbit 在 macOS 上开发，真实 Obsidian 里的整轮检查也在这里运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，只有一项没有通过，还没有人动手试过这个版本。在 Linux 上，自动测试最近一次运行的是稍早的状态，还没有人在那里的 Obsidian 里试用过这个版本。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
+Orbit 在 macOS 上开发，真实 Obsidian 里的检查也在这里运行。在 Windows 上，安装程序和其中一部分检查在托管的电脑上运行过，有一项没有通过。在 Linux 上只运行过自动测试，用的还是稍早的代码。这个版本还没有人在 Windows、Linux、iPhone 或 iPad 上亲手试过；iPhone 和 iPad 的布局，只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
 
 详细情况见[平台支持状态](SUPPORT.zh-CN.md#平台支持状态)，各平台的功能差异见[各平台支持情况](docs/reference/platforms.zh-CN.md)。
 
 ## 参与
 
-报告问题请用[缺陷报告表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml)，提建议请用[功能请求表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml)。安全问题请按[安全政策](.github/SECURITY.md)私下报告，不要写在公开的 Issue 里。想改代码或文档，请先读[贡献指南](CONTRIBUTING.zh-CN.md)和[行为准则](.github/CODE_OF_CONDUCT.md)，Pull Request 的目标分支是 `next`；编码 Agent 还要遵守 [AGENTS](AGENTS.zh-CN.md)。项目怎样作决定见[项目治理](GOVERNANCE.zh-CN.md)。
+报告问题请用[缺陷报告表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml)，提建议请用[功能请求表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml)。安全问题请按[安全政策](.github/SECURITY.md)私下报告，不要写在公开的议题里。想改代码或文档，请先读[贡献指南](CONTRIBUTING.zh-CN.md)和[行为准则](.github/CODE_OF_CONDUCT.md)，拉取请求的目标分支是 `next`；编码 Agent 还要遵守 [AGENTS](AGENTS.zh-CN.md)。项目怎样作决定见[项目治理](GOVERNANCE.zh-CN.md)。
 
 ## 许可与致谢
 

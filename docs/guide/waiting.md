@@ -44,13 +44,13 @@ These marks sync to your devices without the title or text. They don’t change 
 - **Put away** (E) moves a waiting or progress entry to **Put away**. Choose **Put back** on the row or in **More**, or press E again to return it to its original list.
 - In **More**, choose **Mark as read** or **Mark as unread** (U in **Waiting** or **Progress**). **Mark all as read** applies only to loaded entries. Load more first if needed. Your agent’s read marks are separate.
 
-Use **Search the inbox** (/) for a title, excerpt, location or sender. Select **Clear the search** to reset. The first 100 matches appear. **Show more** adds up to 500 at a time, up to 10,000.
+Use **Search the inbox** (/) for a title, excerpt, location or sender. **Show more** adds further matches. Select **Clear the search** to reset.
 
 ## When an entry can't be shown
 
 Notices appear one at a time, errors first. Dismiss one to see the next. If a source is unavailable, choose **Try again** above the list. Other sources remain visible. A failed action leaves the entry in place with the reason. For a mention, use **Dismiss error** to clear the message. Choose **Jump to new** when updates arrive above the visible rows.
 
-Open an unavailable task or review to check for a deleted item, a note still syncing or unreadable task fields. For unreadable fields, update Orbit and reopen it. **Put away** shows its own count and a summary of recent completions. Point to a summary longer than two lines to read it all.
+Open an unavailable task or review to check for a deleted item, a note still syncing or unreadable task fields. For unreadable fields, update Orbit and reopen it. **Put away** shows its own count and a summary of recent completions.
 
 ## Be reminded in time
 
