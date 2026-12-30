@@ -8,6 +8,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { By, Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
+import { confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
 import { bodyStart, clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface WaitingDeps {
@@ -54,6 +55,7 @@ export function waitsInInbox(
   alone: boolean,
   concern: Concern | null,
   state: Pick<MarkState, "read" | "away">,
+  proof: { readonly identity?: IdentityReads | undefined; readonly workspace: "solo" | "team" },
 ): boolean {
   if (concern !== "to-me") return false;
   if (row.$.made.old && !row.asWritten?.late) return false;
@@ -61,13 +63,18 @@ export function waitsInInbox(
   if (state.away) return false;
   if (!state.read) return true;
   if (alone) return false;
-  if (!by.agent && look.get(replyWaits, waitOf(row.message, by.person))?.status === "waiting") return true;
+  const { identity, workspace } = proof;
+  if (!by.agent) {
+    const wait = look.get(replyWaits, waitOf(row.message, by.person));
+    if (wait?.status === "waiting" && replyWaitCounts(row, wait, identity, workspace)) return true;
+  }
   return (row.coSenders ?? []).some(one => {
     const matches = by.agent
       ? one.to === "agent" && mine(one.person, row.$.made) && one.agent === by.agent.id
       : one.to === "person" && mine(one.person, row.$.made);
     if (!matches) return false;
-    return look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed !== true;
+    const confirm = look.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
+    return !confirm || !confirmCounts(identity, workspace, confirm, one);
   });
 }
 
@@ -75,16 +82,21 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
   return {
     read(look: Eye) {
       const alone = context.workspace.kind === "solo";
-      const mine = mineOf(context.workspace.kind, look.by.person, identity());
+      const idReads = identity();
+      const mine = mineOf(context.workspace.kind, look.by.person, idReads);
+      const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, context.workspace.kind);
+      const proofCheck = { identity: idReads, workspace: context.workspace.kind };
       const reg = register();
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
-        const concern = messageConcern(row, look.by, mine, look, alone);
+        const proof = messageProof(row, { workspace: context.workspace.kind, private: row.$.private, identity: idReads });
+        if (proof?.state === "unknown" && proof.why === "loading") continue;
+        const concern = messageConcern(row, look.by, mine, look, alone, waitCounts, proofCheck);
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
-        if (!waitsInInbox(row, look.by, mine, look, alone, concern, state)) continue;
-        const author = authorOf(row.$.made);
+        if (!waitsInInbox(row, look.by, mine, look, alone, concern, state, proofCheck)) continue;
+        const author = proofNeedsSign(proof) ? null : authorOf(row.$.made);
         const snippet = bodyStart(row);
         entries.push({
           entry,
@@ -118,7 +130,9 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
         if (row.asWritten && !row.asWritten.sure) continue;
         if (standsUntil(row) <= now) continue;
         mine ??= mineOf(context.workspace.kind, look.by.person, identity());
-        if (messageConcern(row, look.by, mine, look, alone) === null) continue;
+        const idReads = identity();
+        const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, context.workspace.kind);
+        if (messageConcern(row, look.by, mine, look, alone, waitCounts, { identity: idReads, workspace: context.workspace.kind }) === null) continue;
         found.push({ entry, round, private: Boolean(row.$.private) });
       }
       return found;

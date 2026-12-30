@@ -43,7 +43,7 @@ export interface NoteDrawer {
 export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const { env, all, saved, picked, selected, removal, viewOf, quoteOf, onOpenThread, onOpenDraft } = options;
   const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
-  const { about, same, privacy } = around, { whoOf } = env;
+  const { about, same, privacy } = around, { whoOf, proofOf } = env;
   const kind = (id: string, name: Words, count: number, draw: () => Child) =>
     count > 0 ? [{ id, label: fill(words.counted, { name, n: count }), draw }] : [];
 
@@ -90,8 +90,10 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
       if (view.deletedThread) { goneThreads.push({ row, first }); continue; }
       goneComments.push(...view.deleted);
       if (!first) continue;
-      const { made } = view.visible.at(-1)!.$, { you, words: who } = whoOf(made);
-      live.push({ row, thread: row.thread, first: previewOf(first.said.text), passage: quoteOf(row), count: view.visible.length, last: { who: you && stay.workspace.kind === "solo" ? null : who, at: made.at ?? null } });
+      const lastRow = view.visible.at(-1)!, { made } = lastRow.$;
+      const { you, words: who } = whoOf(made, [lastRow.$.last], lastRow.$.private);
+      const proof = proofOf([row.$.made, row.$.last, ...view.visible.flatMap(one => [one.$.made, one.$.last])], row.$.private);
+      live.push({ row, thread: row.thread, first: previewOf(first.said.text), passage: quoteOf(row), count: view.visible.length, last: { who: you && stay.workspace.kind === "solo" ? null : who, at: made.at ?? null }, ...(proof ? { proof } : {}) });
     }
     return { live, goneThreads, goneComments };
   };

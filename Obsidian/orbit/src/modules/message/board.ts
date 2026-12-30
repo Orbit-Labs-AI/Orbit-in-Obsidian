@@ -1,21 +1,22 @@
 import { isActive, requests, type RequestRow } from "../../contracts/agent.ts";
 import { amongOf, openItem, type Act } from "../../contracts/detail.ts";
 import { registerChanged, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, type IdentityReads, type RecordProof } from "../../contracts/identity.ts";
 import { limits as inboxLimits, marks, readMarkState, updateEntries, waiting as waitingPoint, type Found, type Listed, type MarkRecord, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
 import {
-  itemsOf, markedAs, mayWithdraw, messages, newMessage, replyWaits, standsUntil, withdrawMessage,
+  itemsOf, markedAs, messages, newMessage, replyWaits, standsUntil, withdrawMessage,
   type Concern, type Message, type MessageKey, type ReplyWait,
 } from "../../contracts/message.ts";
 import { Refusal, undo, type ActId, type Context, type Draw, type Eye } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, EmptyState, fill, FilterChip, find, h, list, mount, Page, screens, state, Time, toast,
+  AlertBar, asWritten, EmptyState, fill, FilterChip, find, h, list, mount, Page, ProofMark, screens, sentence, state, Time, toast,
   type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
+import { messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  bodyStart, dayBucket, dayBucketName, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
+  bodyStart, dayBucket, dayBucketName, mayWithdrawBy, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 type Audience = "all" | Concern;
@@ -87,6 +88,7 @@ type BoardEntry =
     readonly bucket: string;
     readonly fromWords: Words;
     readonly toWords: Words;
+    readonly proof: RecordProof | undefined;
   }
   | BoardUpdateEntry;
 
@@ -252,9 +254,10 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         width: 148,
         draw: one => {
           if (one.is === "update") return words.orbit;
-          if (one.concern === "from-me") return [`给 ${one.toWords[0]}`, `To ${one.toWords[1]}`];
-          if (one.concern === "to-my-agents") return [`${one.fromWords[0]} → ${one.toWords[0]}`, `${one.fromWords[1]} → ${one.toWords[1]}`];
-          return one.fromWords;
+          const mark = one.proof && proofNeedsSign(one.proof) ? h(ProofMark, { key: "proof", proof: one.proof, mode: "icon" }) : null;
+          if (one.concern === "from-me") return sentence(words.toOnly, { to: one.toWords, proof: mark });
+          if (one.concern === "to-my-agents") return sentence(words.senderTo, { who: one.fromWords, proof: mark, to: one.toWords });
+          return sentence(words.senderOnly, { who: one.fromWords, proof: mark });
         },
       },
       {
@@ -288,25 +291,30 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       const mine = mineOf(stay.workspace.kind, stay.me, idReads);
       const naming: NamingContext = { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: idReads, nameOf: key => stay.nameOf(key) };
       const now = context.now();
-
+      const waitCounts = (wait: ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, stay.workspace.kind);
+      const proofCtx = { identity: idReads, workspace: stay.workspace.kind };
+      const messagesByKey = new Map(liveMessages.value.map(row => [row.message, row]));
       const waitingKeys = new Set<MessageKey>();
       for (const req of liveRequests.value) {
         if (!isActive(req.state)) continue;
         for (const target of req.on) if (target.startsWith("message:")) waitingKeys.add(target as MessageKey);
       }
       if (!alone) {
-        for (const wait of liveWaits.value) if (wait.status === "waiting") waitingKeys.add(wait.message);
+        for (const wait of liveWaits.value) {
+          const message = messagesByKey.get(wait.message);
+          if (wait.status === "waiting" && message && waitCounts(wait, message)) waitingKeys.add(wait.message);
+        }
       }
 
       const allEntries: BoardEntry[] = [];
       for (const row of liveMessages.value) {
-        const concern = messageConcern(row, meBy, mine, stay, alone);
+        const concern = messageConcern(row, meBy, mine, stay, alone, waitCounts, proofCtx);
         if (concern === null) continue;
         const { entry, round } = markedAs(row.message);
         const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const atMs = row.$.made.at ? Date.parse(row.$.made.at) : Number.NaN;
         const expired = standsUntil(row) <= now;
-        const markable = !expired || waitsInInbox(row, meBy, mine, stay, alone, concern, mark);
+        const markable = !expired || waitsInInbox(row, meBy, mine, stay, alone, concern, mark, { identity: idReads, workspace: stay.workspace.kind });
         allEntries.push({
           is: "message",
           row,
@@ -320,6 +328,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           bucket: dayBucket(row.$.made.at, now),
           fromWords: senderWords(row, naming),
           toWords: recipientsWords(row, naming),
+          proof: messageProof(row, { workspace: stay.workspace.kind, private: row.$.private, identity: idReads }),
         });
       }
       for (const update of boardUpdateEntries(waitingSources.value, stay, alone)) {
@@ -369,12 +378,13 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         return one.bucket;
       };
 
+      const present = new Set(filtered.map(groupOf));
       const dayIds = [...new Set(filtered.map(groupOf).filter(id => id.startsWith("day:")))].sort(bucketOrder);
       const groups: Group[] = [
         { id: "updates", name: words.updatesGroup },
         ...dayIds.map(id => ({ id, name: dayBucketName(id) })),
-        { id: "sent", name: words.sentGroup, folded: true },
-        { id: "away", name: words.awayGroup, folded: true },
+        { id: "sent", name: words.sentGroup, folded: present.size > 1 },
+        { id: "away", name: words.awayGroup, folded: present.size > 1 },
         { id: "past", name: words.pastGroup },
       ];
 
@@ -410,7 +420,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
             });
           }
         }
-        if (one.is === "message" && mayWithdraw(one.row, meBy, mine)) {
+        if (one.is === "message" && mayWithdrawBy(one.row, meBy, stay.workspace.kind, idReads)) {
           items.push({
             id: "withdraw",
             icon: "undo-2",

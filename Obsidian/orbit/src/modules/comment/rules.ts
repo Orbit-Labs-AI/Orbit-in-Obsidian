@@ -1,4 +1,5 @@
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { RecordProof, Wrote as ProofWrote } from "../../contracts/identity.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf, type AuthorIdentity } from "../../shared/author.ts";
 import { closing } from "../../shared/markdown/close.ts";
@@ -78,9 +79,14 @@ export function sameSending(
 }
 
 export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
-export type Wrote = { readonly by?: By | undefined; readonly device: string | null; readonly old?: unknown };
+export type Wrote = { readonly act?: string; readonly by?: By | undefined; readonly device: string | null; readonly key?: string | undefined; readonly group?: string | undefined; readonly old?: unknown };
 export type CommentByline = { readonly you: boolean; readonly name: string; readonly person: string | null; readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null };
-export interface CommentIdentity { author(wrote: Wrote): string | null; byline?(wrote: Wrote): CommentByline; mine?(): readonly string[]; }
+export interface CommentIdentity {
+  author(wrote: Wrote): string | null;
+  byline?(wrote: Wrote): CommentByline;
+  mine?(): readonly string[];
+  proof?(wrote: ProofWrote): RecordProof;
+}
 export function commentAuthor(fallback: CommentIdentity | undefined): AuthorIdentity | null {
   if (!fallback?.byline) return null;
   return {
@@ -92,6 +98,7 @@ export function commentAuthor(fallback: CommentIdentity | undefined): AuthorIden
       return { ...found, sure };
     },
     ...(fallback.mine ? { mine: () => fallback.mine!() } : {}),
+    ...(fallback.proof ? { proof: wrote => fallback.proof!(wrote) } : {}),
   };
 }
 
