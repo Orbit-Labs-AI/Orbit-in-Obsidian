@@ -32,6 +32,6 @@ Press the name of the project in one of its tasks, or **Open project** beside it
 
 ## End a project
 
-When the project is over, choose **Archive** among all its actions. It leaves the choices, and its tasks stay as they are. **Take out of the archive** brings it back.
+When the project is over, choose **Archive** among all its actions. It leaves pickers and groups, and its tasks stay as they are. **Take out of the archive** brings it back.
 
 A project that you delete stays in the trash for 30 days. Its tasks keep it, and are in it again when you restore it.
