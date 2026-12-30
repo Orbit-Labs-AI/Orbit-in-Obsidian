@@ -282,7 +282,7 @@ No input.
 }
 ```
 
-### Open the erase confirmation (`store.open-erase`)
+### Open the confirmation to erase for good (`store.open-erase`)
 
 Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.
 

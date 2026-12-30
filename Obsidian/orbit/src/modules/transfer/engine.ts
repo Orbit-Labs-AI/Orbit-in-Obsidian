@@ -17,6 +17,7 @@ export interface Device {
   busy(): string;
   current(): boolean;
   read(path: string): Promise<string | null>;
+  wait?(ms: number): Promise<void>;
   exists(path: string): Promise<boolean>;
   local(matches: (key: string) => boolean): Record<string, string | null>;
   saved(): Promise<Kept | undefined>;
@@ -35,6 +36,8 @@ function parseList(raw: string | null): string[] {
   return value;
 }
 
+const READ_AGAIN_MS = [100, 250, 500, 1000];
+
 export class Switch {
   readonly device: Device;
   readonly path: string;
@@ -48,16 +51,27 @@ export class Switch {
 
   installed() { return this.device.installed().filter(isLegacyPluginId); }
   owns(id: string) { return this.installed().includes(id); }
-  async sleep(awake = false) {
+  async #listed(): Promise<{ ids: string[] } | { error: unknown }> {
     try {
-      const raw = await this.device.read(this.path);
-      const ids = raw === null && !this.installed().length ? [] : parseList(raw);
-      return [...ids, ...this.device.live()].some(id => this.owns(id));
+      return { ids: parseList(await this.device.read(this.path)) };
     } catch (error) {
-      if (awake) return false;
-      console.error(error);
-      return true;
+      return { error };
     }
+  }
+
+  async sleep(awake = false) {
+    if (!this.installed().length) return false;
+    let listed = await this.#listed();
+    for (const delay of awake ? [] : READ_AGAIN_MS) {
+      if ("ids" in listed) break;
+      await this.device.wait?.(delay);
+      listed = await this.#listed();
+    }
+    if ("error" in listed) {
+      console.error(listed.error);
+      return !awake;
+    }
+    return [...listed.ids, ...this.device.live()].some(id => this.owns(id));
   }
 
   async prepare() {

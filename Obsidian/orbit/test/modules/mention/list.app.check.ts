@@ -213,7 +213,7 @@ const choosing: typeof list = [
     await letters("How many boats?");
     await line("asks", "Small Model default on your Sample account · The words go to nowhere.example.");
     await pictures("strip");
-    await hand.press("unfold", "More actions for AlphainO");
+    await hand.press("unfold", "More for AlphainO");
     await hand.until("where the words go", shows, "The words go to nowhere.example.");
     await pictures("strip-open");
     await hand.press("take out", "Don’t ask it, keep only the name");

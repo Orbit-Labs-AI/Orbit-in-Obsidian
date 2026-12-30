@@ -5,7 +5,7 @@ import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { goingRule, listCrossings, type Going } from "../../../src/contracts/access.ts";
-import { privateFolder } from "../../../src/contracts/guard.ts";
+import { privateFolder, type IncomingHoldInfo } from "../../../src/contracts/guard.ts";
 import { backupStatus, gitModule } from "../../../src/contracts/git.ts";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
@@ -54,6 +54,8 @@ class Road implements Transport {
     return true;
   }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
+  readonly incoming = new Map<string, IncomingHoldInfo>();
+  incomingDetails(path: string) { return this.incoming.get(path) ?? null; }
   enabled = false;
   use(...choice: Parameters<Transport["use"]>) { this.enabled = choice[0]; }
   nudge() {}
@@ -195,6 +197,37 @@ test("the sync panel gives an apart branch one warning and releases its rights l
   strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
   screen.close();
   strictEqual(listeners, 0);
+});
+
+test("a held incoming edit says who, what and when in words and keeps the commit hash in its details", { tags: ["sync.skipped-files"] }, async t => {
+  const { world, road, orbit } = await open(t, { carrier: "git" });
+  road.state = { ...settled, apart: true, says: { zh: "有收到的修改尚待处理。", en: "Incoming changes are pending." } };
+  road.files.set("Finance/Budget.md", "incoming-rights");
+  road.versions.set("Finance/Budget.md", "one");
+  const commit = "5deb18772c1234567890abcdef1234567890abcdef";
+  road.incoming.set("Finance/Budget.md", {
+    path: "Finance/Budget.md", because: "Finance", author: null, commit,
+    at: "2026-12-30T08:15:00.000Z", rule: "Finance", from: null, kind: "edit", after: null, group: [],
+  });
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  await page(screen, base);
+  await settle(world, dom);
+  deepStrictEqual(dom.errors, []);
+  const box = [...el.querySelectorAll<HTMLElement>(".orbit-alert-bar")].find(one => one.textContent?.includes("Finance/Budget.md"));
+  ok(box, "the held edit has a bar of its own");
+  const shown = box.textContent ?? "";
+  ok(shown.includes("Unknown author") && shown.includes("changed the file") && shown.includes("Finance"), shown);
+  ok(!shown.includes(commit.slice(0, 10)), "the hash stands only in the details");
+  strictEqual(box.querySelector("time")?.getAttribute("datetime"), "2026-12-30T08:15:00.000Z");
+  const details = [...box.querySelectorAll("button")].find(one => one.textContent?.includes("Details"));
+  ok(details, "the details fold is there");
+  details.click();
+  await settle(world, dom);
+  ok((box.textContent ?? "").includes(commit), "opening the details shows the commit");
 });
 
 test("the sync panel reads the backup state as it opens, and a failed call is never shown", { tags: ["sync.panel"] }, async t => {
