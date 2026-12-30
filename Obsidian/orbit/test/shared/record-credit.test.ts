@@ -67,6 +67,8 @@ test("a credited author keeps the person the proof names and never an uncredited
   strictEqual(creditedAuthor(made, made, team(saying("unproven", "unsigned"))), null);
   strictEqual(creditedAuthor(made, { ...made, act: "a2" }, team({ proof: proofStandIn(wrote => wrote.act === "a2" ? { state: "unproven", why: "unsigned" } : "proven") })), null);
   deepStrictEqual(creditedAuthor(imported, imported, team(saying("unproven", "old"))), { person: "ada", agent: null });
+  const other = { ...made, act: "a3", by: { person: "bob" } };
+  deepStrictEqual(creditedAuthor(made, other, team({ proof: proofStandIn(wrote => wrote.act === "a3" ? { state: "proven", why: "before-team", person: "bob" } : "proven") })), { person: "ada", agent: null });
   deepStrictEqual(creditedAuthor(made, made, { workspace: "solo" }), { person: "ada", agent: null });
   deepStrictEqual(creditedAuthor(made, made, { workspace: "team", private: true }), { person: "ada", agent: null });
 });

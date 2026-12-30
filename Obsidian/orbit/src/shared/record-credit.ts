@@ -48,7 +48,7 @@ export interface CreditedAuthor {
 export function creditedAuthor(made: ProofStamp | null | undefined, last: ProofStamp | null | undefined, context: CreditContext): CreditedAuthor | null {
   const by = authorOf(made);
   if (!by || !isCredited(made, context) || last && !isCredited(last, context)) return null;
-  const proof = proofOf([made, last], context);
+  const proof = proofOf(made, context);
   return { person: proof.person ?? by.person, agent: by.agent?.id ?? null };
 }
 
