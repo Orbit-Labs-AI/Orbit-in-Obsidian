@@ -1,10 +1,11 @@
-import { automationDialog, automations, isOn, runs, skips, startOf, type Automation, type Run } from "../../contracts/flow.ts";
+import {
+  automationDialog, automations, flowBindings, flowNotices, flowRules, flowTemplates, isOn, ruleWhens, runs, skips, startOf, templateDialog, type Automation, type FlowNotice, type FlowRule, type FlowTemplate, type Run,
+} from "../../contracts/flow.ts";
 import type { Line, Lines, Words } from "../../kernel/index.ts";
 
 const SHOWN = 90;
 const short = (text: string) => { const line = text.trim().replace(/\s+/g, " "); return line.length > SHOWN ? `${line.slice(0, SHOWN - 1)}…` : line; };
 
-/** The sentence a person reads: what happens, then what the agent is asked. */
 export function sentenceOf({ when, ask }: Pick<Automation, "when" | "ask">): Words {
   const name = startOf(when)?.name ?? { zh: when, en: when };
   return { zh: `${name.zh}：请 AlphainO “${short(ask)}”`, en: `${name.en}: ask AlphainO “${short(ask)}”` };
@@ -30,9 +31,60 @@ export function linesOf(all: readonly Automation[], me: string, ran: readonly Ru
   ];
 }
 
+const stepsSummary = (template: FlowTemplate): Words => {
+  const steps = template.stages.flat();
+  const names = steps.map(step => step.name).join(" → ");
+  return { zh: `第 ${template.version} 版 · ${names}`, en: `Version ${template.version} · ${names}` };
+};
+const ruleSummary = (rule: FlowRule): Words => {
+  const name = rule.title ? `${rule.title}: ` : "";
+  return { zh: `${ruleWhens[rule.when].zh}${name}${short(rule.words)}`, en: `${ruleWhens[rule.when].en}: ${name}${short(rule.words)}` };
+};
+const noticeSummary = (notice: FlowNotice): Words => {
+  const prefix = notice.why === "deadline" ? { zh: "提醒：", en: "Reminder: " } : notice.why === "loop" ? { zh: "已停用：", en: "Switched off: " } : { zh: "", en: "" };
+  return { zh: `${prefix.zh}${short(notice.text)}`, en: `${prefix.en}${short(notice.text)}` };
+};
+
+export function templateLines(templates: readonly FlowTemplate[], bindings: readonly { readonly project: string; readonly template: string; readonly version: number }[]): readonly Line[] {
+  const latest = new Map<string, number>();
+  for (const template of templates) latest.set(template.template, Math.max(latest.get(template.template) ?? 0, template.version));
+  const used = templates.filter(template => latest.get(template.template) === template.version);
+  return [
+    {
+      kind: "row", id: "flow.templates", name: { zh: "流程模板", en: "Flow templates" },
+      what: { zh: "模板列出有名称的步骤、批准人数与职责分离；已绑定的项目保持原版本，新项目用当前版本。", en: "Templates name their steps, approvals and separation of duties; bound projects keep their version and new projects take the current one." },
+      control: { words: { zh: "新建", en: "New" }, act: { opens: templateDialog, input: {}, name: { zh: "新建流程模板", en: "New flow template" } } },
+    },
+    ...used.map((template): Line => ({
+      kind: "item", id: template.template, name: { zh: template.name, en: template.name }, beside: stepsSummary(template),
+      ...bindings.some(binding => binding.template === template.template) ? {} : { waits: true as const },
+    })),
+  ];
+}
+
+export function ruleLines(rules: readonly FlowRule[], notices: readonly FlowNotice[]): readonly Line[] {
+  return [
+    {
+      kind: "row", id: "flow.rules", name: { zh: "自动规则", en: "Automatic rules" },
+      what: { zh: "规则由项目负责人声明：发生这件事时发出这条通知。同一事件只触发一次，链上超过三步会自行停用并说明；到期只提醒，不会批准。", en: "The project lead declares: when this happens, post this notice. Each event fires once, a rule switches itself off with a note after three steps in a chain, and a deadline only reminds, never approves." },
+    },
+    ...rules.map((rule): Line => ({
+      kind: "item", id: rule.rule, name: ruleSummary(rule),
+      ...(rule.disabled ? { beside: { zh: `已停用：${rule.disabled.why === "loop" ? "因果链超过三步" : rule.disabled.why}`, en: `Off: ${rule.disabled.why === "loop" ? "more than three steps in a chain" : rule.disabled.why}` } } : {}),
+    })),
+    ...notices.slice(-5).reverse().map((notice): Line => ({ kind: "item", id: notice.notice, name: noticeSummary(notice) })),
+  ];
+}
+
 export const drawPage: Lines = (stay, show) => {
-  let all: readonly Automation[] = [], ran: readonly Run[] = [];
-  const tell = () => show(linesOf(all, stay.me, ran));
-  const stops = [stay.live(automations, {}, rows => { all = rows; tell(); }), stay.live(runs, {}, rows => { ran = rows; tell(); })];
+  let all: readonly Automation[] = [], ran: readonly Run[] = [], templates: readonly FlowTemplate[] = [], bindings: readonly { readonly project: string; readonly template: string; readonly version: number }[] = [], rules: readonly FlowRule[] = [], notices: readonly FlowNotice[] = [];
+  const tell = () => show([
+    ...linesOf(all, stay.me, ran), ...templateLines(templates, bindings), ...ruleLines(rules, notices),
+  ]);
+  const stops = [
+    stay.live(automations, {}, rows => { all = rows; tell(); }), stay.live(runs, {}, rows => { ran = rows; tell(); }),
+    stay.live(flowTemplates, {}, rows => { templates = rows; tell(); }), stay.live(flowBindings, {}, rows => { bindings = rows; tell(); }),
+    stay.live(flowRules, {}, rows => { rules = rows; tell(); }), stay.live(flowNotices, {}, rows => { notices = rows; tell(); }),
+  ];
   return () => { for (const stop of stops) stop(); };
 };

@@ -147,24 +147,26 @@ test("a non-maintainer reviewer can reopen by naming another member", { tags: ["
   assert.equal(r2.can.includes("approve"), false);
 });
 
-test("reopening or resubmitting names the old asker in team mode while the record rule blocks the new asker self-adding", { tags: ["review.request", "review.approve"] }, async t => {
+test("reopening or resubmitting refuses the original author while the record rule blocks the new asker self-adding", { tags: ["review.request", "review.approve"] }, async t => {
   const { world, a, as, check } = await reviewCrew(t, 508);
   const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["bob"] }))).out;
   await world.finish(as(a.orbit, "bob").call(approveReview, { path: sharedPath, version }, { press: a.orbit.press() }));
   assert.equal((await check(a.orbit)).state, "approved");
 
-  await world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() }));
+  await assert.rejects(world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() })), { code: "self-review" });
+  await world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath, people: ["carol"] }, { press: a.orbit.press() }));
   const reopened = await check(a.orbit, "bob");
   assert.equal(reopened.state, "waiting");
-  assert.deepEqual(reopened.turn, ["alice"]);
+  assert.deepEqual(reopened.turn, ["carol"]);
   assert.equal(reopened.askedBy?.person, "bob");
 
   await world.finish(as(a.orbit, "bob").call(withdrawReview, { path: sharedPath }, { press: a.orbit.press() }));
   assert.equal((await check(a.orbit)).state, "withdrawn");
-  await world.finish(as(a.orbit, "bob").call(submitReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() }));
+  await assert.rejects(world.finish(as(a.orbit, "bob").call(submitReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() })), { code: "self-review" });
+  await world.finish(as(a.orbit, "bob").call(submitReview, { path: sharedPath, people: ["carol"] }, { press: a.orbit.press() }));
   const fresh = await check(a.orbit, "bob");
   assert.equal(fresh.state, "waiting");
-  assert.deepEqual(fresh.turn, ["alice"]);
+  assert.deepEqual(fresh.turn, ["carol"]);
 
   const st = (person: string, act: string): Stamp => ({ act, n: 1, by: { person }, device: person }) as Stamp;
   const act = (person: string): AccessActor => ({ person, device: "dev", maintains: false, solo: false, now: 1000, restores: false });
