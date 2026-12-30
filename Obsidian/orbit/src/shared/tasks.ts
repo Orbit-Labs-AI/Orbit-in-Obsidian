@@ -71,82 +71,39 @@ export function stayedInTrash(rows: readonly { readonly title: string }[]) {
   return { names, ask };
 }
 
-export class TaskIndex<T extends Row, P extends Place = Place> {
+export class TaskTree<T extends Place, P extends Place = Place> {
   readonly rows = new Map<Key, T>();
   readonly children = new Map<Key, Key[]>();
-  readonly dependents = new Map<Tie, Key[]>();
-  readonly related = new Map<Related, Set<Related>>();
   readonly circles = new Map<Key, Key[]>();
   readonly missing = new Map<Key, Key>();
-  readonly today: string;
-  readonly #parent = new Map<Key, Key>();
+  protected readonly parentByKey = new Map<Key, Key>();
   readonly #project = new Map<Key, Project>();
-  readonly #gone = new Map<Key, P | undefined>();
-  readonly #options: Options<P>;
-  readonly #openBelow = new Set<Key>();
-  readonly #conflicts = new Set<Key>();
-  readonly #mayWait = new Set<Key>();
-  #read?: GraphRead;
-  #ready?: Set<string>;
-  #waitingSet?: Set<string>;
-  #next?: Set<string>;
+  protected readonly goneByKey = new Map<Key, P | undefined>();
+  protected readonly conflicts = new Set<Key>();
+  readonly #lookup: Options<P>["deleted"];
 
-  constructor(rows: Iterable<T>, options: Options<P>) {
-    this.#options = options;
-    this.today = options.today;
+  constructor(rows: Iterable<T>, deleted?: Options<P>["deleted"]) {
+    this.#lookup = deleted;
     for (const row of rows) {
       const prior = this.rows.get(row.key);
       if (prior) {
         const a = JSON.stringify(prior), b = JSON.stringify(row);
-        if (a !== b) this.#conflicts.add(row.key);
+        if (a !== b) this.conflicts.add(row.key);
         if (a <= b) continue;
       }
       this.rows.set(row.key, row);
     }
     const settled = new Set<Key>();
     for (const row of this.rows.values()) {
-      for (const key of row.prerequisites) add(this.dependents, key, row.key);
-      for (const key of row.related) {
-        this.#tie(key, row.key);
-        this.#tie(row.key, key);
-      }
       if (!settled.has(row.key)) this.#place(row, settled);
-      const parent = this.#parent.get(row.key);
+      const parent = this.parentByKey.get(row.key);
       if (parent && this.rows.has(parent)) add(this.children, parent, row.key);
-      if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
     }
-    const ownWait = (row: T) =>
-      row.prerequisites.length > 0
-      || (!!row.start && row.start > this.today)
-      || this.circles.has(row.key)
-      || this.missing.has(row.key)
-      || this.#conflicts.has(row.key)
-      || !(row.status in state)
-      || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable");
-    const waitState = new Map<Key, boolean>();
-    const checkWait = (key: Key): boolean => {
-      const seen = waitState.get(key);
-      if (seen !== undefined) return seen;
-      waitState.set(key, false);
-      const row = this.rows.get(key);
-      if (!row) return false;
-      const up = this.#parent.get(key);
-      const yes = ownWait(row) || (up !== undefined && checkWait(up));
-      if (yes) { waitState.set(key, true); this.#mayWait.add(key); }
-      return yes;
-    };
-    for (const key of this.rows.keys()) checkWait(key);
   }
 
-  #tie(a: Related, b: Related) {
-    const set = this.related.get(a);
-    if (set) set.add(b);
-    else this.related.set(a, new Set([b]));
-  }
-
-  #deleted(key: Key) {
-    if (!this.#gone.has(key)) this.#gone.set(key, this.#options.deleted?.(key));
-    return this.#gone.get(key);
+  protected deleted(key: Key) {
+    if (!this.goneByKey.has(key)) this.goneByKey.set(key, this.#lookup?.(key));
+    return this.goneByKey.get(key);
   }
 
   #place(row: Place, settled: Set<Key>) {
@@ -155,7 +112,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     while (at && !settled.has(at.key)) {
       settled.add(at.key);
       path.push(at);
-      at = at.parent ? this.rows.get(at.parent) ?? this.#deleted(at.parent) : undefined;
+      at = at.parent ? this.rows.get(at.parent) ?? this.deleted(at.parent) : undefined;
     }
     const start = at && path.findIndex(one => one.key === at!.key);
     let cut: Key | undefined, stood: Project | null = null;
@@ -173,10 +130,10 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
       const { key, parent, project } = path.pop()!;
       const up = key === cut ? null : parent;
       const known = up && this.rows.has(up);
-      const above = up && (known ? up : this.#parent.get(up));
-      if (above) this.#parent.set(key, above);
+      const above = up && (known ? up : this.parentByKey.get(up));
+      if (above) this.parentByKey.set(key, above);
       if (up && !known) {
-        const missing = this.#gone.get(up) ? this.missing.get(up) : up;
+        const missing = this.goneByKey.get(up) ? this.missing.get(up) : up;
         if (missing) this.missing.set(key, missing);
       }
       const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
@@ -184,26 +141,82 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     }
   }
 
-  gone(): P[] {
-    for (const key of this.dependents.keys()) if (key.startsWith("task:") && !this.rows.has(key as Key)) this.#deleted(key as Key);
-    return [...this.#gone.values()].filter(one => one !== undefined);
-  }
-
   goneAbove(key: Key): P | undefined {
     const parent = this.rows.get(key)?.parent;
-    return parent && !this.rows.has(parent) ? this.#deleted(parent) : undefined;
+    return parent && !this.rows.has(parent) ? this.deleted(parent) : undefined;
   }
 
   parents(key: Key): Key[] {
     const path: Key[] = [];
-    for (let up = this.#parent.get(key); up; up = this.#parent.get(up)) path.push(up);
+    for (let up = this.parentByKey.get(key); up; up = this.parentByKey.get(up)) path.push(up);
     return path.reverse();
+  }
+
+  parent(key: Key): Key | null { return this.parentByKey.get(key) ?? null; }
+  project(key: Key) { return this.#project.get(key) ?? null; }
+}
+
+export class TaskIndex<T extends Row, P extends Place = Place> extends TaskTree<T, P> {
+  readonly dependents = new Map<Tie, Key[]>();
+  readonly related = new Map<Related, Set<Related>>();
+  readonly today: string;
+  readonly #options: Options<P>;
+  readonly #openBelow = new Set<Key>();
+  readonly #mayWait = new Set<Key>();
+  #read?: GraphRead;
+  #ready?: Set<string>;
+  #waitingSet?: Set<string>;
+  #next?: Set<string>;
+
+  constructor(rows: Iterable<T>, options: Options<P>) {
+    super(rows, options.deleted);
+    this.#options = options;
+    this.today = options.today;
+    for (const row of this.rows.values()) {
+      for (const key of row.prerequisites) add(this.dependents, key, row.key);
+      for (const key of row.related) {
+        this.#tie(key, row.key);
+        this.#tie(row.key, key);
+      }
+      const parent = this.parentByKey.get(row.key);
+      if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.parentByKey.get(at)) this.#openBelow.add(at);
+    }
+    const ownWait = (row: T) =>
+      row.prerequisites.length > 0
+      || (!!row.start && row.start > this.today)
+      || this.circles.has(row.key)
+      || this.missing.has(row.key)
+      || this.conflicts.has(row.key)
+      || !(row.status in state)
+      || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable");
+    const waitState = new Map<Key, boolean>();
+    const checkWait = (key: Key): boolean => {
+      const seen = waitState.get(key);
+      if (seen !== undefined) return seen;
+      waitState.set(key, false);
+      const row = this.rows.get(key);
+      if (!row) return false;
+      const up = this.parentByKey.get(key);
+      const yes = ownWait(row) || (up !== undefined && checkWait(up));
+      if (yes) { waitState.set(key, true); this.#mayWait.add(key); }
+      return yes;
+    };
+    for (const key of this.rows.keys()) checkWait(key);
+  }
+
+  #tie(a: Related, b: Related) {
+    const set = this.related.get(a);
+    if (set) set.add(b);
+    else this.related.set(a, new Set([b]));
+  }
+
+  gone(): P[] {
+    for (const key of this.dependents.keys()) if (key.startsWith("task:") && !this.rows.has(key as Key)) this.deleted(key as Key);
+    return [...this.goneByKey.values()].filter(one => one !== undefined);
   }
 
   /** Of a task, or of what a task waits for in another module. */
   title(key: string): string | undefined { return (this.rows.get(key as Key) ?? this.#options.other?.(key))?.title; }
-  parent(key: Key): Key | null { return this.#parent.get(key) ?? null; }
-  project(key: Key) { return this.#project.get(key) ?? null; }
   openBelow(key: Key) { return this.#openBelow.has(key); }
 
   omitted(keys: readonly Key[]) {
@@ -223,7 +236,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     const nodes: GraphTask[] = [], deleted = new Set<string>();
     for (const key of this.dependents.keys()) {
       if (key.startsWith("task:")) {
-        if (!this.rows.has(key as Key) && this.#deleted(key as Key)) deleted.add(key);
+        if (!this.rows.has(key as Key) && this.deleted(key as Key)) deleted.add(key);
       } else {
         const tie = this.#options.other?.(key);
         if (tie) nodes.push({ id: key, state: tie.state === "open" ? "open" : tie.state === "finished" ? "done" : "dropped", planned: false });
@@ -234,24 +247,24 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
       const seen = new Set<Key>();
       while (at && !this.rows.has(at) && !seen.has(at)) {
         seen.add(at);
-        at = this.#deleted(at)?.parent ?? null;
+        at = this.deleted(at)?.parent ?? null;
       }
       return at && this.rows.has(at) ? at : undefined;
     };
     for (const row of this.rows.values()) {
       const { key, status, start, due, rank, prerequisites, related, estimate } = row;
-      const parent = this.#parent.get(key) ?? (this.circles.has(key) ? liveCycleParent(row) : undefined) ?? this.missing.get(key);
+      const parent = this.parentByKey.get(key) ?? (this.circles.has(key) ? liveCycleParent(row) : undefined) ?? this.missing.get(key);
       const damaged = !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable");
       const node: GraphTask = {
         id: key, rank: rankKey(rank, key), prerequisites, related,
         state: row.archived ? "dropped" : state[status],
         planned: status === "todo",
         ...(status === "in-review" && { accept: true }),
-        conflicted: this.#conflicts.has(key) || damaged,
+        conflicted: this.conflicts.has(key) || damaged,
         ...(start && { start }), ...(due && { due }), ...(parent && { parent }), ...(estimate && { estimate }),
       };
       nodes.push(node);
-      if (this.#conflicts.has(key)) nodes.push({ id: key, state: "open", conflicted: true });
+      if (this.conflicts.has(key)) nodes.push({ id: key, state: "open", conflicted: true });
     }
     const { today, workingDay, missingYears } = this.#options;
     return this.#read = readGraph(nodes, { today, deleted, ...workingDay && { calendar: workingDay }, ...missingYears && { missingYears } });
