@@ -489,15 +489,15 @@ export const Columns = component({
       if (!start || !anchor) return;
       const details = at && ground.win.peek().matchMedia("(hover: none)").matches && hintWords(at);
       const { onMove } = ui.props.peek(), actions = menuOf.peek();
-      if (!onMove && !(actions?.(start.row)?.length)) return;
+      if (!details && !onMove && !(actions?.(start.row)?.length)) return;
       const one = life.child();
       const layer = openLayer(ground, one, { kind: "popover", anchor, align: "end", onClose: () => { one.end(); }, draw: layer => {
         const current = byId.value.get(id);
         if (!current) { layer.close(); return null; }
         const { name, onMove: canMove } = ui.props.value, actionsOf = menuOf.value;
         const own = actionsOf?.(current.row) ?? [], list: readonly ToolbarAction[] = [...canMove ? [{ id: "\nmove", icon: "move", label: WORDS.move, onPress: () => moveTo(id, anchor) }] : [], ...own];
-        if (!list.length) { layer.close(); return null; }
-        return [details && createElement("div", ui.at("details"), details), createElement(Toolbar, {
+        if (!list.length && !details) { layer.close(); return null; }
+        return [details && createElement("div", ui.at("details"), details), list.length > 0 && createElement(Toolbar, {
           label: asWritten(name(current.row)), along: "column", edge: "start", words: "shown",
           actions: list.map(action => ({
             ...action,

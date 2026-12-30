@@ -364,6 +364,10 @@
     padding-block: 0;
   }
 
+  .orbit-columns-fact .orbit-item-link-sign {
+    flex: none;
+  }
+
   .orbit-columns-fact .orbit-item-link-text {
     display: flex;
     min-inline-size: 0;

@@ -1228,6 +1228,11 @@
   }
 
   @media (hover: none) {
+    .orbit-property-list-value:has(.orbit-item-link),
+    .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+      line-height: max(50px, 2.1em);
+    }
+
     :is([data-inline-facts], .orbit-list[data-opens] :is(.orbit-list-cell, .orbit-list-fact)) .orbit-editable-word {
       display: inline;
       padding: 0;
