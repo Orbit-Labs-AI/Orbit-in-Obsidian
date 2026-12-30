@@ -11,6 +11,7 @@
   }
 
   .orbit-dialog {
+    --orbit-head-height: 0px;
     position: absolute;
     pointer-events: auto;
     display: flex;
