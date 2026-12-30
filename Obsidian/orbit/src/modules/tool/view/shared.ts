@@ -9,25 +9,33 @@ import {
   Refusal, type AnyOperation, type Gesture, type Key, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, Button, Checkbox, Diff, Disclosure, fill, h, ItemLink, Native, PropertyList, sentence, state,
+  ActionRow, Button, Checkbox, Diff, Disclosure, fill, h, ItemLink, Native, pair, PropertyList, sentence, state,
   StateMark, toast, UnfoldingAction,
-  type Child, type From, type Property, type State, type Surface, type Words,
+  type Child, type From, type PersonNames, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
+import { fitsTitle, readChange, type KnownOperation, type Operations, type Reader } from "./fields.ts";
 import {
-  both, collectReasons, directDependencies, fieldsOfStep, planStateWords,
+  both, collectReasons, isForGood, planStateWords,
   reasonsLine, rewriteMark, stayedReasonWords, stepStateWords, targetOfStep, words,
 } from "./words.ts";
 
 export type StayedKey = `${Plan["plan"]}:${number}`;
 export type StayedReason = keyof typeof staysBecause;
 
-export function operationsMap(parts: readonly ModuleState[]): ReadonlyMap<string, AnyOperation> {
-  const map = new Map<string, AnyOperation>();
+/** Every operation of the modules, with the names that its module gives to the fields of its records. */
+export function operationsMap(parts: readonly ModuleState[]): Operations {
+  const map = new Map<string, KnownOperation>();
   for (const { of } of parts) {
-    for (const op of Object.values(of.operations ?? {})) map.set(op.id, op);
+    for (const op of Object.values(of.operations ?? {})) map.set(op.id, of.labels ? { ...op, labels: of.labels } : op);
   }
   return map;
 }
+
+export const readerFor = (stay: Stay, people?: PersonNames): Reader => ({
+  nameOf: key => stay.nameOf(key),
+  person: people && (id => pair(people.listed(id, stay))),
+  team: stay.workspace?.kind === "team",
+});
 
 const STEP_MARK: Readonly<Record<Step["state"], "todo" | "running" | "done" | "canceled" | "failed">> = {
   next: "todo",
@@ -120,93 +128,72 @@ export function textNode(
   });
 }
 
+/** A quiet line. What people and agents have written goes in as a value, so a brace in it stays a brace. */
+export const aside = (text: Words): Child => sentence(["{text}", "{text}"], { text }, "side");
+
+const LISTED = 8;
+
 export interface AskListOptions {
   readonly plan: Plan;
+  readonly ground: Surface<Screen, Stay>["ground"];
   /** The reason that stands above all changes. Only where every one of them waits for just that reason does a change leave it out. */
   readonly said: Words | null;
-  readonly operations: ReadonlyMap<string, AnyOperation>;
-  readonly nameOf?: (key: Key) => string;
+  readonly operations: Operations;
+  readonly reader?: Reader | undefined;
+  /** Whether the changes after the first eight are drawn too. */
+  readonly all?: boolean | undefined;
+  readonly onAll?: (() => void) | undefined;
   readonly checkboxFor: (stepNumber: number, checked: boolean) => State<boolean>;
   readonly onToggle: (stepNumber: number, next: boolean) => void;
-  readonly busy: boolean;
 }
 
-export function drawAskSteps({ plan, said, operations, nameOf, checkboxFor, onToggle, busy }: AskListOptions): Child {
-  const deps = directDependencies(plan.steps);
+/** The changes that a person decides about, open and in their order. What nobody can take back is among the first, wherever it stands. */
+export function drawAskSteps({ plan, ground, said, operations, reader = {}, all = true, onAll, checkboxFor, onToggle }: AskListOptions): Child {
   const doneBefore = plan.steps.filter(step => step.state === "done").length;
+  const waiting = plan.steps.flatMap((step, index) => step.state === "next" ? [{ step, number: index + 1 }] : []);
+  const isShared = waiting.every(({ step }) => reasonsLine(step.because)?.[1] === said?.[1]), alone = waiting.length === 1;
+  const known: Reader = { ...reader, change: number => { const step = plan.steps[number - 1]; return step && readChange(step, operations, reader).head; } };
+  const shown = all || waiting.length <= LISTED + 1 ? waiting : waiting.filter(({ step }, index) => index < LISTED || step.because.some(isForGood));
   const rows: Child[] = [];
-  const isShared = plan.steps.every(step => step.state !== "next" || reasonsLine(step.because)?.[1] === said?.[1]);
 
-  if (doneBefore > 0) {
-    rows.push(sentence(
-      doneBefore === 1 ? words.priorDoneOne : fill(words.priorDone, { n: doneBefore }),
-      {},
-      "side",
-    ));
-  }
+  if (doneBefore > 0) rows.push(aside(doneBefore === 1 ? words.priorDoneOne : fill(words.priorDone, { n: doneBefore })));
 
-  for (let index = 0; index < plan.steps.length; index += 1) {
-    const step = plan.steps[index]!;
-    if (step.state !== "next") continue;
-    const stepNumber = index + 1;
-    const isChecked = plan.chosen.includes(stepNumber);
-    const box = checkboxFor(stepNumber, isChecked);
-    const reqs = deps.get(stepNumber);
-    const reason = reasonsLine(step.because);
-    const fields = fieldsOfStep(step, operations, nameOf);
-    const properties: readonly Property[] = fields.map(field => ({
-      id: field.id,
-      name: field.label,
-      draw: field.value,
+  for (const { step, number } of shown) {
+    const { head, fields, also } = readChange(step, operations, known);
+    const reasons = isShared ? [] : step.because.filter(reason => reason !== "kind"), mild = reasonsLine(reasons.filter(reason => !isForGood(reason))), grave = reasonsLine(reasons.filter(isForGood));
+    if (!alone) rows.push(h(Checkbox, {
+      key: `step-${number}`,
+      label: head,
+      checked: checkboxFor(number, plan.chosen.includes(number)),
+      note: mild ?? undefined,
+      first: number === shown[0]!.number,
+      onChange: next => onToggle(number, next),
     }));
-
-    const noteParts: Words[] = [];
-    if (reqs?.length) {
-      const joined = reqs.join(", ");
-      const joinedZh = reqs.join("、");
-      noteParts.push(fill(words.dependsOn, { steps: [joinedZh, joined] }));
-    }
-    if (reason && !isShared) noteParts.push(reason);
-    const note: Words | undefined = noteParts.length
-      ? [noteParts.map(([zh]) => zh).join(" "), noteParts.map(([, en]) => en).join(" ")]
-      : undefined;
-
-    rows.push(h(Checkbox, {
-      key: `step-${stepNumber}`,
-      label: both(step.says),
-      checked: box,
-      note,
-      blocked: busy ? words.syncingQuestion : undefined,
-      onChange: next => onToggle(stepNumber, next),
+    else if (!fitsTitle(head)) rows.push(sentence(["{what}", "{what}"], { what: head }));
+    if (grave) rows.push(textNode(`grave-${number}`, "p", "orbit orbit-tool-reason", ground, () => grave));
+    rows.push(...also.map(aside));
+    if (step.rewrites) rows.push(aside(rewriteMark(step.rewrites)));
+    if (fields.length > 0) rows.push(h(PropertyList, {
+      key: `fields-${number}`,
+      label: head,
+      properties: fields.map(({ id, label, value }) => ({ id, name: label, draw: value })),
     }));
-
-    if (step.rewrites) {
-      rows.push(sentence(rewriteMark(step.rewrites), {}, "side"));
-    }
-
-    if (properties.length > 0) {
-      rows.push(h(PropertyList, {
-        key: `fields-${stepNumber}`,
-        label: words.stepFields,
-        properties,
-      }));
-    }
-
     if (step.texts) {
-      rows.push(h(Diff, {
-        key: `diff-${stepNumber}`,
-        before: step.texts.before,
-        after: step.texts.after,
+      const { before, after } = step.texts, says = step.rewrites ? words.seeRewriteDiff : words.seeNoteDiff;
+      rows.push(alone ? h(Diff, { key: `diff-${number}`, before, after }) : h(Disclosure, {
+        key: `diff-${number}`, label: head, place: `tool.diff.${plan.plan}-${number}`,
+        folds: [{ id: "diff", says, draw: () => h(Diff, { before, after }) }],
       }));
     }
   }
 
+  if (shown.length < waiting.length) rows.push(h(Button, { key: "all", icon: "chevron-down", label: fill(words.showMore, { n: waiting.length - shown.length }), onPress: () => onAll?.() }));
   return rows;
 }
 
 export interface ReportListOptions {
   readonly plans: readonly Plan[];
-  readonly operations: ReadonlyMap<string, AnyOperation>;
+  readonly operations: Operations;
   readonly approvals: readonly Approval[];
   readonly stay: Stay;
   readonly language: "zh" | "en";
@@ -274,13 +261,13 @@ export function drawReportSteps({
       ]));
 
       if (step.rewrites) {
-        children.push(sentence(rewriteMark(step.rewrites, target?.title), {}, "side"));
+        children.push(aside(rewriteMark(step.rewrites, target?.title)));
       }
       if (step.why) {
-        children.push(sentence(["{why}", "{why}"], { why: both(step.why) }, "side"));
+        children.push(aside(both(step.why)));
       }
       if (stayReason) {
-        children.push(sentence(stayedReasonWords(stayReason), {}, "side"));
+        children.push(aside(stayedReasonWords(stayReason)));
       }
       if (step.texts) {
         const diffTitle = step.rewrites ? words.seeRewriteDiff : words.seeNoteDiff;
@@ -419,14 +406,14 @@ export function drawWorkingPlan(
       h(StateMark, { key: "mark", state: "running", label: currentSays }),
     ]),
     sentence(fill(words.progress, { done, total }), {}, "side"),
-    failed?.why && sentence(["{why}", "{why}"], { why: both(failed.why) }, "side"),
+    failed?.why && aside(both(failed.why)),
   ];
 }
 
 export function drawPlanReportBody(
   surface: Surface<Screen, Stay>,
   plan: Plan,
-  operations: ReadonlyMap<string, AnyOperation>,
+  operations: Operations,
   rules: readonly Approval[],
   feedback: State<UndoFeedback | null>,
   trouble: State<Words | null>,
@@ -450,9 +437,9 @@ export function drawPlanReportBody(
   const reasons = reasonsLine(collectReasons(plan.steps));
   return [
     textNode(`report-headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => planStateWords(plan.state)),
-    Boolean(plan.said) && sentence(fill(words.declinedWithNote, { said: [plan.said!, plan.said!] }), {}, "side"),
-    feedback.value && sentence(["{summary}", "{summary}"], { summary: feedback.value.summary }, "side"),
-    plan.state === "over" && reasons && sentence(["{reason}", "{reason}"], { reason: reasons }, "side"),
+    Boolean(plan.said) && aside(fill(words.declinedWithNote, { said: [plan.said!, plan.said!] })),
+    feedback.value && aside(feedback.value.summary),
+    plan.state === "over" && reasons && aside(reasons),
     drawReportSteps({
       plans: [plan],
       operations,

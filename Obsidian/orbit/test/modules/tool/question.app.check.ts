@@ -118,11 +118,10 @@ const checkDialogOverflow = async (label: string) => {
     if (dialog.scrollWidth > dialog.clientWidth + 2) {
       bad.push(`dialog-body ${dialog.scrollWidth}/${dialog.clientWidth}`);
     }
-    for (const el of dialog.querySelectorAll<HTMLElement>(".orbit-tool-card, .orbit-tool-card *")) {
-      const style = getComputedStyle(el);
-      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2 && style.overflowX === "visible" && style.display !== "inline") {
-        bad.push(`${el.className || el.tagName} ${el.scrollWidth}/${el.clientWidth}`);
-      }
+    const card = dialog.querySelector(".orbit-tool-card")!.getBoundingClientRect(), hangs = document.querySelector(".orbit-tool-card .orbit-action-row-end > .orbit-unfolding-action"), edge = dialog.getBoundingClientRect().right;
+    for (const el of dialog.querySelectorAll<HTMLElement>(".orbit-tool-card *")) {
+      const { width, right } = el.getBoundingClientRect(), most = hangs && (el === hangs || el.contains(hangs) || hangs.contains(el)) ? edge : card.right + 2;
+      if (width > 0 && right > most) bad.push(`${el.className || el.tagName} ${Math.round(right)}/${Math.round(most)}`);
     }
     return bad;
   });
@@ -200,8 +199,8 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       row?.focus();
     });
     await hand.key("Enter", "Enter", 13);
-    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
-    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO wants to"));
+    await hand.until("planDialog opens", () => document.querySelectorAll('.orbit-dialog .orbit-tool-card input[type="checkbox"]').length === 3);
+    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO wants to make 3 changes");
 
     const counts = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
@@ -212,7 +211,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       const quietDetails = quietButtons.map(el => ({ text: el.innerText.trim(), color: getComputedStyle(el).color }));
       const quietSameInk = quietButtons.length > 0 && quietDetails.every(item => item.color === headlineColor);
       const framedInside = [...card.querySelectorAll<HTMLElement>("*")].filter(el => {
-        if (el.tagName === "BUTTON") return false;
+        if (el.tagName === "BUTTON" || el.closest(".orbit-checkbox")) return false;
         const cs = getComputedStyle(el);
         const hasBorder = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== "rgba(0, 0, 0, 0)";
         const hasShadow = cs.boxShadow !== "none";
@@ -233,12 +232,12 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     assert.equal(counts.accentButtons, 1, "exactly one accent button (Allow)");
     assert.equal(counts.quietSameInk, true, `quiet buttons use text ink color (headline=${counts.headlineColor}, quiet=${JSON.stringify(counts.quietDetails)})`);
     assert.equal(counts.framedInside, 0, "no nested framed boxes inside dialog");
-    assert.equal(counts.expanded, "false", "reversible ask-first plan starts folded");
+    assert.equal(counts.expanded, "false", "among several changes the comparison of a text opens at its line");
     await checkDialogOverflow("rest-1100-en-light");
     await hand.picture("1-rest-1100-en-light");
 
     await setView(1100, 800, "zh", true);
-    await hand.until("zh headline", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
+    await hand.until("zh headline", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
     await checkDialogOverflow("rest-1100-zh-dark");
 
     await setView(620, 800, "en", false);
@@ -260,10 +259,9 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await checkDialogOverflow("rest-360-en-light");
   }],
 
-  ["unfolding shows labeled checkboxes, declared fields, and note diff; unticking skips step 2 and Allow executes the rest after 500ms guard", async () => {
+  ["every change stands open with what its sentence doesn't say, and its comparison; unticking skips step 2 and Allow executes the rest after 500ms guard", async () => {
     await setView(1100, 800, "en", false);
-    await hand.press("unfold changes", "3 changes");
-    await hand.until("3 checkboxes visible", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 3);
+    await hand.press("open the comparison", "See note changes");
     await hand.until("diff rendered", () => !!document.querySelector(".orbit-dialog .orbit-diff"));
 
     const details = await hand.run(() => {
@@ -275,21 +273,24 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
         labels,
         diffText,
         repeatsTitle: dialog.innerText.includes("What is to be done"),
-        hasDueField: dialog.innerText.includes("2027-05-01"),
+        hasDueField: /Due date\s+1 May/.test(dialog.innerText) && !dialog.innerText.includes("omitted uses the default"),
+        indents: [...dialog.querySelectorAll<HTMLElement>(".orbit-checkbox-label, .orbit-property-list, .orbit-disclosure")].map(el => Math.round(el.getBoundingClientRect().left)),
+        heads: dialog.querySelectorAll(".orbit-diff-head").length,
       };
     });
     assert.equal(details.labels.length, 3);
     assert.ok(details.labels.every(l => l.length > 0), `every checkbox has a screen-reader label: ${JSON.stringify(details.labels)}`);
     assert.equal(details.repeatsTitle, false, "verbatim title from task.create is not repeated below its sentence");
-    assert.equal(details.hasDueField, true, "other declared fields from task.create remain shown");
+    assert.equal(details.hasDueField, true, "what the sentence doesn't say stands below it with its name, a day as a day");
+    assert.ok(Math.max(...details.indents) - Math.min(...details.indents) <= 1, `all of it begins under the first letter of the sentence: ${details.indents}`);
     assert.ok(details.diffText.includes("by how much is open"), `diff shows incoming words: ${details.diffText}`);
     await checkDialogOverflow("unfolded-1100-en-light");
     await hand.picture("3-unfolded-1100-en-light");
     await setView(1100, 800, "zh", false);
-    await hand.until("zh unfolded", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
+    await hand.until("zh unfolded", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
     const zhUnfolded = await hand.run(() => {
       const text = document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "";
-      return { repeatsTitle: text.includes("要做什么"), hasDue: text.includes("2027-05-01") };
+      return { repeatsTitle: text.includes("要做什么"), hasDue: /截止日期\s+5月1日/.test(text) };
     });
     assert.equal(zhUnfolded.repeatsTitle, false, "Chinese dialog does not repeat verbatim title");
     assert.equal(zhUnfolded.hasDue, true, "Chinese dialog keeps other declared fields");
@@ -309,7 +310,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
 
     await new Promise(done => setTimeout(done, 600));
-    await hand.press("allow changes", "Allow");
+    await hand.press("allow changes", "Allow 2 changes");
     const became = await waitRun("r1");
     assert.equal(became.state, "done");
     assert.deepEqual(became.steps.map((s: any) => s.state), ["done", "left-out", "done"]);
@@ -324,7 +325,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
   }],
 
-  ["always-ask operation opens unfolded from the start and Don’t declines immediately", async () => {
+  ["one change is the title of the window, without a box, a repetition or an id, and Don’t allow declines immediately", async () => {
     const created = await callMe("cite.create-reference", {
       kind: "book",
       title: "Winter Moorings Atlas",
@@ -352,18 +353,19 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
+    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-card .orbit-action-row"));
     const openState = await hand.run(() => ({
-      expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
+      title: document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.trim(),
       boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
-      reason: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-reason")?.innerText ?? "",
+      text: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")?.innerText ?? "",
     }));
-    assert.equal(openState.expanded, "true", "always-ask starts unfolded");
-    assert.equal(openState.boxes, 1);
-    assert.ok(openState.reason.length > 0, "reason line explains why it asks");
+    assert.equal(openState.title, 'AlphainO wants to delete the reference "Winter Moorings Atlas"');
+    assert.equal(openState.boxes, 0, "one change has no box");
+    assert.doesNotMatch(openState.text, /reference:|Winter Moorings/, "nothing is said twice, and nobody reads an id");
+    assert.match(openState.text, /needs your permission/, "reason line explains why it asks");
     await hand.picture("4-always-ask-open");
 
-    await hand.press("decline immediately", "Don’t");
+    await hand.press("decline immediately", "Don’t allow");
     const became = await waitRun("r2");
     assert.equal(became.state, "declined");
     await hand.key("Escape", "Escape", 27);
@@ -467,7 +469,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await hand.until("inline question appears without stealing focus", () => !!document.querySelector("#walk-below-host .orbit-tool-headline"));
     const activeId = await hand.run(() => document.activeElement?.id ?? "");
     assert.equal(activeId, "walk-typing-input", "question never interrupts typing beside it");
-    await hand.press("decline inline question", "Don’t");
+    await hand.press("decline inline question", "Don’t allow");
     await waitRun("focus");
     await hand.run(() => { (window as any).__walkBelowCleanup?.(); });
   }],
@@ -494,9 +496,18 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("50 changes dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason") && document.querySelector(".orbit-dialog-title")?.textContent?.includes("49"));
-    await hand.press("unfold 50 changes", "50 changes");
+    await hand.until("50 changes dialog open", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 8 && document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO wants to make 50 changes");
+    await hand.picture("6-fifty-changes-at-rest");
+    await hand.press("show the other changes", "Show 42 more");
     await hand.until("50 checkboxes rendered", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 50);
+
+    const footAt = () => hand.run(() => {
+      const foot = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-tool-card button")].find(el => el.innerText.trim() === "Allow")!.getBoundingClientRect(), frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
+      return { top: Math.round(foot.top - frame.top), inside: foot.bottom <= frame.bottom && foot.top >= frame.top };
+    });
+    const footFirst = await footAt();
+    await hand.reach("open the last comparison", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-disclosure-word"));
+    await hand.until("the long comparison is drawn", () => !!document.querySelector(".orbit-dialog .orbit-diff"));
 
     const fiftyCheck = await hand.run(() => {
       const body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
@@ -518,6 +529,8 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     assert.equal(fiftyCheck.allLabeled, true, "all 50 ticks have accessible labels");
     assert.equal(fiftyCheck.hasEndMarker, true, "long note diff is readable to its end");
     assert.equal(fiftyCheck.scrolled, true, "dialog body scrolls");
+    const footLast = await footAt();
+    assert.deepEqual([footFirst.inside, footLast.inside, footLast.top], [true, true, footFirst.top], "Allow stays at the foot of the window however far one reads");
     await checkDialogOverflow("fifty-changes");
     await hand.picture("6-fifty-changes");
 

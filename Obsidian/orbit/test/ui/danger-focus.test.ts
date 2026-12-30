@@ -579,7 +579,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           env.clock.pass(5000);
           await flush(env);
           await assertInitialFocusSafeAndKeysHarmless(`tool/question destructive plan [${key}]`, env, opened.layer, () => allowed, {
-            expectText: /^Don[’']t$/,
+            expectText: /^Don[’']t allow$/,
           });
           pressKey(env, key);
           await flush(env);

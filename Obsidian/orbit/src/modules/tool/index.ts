@@ -1,6 +1,6 @@
 import { approvalsPart, connectDialog, openPlan, planDialog, plans, programsPart, toolModule } from "../../contracts/tool.ts";
-import { implement, Refusal, type AnyOperation, type ModuleState } from "../../kernel/index.ts";
-import { screens } from "../../ui/index.ts";
+import { implement, Refusal, type ModuleState } from "../../kernel/index.ts";
+import { personNames, screens } from "../../ui/index.ts";
 import { approvalOperations } from "./approvals.ts";
 import { createUndoStepsHandler } from "./back.ts";
 import { Catalogue } from "./catalogue.ts";
@@ -10,9 +10,11 @@ import { Plans } from "./plans.ts";
 import { Changes } from "./steps.ts";
 import { drawApprovalsPart } from "./view/approvals.ts";
 import { drawConnectDialog } from "./view/connect.ts";
+import type { Operations } from "./view/fields.ts";
 import { drawBelowAnswer } from "./view/list.ts";
 import { drawProgramsPart, saveSkillHandler } from "./view/programs.ts";
 import { drawPlanDialog } from "./view/question.ts";
+import { operationsMap } from "./view/shared.ts";
 import { waitingPlans } from "./view/waiting.ts";
 
 export default implement(toolModule, async context => {
@@ -20,15 +22,12 @@ export default implement(toolModule, async context => {
   const changes = await Changes.open(context, book);
   const catalogue = new Catalogue(context);
   const outsideHub = new OutsideHub(context, changes, catalogue);
-  let operations = new Map<string, AnyOperation>();
+  const people = personNames(context);
+  let operations: Operations = new Map();
   let moduleStates: readonly ModuleState[] = [];
   context.defer(context.modules(parts => {
     moduleStates = parts;
-    const next = new Map<string, AnyOperation>();
-    for (const { of } of parts) {
-      for (const op of Object.values(of.operations ?? {})) next.set(op.id, op);
-    }
-    operations = next;
+    operations = operationsMap(parts);
   }));
   return {
     operations: {
@@ -49,11 +48,11 @@ export default implement(toolModule, async context => {
     },
     gives: {
       [approvalsPart.id]: drawApprovalsPart(() => operations),
-      "tool.changes": { draw: drawBelowAnswer(context, () => operations) },
+      "tool.changes": { draw: drawBelowAnswer(context, () => operations, people) },
       [connectDialog.id]: drawConnectDialog(context, () => moduleStates),
       "tool.erase-copies": book.eraseCopies(),
       "tool.outside-here": outsideHub,
-      [planDialog.id]: drawPlanDialog(context, () => operations),
+      [planDialog.id]: drawPlanDialog(context, () => operations, people),
       [programsPart.id]: drawProgramsPart(context),
       "tool.steps-here": changes,
       "tool.waiting": waitingPlans(context, () => operations),

@@ -13,13 +13,15 @@ import {
   type AnyOperation, type Context, type Draw, type Item, type Json, type Key, type Module, type Of, type Speaker, type Type,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { nameOfField, questionTitle, readChange, type Operations } from "../../../src/modules/tool/view/fields.ts";
 import {
-  agentLabel, canAllowNow, collectReasons, directDependencies, fieldsOfStep, GUARD_MS,
-  hasAlwaysAskReason, questionFingerprint, reasonsLine, rewriteMark, summarizeSteps,
+  agentLabel, canAllowNow, collectReasons, directDependencies, GUARD_MS,
+  questionFingerprint, reasonsLine, rewriteMark,
   targetOfStep, toggleSelection,
 } from "../../../src/modules/tool/view/words.ts";
-import { drawAskSteps } from "../../../src/modules/tool/view/shared.ts";
-import { screens, state, type Screens } from "../../../src/ui/index.ts";
+import { drawAskSteps, operationsMap } from "../../../src/modules/tool/view/shared.ts";
+import { dateText, stampText } from "../../../src/shared/day.ts";
+import { mount, screens, state, type Screens } from "../../../src/ui/index.ts";
 import { add, deskModule, notes, rename, stamp, start, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -63,7 +65,9 @@ const makePlan = (overrides: Partial<Plan> = {}): Plan => ({
   ...overrides,
 });
 
-test("summarizeSteps uses each sentence up to two changes and groups by kind from three upward in both languages", { tags: ["tool.changes", "agent.approval"] }, () => {
+const fieldsOfStep = (step: Step, operations: Operations, nameOf?: (key: Key) => string) => readChange(step, operations, { nameOf }).fields;
+
+test("the title says the one change in its own words, and of several how many there are, without a full stop", { tags: ["tool.changes", "agent.approval"] }, () => {
   const createOp = operation({
     id: "task.create", feature: "task.create", does: "write", agent: "may",
     name: { zh: "新建任务", en: "Create a task" }, what: { zh: "新建任务", en: "Create a task" },
@@ -78,26 +82,15 @@ test("summarizeSteps uses each sentence up to two changes and groups by kind fro
   });
   const ops = new Map<string, AnyOperation>([[createOp.id, createOp], [commentOp.id, commentOp]]);
 
-  const zero = summarizeSteps(agentLabel("alphaino"), [], ops);
-  assert.deepEqual(zero, ["没有选中任何一项修改。", "No changes are selected."]);
-
-  const one = summarizeSteps(agentLabel("alphaino"), [makeStep()], ops);
-  assert.equal(one[0], "AlphainO想要新建任务“询问港口费用”。");
-  assert.equal(one[1], "AlphainO wants to create task “Ask the harbour office about the fee”.");
-
-  const two = summarizeSteps(agentLabel("alphaino"), [
-    makeStep(),
-    makeStep({ says: { zh: "修改笔记《Harbour study》", en: "Change the note “Harbour study”" } }),
-  ], ops);
-  assert.equal(two[0], "AlphainO想要新建任务“询问港口费用”，并修改笔记《Harbour study》。");
-  assert.equal(two[1], "AlphainO wants to create task “Ask the harbour office about the fee” and change the note “Harbour study”.");
-
-  const many = summarizeSteps(agentLabel("alphaino"), [
-    ...Array.from({ length: 12 }, () => makeStep({ operation: "task.create" })),
-    ...Array.from({ length: 3 }, () => makeStep({ operation: "comment.create" })),
-  ], ops);
-  assert.equal(many[0], "AlphainO想要新建任务（12）、写评论（3）。");
-  assert.equal(many[1], "AlphainO wants to create a task (12), write a comment (3).");
+  const agent = agentLabel("alphaino");
+  assert.deepEqual(questionTitle(agent, [makeStep()], ops), ["AlphainO 想新建任务“询问港口费用”", "AlphainO wants to create task “Ask the harbour office about the fee”"]);
+  const note = makeStep({ says: { zh: "修改笔记《Harbour study》", en: "Change the note “Harbour study”." } });
+  assert.deepEqual(questionTitle(agent, [note], ops), ["AlphainO 想修改笔记《Harbour study》", "AlphainO wants to change the note “Harbour study”"]);
+  assert.deepEqual(questionTitle(["校对助手", "Proofreader"], [note], ops)[0], "校对助手想修改笔记《Harbour study》", "a space stands only beside Latin letters");
+  assert.deepEqual(questionTitle(agent, [makeStep(), note], ops), ["AlphainO 想做 2 项修改", "AlphainO wants to make 2 changes"]);
+  assert.deepEqual(questionTitle(agent, Array.from({ length: 49 }, () => makeStep()), ops), ["AlphainO 想做 49 项修改", "AlphainO wants to make 49 changes"]);
+  const long = makeStep({ says: { zh: "写评论：" + "很长".repeat(60), en: "Comment: " + "long ".repeat(60) } });
+  assert.deepEqual(questionTitle(agent, [long], ops), ["AlphainO 想做 1 项修改", "AlphainO wants to make 1 change"], "a sentence of many lines stands below the title");
 });
 
 test("toggleSelection cascades unchecking to dependents and re-checking to prerequisites", { tags: ["agent.approval"] }, () => {
@@ -138,7 +131,7 @@ test("fieldsOfStep reads declared bilingual field labels, formats $step referenc
     name: { zh: "新建任务", en: "Create a task" }, what: { zh: "新建任务", en: "Create a task" },
     input: shape({
       title: text(200, { zh: "标题", en: "Title" }),
-      parent: text(200, { zh: "上级任务", en: "Parent task" }),
+      parent: text(200, { zh: "它是哪项任务的一部分；不写就没有", en: "What it is a part of; omitted means none" }),
     }),
     writes: [],
     says: (_, lang) => lang === "zh" ? "新建任务" : "Create a task",
@@ -150,8 +143,8 @@ test("fieldsOfStep reads declared bilingual field labels, formats $step referenc
   }), ops);
   assert.deepEqual(fields, [
     { id: "title", label: ["标题", "Title"], value: ["Check tide table", "Check tide table"] },
-    { id: "parent", label: ["上级任务", "Parent task"], value: ["第 1 项返回的“task”", "“task” from step 1"] },
-  ]);
+    { id: "parent", label: ["父任务", "Parent task"], value: ["来自前面的修改", "From an earlier change"] },
+  ], "a field stands there with its name, never with its description for programs");
 
   const withDiff = fieldsOfStep(makeStep({
     operation: "docmodel.patch",
@@ -165,23 +158,52 @@ test("fieldsOfStep reads declared bilingual field labels, formats $step referenc
     input: { parent: "task:harbour-1" },
   }), ops, key => key === "task:harbour-1" ? "Harbour overhaul" : key);
   assert.deepEqual(namedFields, [
-    { id: "parent", label: ["上级任务", "Parent task"], value: ["Harbour overhaul", "Harbour overhaul"] },
+    { id: "parent", label: ["父任务", "Parent task"], value: ["Harbour overhaul", "Harbour overhaul"] },
   ]);
 });
 
-test("reasons, always-ask detection, rewrite mark, and target extraction work in both languages", { tags: ["tool.changes", "agent.approval", "tool.rewrite-warning"] }, () => {
-  const revOp = operation({
-    id: "task.create", feature: "task.create", does: "write", agent: "may",
-    name: { zh: "新建任务", en: "Create a task" }, what: { zh: "新建任务", en: "Create a task" },
-    input: shape({}), writes: [],
-    says: (_, lang) => lang === "zh" ? "新建任务" : "Create a task",
-  });
-  const ops = new Map<string, AnyOperation>([[revOp.id, revOp]]);
+test("a person reads names and days, never an id, a description for programs or the same thing twice", { tags: ["tool.changes", "agent.approval"] }, () => {
+  const ops = operationsMap(modules.map(({ of }) => ({ of }) as never)), named: Readonly<Record<string, string>> = { "reference:4fkqybubjm6xm96g0g3i": "Winter Moorings Atlas", "task:k7m2q9xd4pk7m2q9xd4p": "Check the tide table", "file:h8n3r0ye5qh8n3r0ye5q": "Notes/Harbour study.md" };
+  const nameOf = (key: Key) => named[key] ?? key, read = (operation: string, input: Record<string, unknown>, team = false) => readChange(renderStepFor(ops, operation, input, nameOf as (id: string) => string), ops, { nameOf, team, person: id => id === "me" ? ["我", "You"] : ["陈思远", "Chen Siyuan"] });
 
-  assert.equal(hasAlwaysAskReason([makeStep({ because: ["kind"] })], ops), false);
-  assert.equal(hasAlwaysAskReason([makeStep({ because: ["deletes"] })], ops), true);
-  assert.equal(hasAlwaysAskReason([makeStep({ because: ["private"] })], ops), true);
+  const reference = read("cite.delete-reference", { reference: "reference:4fkqybubjm6xm96g0g3i" });
+  assert.deepEqual([reference.head[1], reference.fields], ['Delete the reference "Winter Moorings Atlas"', []], "what the sentence names isn't said again");
+  const lost = read("cite.delete-reference", { reference: "reference:aaaaaaaaaaaaaaaaaaaa" });
+  assert.deepEqual(lost.fields.map(({ label, value }) => [label[0], value]), [["文献", ["已删除或不在这台设备上的文献", "Reference, deleted or not on this device"]]]);
 
+  const task = read("task.create", { title: "Check the tide table of 2027", due: "2027-05-01", priority: "high", assignees: [{ to: "agent", person: "me", agent: "alphaino" }] });
+  assert.equal(task.head[1], "Make a task: Check the tide table of 2027");
+  assert.deepEqual(task.fields.map(({ label, value }) => [label[1], value[1]]), [["Due date", dateText("2027-05-01", "en")], ["Priority", "High"], ["Agent", "AlphainO"]]);
+  assert.deepEqual(read("task.create", { title: "Print", assignees: [{ to: "person", person: "c2f29fb043962b0f9c6f44e9b34f30c3" }] }, true).fields.map(({ label, value }) => [label[0], value[0]]), [["负责人", "陈思远"]]);
+
+  const change = read("task.update", { tasks: ["task:k7m2q9xd4pk7m2q9xd4p"], set: { due: null, title: "Check it again" }, reason: "The table is new", descriptionDigest: "9f86d081884c7d65" });
+  assert.equal(change.head[1], "Change: Check the tide table");
+  assert.deepEqual(change.fields.map(({ id, label, value }) => [id, label[1], value[1]]), [["set.due", "Due date", "None"], ["set.title", "Title", "Check it again"], ["reason", "Reason", "The table is new"], ["descriptionDigest", "Based on", "The version that was read"]]);
+  assert.deepEqual(read("task.set-repeat", { tasks: ["task:k7m2q9xd4pk7m2q9xd4p"], repeat: { rule: { frequency: "weekly" }, from: "due" } }).fields.map(({ label }) => label[1]), ["Repeat"]);
+  assert.deepEqual(read("sync.choose-device", { enabled: true }).fields, [], "the sentence is another one for each answer, so it says which one it is");
+
+  assert.deepEqual(read("model.choose", { model: "anthropic/one", work: "answers" }).fields.map(({ id }) => id).includes("work"), true, "a usual value that the sentence passes over stands below it");
+
+  const comment = read("comment.create", { on: { item: "file:h8n3r0ye5qh8n3r0ye5q" }, text: "Look \"here\"" });
+  assert.deepEqual(comment.fields.map(({ label, value }) => [label[1], value[1]]), [["Place", "Item: Notes/Harbour study.md"], ["Text", "Look \"here\""]]);
+
+  const cited = read("cite.add-citation", { file: "Notes/Harbour study.md", at: "b:9f86d081884c7d65", since: "9f86d081884c7d659a2feaa0c55ad015", references: ["reference:4fkqybubjm6xm96g0g3i"] });
+  assert.deepEqual(cited.fields.map(({ label, value }) => [label[1], value[1]]), [["Note", "Notes/Harbour study.md"], ["Place", "The chosen place in the note"], ["Based on", "The version that was read"]]);
+  const noticed = read("flow.record-notice", { notice: "n", rule: "r", project: "p", at: "2026-12-30T07:48:00Z", text: "x", why: "y" }).fields.find(({ id }) => id === "at");
+  assert.equal(noticed?.value[1], stampText("2026-12-30T07:48:00Z", "en"), "a time is a time, in the clock of the person");
+  const filled = read("template.create-note", { template: "Meeting notes", title: "Friday", answers: { constructor: "Lin", title: " " } }).fields.find(({ id }) => id === "answers");
+  assert.equal(filled?.value[1], "constructor: Lin; title: (empty)", "names that a person has given stay as they are, and nothing is shown as nothing");
+
+  const unnamed = new Set<string>();
+  for (const operation of ops.values()) {
+    if (operation.agent === "never" || operation.does === "read" || operation.does === "write" && operation.silent || operation.id.startsWith("tool.")) continue;
+    for (const fields of operation.input.fields ? [operation.input.fields] : (operation.input.either ?? []).flatMap(({ fields }) => fields ? [fields] : []))
+      for (const field of Object.keys(fields)) if (nameOfField(field, operation)[0] === field) unnamed.add(`${operation.id}.${field}`);
+  }
+  assert.deepEqual([...unnamed], [], "every field that an agent can send has a name for people, in the labels of its module or in view/fields.ts");
+});
+
+test("reasons, rewrite mark, and target extraction work in both languages", { tags: ["tool.changes", "agent.approval", "tool.rewrite-warning"] }, () => {
   const line = reasonsLine(collectReasons([makeStep({ because: ["kind", "deletes"] })]))!;
   assert.ok(line[0].includes(asksBecause.deletes.zh));
   assert.ok(line[1].includes(asksBecause.deletes.en));
@@ -337,20 +359,48 @@ async function openDesk() {
 
 const boxesOf = (root: Element) => [...root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
 
-test("a change that deletes, leaves Orbit or moves a limit says so itself, unless every change waits for that same reason", { tags: ["agent.approval"] }, () => {
-  const notesOf = (...because: Step["because"][]): readonly unknown[] => {
-    const steps = because.map(one => makeStep({ state: "next", because: one }));
-    const rows = drawAskSteps({
-      plan: { steps, chosen: steps.map((_, index) => index + 1) } as unknown as Plan, said: reasonsLine(collectReasons(steps)), operations: new Map(),
-      checkboxFor: () => state(true), onToggle() {}, busy: false,
-    }) as readonly { readonly props: { readonly checked?: unknown; readonly note?: readonly string[] } }[];
-    return rows.filter(row => row.props.checked).map(row => row.props.note?.[1] ?? null);
-  };
-  for (const danger of ["deletes", "leaves", "limits"] as const) {
-    const says = reasonsLine([danger])![1];
-    assert.deepEqual(notesOf([danger], []), [says, null], danger);
-    assert.deepEqual(notesOf([danger], [danger]), [null, null], "what all share stands above them");
+/** The changes as they are drawn: the words that follow each box, or those of the only change, which has none. */
+function drawn(steps: readonly Step[], options: { readonly all?: boolean } = {}) {
+  const dom = domHost(), place = dom.win.document.createElement("div");
+  dom.win.document.body.append(place);
+  mount(dom.host, place, () => drawAskSteps({
+    ground: dom.ground, plan: makePlan({ steps, chosen: steps.map((_, index) => index + 1) }), said: reasonsLine(collectReasons(steps)), operations: allDeclaredOperations(),
+    checkboxFor: () => state(true), onToggle() {}, ...options,
+  }));
+  dom.flushFrames();
+  const words: string[] = [];
+  for (const row of place.querySelector("orbit-root")!.children) {
+    if (row.classList.contains("orbit-checkbox")) words.push(row.textContent!);
+    else words[Math.max(0, words.length - 1)] = [words.at(-1), row.textContent].filter(Boolean).join(" | ");
   }
+  const boxes = place.querySelectorAll('input[type="checkbox"]').length, diff = place.querySelectorAll(".orbit-diff").length;
+  dom.dispose();
+  return { words, boxes, diff };
+}
+
+test("a change that deletes, leaves Orbit or moves a limit says so itself, unless every change waits for that same reason", { tags: ["agent.approval"] }, () => {
+  for (const danger of ["deletes", "leaves", "limits"] as const) {
+    const says = reasonsLine([danger])![1], tells = (...because: Step["because"][]) => drawn(because.map(one => makeStep({ because: one }))).words.map(line => line.includes(says));
+    assert.deepEqual(tells([danger], []), [true, false], danger);
+    assert.deepEqual(tells([danger], [danger]), [false, false], "what all share stands above them");
+    assert.equal(drawn([makeStep({ because: [danger, "kind"] }), makeStep({ because: ["kind"] })]).words[1]!.includes(reasonsLine(["kind"])![1]), false, "the usual reason stands above once");
+  }
+});
+
+test("one change has no box and no second sentence; of many the first eight stand there, with whatever nobody can take back", { tags: ["agent.approval", "tool.changes"] }, () => {
+  const texts = { before: "The fee rises.", after: "The fee rises with the tide." };
+  const alone = drawn([makeStep({ operation: "docmodel.patch", input: { file: "file:harbour", edits: [] }, texts })]);
+  assert.deepEqual([alone.boxes, alone.diff], [0, 1], "its comparison is open");
+  assert.equal(alone.words.join().includes("Create task"), false, "the sentence is the title of the window");
+  const two = drawn([makeStep({ texts }), makeStep()]);
+  assert.deepEqual([two.boxes, two.diff], [2, 0], "among several a comparison opens at its line");
+  assert.match(two.words[0]!, /See note changes/);
+
+  const many = Array.from({ length: 49 }, (_, index) => makeStep({ input: { title: `Item ${index + 1}` }, because: index === 30 ? ["deletes"] : ["kind"] }));
+  const some = drawn(many, { all: false }), all = drawn(many);
+  assert.deepEqual([some.boxes, all.boxes], [9, 49]);
+  assert.match(some.words[8]!, /deletes something permanently.*Item 31.*Show 40 more/);
+  assert.equal(drawn(many.slice(0, 9), { all: false }).boxes, 9, "a button never stands for one change alone");
 });
 
 const findButton = (root: Element, label: string): HTMLButtonElement | undefined =>
@@ -373,7 +423,7 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
         { operation: add.id, input: { title: "Create fee task" } },
         { operation: stamp.id, input: { id: noteId } },
       ],
-      why: "The note left two questions open.",
+      why: "The note left two questions {open}.",
     }, new AbortController().signal);
     await desk.pass();
 
@@ -382,15 +432,16 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
     const view = desk.mountDialog(waitingPlan.plan);
     await desk.pass();
     desk.dom.flushFrames();
+    assert.match(view.el.textContent!, /Agent note: The note left two questions \{open\}\./, "what the agent has written stands there as it is");
 
     const headline = view.getTitle();
     assert.equal(view.el.querySelector(".orbit-tool-headline"), null, "what is asked is the title of the window and stands there once");
     assert.match(headline, /AlphainO wants to/i);
     assert.ok(findButton(view.el, "Allow"), "Allow button present");
-    assert.ok(findButton(view.el, "Don’t"), "Don’t button present");
+    assert.ok(findButton(view.el, "Don’t allow"), "Don’t allow button present");
 
     const checkboxes = [...view.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    assert.equal(checkboxes.length, 2, "always-ask stamp opens details from the start");
+    assert.equal(checkboxes.length, 2, "what is asked stands open from the start");
     for (const box of checkboxes) {
       const label = box.closest("label")?.textContent?.trim() ?? "";
       assert.ok(label.length > 0, "screen reader has a meaningful label for each tick");
@@ -398,7 +449,7 @@ test("question dialog respects 500ms press guard, ticks checkboxes, approves onc
 
     (desk.dom.host.language as { value: "zh" | "en" }).value = "zh";
     await settle(desk.dom.flushFrames);
-    assert.match(view.getTitle(), /AlphainO想要/);
+    assert.match(view.getTitle(), /AlphainO 想/);
     boxesOf(view.el)[0]!.click();
     await desk.pass();
     boxesOf(view.el)[0]!.click();
@@ -451,11 +502,6 @@ test("unticking a step cascades to dependants and closing dialog decides nothing
     await desk.pass();
     desk.dom.flushFrames();
 
-    const toggle = [...view.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-expanded") === "false" && b.textContent?.includes("changes"));
-    assert.ok(toggle, "reversible ask-first plan starts folded");
-    toggle.click();
-    await settle(desk.dom.flushFrames);
-
     const checkboxes = [...view.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     assert.equal(checkboxes.length, 3);
     checkboxes[0]!.click();
@@ -464,6 +510,9 @@ test("unticking a step cascades to dependants and closing dialog decides nothing
     await settle(desk.dom.flushFrames);
 
     assert.deepEqual(desk.rows()[0]?.chosen, [3], "unchecking step 1 also omits dependent step 2");
+    assert.deepEqual(boxesOf(view.el).map(box => box.checked), [false, false, true]);
+    assert.ok(findButton(view.el, "Allow 1 change"), "the button says how many of them");
+    assert.match(view.getTitle(), /wants to make 3 changes$/, "the title keeps the full number");
 
     view.close();
     await desk.pass();
@@ -473,7 +522,7 @@ test("unticking a step cascades to dependants and closing dialog decides nothing
     await desk.pass();
     desk.dom.clock.pass(GUARD_MS);
     desk.dom.flushFrames();
-    findButton(reopened.el, "Allow")!.click();
+    findButton(reopened.el, "Allow 1 change")!.click();
     await desk.pass();
     const became = await desk.world.finish(running);
     assert.deepEqual(became.steps.map(s => s.state), ["left-out", "left-out", "done"]);
@@ -504,9 +553,9 @@ test("Don’t declines immediately, and below-answer never steals focus while ty
     desk.dom.flushFrames();
 
     assert.equal(desk.dom.win.document.activeElement, typing, "question never takes keyboard focus while typing");
-    assert.ok(findButton(below.el, "Don’t"), "inline question renders below the request");
+    assert.ok(findButton(below.el, "Don’t allow"), "inline question renders below the request");
 
-    findButton(below.el, "Don’t")!.click();
+    findButton(below.el, "Don’t allow")!.click();
     await desk.pass();
     const became = await desk.world.finish(running);
     assert.equal(became.state, "declined");
@@ -676,7 +725,7 @@ test("waiting source publishes kind decide with next expiry and opens planDialog
     assert.equal(entry.kind, "decide");
     assert.equal(entry.item, desk.rows()[0]!.plan);
     assert.ok(result.next, "next expiry is reported");
-    assert.match(entry.title, /AlphainO想要/);
+    assert.match(entry.title, /AlphainO 想/);
 
     const openAct = desk.waitingSource.opens!({ ...entry, source: "tool.waiting", read: false, until: null });
     assert.equal(openAct.by, openPlan);
@@ -712,14 +761,11 @@ test("50 waiting changes and a long note diff render cleanly with every tick lab
     await desk.pass();
     desk.dom.flushFrames();
 
-    assert.match(view.getTitle(), /50/);
-    const toggle = [...view.el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.getAttribute("aria-expanded") === "false" && b.textContent?.includes("50 changes"));
-    assert.ok(toggle);
-    toggle.click();
-    desk.dom.flushFrames();
-    const reason = view.el.querySelector(".orbit-tool-reason")?.textContent ?? "";
-    assert.ok(reason, "the reason stands above the changes");
+    assert.match(view.getTitle(), /wants to make 50 changes$/);
+    assert.equal(boxesOf(view.el).length, 8, "the first eight stand open");
+    const reason = asksBecause.kind.en;
     assert.equal(view.el.textContent!.split(reason).length - 1, 1, "a reason that all changes share is said once");
+    findButton(view.el, "Show 42 more")!.click();
     await settle(desk.dom.flushFrames);
 
     const boxes = [...view.el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -896,13 +942,13 @@ test("fieldsOfStep omits only the declared saysField when shown verbatim and kee
   }
   assert.deepEqual(
     idsOf(renderStepFor(ops, "sync.choose", { path: "", version: "v1", action: "send" })),
-    ["path", "version", "action"],
-    "sync.choose keeps empty path (#24621)",
+    ["path", "version"],
+    "sync.choose keeps empty path (#24621); its sentence is another one for each action",
   );
   assert.deepEqual(
     idsOf(renderStepFor(ops, "sync.choose", { path: "Notes/Plan.md", version: "v1", action: "send" })),
-    ["version", "action"],
-    "sync.choose omits verbatim path while keeping version and action",
+    ["version"],
+    "sync.choose omits verbatim path while keeping version",
   );
   assert.deepEqual(
     idsOf(renderStepFor(ops, "board.update-view", { view: "view:v1", name: "   " })),
@@ -1033,11 +1079,11 @@ test("fieldsOfStep omits only the declared saysField when shown verbatim and kee
       ],
       chosen: [1, 2],
     }),
+    ground: undefined as never,
     said: null,
     operations: ops,
     checkboxFor: () => state(true),
     onToggle() {},
-    busy: false,
   }) as readonly { readonly props?: { readonly properties?: readonly { readonly id: string }[] } }[];
   const propLists = renderedSteps.filter(row => Array.isArray(row?.props?.properties));
   assert.equal(propLists.length, 1, "drawAskSteps omits PropertyList completely when the only field is verbatim in says");
@@ -1139,14 +1185,25 @@ test("invariant: for every declared operation, says plus fieldsOfStep preserves 
           continue;
         }
         for (const stepSays of [says, { zh: says.zh.slice(0, 4), en: says.en.slice(0, 4) }]) {
-          const visibleIds: ReadonlySet<string> = new Set(fieldsOfStep(makeStep({ operation: op.id, input: input as Json, says: stepSays }), ops, nameOf as (k: Key) => string).map(f => f.id));
+          const { head, fields: rows } = readChange(makeStep({ operation: op.id, input: input as Json, says: stepSays }), ops, { nameOf: nameOf as (k: Key) => string }), visibleIds = rows.map(f => f.id);
+          assert.ok(stepSays.zh.startsWith(head[0]) && stepSays.en.startsWith(head[1]), `${op.id}: the sentence is only ever cut at its end`);
           for (const [k, v] of Object.entries(input)) {
             if (v === undefined) continue;
-            if (visibleIds.has(k)) continue;
+            if (visibleIds.some(id => id === k || id.startsWith(k + "."))) continue;
+            const type = unwrap(fields[k]), records: readonly string[] = [v].flat().filter(one => typeof one === "string" && one.includes(":")) as string[];
+            if (records.length && k !== declaredField) {
+              for (const one of records) assert.ok(head.every(said => said.includes(nameOf(one))), `${op.id}: "${k}" was omitted although the sentence doesn't name ${one}`);
+              continue;
+            }
+            const listed: unknown = type?.json["enum"], choices: readonly unknown[] = typeof v === "boolean" ? [true, false] : k !== declaredField && Array.isArray(listed) ? listed : [];
+            if (choices.length > 1) {
+              for (const language of ["zh", "en"] as const) assert.equal(new Set(choices.map((choice): string => op.says!({ ...input, [k]: choice }, language, nameOf))).size, choices.length, `${op.id}: "${k}" was omitted although the sentence doesn't tell its value`);
+              continue;
+            }
             assert.equal(k, declaredField, `${op.id}: only declared saysField may be omitted, but "${k}" was omitted`);
             assert.equal(typeof v, "string", `${op.id}: omitted field "${k}" must be string`);
             assert.ok((v as string).length > 0 && !unsafeCheck.test(v as string), `${op.id}: unsafe value ${JSON.stringify(v)} was omitted`);
-            assert.ok(stepSays.zh.includes(v as string) && stepSays.en.includes(v as string), `${op.id}: omitted value ${JSON.stringify(v)} missing from step.says`);
+            assert.ok(head.every(said => said.includes(v as string)), `${op.id}: omitted value ${JSON.stringify(v)} missing from the sentence`);
           }
         }
       }
