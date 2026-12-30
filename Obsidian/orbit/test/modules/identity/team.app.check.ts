@@ -2,7 +2,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { invite, join as enter } from "../../../src/contracts/identity.ts";
+import { createMember, invite, join as enter } from "../../../src/contracts/identity.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 import { deliver } from "./deliver.ts";
@@ -115,7 +115,15 @@ await walk(session, hand, "identity-team", ready, [
       await hand.press("cancel", cancel);
       await hand.until("confirmation closed", () => !document.querySelector('[role="alertdialog"]'));
       await assert.rejects(readFile(join(session.vault, path)), { code: "ENOENT" });
-      await hand.press("make a note again", label);
+      await hand.run(() => document.querySelector<HTMLElement>(".orbit-identity-card .orbit-action-row button")!.focus());
+      await hand.key("Tab", "Tab", 9);
+      await hand.until("the note button has focus inside the narrow pane", label => {
+        const button = document.activeElement;
+        if (!(button instanceof HTMLButtonElement) || button.innerText.trim() !== label) return false;
+        const { left, right, width } = button.getBoundingClientRect();
+        return left >= 0 && right <= innerWidth && width > 0 && button.scrollWidth <= button.clientWidth + 1;
+      }, label);
+      await hand.key("Enter", "Enter", 13);
       await says(cancel);
       await hand.press("confirm", label);
       await says(path);
@@ -137,5 +145,34 @@ await walk(session, hand, "identity-team", ready, [
     }, yun);
     assert.equal(location, "Projects/Ferry/小云的看板.md");
     assert.match(await readFile(join(session.vault, location), "utf8"), /取船票/);
+  }],
+  ["a confirmed teammate’s card on a signed comment finds the same assigned tasks as the roster card", async () => {
+    const pad = await Seat.at("Tablet", { team: true, form: "tablet", signedLog: true });
+    try {
+      const { added: [member] } = await pad.press(createMember, { members: [{ name: "Bo", username: "bo" }] });
+      assert.ok(member && member !== pad.person);
+      await pad.press(enter, { name: "Bo", as: member });
+      await deliver(hand, pad);
+      await hand.until("the teammate's tablet arrived", async key => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        return (await orbit.me.call(orbit.named("identity.list-devices"), {})).out.some((row: any) => row.source === key);
+      }, pad.host.key);
+      const [roster, signed] = await hand.run(async (key, member, person, device) => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        await orbit.me.call(orbit.named("identity.trust-device"), { key, person: member }, { press: orbit.press() });
+        await orbit.me.call(orbit.named("task.create"), { title: "Mend the sail", assignees: [{ to: "person", person: member }] });
+        const note = async (of: object) => {
+          const { out } = await orbit.me.call(orbit.named("identity.get-card"), of);
+          const line = out.lines.find((one: any) => one.opens === "board.create-member-note");
+          return { name: out.name, ...(await orbit.me.call(orbit.named(line.opens), line.input)).out };
+        };
+        return [await note({ person: member }), await note({ person, device })];
+      }, pad.host.key, member, pad.person, pad.host.id);
+      assert.equal(roster.name, "Bo");
+      assert.equal(signed.name, roster.name);
+      assert.match(await readFile(join(session.vault, roster.path), "utf8"), /Mend the sail/);
+      assert.match(await readFile(join(session.vault, signed.path), "utf8"), /Mend the sail/);
+      assert.equal(signed.link, roster.link);
+    } finally { await pad.orbit.close(); }
   }],
 ]);
