@@ -285,7 +285,7 @@ export const Dialog = component({
     layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
     const stack = page.value && (drawn != null || tools.length > 2);
-    const style = { "--orbit-tools": sheet ? tools.length + 0.5 : 1, left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
+    const style = { "--orbit-tools": !tools.length ? 0 : sheet ? tools.length + 0.5 : 1, left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
