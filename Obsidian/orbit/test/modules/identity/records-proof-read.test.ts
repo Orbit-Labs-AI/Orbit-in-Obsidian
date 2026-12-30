@@ -75,12 +75,11 @@ async function seat(world: TestWorld, name: string, called: string, options: Sea
     };
   };
   const orbit = await device.open();
-  let identity: IdentityReads | undefined;
-  orbit.me.items(identityReads, items => { const item = items[0] as { code?: IdentityReads } | undefined; if (item?.code) identity = item.code; });
-  await world.finish(orbit.still());
-  assert.ok(identity, "identity reads are present for " + name);
+  const reads = Promise.withResolvers<IdentityReads>();
+  const stop = orbit.me.items(identityReads, ([item]) => { if (item?.code) reads.resolve(item.code); });
+  const identity = await world.finish(reads.promise).finally(stop);
   assert.ok(keys, "a signed seat has real Ed25519 log keys");
-  return { name, device, orbit, authority, person, keys: keys!, identity: identity!, secrets };
+  return { name, device, orbit, authority, person, keys, identity, secrets };
 }
 
 async function settle(world: TestWorld, ...seats: Seat[]) {

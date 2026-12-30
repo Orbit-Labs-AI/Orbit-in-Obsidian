@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { TooLate } from "../timing.ts";
 import { SigningWorld } from "./signing-world.ts";
 
-test("a signature can schedule disk work after the simulated clock has gone idle", async () => {
+test("a pending startup alarm does not move the clock while a signature waits to schedule disk work", async () => {
   const world = new SigningWorld(), signed = Promise.withResolvers<void>();
+  const cancel = world.later(10_000, () => assert.fail("startup expired while waiting for the signature"));
   const change = world.finish(signed.promise.then(() => world.pause(20)));
   await new Promise(setImmediate);
   const idle = world.now;
@@ -12,6 +13,7 @@ test("a signature can schedule disk work after the simulated clock has gone idle
   const waiting = world.now;
   signed.resolve();
   await change;
+  cancel();
   assert.equal(waiting, idle);
   assert.ok(world.now >= idle + 20);
 });
