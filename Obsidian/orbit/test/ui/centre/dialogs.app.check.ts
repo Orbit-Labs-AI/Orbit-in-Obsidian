@@ -131,7 +131,7 @@ const CATALOG: readonly Entry[] = [
   {
     id: "dialog/quick-decision", owner: "work", covers: ["openDialog:src/modules/decision/quick.ts#layer"],
     open: async host => {
-      await host.openDeep();
+      await host.openNote();
       await host.hand.run(() => {
         const editor = (window as any).app.workspace.activeLeaf.view.editor;
         editor.setCursor({ line: editor.lastLine(), ch: 0 });
