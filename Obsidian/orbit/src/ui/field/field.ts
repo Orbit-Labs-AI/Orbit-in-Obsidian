@@ -1,5 +1,5 @@
 import { createContext, createElement, createRef } from "preact";
-import { component } from "../component.ts";
+import { component, state } from "../component.ts";
 import { hint } from "../hint.ts";
 import { Icon } from "../icon.ts";
 import { s } from "../schema.ts";
@@ -37,6 +37,30 @@ export const fieldIds = (ui: { id(part: string): string }): FieldIds => ({
 
 export const describedOf = (ids: FieldIds, has: { readonly note?: unknown; readonly locked?: unknown; readonly problem?: unknown }): string | undefined =>
   [has.note && ids.note, has.locked && ids.locked, has.problem && ids.problem].filter(Boolean).join(" ") || undefined;
+
+export type ProblemGate = {
+  focus(): void;
+  leave(): void;
+  press(): void;
+  typed(): void;
+  shown(problem: Words | undefined): Words | undefined;
+};
+
+export function problemGate(): ProblemGate {
+  const armed = state(false), focused = state(false);
+  let held = false;
+  return {
+    focus() { focused.value = true; },
+    leave() { focused.value = false; },
+    press() { armed.value = true; },
+    typed() { if (!held) armed.value = false; },
+    shown(problem) {
+      const visible = problem && (!focused.value || armed.value || held) ? problem : undefined;
+      held = Boolean(visible);
+      return visible;
+    },
+  };
+}
 
 export const Field = component({
   id: "field-frame",
@@ -106,17 +130,24 @@ export const Field = component({
       locked: lockedId ?? ui.id("locked"),
       problem: problemId ?? ui.id("problem"),
     };
-    const cell = place === "cell", slip = place === "slip", bare = cell || slip;
+    const cell = place === "cell", slip = place === "slip", bare = cell || slip, stacked = place === "dialog" || place === "settings";
     const wrong = Boolean(problem) || invalid;
-    return createElement("div", ui.at(undefined, { place, wrong, locked: Boolean(locked), framed }),
-      createElement("div", { ...ui.at("head"), "data-unseen": bare ? "" : undefined },
-        createElement("label", { ...ui.at("label"), id: ids.label, for: ids.control }, ui.say(label)),
-        !bare && scope && createElement(Chip, { label: ui.words(scope) }),
-        !bare && onReset && !locked && createElement("span", ui.at("reset"),
-          createElement(UnfoldingAction, { icon: "undo-2", label: ui.words("reset"), toward: "end", onPress: onReset }))),
-      !bare && note && createElement("p", { ...ui.at("note"), id: ids.note }, ui.say(note)),
-      createElement("div", { ...ui.at("control"), ref: controlBox },
-        createElement(FieldContext.Provider, { value: ids }, children)),
+    const noteLine = !bare && note && !problem
+      ? createElement("p", { ...ui.at("note"), id: ids.note }, ui.say(note))
+      : null;
+    const trouble = !cell
+      ? createElement("div", ui.at("trouble"),
+          createElement("p", { ...ui.at("problem"), id: ids.problem, role: "status" }, problem && ui.say(problem)),
+          slip && problem && onReset && createElement(Button, { label: ui.words("useDefault"), onPress: onReset }))
+      : null;
+    const head = createElement("div", { ...ui.at("head"), "data-unseen": bare ? "" : undefined },
+      createElement("label", { ...ui.at("label"), id: ids.label, for: ids.control }, ui.say(label)),
+      !bare && scope && createElement(Chip, { label: ui.words(scope) }),
+      !bare && onReset && !locked && createElement("span", ui.at("reset"),
+        createElement(UnfoldingAction, { icon: "undo-2", label: ui.words("reset"), toward: "end", onPress: onReset })));
+    const control = createElement("div", { ...ui.at("control"), ref: controlBox },
+      createElement(FieldContext.Provider, { value: ids }, children));
+    const under = [
       !cell && below && createElement("div", ui.at("below"), below),
       !cell && locked && createElement("p", { ...ui.at("locked"), id: ids.locked },
         createElement(Icon, { name: "lock" }),
@@ -130,10 +161,9 @@ export const Field = component({
         createElement("div", ui.at("changed-acts"),
           createElement(Button, { label: ui.words("keepMine"), onPress: changed.keep }),
           createElement(Button, { label: ui.words("takeTheirs"), onPress: changed.take }))),
-      !cell
-        ? createElement("div", ui.at("trouble"),
-          createElement("p", { ...ui.at("problem"), id: ids.problem, role: "status" }, problem && ui.say(problem)),
-          slip && problem && onReset && createElement(Button, { label: ui.words("useDefault"), onPress: onReset }))
-        : problem && createElement("span", { class: "orbit", id: ids.problem, role: "status", "data-unseen": "" }, ui.say(problem)));
+      cell && problem && createElement("span", { class: "orbit", id: ids.problem, role: "status", "data-unseen": "" }, ui.say(problem)),
+    ];
+    return createElement("div", ui.at(undefined, { place, wrong, locked: Boolean(locked), framed }),
+      stacked ? [head, control, trouble, noteLine, ...under] : [head, noteLine, control, ...under, trouble]);
   };
 });
