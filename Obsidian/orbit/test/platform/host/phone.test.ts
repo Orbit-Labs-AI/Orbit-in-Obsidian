@@ -125,6 +125,32 @@ test("a phone never replaces an edit that arrived during staging, even with the 
   assert.deepEqual([...files.keys()], [target]);
 });
 
+test("the phone restores a displaced record if the workspace closes during the final check", { tags: ["store.atomic-staging"] }, async () => {
+  const adapter = vault(), { rename, files } = adapter;
+  await phone(adapter).write(path, "saved");
+  const waiting = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>(), warnings: string[] = [];
+  let writable = true, paused = false;
+  adapter.rename = async (from, to) => {
+    await rename(from, to);
+    if (from === target) paused = true;
+  };
+  const disk = guarded(phone(adapter), () => writable, message => warnings.push(message.en), () => {
+    if (!paused) return false;
+    waiting.resolve();
+    return { wait: resume.promise };
+  });
+  const local = projection(), save = await recover(disk, local, () => assert.fail("unexpected earlier change"), "solo");
+  const pending = save.write(path, "not saved");
+  await waiting.promise;
+  writable = paused = false;
+  resume.resolve();
+  await assert.rejects(pending, /lost access/);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual([...files], [[target, "saved"]]);
+  const next = await recover(phone(adapter), local, () => assert.fail("no replay on reopening"), "solo");
+  assert.equal(await next.read(path), "saved");
+});
+
 test("two writes to the same phone record stage and publish in order", { tags: ["host.atomic-write"] }, async () => {
   const adapter = vault(), { files, write } = adapter, disk = phone(adapter);
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), staged: string[] = [];

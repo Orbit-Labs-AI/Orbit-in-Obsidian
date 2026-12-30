@@ -11,11 +11,11 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { pickIntact, pickStands } from "../../shared/pick.ts";
 import { byOrbit } from "./core.ts";
 import type { Picked, PicksChangeReason } from "./types.ts";
 
-const LONGER_NAME = /^[A-Za-z0-9_-]/;
-const BEFORE_PICK = /[A-Za-z0-9_@/\\.+-]/;
+export { pickIntact, pickStands };
 
 export interface PickState {
   readonly picks: readonly Picked[];
@@ -30,41 +30,6 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 
 export const EMPTY_PICKS: PickState = { picks: [], lapsed: [] };
 const EMPTY_STATE: InternalPickState = { picks: [], lapsed: [], forced: EMPTY_SET };
-
-const isWholeLink = (text: string): boolean =>
-  (text.startsWith("[") && text.endsWith(")"))
-  || (text.startsWith("[[") && text.endsWith("]]"));
-
-function oddBackslashesBefore(doc: Text, pos: number): boolean {
-  let count = 0;
-  let at = pos;
-  while (at > 0 && doc.sliceString(at - 1, at) === "\\") {
-    count++;
-    at--;
-  }
-  return (count & 1) === 1;
-}
-
-export const pickIntact = (doc: Text, { from, to, text }: Picked): boolean =>
-  from >= 0
-  && from < to
-  && to <= doc.length
-  && doc.sliceString(from, to) === text;
-
-export const pickStands = (doc: Text, pick: Picked): boolean => {
-  if (!pickIntact(doc, pick)) return false;
-  if (isWholeLink(pick.text)) {
-    if (pick.from === 0) return true;
-    const prev = doc.sliceString(pick.from - 1, pick.from);
-    if (prev === "\\") return !oddBackslashesBefore(doc, pick.from);
-    if (prev === "!") return oddBackslashesBefore(doc, pick.from - 1);
-    return true;
-  }
-  return (
-    (pick.from === 0 || !BEFORE_PICK.test(doc.sliceString(pick.from - 1, pick.from)))
-    && !LONGER_NAME.test(doc.sliceString(pick.to, pick.to + 1))
-  );
-};
 
 export function partitionPicks(
   doc: Text,

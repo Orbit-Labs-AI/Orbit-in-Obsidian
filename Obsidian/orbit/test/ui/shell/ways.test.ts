@@ -10,6 +10,7 @@ import { taken } from "../../../src/ui/shell/stage.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { ask, frontOf, goes, hotkeysOf, intoMenu, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../dom-host.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
 const plain = operation({ ...read, id: "t.plain", name: words("Plain"), input: shape({ id: maybe(text(9)) }) });
@@ -41,10 +42,10 @@ const guardModule: Module = { of: guard, load: async () => ({ default: implement
 } })) }) };
 const run = (found: ReturnType<typeof ask>) => { assert.ok(!(found instanceof Refusal)); return found(undefined); };
 
-async function open() {
+async function open(part = module) {
   denied = [];
-  const world = new World(5), mac = new Device(world, [module, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
-  const orbit = await world.finish(Orbit.open(mac.host(), [module, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
+  const world = new World(5), mac = new Device(world, [part, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
+  const orbit = await world.finish(Orbit.open(mac.host(), [part, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
   let all: readonly AnyWay[] = [];
   orbit.me.items(point, items => { all = items; });
   await world.finish(orbit.still());
@@ -64,6 +65,27 @@ test("a way runs its operation, opens the dialog that asks for what is missing, 
     const found = ask(offers, named(way), about);
     assert.equal(found instanceof Refusal && found.reason, reason, way);
   }
+});
+
+test("one press shows progress until a late module starts and runs its command once", async t => {
+  const ui = domHost(), ready = Promise.withResolvers<void>();
+  t.after(ui.dispose);
+  const { world, orbit, offers, named } = await open({ of, async load() { await ready.promise; return module.load(); } });
+  const go = goes(offers, named("t.plain"));
+  assert.ok(!(go instanceof Refusal));
+  const done = go(undefined, ui.ground);
+  const busy = () => !!ui.win.document.querySelector(".orbit-loading-state-inline");
+  assert.ok(!busy());
+  ui.clock.pass(500);
+  await world.run(world.now + 500);
+  assert.equal(orbit.part(of.id).state, "starting");
+  const loading = busy();
+  ready.resolve();
+  await world.finish(done);
+  assert.deepEqual(did.splice(0), [{}]);
+  assert.ok(loading, "the command showed no progress while its module was starting");
+  assert.ok(!busy());
+  await world.finish(orbit.close());
 });
 
 test("rights are asked with exactly the input of the way, also for a menu", async () => {

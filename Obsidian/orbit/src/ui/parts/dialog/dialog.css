@@ -11,7 +11,6 @@
   }
 
   .orbit-dialog {
-    --orbit-head-height: 0px;
     --orbit-tools: 1;
     position: absolute;
     pointer-events: auto;
@@ -158,6 +157,11 @@
     margin-inline: -11px;
   }
 
+  .orbit-dialog-title .orbit-text,
+  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
+    margin-inline-end: 0;
+  }
+
   .orbit-dialog-text .orbit-text {
     max-inline-size: 722px;
   }
@@ -246,7 +250,8 @@
   }
 
   .orbit-dialog[data-short] {
-    padding-block-start: calc(var(--orbit-target) + 8px);
+    --orbit-bar-height: calc(var(--orbit-target) + 8px);
+    padding-block-start: var(--orbit-bar-height);
   }
 
   .orbit-dialog[data-short] .orbit-dialog-inside {
@@ -254,56 +259,46 @@
     scroll-padding-block: 8px;
   }
 
-  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-inside {
-    scroll-padding-block-start: var(--orbit-head-height, 0px);
+  .orbit-dialog[data-short]:is([data-shallow], :has(.orbit-thread-foot[data-shallow])) .orbit-dialog-inside {
+    position: relative;
+    margin-block-start: calc(-1 * var(--orbit-bar-height));
+    padding-block-start: var(--orbit-bar-height);
   }
 
   .orbit-dialog[data-short] .orbit-dialog-head {
-    grid-template: "title tools" auto / minmax(0, 1fr) minmax(var(--orbit-tools-width), auto);
     padding-block-start: 4px;
-  }
-
-  .orbit-dialog[data-short][data-keeps-head] {
-    contain: layout;
-  }
-
-  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-head {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 3;
-    background: var(--orbit-ground);
-  }
-
-  .orbit-dialog[data-short] .orbit-dialog-head[data-leads] {
-    grid-template-areas: "path tools" "title title";
-  }
-
-  .orbit-dialog[data-short] .orbit-dialog-head[data-stack] {
-    grid-template: "title" auto "tools" auto / minmax(0, 1fr);
-    column-gap: 0;
-  }
-
-  .orbit-dialog[data-short] .orbit-dialog-head[data-stack][data-leads] {
-    grid-template-areas: "path" "title" "tools";
-  }
-
-  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-controls {
-    position: fixed;
   }
 
   .orbit-dialog[data-short] .orbit-dialog-controls {
     position: absolute;
-    inset: 0 0 auto 0;
+    inset: 0 0 auto;
     z-index: 4;
     align-items: center;
-    block-size: calc(var(--orbit-target) + 8px);
-    padding: 4px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
+    block-size: var(--orbit-bar-height);
+    padding: 4px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2)) 4px 24px;
     border-radius: var(--orbit-round) var(--orbit-round) 0 0;
     background: var(--orbit-ground);
   }
 
   .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
-    padding-inline-end: max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
+    padding-inline: 20px max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
+  }
+
+  .orbit-dialog-controls > .orbit-button {
+    flex: 1;
+    justify-content: start;
+    color: inherit;
+    font-weight: 600;
+  }
+
+  .orbit-dialog-controls .orbit-button-words {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .orbit-dialog-controls .orbit-dialog-tools {
+    flex: 0 0 min(50%, var(--orbit-tools-width));
   }
 
   .orbit-dialog[data-short] .orbit-dialog-pages,

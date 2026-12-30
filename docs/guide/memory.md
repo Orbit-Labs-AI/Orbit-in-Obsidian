@@ -2,18 +2,18 @@
 
 English | [简体中文](memory.zh-CN.md)
 
-Run **Open Memory** from the command palette to see what Orbit remembers about you and your projects. New memories are private by default. Agents can look them up, and Orbit can include relevant ones with a question. **Most memories per question** sets the limit.
+Run **Open Memory** to see what Orbit remembers about you and your projects. New entries are private by default. Agents can look them up. Two separate settings control what goes into a question and what gets saved after an answer. Both start on.
 
 ## Look at a memory and its source
 
 Use **Subject** to choose a person, project, time or custom subject. Switch from **Current** to **Timeline** to see when entries began and ended. **New from agents** counts what your agents have added since you last checked.
 
-- Below a chat answer, expand the source list to open a memory that went with the question.
+- Expand the sources below a chat answer to see which memories went with your question. **Memories sent with questions** lets Orbit include relevant sentences, up to 3,000 characters in total. **Most memories per question** defaults to 12 and accepts 1 to 40.
 - On a memory row, choose **Sources** and follow the note link to compare the quote with the original. **Needs a look** finds entries where the quoted text changed or the source disappeared. If the memory still holds, choose **Still true** to clear the mark.
 - To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. You can also use **Add memory** in Memory or on a project or task. **Remember this** also appears below comments.
-- Choose **Sum up** to draft a question in chat about the selected entries, or the current page if nothing is selected. Review it before sending. To keep the answer, choose **Remember this** below it.
+- Choose **Sum up** to draft a private chat question about selected memories, or the current page if none are selected. Orbit includes the sentences in order, without details or source quotes, within the same limits. Check before sending. **Remember this** saves the answer. Shared questions don’t include your selection.
 
-With **Automatic memories of agents** on, an agent answering you can save up to 5 memories per answer and 20 per day. The “Remembered” line below the answer offers **Undo** and **Change**. Turn the setting off to stop automatic saving.
+With **Automatic memories of agents** on, an agent answering you can save memories from verified source text, up to 5 per answer and 20 per day. Use **Undo** or **Change** below the answer. Turn this setting off to stop automatic saving.
 
 ## Correct it, or let it be forgotten
 
@@ -23,7 +23,9 @@ Select two or more entries and choose **Merge** to write one sentence that keeps
 
 **Forget** also removes summaries based on the entry. Review the list when it appears. **Undo** can restore the entries. Agents cannot save a forgotten memory again unless you add it back yourself. Orbit cannot erase Git history, sync versions, backups or copies on offline devices.
 
-Where sharing is available, **Share** lets others in the workspace read the entry. **Use in shared answers** keeps it private but can reveal its contents in an answer. You can forget or merge only your own shared entries. Other authors’ summaries stay. Merge private and shared entries separately.
+Where available, **Share** lets others read and correct an entry. Check the text and details before sharing: Orbit omits private source links and quotes, but your own words may reveal them. If the entry changes, check it again before sharing or withdrawing it. Only authors can remove or merge their own shared entries. Other authors’ summaries stay. Merge private and shared entries separately.
+
+**Use in shared answers** keeps a memory private but lets your agent reveal its sentence in an answer, without the details or sources. Subject restrictions still apply. Only you see the indication that it was used.
 
 ## Add a dimension of your own
 

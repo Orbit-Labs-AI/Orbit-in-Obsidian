@@ -1,3 +1,8 @@
+import { limits } from "../contracts/alphaino.ts";
+import { anchors } from "../contracts/anchor.ts";
+import type { Handle } from "../contracts/ask.ts";
+import { ensureFile, fileRegister } from "../contracts/document.ts";
+import { Refusal, type Item, type Point, type Stay } from "../kernel/index.ts";
 import { h } from "./component.ts";
 import type { Picked, Screens } from "./host.ts";
 import { roomOf, watchRoom } from "./layers.ts";
@@ -6,6 +11,39 @@ import { mount } from "./mount.ts";
 import { Button } from "./parts/button/button.ts";
 import { clamp, px } from "./place.ts";
 import type { Words } from "./words.ts";
+
+function firstCode<T>(stay: Stay, point: Point<Record<string, never>, T>) {
+  let item: Item<Record<string, never>, T> | undefined;
+  const stop = stay.items(point, items => { item = items[0]; });
+  stop();
+  return item?.code ?? item?.load();
+}
+
+const selectAgain = () => new Refusal("unproven", {
+  en: "Orbit couldn’t locate the selected text. Select the passage again.",
+  zh: "Orbit 无法确定所选文字的位置，请重新选择这段文字。",
+});
+
+export async function noteSubjects(stay: Stay, path: string, picked: Picked | null): Promise<readonly Handle[]> {
+  const text = picked?.text ?? "", spans = picked?.spans.map(({ from, to }) => ({ from, to })) ?? [];
+  if (picked && (picked.path !== path || !spans.length || spans.length > limits.along || spans.some(({ from, to }) =>
+    !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > text.length || !text.slice(from, to).trim()))) throw selectAgain();
+  const reader = picked ? await firstCode(stay, anchors) : undefined;
+  if (picked && !reader) throw selectAgain();
+  const register = await firstCode(stay, fileRegister);
+  const file = register?.keyOf(path, stay) ?? (await stay.call(ensureFile, { path })).out.file;
+  if (!reader) return [{ on: { to: "file", file }, seen: null, words: null, why: "here" }];
+  const snapshot = reader.see(file, text);
+  if (snapshot.text !== text) throw selectAgain();
+  return Promise.all(spans.map(async (span): Promise<Handle> => {
+    const { file: located, read } = await reader.read(file, snapshot.version, span).catch((error: unknown) => {
+      if (error instanceof Refusal && (error.reason === "stale" || error.reason === "unproven")) throw selectAgain();
+      throw error;
+    });
+    if (located !== file || read.version !== snapshot.version || read.span?.from !== span.from || read.span.to !== span.to) throw selectAgain();
+    return { on: { to: "place", place: read.place }, seen: read.version, words: text.slice(span.from, span.to), why: "here" };
+  }));
+}
 
 const menuGap = 80, target = 44, inset = 12;
 

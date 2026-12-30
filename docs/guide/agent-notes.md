@@ -2,31 +2,31 @@
 
 English | [简体中文](agent-notes.zh-CN.md)
 
-A review records whether one version of a note is good as it stands or needs changes. Orbit ties the record to the note itself, so renaming the note keeps its review attached, and keeps the reviewed text so later edits show up without Git.
+Run **Open the inbox** and select a note under **To review**. Read the current version before approving it or asking for changes. Your decision stays with the note even if you rename it.
 
 ## Find what waits for your review
 
-Use **Inbox** to see notes waiting for you after an agent writes or when you want to clear your queue. Agents can submit a note with a short summary, list open reviews, and ask Orbit to offer you a note.
+Open **Inbox** from the ribbon or command palette, including on your phone. A private note opens in a review dialog. After you open this version on this device, the row also offers **Approve** or **Approve again**. On a computer, run **Show notes to review in the panes** to browse the list by keyboard. Run it again to restore the file list.
 
-- Open **Inbox** from the ribbon or run **Open the inbox** in the command palette. Waiting notes appear under **To review** (edited approved notes appear 5 minutes after the edit). Select an entry to open the note (or its dialog if the note is private). Once you have opened that exact version on this device, **Approve** (or **Approve again**) also appears on the row.
-- To submit a note yourself, open it and run **Submit for review** from the command palette or the note's file menu. Submitting the same version with the same summary while it is **Needs review** or **Revised, ready for re-review** keeps the current round. An unchanged **Approved** note cannot be submitted again; start a new round with **Reopen**.
-- When an agent asks to show you a note, Orbit shows **Your agent wants to show you this note for review** with **Open note**. Private notes and internal paths are refused.
+An agent can list pending reviews or submit notes with a summary covering up to 20 related notes, tasks and decisions. It reports why it skipped a note. If you see **Your agent wants to show you this note for review**, choose **Open note**. This invitation and **Copy link** in the note or dialog work only for shared notes, not private or internal paths.
+
+To submit a note yourself, choose **Submit for review** from the command palette or file menu. During **Needs review** or **Revised, ready for re-review**, resubmitting the same version and summary keeps the current round. You can’t resubmit an unchanged approved note.
 
 ## Approve it, or send it back
 
-Read the note first, then answer from the single line above it (in Live Preview or Reading mode, without editing your Markdown) or from its dialog. Only a personal press counts: agents cannot approve, request changes, reopen, or undo your decision. Pressing an action on the line offers **Undo** while nothing newer has changed.
+In Live Preview or Reading mode, use the review line above the note. It doesn’t change your Markdown. Look under **More** for other actions, or choose **Details** or **What changed** to open the dialog. Only you can decide, reopen or undo your decision.
 
-1. To approve the version on screen, press **Approve** on the line above the note when it first waits, or open **More** and press **Approve** (on a revision) or **Approve again** (after editing an approved note). You can also press **Approve** or **Approve again** inside the dialog (opened via **What changed** or **Details**), or run **Approve** from the command palette. Orbit saves the note text from that moment.
-2. To request edits with a reason, open **More** on the line above the note and press **Request changes**, write what must change under **What should change?**, and press **Request changes** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux). You can do the same inside the dialog: press **Request changes** (or open **More** if changes were already requested), fill in **What should change?**, and submit. A blank reason is refused unless you have written a comment or reply on the note since this round began.
+- Choose **Approve**, or **Approve again** if you’re checking a change after approval. You can also run **Approve** from the command palette.
+- Choose **Request changes**, fill in **What should change?** and press **Request changes** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux). You may leave the reason blank only if you’ve commented or replied on the note during this round.
 
-If you decide on two devices at the same time, both answers stay on record. The answer for the newer version holds, and **Another device also decided** appears on the line above the note. On the exact same version, **Request changes** holds over **Approve**.
+The review line offers **Undo** until a later change prevents it. If you see **Another device also decided**, Orbit kept both decisions. The decision on the current version takes priority, otherwise the newer version wins. For the same version, a request for changes takes priority over approval.
 
 ## When it was changed afterwards
 
-Each review tracks rounds through **Needs review**, **Changes requested**, **Revised, ready for re-review**, **Approved**, and **Approved, changed since**. The line above the note, the dialog, and **Inbox** reflect the same state; folded sections inside the dialog hold **Comments** written since the review began and **History** by round.
+- After **Changes requested**, you or the agent can edit the note and choose **Mark revised** to start the next round. In the dialog, expand **Comments** for discussion since the review began and **History** for earlier rounds and decisions.
+- Editing the body or a non-exempt property, even outside Obsidian, changes **Approved** to **Approved, changed since**. The note returns to the inbox 5 minutes after the last edit. Deleting it ends the approval.
+- Changes only to **Review-exempt properties** don’t affect approval. The defaults are `Status`, `Reviewer`, `updated` and `modified`. Orbit also ignores line endings, the byte order mark and its own older colored status line. It hides that line without deleting it. Text you write in its place stays visible and counts as an edit.
 
-- After you or your agent edits a note marked **Changes requested**, press **Mark revised** on the line above the note or inside its dialog (an agent can mark it revised too) to start the next round.
-- When a note is **Approved, changed since**, or waits again after an earlier answer, press **What changed** on the line above the note to compare **The version you reviewed** (or **The approved version**) with **The version now**, then approve or request changes. If only properties changed, a sentence above the comparison names them. **Inbox** omits the quick approval button on any version you have not yet opened on this device so you inspect the note first.
-- Editing the note text or its properties (including edits outside Obsidian) turns **Approved** into **Approved, changed since**, and deleting the note ends the approval. Line endings, the byte order mark, and the coloured line left by earlier builds of Orbit do not end an approval; Orbit hides that old line where its own line stands (without removing it from the file), while words written in its place stay visible and count as a change.
-- To start a new round on an **Approved** or **Approved, changed since** note, open **More** on the line above the note (or **More** inside its dialog) and press **Reopen**, or run **Reopen review** from the command palette.
-- To stop waiting for review, open **More** on the line above the note (or **More** inside its dialog) and press **Withdraw review**. Earlier answers and rounds stay, and **Undo** on the line takes the withdrawal back while nothing newer has changed.
+Use **What changed** to compare **The version you reviewed** or **The approved version** with **The version now**, even without Git. Orbit names the properties if only those changed. It records the decision but saves text for comparison only up to 2,000,000 characters. If the note is longer or the text hasn’t synced yet, the dialog explains why it can’t compare versions.
+
+To start a new round after approval, choose **Reopen** under **More** or run **Reopen review**. To stop a pending review, choose **Withdraw review** under **More**. Earlier rounds and answers stay in the history.
