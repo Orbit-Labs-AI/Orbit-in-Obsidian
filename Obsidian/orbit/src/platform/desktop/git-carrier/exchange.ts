@@ -139,7 +139,7 @@ export class Exchange {
   #conversions = new Conversions();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
-  readonly #picks = new Map<string, { version: string; action: HeldAction; why?: HeldWhy; applied: boolean }>();
+  readonly #picks = new Map<string, { version: string; action: HeldAction; why?: HeldWhy; applied: boolean; group: readonly string[] }>();
   readonly #origins = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] }>();
   readonly #logTrees = new Map<string, string | null>();
   readonly #sshAuthors = new Map<string, string | null>();
@@ -362,6 +362,10 @@ export class Exchange {
           await this.#bring(signal);
           if (!this.#apart.size && !this.waiting) await copy.follow(signal);
           if (!this.#newLog || ![...this.held.values()].includes("unexpected")) return;
+        }
+        if (tries === 4 && this.#withdrawTakeBacks(true)) {
+          await this.#plan(signal);
+          return;
         }
         if (tries === 5) throw new GitError("rejected");
         await pause(tries);
@@ -715,26 +719,36 @@ export class Exchange {
   async choose(path: string, version: string, action: HeldAction, run: () => Promise<void>) {
     const reason = this.held.get(path);
     const offered = this.choices(path);
-    if (!offered || offered.version !== version || !offered.actions.some(one => one === action) || this.#picks.has(path) || !await this.#is.folder.unchanged(path)) return false;
-    const targets = reason === "incoming-rights"
-      ? [...new Set([path, ...(this.#is.guard.incomingInfo?.(path)?.group ?? [])])].filter(member => this.held.get(member) === "incoming-rights")
+    if (!offered || offered.version !== version || !offered.actions.some(one => one === action)) return false;
+    const group = reason === "incoming-rights"
+      ? [...new Set([path, ...(this.#is.guard.incomingInfo?.(path)?.group ?? [])])]
       : [path];
-    for (const member of targets) {
-      if (member !== path && (this.#picks.has(member) || !await this.#is.folder.unchanged(member))) return false;
-    }
-    const picks = targets.map(member => [member, { version: this.#version(member), action, ...(reason && { why: reason }), applied: false }] as const);
+    const picks = group.map(member => [member, { version: this.#version(member), action, ...(reason && { why: reason }), applied: false, group }] as const);
+    for (const member of group) if (!await this.#is.folder.unchanged(member)) return false;
+    if (picks.some(([member, pick]) => this.#picks.has(member) || this.held.get(member) !== reason || pick.version !== this.#version(member))) return false;
     for (const [member, pick] of picks) this.#picks.set(member, pick);
     try {
       await run();
       return picks.every(([, pick]) => pick.applied);
     } finally {
-      for (const [member] of picks) this.#picks.delete(member);
+      for (const [member, pick] of picks) if (this.#picks.get(member) === pick) this.#picks.delete(member);
     }
+  }
+
+  #withdrawTakeBacks(exhausted: boolean) {
+    let withdrawn = false;
+    for (const [path, pick] of this.#picks) {
+      if (pick.applied || pick.why !== "incoming-rights" || pick.action !== "send") continue;
+      if (!exhausted && pick.version === this.#version(path)) continue;
+      for (const member of pick.group) this.#picks.delete(member);
+      withdrawn = true;
+    }
+    return withdrawn;
   }
 
   #takingBack(path: string) {
     const pick = this.#picks.get(path);
-    return pick?.why === "incoming-rights" && pick.action === "send" && pick.version === this.#version(path);
+    return pick?.why === "incoming-rights" && pick.action === "send" && pick.version === this.#version(path) ? pick : undefined;
   }
 
   #way(path: string) {
@@ -811,6 +825,7 @@ export class Exchange {
   }
 
   async #plan(signal: AbortSignal) {
+    this.#withdrawTakeBacks(false);
     this.#aside.clear();
     this.#conversions = new Conversions();
     const { folder } = this.#is;
@@ -1128,6 +1143,10 @@ export class Exchange {
       history = undefined;
       if (!selected.length && !checked) continue;
       const outbound: Page[] = [...selected];
+      if (this.#picks.size) {
+        const included = new Set(outbound.map(page => page.path));
+        if (outbound.some(({ path }) => this.#takingBack(path)?.group.some(member => !included.has(member)))) continue;
+      }
       const nonLogs = outbound.filter(page => !page.path.startsWith(logFolder));
       if (nonLogs.length && this.#is.guard.attestOutgoing) {
         const attested = await this.#is.guard.attestOutgoing({

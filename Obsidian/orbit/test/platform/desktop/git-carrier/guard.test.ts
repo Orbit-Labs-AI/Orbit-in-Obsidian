@@ -153,6 +153,46 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
   assert.equal(await s.there("Plan.md"), "pending");
 });
 
+for (const stop of ["restart", "five vetoes"] as const) {
+  test("take-back interrupted by " + stop + " keeps the original question and sends nothing", { tags: ["sync.skipped-files"] }, async t => {
+    const path = "Finance/Budget.md", record = "Orbit-Ob/log/ann/receipt.jsonl";
+    const s = await shared(t, { [path]: "maintainer" }), b = await s.add("Bob");
+    const { guard } = asked((file, way) => way === "coming" && file.path === path ? "incoming-rights" : undefined);
+    let stopped: Promise<void> | undefined, attempts = 0, pending = false;
+    const a = await s.add("Ann", {
+      guard: {
+        ...guard,
+        async attestOutgoing(batch) {
+          if (!batch.files.some(file => file.path === path)) return null;
+          pending = true;
+          attempts++;
+          await a.write(record, "receipt " + attempts);
+          return { device: "ann" };
+        },
+      },
+      passed(step) {
+        if (!pending || step !== "built") return;
+        pending = false;
+        if (stop === "restart") stopped = a.stop();
+        else a.carrier.touched(record);
+      },
+    });
+    await a.now();
+    await b.write(path, "member");
+    await b.now();
+    await a.now();
+    const version = a.carrier.choices(path)!.version;
+    assert.equal(await a.carrier.choose(path, version, "send", t.signal), false);
+    await stopped;
+    const current = stopped ? await s.open("Ann", { guard }) : a;
+    if (stopped) { await current.now(); await current.now(); }
+    assert.deepEqual([attempts, current.carrier.place(path)?.why], [stop === "restart" ? 1 : 5, "incoming-rights"]);
+    assert.equal(current.carrier.choices(path)?.version, version);
+    assert.equal(await current.read(path), "maintainer");
+    assert.equal(await s.there(path), "member");
+  });
+}
+
 test("a spurious saved checkout never hides the incoming decision after restart", { tags: ["sync.skipped-files"] }, async t => {
   const path = "Finance/Budget.md", s = await shared(t, { [path]: "maintainer" });
   const { guard } = asked((file, way) => way === "coming" && file.path === path ? "incoming-rights" : undefined);

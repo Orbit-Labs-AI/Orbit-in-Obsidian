@@ -147,6 +147,7 @@ interface Seat {
   read(path: string): Promise<string | null>;
   remove(path: string): Promise<void>;
   sync(): Promise<void>;
+  onNextBuild(work: () => Promise<void>): void;
   press<I, O>(operation: Operation<I, O, never>, input: NoInfer<I>, options?: Options): Promise<O>;
   git(...args: string[]): Promise<string>;
   close(): Promise<void>;
@@ -212,7 +213,14 @@ async function openTeamWorld(
         signal.addEventListener("abort", () => { if (notifyLog === changed) notifyLog = undefined; }, { once: true });
       },
     };
+    let beforePush: (() => Promise<void>) | undefined;
     const carrier = new GitCarrier({
+      passed(step) {
+        if (step !== "built") return;
+        const work = beforePush;
+        beforePush = undefined;
+        return work?.();
+      },
       root,
       configDir: ".obsidian",
       deviceDir: async () => deviceDir,
@@ -327,6 +335,7 @@ async function openTeamWorld(
         await diskFiles.refresh();
         carrier.touched(path, { deleted: true });
       },
+      onNextBuild(work) { beforePush = work; },
       async sync() {
         await orbit.still();
         await orbit.store.log.settle();
@@ -575,9 +584,7 @@ test("when a rule and an edit cross, every device judges by the rule that stood 
   assert.equal(carol.carrier.place("Notes/Plan.md")?.at, "held-back");
 });
 
-test("an arriving rename into a locked folder holds both ends without losing a word", {
-  tags: ["access.enforce", "access.wait-together"],
-}, async t => {
+async function heldRename(t: TestContext) {
   const { world, alice } = await setupTeam(t, {
     "Locked/Seed.md": "Locked seed\n",
     "Open/Draft.md": "Do not lose a word\n",
@@ -596,7 +603,31 @@ test("an arriving rename into a locked folder holds both ends without losing a w
   assert.equal(await alice.read("Locked/Draft.md"), null);
   assert.equal(alice.carrier.place("Open/Draft.md")?.at, "held-back");
   assert.equal(alice.carrier.place("Locked/Draft.md")?.at, "held-back");
+  return { world, alice };
+}
 
+test("editing one end of a held rename before push invalidates the whole take-back decision", {
+  tags: ["access.enforce", "access.wait-together"],
+}, async t => {
+  const { world, alice } = await heldRename(t);
+  const path = "Open/Draft.md", other = "Locked/Draft.md";
+  const target = (await alice.press(syncHeld, {})).files.find(row => row.path === path);
+  assert.ok(target?.actions.includes("send"));
+  alice.onNextBuild(() => alice.write(path, "Edited during the decision\n"));
+  const answer = await alice.press(syncChoose, { path, version: target.version, action: "send" });
+  assert.equal(answer.accepted, false);
+  await alice.sync();
+  assert.equal(await world.there(other), "Do not lose a word");
+  assert.equal(await world.there(path), null);
+  assert.equal(await alice.read(path), "Edited during the decision\n");
+  assert.equal(await alice.read(other), null);
+  for (const name of [path, other]) assert.equal(alice.carrier.place(name)?.why, "incoming-rights");
+});
+
+test("an arriving rename into a locked folder holds both ends without losing a word", {
+  tags: ["access.enforce", "access.wait-together"],
+}, async t => {
+  const { world, alice } = await heldRename(t);
   const held = await alice.press(syncHeld, {});
   const target = held.files.find(row => row.path === "Locked/Draft.md" || row.path === "Open/Draft.md");
   assert.ok(target && target.actions.includes("send"));
