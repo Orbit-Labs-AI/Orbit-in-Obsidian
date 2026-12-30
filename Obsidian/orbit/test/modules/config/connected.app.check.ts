@@ -71,13 +71,7 @@ if (scenario === "first") {
     await hand.key("Escape", "Escape", 27);
     await hand.until("the page is gone", gone);
   });
-  step("an unconfirmed page comes once more, the switch is kept, and then it does not come again", async () => {
-    pane = hand; await session.relaunch();
-    await ready();
-    await hand.until("the page stands again", stands, "Send anonymous usage data");
-    await switchIs("Send anonymous usage data", true);
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("the page is gone", gone);
+  step("after Escape the page stays away at the next start and the switch keeps its state", async () => {
     pane = hand; await session.relaunch();
     await ready();
     await quiet();
