@@ -296,7 +296,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         !!plan.repositories.length && h(Picker, {
           label: words.repository, value: repoState, options: plan.repositories.map(id => ({ id, label: asWritten(id) })),
         }),
-        h(PlainField, { label: words.prTitle, value: titleState }),
+        h(WritingField, { label: words.prTitle, value: titleState, lines: "one" }),
         pull && [
           h(PlainField, { label: words.path, value: toState }),
           !!plan.pulls.length && h(Picker, { label: words.into, value: intoState, options: [
