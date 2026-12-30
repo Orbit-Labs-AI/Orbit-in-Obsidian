@@ -16,7 +16,7 @@ flowchart LR
 
 Use `accent` for the theme color, `ok` for green, `warn` for yellow, `crit` for red and `muted` for a dashed gray outline. Data series use eight colors.
 
-In **Writing and export**, open **Advanced settings**, then **Diagrams**. **Use Orbit theme for diagrams** follows light and dark themes. Turn it off for each diagram’s default colors. You can also set **Diagram full-size button** and, where available, **Scale diagrams to fit width**. The arrow beside a setting restores its default. Diagrams redraw automatically.
+In **Writing and export**, open **Advanced settings**, then **Diagrams**. **Use Orbit theme for diagrams** follows light and dark themes. Turn it off for each diagram’s default colors. You can also set **Diagram full-size button** and, where available, **Scale diagrams to fit width**. The arrow beside a setting restores its default. Diagrams redraw automatically. To refresh all open diagrams without changing these settings, press **Redraw**.
 
 ## Draw a heatmap
 

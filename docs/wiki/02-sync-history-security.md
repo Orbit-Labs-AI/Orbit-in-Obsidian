@@ -446,7 +446,7 @@ The sync page lists the files and, if known, the source device. Choose **Restore
 
 Before replacing or setting aside a file, Orbit keeps a complete local copy for 30 days, up to 512 MiB or 20,000 versions. Copies are separate per person, never sync and survive clock changes. Ordinary typing creates no extra copy. If a copy cannot fit, Orbit refuses the replacement.
 
-You can list, inspect and restore copies. Restore saves the current file first. If a note cannot be repaired safely after an interruption, Orbit offers its full copy by name.
+Even after a notice is gone, open **Maintenance** in Orbit settings. Beside **Local file copies**, choose **Browse**, then **Show copies**. Filter a page by path and select a version to preview it as plain text when available. Save and close the note, then choose **Restore** and confirm the path and time. Orbit keeps the current file before restoring the complete copy. If a note cannot be repaired safely after an interruption, Orbit offers its full copy by name.
 
 ### Team files and maintainers
 

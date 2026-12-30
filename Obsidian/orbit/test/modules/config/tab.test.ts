@@ -14,6 +14,10 @@ import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
 import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
+import { finder } from "../../../src/modules/config/finder.ts";
+import { collapseMargin, showInMargin } from "../../../src/contracts/comment.ts";
+import { folderSetting, folderTemplates } from "../../../src/contracts/template.ts";
+import { renderTabPageInto } from "./harness.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import {
@@ -177,7 +181,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
     "config.keep-own-appearance",
     "layout.status-bar-entries",
     "comment.show-in-margin",
-    "comment.auto-collapse-margin",
+    "comment.collapse-margin",
     "card.paste-as-card",
     "card.fetch-online",
     "card.show-in",
@@ -212,7 +216,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   const writingFold = writingSolo.groups.find(g => g.id === "writing.fold");
   assert.ok(writingFold && writingFold.look === "advanced");
   assert.equal(writingFold.rows[0]?.id, "writing.advanced");
-  assert.ok(writingSolo.groups.find(g => g.id === "writing/comments")?.rows.some(r => r.id === "comment.auto-collapse-margin"), "the row of an advanced group stands behind the fold, in its own group");
+  assert.ok(writingSolo.groups.find(g => g.id === "writing/comments")?.rows.some(r => r.id === "comment.collapse-margin"), "the row of an advanced group stands behind the fold, in its own group");
 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
@@ -331,6 +335,165 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.activeModuleListeners, 0);
   assert.equal(standin.stats.activePartListeners, 0);
   assert.equal(standin.stats.activeSettingListeners, 0);
+});
+
+function writingPage(env: ReturnType<typeof domHost>, stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting, main: Setting) {
+  const modules: ModuleState[] = [{ id: setting.id.split(".")[0]!, name: setting.name, what: setting.what, state: "running", takes: [], settings: [main, setting] }];
+  const writing = buildTabGroups({ host: env.host, stay, modules }).flatMap(group => group.rows).filter(isPage).find(page => page.id === "writing");
+  assert.ok(writing, `${setting.id} belongs on Writing and export`);
+  const find = finder({ env: { workspace: stay.workspace, form: stay.form }, modules, pages: new Set([writing.id]), commands: [] });
+  for (const words of [setting.name.en, setting.name.zh]) {
+    assert.ok(find(words).hits.some(hit => hit.kind === "setting" && hit.of.id === setting.id), words);
+  }
+  const box = env.dom.document.body;
+  const stop = renderTabPageInto(box, writing);
+  box.querySelector<HTMLButtonElement>(".orbit-setting-fold")!.click();
+  env.flushFrames();
+  return stop;
+}
+
+function folderForm(env: ReturnType<typeof domHost>) {
+  const box = env.dom.document.body, id = folderTemplates.id;
+  const row = () => box.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
+  const field = (index: number) => row().querySelectorAll<HTMLInputElement>("input")[index]!;
+  const enter = (index: number, value: string) => {
+    const input = field(index);
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+  };
+  const settle = async () => { await new Promise<void>(done => setImmediate(done)); env.flushFrames(); };
+  const press = async (label: string) => {
+    await settle();
+    const action = [...row().querySelectorAll("button")].find(button => button.textContent === label);
+    assert.ok(action, label);
+    action.click();
+    await settle();
+  };
+  return { row, field, enter, press, settle };
+}
+
+test("Writing submits the pair with Enter and cancels an edit with Escape without catching composition", async t => {
+  const env = domHost(), stand = createStandinStay({ workspace: { kind: "team", role: "maintainer", name: "Harbour" } });
+  const stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  t.after(() => { stop(); env.dispose(); });
+  const { enter, field, press, settle } = folderForm(env);
+  const key = (key: string, isComposing = false) => {
+    const event = new env.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing });
+    field(1).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  enter(0, "Daily"); enter(1, "Templates/Day.md");
+  assert.equal(key("Enter", true), false);
+  assert.equal(key("Enter"), true);
+  await settle();
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Day.md" });
+  await press("Edit Daily");
+  enter(1, "Draft.md");
+  assert.equal(key("Escape"), true);
+  await settle();
+  assert.deepEqual([field(0).value, field(1).value], ["", ""]);
+  assert.equal(key("Escape"), false);
+  assert.equal(stand.stats.updateCalls.length, 1);
+});
+
+test("Writing compares existing folder paths with the same normalization used when adding a pair", async t => {
+  const env = domHost(), stand = createStandinStay({ initial: { [folderTemplates.id]: { "Work//Daily": "One.md" } } });
+  const stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  t.after(() => { stop(); env.dispose(); });
+  const { enter, press, row } = folderForm(env);
+  enter(0, "Work/Daily"); enter(1, "Two.md");
+  await press("Add");
+  assert.match(row().textContent ?? "", /already has a template/);
+  assert.equal(stand.stats.updateCalls.length, 0);
+});
+
+test("Writing pairs folders with templates, preserves refused edits and reopens the saved pairs", { tags: ["template.for-folder", "config.search"] }, async t => {
+  const env = domHost();
+  t.after(() => env.dispose());
+  const { id } = folderTemplates;
+  const workspace = { kind: "team", role: "maintainer", name: "Harbour" } as const;
+  let refuseRemoval = false;
+  const stand = createStandinStay({ workspace, refuse: (_, value) => refuseRemoval || JSON.stringify(value).includes("Refused")
+    ? Object.assign(new Error("refused"), { says: { zh: "无法保存。", en: "Save refused." } }) : null });
+  let stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  const { row, field, enter, press, settle } = folderForm(env);
+  await settle();
+  assert.equal(row().querySelectorAll("input").length, 2);
+  for (const [folder, template] of [["Daily", "Templates/Day.md"], ["会议", "Templates/Meeting.md"]] as const) {
+    enter(0, folder); enter(1, template);
+    await press("Add");
+    assert.ok(env.dom.document.activeElement === field(0));
+  }
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Day.md", 会议: "Templates/Meeting.md" });
+  enter(0, "/Daily/"); enter(1, "Templates/Other.md");
+  await press("Add");
+  assert.match(row().textContent ?? "", /already has a template/);
+  assert.equal(stand.stats.updateCalls.length, 2);
+  await press("Cancel");
+  await press("Edit Daily");
+  enter(1, "Refused");
+  await press("Save");
+  assert.match(row().textContent ?? "", /Save refused/);
+  enter(1, "");
+  await press("Save");
+  assert.match(field(1).closest(".orbit-plain-field")?.textContent ?? "", /vault root/i);
+  assert.doesNotMatch(row().textContent ?? "", /Save refused/);
+  enter(1, "Refused");
+  await press("Save");
+  stop();
+  stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.equal(field(0).value, "Daily");
+  assert.equal(field(1).value, "Refused");
+  enter(1, "Templates/Plan.md");
+  await press("Save");
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md", 会议: "Templates/Meeting.md" });
+  refuseRemoval = true;
+  await press("Remove 会议");
+  assert.doesNotMatch(row().textContent ?? "", /Save refused/);
+  assert.equal(stand.stay.setting(folderTemplates)["会议"], "Templates/Meeting.md");
+  refuseRemoval = false;
+  await press("Remove 会议");
+  assert.ok(env.dom.document.activeElement === field(0));
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md" });
+  assert.ok(stand.stats.updateCalls.every(call => call.scope === "team"));
+  stop();
+  const teamSuggested = { [id]: stand.stay.setting(folderTemplates) };
+  const again = createStandinStay({ workspace, teamSuggested });
+  stop = writingPage(env, again.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.match(row().textContent ?? "", /Templates\/Plan\.md/);
+  assert.doesNotMatch(row().textContent ?? "", /\[object Object\]|\{\}|会议/);
+  await press("Back to “no folders”");
+  assert.deepEqual(again.stay.setting(folderTemplates), {});
+  assert.equal(again.stats.updateCalls.at(-1)?.value, null);
+  stop();
+  const member = createStandinStay({ teamSuggested, workspace: { ...workspace, role: "member" } });
+  stop = writingPage(env, member.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.match(row().textContent ?? "", /Templates\/Plan\.md/);
+  assert.equal(row().querySelectorAll("button, input").length, 0);
+  stop();
+});
+
+test("Writing finds automatic margin folding and reopens the switch set on this device", { tags: ["comment.margin", "config.search"] }, async t => {
+  const env = domHost();
+  t.after(() => env.dispose());
+  const stand = createStandinStay();
+  const toggle = () => env.dom.document.querySelector<HTMLButtonElement>(`[data-row-id="${collapseMargin.id}"] [role="switch"]`)!;
+  const stop = writingPage(env, stand.stay, collapseMargin, showInMargin);
+  assert.equal(toggle().getAttribute("aria-checked"), "true");
+  toggle().click();
+  await new Promise<void>(done => setImmediate(done));
+  env.flushFrames();
+  assert.deepEqual(stand.stats.updateCalls, [{ id: collapseMargin.id, value: false, scope: "device" }]);
+  assert.equal(stand.stay.setting(showInMargin), true);
+  stop();
+  const again = createStandinStay({ initial: stand.values() });
+  const close = writingPage(env, again.stay, collapseMargin, showInMargin);
+  assert.equal(toggle().getAttribute("aria-checked"), "false");
+  close();
 });
 
 test("changed settings survive a simulated restart through persistent storage", { tags: ["config.unified-settings"] }, async () => {
