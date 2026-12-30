@@ -59,7 +59,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 #### Comments, messages, decisions and reviews
 
 - When the review status and request cannot both fit above a note, the status shortens. Hover or focus it to see who asked.
-- Expanding a review request in the Inbox shows the requester’s words without repeating who asked.
+- Expanding a review request in the Inbox shows the due date and message, when provided, without repeating who asked.
 - Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
