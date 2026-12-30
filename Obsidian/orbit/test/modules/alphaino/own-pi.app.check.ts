@@ -338,7 +338,7 @@ const steps: [string, () => Promise<void>][] = [
     await shot("agents");
   }],
   ["the terms say who receives it in three normal-weight paragraphs with no extra Close button", async () => {
-    await pressRow(t("内容发送给", "Who receives what you ask"));
+    await pressRow(t("内容发给谁", "Who receives what you ask"));
     await hand.until("the terms dialog", () => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("AlphainO"));
     const termsCheck = await hand.run(() => {
       const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;

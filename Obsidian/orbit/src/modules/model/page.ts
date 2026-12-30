@@ -131,13 +131,13 @@ function modelRows({ now: { choice, terms, blocked, signIn }, payers, models, us
   }, there.length > 1 ? {
     now: used.account, name: { zh: "付费账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })),
   } : { words: called(used.label) });
-  if (terms && blocked?.why !== "consent") row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, {
+  if (terms && blocked?.why !== "consent") row("model.receives", { zh: "内容发给谁", en: "Who receives what you ask" }, {
     zh: terms.here ? "你的问题和相关内容由这台设备处理。" : "你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发送给这个服务商。可以随时查看发送条件，或收回同意。",
     en: terms.here ? "This device processes your questions and their context." : "Your questions, and the notes and pictures that AlphainO reads to answer them, go to this provider. You can read the terms or take your consent back at any time.",
   }, { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } });
   else if (signIn && !blocked) {
     const parsed = piModelOf(choice?.model), company = parsed && piCompany(piProvider(parsed.model));
-    row("model.receives", { zh: "内容发送给", en: "Who receives what you ask" }, company ? {
+    row("model.receives", { zh: "内容发给谁", en: "Who receives what you ask" }, company ? {
       zh: `你的问题，以及 AlphainO 为回答而读到的笔记、说明和图片，会经这台电脑上的 Pi 发送给 ${company}。可以随时查看发送条件。`,
       en: `Your questions, and the notes, instructions and pictures that AlphainO reads to answer them, go to ${company} through Pi on this computer. You can read the terms at any time.`,
     } : {
