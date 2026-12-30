@@ -45,6 +45,10 @@
     -webkit-user-select: none;
   }
 
+  .orbit-selection-action > .orbit-root {
+    container: none;
+  }
+
   .orbit-selection-action .orbit-button {
     min-block-size: 44px;
   }

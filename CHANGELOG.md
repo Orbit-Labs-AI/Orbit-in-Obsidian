@@ -94,6 +94,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - When the review status and request cannot both fit above a note, the status shortens. Hover or focus it to see who asked.
 - Expanding a review request in the Inbox shows the due date and message, when provided, without repeating who asked.
 - Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- On phones, the Comment button for selected text stays fully on screen.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
@@ -120,11 +121,13 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - On phones, badge icons in Reading view no longer make the line taller.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
+- Pasted BibTeX entries can now be saved and cited without losing the original citation key.
+- Opening a folder or vault check now switches the note checks sidebar to the requested scope, even when it already shows a note.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
 - Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
-- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
+- Set **Templates of folders** in Settings. Creating an empty note from the folder menu in Obsidian now opens the selected template for preview.
 
 #### AlphainO, agents and connected programs
 

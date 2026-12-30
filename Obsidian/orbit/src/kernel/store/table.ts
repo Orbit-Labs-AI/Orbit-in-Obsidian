@@ -30,7 +30,8 @@ export const freeze = <T>(value: T): T => {
   return value;
 };
 const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
-const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
+const members = (type: Type<any>): type is Type<any> & { readonly member: Type<any> } =>
+  !!type.merges && type.merges !== "words";
 const EMPTY_DIGEST = digest("");
 const long = (head?: Head, device = false) => ({ long: true, length: head?.length ?? 0, digest: typeof head?.value === "string" ? (device ? digest(head.value) : head.value) : EMPTY_DIGEST });
 
@@ -150,10 +151,10 @@ export class Table {
     if (path === GONE) return value === true || value === null;
     if (path.startsWith(ORDER)) return this.#fields.get(path.slice(ORDER.length))?.merges === "each" && (value === null || (Array.isArray(value) && value.every(k => typeof k === "string")));
     const field = first(path), type = this.#fields.get(field);
-    if (!type || Boolean(members(type)) !== (path !== field)) return false;
-    if (path === field) return value === null || type.check(value).ok;
+    if (!type) return false;
+    if (!members(type)) return path === field && (value === null || type.check(value).ok);
     const key = path.slice(field.length + 1);
-    return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
+    return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.member.check(value).ok);
   }
 
   #isPrivate(row: Row): boolean { return this.#order.personal.has(row.last.act); }

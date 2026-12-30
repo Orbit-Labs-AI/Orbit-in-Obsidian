@@ -18,6 +18,7 @@ export interface TemplateHost {
   readonly dayFormat: string;
   readonly timeFormat: string;
   readonly ofFolders: Readonly<Record<string, string>>;
+  takeLocalCreation?(path: string): boolean;
   write(at: number, format: string): string;
 }
 export const templateHost = service<TemplateHost>("template.host", { zh: "这里读不到 Obsidian 的模板设置。", en: "Obsidian's settings for templates can't be read here." }, ["template"]);

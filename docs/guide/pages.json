@@ -548,7 +548,8 @@
           ],
           "says": "What is joined without a word, and what Orbit asks."
         }
-      ]
+      ],
+      "walked": "18add7c06e07"
     },
     {
       "id": "comment",
@@ -648,7 +649,8 @@
           ],
           "says": "What Orbit finds again by itself, what it only offers, and how one chooses the passage anew."
         }
-      ]
+      ],
+      "walked": "d3c6857c0fa4"
     },
     {
       "id": "live-parts",
@@ -746,7 +748,8 @@
           "owns": [],
           "says": "What somebody reads who opens the file elsewhere."
         }
-      ]
+      ],
+      "walked": "05884ef186e0"
     },
     {
       "id": "cards",
@@ -839,7 +842,8 @@
           ],
           "says": "Read the reason, then try again; addresses that are refused on purpose."
         }
-      ]
+      ],
+      "walked": "dbae79e530c4"
     },
     {
       "id": "diagrams",
@@ -925,7 +929,8 @@
           ],
           "says": "Line and column of the mistake, and where one sees them."
         }
-      ]
+      ],
+      "walked": "18add7c06e07"
     },
     {
       "id": "cite",
@@ -1027,7 +1032,8 @@
             "cite.adopt"
           ]
         }
-      ]
+      ],
+      "walked": "18add7c06e07"
     },
     {
       "id": "templates",
@@ -1113,7 +1119,8 @@
           ],
           "says": "What is read, and that its programs are never run."
         }
-      ]
+      ],
+      "walked": "86972d7b4f15"
     },
     {
       "id": "check-note",
@@ -1173,7 +1180,8 @@
             "lint.vault"
           ]
         }
-      ]
+      ],
+      "walked": "6cf9d5208d11"
     },
     {
       "id": "properties",
@@ -1244,7 +1252,8 @@
           ],
           "says": "Preview, choose, run, take back."
         }
-      ]
+      ],
+      "walked": "dbae79e530c4"
     },
     {
       "id": "export",
@@ -1340,7 +1349,8 @@
           "owns": [],
           "says": "The three commonest causes and what to change."
         }
-      ]
+      ],
+      "walked": "5f6dc185ae0f"
     },
     {
       "id": "tasks",

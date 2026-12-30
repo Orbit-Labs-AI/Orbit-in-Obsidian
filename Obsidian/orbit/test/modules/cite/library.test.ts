@@ -16,6 +16,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { entry, read, type Work } from "../../../src/modules/cite/text.ts";
 import { corrections, find, identity, locations, readForCite } from "../../../src/modules/cite/records.ts";
 import { pasteText, signs } from "../../../src/modules/cite/interact.ts";
+import { parseFile } from "../../../src/modules/cite/files.ts";
 
 test("cite.bibliography receives managed notes before the window can provide a stay", { tags: ["cite.bibliography"] }, async t => {
   let ready = false;
@@ -43,6 +44,19 @@ test("cite.bibliography receives managed notes before the window can provide a s
   const result = await desk.finish(orbit.me.call(c.updateBibliography, { path }));
   assert.equal(result.written, 1);
   assert.equal(desk.pages.files.get(path), "At low tide[^estuary].\n\n## References\n\n[^estuary]: Estuary.");
+});
+
+test("cite.library: a pasted BibTeX book retains its author and original key when saved", { tags: ["cite.library"] }, async t => {
+  const desk = new Desk(new World(), undefined, true, [{ of: c.citeModule, load: () => import("../../../src/modules/cite/index.ts") }]);
+  const orbit = await desk.open();
+  t.after(() => desk.close());
+  const [book] = parseFile("@book{summer, title={Summer Quays}, author={Chen, Zhang}, year={2022}, publisher={Harbour Press}}").rows;
+  assert.ok(book);
+  const { reference } = await desk.finish(orbit.me.call(c.createReference, book));
+  const kept = orbit.me.get(c.references, reference);
+  assert.equal(kept?.title, "Summer Quays");
+  assert.equal(kept?.authors[0]?.family, "Chen");
+  assert.equal(kept?.more?.id, '"summer"');
 });
 
 const item = {label:"li2024",title:"星空",authors:[{family:"李"}],kind:"book",issued:"2024"} as const;

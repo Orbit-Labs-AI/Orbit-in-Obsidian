@@ -34,7 +34,7 @@ Run **Open unsent drafts** to continue or delete a draft on this device. You can
 
 ## Move, split and reuse blocks
 
-Select a passage and choose **Move to another note…** in the editor menu or **Move the selection to another note…** in the command palette. Search for a note or heading and press Enter. The last destination comes first. To create a note, type its title and choose the new note option. On a computer, you can also drag the selection handle in the note header onto a block in another open note.
+Select a passage and choose **Move to another note…** in the editor menu or **Move the selection to another note…** in the command palette. When the editor menu groups actions, open **Orbit** to find the commands in this section. Search for a note or heading and press Enter. The last destination comes first. To create a note, type its title and choose the new note option. On a computer, you can also drag the selection handle in the note header onto a block in another open note.
 
 Footnotes and link definitions move with the passage. Tasks follow their checkboxes; one without an ID follows only if its position is unambiguous. A thread follows only if both notes are shared and all its passages move together. Private threads and tasks stay put. If a reference can’t be updated, a link stays behind even if you normally leave nothing. Moving and undoing never post replies or wake agents.
 
