@@ -3,10 +3,10 @@ import {
   type IncomingCheck, type Place, type PlaceMay, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey } from "../../contracts/document.ts";
-import type { IncomingHoldInfo, Moving } from "../../contracts/guard.ts";
+import type { IncomingHoldInfo, Moving, RuleRecord } from "../../contracts/guard.ts";
 import {
   decodeLog, digest, Order, settings, sha256, stampOf, Table,
-  type Act, type Context, type Seal, type Stamp,
+  type Act, type Change, type Context, type Seal, type Stamp,
 } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
@@ -72,7 +72,8 @@ export interface ReplayedCommit {
 
 export interface ReplayEnv {
   vouches(key: string, device: string, person: string, act: Act, sum: string): boolean;
-  maintained(stamp: Stamp): boolean;
+  /** Null: it can't be proven. */
+  maintained(stamp: Stamp): boolean | null;
   maintainers(): readonly string[];
   nameOf(person: string): { readonly zh: string; readonly en: string };
   who(id: string, stamp: Stamp, role?: "writer"): string | null;
@@ -99,6 +100,12 @@ function resolveNotePath(filesTable: Table, noteKey: FileKey, fallback: string):
   }
   return fallback;
 }
+
+/** What a change to a place's rule loosens. The first word on a place loosens nothing. */
+const loosened = ({ set, made }: Change, existing: Place | undefined): string[] => Object.keys(set).filter(field =>
+  field === "locked" ? set[field] === false : field === "$gone" ? set[field] === true : field === "agents" ? set[field] === "may"
+    : field === "edits" ? set[field] === null || set[field] === "everyone"
+      : !existing?.note && !set["note"] && (field === "path" && !made || field === "note" && set[field] !== null));
 
 export async function replayCommitLogs(
   logFiles: ReadonlyMap<string, string>,
@@ -144,20 +151,17 @@ export async function replayCommitLogs(
 
   const settingsTable = new Table(settings, order, undefined, (act, change) => {
     if (change.id !== "access") return true;
-    return !act.by.agent && env.maintained(stampFor(act));
+    return !act.by.agent && (env.maintained(stampFor(act)) ?? change.set["values/" + enforceRules.id] === true);
   }, undefined, stampFor);
   const placesTable = new Table(places, order, undefined, (act, change) => {
     const sets = change.set;
     if (act.by.agent && ("locked" in sets || "agents" in sets || "$gone" in sets || "path" in sets)) return false;
     const existing = placesTable.get(change.id) as Place | undefined;
     const isNote = !!(existing?.note || sets.note);
-    const weakens = sets.locked === false || sets.$gone === true || sets.agents === "may"
-      || ("edits" in sets && (sets.edits === null || sets.edits === "everyone"))
-      || (!isNote && (("path" in sets && !change.made) || ("note" in sets && sets.note !== null)));
-    if (!weakens) return true;
+    if (!loosened(change, existing).length) return true;
     if (act.by.agent) return false;
-    if (!isNote) return env.maintained(stampFor(act));
-    if (env.maintained(stampFor(act))) return true;
+    const maintained = env.maintained(stampFor(act)) === true;
+    if (!isNote || maintained) return maintained;
     const row = placesTable.rows.get(change.id);
     return !!(existing?.owners.includes(act.by.person) || row?.made?.by?.person === act.by.person);
   }, undefined, stampFor);
@@ -170,7 +174,12 @@ export async function replayCommitLogs(
       if (change.in === settings.id) {
         if (settingsTable.admits(act) && settingsTable.review?.(act, change) !== false) settingsTable.fold(stamp, change);
       } else if (change.in === places.id) {
-        if (placesTable.admits(act) && placesTable.review?.(act, change) !== false) placesTable.fold(stamp, change);
+        if (!placesTable.admits(act)) continue;
+        if (placesTable.review?.(act, change) !== false) placesTable.fold(stamp, change);
+        else if (!act.by.agent && env.maintained(stamp) === null) {
+          const existing = placesTable.get(change.id) as Place | undefined, open = existing ? loosened(change, existing) : [];
+          placesTable.fold(stamp, { ...change, set: Object.fromEntries(Object.entries(change.set).filter(([field]) => !open.includes(field))) });
+        }
       } else if (change.in === registeredFiles.id) {
         if (filesTable.admits(act)) filesTable.fold(stamp, change);
       } else if (change.in === pushAttestations.id && change.made && !act.by.agent) {
@@ -193,7 +202,7 @@ export async function replayCommitLogs(
     if (!stamp || stamp.old) return null;
     const by = authorOf(stamp);
     const person = by && env.who(by.person, stamp, "writer");
-    return person ? { person, maintained: env.maintained(stamp) } : null;
+    return person ? { person, maintained: env.maintained(stamp) === true } : null;
   };
   const wroteField = (id: string, field: "edits" | "owners" | "editors", member?: string): Stamp | null =>
     placesTable.heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null;
@@ -280,7 +289,7 @@ function components(pairs: ReadonlyMap<string, string>, paths: Iterable<string>)
   return groups;
 }
 
-const nothing: IncomingCheck = { against: [], pending: [] };
+const nothing: IncomingCheck = { against: [], pending: [], unread: [] };
 
 export interface IncomingInspector {
   receive(files: readonly Moving[], signal: AbortSignal): Promise<IncomingCheck>;
@@ -292,7 +301,7 @@ export interface IncomingInspector {
 
 export function createIncomingInspector(context: Context, here: Places): IncomingInspector {
   const who = identities(context.workspace.kind, context.me, context.device);
-  const cache = new Map<string, Promise<ReplayedCommit>>();
+  const cache = new Map<string, Promise<ReplayedCommit & Pick<RuleRecord, "isWhole">>>();
   const keyCache = new Map<string, Promise<CryptoKey>>();
   const active = new Map<string, IncomingHoldInfo>();
   const notedCrossings = new Set<string>();
@@ -327,16 +336,15 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     who,
   };
 
-  function replayFor(file: Moving, signal: AbortSignal): Promise<ReplayedCommit | null> {
-    const incoming = file.incoming;
-    if (!incoming) return Promise.resolve(null);
-    if (!incoming.logTree) return Promise.resolve(null);
-    let pending = cache.get(incoming.logTree);
+  async function replayFor({ incoming }: Moving, signal: AbortSignal) {
+    if (!incoming) return null;
+    const key = incoming.logTree ?? incoming.commit;
+    let pending = cache.get(key);
     if (!pending) {
       if (cache.size >= 32) cache.clear();
-      pending = incoming.readLogs().then(logs => replayCommitLogs(logs, env, signal, keyCache));
-      pending.catch(() => { cache.delete(incoming.logTree!); });
-      cache.set(incoming.logTree, pending);
+      pending = incoming.readLogs().then(async ({ files, isWhole }) => ({ ...await replayCommitLogs(files, env, signal, keyCache), isWhole }));
+      pending.catch(() => { cache.delete(key); });
+      cache.set(key, pending);
     }
     return pending;
   }
@@ -364,16 +372,16 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     active.clear();
     isWaiting = false;
     if (context.workspace.kind !== "team" || !here.enforced()) return nothing;
-    const incomingFiles = files.filter(file => !!file.incoming && !RESERVED.test(file.path));
+    const incomingFiles = files.filter(file => file.incoming !== undefined && !RESERVED.test(file.path));
     if (!incomingFiles.length) return nothing;
     if (!here.isProven()) {
       isWaiting = true;
-      return { against: [], pending: incomingFiles.map(({ path }) => path) };
+      return { ...nothing, pending: incomingFiles.map(({ path }) => path) };
     }
 
     const byPath = new Map(incomingFiles.map(file => [file.path, file]));
     const pairs = paired(incomingFiles, new Map());
-    const replayed = new Map<string, ReplayedCommit | null>();
+    const replayed = new Map<string, Awaited<ReturnType<typeof replayFor>>>();
     const authors = new Map<string, string | null>();
     const refused = new Map<string, Why>();
     const allowedMoves = new Map<string, string>();
@@ -433,7 +441,9 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     signal.throwIfAborted();
     const combined = together(pairs, refused);
     const heldRows = [...combined.values()].filter(row => names.has(row.path));
-    if (!heldRows.length) return nothing;
+    const heldPaths = new Set(heldRows.map(row => row.path)), ends = components(pairs, names);
+    const unread = [...names].filter(path => !heldPaths.has(path) && ends.get(path)!.some(end => !replayed.get(end)?.isWhole));
+    if (!heldRows.length) return { ...nothing, unread };
 
     const groupMap = components(pairs, heldRows.map(row => row.path));
     const heldByPath = new Map(heldRows.map(row => [row.path, row]));
@@ -497,7 +507,7 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
       void context.work.run({ lane: "soon", keys: ["access:crossings"], from: context.own }, turn =>
         turn.call(noteCrossings, { rows: newCrossings.slice(0, 200) })).catch(() => {});
     }
-    return { against: results, pending: [] };
+    return { ...nothing, against: results, unread };
   }
 
   return {

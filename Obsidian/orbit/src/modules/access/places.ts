@@ -20,7 +20,8 @@ export interface Places {
   readonly reads: AccessReads;
   before(touch: Touch, by: By, prior: People): PlaceMay;
   maintains(person: string): boolean;
-  maintained(stamp: Stamp): boolean;
+  /** Null: it can't be proven. */
+  maintained(stamp: Stamp): boolean | null;
   maintainersList(): readonly string[];
   identity(): IdentityReads | null | undefined;
   readonly nameOf: Facts["nameOf"];
@@ -198,7 +199,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
   return {
     before: may,
     maintains: person => keepers()?.maintains(person) === true,
-    maintained: stamp => isTeam && keepers()?.maintained(stamp) === true,
+    maintained: stamp => isTeam && (keepers()?.maintained(stamp) ?? null),
     maintainersList: facts.maintainers,
     identity,
     nameOf: facts.nameOf,
