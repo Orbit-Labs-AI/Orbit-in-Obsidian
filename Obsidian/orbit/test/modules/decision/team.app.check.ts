@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
 const { part: language, shots } = appCheckArgs(appParts);
@@ -127,7 +127,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await hand.picture("deciding");
   assert.deepEqual(await over(), []);
   const before = await status();
-  await hand.key("Enter", "Enter", 13, 4);
+  await hand.key("Enter", "Enter", 13, MOD);
   await show(say("已决定，后续修改也已完成。", "Decided, and follow-up changes are done."));
   assert.deepEqual([(await get()).state, (await get()).reason, await status()], ["applied", reason, ["in-progress", "canceled"]]);
   await hand.picture("carried-out");
