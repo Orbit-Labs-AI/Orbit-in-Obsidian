@@ -10,6 +10,7 @@ import {
 import { docmodelModule } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 import { guardReasons, type Guard, type IncomingHoldInfo } from "./guard.ts";
+import { waiting } from "./inbox.ts";
 import { obsidianSync } from "./obsidian-sync.ts";
 import { surroundings } from "./services.ts";
 
@@ -274,6 +275,9 @@ export const syncStatus = operation({
     phase: one(phases), apart: maybe(flag()), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER), conflicts: maybe(whole(0, Number.MAX_SAFE_INTEGER)),
+    rightsPending: maybe(whole(1, Number.MAX_SAFE_INTEGER, {
+      en: "Arriving changes waiting for Orbit to verify the team’s edit rules", zh: "正在等待 Orbit 核实团队编辑规则的到达修改数量",
+    })),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
   replaces: ["team/orbit-sync/operation/sync.status"],
@@ -418,6 +422,7 @@ export const syncModule = contract({
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncPause, { input: {}, replaces: ["team/orbit-sync/command/pause-sync"] }),
     command(syncResume, { input: {}, replaces: ["team/orbit-sync/command/resume-sync"] }),
+    give(waiting, { id: "sync.rules-waiting", feature: "sync.skipped-files", data: {}, when: { workspace: "team", device: "computer" } }),
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }),
     command(showConflicts, { input: {} }), syncState, syncItem,
   ],

@@ -51,7 +51,7 @@ From three days before that day, the decision stands under **Look again** inside
 
 Link tasks to a decision when the work shouldn't start until the question is settled.
 
-Under **Dependent tasks**, press **Add a task that follows** to pick an existing task or type a new title. Either way, the task waits for this decision. You can also ask an agent to do this. The field **It waits for** in a task lists other tasks only (see [Keep track of tasks](tasks.md)).
+Open **Relations** and press **Add a task that follows**. Pick an existing task or type a new title and press Enter. The task appears under **Dependent tasks**. Either way, the task waits for this decision. You can also ask an agent to do this. In a task, **Add a prerequisite** lists other tasks only (see [Keep track of tasks](tasks.md)).
 
 Waiting tasks stay unready while the decision is **To decide**, become ready once it is **Decided**, and wait again if you press **Decide again**. Archiving or deleting the decision lets them go. If a newer decision named this one under **Replaces** before it was settled, only deciding the newer one releases them.
 

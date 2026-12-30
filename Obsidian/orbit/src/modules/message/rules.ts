@@ -3,7 +3,7 @@ import {
   acknowledgements, coSenderConfirms, coSenderKey, mayWithdraw, messages, replyWaits,
   type CoSender,
 } from "../../contracts/message.ts";
-import type { May } from "../../kernel/index.ts";
+import type { May, Stamp } from "../../kernel/index.ts";
 
 const yes: May = { yes: true };
 const notYours: May = {
@@ -14,9 +14,9 @@ const notYours: May = {
 
 const mineFor = (by: Actor) => (person: string) => by.solo || person === by.person;
 
-const matchesCoSender = (sender: CoSender | null | undefined, by: Actor): boolean => {
+const matchesCoSender = (sender: CoSender | null | undefined, by: Actor, invited?: Stamp): boolean => {
   if (!sender) return false;
-  const mine = mineFor(by);
+  const mine = (person: string) => person === by.person || !!invited && by.listed?.(invited)?.get(person) === by.person;
   return sender.to === "agent"
     ? by.agent?.id === sender.agent && mine(sender.person)
     : !by.agent && mine(sender.person);
@@ -30,24 +30,16 @@ export function mayChangeMessage(change: RecordChange<typeof messages>, by: Acto
 
 export function mayChangeCoSenderConfirm(change: RecordChange<typeof coSenderConfirms, typeof messages>, by: Actor): May {
   if (by.solo) return notYours;
-  if (change.is === "create") {
-    const sender = change.set.sender;
-    const key = change.set.message;
-    if (!key || !matchesCoSender(sender, by)) return notYours;
-    const msg = change.other(messages, key);
-    if (!msg) return notYours;
-    if (msg !== "new") {
-      if (msg.before.$.made.old) return notYours;
-      const invited = (msg.before.coSenders ?? []).some(one => coSenderKey(one) === coSenderKey(sender!));
-      if (!invited) return notYours;
-    }
-    return yes;
-  }
-  if (change.is === "change") {
-    if (change.field === "message" || change.field === "sender") return notYours;
-    return matchesCoSender(change.before.sender, by) ? yes : notYours;
-  }
-  return matchesCoSender(change.before.sender, by) ? yes : notYours;
+  if (change.is === "change" && (change.field === "message" || change.field === "sender")) return notYours;
+  const { sender, message } = change.is === "create" ? change.set : change.before;
+  if (!message || !sender) return notYours;
+  if (change.is !== "create" && matchesCoSender(sender, by)) return yes;
+  const msg = change.other(messages, message);
+  if (!msg) return notYours;
+  if (msg === "new") return matchesCoSender(sender, by) ? yes : notYours;
+  const invited = msg.before.$.made;
+  if (invited.old || !matchesCoSender(sender, by, invited)) return notYours;
+  return (msg.before.coSenders ?? []).some(one => coSenderKey(one) === coSenderKey(sender)) ? yes : notYours;
 }
 
 export function mayChangeAcknowledgement(change: RecordChange<typeof acknowledgements, typeof messages>, by: Actor): May {
@@ -72,7 +64,8 @@ export function mayChangeReplyWait(change: RecordChange<typeof replyWaits, typeo
   if (change.is === "change") {
     if (change.field === "message" || change.field === "person") return notYours;
     if (isAuthor) return yes;
-    return !by.agent && mine(change.before.person) ? yes : notYours;
+    const { person, $ } = change.before;
+    return !by.agent && (mine(person) || by.listed?.($.made)?.get(person) === by.person) ? yes : notYours;
   }
   return isAuthor ? yes : notYours;
 }

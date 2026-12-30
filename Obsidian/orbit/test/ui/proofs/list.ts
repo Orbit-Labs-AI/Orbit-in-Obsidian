@@ -37,6 +37,50 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "page lists keep the title edge and a reachable selection box at every pointer width", async run({ screen }) {
+    for (const width of [280, 410, 700]) {
+      await screen.size(width, 380);
+      await screen.run(() => {
+        orbit.clear();
+        orbit.speak("en");
+        const chosen = orbit.state<ReadonlySet<string>>(new Set());
+        orbit.stand("memory", () => orbit.h(orbit.Page, { title: ["记忆", "Memory"] }, orbit.list<string>({
+          label: ["记忆", "Memory"], empty: ["空", "Empty"], place: "memory.list", chosen,
+          rows: ["Spring low tide 0.3 m", "Report due 27 November", "Whelks not the main cause", "Replace electrode past 0.2", "Recount past 5% difference"],
+          id: row => row, name: row => row, sign: () => null, belongs: () => ["秋季调查", "Autumn survey"], facts: [],
+        })), "width:100vw;height:360px");
+      });
+      await screen.rest(100);
+      const row = "#memory .orbit-list-line", pick = row + " .orbit-stem-pick";
+      const placement = () => screen.run(() => {
+        const title = document.querySelector("#memory .orbit-page-title")!.getBoundingClientRect();
+        const row = document.querySelector("#memory .orbit-list-line")!;
+        const name = row.querySelector(".orbit-list-words")!.getBoundingClientRect();
+        const pick = row.querySelector(".orbit-stem-pick")!, box = pick.getBoundingClientRect();
+        return { start: Math.round(name.left - title.left), inside: box.left >= 0 && box.right <= title.left,
+          visible: getComputedStyle(pick).opacity === "1", selected: row.getAttribute("aria-selected") === "true",
+          hit: pick.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
+      });
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.rest(180);
+      const rest = await placement();
+      assert.equal(rest.start, 0, width + ": " + JSON.stringify(rest));
+      assert.equal(rest.visible, false);
+      await screen.move(await screen.at(row));
+      await screen.rest(180);
+      const ready = { start: 0, inside: true, visible: true, selected: false, hit: true };
+      assert.deepEqual(await placement(), ready);
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.run(() => document.querySelector<HTMLElement>("#memory .orbit-list-line")!.focus());
+      await screen.rest(180);
+      assert.deepEqual(await placement(), ready);
+      await screen.click(await screen.at(pick));
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.run(() => (document.activeElement as HTMLElement).blur());
+      await screen.rest(180);
+      assert.deepEqual(await placement(), { ...ready, selected: true });
+    }
+  } },
   { name: "a message preview keeps the title in place and a long recipient stays on one line", async run({ screen }) {
     for (const width of [1100, 390]) {
       await screen.size(width, 780, width === 390);
@@ -44,7 +88,7 @@ export const list: readonly Proof[] = [
         orbit.clear();
         orbit.speak("en");
         orbit.stand("letters", () => orbit.list<string>({
-          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview"], id: id => id, name: () => "Plates",
+          label: ["消息", "Messages"], empty: ["空", "Empty"], place: "letters", rows: ["plain", "preview", "next"], id: id => id, name: () => "Plates",
           preview: true, more: id => id === "preview" ? "Northern shorebird survey. ".repeat(30) : null,
           facts: [{ id: "to", name: ["收件人", "Recipient"], width: 148, draw: () => orbit.sentence(["给{to}", "To {to}"], { to: orbit.asWritten("Alexander Hoffmann-Lindqvist") }) }],
         }), "width:" + (width - 48) + "px");
@@ -57,10 +101,16 @@ export const list: readonly Proof[] = [
           return { top, height: recipient.height };
         });
         const start = document.querySelector<HTMLElement>("#letters .orbit-list-more > span")!;
-        return { lines, height: start.clientHeight, one: parseFloat(getComputedStyle(start).lineHeight), width: start.clientWidth };
+        const prior = document.querySelector('#letters [data-id="preview"] .orbit-list-under') ?? document.querySelector('#letters [data-id="preview"] .orbit-list-words')!;
+        const next = document.querySelector('#letters [data-id="next"] .orbit-list-words')!;
+        const opening = start.getBoundingClientRect(), first = prior.getBoundingClientRect(), last = next.getBoundingClientRect();
+        const one = parseFloat(getComputedStyle(start).lineHeight);
+        return { lines, height: start.clientHeight, one, width: start.clientWidth,
+          above: opening.top + one / 2 - first.top - first.height / 2, below: last.top + last.height / 2 - opening.bottom + one / 2 };
       });
       assert.ok(layout.lines.every(one => one.height <= 22 && one.top === layout.lines[0]!.top), JSON.stringify(layout));
       assert.ok(layout.width <= 720 && Math.abs(layout.height - layout.one * 2) <= 1, JSON.stringify(layout));
+      assert.ok(Math.abs(layout.above - 20) <= 2 && layout.below >= 32, JSON.stringify(layout));
       if (width === 1100) {
         await screen.move(await screen.at("#letters .orbit-list-cell"));
         await screen.rest(520);
@@ -75,26 +125,37 @@ export const list: readonly Proof[] = [
         orbit.clear();
         orbit.speak("en");
         orbit.stand("events", () => orbit.list<string>({
-          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo"], id: id => id,
+          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo", "reply"], id: id => id,
           name: () => "Survey methods of the Chongming Dongtan wetlands for the next edition of the handbook".repeat(3),
           after: id => {
             const who = orbit.asWritten("AlphainO Shorebird Handbook Proofreader"), what = orbit.asWritten("New task");
+            if (id === "reply") return orbit.sentence(["{who} 等你回复{where}", "{who} waits for your reply{where}"], { who, where: ["，手册", " in the Shorebird Handbook"] }, "side");
             return id === "ask" ? orbit.sentence(["{who} 请你审阅", "{who} asks for your review"], { who }, "side")
               : id === "event" ? orbit.sentence(["{who}：{what}", "{who}: {what}"], { who, what }, "side")
               : orbit.sentence(["{what}", "{what}"], { what }, "side");
           },
           facts: [{ id: "time", name: ["时间", "Time"], width: 104, end: true, draw: () => "Just now" }],
+          actions: () => [{ id: "archive", icon: "archive", label: ["收起", "Put away"], onPress: () => {} }], onOpen: () => {},
         }), "width:" + (width - 48) + "px");
       }, width);
       await screen.rest(60);
       const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#events .orbit-list-line")].map(row => {
+        row.focus();
         const after = row.querySelector<HTMLElement>(".orbit-list-after")!, sentence = after.firstElementChild!;
         const range = document.createRange();
-        range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
+        if (row.dataset.id === "reply") {
+          const actor = sentence.firstElementChild!;
+          range.setStart(actor.firstChild!, 0);
+          range.setEnd(actor.firstChild!, 6);
+          if (range.getBoundingClientRect().width + 8 > actor.clientWidth) return false;
+          range.selectNodeContents(actor.nextSibling!);
+        } else range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
         const box = range.getBoundingClientRect(), frame = after.getBoundingClientRect();
-        return box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
+        const actions = row.querySelector(".orbit-list-actions")?.getBoundingClientRect();
+        const clear = !actions || actions.bottom <= box.top + 1 || actions.left >= box.right - 1;
+        return clear && box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
       }));
-      assert.deepEqual(seen, [true, true, true], "at " + width);
+      assert.deepEqual(seen, [true, true, true, true], "at " + width);
     }
   } },
   { name: "only drawn signs and facts take space and a name reaches the first fact in its row", async run({ screen }) {

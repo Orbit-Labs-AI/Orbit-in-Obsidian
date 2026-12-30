@@ -39,6 +39,8 @@ export interface Places {
   /** Whether names from an older version stand in a record that nobody has confirmed. */
   waits(row: Place): boolean;
   enforced(): boolean;
+  /** Whether this device knows by now who signed the rules and who looks after the team. Until then a rule that seems not to count may count. */
+  isProven(): boolean;
 }
 
 const yes: PlaceMay = { yes: true };
@@ -215,6 +217,10 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       return found;
     },
     all, placed, scope, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
+    isProven() {
+      const signers = identity(), looksAfter = keepers();
+      return !isTeam || !!signers && signers.isCurrent?.() !== false && !!looksAfter && looksAfter.maintains(context.me) !== null;
+    },
     at: (path, isFolder) => { const key = folderKey(path); return all()?.filter(one => !one.row.note === isFolder && folderKey(one.path) === key) ?? null; },
     sets: setsPlace,
     asked({ operation, input, by, changes }) {

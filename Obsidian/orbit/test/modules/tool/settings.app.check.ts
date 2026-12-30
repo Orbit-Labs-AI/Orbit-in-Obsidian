@@ -78,7 +78,7 @@ await walk(session, hand, "tool-settings in Obsidian", ready, [
         "tool.approvals renders default sentence and exception",
         () => {
           const text = document.querySelector<HTMLElement>(".vertical-tab-content-container")?.innerText ?? "";
-          return text.includes("Reversible changes go ahead with Undo") && text.includes("Ask me first");
+          return text.includes("Changes that can be undone go ahead") && text.includes("Ask me first");
         },
       );
       await hand.picture("1-agents-approvals");

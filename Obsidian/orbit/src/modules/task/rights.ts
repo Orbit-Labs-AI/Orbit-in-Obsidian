@@ -135,7 +135,7 @@ function guardAuthority(by: GuardActor) {
   const workspace = by.solo ? "solo" : "team";
   return heldAuthority(by, by.solo, by.maintains,
     identities(workspace, by.person, by.device),
-    identities(workspace, by.person, by.device, { old: true }));
+    identities(workspace, by.person, by.device, { old: true, listed: by.listed }));
 }
 
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false, identity?: Pick<IdentityReads, "proof"> | null) {

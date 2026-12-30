@@ -1,5 +1,6 @@
 import { closeModals, snapClip, tryPart, untilLong, type Stage } from "../kit.ts";
 import { paths, gatherSolo } from "../story.ts";
+import { EDGE, GAP, HIGHEST } from "../plates.ts";
 import { setTimeout as wait } from "node:timers/promises";
 
 const DIALOG_SEL = ".orbit-dialog.orbit-export-window, .orbit-dialog:has(.orbit-export-look)";
@@ -219,7 +220,7 @@ export default async function exportScene(stage: Stage): Promise<void> {
   await gatherSolo(stage, { [at.report]: reportNote, [mdNotePath]: mdNote });
   await stage.hand.run(() => { (window as any).app.vault.setConfig("showInlineTitle", false); });
 
-  let mdLookH = 0;
+  let mdHeight = 0;
   await tryPart("export-md", stage, async () => {
     await closeModals(stage);
     await stage.bare();
@@ -238,7 +239,7 @@ export default async function exportScene(stage: Stage): Promise<void> {
     await wait(350);
     await stage.still();
     await fitExportLook(stage, 600);
-    mdLookH = await stage.hand.run(() => {
+    const mdLookH = await stage.hand.run(() => {
       const look = document.querySelector<HTMLElement>('.orbit-dialog[data-pic-export="1"] .orbit-export-look')!;
       const main = look.querySelector<HTMLElement>(".orbit-export-md-main")!;
       const side = look.querySelector<HTMLElement>(".orbit-export-md-side")!;
@@ -246,15 +247,14 @@ export default async function exportScene(stage: Stage): Promise<void> {
       return Math.ceil(Math.max(main.getBoundingClientRect().bottom, side.getBoundingClientRect().bottom) - lr.top) + 6;
     });
     const clip = await fitExportLook(stage, mdLookH);
+    mdHeight = clip.height;
     await assertNoScroll(stage, "export-md");
     const info = await snapClip(stage, "export-md", clip, { rootSelector: MARK_SEL });
     console.log("EXPORT MD " + JSON.stringify({ mdLookH, h: clip.height, cutY: info.cutY, ovX: info.overflowX }));
     await closeModals(stage);
   });
 
-  const pdfLookH = Math.round(866 - mdLookH);
   await tryPart("export-pdf", stage, async () => {
-    if (pdfLookH < 540 || pdfLookH > 816) throw new Error("pdf look height out of budget: " + pdfLookH + " (mdLookH=" + mdLookH + ")");
     await closeModals(stage);
     await stage.bare();
     await stage.size(1320, 1750);
@@ -264,22 +264,19 @@ export default async function exportScene(stage: Stage): Promise<void> {
       const dlg = document.querySelector<HTMLElement>(".orbit-dialog");
       return !!dlg && !!dlg.querySelector(".orbit-export-look") && !dlg.querySelector(".orbit-loading-state");
     });
-    await stage.hand.run(() => {
-      const dlg = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(e => e.getClientRects().length).at(-1)!;
-      const bar = dlg.querySelector(".orbit-alert-bar");
-      if (bar) {
-        const bs = [...bar.querySelectorAll<HTMLButtonElement>("button")];
-        bs.at(-1)?.click();
-      }
-    });
-    await untilLong(stage, "pdf two pages painted without alert", () => stage.hand.run(() => {
-      if (document.querySelector(".orbit-dialog .orbit-alert-bar") || document.querySelector(".orbit-dialog .orbit-loading-state")) return false;
+    await untilLong(stage, "PDF pages and linked-note choices", () => stage.hand.run(() => {
+      const warning = document.querySelector<HTMLElement>(".orbit-dialog .orbit-alert-bar")?.innerText;
+      if (!warning || !/Preview linked notes|预览链接内容/.test(warning) || !/Keep the text only|仅保留文字/.test(warning)) return false;
+      if (document.querySelector(".orbit-dialog .orbit-loading-state")) return false;
       const pages = document.querySelector<HTMLElement>(".orbit-dialog .orbit-export-pages");
       if (!pages || getComputedStyle(pages).visibility !== "visible") return false;
       const slots = [...pages.querySelectorAll<HTMLElement>(".orbit-export-page")];
       return slots.length === 2 && slots.every(s => (s.querySelector("canvas")?.width ?? 0) > 0);
     }), 45_000);
     await stage.still();
+    const look = await stage.rect(".orbit-dialog .orbit-export-look");
+    const dialog = await fitExportLook(stage, look.height);
+    const pdfLookH = HIGHEST - 2 * EDGE - GAP - mdHeight - (dialog.height - look.height);
     const clip = await fitExportLook(stage, pdfLookH);
     await assertNoScroll(stage, "export-pdf");
     const info = await snapClip(stage, "export-pdf", clip, { rootSelector: MARK_SEL });

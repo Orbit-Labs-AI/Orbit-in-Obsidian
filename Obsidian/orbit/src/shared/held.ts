@@ -1,3 +1,4 @@
+import type { IdentityReads } from "../contracts/identity.ts";
 import type { Assignee, Status, StoredAssignee, Task, TaskField } from "../contracts/task.ts";
 import { authorOf, type Stamped } from "./author.ts";
 
@@ -6,7 +7,7 @@ export function madeBy(stamp: Wrote, by: { readonly person: string; readonly dev
   return !!stamp.by && identities(by.solo ? "solo" : "team", by.person, by.device)(stamp.by.person, stamp) === by.person;
 }
 
-export type Who = (id: string, wrote: Wrote, role?: "writer") => string | null;
+export type Who = (id: string, wrote: Wrote, role?: "writer" | "address") => string | null;
 export type WroteOf = (field: TaskField, member?: string) => Wrote | null;
 export type NameOf = (one: StoredAssignee) => string;
 export type Acceptance = "asked" | "accepted" | "again" | null;
@@ -17,7 +18,7 @@ export interface Held {
 }
 
 export const address = (one: StoredAssignee, who: Who, wrote: Wrote | null): Assignee | null => {
-  const person = wrote && who(one.person, wrote);
+  const person = wrote && who(one.person, wrote, "address");
   return !person ? null : one.to === "person" ? { to: "person", person } : { to: "agent", person, agent: one.agent };
 };
 
@@ -33,11 +34,11 @@ export function assigned(current: readonly StoredAssignee[], who: Who, wrote: Wr
 }
 
 export function heldOf(row: Task, who: Who, wrote: WroteOf, nameOf: NameOf): Held {
-  const made = row.$.made, maker = authorOf(made), resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null;
+  const made = row.$.made, maker = authorOf(made), resolve = (id: string | null, by: Wrote | null, role?: "address") => id && by ? who(id, by, role) : null;
   return {
     askedBy: resolve(row.askedBy, wrote("askedBy") ?? made),
     madeBy: row.repeatedFrom ? resolve(row.repeatedFrom.maker, wrote("repeatedFrom")) : maker ? who(maker.person, made, "writer") : null,
-    acceptor: resolve(row.acceptor, wrote("acceptor")), assignees: [...assigned(row.assignees, who, wrote, nameOf).values()].map(entry => entry.one),
+    acceptor: resolve(row.acceptor, wrote("acceptor"), "address"), assignees: [...assigned(row.assignees, who, wrote, nameOf).values()].map(entry => entry.one),
     editors: row.editors.flatMap(id => resolve(id, wrote("editors", id)) ?? []), editing: row.editing, status: row.status, archived: row.archived,
   };
 }
@@ -85,6 +86,7 @@ export function people(current: readonly string[], who: Who, device: string, wro
 
 export interface IdentityOptions {
   readonly old?: boolean;
+  readonly listed?: IdentityReads["listed"];
 }
 
 export const identities = (workspace: "solo" | "team", me: string, device: string, options?: IdentityOptions): Who => (id, wrote, role) => {
@@ -98,5 +100,8 @@ export const identities = (workspace: "solo" | "team", me: string, device: strin
   if (!wrote.device) return null;
   if (workspace === "solo" && role === "writer") return me;
   if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
+  if (workspace === "team" && role === "address" && wrote.act) {
+    return options?.listed?.({ ...wrote, act: wrote.act })?.get(id) ?? id;
+  }
   return workspace === "team" || id === me ? id : null;
 };

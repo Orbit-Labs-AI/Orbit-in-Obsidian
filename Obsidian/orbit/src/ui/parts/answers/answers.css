@@ -140,7 +140,7 @@
   .orbit-answers-point {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr);
-    column-gap: 10px;
+    gap: 10px;
     overflow-wrap: anywhere;
   }
 

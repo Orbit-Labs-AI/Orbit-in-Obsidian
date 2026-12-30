@@ -619,6 +619,7 @@ test("agent.below-answer renders one folded line, expands to links, hides forbid
   const fullText = el.textContent ?? "";
   assert.match(fullText, /Harbour/);
   assert.match(fullText, /Changed since it was read/);
+  assert.doesNotMatch(fullText, /·\s*Changed since it was read/);
   assert.match(fullText, /One source that you may not see now/);
   assert.doesNotMatch(fullText, /Secret/, "forbidden source title never appears in DOM");
   assert.doesNotMatch(fullText, new RegExp(fileB), "forbidden source address never appears in DOM");

@@ -174,7 +174,7 @@ See the [Agent reference](../reference/agent.md).
 
 ### Alone, in a team and on a phone
 
-In a personal workspace, only you and your devices can ask your agents, and no other names appear. **What agents may do** decides when agents on this device may make reversible changes without asking. Votes, approvals and conclusions always stay with people.
+In a personal workspace, only you and your devices can ask your agents, and no other names appear. **When agents ask first** says which changes agents on this device make without asking and which wait for you. Votes, approvals and conclusions always stay with people.
 
 In a team, **Requests from teammates** decides, for each device, who may ask for replies in shared comments. Once the daily limit is reached, or if it is 0, each request waits for **Allow once** or **Decline**.
 
@@ -233,7 +233,7 @@ Changing `model.month-limit` or `model.longest-answer` requires your permission.
 
 ## Search (`search`)
 
-Run **Open search** or enable **Orbit search in the magnifier**. Search covers notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions. It recognizes exact phrases, Obsidian syntax, spelling variants, initials and pinyin. Try `heading:` to limit matches to headings, or `links:` and `linked-from:` for links. **Saved searches** and **Search in Obsidian** offer other starting points.
+Run **Open search** or enable **Orbit search in the magnifier**. Search covers notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions. It recognizes exact phrases, Obsidian syntax, spelling variants, initials and pinyin. Try `heading:` to limit matches to headings, or `links:` and `linked-from:` for links. Use **Saved searches** to repeat a query. With Orbit in the magnifier, **Search in Obsidian** opens a temporary tab until you select another tab in that sidebar.
 
 In **Filter and sort**, **Go on from the finds** extends results by one or two steps. It follows links in either direction, common tags, headings naming another note and similarities in meaning. Up to 30 related notes follow direct matches, each with a reason such as “Linked from Ferry”.
 
@@ -277,7 +277,7 @@ See the [search reference](../reference/search.md).
 
 ## Memory (`memory`)
 
-Memory keeps facts beyond one chat. Use **Remember this** on a selection or **Add memory** on a task or project. You may write an entry without a source. An agent must give the source and quote the exact words.
+Memory keeps facts beyond one chat. Use **Remember this** on a selection or **Add memory** on a task or project. Use **Details (optional)** for context. Under **Add details**, set **Since** or **Until** only when a date matters. You may write an entry without a source. An agent must give the source and quote the exact words.
 
 Run **Open Memory** for **Current** or **Timeline**. Filter by **Subject**, **New from agents** or **Needs a look**. Subjects can be people, projects, dates or your own categories such as `Suppliers/North Press`.
 
@@ -373,7 +373,7 @@ flowchart TD
     E -->|No| H[Skipped]
 ```
 
-All steps that need permission stand on one card. Choose **Allow** for all or selected steps, or **Don’t** to decline and suggest another approach.
+One change is the title of the window; several are listed there, each with its own box and what it would change. Choose **Allow** for all or selected changes, or **Don’t allow** to decline. The menu beside them lets you say what to do instead.
 
 An agent submits the changes of one answer together, with `tool.run-steps`. Independent steps that can be undone run at the same time; the others wait their turn. **Stop** takes effect between steps. The result lists completed and skipped steps with links to the items, and offers **Take back this change** or **Undo** where possible. The `read` tool refuses changes and requests to open pages, notes or settings.
 

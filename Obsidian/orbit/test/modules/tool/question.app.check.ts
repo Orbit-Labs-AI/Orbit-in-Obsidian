@@ -20,7 +20,7 @@ const LONG_NOTE = `# Long log\n\n${LONG_LINE}\n`;
 const shotsDir = appCheckArgs().shots;
 const session = await openOrbitApp({
   name: "tool-card",
-  deadlineMs: 110_000,
+  deadlineMs: 140_000,
   seedFiles: {
     "Notes/Harbour study.md": HARBOUR_NOTE,
     "Notes/Long log.md": LONG_NOTE,
@@ -104,6 +104,36 @@ const latestPlan = () => hand.run(() => {
   return all[0] ?? null;
 }) as Promise<any>;
 
+/** Lets AlphainO ask for these changes and opens the window in which the person decides. */
+const openQuestion = async (slot: string, steps: readonly unknown[], why?: string) => {
+  await startRun(slot, "walk-" + slot, steps, why);
+  await hand.until(`plan ${slot} waits`, (slot: string) => {
+    const box = (window as any).__toolRuns?.[slot];
+    if (box?.err) throw new Error(slot + " failed: " + box.err);
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+    const [plan] = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n);
+    return plan?.state === "waits" && plan.asked.length === plan.chosen.length;
+  }, slot);
+  await callMe("tool.open-plan", { plan: (await latestPlan()).plan });
+  await hand.until("the window is open", () => !!document.querySelector(".orbit-dialog .orbit-tool-card .orbit-action-row"));
+};
+/** Keeps a reference and gives the change that deletes it, as it was read. */
+const deletionOf = async (fields: Record<string, unknown>) => {
+  const { reference } = await callMe("cite.create-reference", fields);
+  const revision = await hand.run((key: string) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const col = orbit.part("cite").of.collections.find((c: any) => c.id === "cite.references");
+    return orbit.me.get(col, key)?.$?.revision ?? "";
+  }, reference);
+  assert.ok(reference && revision, "kept a synthetic reference and read its revision");
+  return { operation: "cite.delete-reference", input: { reference }, expect: [revision] };
+};
+const closeQuestion = async () => {
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+};
+
 const listApprovals = () => hand.run(() => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.approvals");
@@ -118,11 +148,10 @@ const checkDialogOverflow = async (label: string) => {
     if (dialog.scrollWidth > dialog.clientWidth + 2) {
       bad.push(`dialog-body ${dialog.scrollWidth}/${dialog.clientWidth}`);
     }
-    for (const el of dialog.querySelectorAll<HTMLElement>(".orbit-tool-card, .orbit-tool-card *")) {
-      const style = getComputedStyle(el);
-      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2 && style.overflowX === "visible" && style.display !== "inline") {
-        bad.push(`${el.className || el.tagName} ${el.scrollWidth}/${el.clientWidth}`);
-      }
+    const card = dialog.querySelector(".orbit-tool-card")!.getBoundingClientRect(), hangs = document.querySelector(".orbit-tool-card .orbit-action-row-end > .orbit-unfolding-action"), edge = dialog.getBoundingClientRect().right;
+    for (const el of dialog.querySelectorAll<HTMLElement>(".orbit-tool-card *")) {
+      const { width, right } = el.getBoundingClientRect(), most = hangs && (el === hangs || el.contains(hangs) || hangs.contains(el)) ? edge : card.right + 2;
+      if (width > 0 && right > most) bad.push(`${el.className || el.tagName} ${Math.round(right)}/${Math.round(most)}`);
     }
     return bad;
   });
@@ -200,8 +229,8 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       row?.focus();
     });
     await hand.key("Enter", "Enter", 13);
-    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
-    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO wants to"));
+    await hand.until("planDialog opens", () => document.querySelectorAll('.orbit-dialog .orbit-tool-card input[type="checkbox"]').length === 3);
+    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO wants to make 3 changes");
 
     const counts = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
@@ -212,7 +241,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       const quietDetails = quietButtons.map(el => ({ text: el.innerText.trim(), color: getComputedStyle(el).color }));
       const quietSameInk = quietButtons.length > 0 && quietDetails.every(item => item.color === headlineColor);
       const framedInside = [...card.querySelectorAll<HTMLElement>("*")].filter(el => {
-        if (el.tagName === "BUTTON") return false;
+        if (el.tagName === "BUTTON" || el.closest(".orbit-checkbox")) return false;
         const cs = getComputedStyle(el);
         const hasBorder = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== "rgba(0, 0, 0, 0)";
         const hasShadow = cs.boxShadow !== "none";
@@ -233,12 +262,12 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     assert.equal(counts.accentButtons, 1, "exactly one accent button (Allow)");
     assert.equal(counts.quietSameInk, true, `quiet buttons use text ink color (headline=${counts.headlineColor}, quiet=${JSON.stringify(counts.quietDetails)})`);
     assert.equal(counts.framedInside, 0, "no nested framed boxes inside dialog");
-    assert.equal(counts.expanded, "false", "reversible ask-first plan starts folded");
+    assert.equal(counts.expanded, "false", "among several changes the comparison of a text opens at its line");
     await checkDialogOverflow("rest-1100-en-light");
     await hand.picture("1-rest-1100-en-light");
 
     await setView(1100, 800, "zh", true);
-    await hand.until("zh headline", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
+    await hand.until("zh headline", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
     await checkDialogOverflow("rest-1100-zh-dark");
 
     await setView(620, 800, "en", false);
@@ -260,10 +289,9 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await checkDialogOverflow("rest-360-en-light");
   }],
 
-  ["unfolding shows labeled checkboxes, declared fields, and note diff; unticking skips step 2 and Allow executes the rest after 500ms guard", async () => {
+  ["every change stands open with what its sentence doesn't say, and its comparison; unticking skips step 2 and Allow executes the rest after 500ms guard", async () => {
     await setView(1100, 800, "en", false);
-    await hand.press("unfold changes", "3 changes");
-    await hand.until("3 checkboxes visible", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 3);
+    await hand.press("open the comparison", "See note changes");
     await hand.until("diff rendered", () => !!document.querySelector(".orbit-dialog .orbit-diff"));
 
     const details = await hand.run(() => {
@@ -275,21 +303,24 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
         labels,
         diffText,
         repeatsTitle: dialog.innerText.includes("What is to be done"),
-        hasDueField: dialog.innerText.includes("2027-05-01"),
+        hasDueField: /Due date\s+1 May/.test(dialog.innerText) && !dialog.innerText.includes("omitted uses the default"),
+        indents: [...dialog.querySelectorAll<HTMLElement>(".orbit-checkbox-label, .orbit-property-list, .orbit-disclosure")].map(el => Math.round(el.getBoundingClientRect().left)),
+        heads: dialog.querySelectorAll(".orbit-diff-head").length,
       };
     });
     assert.equal(details.labels.length, 3);
     assert.ok(details.labels.every(l => l.length > 0), `every checkbox has a screen-reader label: ${JSON.stringify(details.labels)}`);
     assert.equal(details.repeatsTitle, false, "verbatim title from task.create is not repeated below its sentence");
-    assert.equal(details.hasDueField, true, "other declared fields from task.create remain shown");
+    assert.equal(details.hasDueField, true, "what the sentence doesn't say stands below it with its name, a day as a day");
+    assert.ok(Math.max(...details.indents) - Math.min(...details.indents) <= 1, `all of it begins under the first letter of the sentence: ${details.indents}`);
     assert.ok(details.diffText.includes("by how much is open"), `diff shows incoming words: ${details.diffText}`);
     await checkDialogOverflow("unfolded-1100-en-light");
     await hand.picture("3-unfolded-1100-en-light");
     await setView(1100, 800, "zh", false);
-    await hand.until("zh unfolded", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
+    await hand.until("zh unfolded", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
     const zhUnfolded = await hand.run(() => {
       const text = document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "";
-      return { repeatsTitle: text.includes("要做什么"), hasDue: text.includes("2027-05-01") };
+      return { repeatsTitle: text.includes("要做什么"), hasDue: /截止日期\s+5月1日/.test(text) };
     });
     assert.equal(zhUnfolded.repeatsTitle, false, "Chinese dialog does not repeat verbatim title");
     assert.equal(zhUnfolded.hasDue, true, "Chinese dialog keeps other declared fields");
@@ -309,7 +340,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
 
     await new Promise(done => setTimeout(done, 600));
-    await hand.press("allow changes", "Allow");
+    await hand.press("allow changes", "Allow 2 changes");
     const became = await waitRun("r1");
     assert.equal(became.state, "done");
     assert.deepEqual(became.steps.map((s: any) => s.state), ["done", "left-out", "done"]);
@@ -324,50 +355,70 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
   }],
 
-  ["always-ask operation opens unfolded from the start and Don’t declines immediately", async () => {
-    const created = await callMe("cite.create-reference", {
-      kind: "book",
-      title: "Winter Moorings Atlas",
-      authors: [{ family: "Chen", given: "Lin" }],
-      issued: "2026",
-    });
-    const refKey = created?.reference ?? "";
-    assert.ok(refKey, "created synthetic reference");
-    const refRev = await hand.run((key: string) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const col = orbit.part("cite").of.collections.find((c: any) => c.id === "cite.references");
-      return orbit.me.get(col, key)?.$?.revision ?? "";
-    }, refKey);
-    assert.ok(refRev, "read reference revision before delete");
-    await startRun("r2", "walk-r2", [
-      { operation: "cite.delete-reference", input: { reference: refKey }, expect: [refRev] },
-    ]);
-    await hand.until("plan r2 waits", () => {
-      const box = (window as any).__toolRuns?.r2;
-      if (box?.err) throw new Error("r2 failed: " + box.err);
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
-      const p = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n)[0];
-      return p?.state === "waits";
-    });
-    const planKey = (await latestPlan()).plan;
-    await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason"));
+  ["one change is the title of the window, without a box, a repetition or an id, and Don’t allow declines immediately", async () => {
+    await openQuestion("r2", [await deletionOf({ kind: "book", title: "Winter Moorings Atlas", authors: [{ family: "Chen", given: "Lin" }], issued: "2026" })]);
     const openState = await hand.run(() => ({
-      expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
+      title: document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.trim(),
       boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
-      reason: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-reason")?.innerText ?? "",
+      text: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")?.innerText ?? "",
     }));
-    assert.equal(openState.expanded, "true", "always-ask starts unfolded");
-    assert.equal(openState.boxes, 1);
-    assert.ok(openState.reason.length > 0, "reason line explains why it asks");
+    assert.equal(openState.title, 'AlphainO wants to delete the reference "Winter Moorings Atlas"');
+    assert.equal(openState.boxes, 0, "one change has no box");
+    assert.doesNotMatch(openState.text, /reference:|Winter Moorings/, "nothing is said twice, and nobody reads an id");
+    assert.match(openState.text, /needs your permission/, "reason line explains why it asks");
     await hand.picture("4-always-ask-open");
 
-    await hand.press("decline immediately", "Don’t");
+    await hand.press("decline immediately", "Don’t allow");
     const became = await waitRun("r2");
     assert.equal(became.state, "declined");
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+    await closeQuestion();
+  }],
+
+  ["one changed text stands open below the title, what nobody can take back is in the colour of a warning, and a no can say what to do instead", async () => {
+    const doc = await callMe("docmodel.get", { file: harbourFile }), opening = doc.blocks.find((b: any) => b.text.includes("Opening hours are Monday"));
+    await openQuestion("r3", [{ operation: "docmodel.patch", input: { file: harbourFile, since: doc.version, edits: [{ do: "replace", at: opening.at, text: "Opening hours are Monday to Saturday from eight to six." }] } }], "The office now opens on Saturdays.");
+    const one = await hand.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
+      return { title: document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim(), boxes: card.querySelectorAll('input[type="checkbox"]').length, folds: card.querySelectorAll(".orbit-disclosure-word").length, heads: card.querySelectorAll(".orbit-diff-head").length, diff: card.querySelector<HTMLElement>(".orbit-diff")?.innerText ?? "" };
+    });
+    assert.deepEqual([one.title, one.boxes, one.folds, one.heads], ['AlphainO wants to change "Notes/Harbour study.md" (1 edit)', 0, 0, 1]);
+    assert.match(one.diff, /Monday to Saturday/);
+    await hand.picture("7-one-text-1100-en-light");
+    await setView(390, 844, "zh", true);
+    await hand.until("zh title", () => /^AlphainO 想修改/.test(document.querySelector(".orbit-dialog-title")?.textContent ?? ""));
+    await checkDialogOverflow("one-text-390-zh-dark");
+    await hand.picture("7-one-text-390-zh-dark");
+    await setView(1100, 800, "en", false);
+    await hand.press("decline the text", "Don’t allow");
+    await waitRun("r3");
+    await closeQuestion();
+
+    const deletion = await deletionOf({ kind: "book", title: "Summer Moorings Atlas", authors: [{ family: "Chen", given: "Lin" }], issued: "2027" });
+    await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion], "The atlas has a new edition.");
+    const grave = await hand.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!, line = card.querySelector<HTMLElement>(".orbit-tool-reason")!, allow = card.querySelector<HTMLElement>("button[data-tone=danger]");
+      const quiet = card.querySelector<HTMLElement>(".orbit-sentence-pattern")!, focused = document.activeElement as HTMLElement;
+      return { words: line.innerText, lines: card.querySelectorAll(".orbit-tool-reason").length, colour: getComputedStyle(line).color, quiet: getComputedStyle(quiet).color, ink: getComputedStyle(document.querySelector(".orbit-dialog-title")!).color, allow: allow?.innerText.trim(), focus: focused.getAttribute("type") ?? focused.innerText };
+    });
+    assert.deepEqual([grave.words, grave.lines, grave.allow, grave.focus], ["It leaves Orbit and can’t be taken back.", 1, "Allow", "checkbox"]);
+    assert.equal(new Set([grave.colour, grave.quiet, grave.ink]).size, 3, `only what can't be taken back has the colour of a warning: ${JSON.stringify(grave)}`);
+    await hand.picture("8-for-good-1100-en-light");
+    await setView(1100, 800, "zh", true);
+    await hand.until("zh title", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 2 项修改");
+    await hand.picture("8-for-good-1100-zh-dark");
+    await setView(1100, 800, "en", false);
+
+    await hand.reach("the other ways", () => document.querySelector(".orbit-dialog .orbit-action-row-end button"));
+    await hand.press("say what to do instead", "Don’t allow, and say what to do instead…");
+    await hand.until("the field takes what one writes", () => !!document.activeElement?.closest(".orbit-dialog .orbit-writing-field"));
+    await hand.type("Keep the old edition too");
+    await hand.until("the words stand there", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-writing-field")?.innerText.includes("Keep the old edition too") || document.querySelector<HTMLTextAreaElement>(".orbit-dialog .orbit-writing-field textarea")?.value === "Keep the old edition too");
+    await checkDialogOverflow("instead-1100-en-light");
+    await hand.picture("9-what-instead-1100-en-light");
+    await hand.press("send the no", "Don’t allow, and send");
+    const told = await waitRun("r4");
+    assert.deepEqual([told.state, told.said], ["declined", "Keep the old edition too"]);
+    await closeQuestion();
   }],
 
   ["reversible changes run at once, below-answer folds and unfolds cleanly, and a waiting question never steals typing focus", async () => {
@@ -454,7 +505,12 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
         run: speaker,
         key: "walk-below-focus",
         on: "request:walk-below",
-        steps: [{ operation: "task.create", input: { title: "Check storm buoys" } }],
+        steps: [
+          { operation: "task.create", input: { title: "Check storm buoys" } },
+          { operation: "task.create", input: { title: "Order two spare lamps", due: "2027-03-01", priority: "high" } },
+          { operation: "task.create", input: { title: "Charge the old lamps", parent: { $step: 2, get: "task" } } },
+        ],
+        why: "Three things are left before the winter.",
       }, ac.signal);
       const box = ((window as any).__toolRuns ??= {});
       box.focus = { ac, done: false, out: null, err: null };
@@ -467,7 +523,25 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await hand.until("inline question appears without stealing focus", () => !!document.querySelector("#walk-below-host .orbit-tool-headline"));
     const activeId = await hand.run(() => document.activeElement?.id ?? "");
     assert.equal(activeId, "walk-typing-input", "question never interrupts typing beside it");
-    await hand.press("decline inline question", "Don’t");
+    const inline = await hand.run(() => {
+      const card = document.getElementById("walk-below-host")!;
+      return { headline: card.querySelector<HTMLElement>(".orbit-tool-headline")!.innerText, boxes: card.querySelectorAll('input[type="checkbox"]').length, text: card.innerText };
+    });
+    assert.deepEqual([inline.headline, inline.boxes], ["AlphainO wants to make 3 changes", 3], "the card in a chat has the order of the window");
+    assert.match(inline.text, /Parent task\s+From “Make a task: Order two spare lamps”/);
+    await hand.run(() => { document.querySelector("#walk-below-host .orbit-tool-headline")!.scrollIntoView({ block: "start" }); });
+    await hand.picture("10-in-a-chat-1100-en-light");
+    await setView(390, 844, "zh", true);
+    await hand.run(() => { const host = document.getElementById("walk-below-host")!; host.style.width = "390px"; host.style.inset = "0"; host.style.maxHeight = "none"; host.querySelector(".orbit-tool-headline")!.scrollIntoView({ block: "start" }); });
+    await hand.until("zh card", () => document.querySelector<HTMLElement>("#walk-below-host .orbit-tool-headline")?.innerText === "AlphainO 想做 3 项修改");
+    const beside = await hand.run(() => [...document.querySelectorAll("#walk-below-host .orbit-property-list-line")].map(line => {
+      const [name, value] = [...line.children].map(part => { const range = document.createRange(); range.selectNodeContents(part); return [...range.getClientRects()]; });
+      return { off: Math.round(Math.abs(name![0]!.top + name![0]!.height / 2 - value![0]!.top - value![0]!.height / 2)), lines: new Set(value!.map(rect => Math.round(rect.top))).size };
+    }));
+    assert.ok(beside.some(({ lines }) => lines > 1) && beside.every(({ off }) => off <= 4), `a name stands beside the first line of its value: ${JSON.stringify(beside)}`);
+    await hand.picture("10-in-a-chat-390-zh-dark");
+    await setView(1100, 800, "en", false);
+    await hand.press("decline inline question", "Don’t allow");
     await waitRun("focus");
     await hand.run(() => { (window as any).__walkBelowCleanup?.(); });
   }],
@@ -494,9 +568,18 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     });
     const planKey = (await latestPlan()).plan;
     await callMe("tool.open-plan", { plan: planKey });
-    await hand.until("50 changes dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-reason") && document.querySelector(".orbit-dialog-title")?.textContent?.includes("49"));
-    await hand.press("unfold 50 changes", "50 changes");
+    await hand.until("50 changes dialog open", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 8 && document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO wants to make 50 changes");
+    await hand.picture("6-fifty-changes-at-rest");
+    await hand.press("show the other changes", "Show 42 more");
     await hand.until("50 checkboxes rendered", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 50);
+
+    const footAt = () => hand.run(() => {
+      const foot = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-tool-card button")].find(el => el.innerText.trim() === "Allow")!.getBoundingClientRect(), frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
+      return { top: Math.round(foot.top - frame.top), inside: foot.bottom <= frame.bottom && foot.top >= frame.top };
+    });
+    const footFirst = await footAt();
+    await hand.reach("open the last comparison", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-disclosure-word"));
+    await hand.until("the long comparison is drawn", () => !!document.querySelector(".orbit-dialog .orbit-diff"));
 
     const fiftyCheck = await hand.run(() => {
       const body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
@@ -518,6 +601,8 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     assert.equal(fiftyCheck.allLabeled, true, "all 50 ticks have accessible labels");
     assert.equal(fiftyCheck.hasEndMarker, true, "long note diff is readable to its end");
     assert.equal(fiftyCheck.scrolled, true, "dialog body scrolls");
+    const footLast = await footAt();
+    assert.deepEqual([footFirst.inside, footLast.inside, footLast.top], [true, true, footFirst.top], "Allow stays at the foot of the window however far one reads");
     await checkDialogOverflow("fifty-changes");
     await hand.picture("6-fifty-changes");
 

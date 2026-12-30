@@ -121,6 +121,7 @@ export interface Somebody<Value> {
   readonly value: Value;
   readonly name: string;
   readonly face: Face;
+  readonly note?: Name;
   /** Why he can't be chosen now. He stands there all the same. */
   readonly refused?: Name;
 }

@@ -102,10 +102,12 @@ export function outgoing(
     for (const { from, to, origin, folder } of moves) if (!folder && origin.is !== "carrier") moved.set(to, prior.get(from) ?? from);
   });
   if (context.workspace.kind === "team") {
-    context.hear(identityChanged, () => {
+    const judgeAgain = () => {
       incoming.clearCache();
       for (const listener of [...listeners]) listener();
-    });
+    };
+    context.hear(identityChanged, judgeAgain);
+    context.defer(here.reads.watch(() => { if (incoming.mayResume()) judgeAgain(); }));
   }
   const judge = (files: readonly Moving[], by: By, signal: AbortSignal, moves: ReadonlyMap<string, string>) =>
     judgeBatch(here, files, by, moves, ownsVote(context, by), signal, () => context.work.breathe());
