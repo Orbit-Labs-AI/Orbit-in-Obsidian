@@ -38,7 +38,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.md) | 15 | 13 | 2 | 0 |
-| [`guard`](guard.md) | 17 | 9 | 8 | 0 |
+| [`guard`](guard.md) | 18 | 9 | 9 | 0 |
 | [`history`](history.md) | 8 | 7 | 1 | 0 |
 | `host` | 7 | 3 | 4 | 0 |
 | [`identity`](identity.md) | 20 | 19 | 1 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1066 | 880 | 186 | 0 |
+| Total | 1067 | 880 | 187 | 0 |
 
 ## Differences by module
 
@@ -287,6 +287,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
+| `guard.found-team` | Set up a team workspace | Tablet, Phone | Not available | Setting up a team workspace needs a computer with Git. |
 | `guard.git-attributes` | Protect Git attributes and binary files | Tablet, Phone | Not available | .gitattributes and Git binary-filter checks run only on a computer with Git. |
 | `guard.git-hook` | Pre-commit Git hook for protected paths | Tablet, Phone | Not available | Git pre-commit hooks run only on a computer with Git. |
 | `guard.hold-unverified-config` | Hold unverified team settings and builds | Tablet, Phone | Another way | Orbit's own team settings use signed Orbit records on every device; Git-synced .obsidian settings and builds are held only on computers with Git. |
