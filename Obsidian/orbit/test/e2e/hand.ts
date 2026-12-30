@@ -207,6 +207,23 @@ export class Hand {
 
 export const shows = (words: string) => document.body.innerText.includes(words);
 
+/** Opens the Orbit entry of the open Obsidian menu when our entries are grouped under it; leaves an already open Orbit submenu alone. */
+export async function openOrbitMenu(hand: Hand): Promise<void> {
+  const opened = () => {
+    const menus = [...document.querySelectorAll<HTMLElement>(".menu")].filter(one => one.getClientRects().length);
+    if (menus.slice(1).some(one => [...one.querySelectorAll<HTMLElement>(".menu-item")].some(item => item.getClientRects().length))) return true;
+    return menus.some(one => [...one.querySelectorAll<HTMLElement>(".menu-item.is-label")].some(item => item.querySelector(".menu-item-title")?.textContent?.trim() === "Orbit"));
+  };
+  if (await hand.run(opened)) return;
+  const orbitEntry = () => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one =>
+    one.getClientRects().length && one.classList.contains("has-submenu") && one.querySelector(".menu-item-title")?.textContent?.trim() === "Orbit") ?? null;
+  await hand.until("the menu stands", () => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(one => one.getClientRects().length));
+  if (!await hand.run(() => Boolean([...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(one =>
+    one.getClientRects().length && one.classList.contains("has-submenu") && one.querySelector(".menu-item-title")?.textContent?.trim() === "Orbit")))) return;
+  await hand.reach("the Orbit entry in the menu", orbitEntry);
+  await hand.until("the Orbit submenu stands", opened);
+}
+
 /** In a new vault "Orbit is ready" comes once. Whoever checks something else closes it, because Start opens the board. */
 export async function pastFirstPage(at: Hand | OrbitAppSession) {
   const hand = at instanceof Hand ? at : new Hand((method, params) => at.host.cdp!.send(method, params));

@@ -24,7 +24,7 @@ function hands(lab: LabHost) {
   };
   const press = async (words: string) => {
     const at = await lab.eval(async (text: string) => {
-      const found = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] a')].find(one => [one.innerText.trim(), one.textContent?.trim(), one.getAttribute("aria-label")].includes(text));
+      const found = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] a, [role="menuitem"]')].find(one => [one.innerText.trim(), one.textContent?.trim(), one.getAttribute("aria-label")].includes(text));
       if (!found) return null;
       found.scrollIntoView({ block: "nearest" });
       const { left, top, width, height } = found.getBoundingClientRect();
@@ -176,6 +176,7 @@ const looks: Part = async (lab, { check, note }) => {
   note("many", { drawn: many.entries });
   await lab.eval(async () => { const { lab: own } = globalThis as any; own.close(); await own.openThread("thread:zzzzzzzzzzzzzzzzzzzz").then(undefined, (error: any) => { (globalThis as any).labRefused = error.code; }); await own.openThread((await own.answer(0))); });
   check("a thread that is not here is refused in words, not drawn empty", await lab.eval(() => (globalThis as any).labRefused) === "missing" && (await until(now => now.entries > 0)).entries > 0, await until(() => true));
+  await press("More");
   await press("All threads");
   await until(now => now.entries === 0 && now.draft !== null);
   await lab.picture("note-phone-dark");

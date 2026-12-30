@@ -16,7 +16,7 @@ export const eraseLimits = {
 export const eraseScopes = ["private", "shared"] as const;
 export type EraseScope = typeof eraseScopes[number];
 
-export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads"] as const;
+export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads", "anchor.passages"] as const;
 export const canEraseShared = (of: string): boolean => (eraseSharedCollections as readonly string[]).includes(of);
 
 export const erasePlatforms = {
@@ -237,7 +237,7 @@ export const pendingErases = collection({
     scope: one(eraseScopes),
     targets: list(reviewedTarget, eraseLimits.maxTargets),
     deleteActs: list(text(100), eraseLimits.maxTargets),
-    eraseAt: text(40, { en: "When the words are permanently erased unless you undo", zh: "若未撤销，何时彻底抹除这些内容" }),
+    eraseAt: text(40, { en: "When the words are erased for good unless you undo", zh: "若未撤销，何时彻底抹除这些内容" }),
     onNextStart: flag({ en: "Also erase on the next start of Orbit", zh: "下次启动 Orbit 时即刻抹除" }),
     label: text(eraseLimits.maxLabel),
   },
@@ -282,10 +282,10 @@ export const openErase = operation({
   feature: "store.erase-dialog",
   does: "read",
   agent: "never",
-  name: { en: "Open the erase confirmation", zh: "打开彻底删除确认" },
+  name: { en: "Open the confirmation to erase for good", zh: "打开彻底抹除确认" },
   what: {
     en: "Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.",
-    zh: "列出将被彻底删除的内容以及 Orbit 无法触及的位置，再由本人确认一次。本人确认前不会写入任何内容。",
+    zh: "列出将被彻底抹除的内容以及 Orbit 无法触及的位置，再由本人确认一次。本人确认前不会写入任何内容。",
   },
   input: shape({ item: text<Key>(400, { zh: "哪一条记录", en: "Which item" }) }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
@@ -374,7 +374,7 @@ export const eraseMenu = way("menu", openErase, {
   group: "danger",
   order: -1,
   icon: "trash-2",
-  name: { zh: "彻底删除…", en: "Erase for good…" },
+  name: { zh: "彻底抹除…", en: "Erase for good…" },
   fits: fitsErase,
 });
 
@@ -678,7 +678,7 @@ export function eraseDialogCopy(
   subject?: { readonly singular: Name; readonly plural: Name },
 ): EraseDialogCopy {
   const dependentComments = preview.items.filter(item => item.dependent && item.of === "comment.comments");
-  const visibleItems = preview.items.filter(item => !(item.dependent && (item.of === "comment.comments" || item.of === "comment.threads")));
+  const visibleItems = preview.items.filter(item => !(item.dependent && (item.of === "comment.comments" || item.of === "comment.threads" || item.of === "anchor.passages")));
   const count = visibleItems.length;
   const depCount = dependentComments.length;
   const noun = subject ?? {

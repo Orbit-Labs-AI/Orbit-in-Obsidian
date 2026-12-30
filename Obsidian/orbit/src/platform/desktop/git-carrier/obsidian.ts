@@ -16,6 +16,34 @@ import { isNote } from "./left-out.ts";
 
 export { createVaultHistory } from "../git/vault-history.ts";
 export { createInstallPreflightHost } from "../install-preflight.ts";
+import { foundTeamInGit, inspectTeamFounding, type FoundTeamEvent } from "../git/found-team.ts";
+import { preferredGit } from "../git-backup/automation.ts";
+import type { TeamFoundHost } from "../../../contracts/guard-team.ts";
+
+export function createTeamFoundHost(options: {
+  readonly carrier: GitCarrier;
+  readonly gitOptions: GitCarrierOptions;
+  readonly program: () => string | undefined;
+  readonly syncOn: () => boolean;
+  readonly beforeMarker?: (event: FoundTeamEvent) => Promise<void> | void;
+  readonly onMarkerFailed?: () => Promise<void> | void;
+  readonly onMarkerWritten?: (event: FoundTeamEvent) => Promise<void> | void;
+}): TeamFoundHost {
+  const shared = {
+    root: options.gitOptions.root,
+    configDir: options.gitOptions.configDir,
+    gitPath: () => preferredGit(options.gitOptions, options.program()),
+    syncOn: options.syncOn,
+    ensurePrivateExcluded: (signal: AbortSignal) => options.carrier.ensurePrivateFolderExcluded(signal),
+    ...(options.beforeMarker && { beforeMarker: options.beforeMarker }),
+    ...(options.onMarkerFailed && { onMarkerFailed: options.onMarkerFailed }),
+    ...(options.onMarkerWritten && { onMarkerWritten: options.onMarkerWritten }),
+  };
+  return {
+    look: (folder, signal) => inspectTeamFounding(shared, folder, signal),
+    found: (wish, signal) => foundTeamInGit(shared, wish, signal),
+  };
+}
 
 export function backupDesk(host: DeskHost) {
   return createDesk(host, setup, catalogue);

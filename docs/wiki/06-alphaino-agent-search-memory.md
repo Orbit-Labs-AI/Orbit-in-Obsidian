@@ -71,9 +71,9 @@ AlphainO is Orbit's built-in agent, running inside Orbit on its own worker throu
 
 Select a passage, start **New chat**, **New private chat** or **New team chat** (or mention notes with `@`), and add files with **Attach**, drag or paste. The passage stays underlined across open panes without changing the note. The preview keeps out and lists unreadable pictures, oversized, locked or damaged files, image-only scans, unsupported types, excluded folders and files not yet here.
 
-AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context).
+AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context). The line below the answer also names the notes AlphainO read by itself while answering, each with the version it read; a private note read that way stays out of an answer others can see.
 
-Reuse an answer once with **Put into the note**, **As a comment**, **New note** or **Copy**, without calling the model again. New questions wait while busy (press **Stop** first to redirect). Stopped or interrupted runs keep partial words with **Go on** (same question only) and **Undo** unless place or sharing needs review. Undo reverts only unchanged edits, names what stayed and why, and can redo once more.
+Reuse an answer once with **Put into the note**, **As a comment**, **New note** or **Copy**, without calling the model again. New questions wait while busy (press **Stop** first to redirect). Stopped or interrupted runs keep partial words with **Go on** (same question only) and **Undo** unless place or sharing needs review. While an answer for a place in a note is being made, its text grows at that place over the editor and not in the file; the note changes once, when the finished answer is put in. Undo reverts only unchanged edits, names what stayed and why, and can redo once more.
 
 ### Save chats and set how it answers
 
@@ -81,7 +81,7 @@ Chats sort by latest exchange and search by letters or pinyin; each tab's open c
 
 Under **Agents** settings and **Answers and spending**, **Answer length** offers **As needed**, **Short** or **Thorough** (your question wins). **Instructions for AlphainO** stays private and never goes to team chats; re-enter any earlier text that reached shared history. Advanced **Enter key sends message** defaults on (Shift+Enter adds a line; Mod+Enter sends when off; touch Enter adds a line).
 
-In a personal workspace, private chats follow your private records via Obsidian Sync, and via Git only when included. In a team, Git carries new team questions and complete replies while private chats and attachments stay local. Team replies run on the starter's local AlphainO, keeping stopped runs and answers with keys local; replies from another device show as not yet arrived ([Sync](02-sync-history-security.md#sync-and-backup-sync)). On a phone, **Attach** opens the system picker and shows the passage above the field.
+In a personal workspace, private chats follow your private records via Obsidian Sync, and via Git only when included. In a team, Git carries new team questions and complete replies while private chats and attachments stay local. A private chat in a team is answered on your own device and stays in your private records; an answer meant for others is refused once the run has read something private. Team replies run on the starter's local AlphainO, keeping stopped runs and answers with keys local; replies from another device show as not yet arrived ([Sync](02-sync-history-security.md#sync-and-backup-sync)). On a phone, **Attach** opens the system picker and shows the passage above the field.
 
 ### What an agent can do
 
@@ -186,7 +186,7 @@ Settings `model.month-limit` and `model.longest-answer` require asking first; ot
 
 ## Search (`search`)
 
-Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Steps are in [Find something again](../guide/find.md).
+Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Set **Go on from the finds** in **Filter and sort** to one or two steps to add notes that share no word with the question but stand near what was found, by a link in either direction, a shared tag, a heading that names the other note or nearness in meaning; at most 30 reached notes stand behind the direct finds and each says how it was reached, such as “Linked from Ferry”. Steps are in [Find something again](../guide/find.md).
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
@@ -201,7 +201,7 @@ Search finds notes, headings, paragraphs, table rows, attachments, tasks, commen
 
 ### Index and meaning search
 
-Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
+Two parts work behind it: the local index and meaning search. Neither has a page of its own, and both keep their caches on this device. The index parses notes, aliases, attachments (PDF, Word, Canvas and text files) and visible items on file events. On macOS and Windows computers, pictures and PDF pages without text of their own first go through the system's text recognition (Apple Vision on macOS, or Windows OCR where matching language packs and WebP/HEIC codecs are installed) on the computer itself; Linux, phones and tablets match such files by name only and report what could not be read. It reads ahead 30 seconds after startup on a computer, or on demand on mobile (freeing memory 2 minutes later). Tap the bottom count for **What was searched**, or run **Build the index again** under **Search index** without touching notes.
 
 On supported computers after your approval, meaning search defaults to local EmbeddingGemma 2. For example, asking how salty the water is finds a log recording salinity. An allowed reranking model reorders the top 20 results from titles and excerpts alone; word, name and pinyin search work with no model.
 
@@ -303,7 +303,7 @@ Tools connects declared Orbit operations to AlphainO and desktop external progra
 
 ### Reversible changes first, ask once
 
-An agent groups one answer's edits into a single `tool.run-steps` call. Independent reversible steps run together, dependent steps wait in order, and **Stop** halts cleanly between steps. Below the answer, links lead to each item with **Take back this change** or **Undo**, and interrupted runs report what ran and what did not.
+An agent groups one answer's edits into a single `tool.run-steps` call. Independent reversible steps run together, dependent steps wait in order, and **Stop** halts cleanly between steps. Below the answer, links lead to each item with **Take back this change** or **Undo**, and interrupted runs report what ran and what did not. The `read` tool calls only operations that change nothing: operations that act, and operations that open a page, a note or a setting, are refused.
 
 Permanent deletions, outbound sends, permission or cost-limit changes, shared writes after reading private records, and non-reversible steps merge into one confirmation card. Allow the group, pick individual steps, decline with instructions, or set exceptions in **When agents ask me first**. Edits removing a quarter of a 600-character or longer note, or keeping under 60% of its lines, are flagged as substantial rewrites.
 
@@ -339,7 +339,7 @@ On the receiving device, **Your approval is needed** offers **Allow once** or **
 | **Received on the other device** | Arrival confirmed, not work started. |
 | **Working** | Start was reported by the receiving device. |
 | **Answered** | Earned only by a reply from this run, by the addressed agent, in the original thread. |
-| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). |
+| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). It also ends a run that failed, was stopped or was refused on the other device and gives its reason, so the sender can ask again; an answer that arrived wins over a refusal. |
 
 On finish, the owner's device rechecks the request and permission and records the final receipt before starting the next item. Before start is reported, you or another verified device can press **Withdraw** (**Withdrawal sent. Waiting for a reply**; still no proof work never ran). After sleep or offline time, arrivals check before old work, oldest eligible first up to its latest start time; interrupted requests do not auto-restart. Status cannot yet separate unsent from taken-by-sync or show when a device was last heard from.
 

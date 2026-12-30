@@ -8,7 +8,7 @@ To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment)
 
 Only your built-in **AlphainO** accepts colleagues' requests, and only after both devices are confirmed and you allow remote requests on your device ([Decide what agents may do](agents.md#see-your-agents)). When a request reaches your device, look under the comment. **Your approval is needed** means the agent hasn't started. Check the question and who sent it. **Allow once** and **Decline** apply just to this request.
 
-Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** clears that standing permission so future requests wait for you again. If you chose **Always decline this device**, choose **Ask me again** to clear the refusal. The next request waits for your approval. In advanced agent settings, **Daily remote requests** caps accepted requests from other people per device and local day (20 by default; `0` blocks all requests from colleagues), even for always-allowed devices.
+Choose **Always allow this device** only if you want that device to be able to ask this agent again without waiting for you. **Stop allowing this device** clears that standing permission so future requests wait for you again. If you chose **Always decline this device**, choose **Ask me again** to clear the refusal. The next request waits for your approval. In advanced agent settings, **Daily remote requests** caps accepted requests from other people per device and local day (20 by default; `0` blocks all requests from colleagues), even for always-allowed devices. Once the day’s number is reached, each further request waits for you with **Allow once** and **Decline**; its question says that this device has reached its daily remote request limit.
 
 ## Ask, and see who pays
 
@@ -24,4 +24,4 @@ You can press **Withdraw** until a start is reported. Wait for a reply to the wi
 
 ## When it is refused
 
-If you see **Couldn’t answer**, read the reason below the comment or message. A request can be declined or expire before the agent starts. If your colleague’s device has reached its daily request limit, try again after midnight on that device. If the device is unconfirmed, [check its identity](join.md#have-your-device-confirmed) before trusting it.
+If you see **Couldn’t answer**, read the reason below the comment or message. A request can be declined or expire before the agent starts. If the reason says that the colleague’s device has taken its requests for today, try again after local midnight on that device. If the device is unconfirmed, [check its identity](join.md#have-your-device-confirmed) before trusting it. A run that fails, is stopped or is refused on the colleague's device also ends with this reason, so you can ask again; an answer that already arrived still stands.

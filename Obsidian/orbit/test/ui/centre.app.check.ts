@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,8 +32,7 @@ const SETTINGS_OWNERS: Readonly<Record<string, string>> = {
 
 const MEASURE_SOURCE = measureCentre.toString();
 
-const [shotsArg] = process.argv.slice(2);
-const shotsDir = shotsArg && !shotsArg.startsWith("--") ? shotsArg : undefined;
+const shotsDir = appCheckArgs().shots;
 
 const day = (offset: number): string => {
   const at = new Date();
@@ -563,7 +563,7 @@ try {
   sweep?.verify();
   const diff = checkBaseline(measured, appBaseline);
   assert.ok(
-    diff.regressions.length === 0 && diff.improvements.length === 0,
+    diff.regressions.length === 0 && diff.improvements.length === 0 && diff.unreasoned.length === 0,
     "App one-centre check failed against Obsidian/orbit/test/ui/centre-baseline.json:\n" + formatBaselineDiff(diff),
   );
   console.log(

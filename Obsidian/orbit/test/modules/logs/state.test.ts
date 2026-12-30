@@ -4,6 +4,7 @@ import {
   getState, incidentDays, listEntries, logLimits, logsModule, stateChanged, stateSources, type StateEntry, type StateSource,
 } from "../../../src/contracts/logs.ts";
 import { storeDiagnostics, storeInspection, storeModule, type StoreInspection } from "../../../src/contracts/store.ts";
+import { recordHealth, systemModule } from "../../../src/contracts/system.ts";
 import {
   agentEntry, collection, contract, give, implement, key, offer, operation, Refusal, shape, signal, text, writes,
   type AgentEntry, type Contract, type Health, type Module, type Setup,
@@ -109,6 +110,43 @@ test("records that can't be read stand still, and those whose earlier step is on
   assert.deepEqual((await read()).items.map(one => one.reason), [{ zh: says.zh + "另有 2 项。", en: says.en + " And 2 more." }]);
   now.health = healthy;
   assert.deepEqual((await read()).items, []);
+});
+
+test("a dead record of the store appears on a state page held open and goes once it can be read again", FEATURE, async t => {
+  const world = new World(3), now = { health: healthy };
+  let publish: ((count: number, newer?: boolean) => void) | undefined;
+  const inspection: StoreInspection = {
+    health: async () => now.health, logStats: () => ({ files: 1, totalBytes: 10, largestBytes: 10, limitBytes: 1_000, carrierKind: "none" }),
+    collections: () => [], legacyFolders: async () => [], readReadme: async () => undefined, writeReadme: async () => undefined,
+  };
+  class Desk extends Device {
+    override setup(): Setup {
+      const base = super.setup();
+      return { ...base, language: "en", services: [...base.services ?? [], offer(storeInspection, inspection), offer(recordHealth, {
+        version: "0.1.0-dev.24", watch(show) { publish = show; show(0); return () => { publish = undefined; }; },
+      })] };
+    }
+  }
+  const device = new Desk(world, [logs, store, { of: systemModule, load: () => import("../../../src/modules/system/index.ts") }], "ada");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("logs").start());
+  await world.finish(orbit.part("system").start());
+  const shown: string[][] = [];
+  let stop = orbit.me.answer(getState, {}, state => { shown.push(state.items.map(one => one.id)); });
+  orbit.me.on(stateChanged, () => { stop(); stop = orbit.me.answer(getState, {}, state => { shown.push(state.items.map(one => one.id)); }); });
+  t.after(() => stop());
+  await world.run();
+  assert.deepEqual(shown.at(-1), []);
+  now.health = { ...healthy, aside: [{ path: "log/stranger/joined.jsonl", why: "altered", says: { zh: "记录已损坏", en: "Altered record" } }] };
+  publish?.(1, false);
+  await world.run();
+  assert.deepEqual(shown.at(-1), ["store.state-source/stuck"]);
+  now.health = healthy;
+  publish?.(0, false);
+  await world.run();
+  assert.deepEqual(shown.at(-1), []);
+  assert.equal(shown.length >= 3, true);
 });
 
 test("a source that throws or gives something else is named and written down once; the others still answer", FEATURE, async t => {

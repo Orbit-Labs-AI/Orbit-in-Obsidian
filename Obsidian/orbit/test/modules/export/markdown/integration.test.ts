@@ -841,6 +841,26 @@ test("export.markdown: real export keeps prose that holds scheme words and still
   assert.doesNotMatch(local.texts[0]!.text, /file:|Users|obsidian:|zotero:|vscode/i);
 });
 
+test("export.markdown: a picture sent along is not listed as unreadable after its link is rewritten, even from a private note", { tags: ["export.markdown", "export.redact"] }, async () => {
+  const notes = new Map([["Private/我的私人笔记.md", "# 笔记\n\n![[good-pic.png|good-pic]]\n\n![[missing.png]]\n"]]);
+  const binaries = new Map([["good-pic.png", tinyPng]]);
+  const source: MarkdownSource = {
+    language: "zh", vault: "Vault", breaks: false,
+    shared: () => true,
+    privatePath: path => path.startsWith("Private/"),
+    sharedTarget: path => !path.startsWith("Private/"),
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: target => target === "good-pic.png" ? "good-pic.png" : null,
+    asset(path) { const bytes = binaries.get(path); return bytes ? { bytes: bytes.length, read: async () => bytes } : null; },
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Private/我的私人笔记.md")], "我的私人笔记", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.deepEqual(out.files.map(file => file.to), ["我的私人笔记.assets/good-pic.png"]);
+  assert.match(out.texts[0]!.text, /!\[good-pic\]\(.*good-pic\.png\)/);
+  assert.deepEqual(out.missing, ["missing.png"]);
+});
+
 test("export.markdown: real export strips Windows backslash paths and encoded local URIs behind a scheme word", { tags: ["export.markdown"] }, async () => {
   const lines = [
     "file:C:\\Users\\ann",
@@ -864,4 +884,51 @@ test("export.markdown: real export strips Windows backslash paths and encoded lo
   };
   const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", { reader: "github", as: "folder", several: "separate", properties: [] }, watch);
   assert.doesNotMatch(out.texts[0]!.text, /file:|obsidian:|vscode:|Users|Work|ann/);
+});
+
+function leakProbe(name: string, extra: Record<string, string> = {}) {
+  const notes = new Map([["Note.md", "# Note\n\n## MyHeading\n\n" + name + "\n"], ["Private/Secret.md", "CANARY_PRIVATE_BODY"], ["PartFile.md", "file:"], ...Object.entries(extra)]);
+  const source: MarkdownSource = {
+    language: "en", vault: "Vault", breaks: false,
+    shared: () => true,
+    privatePath: p => p.startsWith("Private/"),
+    sharedTarget: p => !p.startsWith("Private/"),
+    async read(path) { return { text: notes.get(path) ?? "CANARY_PRIVATE_BODY", version: "1" }; },
+    follow(target) {
+      if (target === "good-pic.png") return "good-pic.png";
+      if (target === "Private/Secret" || target === "Private/Secret.md") return "Private/Secret.md";
+      if (target === "PartFile") return "PartFile.md";
+      return null;
+    },
+    asset: path => path === "good-pic.png" ? { bytes: tinyPng.length, read: async () => tinyPng } : null,
+  };
+  return makeBundle(source, realTools)([noteRef("Note.md")], "Note", { reader: "github", as: "folder", several: "separate", properties: [] }, watch);
+}
+
+test("export.markdown: a rewritten destination never hides private links, embeds, HTML, comments or URIs inside the outer label", { tags: ["export.markdown", "export.redact"] }, async () => {
+  const lines = [
+    "[![[good-pic.png]] [<!-- -->[Private/Secret]]](https://example.com)",
+    "[![[good-pic.png]] <a <!-- -->href=\"Private/Secret.md\">click</a>](https://example.com)",
+    "[![[good-pic.png]] %<!-- -->%TOP_SECRET_COMMENT%<!-- -->%](https://example.com)",
+    "[see [x]<!-- -->(Private/Secret.md) and [<!-- -->[Private/Secret]]](#MyHeading)",
+    "[see !<!-- -->[<!-- -->[Private/Secret]]](#MyHeading)",
+    "[see ![[PartFile]]///Users/alice/secret.txt](#MyHeading)",
+  ];
+  for (const line of lines) {
+    const out = await leakProbe(line);
+    const text = out.texts[0]!.text;
+    assert.doesNotMatch(text, /Private\/|\[\[Private|TOP_SECRET_COMMENT|<a href|Users\/alice|file:/, line + " => " + text);
+    if (line.includes("good-pic.png")) assert.ok(out.files.some(file => file.to.endsWith("good-pic.png")), line);
+    assert.ok(!out.missing.includes("good-pic.png"), "good picture never listed as missing: " + line);
+    if (line.includes("example.com")) assert.match(text, /https:\/\/example\.com/);
+    if (line.includes("#MyHeading")) assert.match(text, /#myheading/);
+    assert.ok(!JSON.stringify(out.notes).includes("Secret") && !JSON.stringify(out.stays).includes("Private/"), line);
+  }
+});
+
+test("export.markdown: an exported picture stays out of missing when plain, sized, quoted or wrapped inside a link", { tags: ["export.markdown"] }, async () => {
+  const out = await leakProbe("![[good-pic.png|good-pic]]\n\n![[good-pic.png|200]]\n\n> ![[good-pic.png]]\n\n[![[good-pic.png]]](https://example.com)\n\n![[missing.png]]");
+  assert.deepEqual(out.missing, ["missing.png"]);
+  assert.equal(out.files.filter(file => file.to.endsWith("good-pic.png")).length, 1);
+  assert.match(out.texts[0]!.text, /good-pic\.png/);
 });

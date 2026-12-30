@@ -1,13 +1,15 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart | phone]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [comment|passage|note|task|restart|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
-import { VIEW } from "../comment/side-walk.ts";
+import { COMMENT_BOX, composerFocused, SURFACE } from "../../kit/comment-surface.ts";
 
-const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+export const appParts = ["comment", "passage", "note", "task", "restart", "phone"] as const;
+const { part, shots } = appCheckArgs(appParts), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
@@ -60,12 +62,26 @@ const small = async (name: string) => {
   await hand.picture(name + "-360-dark-zh");
   const over = await hand.run((surface: string) => {
     const box = document.querySelector<HTMLElement>(surface) ?? document.querySelector<HTMLElement>(".orbit-margin") ?? document.querySelector<HTMLElement>(".orbit-note-panel:not([data-beside])");
-    return box ? box.scrollWidth - box.clientWidth : 0;
+    if (!box) return [];
+    const bounds = box.getBoundingClientRect(), range = document.createRange(), out: string[] = [];
+    const unseen = (el: Element) => Boolean(el.closest("[data-unseen], [hidden], [aria-hidden=true]")) || getComputedStyle(el).visibility === "hidden" || getComputedStyle(el).display === "none";
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!node.textContent?.trim() || !parent || unseen(parent)) continue;
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) if (rect.width > 1 && rect.height > 1 && (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)) out.push("text " + node.textContent.trim().slice(0, 24));
+    }
+    for (const el of box.querySelectorAll<HTMLElement>(".orbit-icon svg, .orbit-icon, svg, img")) {
+      const style = getComputedStyle(el), rect = el.getBoundingClientRect();
+      if (!unseen(el) && style.visibility !== "hidden" && style.display !== "none" && rect.width > 1 && rect.height > 1 && (rect.right > bounds.right + 1 || rect.left < bounds.left - 1)) out.push("icon " + el.className);
+    }
+    return out.slice(0, 4);
   }, SURFACE);
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
-  assert.equal(over, 0, name + " sticks out sideways by " + over);
+  assert.deepEqual(over, [], name + ": something seen stands outside sideways");
 };
 
 let asking: Awaited<ReturnType<typeof providers.next>>;
@@ -83,12 +99,7 @@ const into = async (field: string, words: string) => {
   await hand.type(words);
 };
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
-const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
-const COMMENT_BOX = SURFACE + " .orbit-composer .cm-content";
-const composerFocused = (surface: string) => {
-  const active = document.activeElement as HTMLElement | null;
-  return !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
-};
+
 const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
     await hand.run(async () => {
@@ -250,15 +261,26 @@ const MARKED = "nine of them pay", passage: Steps = [
       const box = document.querySelector<HTMLElement>(surface);
       return box?.querySelector<HTMLElement>(".orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)")?.innerText.trim() ?? "";
     };
-    await hand.until("what became of the passage", standing, SURFACE);
-    const said = await hand.run(standing, SURFACE);
+    let said = "";
+    for (let still = 0, turn = 0; still < 5 && turn < 80; turn += 1) {
+      await new Promise(done => setTimeout(done, 100));
+      const next = await hand.run(standing, SURFACE);
+      still = next && next === said ? still + 1 : 0;
+      said = next;
+    }
+    assert.ok(said, "the thread says what became of the passage");
     console.log("    the thread says: " + said);
     await hand.picture("3-standing");
     await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("and now?");
     await hand.press("reply", "Reply");
     asking = await next();
-    inOrder(questionIn(asking.body), ["and now?", "In the note today: " + said, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
+    const atSend = await hand.run(standing, SURFACE);
+    assert.equal(atSend, said, "the thread still says the same when the question goes out");
+    const question = questionIn(asking.body);
+    inOrder(question, ["and now?", "In the note today: " + atSend, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
+    assert.ok(question.includes(MARKED), "the question has the passage as it was chosen");
+    assert.ok(question.includes("eleven of them pay"), "the question has the passage as it stands now");
     asking.say("Now it says eleven.");
     asking.end();
     await hand.until("the answer", (surface: string) => {

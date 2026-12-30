@@ -14,7 +14,7 @@ Use a comment when you want to record a question or thought alongside a note whi
 
 To comment on a whole paragraph, list item, table, formula, picture or section, run **Choose a block and comment on it** (first shortcut Cmd+Shift+K on macOS, Ctrl+Shift+K on Windows and Linux). A frame shows what is chosen. The up and down arrows go to another block, the left arrow takes what stands around it, such as the list or the section, the right arrow what is inside, and Shift with an arrow adds the next one. Enter opens the box, Esc leaves. Click or tap a block to select it. On a phone, tap its name above the note for **Outer block**, **Inner block** or **Add the next block**. On a wide screen these actions sit beside the name. In the editor, both ways to comment also stand in the menu of a right click or a long press.
 
-To attach another passage from the same note, press **Add another passage** (below the reply box in an open thread; on a phone, open **More actions**), select the words in the note, and press **It's this one**. On an open thread, pick **Add it to this thread** or **Start another thread**. To drop one passage from a multi-passage draft, press **Take this passage out**.
+To attach another passage from the same note, press **Add another passage** (below the reply box in an open thread; on a phone, open **More**), select the words in the note, and press **It's this one**. On an open thread, pick **Add it to this thread** or **Start another thread**. To drop one passage from a multi-passage draft, press **Take this passage out**.
 
 If Orbit can't place a selection inside the note, press **Comment on the whole note** or select again in the editor. On a private note, comments are kept with your private notes and cover the whole note. Pressing **Comment** twice or retrying after an interruption never creates a second copy, and typing an `@` name alone sends no request.
 
@@ -38,10 +38,10 @@ Open the thread and type in **Write a reply**. The underline changes color when 
 
 ## Resolve, reopen or delete
 
-Leave a thread open while a question is still active. Press **Resolve** below the reply box once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
+Leave a thread open while a question is still active. Press **Resolve** below the reply box once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log. Erasing a comment for good also erases the passage of the note that it quoted once nothing else points at it, together with this device's cached inbox excerpt; a passage another item still points at, or a shared one you may not erase, stays.
 
 - To continue a resolved thread, open it and press **Reopen**, or send a reply. If an unseen reply arrived from another device before you pressed **Resolve**, Orbit keeps the thread open; press **Resolve it anyway** if it is still settled.
-- Choose **Delete comment** on a comment to leave its replies below **Comment deleted**. To delete the entire thread, choose **Delete thread** below the reply box. If the action is hidden, open **More**, or **More actions** on a phone.
+- Choose **Delete comment** on a comment to leave its replies below **Comment deleted**. To delete the entire thread, choose **Delete thread** below the reply box. If the action is hidden, open **More**, or **More** on a phone.
 - The message after deleting offers **Undo**. Later, choose **Deleted** in the note's comment window and press **Restore**, or open the deleted thread and press **Restore thread**. If a new reply arrives on a deleted thread, it reappears on its own.
 
 ## What you haven't sent yet

@@ -75,7 +75,7 @@ AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar o
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Search looks at the words and at the meaning, so a passage is found even when you describe it differently. The model for searching by meaning runs on your computer, and your notes are not uploaded for it. For answers you can use an API key of Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq or Mistral, or Ollama on your own computer. Keys are kept in Obsidian's secret storage and never written into the vault.
+Search looks at the words and at the meaning, so a passage is found even when you describe it differently. On macOS and Windows it also finds words in pictures and on scanned PDF pages; the computer's own text recognition reads them (Windows needs its recognition language packs and WebP/HEIC codecs), and nothing is uploaded for it. The model for searching by meaning runs on your computer, and your notes are not uploaded for it. For answers you can use an API key of Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq or Mistral, or Ollama on your own computer. Keys are kept in Obsidian's secret storage and never written into the vault.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: agent-collaboration-flow -->
@@ -106,7 +106,7 @@ For the steps, see [Write and rearrange](docs/guide/write.md) and [Make a PDF, W
 
 ### Alone or in a team
 
-When you work alone, the interface shows only you and your agents: no members, no assignment, no voting. Once you join a team workspace, the same plugin shows members, permissions and shared reviews, and the format of your notes does not change. Orbit recognizes the vault of an existing team; a new team can't be founded inside Orbit yet. Computer, tablet and phone run the same plugin. The first time you open the board, search or another feature, a small card points to its buttons and says what they do. You can skip it at any time and see it again from the guide. Modules that you don't need can be switched off, and settings are found with everyday words.
+When you work alone, the interface shows only you and your agents: no members, no assignment, no voting. Once you join a team workspace, the same plugin shows members, permissions and shared reviews, and the format of your notes does not change. On a computer you can turn your own vault into a team workspace once it has a Git remote, and Orbit recognizes the vault of an existing team by itself. Computer, tablet and phone run the same plugin. The first time you open the board, search or another feature, a small card points to its buttons and says what they do. You can skip it at any time and see it again from the guide. Modules that you don't need can be switched off, and settings are found with everyday words.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->

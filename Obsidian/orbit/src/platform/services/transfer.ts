@@ -242,6 +242,12 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const installed = () => Object.keys(plugins.manifests);
   const live = () => [...new Set([...plugins.enabledPlugins, ...Object.keys(plugins.plugins)])];
   const read = async (path: string) => await adapter.stat(path) ? adapter.read(path) : null;
+  const wait = (ms: number) => new Promise<void>((done, fail) => {
+    if (signal.aborted) return fail(signal.reason);
+    const stop = () => { clearTimeout(id); fail(signal.reason); };
+    const id = setTimeout(() => { signal.removeEventListener("abort", stop); done(); }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
   const device = async <T>(work: (store: Local) => Promise<T>) => {
     if (!appId) throw new Error("Missing Obsidian vault ID");
     const failed = () => console.error("Cannot open Orbit’s local plugin backup");
@@ -266,7 +272,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   });
   const key = config + "/previous-plugins";
   return {
-    config, installed, live, read, support, desktop: !!fs.getBasePath,
+    config, installed, live, read, wait, support, desktop: !!fs.getBasePath,
     ...(prepare ? { prepare } : {}),
     commands: () => Object.keys(commands?.commands ?? {}).filter(id => id.startsWith("orbit:")),
     versions: (build: string): DeviceFiles => ({

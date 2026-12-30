@@ -143,6 +143,14 @@ test("configured attachment lists stay open to upkeep inside Attachments but nev
   strictEqual(guard.excluded("Old/manifest.json"), true);
 });
 
+test("an archive folder with surrounding spaces or trailing slashes still exempts its files", { tags: ["guard.excluded-folders"] }, async t => {
+  const { guard, set, orbit } = await open(t, "team", undefined, undefined, undefined, undefined, true, ["lifecycle"]);
+  orbit.setRole("maintainer");
+  await set({ [archiveFolder.id]: "  Old\\Sub/  " });
+  strictEqual(guard.excluded("Old/Sub/Q.md"), true);
+  strictEqual(guard.excluded("Old/Subway/Q.md"), false);
+});
+
 test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
   const world = new World(), path = "Archive/旧.md", calls: string[] = [];
   const info = { id: "sample", at: new Date(world.now).toISOString(), bytes: 1, path, reason: "carrier" as const };

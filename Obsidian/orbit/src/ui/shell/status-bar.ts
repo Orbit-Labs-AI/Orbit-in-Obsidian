@@ -1,5 +1,5 @@
 import {
-  DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
+  DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries, statusSign,
   type LayoutHost, type RenderedStatusEntry, type StatusBarOptions,
 } from "../../contracts/layout.ts";
 import { statusItems, type Item, type StatusData, type Stay, type Way } from "../../kernel/index.ts";
@@ -124,7 +124,7 @@ function mountBar(context: Stay, host: LayoutHost, ui: Screens, options: () => S
       const entry = live.get(item.id);
       if (!entry) continue;
       const action = options()?.actionFor(item.id);
-      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || action), sign: action?.sign ?? false });
+      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || action), sign: Boolean(action?.sign || statusSign(item.data)) });
     }
     const planned = planStatusBar(candidates, Math.min(DEFAULT_STATUS_MAX_VISIBLE, host.statusBarCapacity()), options()?.order() ?? []);
     lastSnapshot = { ...planned, hiddenCount };

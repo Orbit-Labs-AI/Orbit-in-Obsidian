@@ -1,7 +1,6 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type { ExportOmission } from "../note/omissions.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
-import { priorChoices } from "../choices.ts";
 import { MOBILE_PAPER_CHOICES } from "../options.ts";
 import { PrintDocument, type PdfEngineHost, type RenderedPageInput } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
@@ -53,8 +52,7 @@ export class ExportPdfModule {
   unloaded = false;
   readonly #memory: ExportMemory;
   readonly #language: () => "zh" | "en";
-  #prior: ExportChoices = priorChoices({});
-  #choices: Partial<ExportChoices> = {};
+  #choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
   #documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
   constructor(adapter: ExportHostAdapter, memory: ExportMemory, language: () => "zh" | "en") {
@@ -189,13 +187,15 @@ export class ExportPdfModule {
 
   async load(): Promise<void> {
     const old = await this.adapter.readOldChoices(), own = this.#memory.read() ?? old;
-    const found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
+    const remembered = { ...own };
+    delete remembered.replaceBuiltin;
+    delete remembered.customCss;
+    const found = settingsFrom(remembered, defaultPaperForLanguage(this.adapter.paperLocale()));
     const personal = own.usePersonalVaultDefaults === true;
     const layout = personal || !Object.keys(own).length
       ? applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings"), personal)
       : found;
-    this.#prior = priorChoices(old);
-    this.settings = { ...layout, ...this.#prior, ...this.#choices };
+    this.settings = { ...layout, ...this.#choices };
     this.markdown = {
       reader: own.markdownReader === "plain" ? "plain" : "github",
       as: own.markdownAs === "archive" ? "archive" : "folder",
@@ -204,15 +204,15 @@ export class ExportPdfModule {
 
   async rememberSettings(next: PdfSettings | null, dir?: string, markdown?: Partial<MarkdownMemory>): Promise<void> {
     if (this.unloaded) return;
-    this.settings = { ...this.settings, ...next, ...this.#prior, ...this.#choices, lastDir: dir || this.settings.lastDir };
+    this.settings = { ...this.settings, ...next, ...this.#choices, lastDir: dir || this.settings.lastDir };
     if (markdown) this.markdown = { ...this.markdown, ...markdown };
     const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = this.settings;
     await this.#memory.write({ ...memory, markdownReader: this.markdown.reader, markdownAs: this.markdown.as });
   }
 
-  choose(next: Partial<ExportChoices>): void {
+  choose(next: ExportChoices): void {
     this.#choices = next;
-    this.settings = { ...this.settings, ...this.#prior, ...next };
+    this.settings = { ...this.settings, ...next };
   }
 
   stop(): void {

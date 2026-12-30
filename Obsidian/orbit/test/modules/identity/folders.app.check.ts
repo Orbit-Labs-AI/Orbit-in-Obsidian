@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2], ROOT = "团队/成员与分工", NOTE = "Notes/Linking.md";
+const { shots } = appCheckArgs(), ROOT = "团队/成员与分工", NOTE = "Notes/Linking.md";
 const session = await openOrbitApp({ name: "identity-folders", deadlineMs: 120_000, seedFiles: {
   "Collaboration/team/marker.json": "{}", [NOTE]: `See [the plan](<${ROOT}/Ada/Plan.md>) first.\n\n`,
 } });
