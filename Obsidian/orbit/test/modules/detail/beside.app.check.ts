@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 const { shots } = appCheckArgs();
 const NOTE = "# Harbour\n\nThe first words.\n\n## Fees\n\n" + "A line about boats.\n\n".repeat(40) + "> [!note]- Rates\n> Nine of them pay double.\n\nThe night rate begins at ten. ^rate\n\n## After\n\nThe end.\n";
@@ -62,7 +62,7 @@ const steps: [string, () => Promise<void>][] = [
   ["held at the side it is a view of Obsidian, the next item opens there, and one press puts it back", async () => {
     await call("detail.open", { item: one });
     await count(1);
-    await hand.key("k", "KeyK", 75, process.platform === "darwin" ? 4 : 2);
+    await hand.key("k", "KeyK", 75, MOD);
     await hand.press("hold", "Hold at the side");
     await count(0);
     await side("Print the plates");
