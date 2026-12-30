@@ -2394,7 +2394,8 @@
             "message.block"
           ]
         }
-      ]
+      ],
+      "walked": "f1823eb243"
     },
     {
       "id": "models",
