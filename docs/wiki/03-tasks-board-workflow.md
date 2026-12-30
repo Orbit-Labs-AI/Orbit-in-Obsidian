@@ -162,7 +162,7 @@ See the [board reference](../reference/board.md).
 
 ## Relations (`graph`)
 
-Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start.
+Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start. The goal card shows its full title. On other cards, a long name gives way to the due date.
 
 In **Free arrangement**, moving a shared card moves it for the team. Private task positions stay private. If someone else has already moved the card, Orbit keeps their position.
 

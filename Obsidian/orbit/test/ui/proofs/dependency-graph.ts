@@ -119,13 +119,14 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "the whole goal is visible and a long person gives way to the day; a warning shares the first line of folded steps", async run({ screen }) {
     await screen.size(768, 900, true);
     await screen.run(() => {
-      const { crowd, causes } = orbit.causes, sample = crowd(6, 6);
-      const rows = sample.rows.map(row => ({ ...row, title: row.id === "C-6" ? "Deliver the first edition of the shorebird handbook with the reviewed winter plumage and the corrected tide measurements" : "Check the winter plumage and tide level" }));
+      const { crowd, causes } = orbit.causes, sample = crowd(12, 6);
+      const rows = sample.rows.map(row => ({ ...row, title: row.id === "C-12" ? "Deliver the first edition of the shorebird handbook with the reviewed winter plumage and the corrected tide measurements" : "Check the winter plumage and tide level" }));
       const map = { ...sample.map, items: sample.map.items.map(item => ({ ...item, late: item.column > 0 && item.column < 6 })) };
       const graph = causes("long-goal", { ...sample, rows, map });
+      const word = (value: string) => orbit.h(orbit.EditableWord, { name: ["字段", "Field"], value: [value, value], change: { turn() {} } });
       orbit.stand("long-goal", () => orbit.dependencyGraph({ ...graph.props(), facts: [
-        { id: "who", name: ["人", "Who"], width: 132, draw: () => "Alexander Hoffmann-Lindqvist" },
-        { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => "6 Jan" },
+        { id: "who", name: ["人", "Who"], width: 132, draw: row => row.id === "C-6" ? null : word("Alexander Hoffmann-Lindqvist") },
+        { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => word("6 Jan") },
       ] }), "width:670px;height:800px");
     });
     await screen.rest();
@@ -134,9 +135,18 @@ export const dependencyGraph: readonly Proof[] = [
       const warning = document.querySelector<HTMLElement>(`${root}-word-count > .orbit-icon:first-child`)!, range = document.createRange();
       range.selectNodeContents(warning.nextSibling!);
       const first = range.getClientRects()[0]!, icon = warning.getBoundingClientRect();
-      return { whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector(`${root}-whole`), ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth, joined: icon.top < first.bottom && icon.bottom > first.top, words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak };
+      const other = document.querySelector<HTMLElement>('[data-map] [data-id="C-6"]')!;
+      const label = other.querySelector(`${root}-name`)!.getBoundingClientRect(), date = other.querySelector(`${root}-fact .orbit-editable-word`)!.getBoundingClientRect();
+      return {
+        whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector(`${root}-whole`),
+        ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis",
+        day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth && facts.clientHeight < 28,
+        aligned: Math.abs(label.left - date.left) <= 1,
+        joined: icon.top < first.bottom && icon.bottom > first.top,
+        words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak,
+      };
     }, root);
-    assert.ok(seen.whole && seen.ellipsis && seen.day && seen.joined && seen.words === "normal", JSON.stringify(seen));
+    assert.ok(seen.whole && seen.ellipsis && seen.day && seen.aligned && seen.joined && seen.words === "normal", JSON.stringify(seen));
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
