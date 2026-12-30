@@ -11,10 +11,10 @@ import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
 import { workspace } from "../host/location.ts";
 
-export function legacyVault(app: App, who: () => { readonly me: string; readonly team: boolean } | undefined) {
+export function legacyVault(app: App, who: () => { readonly me: string; readonly team: boolean } | undefined, desktop?: boolean) {
   const { vault } = app, { adapter } = vault;
   const instance = app as App & { appId: string };
-  const check = physicalVaultCheck(adapter, vault.configDir);
+  const check = physicalVaultCheck(adapter, vault.configDir, desktop), base = desktop === false ? undefined : (adapter as Partial<FileSystemAdapter>).getBasePath?.();
   const ordinaryNote = (path: string) => (/\.md$/i.test(path) || who()?.team && isOldMarker(path)) && path !== taskPage &&
     !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
   const read = async (path: string) => {
@@ -26,7 +26,6 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     if (!stat) return null;
     if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldVersion.missing);
     if (personal || hidden) {
-      const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
       if (base) {
         const { verifyPhysicalPath } = await import("../desktop/paths.ts");
         await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true, singleLink: true });
@@ -107,7 +106,6 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const stat = await adapter.stat(name);
       if (!stat) return null;
       if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldDevice.missing);
-      const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
       if (base) {
         const { verifyPhysicalPath } = await import("../desktop/paths.ts");
         await verifyPhysicalPath(base, name, { configDir: vault.configDir, allowProtected: true, singleLink: true });

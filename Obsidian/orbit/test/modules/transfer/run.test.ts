@@ -1,4 +1,7 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-records.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
@@ -187,6 +190,26 @@ test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an o
   equal(await source!.host.read("Orbit/任务.md"), "previous");
   await rejects(source!.host.read("Orbit-Ob/Tasks.md"), { code: "forbidden" });
   await rejects(source!.host.read("Config/plugins/notes.md"), { code: "forbidden" });
+});
+
+test("a phone reads the old store without desktop code; a computer still refuses a file that also lies elsewhere", { tags: ["transfer.import-records"] }, async t => {
+  const folder = await mkdtemp(join(tmpdir(), "orbit-old-reader-")), path = "Orbit/store.json";
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const marker = JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" });
+  await mkdir(join(folder, "Orbit"));
+  await writeFile(join(folder, path), marker);
+  await link(join(folder, path), join(folder, "twin.json"));
+  let asked = 0;
+  const app = { vault: { configDir: ".obsidian", adapter: {
+    getBasePath: () => { asked++; return folder; },
+    stat: async () => ({ type: "file", size: marker.length }), read: async () => marker,
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const reader = (desktop: boolean) => legacyVault(app, () => ({ me: "me", team: false }), desktop)[0]![1] as OldVersion;
+  equal(await reader(false).read(path), marker);
+  equal(asked, 0);
+  await rejects(reader(true).read(path), { code: "forbidden" });
+  await rm(join(folder, "twin.json"));
+  equal(await reader(true).read(path), marker);
 });
 
 test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
