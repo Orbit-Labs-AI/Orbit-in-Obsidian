@@ -93,7 +93,7 @@
     inline-size: var(--orbit-target);
     block-size: var(--orbit-target);
     border-radius: var(--orbit-round);
-    color: var(--orbit-here);
+    color: var(--orbit-ink);
     cursor: pointer;
   }
 

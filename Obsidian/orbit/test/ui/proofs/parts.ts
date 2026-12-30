@@ -25,7 +25,7 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
 export const parts: readonly Proof[] = [
   { name: "settings distinguish sections, regular row names and wrapping explanations", async run({ screen }) {
     await screen.run(() => {
-      orbit.stand("levels", () => orbit.createElement("div", { class: "orbit-settings" },
+      orbit.stand("levels", () => orbit.createElement("div", { class: "orbit-settings orbit-settings-plain" },
         orbit.createElement("div", { class: "setting-item-heading" }, orbit.createElement("div", { class: "setting-item-name" }, "Agent")),
         orbit.h(orbit.SettingPart, { title: ["回答与费用", "Answers and spending"] }),
         orbit.h(orbit.SettingRow, {

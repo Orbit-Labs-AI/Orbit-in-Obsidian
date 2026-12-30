@@ -540,6 +540,46 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
+  test("settings use ordinary type for instructions and paths, ink for the step controls and code tools only for CSS", async () => {
+    const screen = await openBlank();
+    try {
+      const seen = await screen.run(async (rows: readonly RawRegisterRow[]) => {
+        const { configHarness: harness, orbit } = window as any;
+        const { modules } = harness.buildSettingsFromRows(rows, ["alphaino.instructions", "template.folder", "export.pdf-custom-css", "layout.text-width-default"]);
+        const { stay } = harness.createBrowserStandin({ modules, initial: { "layout.text-width-default": 920 } });
+        const pages = harness.buildTabGroups({ host: orbit.host, stay, modules }).flatMap((g: any) => g.rows);
+        const box = document.createElement("div");
+        document.body.append(box);
+        const show = (id: string) => harness.renderTabPageInto(box, pages.find((page: any) => page.id === id));
+        const field = (id: string, selector: string) => box.querySelector<HTMLElement>(`[data-row-id="${id}"] ${selector}`)!;
+        const sameType = (id: string, selector: string) => {
+          const name = getComputedStyle(field(id, ".orbit-setting-row-name")), text = getComputedStyle(field(id, selector));
+          return name.fontFamily === text.fontFamily && name.fontSize === text.fontSize;
+        };
+        let stop = show("agents");
+        const input = field("alphaino.instructions", "textarea") as HTMLTextAreaElement;
+        const instructions = sameType("alphaino.instructions", "textarea");
+        const buttons = box.querySelectorAll(".orbit-plain-field-code-bar button").length;
+        const enter = input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        stop();
+        stop = show("writing");
+        const path = sameType("template.folder", "input");
+        box.querySelector<HTMLButtonElement>(".orbit-setting-fold")!.click();
+        await new Promise(done => requestAnimationFrame(done));
+        const codeButtons = box.querySelectorAll(".orbit-plain-field-code-bar button").length;
+        stop();
+        stop = show("general");
+        const ink = getComputedStyle(field("layout.text-width-default", ".orbit-setting-row-name")).color;
+        const steps = [...box.querySelectorAll(".orbit-plain-field-step")].map(el => getComputedStyle(el).color === ink);
+        stop();
+        return { instructions, buttons, enter, path, codeButtons, steps };
+      }, RAW_ROWS);
+      assert.deepEqual(seen, { instructions: true, buttons: 0, enter: true, path: true, codeButtons: 2, steps: [true, true] });
+    } finally {
+      await screen.close();
+    }
+  });
+
   test("the two folder template paths have visible labels, sharing a line only when both fit", async () => {
     const screen = await openBlank();
     try {
@@ -617,7 +657,18 @@ describe("config settings pages in Chrome", () => {
                 orbit.wear(theme, "16");
                 for (const page of pages) {
                   const stop = harness.renderTabPageInto(box, page);
+                  const checkCard = page.id === "writing" && w === 700 && language === "en";
+                  if (checkCard) {
+                    const fold = box.querySelector<HTMLButtonElement>('[data-row-id="writing.advanced"] .orbit-setting-fold')!;
+                    if (fold.getAttribute("aria-expanded") !== "true") fold.click();
+                  }
                   await new Promise(done => requestAnimationFrame(() => setTimeout(done, 16)));
+                  if (checkCard) {
+                    const value = box.querySelector<HTMLElement>('[data-row-id="card.show-in"] .orbit-setting-select-now')!;
+                    if (value.textContent !== "Live Preview and Reading view" || !value.offsetWidth || value.scrollWidth > value.clientWidth) {
+                      issues.push(`${wsKind} ${theme}: card.show-in "${value.textContent}" uses ${value.scrollWidth} of ${value.clientWidth}px`);
+                    }
+                  }
                   if (document.documentElement.scrollWidth > w + 1) {
                     issues.push(`${w} ${wsKind} ${language} ${theme} ${page.id}: horizontal overflow ${document.documentElement.scrollWidth}>${w}`);
                   }

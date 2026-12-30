@@ -95,20 +95,12 @@
   .orbit-settings-heading-scope,
   .orbit-setting-part-scope {
     margin-inline-start: auto;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    font-weight: 400;
-    line-height: 1.52;
   }
 
   .orbit-settings-heading-says,
   .orbit-setting-part-says {
     flex: 0 0 100%;
     padding-inline-end: var(--orbit-beside);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    font-weight: 400;
-    line-height: 1.52;
   }
 
   .setting-item.orbit-settings-row {
@@ -151,6 +143,21 @@
 
   @keyframes orbit-setting-found {
     from { opacity: 1; }
+  }
+
+  @media (max-width: 640px) {
+    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-head) > .vertical-tab-header {
+      display: none !important;
+    }
+
+    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-find) {
+      flex-direction: column !important;
+    }
+
+    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-find) > .vertical-tab-header {
+      flex: 0 0 25% !important;
+      inline-size: auto !important;
+    }
   }
 
   body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar {
@@ -264,15 +271,24 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-settings-heading-scope,
+  .orbit-setting-part-scope,
+  .orbit-settings-heading-says,
+  .orbit-setting-part-says,
   .orbit-setting-row-what,
   .orbit-setting-state-says,
-  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
-    margin-block-start: 4px;
+  .orbit-setting-row-note,
+  .orbit-setting-row-control .orbit-segmented-note {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
     font-weight: 400;
     line-height: 1.52;
     overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-row-what,
+  .orbit-setting-state-says {
+    margin-block-start: 4px;
   }
 
   .orbit-setting-row[data-wide] .orbit-setting-row-what,
@@ -282,6 +298,7 @@
 
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
     display: block;
+    margin-block-start: 4px;
   }
 
   @supports (text-wrap: pretty) {
@@ -298,9 +315,6 @@
     align-items: center;
     gap: 4px 8px;
     margin-block-start: 8px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    line-height: 1.52;
   }
 
   .orbit-setting-row-note[data-tone="warn"],
@@ -340,9 +354,8 @@
   }
 
   .orbit-setting-select-now {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .orbit-setting-select:hover:not([data-locked]),
@@ -542,8 +555,8 @@
       margin-block: -2px;
     }
 
-    .orbit-setting-row .orbit-plain-field-input[type] {
-      font-size: var(--orbit-text);
+    .orbit-setting-row :is(input.orbit-plain-field-input[type], [data-kind="multiline"] textarea) {
+      font: inherit;
     }
 
     .orbit-setting-row-control .orbit-switch-control {
