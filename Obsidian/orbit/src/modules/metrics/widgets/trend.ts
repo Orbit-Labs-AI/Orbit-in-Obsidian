@@ -33,9 +33,11 @@ function finding({ period, metric, today }: Seen, values: readonly (number | nul
   return most === 0 ? summary : fill(["{summary}，{day}最多：{amount}", "{summary}. Peak on {day}: {amount}"], { summary, ...peak });
 }
 
-export function drawTrend(seen: Seen, { table, change }: Led = {}) {
+export function drawTrend(seen: Seen, { table, change, coverage }: Led = {}) {
   const { period, metric } = seen, values = eachDay(period, metric.id);
-  return dayChart(seen, led(change, finding(seen, values)), pair(metric.unit), [
+  const result = led(change, finding(seen, values));
+  const title = coverage ? fill(["{coverage}{result}", "{coverage} {result}"], { coverage, result }) : result;
+  return dayChart(seen, title, pair(metric.unit), [
     { id: metric.id, name: pair(metric.name), values, tone: "here" },
   ], short, table);
 }

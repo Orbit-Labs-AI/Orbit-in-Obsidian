@@ -197,15 +197,16 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];
       const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
       const coverageText: Words | undefined = says.length > 0 ? [says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")] : undefined;
+      const inTrend = coverageText && !grid.value && days.value !== "365" && hasCourse(tiles, seenBy, centre);
       return h(Page, {
-        title: words.title, beside: coverageText, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
+        title: words.title, beside: inTrend ? undefined : coverageText, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
         news: problem && h(AlertBar, { tone: "crit", text: problem, exits: [{ label: words.again, onPress: retry }] }),
         foot: unread && h(ActionRow, { label: words.history, end: h(Button, { label: words.again, onPress: retry }) }, sentence(pair(histories.failed), {}, "side")),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value
           ? h(ChartGrid, { key: place.value, label: words.title, place: place.value, tiles: tiles.map(tileOf), arranging, onShown: ids => { shown.value = ids; } })
-          : front(place.value, tiles, seenBy, centre, days.value === "365", table)));
+          : front(place.value, tiles, seenBy, centre, days.value === "365", table, inTrend ? coverageText : undefined)));
     };
   });
 };
