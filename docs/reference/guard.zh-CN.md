@@ -365,54 +365,6 @@
 
 `enum (9) | object`
 
-### 从旧版存储接管：这台设备固定的维护者密钥 (`guard.import-signer-pin`)
-
-保留旧记录的来源、作者和日期，不修改原文。
-
-| 属性 | 值 |
-| --- | --- |
-| 类型 | 写入 |
-| 权限 | 仅限本人；团队空间；维护者 |
-| 所属功能 | `guard.maintainer-signatures` |
-
-#### 输入
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | 是 | — |
-| `private` | `boolean` | 否 | — |
-| `hold` | `boolean` | 否 | — |
-| `sum` | `string (<= 20)` | 否 | — |
-| `record` | `object` | 是 | — |
-
-#### 返回
-
-`enum (9) | object`
-
-### 接管到此个人仓库：这台设备固定的维护者密钥 (`guard.import-signer-pin-solo`)
-
-保留旧记录的来源、作者和日期，不修改原文。
-
-| 属性 | 值 |
-| --- | --- |
-| 类型 | 写入 |
-| 权限 | 仅限本人；个人空间 |
-| 所属功能 | `guard.maintainer-signatures` |
-
-#### 输入
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | 是 | — |
-| `private` | `boolean` | 否 | — |
-| `hold` | `boolean` | 否 | — |
-| `sum` | `string (<= 20)` | 否 | — |
-| `record` | `object` | 是 | — |
-
-#### 返回
-
-`enum (9) | object`
-
 ### 从旧版存储接管：维护者签名密钥 (`guard.import-signers`)
 
 保留旧记录的来源、作者和日期，不修改原文。

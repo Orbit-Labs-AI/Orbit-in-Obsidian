@@ -546,4 +546,26 @@ export const columns: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual(await screen.run(log), ["open 1"], "a subsequent intentional Enter still opens detail");
   } },
+  { name: "on a tablet a card shows no more-sign at rest, and a held card opens its menu with every act and a move", async run({ screen }) {
+    await screen.size(768, 1000, true);
+    await screen.run(() => {
+      orbit.clear();
+      const log: string[] = [], rows = [{ id: "a1", lane: "a" }, { id: "b1", lane: "b" }];
+      orbit.stand("tablet-cards", () => orbit.columns({
+        label: ["看板", "Board"], place: "tablet-cards", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.id, lane: row => row.lane,
+        facts: [{ id: "due", name: ["截止", "Due"] as const, width: 90, draw: () => "1月4日" }],
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }], onMove: (row, to) => { log.push(`move ${row.id} to ${to}`); }, onOpen: row => { log.push(`open ${row.id}`); },
+        actions: row => [{ id: "accept", icon: "check", label: ["通过", "Accept"], onPress: () => { log.push(`accept ${row.id}`); } }],
+      }), "height:560px;width:720px;overflow:auto");
+      Object.assign(window, { held: { rows, log } });
+    });
+    await screen.rest(80);
+    assert.equal(await screen.run(() => document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length), 0, "no act sign at rest");
+    const at = await screen.run(() => { const box = document.querySelector<HTMLElement>('#tablet-cards [data-id="a1"] .orbit-columns-name')!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    await screen.touch("touchStart", at); await screen.rest(700); await screen.touch("touchEnd");
+    await screen.rest(80);
+    const menu = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind=popover] button")].map(one => one.textContent?.trim()));
+    assert.deepEqual(menu, ["移到…", "通过"]);
+    assert.deepEqual(await screen.run(log), []);
+  } },
 ];

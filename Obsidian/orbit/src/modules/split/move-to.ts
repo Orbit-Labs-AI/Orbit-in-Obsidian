@@ -16,7 +16,7 @@ const W = {
   root: ["仓库根目录", "Top of vault"],
   empty: ["没有匹配的文件夹", "No matching folders"],
   self: ["文件夹不能移进自己。", "A folder can't go into itself."],
-  here: ["项目已在此文件夹中。", "Already in this folder."],
+  here: ["已经在这个文件夹中。", "Already in this folder."],
   protected: ["受保护的文件夹，不能移入。", "Protected folder; can't move here."],
   undo: ["撤销", "Undo"],
 } as const satisfies Record<string, Words>;

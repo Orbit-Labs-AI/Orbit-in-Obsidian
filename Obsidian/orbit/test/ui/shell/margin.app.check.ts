@@ -1,10 +1,12 @@
 // The strip beside the text in the real Obsidian, with a module that is no discussion: node test/ui/shell/margin.app.check.ts [editor|reading] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, otherWindow, walk } from "../../e2e/hand.ts";
 
-const [scenario = "editor", shots] = process.argv.slice(2);
+export const appParts = ["editor", "reading"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts);
 /** 5,000 lines with 60 marks, the first ones under one heading, some in long paragraphs, lists and tables. */
 const line = (index: number) => {
   if (index % 40 === 0) return `## Part ${index / 40}`;

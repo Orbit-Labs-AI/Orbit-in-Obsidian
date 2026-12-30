@@ -24,6 +24,8 @@ Press a pane's title to collapse it to a single row while neighboring panes use 
 
 Use the folder strip beside a pane’s title to show just one folder or drop items into it. Under **Pane options**, choose **Sort by**, **Expand all** or **Collapse all**. In settings, **Hidden file extensions** hides listed extensions across every pane without touching the files, and **Newest dates first** places date-prefixed items at the top.
 
+**Show Orbit's folder of records** keeps `Orbit-Ob` and the older `Collaboration` folder out of split view until you turn it on.
+
 ## Make new notes in the right place
 
 Run Orbit’s **New note** command. Enter a title, choose an existing **Folder** and check the path. Press **Create** or Enter to make the note. Orbit will not overwrite an existing file. Press Escape to leave a draft on this device.
