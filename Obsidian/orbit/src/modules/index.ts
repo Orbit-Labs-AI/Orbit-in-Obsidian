@@ -24,6 +24,7 @@ import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { flowModule } from "../contracts/flow.ts";
+import { flowGateModule } from "../contracts/flow-gate.ts";
 import { publications } from "../contracts/forge-publish.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule, backupReceipts } from "../contracts/git.ts";
@@ -131,6 +132,7 @@ export const modules: readonly Module[] = [
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: flowModule, load: () => import("./flow/index.ts") },
+  { of: flowGateModule, load: () => import("./flow-gate/index.ts") },
   { of: guarded(forgeModule, recordRule(publications, mayRevertOwnWrite)), load: () => import("./forge/index.ts") },
   { of: guarded(gitModule, recordRule(backupReceipts, change => recordAccess(change.is === "create"))), load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
