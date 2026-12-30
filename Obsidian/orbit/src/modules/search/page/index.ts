@@ -35,7 +35,7 @@ export const page: Draw = (screen, stay) => {
     };
     const names = derived(() => Object.fromEntries(Object.entries(kinds.value).map(([id, { name }]) => [id, name])));
     const meaning = state<Meaning | null | undefined>(undefined);
-    const status = derived(() => meaning.value === undefined ? undefined : { form: ground.host.hands.value.form, meaning: meaning.value });
+    const status = derived<Status>(() => ({ form: ground.host.hands.value.form, platform: ground.host.platform, meaning: meaning.value }));
     const readStatus = () => {
       void stay.call(searchStatus, {}).then(({ out }) => { if (!life.ended) meaning.value = out.meaning; }, () => { if (!life.ended) meaning.value = undefined; });
     };
@@ -108,19 +108,20 @@ export const page: Draw = (screen, stay) => {
       const next = () => { if (result?.next) { top = 0; pages.value = [...pages.peek(), result.next]; } };
       const back = pages.value.length ? () => { top = 0; pages.value = pages.peek().slice(0, -1); } : undefined;
       const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
-      const loading = !failed && !off && hasTerms(current) && !result?.complete;
+      const idle = !hasTerms(current);
+      const loading = !failed && !off && !idle && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
       const { tool, counts } = filters(current, names.value, apply);
       return h(Page, {
         title, tools: [tool], counts: counts.length ? counts : undefined,
         find: { label: title, value: words, stays: true },
         more: () => [...kept.lines(ask.peek()), { id: "search.obsidian", icon: "arrow-up-right", label: exitLabel, section: "other", onPress: exit }],
-        foot: result && !off && foot(result, next, back, status.value),
+        foot: !off && (idle || result) && foot(result, next, back, status.value),
       },
       failed || off ? h(FailedState, {
         cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,
         retry: { label: ["重试", "Try again"], onPress: again },
-      }) : !hasTerms(current) ? kept.empty(names.value) : [
+      }) : idle ? kept.empty(names.value) : [
         loading && h(LoadingState, { kind: "line", label: ["正在搜索…", "Searching…"], delay: 0 }),
         result && (result.found.length ? finds(rows.value, go, kinds.value, proofOf) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
       ]);
