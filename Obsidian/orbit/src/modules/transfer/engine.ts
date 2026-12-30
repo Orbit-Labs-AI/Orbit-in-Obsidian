@@ -1,7 +1,8 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal, type Stay } from "../../kernel/index.ts";
 import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
-import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
+import { RETIRED_V001_PLUGIN_IDS } from "../../shared/install-preflight.ts";
+import { isLegacyPluginId } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
 export interface Device {
