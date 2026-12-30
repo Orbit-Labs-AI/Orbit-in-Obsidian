@@ -28,9 +28,9 @@ async function pair(...all: Seat[]) {
 }
 const turn = (at: Seat, answers: boolean) => at.press(updateAgent, { agent, answers });
 
-async function page({ orbit: { me } }: Seat): Promise<PageSays> {
+async function page({ orbit: { me } }: Seat, nameOf?: (id: string) => string | undefined): Promise<PageSays> {
   const [info, rows, places] = await Promise.all([me.call(getIdentity, {}), me.call(listDevices, {}), me.call(listAgents, {})]);
-  return pageSays(info.out, rows.out, places.out);
+  return pageSays(info.out, rows.out, places.out, nameOf);
 }
 const line = ({ devices, leaving, removed }: PageSays, name: string) => [...devices, ...leaving, ...removed].find(one => one.row.name === name && one.row.is !== "this")!;
 const says = (words: Words | null | undefined, zh: string | RegExp, en: string | RegExp) => {
@@ -47,6 +47,27 @@ test("somebody alone reads that he uses the vault, his agent and his device, and
   assert.deepEqual(now.agents.map(({ name, beside, turn }) => [name, beside, turn]), [["AlphainO", null, null]]);
   assert.deepEqual(now.devices.map(({ row, beside, notes }) => [row.name, beside[1], notes]), [["Mac", "This device", []]]);
   says(now.diagnostics, new RegExp(`^核对码 ${mac.identity.here().code}，1 台设备，1 个 Agent$`), new RegExp(`^Code ${mac.identity.here().code}, 1 device, 1 agent$`));
+});
+
+test("confirmed devices of other members stand apart from my devices, each under their owner’s name", { tags: ["identity.devices", "identity.overview"] }, async t => {
+  const [qing, bob, carol] = await Promise.all([
+    Seat.at("Qing Mac", { team: true }),
+    Seat.at("Bob Phone", { team: true, form: "phone" }),
+    Seat.at("Carol Pad", { team: true, form: "tablet" }),
+  ]);
+  t.after(async () => { for (const seat of [qing, bob, carol]) { assert.deepEqual(seat.orbit.problems, [], seat.name); await seat.orbit.close(); } });
+  await meet(qing, bob, carol);
+  await qing.press(trustDevice, { key: bob.host.key!, person: bob.person });
+  await qing.press(trustDevice, { key: carol.host.key!, person: carol.person });
+  await meet(qing, bob, carol);
+  const names = new Map([[bob.person, "Bob"], [carol.person, "Carol"]]);
+  const now = await page(qing, id => names.get(id));
+  assert.deepEqual(now.devices.map(({ row }) => [row.name, row.is]), [["Qing Mac", "this"]]);
+  assert.deepEqual(now.otherDevices.map(({ row }) => row.name).sort(), ["Bob Phone", "Carol Pad"]);
+  for (const { row, beside } of now.otherDevices) {
+    const who = row.whose === bob.person ? "Bob" : "Carol";
+    says(beside, `“${who}”的设备，已确认，核对码 ${row.code}`, `${who}’s device, confirmed, code ${row.code}`);
+  }
 });
 
 test("each step that the page names is the one that is missing: a request is refused before it and starts after the last one", { tags: ["identity.trust", "identity.agents", "identity.overview"] }, async t => {
