@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const MOD = process.platform === "darwin" ? 4 : 2;
 const original = "Estuary currents", corrected = "Estuary currents in winter", secret = "Unpublished soundings";
 const draft = "# Ferry\n\nThe tide turns here.\n\nKeep this paragraph.\n";
 const cited = `# Ferry\n\nThe tide turns here[^estuary].\n\nKeep this paragraph.\n\n## References\n\n[^estuary]: ${corrected}.`;

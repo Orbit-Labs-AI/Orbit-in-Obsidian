@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
-import { pastFirstPage } from "../../e2e/hand.ts";
+import { MOD, pastFirstPage } from "../../e2e/hand.ts";
 import { replyField, tabTo, useCommentDialog } from "./surfaces.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
@@ -17,7 +17,6 @@ const COMMENT_TEXT = "The **fee** is 40 crowns — ask @harbour-master";
 const REPLY_TEXT = "Confirmed for *every* boat";
 const DRAFT_TEXT = "half a reply before restart";
 const FORBIDDEN_SOLO = /\b(?:member|colleague|sign in|log in|login)\b|成员|同事|登录/i;
-const MOD_MASK = process.platform === "darwin" ? 4 : 2;
 
 interface PersistedAct {
   readonly op?: string;
@@ -134,7 +133,7 @@ async function sendModEnter(session: OrbitAppSession): Promise<void> {
       code: "Enter",
       windowsVirtualKeyCode: 13,
       nativeVirtualKeyCode: 13,
-      modifiers: MOD_MASK,
+      modifiers: MOD,
     });
   }
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { keyRanges, listKeys } from "../host/profile.ts";
 import { after, before, test, type TestContext } from "node:test";
 import { EditorView } from "@codemirror/view";
 import type { App } from "obsidian";
@@ -18,7 +19,7 @@ const bytes = (s: string) => new TextEncoder().encode(s);
 const fail = (code: string) => Object.assign(new Error(code), { code });
 const keyRange = Object.getOwnPropertyDescriptor(globalThis, "IDBKeyRange");
 before(() => {
-  if (!keyRange) Object.assign(globalThis, { IDBKeyRange: { lowerBound: (lower: string) => ({ lower }) } });
+  if (!keyRange) Object.assign(globalThis, { IDBKeyRange: keyRanges });
 });
 after(() => { if (!keyRange) Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
 
@@ -49,17 +50,7 @@ function profile(rows: Image["rows"], fault?: Fault) {
             queueMicrotask(() => req.onsuccess?.());
             return req;
           },
-          openKeyCursor({ lower }: IDBKeyRange) {
-            const keys = [...rows.keys()].filter(key => key >= lower).sort();
-            const req: { result: null | { key: string; continue(): void }; onsuccess?: () => void } = { result: null };
-            const step = () => {
-              const key = keys.shift();
-              req.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
-              req.onsuccess?.();
-            };
-            queueMicrotask(step);
-            return req;
-          },
+          getAllKeys: listKeys(rows),
         }),
       };
       setImmediate(() => {

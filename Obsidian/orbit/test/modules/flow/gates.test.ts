@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, test, type TestContext } from "node:test";
+import { openItem, type PartCode } from "../../../src/contracts/detail.ts";
+import { createMember } from "../../../src/contracts/identity-team.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, evaluateGate, approveStep, bindTemplate, disableRule, grantException, recordNotice, saveTemplate, sendBackStep, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
 import { matchSeats } from "../../../src/contracts/review.ts";
 import { archiveProject, connectProject, createProject, projects, setPeople, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import { publishNote } from "../../../src/contracts/forge-publish.ts";
 import type { FileKey } from "../../../src/contracts/document.ts";
 import { createTask, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
-import { switchModule } from "../../../src/kernel/index.ts";
+import { switchModule, type Draw, type Line, type Lines } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
-import { open, type Here } from "../project/fixture.ts";
+import { open, says, type Here } from "../project/fixture.ts";
 
 const step = (id: string, over: Partial<FlowStep> = {}): FlowStep => ({ id, name: id[0]!.toUpperCase() + id.slice(1), by: "approval", approvers: ["ada", "bob", "cy"], need: 1, separation: false, humanOnly: false, ...over });
 const template = (stages: readonly (readonly FlowStep[])[], over: { readonly emergency?: string | null } = {}) => ({
@@ -87,6 +90,305 @@ async function bound() {
   await at.call(bindTemplate, { project, template: templateId });
   return { at, project, templateId };
 }
+
+async function flowWindow(t: TestContext, at: Here, person = at.person) {
+  const { orbit, world } = at, env = domHost(), document = env.win.document;
+  const end = new AbortController(), stay = orbit.stay(orbit.as({ person }, "window"), end.signal);
+  const el = document.createElement("div");
+  document.body.append(el);
+  const gives = (await world.finish(orbit.part("flow").start())).handlers.gives!;
+  let lines: readonly Line[] = [];
+  const stop = (gives["flow.page"] as Lines)(stay, next => { lines = next; });
+  let screen: AbortController | undefined;
+  t.after(() => { screen?.abort(); stop?.(); end.abort(); el.remove(); env.dispose(); });
+  const settle = async () => {
+    await world.run();
+    env.flushFrames();
+    await world.run();
+    assert.deepEqual(env.errors.map(String), []);
+  };
+  const show = async (draw: Draw, input: unknown) => {
+    screen?.abort();
+    const current = screen = new AbortController();
+    await draw({ el, input, signal: current.signal, host: env.host, title() {}, close: () => current.abort(), pressed: () => orbit.press() }, stay);
+    await settle();
+  };
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")]
+    .find(one => (one.querySelector(".orbit-button-words") ?? one).textContent?.trim() === text);
+  const click = async (label: string) => {
+    const found = button(label);
+    assert.ok(found, `Missing ${label}: ${el.textContent?.slice(0, 450)}`);
+    found.click();
+    await settle();
+  };
+  await settle();
+  return {
+    el, click, settle, button,
+    async launch(id: string) {
+      const row = lines.find(one => one.id === id);
+      const action = row?.kind === "row" && row.control && "act" in row.control ? row.control.act : row?.kind === "item" ? row.acts?.[0] : undefined;
+      assert.ok(action && "opens" in action, `${id} needs a form beside the list`);
+      await show(gives[action.opens.id] as Draw, action.input);
+    },
+    async project(key: ProjectKey) {
+      const row = lines.find(one => one.id === key);
+      const action = row?.kind === "item" && row.acts?.[0];
+      assert.ok(action && "by" in action && action.by === openItem);
+      assert.deepEqual(action.name, { zh: "项目批准", en: "Project approvals" });
+      assert.deepEqual(action.input, { item: key, at: "flow.project" });
+      const part = gives["flow.project"] as PartCode;
+      assert.ok(part.draw);
+      await show(part.draw, action.input);
+    },
+    async addGuard(label: string) {
+      const input = [...el.querySelectorAll("label")].find(one => one.textContent?.trim() === label)?.querySelector("input");
+      assert.ok(input && !input.checked);
+      input.click();
+      await settle();
+    },
+    async type(label: string, text: string) {
+      const name = [...el.querySelectorAll("label")].find(one => one.textContent?.trim() === label);
+      const input = document.getElementById(name?.htmlFor ?? "") as HTMLInputElement | null;
+      assert.ok(input, `Missing field ${label}`);
+      input.value = text;
+      input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+      await settle();
+    },
+  };
+}
+
+test("the template and project controls save stages, pin a version, upgrade explicitly and restart a returned step", { tags: ["flow.template", "flow.gate"] }, async t => {
+  const at = await open();
+  const project = (await at.call(createProject, { name: "Guide" })).out.project;
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.templates");
+  assert.ok(ui.button("Add stage"), "the template must not be limited to one step");
+  await ui.type("Template name", "Release");
+  await ui.type("Step name", "Proof");
+  await ui.click("Add stage");
+  await ui.type("Step name", "Publish");
+  await ui.click("Save template");
+  const first = [...at.me.all(flowTemplates)][0]!;
+  assert.deepEqual(first.stages.map(stage => stage.map(step => step.name)), [["Proof"], ["Publish"]]);
+  await ui.project(project);
+  await ui.click("Use template");
+  assert.equal(at.me.get(flowBindings, project)?.version, 1);
+  assert.match(says(await at.show(project), "flow.project") ?? "", /Release.*1/u);
+  await ui.launch(first.template);
+  await ui.click("Edit");
+  await ui.type("Step name", "Check links");
+  await ui.click("Save template");
+  const second = at.me.get(flowTemplates, templateKeyOf(first.template, 2))!;
+  assert.equal(second.stages[0]![0]!.id, first.stages[0]![0]!.id);
+  assert.notEqual(second.stages[1]![0]!.id, first.stages[1]![0]!.id);
+  assert.equal(at.me.get(flowBindings, project)?.version, 1);
+  await ui.project(project);
+  await ui.click("Send back");
+  assert.equal([...at.me.all(flowActions)][0]?.kind, "send-back");
+  await ui.click("Approve");
+  assert.equal([...at.me.all(flowActions)].find(action => action.kind === "approve")?.round, 2);
+  await ui.click("Approve");
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "satisfied");
+  await ui.click("Upgrade to version 2");
+  assert.equal(at.me.get(flowBindings, project)?.version, 2);
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "blocked");
+});
+
+test("a maintainer can add a parallel step with another approver", { tags: ["flow.template"] }, async t => {
+  const { at, templateId } = await bound();
+  const [cy] = (await at.call(createMember, { members: [{ name: "Cy", username: "cy" }] })).out.added;
+  const ui = await flowWindow(t, at);
+  await ui.launch(templateId);
+  await ui.click("Add parallel step");
+  await ui.type("Step name", "Check links");
+  ui.el.querySelector<HTMLButtonElement>(".orbit-picker-add")!.click();
+  await ui.settle();
+  const option = ui.el.ownerDocument.querySelector<HTMLElement>(`[role="option"][data-opt="${cy}"]`);
+  assert.ok(option);
+  option.click();
+  await ui.settle();
+  await ui.click("Save template");
+  const second = at.me.get(flowTemplates, templateKeyOf(templateId, 2))!;
+  assert.deepEqual(second.stages.map(stage => stage.length), [2]);
+  assert.deepEqual(second.stages[0]![1]!.approvers, [cy]);
+});
+
+test("only the eligible reviewer sees the step actions and can grant a reasoned exception until its chosen date", { tags: ["flow.exception", "flow.gate"] }, async t => {
+  const { at, project } = await bound();
+  const ada = await flowWindow(t, at);
+  await ada.project(project);
+  assert.ok(!ada.button("Approve") && !ada.button("Send back") && !ada.button("Emergency exception"));
+  const bob = await flowWindow(t, at, "bob");
+  await bob.project(project);
+  assert.ok(bob.button("Approve") && bob.button("Send back"));
+  await bob.click("Emergency exception");
+  await bob.click("Grant exception");
+  assert.equal([...at.me.all(flowExceptions)].length, 0);
+  await bob.type("Reason", "Restore service");
+  await bob.click("Choose a date");
+  await bob.click("Tomorrow");
+  if (bob.button("Apply")) await bob.click("Apply");
+  await bob.click("Grant exception");
+  const exception = [...at.me.all(flowExceptions)][0]!;
+  assert.equal(exception.reason, "Restore service");
+  assert.ok(at.me.get(tasks, exception.followUp));
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "waived");
+  await at.world.run(Date.parse(exception.expiresAt));
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "blocked");
+});
+
+test("a lead creates a project message rule beside the list and a single event posts exactly one message", { tags: ["flow.rule"] }, async t => {
+  const at = await open({ team: true });
+  const project = (await at.call(createProject, { name: "Guide" })).out.project;
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.rules");
+  await ui.type("Message title", "New task");
+  await ui.type("Message", "Check the draft.");
+  await ui.click("Create rule");
+  const rule = [...at.me.all(flowRules)][0]!;
+  assert.equal(rule.project, project);
+  assert.equal(rule.when, "task-created");
+  await at.task("Write", { project });
+  await at.world.run();
+  assert.deepEqual([...at.me.all(flowNotices)].map(one => [one.rule, one.text]), [[rule.rule, "New task: Check the draft."]]);
+});
+
+test("a new publishing decision does not inherit a human approval for checking page numbers", { tags: ["flow.gate", "flow.template"] }, async t => {
+  const at = await open();
+  const project = (await at.call(createProject, { name: "Handbook" })).out.project;
+  const { template } = (await at.call(saveTemplate, {
+    name: "Proof", guards: ["task-done"], stages: [[step("proof", { name: "Check page numbers", approvers: [at.person], humanOnly: true })]],
+  })).out;
+  const ui = await flowWindow(t, at);
+  await ui.project(project);
+  await ui.click("Use template");
+  await ui.click("Send back");
+  await ui.click("Approve");
+  assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "satisfied");
+  await ui.launch(template);
+  await ui.type("Step name", "Authorize publication");
+  await ui.addGuard("Note publish");
+  await ui.click("Save template");
+  assert.equal(gateStateOf(at.me, project, "note-publish", at.world.now), null);
+  await ui.project(project);
+  await ui.click("Upgrade to version 2");
+  const gate = gateStateOf(at.me, project, "note-publish", at.world.now);
+  assert.equal(gate?.stages[0]?.[0]?.name, "Authorize publication");
+  assert.equal(gate?.status, "blocked");
+});
+
+test("adding a guarded action alone requires a fresh approval after upgrade", { tags: ["flow.gate", "flow.template"] }, async t => {
+  const at = await open();
+  const project = (await at.call(createProject, { name: "Handbook" })).out.project;
+  const { template } = (await at.call(saveTemplate, {
+    name: "Proof", guards: ["task-done"], stages: [[step("proof", { approvers: [at.person] })]],
+  })).out;
+  await at.call(bindTemplate, { project, template });
+  await at.call(approveStep, { project, step: "proof" });
+  const ui = await flowWindow(t, at);
+  await ui.launch(template);
+  await ui.addGuard("Note publish");
+  await ui.click("Save template");
+  await ui.project(project);
+  await ui.click("Upgrade to version 2");
+  assert.equal(gateStateOf(at.me, project, "note-publish", at.world.now)?.status, "blocked");
+});
+
+test("an upgrade cannot redirect a pending task exception to closing the project", { tags: ["flow.exception"] }, async t => {
+  const { at, project, templateId } = await bound();
+  const bob = await flowWindow(t, at, "bob");
+  await bob.project(project);
+  await bob.click("Emergency exception");
+  await bob.type("Reason", "Finish one urgent task");
+  await bob.click("Cancel");
+  assert.equal([...at.me.all(flowExceptions)].length, 0);
+  await bob.click("Emergency exception");
+  assert.match(bob.el.textContent ?? "", /Task done/u);
+  await bob.type("Reason", "Finish one urgent task");
+  await bob.click("Choose a date");
+  await bob.click("Tomorrow");
+  if (bob.button("Apply")) await bob.click("Apply");
+  await at.call(saveTemplate, {
+    template: templateId, name: "Close only", guards: ["project-close"], stages: [[step("close")]], emergency: "bob",
+  });
+  await at.call(bindTemplate, { project, template: templateId, upgrade: true });
+  await bob.settle();
+  await bob.click("Grant exception");
+  assert.deepEqual([...at.me.all(flowExceptions)].map(one => one.kind), []);
+  assert.equal([...at.me.all(tasks)].length, 0);
+  bob.el.querySelector<HTMLElement>('[role="combobox"]')!.click();
+  await bob.settle();
+  const close = bob.el.ownerDocument.querySelector<HTMLElement>('[role="option"][data-opt="project-close"]');
+  assert.ok(close);
+  close.click();
+  await bob.settle();
+  await bob.type("Reason", "Close after final handoff");
+  await bob.click("Grant exception");
+  assert.deepEqual([...at.me.all(flowExceptions)].map(one => one.kind), ["project-close"]);
+});
+
+test("a stale template editor cannot silently replace a newer mandatory approval", { tags: ["flow.template"] }, async t => {
+  const { at, templateId } = await bound();
+  const ui = await flowWindow(t, at);
+  await ui.launch(templateId);
+  await ui.type("Template name", "Updated release title");
+  await at.call(saveTemplate, {
+    template: templateId, name: "Release gate", guards: ["task-done"], stages: [[step("sign", { name: "Sign off", humanOnly: true })]],
+  });
+  await ui.settle();
+  await ui.click("Save template");
+  const latest = [...at.me.all(flowTemplates)].toSorted((a, b) => b.version - a.version)[0]!;
+  assert.deepEqual(latest.stages.flat().map(one => one.name), ["Sign off"]);
+  assert.match(ui.el.textContent ?? "", /template changed/i);
+  assert.ok([...ui.el.querySelectorAll("input")].some(input => input.value === "Updated release title"));
+});
+
+test("a person alone cannot save a stage requiring two distinct people", { tags: ["flow.template"] }, async t => {
+  const at = await open();
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.templates");
+  await ui.type("Template name", "Solo release");
+  await ui.type("Step name", "Proof");
+  if (ui.button("Add parallel step")) {
+    await ui.click("Add parallel step");
+    await ui.type("Step name", "Publish");
+    await ui.click("Save template");
+  }
+  assert.equal([...at.me.all(flowTemplates)].some(one => one.stages.some(stage => stage.length > 1)), false);
+});
+
+test("a rule requires a live project selection and ignores other projects and unassigned tasks", { tags: ["flow.rule"] }, async t => {
+  const at = await open({ team: true });
+  const make = async (name: string) => (await at.call(createProject, { name })).out.project;
+  const old = await make("Archived"), first = await make("Alpha"), target = await make("Beta");
+  const ui = await flowWindow(t, at);
+  await ui.launch("flow.rules");
+  await ui.type("Message title", "Beta only");
+  await ui.type("Message", "Check the task.");
+  const pick = async (key: ProjectKey) => {
+    ui.el.querySelector<HTMLElement>('[role="combobox"]')!.click();
+    await ui.settle();
+    const option = ui.el.ownerDocument.querySelector<HTMLElement>(`[role="option"][data-opt="${key}"]`);
+    assert.ok(option);
+    option.click();
+    await ui.settle();
+  };
+  await ui.click("Create rule");
+  assert.equal([...at.me.all(flowRules)].length, 0);
+  await pick(old);
+  await at.call(archiveProject, { project: old });
+  await ui.settle();
+  await ui.click("Create rule");
+  assert.equal([...at.me.all(flowRules)].length, 0);
+  await pick(target);
+  await ui.click("Create rule");
+  assert.deepEqual([...at.me.all(flowRules)].map(one => one.project), [target]);
+  await at.task("No project");
+  await at.task("Other project", { project: first });
+  await at.task("Matching task", { project: target });
+  await at.world.run();
+  assert.deepEqual([...at.me.all(flowNotices)].map(one => [one.project, one.text]), [[target, "Beta only: Check the task."]]);
+});
 
 test("without a template finishing a task works as before", { tags: ["flow.gate"] }, async () => {
   const at = await open({ team: true, person: "ada" });
@@ -175,7 +477,7 @@ test("two offline devices record their approvals and converge on the same derive
   assert.deepEqual(right, left);
 });
 
-test("a rule fires once per event, a deadline only reminds, and a three-step chain switches the rule off with a notice", { tags: ["flow.rule"] }, async () => {
+test("a rule fires once per event, a deadline only reminds, and a three-step chain switches the rule off with a message", { tags: ["flow.rule"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
   const project = (await at.call(createProject, { name: "Rules" })).out.project as ProjectKey;
@@ -418,7 +720,7 @@ test("send-back on an unopened stage refuses cleanly, cascading resets later sta
   assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "satisfied");
 });
 
-test("agents and non-leads cannot disable rules or forge notices, and record rules guard all six flow collections", { tags: ["flow.rule", "flow.gate"] }, async () => {
+test("agents and non-leads cannot disable rules or forge rule messages, and record rules guard all six flow collections", { tags: ["flow.rule", "flow.gate"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
   const project = (await at.call(createProject, { name: "Rule rights" })).out.project as ProjectKey;

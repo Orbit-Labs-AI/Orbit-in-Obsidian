@@ -34,9 +34,10 @@ function makeRepoFixture(prepare?: (root: string) => void): string {
   };
   put("Obsidian/orbit-demo/manifest.json", JSON.stringify({ id: "orbit-demo" }) + "\n");
   put("Obsidian/orbit-demo/src/main.js", 'export function load(plugin) { plugin.addCommand({ id: "pin-note", name: "Pin" }); }\n');
-  put("Obsidian/orbit/src/modules/runtime/features.ts", 'export const features = [{ id: "runtime.shared-engines", zh: "共用核心引擎", en: "Share core engines", what: "Share engines." }];\n');
-  put("Obsidian/orbit/src/modules/ops/features.ts", 'export const features = [{ id: "ops.dispatch", zh: "统一操作分发", en: "Unified operation dispatch", what: "Dispatch ops." }];\n');
-  put("Obsidian/orbit/src/modules/sync/features.ts", 'export const features = [{ id: "sync.conflict-card", zh: "冲突卡片", en: "Conflict card", what: "Show conflicts." }];\n');
+  put("Obsidian/orbit/src/fixture.ts", "export const engines = {}, dispatch = {}, conflicts = {}, events = {}, jobs = {};\n");
+  put("Obsidian/orbit/src/modules/runtime/features.ts", 'export const features = [{ id: "runtime.shared-engines", zh: "共用核心引擎", en: "Share core engines", what: "Share engines.", code: "src/fixture.ts#engines" }];\n');
+  put("Obsidian/orbit/src/modules/ops/features.ts", 'export const features = [{ id: "ops.dispatch", zh: "统一操作分发", en: "Unified operation dispatch", what: "Dispatch ops.", code: "src/fixture.ts#dispatch" }];\n');
+  put("Obsidian/orbit/src/modules/sync/features.ts", 'export const features = [{ id: "sync.conflict-card", zh: "冲突卡片", en: "Conflict card", what: "Show conflicts.", code: "src/fixture.ts#conflicts" }];\n');
   prepare?.(root);
   return root;
 }
@@ -58,6 +59,35 @@ test("repository check:registry passes cleanly and leaves every feature unproven
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
   assert.doesNotMatch(releaseRes.errors.join("\n"), /released and gone|retire it with why/);
   assert.equal(res.summary.platformsMissing, 0);
+});
+
+test("every registered feature names its code, including the native Sync adapter and PDF header options", async () => {
+  const { result: { rows } } = await loadRepoRegistry(repoRoot);
+  const missing = rows.filter(row => !row.items.length);
+  assert.equal(missing.length, 0, `No code link for ${missing.length} features, including ${missing.slice(0, 3).map(row => row.id)}`);
+  const links = (id: string) => rows.find(row => row.id === id)!.items.map(item => item.at).join("\n");
+  assert.match(links("obsidian-sync.adapter"), /obsidian-sync\/adapter\.ts#createObsidianSyncAdapter/);
+  assert.match(links("export.pdf-header"), /export\/pdf\//);
+});
+
+test("feature links name real handlers and the controls behind shared settings and commands", async () => {
+  const { result: { rows } } = await loadRepoRegistry(repoRoot);
+  const items = (id: string) => rows.find(row => row.id === id)!.items;
+  const paths = new Set(rows.flatMap(row => row.items.flatMap(item => item.handler ? [item.handler.split("#")[0]!] : [])));
+  assert.deepEqual([...paths].filter(path => !existsSync(join(repoRoot, "Obsidian/orbit", path))), []);
+  assert.ok(items("config.unified-settings").some(item => item.handler?.startsWith("src/modules/config/main.ts#")));
+  assert.ok(items("board.about-note").some(item => item.id === "board.open-about-note"));
+  assert.deepEqual(items("notify.commands").filter(item => item.kind === "command").map(item => item.id).sort(),
+    ["activity.open", "inbox.open", "notify.send-test"]);
+  assert.ok(items("diagram.team-settings").some(item => item.at === "src/platform/diagram-adapter.ts#createObsidianDiagramAdapter"));
+  assert.ok(items("notify.managed-settings").some(item => item.at === "src/modules/config/rows.ts#SettingRowView"));
+});
+
+test("the private folder states when a Git team cannot write privately on a phone or tablet", async () => {
+  const { result: { rows } } = await loadRepoRegistry(repoRoot);
+  const row = rows.find(row => row.id === "guard.private-folder")!;
+  assert.match(row.platforms === "all" ? "" : row.platforms?.mobile ?? "", /^another way: .*Git.*private/i);
+  assert.match(row.platformsZh?.mobile ?? "", /Git/);
 });
 
 test("registry declares only real module folders and binds store.erase-shared to its shared erase operation", async () => {
@@ -483,7 +513,7 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     git("checkout", "next");
     git("checkout", "-b", "mod-events");
     mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "events"), { recursive: true });
-    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), 'export const features = [{ id: "events.push", zh: "事件推送", en: "Event push", what: "Push events." }];\n');
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), 'export const features = [{ id: "events.push", zh: "事件推送", en: "Event push", what: "Push events.", code: "src/fixture.ts#events" }];\n');
     writeFileSync(join(regDir, "old", "events.jsonl"), JSON.stringify({ old: "kernel/events.push", to: "events.push" }) + "\n");
     git("add", ".");
     git("commit", "-m", "add events");
@@ -491,7 +521,7 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     git("checkout", "next");
     git("checkout", "-b", "mod-jobs");
     mkdirSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs"), { recursive: true });
-    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs", "features.ts"), 'export const features = [{ id: "jobs.run", zh: "运行任务队列", en: "Run jobs", what: "Run jobs." }];\n');
+    writeFileSync(join(root, "Obsidian", "orbit", "src", "modules", "jobs", "features.ts"), 'export const features = [{ id: "jobs.run", zh: "运行任务队列", en: "Run jobs", what: "Run jobs.", code: "src/fixture.ts#jobs" }];\n');
     writeFileSync(join(regDir, "old", "jobs.jsonl"), JSON.stringify({ old: "kernel/jobs.run", to: "jobs.run" }) + "\n");
     git("add", ".");
     git("commit", "-m", "add jobs");

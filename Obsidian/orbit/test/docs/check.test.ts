@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -720,6 +721,42 @@ describe("three entry pages, preview handout, and value markers", () => {
     assert.ok(sites(en, zh.replace('B --> C["完成"]', 'B --> D["完成"]\n  C --> D["完成"]')).some(site => site.key.startsWith("code:")));
     const plain = (text: string) => `# Page\n\n\`\`\`text\n${text}\n\`\`\`\n`;
     assert.ok(pairSites(["a.md", "a.zh-CN.md"], f => f.endsWith(".zh-CN.md") ? plain("中文") : plain("English")).some(site => site.key.startsWith("code:")));
+  });
+
+  it("uses the transparent gold Orbit wordmark O in both README rows and guides", () => {
+    const assets = join(repoRoot, "docs/assets/readme");
+    const orbit = "orbit-o.svg";
+    const openingIcons = (file: string) => {
+      const first = readFileSync(join(repoRoot, file), "utf8").split("</p>")[0]!;
+      return [...first.matchAll(/(?:src|srcset)="[^"]*assets\/readme\/([^"]+)"/g)].map(match => match[1]);
+    };
+    for (const name of ["README.md", "README.zh-CN.md"]) {
+      assert.deepEqual(openingIcons(name), [orbit, "alphaino-mark.svg", "obsidian-logo-gradient.svg"]);
+      assert.deepEqual(openingIcons(join("docs", name)), [orbit]);
+    }
+
+    const svg = readFileSync(join(assets, orbit), "utf8");
+    const path = svg.match(/<path [^>]+\/>/)?.[0];
+    assert.ok(path);
+    assert.equal(createHash("sha256").update(path).digest("hex"),
+      "327346a2a6719366b8567589771d0e6cd8e6410974403fbe6196a9cccc1f92d5",
+      "First path of Orbit Brand’s 2026-10-31 orbit-labs-wordmark-night.svg");
+    assert.equal(svg.replace(path, "<path/>").trim().replace(/>\s+</g, "><"),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="31.4 30.2 448 448"><defs>' +
+      '<linearGradient id="o" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="#f8f2e4"/><stop offset="0.55" stop-color="#e7ddc4"/>' +
+      '<stop offset="1" stop-color="#d6c7a1"/></linearGradient></defs><path/></svg>',
+      "Only the original champagne gradient may accompany the O on its transparent canvas");
+  });
+
+  it("paints a full opaque canvas behind every README diagram, including light fallbacks", () => {
+    const assets = join(repoRoot, "docs/assets/readme");
+    for (const name of readdirSync(assets).filter(file => /-(en|zh)-(light|dark)\.svg$/.test(file))) {
+      const svg = readFileSync(join(assets, name), "utf8");
+      const firstShape = svg.match(/<(?:rect|path|text|circle|g)\b[^>]*>/)?.[0];
+      const paper = name.endsWith("-dark.svg") ? "#0d1117" : "#ffffff";
+      assert.equal(firstShape, `<rect width="100%" height="100%" fill="${paper}"/>`, name);
+    }
   });
 
   it("checks shown pictures exist, carry alt text and their other-language partner, and reports unused assets", () => {

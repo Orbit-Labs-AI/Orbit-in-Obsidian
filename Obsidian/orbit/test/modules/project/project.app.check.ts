@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
 const { part: language, shots } = appCheckArgs(appParts);
@@ -19,7 +19,7 @@ const call = (id: string, input: object, expect: string | null = null): Promise<
   return (await orbit.me.call(orbit.named(id), input, { press: orbit.press(), ...expect && { expect } })).out;
 }, id, input, expect);
 const size = async (width: number, height: number) => { await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }); await new Promise(done => setTimeout(done, 200)); };
-const MOD = process.platform === "darwin" ? 4 : 2, ALT = 1;
+const ALT = 1;
 const enter = (modifiers = 0) => hand.key("Enter", "Enter", 13, modifiers), escape = () => hand.key("Escape", "Escape", 27);
 /** Until three looks in a row find every part where it was, so that a picture shows the page at rest. */
 const rest = async () => {

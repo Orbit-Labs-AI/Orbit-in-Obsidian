@@ -1,7 +1,7 @@
 import { openItem } from "../../contracts/detail.ts";
 import { openGitHub } from "../../contracts/forge.ts";
 import { listWaiting } from "../../contracts/inbox.ts";
-import { openReview, reviewStates, type ReviewRow, type ReviewState } from "../../contracts/review.ts";
+import { openReview, reviewStates, type ReviewRow } from "../../contracts/review.ts";
 import { type Context, type Day, type Key, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import {
@@ -10,6 +10,7 @@ import {
 } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { follow } from "./follow.ts";
+import { compareReviews } from "./list.ts";
 import type { Names } from "./names.ts";
 import { stateMarkOf } from "./page.ts";
 import { rowOf, type Reviews } from "./read.ts";
@@ -33,15 +34,6 @@ const WORDS = {
   agentOffer: ["Agent 建议你打开待审阅的笔记列表", "Your agent suggests opening the review list"],
   show: ["查看", "Show"],
 } as const satisfies Record<string, Words>;
-
-const STATE_ORDER: Readonly<Record<ReviewState, number>> = {
-  waiting: 0,
-  revised: 1,
-  changed: 2,
-  "sent-back": 3,
-  approved: 4,
-  withdrawn: 5,
-};
 
 const PAGE_WINDOW = 60;
 
@@ -77,13 +69,7 @@ export function filterPaneReviews(
   const mineWaiting = (row: ReviewRow) => row.waiting && (solo || row.turn.includes(me));
   return rows
     .filter(row => row.state !== "withdrawn" && inFolders(row.path, folders))
-    .toSorted((a, b) =>
-      Number(mineWaiting(b)) - Number(mineWaiting(a))
-      || STATE_ORDER[a.state] - STATE_ORDER[b.state]
-      || (b.since ?? "").localeCompare(a.since ?? "")
-      || a.title.localeCompare(b.title)
-      || a.review.localeCompare(b.review),
-    );
+    .toSorted((a, b) => Number(mineWaiting(b)) - Number(mineWaiting(a)) || compareReviews(a, b));
 }
 
 function folderOf(path: string | null): string {

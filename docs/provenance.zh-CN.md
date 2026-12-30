@@ -2,7 +2,7 @@
 
 [English](provenance.md) | 简体中文
 
-调查 `ag-origin`，2026-12-29。适用规则：`PLAN.md` §5 与 §6、`USER.md`（2026-12-28 16:49 补充）、`library/decisions.md`（00:50）。
+调查日期：2026-12-29。
 逐文件配套清单：[`provenance-manifest.csv`](provenance-manifest.csv)（**496 行**：`Alphainfix/AlphainO@0.0.4` 的全部 **454** 个受跟踪文件，以及 PR 23 的全部 **42** 个改动文件）。
 
 ## 执行结论
@@ -11,7 +11,7 @@
 2. **`plugin/shared/` 内有 173 个文件必须永久排除**（141 个与 `beaver-zotero@eed144cd` 逐字节相同的 Git blob，28 个位于相同路径但经修改的 Beaver 文件，3 个从 `react/components/` 迁移、逐行重合度 50%–82% 的 Beaver 设置组件，以及翻译 Beaver 界面文案的 `src/i18n/zh-CN.ts`）。Alphainfix 无法把 Joscha Legewie 的第三方 AGPL-3.0 代码改以 MIT 重新许可。
 3. **`plugin/shared/` 内其余 42 个代码文件**（`packages/agent-llm/` 26 个、`packages/agent-ui/` 15 个、`packages/agent-core/src/i18n/translate.ts` 1 个）由 Alphainfix 在分叉 Beaver 之后添加于 AGPL-3.0 仓库内；**其中 11 个仍导入第三方 Beaver 文件**，`TextareaComposer.tsx` 与 Beaver 的 `LexicalEditorInput.tsx` 有 17 行接口/处理逻辑重合。由于 Orbit 基于 `@earendil-works/pi-durable` 与自有 UI 套件构建，**整个 `plugin/shared/` 一律排除**，除非某个文件同时取得创始人净室声明、书面 MIT 同意并彻底解除 Beaver 耦合。
 4. **任何 AlphainO 发布产物（`main.js`、`styles.css`）都不得被打包、分发或运行时加载。** 每个 GitHub Release（`0.0.1`–`0.0.4`）都把 172 个 Beaver AGPL-3.0 代码/CSS 文件打进 `main.js`（约 1.43 MB）与 `styles.css`（约 201 KB）。
-5. **`AlphainO@0.0.4` 中 104 个自包含第一方文件**（`comments/` 之外的 `plugin/src/` `44` 个、`plugin/src/comments/` `20` 个、`plugin/styles/comments.css` `1` 个、`plugin/tests/` `39` 个）与 **71 个与 Beaver/AlphainZ 耦合的第一方文件**（`comments/` 之外的 `plugin/src/` `50` 个、`plugin/src/comments/` `2` 个、`plugin/styles/` `2` 个、`plugin/tests/` `17` 个）由创始人 `Alphainfix` 编写（其中 8 个与用户 `ZyphingFHGS` 共同署名），并按 `AGPL-3.0-or-later` 发布。根据 `PLAN.md` §5，创始人编写的文件（剥离所有 Beaver/AlphainZ 导入后）可以在私有 `dev.24` 分支上分叉**但只有记入下文 §7 才允许**，并且**在仓库公开或发布版本之前，取得 Alphainfix 的书面 MIT 重新许可同意是硬性发布闸门**。
+5. **`AlphainO@0.0.4` 中 104 个自包含第一方文件**（`comments/` 之外的 `plugin/src/` `44` 个、`plugin/src/comments/` `20` 个、`plugin/styles/comments.css` `1` 个、`plugin/tests/` `39` 个）与 **71 个与 Beaver/AlphainZ 耦合的第一方文件**（`comments/` 之外的 `plugin/src/` `50` 个、`plugin/src/comments/` `2` 个、`plugin/styles/` `2` 个、`plugin/tests/` `17` 个）由创始人 `Alphainfix` 编写（其中 8 个与项目负责人 `ZyphingFHGS` 共同署名），并按 `AGPL-3.0-or-later` 发布。创始人编写的文件（剥离所有 Beaver/AlphainZ 导入后）可以在私有 `dev.24` 分支上分叉**但只有记入下文 §7 才允许**，并且**在仓库公开或发布版本之前，取得 Alphainfix 的书面 MIT 重新许可同意是硬性发布闸门**。
 6. **`plugin/skills/` 的 10 个文件中有 9 个（以及 PR 23 中相同的 9 个）** 经 SHA-256 逐字节验证，是 `obsidianmd/obsidian-skills@9c9560a8`（v1.2.3，MIT，Copyright (c) 2026 Steph Ango）的副本，**可立即按 MIT 复用**——最好直接从上游 `obsidianmd/obsidian-skills` 获取（当前 v1.2.4，`43d0e1fa`）并保留 `LICENSE`。排除第 10 个文件（`README.md`），它是 AlphainO 专属的 AGPL 文档。
 7. **只有 `@yhyfhgs` 能决定关闭还是合并 PR #23**（`268481163`，42 个文件）。整个 PR 并未获准复用：`assistant-build.mjs` 有 48/97 行规范化文本与 AGPL 构建脚本相同，`assistant-host.js` 通过 `new Function` 加载 AGPL 与 Beaver 打包产物。贡献者的书面 MIT 同意只覆盖三个具名辅助文件（§6.1）。§7 记录了两项改编。九个 MIT skill 文件请从上游获取（§4.1）。
 
@@ -22,12 +22,12 @@
 | 来源 | 精确引用 / 路径 | 日期 | 作者 | 许可 / 组成 | 结论 |
 | --- | --- | --- | --- | --- | --- |
 | **本地检出** | 本地维护者检出（早于 `0.0.4` 归档）——`HEAD` 位于 `feat/obsidian-skills`（`9e8663f2`）；本地 `main` 与 `origin/main` 位于 `ae673f90`（`0.0.3`） | 2026-11-27（`HEAD`）、2026-12-05（`main`） | `Alphainfix`、`ZyphingFHGS` | `AGPL-3.0-or-later`；工作树**落后 3 个发布版本**（`0.0.1` 加 PR #1 skills；落后 `0.0.4` 111 个文件 / +27,451 行），本地 `main` 也落后 `0.0.4` 1 个版本。除 `.DS_Store` 外干净。 | **不要作为事实基准。** 始终引用上游 `0.0.4`（`0b90227d`）。绝不修改该检出。 |
-| **上游仓库** | `https://github.com/Alphainfix/AlphainO` 标签 `0.0.4`（`0b90227d71e2b60cc685645e5c64349d6541df23`），454 个受跟踪文件 | 2026-12-15 | `Alphainfix`（8 次提交）、`ZyphingFHGS`（1 次提交，PR #1） | 仓库根 `LICENSE` 与 `plugin/package.json` 声明 `AGPL-3.0-or-later`。混合来源：173 个第三方 Beaver AGPL 文件、42 个分叉后的 AlphainZ 文件、175 个创始人编写文件（部分基于 Orbit MIT 代码）、9 个 Steph Ango MIT skill 文件、1 个仅用户编写的文件。 | **审计基线。** 严格按 §4–§5 与 `provenance-manifest.csv` 复用。 |
+| **上游仓库** | `https://github.com/Alphainfix/AlphainO` 标签 `0.0.4`（`0b90227d71e2b60cc685645e5c64349d6541df23`），454 个受跟踪文件 | 2026-12-15 | `Alphainfix`（8 次提交）、`ZyphingFHGS`（1 次提交，PR #1） | 仓库根 `LICENSE` 与 `plugin/package.json` 声明 `AGPL-3.0-or-later`。混合来源：173 个第三方 Beaver AGPL 文件、42 个分叉后的 AlphainZ 文件、175 个创始人编写文件（部分基于 Orbit MIT 代码）、9 个 Steph Ango MIT skill 文件、1 个仅由项目负责人编写的文件。 | **审计基线。** 严格按 §4–§5 与 `provenance-manifest.csv` 复用。 |
 | **GitHub Releases** | `Alphainfix/AlphainO/releases` `0.0.1`–`0.0.4`（`main.js` 1,428,481 B、`styles.css` 200,849 B、`0.0.4` 中 `manifest.json` 281 B） | 2026-11-27 至 2026-12-15 | 由 `esbuild.config.mjs` 构建 | **不可分割的 AGPL-3.0 复合体**，打包了 `plugin/shared/`（Beaver AGPL 代码 + `beaver.css` + `agent-ui` CSS）、Orbit Comments MIT、Steph Ango MIT 与 npm MIT/Apache 代码。 | **必须排除。** 绝不分发、内置或执行发布产物（`main.js`/`styles.css`）。 |
 | **Obsidian Skills** | `AlphainO:plugin/skills/*`（10 个文件）与 `PR23:.../assets/obsidian-skills/*`（10 个文件） | 上游 2026-11-26，添加于 2026-11-27 | Steph Ango（`@kepano`）；`README.md` 由 `ZyphingFHGS` 编写 | **9 个文件**（`LICENSE` 加 `json-canvas`、`obsidian-bases`、`obsidian-markdown` 及其参考材料）与 `obsidianmd/obsidian-skills@9c9560a8`（v1.2.3，**MIT**）的 SHA-256 完全一致。第 10 个文件（`README.md`）是点名 AGPL 的 AlphainO 专属文本。 | **9 个文件可立即复用（MIT）**——最好从 `obsidianmd/obsidian-skills`（v1.2.4 `43d0e1fa`）直接重新获取并带上 `LICENSE`。丢弃 `README.md`。 |
 | **PR 23** | `Orbit in Obsidian` `origin/alphainfix/orbit-personal-alphaino`（`268481163537ea170f7be11055b4193f7185ead9`），42 个文件（+4,214 / -16） | 2026-12-23 | `Alphainfix`（`Assisted-by: Antigravity:Gemini`） | MIT 仓库上未合并的 PR；**每文件均无许可头**。`assistant-build.mjs` 逐字照搬 AGPL `esbuild.config.mjs` 的 49%（48/97 行）并编译 Beaver AGPL 代码；`assistant-host.js` 通过 `new Function` 运行那个 1.4 MB 打包产物。 | PR #23 由项目负责人决定。MIT 授权只覆盖三个辅助文件（§6.1），不覆盖构建脚本或打包产物。 |
 
-*按章程（`PLAN.md` §6）不在范围内：* 分支 `origin/alphainfix/integrate-alphaino`（`5d49bf89`，2026-12-21）修改了 `Obsidian/orbit-team/`（`codex/orbit-team` 0.2.0）。按合同（“检查早先的 alphaino 调查，而不是旧的 codex 代码”），其源码**未被检查**且不得复用。
+*不在范围内：* 分支 `origin/alphainfix/integrate-alphaino`（`5d49bf89`，2026-12-21）修改了 `Obsidian/orbit-team/`（`codex/orbit-team` 0.2.0）。其源码**未被检查**，且不得复用。
 
 ---
 
@@ -40,14 +40,14 @@
 | `ce1b287` | 2026-11-26 | — | `Alphainfix` | 初始 AGPL-3.0-or-later 导入：`plugin/src/`、`plugin/shared/`（复制自 `AlphainZ`）、`plugin/styles/`、`plugin/tests/`。 |
 | `77dc572` | 2026-11-26 | `0.0.1` | `Alphainfix` | 重组到 `plugin/` 下，加入 `docs/benchmark/`（来自 AlphainZ 合成论文）、`docs/images/`、CI、各 README。 |
 | `712dac0` | 2026-11-26 | — | `Alphainfix` | `README.md` / `README.zh-CN.md` 中的网站链接。 |
-| `9e8663f` | 2026-11-27 | — | `ZyphingFHGS` | **PR #1**（用户 Haoyang Ye）：加入 `plugin/skills/`（来自 `obsidian-skills@9c9560a` 的 9 个 MIT 文件加 `README.md`）、`plugin/src/skills/{index.ts,markdown.d.ts}`、`plugin/tests/skills.test.ts`，以及 `main.ts`、`vaultTools.ts`、`parts.tsx`、`zh.ts`、`esbuild.config.mjs`、`vitest.config.ts`、`smoke.cjs`、`vaultTools.test.ts` 中的小幅挂钩。 |
+| `9e8663f` | 2026-11-27 | — | `ZyphingFHGS` | **PR #1**（项目负责人 Haoyang Ye）：加入 `plugin/skills/`（来自 `obsidian-skills@9c9560a` 的 9 个 MIT 文件加 `README.md`）、`plugin/src/skills/{index.ts,markdown.d.ts}`、`plugin/tests/skills.test.ts`，以及 `main.ts`、`vaultTools.ts`、`parts.tsx`、`zh.ts`、`esbuild.config.mjs`、`vitest.config.ts`、`smoke.cjs`、`vaultTools.test.ts` 中的小幅挂钩。 |
 | `6ac63af` | 2026-12-02 | — | `Alphainfix` | 合并来自 `yhyfhgs/feat/obsidian-skills` 的 PR #1。 |
 | `cfe3c25` | 2026-12-02 | `0.0.2` | `Alphainfix` | 加入权限（`permissions/*`）、附件（`files/*`）、压缩（`agent/compaction.ts`）、`keptSelection.ts`、Orbit Comments 界面移植（`comments/{controller,editorExtension,reading,ui/*}`、`styles/comments.css`）、Zotero/MCP 更新；从 `AlphainZ 0.1.82`（`2155a530`）更新 `plugin/src/skills/index.ts` 与 `plugin/shared/`。 |
 | `ce51a77` | 2026-12-02 | — | `Alphainfix` | 在 README 中注明 Orbit Comments 的 MIT 声明保留在发布的 `styles.css` 中。 |
 | `ae673f9` | 2026-12-05 | `0.0.3` | `Alphainfix` | 加入 `@` agent 询问/发件箱（`agents/{asks,inbox,requestTools,settingsSection}.ts`、`comments/{bodyAsks.ts,ui/agentStatus.ts,ui/mentions.ts}`、`clipboard.ts` 及测试）。 |
 | `0b90227` | 2026-12-15 | `0.0.4` | `Alphainfix` | 阅读视图评论下划线（`comments/reading.ts`）、`imageIndex.ts` 修复及少量打磨。 |
 
-**`AlphainO` 的外部贡献者：** Git 提交中除 `Alphainfix`（Orbit 创始人）与 `ZyphingFHGS`（Haoyang Ye，用户/项目负责人）外没有其他人——**除了**嵌入的第三方代码：来自 `jlegewie/beaver-zotero`（位于 `plugin/shared/`）、`obsidianmd/obsidian-skills`（位于 `plugin/skills/`），以及 Orbit Labs 自己的 MIT `Orbit Comments 0.1.0-dev.12`（位于 `plugin/src/comments/` 与 `plugin/styles/comments.css`）。
+**`AlphainO` 的外部贡献者：** Git 提交中除 `Alphainfix`（Orbit 创始人）与 `ZyphingFHGS`（Haoyang Ye，项目负责人）外没有其他人——**除了**嵌入的第三方代码：来自 `jlegewie/beaver-zotero`（位于 `plugin/shared/`）、`obsidianmd/obsidian-skills`（位于 `plugin/skills/`），以及 Orbit Labs 自己的 MIT `Orbit Comments 0.1.0-dev.12`（位于 `plugin/src/comments/` 与 `plugin/styles/comments.css`）。
 
 ---
 
@@ -89,11 +89,11 @@
 | 区域 | 数量 | 路径 | 证据与规则 |
 | --- | ---: | --- | --- |
 | Obsidian Skills（MIT） | 9 | `plugin/skills/{LICENSE,json-canvas/{SKILL.md,references/EXAMPLES.md},obsidian-bases/{SKILL.md,references/FUNCTIONS_REFERENCE.md},obsidian-markdown/{SKILL.md,references/{CALLOUTS,EMBEDS,PROPERTIES}.md}}`（PR 23 中相同的 9 个文件） | 已验证与 `obsidianmd/obsidian-skills@9c9560a8`（v1.2.3，Copyright (c) 2026 Steph Ango，MIT）SHA-256 完全一致。**最好直接从上游 `obsidianmd/obsidian-skills` 获取**（v1.2.4 `43d0e1fa`）并保留其 `LICENSE` 文件。 |
-| 仅用户编写的环境声明 | 1 | `plugin/src/skills/markdown.d.ts` | 6 行，仅由 `ZyphingFHGS` 在 `9e8663f` 编写，从未被 `Alphainfix` 修改。 |
+| 仅由项目负责人编写的环境声明 | 1 | `plugin/src/skills/markdown.d.ts` | 6 行，仅由 `ZyphingFHGS` 在 `9e8663f` 编写，从未被 `Alphainfix` 修改。 |
 
 ### 4.2 第一方创始人所写——自包含（`reusable-with-founder-consent`：104 个文件）
 
-零 `@beaver/*` / `@alphainz/*` 导入。由 `Alphainfix` 编写（`zh.ts` 与 `tests/smoke/smoke.cjs` 与 `ZyphingFHGS` 共同署名）。目前按 `AGPL-3.0-or-later` 发布。按 `PLAN.md` §5，可以在私有 `dev.24` 分支上分叉/改编，**但只有记入 §7 才允许**，并且**在 Alphainfix 提供书面 MIT 同意之前不得公开发布**：
+零 `@beaver/*` / `@alphainz/*` 导入。由 `Alphainfix` 编写（`zh.ts` 与 `tests/smoke/smoke.cjs` 与 `ZyphingFHGS` 共同署名）。目前按 `AGPL-3.0-or-later` 发布。可以在私有 `dev.24` 分支上分叉/改编，**但只有记入 §7 才允许**，并且**在 Alphainfix 提供书面 MIT 同意之前不得公开发布**：
 
 - **`@` agent 询问与发件箱（6 个文件）**：`plugin/src/agents/{asks.ts,inbox.ts,settingsSection.ts}`、`plugin/src/comments/{bodyAsks.ts,ui/agentStatus.ts,ui/mentions.ts}`——最高价值的可复用逻辑（CodeMirror 语法树 `@` 检测、行补全空闲计时器、A2A 询问状态机、推送重试/撤回）。
 - **权限与编辑安全检查（2 个文件）**：`plugin/src/permissions/{checks.ts,policy.ts}`——高风险改写守卫、声明/已应用检查、策略解析。
@@ -130,7 +130,7 @@
 
 ---
 
-## 5. 给 `agent` 区设计者与构建者的实践指引
+## 5. 给贡献者的实践指引
 
 1. **默认采用净室原创代码**来构建内核/worker（`pi-durable`）、搜索/段落索引（`ag-index`）、界面（基于 Orbit 设计系统的 `ag-face`）与存储——这能完全避免发布闸门耦合，并修复 AlphainO 的架构缺陷（`survey/alphaino.md` §7）。
 2. **如果分叉代码，价值最高的创始人编写候选**（全部在 §4.2 / 类型解耦的 §4.3，零 Beaver 运行时）：
@@ -139,23 +139,23 @@
    - `plugin/src/context/{keptSelection,readingSelection}.ts`（保留选区高亮与阅读视图选区）；
    - `plugin/src/zotero/{client,tools}.ts`（仅限 localhost 的 AlphainZ MCP 桥接，带重定向拒绝与只读过滤——解耦 `ToolSchema`/`untilAborted`）；
    - `plugin/src/tools/{vaultTools,createNote,noteMetaTools}.ts`（工具 schema 与拒绝文案——解耦 2 个类型导入）；
-   - `plugin/src/skills/index.ts`（用户与 Alphainfix 共同署名——解耦 1 个 `ToolSchema` 类型；9 个 MIT skill 本身直接从 `obsidianmd/obsidian-skills` 获取）。
+   - `plugin/src/skills/index.ts`（项目负责人与 Alphainfix 共同署名——解耦 1 个 `ToolSchema` 类型；9 个 MIT skill 本身直接从 `obsidianmd/obsidian-skills` 获取）。
 3. **硬性边界**：任何在 `dev.24` 中复制或改编哪怕一个函数来源自 `AlphainO` 的 PR 都必须：
    - 从 `plugin/shared/`、`@beaver/*`、`@alphainz/*` 或 `beaver.css` 导入**零个**符号、类型、CSS 类或 token；
    - 在本文档的 **§7 改编文件台账**中记录精确来源路径、提交（`0b90227d`）、`Obsidian/orbit/` 中的目标路径与作者。
 
 ---
 
-## 6. `repo` 区的发布闸门（`@coord-repo` / `coord-repo-2`）
+## 6. 发布闸门
 
-**让 `Orbit-Labs-AI/Orbit-in-Obsidian` 公开或发布任何 `0.1.0-dev.24` 发布产物之前的阻塞性前提**（`PLAN.md` §5，GitHub issue `#42`）：
+**让 `Orbit-Labs-AI/Orbit-in-Obsidian` 公开或发布任何 `0.1.0-dev.24` 发布产物之前的阻塞性前提**（GitHub issue `#42`）：
 
 1. **Alphainfix 的书面 MIT 同意（以 §7 台账非空为条件）：**
    - 如果 §7 记录了**任何**文件（改编自 `AlphainO` 或 PR 23 的 AlphainO 衍生辅助文件），须取得 **Alphainfix**（`github.com/Alphainfix`、`120306167+Alphainfix@users.noreply.github.com`）的签署/归档书面声明，明确授予 Orbit Labs 按 **MIT License** 重新许可与分发 `Alphainfix/AlphainO` 中每个所列路径的权限（引用提交 `0b90227d`，如使用则也引用 `PR #23` 提交 `268481163`），并确认这些文件不含 Joscha Legewie / Beaver 拥有的第三方代码。
-   - 将同意记录引用（例如 PR/issue 评论 URL 或经用户批准的签署提交/文件）存入 issue `#42` 的发布检查表。
+   - 将同意记录引用（例如 PR/issue 评论 URL 或经项目负责人批准的签署提交/文件）存入 issue `#42` 的发布检查表。
    - **归档的书面 MIT 同意（2026-12-29，PR #23 评论 `#issuecomment-8173720791`）：** `@Alphainfix` 在 `https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/23#issuecomment-8173720791` 确认 `plugins/orbit-assistant/src/zotero-bridge.js`、`plugins/orbit-assistant/src/edit-review.js` 与 `plugins/orbit-assistant/src/kept-selection.js` 不含任何 Beaver 或其他第三方代码，授予 Orbit Labs MIT 许可（使用、修改、分发及改编版本），同意以 `Co-authored-by` 署名模块化迁移进 `next`（#24），并把 PR #23 的关闭/合并留给 `@yhyfhgs`。*（注：仅覆盖这 3 个 PR #23 文件；任何其他改编进 `Obsidian/orbit/` 的 AlphainO AGPL 文件仍需要明确同意与 §7 条目。）*
    - **如果在公开发布前未取得书面同意**，在切换仓库可见性或打标签发布前，§7 中每个文件都必须替换为净室实现。
-2. **自动来源守卫检查（建议用于 `repo/guards` 或发布验证）：**
+2. **自动来源守卫检查（建议用于仓库检查或发布前验证）：**
    - **零第三方 AGPL 污染**：若 `Obsidian/orbit/` 或构建脚本引用 `@beaver/`、`@alphainz/`、`beaver.css`、`alphainz-root`、`ALPHAINZ_PACKAGES`、`ALPHAINO_DIR`、`assistant-runtime.js`，或通过 `new Function` 加载插件打包产物，则失败。
    - 根 `package-lock.json` 中**零 AGPL/copyleft npm 包**（发布时核实许可）。
    - **保留第三方 MIT 署名**：若 `Obsidian/orbit/` 打包了 `obsidianmd/obsidian-skills` 文件，核实 Steph Ango 的 MIT `LICENSE` 声明随源码分发并保留在构建产物/声明中。
@@ -186,7 +186,7 @@
   - 对 `AlphainO/plugin/package-lock.json` 全部 233 个条目的程序化许可审计。
 - **缺口 / 仅凭 Git 无法证明的内容**：
   1. `AlphainZ` 的发布提交 `26377dca`（`0.1.78`）与 `47abf3d5`（`0.1.81`）是压缩提交；虽然 Git 历史证明 `plugin/shared/` 中 42 个分叉后文件在 `beaver-zotero@eed144cd` 的这些路径上不存在，但仅凭 Git 无法证明没有一行改编自已删除的 Zotero 专属 Beaver 文件——因此这 42 个文件仍全部为 `verify-before-reuse`（保持排除）。
-  2. 分支 `origin/alphainfix/integrate-alphaino`（`5d49bf89`）针对 `Obsidian/orbit-team/`，按 `PLAN.md` §6 有意未检查。
+  2. 分支 `origin/alphainfix/integrate-alphaino`（`5d49bf89`）针对 `Obsidian/orbit-team/`，有意未检查。
   3. 未下载已构建的 `main.js` / `styles.css` 发布文件；其 AGPL+Beaver 复合内容直接由 `plugin/esbuild.config.mjs`（打包 `@beaver/*` 与 `beaver.css`）及发布产物元数据（1.43 MB / 201 KB）证明。
   4. 这是技术性的来源与许可边界审计，不是正式法律意见。
 
@@ -194,7 +194,7 @@
 
 ## 9. 项目负责人确认
 
-项目负责人于 2026-12-30 03:31（UTC+8）确认了这份清单。在 coord-zone12-3 的对话中，向他提出的问题是：“**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。”他的回答是：“确认”。由 agent 区协调者根据该对话记录录入；负责人也在那里读到了同样的原话（#22969）。
+项目负责人于 2026-12-30 03:31（UTC+8）确认了这份清单。向他提出的问题是：“**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。”他的回答是：“确认”。本条根据当时的对话记录录入。第 7 节的改编文件清单与项目负责人当时确认的版本一致。
 
 它覆盖当时状态的这份清单，包括第 7 节中的两个改编文件。它不覆盖两件事：
 

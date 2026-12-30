@@ -11,6 +11,7 @@ import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { ensureVisualProbe } from "../../e2e/touch.ts";
 import { Full } from "./full.ts";
 import { day } from "./stand.ts";
+import { delegatedDialogs } from "./dialog-checks.ts";
 
 export const appParts = ["wide-zh", "wide-en", "phone-zh", "phone-en"] as const;
 const { part, shots } = appCheckArgs(appParts);
@@ -86,6 +87,7 @@ class Dialogs extends Full {
   }
 }
 
+const delegated = delegatedDialogs();
 const at = await Dialogs.open(language, shots && join(shots, part + "-"));
 const failures: { id: string; owner: string; dress: string; issue: string }[] = [];
 const pictures: { name: string; label: string }[] = [];
@@ -107,10 +109,46 @@ type Entry = {
   readonly open: (host: Dialogs) => Promise<unknown>;
 };
 
+function registered(id: string, owner: string, input?: (host: Dialogs) => object): Entry {
+  return {
+    id: "dialog/" + id, owner, covers: ["contract:" + id],
+    open: host => host.hand.run(async (id: string, input: object) => {
+      const plugin = (window as any).app.plugins.plugins.orbit;
+      const of = plugin.running.orbit.part(id.split(".")[0]).of;
+      const dialog = of.gives.find((one: { id: string }) => one.id === id);
+      if (!dialog) throw new Error("missing dialog " + id);
+      await plugin.shell.open(dialog, input);
+    }, id, input?.(host) ?? {}),
+  };
+}
+
 const CATALOG: readonly Entry[] = [
+  registered("flow.template-dialog", "work"),
+  registered("graph.canvas", "work", host => ({ items: [host.longTask] })),
+  registered("lifecycle.history", "core"),
+  registered("store.diagnostics", "core"),
+  {
+    id: "dialog/quick-decision", owner: "work", covers: ["openDialog:src/modules/decision/quick.ts#layer"],
+    open: async host => {
+      await host.openDeep();
+      await host.hand.run(() => {
+        const editor = (window as any).app.workspace.activeLeaf.view.editor;
+        editor.setCursor({ line: editor.lastLine(), ch: 0 });
+      });
+      await host.call("decision.quick", { path: DEEP_PATH });
+    },
+  },
   {
     id: "sheet/settings", owner: "ui", covers: [], surface: ".modal-container .vertical-tab-content", kind: "settings",
     open: host => host.call("config.open", {}),
+  },
+  {
+    id: "dialog/flow-rule", owner: "work", covers: ["contract:flow.rule-dialog"],
+    open: async host => {
+      await host.call("config.open", { page: "agents" });
+      await host.hand.reach("New message rule", label => [...document.querySelectorAll<HTMLElement>("button")].find(button => button.innerText.trim() === label),
+        language === "zh" ? "新建消息规则" : "New message rule");
+    },
   },
   {
     id: "dialog/task", owner: "work", covers: ["openDialog:src/modules/detail/screen.ts#show"],
@@ -204,66 +242,6 @@ const CATALOG: readonly Entry[] = [
     },
   },
 ];
-
-const NOT_OPENED: Readonly<Record<string, string>> = {
-  "contract:access.window": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:flow.template-dialog": "opened from the flow template controls when saving or viewing a template",
-  "contract:guard.begin-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:guard.found-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:guard.hand-over-dialog": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:guard.paths-dialog": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:guard.signers-dialog": "team workspace only, with Git; a solo vault cannot become a team in this build",
-  "contract:mention.convert-dialog": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:review.ask": "team workspace only; a solo vault cannot become a team in this build",
-  "contract:auth.connect": "needs an account that signs in to a model provider; opened from the Agents settings page",
-  "contract:auth.new-key": "needs an existing model account; opened from the Agents settings page",
-  "contract:auth.rename": "needs an existing model account; opened from the Agents settings page",
-  "contract:auth.remove": "needs an existing model account; opened from the Agents settings page",
-  "contract:model.local-search": "needs a local model folder; opened from the Agents settings page",
-  "contract:model.month": "needs a model account and its usage; opened from the Agents settings page",
-  "contract:model.pick": "needs a model account; opened from the Agents settings page",
-  "contract:model.terms": "needs a model provider before its terms can be shown; opened from the Agents settings page",
-  "contract:forge.connect": "needs a GitHub sign-in; opened from the GitHub settings page",
-  "contract:agent.swarm": "opened from the Agents settings page's program controls",
-  "contract:card.look": "opened from the Link cards row in settings",
-  "contract:cite.reference": "opened by pressing a citation in a note or choosing a reference in the reference view",
-  "contract:flow.automation-dialog": "opened from the Add and Edit controls of the Automations settings page",
-  "contract:genui.edit": "opened from the Edit menu of a rendered interactive block",
-  "contract:graph.canvas": "opened from the board's Export canvas menu item",
-  "contract:lifecycle.finds": "opened from the Maintenance page only when findings are waiting",
-  "contract:lifecycle.history": "opened from the Maintenance page's archived and deleted records control",
-  "contract:lifecycle.restore-dialog": "needs an archived note to restore",
-  "contract:mention.ask-box": "opened from the @ agent menu or its notice",
-  "contract:split.pane-manager": "opened from the Files pane settings controls",
-  "contract:store.diagnostics": "opened from the Maintenance page's store health row",
-  "contract:sync.conflicts-dialog": "needs a sync conflict record in the vault",
-  "contract:system.device-report": "opened from the Maintenance page's log row",
-  "contract:system.problems": "opened from the health page's problems control",
-  "contract:system.version": "shown on start after an update, or from the Maintenance page",
-  "contract:task.passages-dialog": "needs selected text in the open note",
-  "contract:telemetry.messages": "needs usage data already sent from this device",
-  "contract:tool.connect": "opened from the Connect a program flow of the Agents settings page",
-  "contract:tool.plan": "needs a pending agent plan waiting for approval",
-  "contract:transfer.move": "old-plugin take-over flow; no old plugin records exist in this vault",
-  "openDialog:src/main.ts#openPrompt": "shown only when local drafts are missing after a crash or restore",
-  "openDialog:src/modules/config/start.ts#firstStart": "the first page stands once on a fresh startup only when Orbit finds startup settings to introduce; a fresh isolated profile of this build shows the look coach instead",
-  "openDialog:src/modules/alphaino/page/rename.ts#renaming": "opened from the Rename control of the AlphainO page",
-  "openDialog:src/modules/board/view/chosen.ts#runBatch": "opened after choosing several board rows and a batch action",
-  "openDialog:src/modules/board/view/views.ts#naming": "opened from the board view's Save view and Rename view controls",
-  "openDialog:src/modules/decision/quick.ts#layer": "opened from the editor menu or slash trigger on a list in a note",
-  "openDialog:src/modules/diagram/full-view.ts#layer": "opened from the full-size button of a rendered diagram",
-  "openDialog:src/modules/forge/item/merge.ts#openMergeDialog": "needs a connected GitHub repository and a pull request",
-  "openDialog:src/modules/forge/publish/window.ts#openPublishWindow": "needs a connected GitHub repository",
-  "openDialog:src/modules/forge/view.ts#openNewIssueDialog": "needs a connected GitHub repository",
-  "openDialog:src/modules/logs/page/report-dialog.ts#layer": "opened from the Logs page's report control",
-  "openDialog:src/modules/memory/page/actions.ts#merge": "opened from the Memory page's row actions after selecting two entries",
-  "openDialog:src/modules/memory/page/actions.ts#rename": "opened from the Memory page's subject actions",
-  "openDialog:src/modules/memory/page/actions.ts#replace": "opened from the Memory page's row actions",
-  "openDialog:src/modules/memory/page/index.ts#subjectsMenu": "opened from the Memory page's subject menu",
-  "openDialog:src/modules/memory/ways/remember.ts#show": "opened from the Remember offer after an agent asks to keep something",
-  "openDialog:src/modules/review/panes.ts#show": "opened from the review pane list control",
-  "openDialog:src/modules/transfer/dialog.ts#layer": "old-plugin take-over wizard; no old plugin records exist in this vault",
-};
 
 function discoveredSources(root: string): Set<string> {
   const api = new API();
@@ -402,7 +380,7 @@ async function measure(host: Dialogs, id: string, selector: string, kind: string
     const found = vis.inspect(surface, vis.orbitInspectOptions({ mode: touch ? "touch" : "desktop", maxFindings: 40, maxPerCode: 8, maxElements: 6000 }));
     for (const f of found) issues.push(`${f.code}: ${f.message}`);
     if (kind !== "settings") {
-      const title = surface.querySelector<HTMLElement>(".orbit-dialog-title, .orbit-confirm-title");
+      const title = surface.querySelector<HTMLElement>(".orbit-dialog-controls > .orbit-button") ?? surface.querySelector<HTMLElement>(".orbit-dialog-title, .orbit-confirm-title");
       if (!title) issues.push("no title in the dialog");
       else {
         const t = title.getBoundingClientRect();
@@ -441,6 +419,44 @@ async function measure(host: Dialogs, id: string, selector: string, kind: string
     }
     return { missing: false, issues };
   }, { id, selector, kind, touch: form === "phone", keyboard, first });
+}
+
+async function readWhileWriting(selector: string, thread: boolean) {
+  const issues: string[] = [];
+  const read = (section: "title" | "reply" | "end") => at.hand.run((selector: string, section: string) => {
+    const dialog = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length).at(-1)!;
+    const page = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+    const title = section === "title";
+    if (section === "end" && (page.scrollTop < 1 || page.scrollTop + page.clientHeight < page.scrollHeight - 1)) return false;
+    const words = title ? dialog.querySelector(".orbit-dialog-title :is(.orbit-dialog-words, .cm-content, input, textarea)") ?? dialog.querySelector(".orbit-dialog-title")
+      : [...dialog.querySelectorAll(".orbit-thread-entry-body")].at(-1);
+    if (!words) return false;
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    const lines = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1);
+    const hit = (line: DOMRect) => words.contains(document.elementFromPoint(line.right - Math.min(3, line.width / 2), line.top + line.height / 2));
+    if (!hit(lines.at(-1) ?? words.getBoundingClientRect())) return false;
+    return title || words.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(words).lineHeight) + 1 || lines.every(hit);
+  }, selector, section);
+  if (thread) {
+    if (!await read("reply")) issues.push("the last comment is covered when Reply opens");
+    const swipe = (type: string, y?: number) => at.app.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 160, y, id: 1 }] });
+    await swipe("touchStart", 260);
+    for (let i = 1; i <= 9; i++) { await swipe("touchMove", 260 - i * 17); await pause(24); }
+    await swipe("touchEnd");
+    await pause(390);
+    await at.rest();
+    if (!await read("end")) issues.push("a swipe did not reach the end and reveal the last comment");
+    await at.hand.picture("comment-swipe");
+  }
+  await at.hand.run((selector: string) => {
+    const dialog = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length).at(-1)!;
+    dialog.querySelector<HTMLButtonElement>(".orbit-dialog-controls > .orbit-button")?.click();
+  }, selector);
+  await at.rest();
+  if (!await read("title")) issues.push("the last word of the title cannot be read above the keyboard");
+  if (thread) await at.hand.picture("comment-title");
+  return issues;
 }
 
 async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" | "settings", open: () => Promise<unknown> | null) {
@@ -498,6 +514,9 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
       await at.hand.picture(name);
       pictures.push({ name, label: `${entry.id} ${dressName(dress)}` });
     }
+    if (field && kind === "dialog" && index === DRESSES.length - 1) {
+      for (const issue of await readWhileWriting(surface, entry.id === "dialog/comment")) failures.push({ id: entry.id, owner: entry.owner, dress: dressName(dress), issue });
+    }
   }
 }
 
@@ -529,12 +548,12 @@ try {
   await at.fill();
   const discovered = discoveredSources(orbitRoot);
   const covered = new Set(CATALOG.flatMap(entry => entry.covers));
-  for (const [key, reason] of Object.entries(NOT_OPENED)) {
-    if (covered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: `listed both as opened and as not opened (${reason})` });
-    if (!discovered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: "stale entry in the skip list" });
+  for (const [key, check] of delegated) {
+    if (covered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: `both opened here and delegated to ${check}` });
+    if (!discovered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: `stale dialog source delegated to ${check}` });
   }
   for (const key of covered) if (!discovered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: "catalog names a dialog source that no longer exists" });
-  for (const key of discovered) if (!covered.has(key) && !(key in NOT_OPENED)) failures.push({ id: key, owner: "list", dress: "-", issue: "dialog source is neither opened nor on the skip list with a reason" });
+  for (const key of discovered) if (!covered.has(key) && !delegated.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: "dialog source is neither opened here nor covered by a named check" });
   for (const entry of CATALOG) {
     try {
       await clearAll(at);

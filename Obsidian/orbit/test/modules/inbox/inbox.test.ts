@@ -12,6 +12,7 @@ import { contract, give, implement, Refusal, type Key, type Module, type Operati
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { ActiveWorld, Device as Alone, World } from "../../kit/world/world.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
@@ -623,6 +624,37 @@ test("in a team, identity that arrives late makes watched inbox answers ask agai
   assert.equal(counted.at(-1), 3);
   stopList();
   stopCount();
+});
+
+test("the first inbox read waits for identity on a team’s comments and messages and never rings for my last reply", { tags: ["inbox.open", "comment.reply"] }, async t => {
+  const world = await SigningWorld.withPeople(54, ["gh-alice", "gh-bob"]), hub = new Hub(world);
+  const gate = Promise.withResolvers<void>();
+  const seat = changingSeat("gh-alice", proofStandIn("proven"), () => gate.promise);
+  const comments: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
+  const aliceDevice = new InTeam(world, [...taskModules, comments, inbox, messaging, seat.module], "gh-alice", { keys: world.keys("gh-alice") });
+  const bobDevice = new InTeam(world, teamModules, "gh-bob", { keys: world.keys("gh-bob") });
+  await aliceDevice.open();
+  await bobDevice.open();
+  t.after(async () => { gate.resolve(); await aliceDevice.close(); await bobDevice.close(); });
+  const alice = desk(aliceDevice, world), bob = desk(bobDevice, world);
+  const ask = (text: string) => bob.me(createComment, {
+    on: { item: note }, text: "@alice " + text, names: [{ from: 0, to: 6, target: { to: "person", person: "gh-alice" } }],
+  });
+  const open = await ask("Which harbour?"), answered = await ask("Which ferry?");
+  await bob.me(replyTo, { thread: open.thread, text: "Please check" });
+  await bob.me(createMessage, { to: [{ to: "person", person: "gh-alice" }], title: "Tide table", text: "Read this" });
+  for (const device of [bobDevice, aliceDevice]) await world.finish(hub.meet(device, "git"));
+  await settled(world);
+  await alice.me(replyTo, { thread: answered.thread, text: "I already answered" });
+  const seen: string[][] = [];
+  const stop = alice.orbit.me.answer(listWaiting, {}, ({ entries }) => seen.push(titles(entries).sort()));
+  t.after(stop);
+  await settled(world);
+  assert.deepEqual(seen.at(-1), []);
+  gate.resolve();
+  await settled(world);
+  assert.deepEqual(seen.at(-1), ["answer Please check", "message Tide table"]);
+  assert.ok(seen.every(list => !list.includes("answer I already answered")));
 });
 
 test("in a team, an identityChanged signal makes a watched inbox read again once a proof turns proven", { tags: ["inbox.open"] }, async () => {
