@@ -9,8 +9,8 @@ import {
   type Change, type Plan, type Proposal, type Step, type Steps,
 } from "../../../src/contracts/tool.ts";
 import {
-  agentEntry, contract, implement, offer, operation, shape, text, type AnyOperation, type Context,
-  type Draw, type Item, type Key, type Module, type Of, type Speaker,
+  agentEntry, contract, day, flag, implement, key, maybe, offer, one, operation, shape, text, whole,
+  type AnyOperation, type Context, type Draw, type Item, type Json, type Key, type Module, type Of, type Speaker, type Type,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import {
@@ -717,4 +717,344 @@ test("question card never offers unavailable remembered rules for rights or limi
   } finally {
     desk.dispose();
   }
+});
+
+const allDeclaredOperations = (): ReadonlyMap<string, AnyOperation> => {
+  const map = new Map<string, AnyOperation>();
+  for (const { of } of modules) {
+    for (const op of Object.values(of.operations ?? {})) map.set(op.id, op);
+  }
+  return map;
+};
+
+const renderStepFor = (
+  ops: ReadonlyMap<string, AnyOperation>,
+  operationId: string,
+  input: Record<string, unknown>,
+  nameOf: (id: string) => string = id => id,
+  saysOverride?: { readonly zh: string; readonly en: string },
+): Step => {
+  const op = ops.get(operationId);
+  assert.ok(op && "says" in op && typeof op.says === "function", `missing op ${operationId}`);
+  return makeStep({
+    operation: operationId,
+    input: input as Json,
+    says: saysOverride ?? { zh: op.says(input, "zh", nameOf), en: op.says(input, "en", nameOf) },
+  });
+};
+
+test("fieldsOfStep omits only the declared saysField when shown verbatim and keeps empty, blank, multiline, invisible, cut, duplicate, and #24621 fields", { tags: ["tool.changes", "agent.approval"] }, () => {
+  const ops = allDeclaredOperations();
+  const idsOf = (step: Step, nameOf?: (k: Key) => string) => fieldsOfStep(step, ops, nameOf).map(f => f.id);
+
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "Ask the harbour office", due: "2026-12-31" })),
+    ["due"],
+    "task.create omits declared verbatim title and keeps remaining fields",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "询问港口费用（2027）" })),
+    [],
+    "task.create omits normal Chinese verbatim title",
+  );
+
+  const unsafeValues = [
+    "",
+    "   ",
+    "   \t  ",
+    " Harbour",
+    "Harbour ",
+    "Harbour  fee",
+    "Line 1\nLine 2",
+    "a\n\nb",
+    "a\r\nb",
+    "a\u2028b",
+    "a\u2029b",
+    "\u200B",
+    "a\u200Bb",
+    "a\u202Eb",
+    "\uFEFFabc",
+    "a\u00A0b",
+    "a\u3000b",
+    "\u2800",
+    "a\uFE0Fb",
+    "\u0301a",
+    "a \u0301",
+    "a\u3164b",
+    "a\x00b",
+    "A” and keep the original “B",
+    "Say \"hello\"",
+    "Harbour's fee",
+    "\u201Elow\u201C",
+    "\u2018single\u2019",
+    "\u00ABguillemet\u00BB",
+    "\u300Ccorner\u300D",
+    "\u300Ewhite\u300F",
+  ];
+  for (const val of unsafeValues) {
+    assert.deepEqual(
+      idsOf(renderStepFor(ops, "task.create", { title: val })),
+      ["title"],
+      `task.create keeps unsafe value ${JSON.stringify(val)}`,
+    );
+  }
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "sync.choose", { path: "", version: "v1", action: "send" })),
+    ["path", "version", "action"],
+    "sync.choose keeps empty path (#24621)",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "sync.choose", { path: "Notes/Plan.md", version: "v1", action: "send" })),
+    ["version", "action"],
+    "sync.choose omits verbatim path while keeping version and action",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "board.update-view", { view: "view:v1", name: "   " })),
+    ["view", "name"],
+    "board.update-view keeps blank name (#24621)",
+  );
+
+  const resolveTask = (id: string) => id === "task:abc" ? "Existing task" : id;
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "task:abc" }, resolveTask), resolveTask),
+    ["title"],
+    "record-key string is never omitted when nameOf resolves it",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "task:abc" })),
+    ["title"],
+    "record-key string is never omitted even without nameOf",
+  );
+
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "comment.create", { on: "file:harbour", text: "Short comment" })),
+    ["on"],
+    "comment.create omits short verbatim text",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "comment.create", { on: "file:harbour", text: "x".repeat(100) })),
+    ["on", "text"],
+    "comment.create keeps text when says truncates beyond 80 characters",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "Ask the harbour office" }, undefined, {
+      zh: "新建任务：Ask the harbour…",
+      en: "Make a task: Ask the harbour…",
+    })),
+    ["title"],
+    "manually cut sentence keeps declared field",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "Ask the harbour office" }, undefined, {
+      zh: "新建任务：Ask the harbour office",
+      en: "Make a task: Ask the harbour…",
+    })),
+    ["title"],
+    "sentence cut in only one language keeps declared field",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "config.share-obsidian", { path: "Obsidian" }, undefined, {
+      zh: "共享 Obsidian 设置文件",
+      en: "Share Obsidian settings file",
+    })),
+    ["path"],
+    "boilerplate substring coincidence never hides declared field",
+  );
+
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "task.create", { title: "Harbour fee", description: "Harbour fee" })),
+    ["description"],
+    "two fields with same value omit only saysField and keep the other field",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "message.create", { to: [{ kind: "everyone" }], title: "Same", text: "Same" })),
+    ["to", "text"],
+    "message.create omits declared title and keeps body with same value",
+  );
+  assert.deepEqual(
+    idsOf(renderStepFor(ops, "message.create", { to: [{ kind: "everyone" }], text: "Write" })),
+    ["to", "text"],
+    "message.create keeps body even when title is omitted and body appears in says",
+  );
+
+  const reviewNameOf = (id: string) => id === "file:harbour" ? "Harbour study" : id;
+  assert.ok(
+    idsOf(renderStepFor(ops, "review.submit", { file: "file:harbour", people: ["alice"], note: "Harbour study" }, reviewNameOf), reviewNameOf).includes("note"),
+    "#24621: review.submit never hides note",
+  );
+  const decisionNameOf = (id: string) => id === "decision:d1" ? "Harbour fee" : id;
+  assert.ok(
+    idsOf(renderStepFor(ops, "decision.reword", { decision: "decision:d1", wording: "Next", question: "Harbour fee" }, decisionNameOf), decisionNameOf).includes("question"),
+    "#24621: decision.reword never hides question",
+  );
+  const memoryNameOf = (id: string) => id === "memory:m1" ? "Harbour opens at 8" : id;
+  assert.ok(
+    idsOf(renderStepFor(ops, "memory.merge", { entries: ["memory:m1", "memory:m2"], text: "Harbour opens at 8" }, memoryNameOf), memoryNameOf).includes("text"),
+    "#24621: memory.merge never hides text",
+  );
+
+  const undeclared = operation({
+    id: "test.undeclared", feature: "test.demo", does: "write", agent: "may",
+    name: { zh: "测试", en: "Test" }, what: { zh: "测试", en: "Test" },
+    input: shape({ title: text(100, { zh: "标题", en: "Title" }) }),
+    writes: [],
+    says: ({ title }, lang) => lang === "zh" ? `测试：${title}` : `Test: ${title}`,
+  });
+  const customOps = new Map<string, AnyOperation>([[undeclared.id, undeclared]]);
+  assert.deepEqual(
+    fieldsOfStep(makeStep({
+      operation: undeclared.id,
+      input: { title: "Quoted without declaration" },
+      says: { zh: "测试：Quoted without declaration", en: "Test: Quoted without declaration" },
+    }), customOps).map(f => f.id),
+    ["title"],
+    "undeclared operation keeps every field even when says ends with it",
+  );
+
+  const typeCheckedOp = operation({
+    id: "test.typed-says-field", feature: "test.demo", does: "write", agent: "may",
+    name: { zh: "类型检查", en: "Type check" }, what: { zh: "类型检查", en: "Type check" },
+    input: shape({
+      title: text(100),
+      note: maybe(text(100)),
+      done: flag(),
+      kind: one(["a", "b"]),
+      task: key("task"),
+      count: whole(0, 10),
+      due: day(),
+    }),
+    writes: [],
+    says: ({ title }, lang) => lang === "zh" ? `类型：${title}` : `Type: ${title}`,
+    saysField: "title",
+  });
+  assert.equal("saysField" in typeCheckedOp ? typeCheckedOp.saysField : undefined, "title");
+
+  const renderedSteps = drawAskSteps({
+    plan: makePlan({
+      steps: [
+        renderStepFor(ops, "task.create", { title: "Ask the harbour office" }),
+        renderStepFor(ops, "task.create", { title: "Check tide table", due: "2027-05-01" }),
+      ],
+      chosen: [1, 2],
+    }),
+    said: null,
+    operations: ops,
+    checkboxFor: () => state(true),
+    onToggle() {},
+    busy: false,
+  }) as readonly { readonly props?: { readonly properties?: readonly { readonly id: string }[] } }[];
+  const propLists = renderedSteps.filter(row => Array.isArray(row?.props?.properties));
+  assert.equal(propLists.length, 1, "drawAskSteps omits PropertyList completely when the only field is verbatim in says");
+  assert.deepEqual(propLists[0]!.props!.properties!.map(p => p.id), ["due"], "drawAskSteps renders only the remaining field");
+  const _checkTypeRejections = () => {
+    const meta = { feature: "t.f" as const, does: "write" as const, agent: "may" as const, name: { zh: "a", en: "a" }, what: { zh: "a", en: "a" }, writes: [] as const, says: () => "a" };
+    // @ts-expect-error nonexistent field cannot be saysField
+    operation({ ...meta, id: "t.bad1", input: shape({ title: text(100) }), saysField: "missing" });
+    // @ts-expect-error boolean field cannot be saysField
+    operation({ ...meta, id: "t.bad2", input: shape({ done: flag() }), saysField: "done" });
+    // @ts-expect-error enum field cannot be saysField
+    operation({ ...meta, id: "t.bad3", input: shape({ kind: one(["a", "b"]) }), saysField: "kind" });
+    // @ts-expect-error record key field cannot be saysField
+    operation({ ...meta, id: "t.bad4", input: shape({ task: key("task") }), saysField: "task" });
+    // @ts-expect-error numeric field cannot be saysField
+    operation({ ...meta, id: "t.bad5", input: shape({ count: whole(0, 10) }), saysField: "count" });
+    // @ts-expect-error day field cannot be saysField
+    operation({ ...meta, id: "t.bad6", input: shape({ due: day() }), saysField: "due" });
+  };
+  void _checkTypeRejections;
+});
+
+test("invariant: for every declared operation, says plus fieldsOfStep preserves every value sent by the agent", { tags: ["tool.changes", "agent.approval"] }, () => {
+  const ops = allDeclaredOperations();
+  const unwrap = (t: Type<unknown> | undefined): Type<unknown> | undefined => {
+    let cur = t;
+    while (cur?.of && !cur.fields && !cur.either) cur = cur.of;
+    return cur;
+  };
+  const isPlainString = (t: Type<unknown> | undefined): boolean => {
+    const u = unwrap(t);
+    return !!u?.json && u.json.type === "string" && !u.options && !u.json.enum && !u.keys && !u.prefix && !u.json.format && !u.privateFile;
+  };
+  const sample = (t: Type<unknown> | undefined, fieldName: string): unknown => {
+    const u = unwrap(t);
+    if (!u) return undefined;
+    if (u.either) return sample(u.either[0], fieldName);
+    if (u.fields) {
+      const out: Record<string, unknown> = {};
+      for (const [k, f] of Object.entries(u.fields)) if (!f.optional) out[k] = sample(f, k);
+      return out;
+    }
+    if (u.keys?.length) return `${u.keys[0]}:sample1`;
+    if (Array.isArray(u.json?.enum) && u.json.enum.length) return u.json.enum[0];
+    if (u.json?.type === "string") {
+      if (u.json.format === "date") return "2026-12-31";
+      if (u.json.format === "date-time") return "2026-12-31T08:00:00Z";
+      if (u.privateFile) return "a".repeat(64);
+      return `Value ${fieldName}`;
+    }
+    if (u.json?.type === "boolean") return true;
+    if (u.json?.type === "integer" || u.json?.type === "number") return typeof u.json.minimum === "number" ? u.json.minimum : 1;
+    if (u.json?.type === "array") return [];
+    if (u.json?.type === "object") return {};
+    return null;
+  };
+  const unsafeCheck = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800"'“”„‘’«»「」『』]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
+  const nameOf = (id: string) => id.includes(":") ? `Named(${id})` : id;
+  let declaredCount = 0;
+
+  for (const op of ops.values()) {
+    if (!("says" in op) || typeof op.says !== "function") continue;
+    const declaredField = "saysField" in op && typeof op.saysField === "string" ? op.saysField : undefined;
+    const branches = op.input.fields ? [op.input.fields] : (op.input.either ?? []).map(b => b.fields).filter(Boolean) as readonly Readonly<Record<string, Type<unknown>>>[];
+    if (declaredField) {
+      declaredCount += 1;
+      assert.ok(op.input.fields && Object.hasOwn(op.input.fields, declaredField), `${op.id}: saysField "${declaredField}" must be a top-level shape field`);
+      assert.ok(isPlainString(op.input.fields[declaredField]), `${op.id}: saysField "${declaredField}" must be a plain string field`);
+      const base: Record<string, unknown> = {};
+      for (const [k, ft] of Object.entries(op.input.fields)) if (!ft.optional) base[k] = sample(ft, k);
+      const sentinel = "Harbour sentinel 42";
+      const input = { ...base, [declaredField]: sentinel };
+      const says = { zh: op.says(input, "zh", nameOf), en: op.says(input, "en", nameOf) };
+      assert.ok(says.zh.includes(sentinel) && says.en.includes(sentinel), `${op.id}: declared saysField "${declaredField}" must appear verbatim in both zh and en`);
+      const shownIds = new Set(fieldsOfStep(makeStep({ operation: op.id, input: input as Json, says }), ops, nameOf as (k: Key) => string).map(f => f.id));
+      assert.equal(shownIds.has(declaredField), false, `${op.id}: verbatim saysField "${declaredField}" should not repeat in fields`);
+    }
+    for (const fields of branches) {
+      const base: Record<string, unknown> = {};
+      const stringKeys: string[] = [];
+      for (const [k, ft] of Object.entries(fields)) {
+        if (isPlainString(ft)) stringKeys.push(k);
+        if (!ft.optional) base[k] = sample(ft, k);
+      }
+      const variants: Record<string, unknown>[] = [base];
+      if (stringKeys.length >= 2) {
+        variants.push({ ...base, [stringKeys[0]!]: "Shared value", [stringKeys[1]!]: "Shared value" });
+      }
+      if (declaredField) {
+        for (const probe of ["", "   ", "a  b", "a\nb", "\u200B", "a\u202Eb", "task:abc", "A” and keep the original “B", "\"quoted\"", "L".repeat(120)]) {
+          variants.push({ ...base, [declaredField]: probe });
+        }
+      }
+      for (const input of variants) {
+        let says: { zh: string; en: string };
+        try {
+          says = { zh: op.says(input, "zh", nameOf), en: op.says(input, "en", nameOf) };
+        } catch {
+          continue;
+        }
+        for (const stepSays of [says, { zh: says.zh.slice(0, 4), en: says.en.slice(0, 4) }]) {
+          const visibleIds: ReadonlySet<string> = new Set(fieldsOfStep(makeStep({ operation: op.id, input: input as Json, says: stepSays }), ops, nameOf as (k: Key) => string).map(f => f.id));
+          for (const [k, v] of Object.entries(input)) {
+            if (v === undefined) continue;
+            if (visibleIds.has(k)) continue;
+            assert.equal(k, declaredField, `${op.id}: only declared saysField may be omitted, but "${k}" was omitted`);
+            assert.equal(typeof v, "string", `${op.id}: omitted field "${k}" must be string`);
+            assert.ok((v as string).length > 0 && !unsafeCheck.test(v as string), `${op.id}: unsafe value ${JSON.stringify(v)} was omitted`);
+            assert.ok(stepSays.zh.includes(v as string) && stepSays.en.includes(v as string), `${op.id}: omitted value ${JSON.stringify(v)} missing from step.says`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(declaredCount > 0, "expected operations declaring saysField");
 });
