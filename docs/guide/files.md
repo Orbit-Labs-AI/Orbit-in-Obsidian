@@ -24,7 +24,7 @@ In either preview, check which tasks, decisions and attachments used only here w
 
 For an archive, choose **Restore** from the archived file’s menu. Check the original path and related items, then confirm. Use the device where you archived it. If you moved the file into the archive outside Orbit, move it back by hand.
 
-For a deletion, use the device where you deleted the file. In Orbit settings, open **Archive, trash and attachments**. Choose **Show** beside **Archived and deleted**, find the file and choose **Restore**.
+Use the device where you deleted the file. In Orbit settings, open **Maintenance** and find **Archive, trash and attachments**. Choose **Show** beside **Archived and deleted**, find the file and choose **Restore**. Check the path, then confirm.
 
 A saved copy can be used for up to 30 days. Copies share a limited space with kept versions, so a large file or a full store may leave you without one.
 
