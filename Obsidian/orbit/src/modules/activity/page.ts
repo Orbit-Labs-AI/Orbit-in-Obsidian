@@ -28,6 +28,7 @@ const words = {
   none: ["还没有动态", "Nothing has happened yet"], first: ["修改一篇笔记、新建一项任务或写一条评论，这里就会出现第一行。", "Edit a note, create a task or write a comment, and the first line appears here."],
   noneNew: ["上次查看之后没有新变化", "Nothing new since your last visit"], noFit: ["没有符合的动态", "Nothing fits"], all: ["显示全部动态", "Show everything"],
   reading: ["正在往前读取…", "Reading further back…"], further: ["再往前找", "Search further back"], late: ["{name}还在读取，其余已经列出。", "{name} is still being read; everything else is here."],
+  timeout: ["{name}读取超时，其他动态已列出。", "{name}: the request timed out. Other entries are still shown."],
   missing: ["{name}没能读取，其余都在这里：{why}", "{name} could not be read, everything else is here: {why}"], failed: ["没能读取动态：{why}", "Activity could not be read: {why}"], undone: ["没有完成：{why}", "That did not work: {why}"],
   gaps: ["有些改动还没到达这台设备，或无法读取，所以这里不完整。", "Some changes haven’t reached this device or can’t be read, so this is not complete."],
   before: ["{day}之前的记录不完整", "Before {day}, not everything is recorded"],
@@ -88,7 +89,9 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       const answer = result.value.value;
       if (!answer || !result.ready.value) return;
       reel.top(answer);
-      if (answer.missing.some(one => one.late)) void patient(reel);
+      if (!answer.missing.some(one => one.late)) return;
+      // A watched answer may draw, but cannot call another operation until the draw ends.
+      return life.frame(() => { if (reel.answer === answer) void patient(reel); });
     });
 
     // The visit: what he has looked at for a while counts as seen once he leaves
@@ -267,7 +270,11 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
         news: [
           problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
           !!failed && h(AlertBar, { tone: "crit", text: why(words.failed, failed), exits: [again] }),
-          ...(answer?.missing ?? []).map(({ source, why: reason, late }) => late ? sentence(fill(words.late, { name: nameOfSource(source) }), {}) : h(AlertBar, { tone: "warn", text: fill(words.missing, { name: nameOfSource(source), why: reason }), exits: [again] })),
+          ...(answer?.missing ?? []).map(({ source, why: reason, late }) => {
+            const name = nameOfSource(source);
+            if (late && answer === result.value.peek()) return sentence(fill(words.late, { name }), {});
+            return h(AlertBar, { tone: "warn", text: late ? fill(words.timeout, { name }) : fill(words.missing, { name, why: reason }), exits: [again] });
+          }),
           partial && sentence(words.gaps, {}),
         ],
         foot: answer && (reel.reading || reel.more && rows.length < FULL || begins) && h(FootLine, {}, [

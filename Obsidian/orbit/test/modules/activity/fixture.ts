@@ -1,11 +1,12 @@
-import { activityModule, listActivity, markSeen, type Listed } from "../../../src/contracts/activity.ts";
+import { activityMain, activityModule, listActivity, markSeen, type Listed } from "../../../src/contracts/activity.ts";
 import { commentModule } from "../../../src/contracts/comment.ts";
 import { finishSeen, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
-import type { Key, Module, Of, Operation, Options } from "../../../src/kernel/index.ts";
+import { views, type Draw, type Key, type Module, type Of, type Operation, type Options, type Orbit } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { modules as all } from "../../../src/modules/index.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
+import type { domHost } from "../../ui/dom-host.ts";
 import { Device as InTeam, taskModules } from "../task/fixture.ts";
 
 export const note: Key = "file:k7m2q9xd4p", DAY = 86_400_000, HOUR = 3_600_000;
@@ -28,6 +29,17 @@ export async function desk(world: World, { person = "ada", team = false, more = 
     finish: (key: TaskKey) => { const seen = finishSeen([orbit.me.get(tasks, key)!]); return me(finishTask, seen.input, seen.options); },
   };
 }
+export async function activityPage(world: World, orbit: Orbit, dom: ReturnType<typeof domHost>, signal: AbortSignal) {
+  const el = dom.win.document.body.appendChild(dom.win.document.createElement("div"));
+  const stay = orbit.stay(orbit.me, signal), given = Promise.withResolvers<Draw>();
+  stay.items(views, all => { const one = all.find(({ id }) => id === activityMain.id); if (one) void Promise.resolve(one.code ?? one.load()).then(code => given.resolve(code as Draw), given.reject); });
+  void (await world.finish(given.promise))({ el, signal, input: {}, host: dom.host, title() {}, close() {}, keep() {}, pressed: () => orbit.press() } as never, stay);
+  return async () => {
+    for (let turn = 0; turn < 12; turn++) { await world.run(world.now + 100); dom.flushFrames(); await new Promise(done => setImmediate(done)); }
+    return el;
+  };
+}
+
 export type Desk = Awaited<ReturnType<typeof desk>>;
 export async function two(team = false) {
   const world = new World(11), hub = new Hub(world), mac = await desk(world, { person: team ? "gh-ada" : "ada", team }), phone = await desk(world, { person: team ? "gh-bo" : "ada", team });
