@@ -3,6 +3,7 @@ import { decodeLog, logChecksum } from "../../kernel/store/log.ts";
 import { privateFileHash, sha256Hex } from "../../kernel/store/private.ts";
 import { legacyOrbitFolder, legacyOrbitRoot, legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
 import { hash } from "./device.ts";
+import { confirmed, type Confirm } from "./location.ts";
 import type { Local } from "./local.ts";
 import type { Tell } from "./messages.ts";
 
@@ -10,7 +11,7 @@ interface Access {
   type(path: string): Promise<string | undefined>;
   names(dir: string): Promise<string[]>;
   read(path: string): Promise<Uint8Array>;
-  create(relative: string, bytes: Uint8Array, confirm: () => void): Promise<boolean>;
+  create(relative: string, bytes: Uint8Array, confirm: Confirm): Promise<boolean>;
 }
 
 const marker = "migration/orbit-ob/1", pages = marker + "/verified-pages";
@@ -42,11 +43,11 @@ function localMarker(value: unknown): LocalMarker {
   return value && typeof value === "object" && !Array.isArray(value) ? value as LocalMarker : {};
 }
 
-async function readReceipts(access: Access, dir: string, accept: (path: string) => boolean, confirm: () => void) {
+async function readReceipts(access: Access, dir: string, accept: (path: string) => boolean, confirm: Confirm) {
   const copied = new Set<string>();
   if (await destination(access, dir) !== "folder") return copied;
   for (const name of await access.names(dir)) {
-    confirm();
+    await confirmed(confirm);
     if (!receiptName.test(name)) continue;
     const file = dir + "/" + name;
     if (await access.type(file) !== "file") continue;
@@ -78,7 +79,7 @@ async function writeReceipt(
   folder: string,
   paths: readonly string[],
   accept: (path: string) => boolean,
-  confirm: () => void,
+  confirm: Confirm,
   allow?: (target: string) => boolean | Promise<boolean>,
 ) {
   const copied = [...new Set(paths.filter(accept))].sort();
@@ -167,7 +168,7 @@ export function rootMigration(access: Access) {
     if (await access.type(source) !== "file") return;
     return decode.decode(await access.read(source));
   }
-  async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean | Promise<boolean>) {
+  async function migrateRoot(local: Local, tell: Tell, confirm: Confirm, canCopyPrivate: (target: string) => boolean | Promise<boolean>) {
     const progress = await local.read([marker, pages]);
     if (progress.has(marker)) {
       const saved = localMarker(progress.get(marker));
@@ -195,7 +196,7 @@ export function rootMigration(access: Access) {
           const folder = orbitFolder + dir;
           if (await destination(access, folder) === "folder") {
             for (const name of await access.names(folder)) {
-              confirm();
+              await confirmed(confirm);
               const relative = dir + "/" + name;
               if (!logChecksum(relative)) continue;
               const file = orbitFolder + relative;
@@ -208,7 +209,7 @@ export function rootMigration(access: Access) {
         return acts.every(act => !!act.act && ids.has(act.act));
       };
       for await (const path of candidates(access)) {
-        confirm();
+        await confirmed(confirm);
         if (oldCollisions.has(path)) continue;
         const isPrivate = path.startsWith("private/");
         if (isPrivate ? privateReceipted.has(path) : sharedReceipted.has(path)) continue;
@@ -235,7 +236,7 @@ export function rootMigration(access: Access) {
     const sharedCopied: string[] = [], privateCopied: string[] = [];
     let deferred = false, found = false, skipped = false;
     for await (const path of candidates(access)) {
-      confirm();
+      await confirmed(confirm);
       const isPrivate = path.startsWith("private/");
       if (isPrivate ? privateReceipted.has(path) : sharedReceipted.has(path)) { skipped = true; continue; }
       const page = path === "Tasks.md" || path === "README.md";
@@ -263,7 +264,7 @@ export function rootMigration(access: Access) {
       }
     }
     if (!found && !skipped && !progress.has(pages)) return;
-    confirm();
+    await confirmed(confirm);
     if (collisions.length) {
       const first = collisions[0]!;
       tell({

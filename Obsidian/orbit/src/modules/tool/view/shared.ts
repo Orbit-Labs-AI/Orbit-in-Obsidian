@@ -6,7 +6,7 @@ import { openThread } from "../../../contracts/comment.ts";
 import { openItem, openNote } from "../../../contracts/detail.ts";
 import { stopRequest } from "../../../contracts/agent.ts";
 import {
-  Refusal, type AnyOperation, type Gesture, type Key, type ModuleState, type Of, type Screen, type Stay,
+  Refusal, type AnyOperation, type Gesture, type Key, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
   ActionRow, Button, Checkbox, Diff, Disclosure, fill, h, ItemLink, Native, PropertyList, sentence,
@@ -20,7 +20,6 @@ import {
 
 export type StayedKey = `${Plan["plan"]}:${number}`;
 export type StayedReason = keyof typeof staysBecause;
-export type UndoResult = Of<typeof undoSteps.output>;
 
 export function operationsMap(parts: readonly ModuleState[]): ReadonlyMap<string, AnyOperation> {
   const map = new Map<string, AnyOperation>();
