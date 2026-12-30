@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { projects } from "../../../src/contracts/project.ts";
+import { tasks } from "../../../src/contracts/task.ts";
+import type { RecordProof } from "../../../src/contracts/identity.ts";
 import { test } from "node:test";
-import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
+import type { Answer, Found, Place, ItemSource } from "../../../src/contracts/search.ts";
 import { fileKinds } from "../../../src/contracts/search.ts";
 import { chips, filters } from "../../../src/modules/search/page/chips.ts";
 import type { Screen } from "../../../src/kernel/index.ts";
 import { hasTerms, keys, start, title } from "../../../src/modules/search/page/field.ts";
-import { findRows, finds, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
+import { findRows, finds, tablesOf, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
 import { coverage, foot, meaningLabel, meaningNote, nothing } from "../../../src/modules/search/page/foot.ts";
 import { chooseKind } from "./picker.ts";
 import { h, mount, Page, state, type Entries, type Words } from "../../../src/ui/index.ts";
@@ -197,4 +200,27 @@ test("Escape from the results list unfolds a folded search field and returns foc
   await new Promise(setImmediate);
   env.flushFrames();
   assert.equal(input.value, "灯塔");
+});
+
+test("work-90: a find that nobody signed carries the quiet sign once, of whatever kind, and none while its proof is loading", { tags: ["search.items"] }, () => {
+  const found = (kind: string): Row => ({ id: kind, parent: null, found: { kind, item: `${kind}:one`, title: kind, matches: 1, places: [] } as unknown as Row["found"] });
+  const none = { device: "phone", deviceName: null, signer: null, person: null };
+  const marked = (row: Row, proof: RecordProof) =>
+    JSON.stringify((finds([row], () => {}, kinds, () => proof) as unknown as { props: Entries<Row> }).props.after!(row) ?? null).includes('"proof"');
+  for (const kind of ["project", "task", "decision", "comment"]) {
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "unsigned" }), true, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "proven", why: "before-team", person: "chenmo" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unproven", why: "old" }), false, kind);
+    assert.equal(marked(found(kind), { ...none, state: "unknown", why: "loading" }), false, kind);
+    assert.equal(marked({ ...found(kind), id: "second", parent: kind }, { ...none, state: "unproven", why: "unsigned" }), false, "a further passage of the same find");
+  }
+});
+
+test("work-90: a module that can't load takes only its own finds out of the check", { tags: ["search.items"] }, async () => {
+  const source = (tables: ItemSource["tables"]): ItemSource => ({ tables, entries: () => [], watch: () => () => {} });
+  const found = await tablesOf([
+    { load: async () => source([projects]) }, { load: () => Promise.reject(new Error("broken")) }, { load: async () => source([projects, tasks]) },
+  ]);
+  assert.deepEqual(found.map(table => table.id), [projects.id, tasks.id]);
 });

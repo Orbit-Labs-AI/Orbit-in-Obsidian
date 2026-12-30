@@ -239,7 +239,7 @@ const steps: [string, () => Promise<void>][] = [
     }, req.request);
 
     assert.deepEqual(await editorTexts(HARBOUR), [before], "editor untouched after Stop");
-    assert.ok(!(await diskText(HARBOUR)).includes("Draft replacement"), "disk file untouched after Stop");
+    assert.equal(await diskText(HARBOUR), before, "file still holds the exact text from before the stopped request");
   }],
 
   ["stream error while note is closed leaves zero leftover overlay on reopen and file untouched", async () => {

@@ -2,7 +2,7 @@
 
 English | [简体中文](ask-agent.zh-CN.md)
 
-You can ask your built-in **AlphainO** agent directly from a note paragraph or from a comment or reply box. Your agent writes an answer where you asked and changes nothing else.
+You can ask your built-in **AlphainO** agent directly from a note paragraph or from a comment or reply box. Your agent answers where you asked. With tools enabled, it can also make [reversible changes](agents.md) without asking first.
 
 ## Ask where you write
 

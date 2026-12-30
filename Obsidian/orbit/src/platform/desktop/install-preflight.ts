@@ -4,6 +4,7 @@ import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import {
   evaluateInstallPreflight,
   LEGACY_SUITE_IDS,
+  RETIRED_V001_PLUGIN_IDS,
   TEAM_VAULT_MARKERS,
   type BuildSourceSnapshot,
   type EntryKind,
@@ -104,8 +105,7 @@ export async function runInstallPreflight(
   const pluginIds = new Set<string>([
     "orbit",
     ...LEGACY_SUITE_IDS,
-    "orbit-service",
-    "orbit-core-service",
+    ...RETIRED_V001_PLUGIN_IDS,
     ...(options.pluginIds ?? []),
     ...(options.expectedPluginIds ?? []),
   ]);

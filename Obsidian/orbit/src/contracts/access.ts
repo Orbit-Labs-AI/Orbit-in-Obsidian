@@ -47,7 +47,7 @@ export interface Seen<C extends AnyCollection, R extends AnyCollection = never> 
 }
 /** Pure and at once, like `MayChange`. A record that he may not see isn't there for him: not in a list, not by its key, not in search, for an agent or in the Inbox. It keeps nothing secret from whoever has the files. */
 export type MaySee<C extends AnyCollection, R extends AnyCollection = never> = (record: Seen<C, R>, by: Actor) => boolean;
-export interface SightRule<C extends AnyCollection = any, R extends AnyCollection = any> { readonly of: C; readonly reads: readonly R[]; readonly may: MaySee<C, R>; readonly solo?: boolean }
+export interface SightRule<C extends AnyCollection = AnyCollection, R extends AnyCollection = AnyCollection> { readonly of: C; readonly reads: readonly R[]; readonly may: MaySee<C, R>; readonly solo?: boolean }
 export const sightRules = point<SightRule>({ id: "access.sight-rules", feature: "access.sight", name: { zh: "谁可以看到记录", en: "Who may see a record" } });
 /** At most one for a collection, in `gives` of the module that declares it. Without one everybody of the workspace sees its records. */
 export const sightRule = <const C extends AnyCollection, const R extends AnyCollection = never>(of: C, may: MaySee<C, NoInfer<R>>, reads: readonly R[] = [], options: { readonly solo?: boolean } = {}) =>

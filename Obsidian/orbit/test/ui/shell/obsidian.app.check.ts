@@ -444,7 +444,8 @@ if (scenario === "detail") {
     }
   });
 } else if (scenario === "note") {
-  const note = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("sample.look"), {})).out.note; });
+  const look = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("sample.look"), {})).out; });
+  const note = async () => (await look()).note;
   const openAlpha = (mode: string) => hand.run(async mode => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getAbstractFileByPath("Alpha.md"), { state: { mode, source: false } }); }, mode);
   const select = (all: boolean) => hand.run(all => { const { editor } = (window as any).app.workspace.activeEditor; editor.focus(); if (all) editor.setSelection({ line: 0, ch: 0 }, { line: 0, ch: 5 }); else editor.setCursor(0); }, all);
   step("no note is open, then one, and words are selected in the editor", async () => {
@@ -478,6 +479,29 @@ if (scenario === "detail") {
     await choose(hand, "A refused act");
     await hand.until("the refusal is said", shows, "The sample does not allow this.");
     assert.deepEqual(await note(), { path: "Alpha.md", selected: true });
+  });
+  step("redrawing a heading while the palette opens keeps the words, placing a caret clears them", async () => {
+    const heading = () => document.querySelector(".markdown-preview-view h1");
+    await hand.until("the heading is drawn", heading);
+    await hand.run(() => {
+      const title = document.querySelector(".markdown-preview-view h1")!, view = title.closest<HTMLElement>(".markdown-preview-view")!;
+      view.focus();
+      getSelection()!.selectAllChildren(title);
+      document.dispatchEvent(new Event("selectionchange"));
+      view.addEventListener("focusout", () => {
+        const block = title.closest(".markdown-preview-section > *")!, parent = block.parentNode!, next = block.nextSibling;
+        block.remove();
+        parent.insertBefore(block, next);
+      }, { once: true });
+      (window as any).app.commands.executeCommandById("command-palette:open");
+    });
+    await hand.until("the palette opens", () => document.querySelector(".prompt-input"));
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the palette closes", () => !document.querySelector(".prompt-input"));
+    assert.deepEqual((await look()).words, ["Alpha"]);
+    await hand.until("the heading is drawn again", heading);
+    await hand.run(() => getSelection()!.collapse(document.querySelector(".markdown-preview-view h1")!.firstChild, 1));
+    assert.deepEqual(await note(), { path: "Alpha.md", selected: false });
   });
   step("in a second window it is the note there, and a tab that covers the note ends it", async () => {
     const second = await other(session, () => hand.run(async () => { const { workspace, vault } = (window as any).app; await workspace.openPopoutLeaf().openFile(vault.getAbstractFileByPath("Beta.md")); }));

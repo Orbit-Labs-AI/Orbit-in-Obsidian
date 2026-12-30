@@ -5,7 +5,7 @@ import { editorModule } from "../../../src/contracts/editor.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { contract, give, implement, type Host, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Host, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
 import { accepted } from "../../../src/shared/held.ts";
@@ -29,14 +29,6 @@ export class Device extends Alone {
     super(world, modules.some(one => one.of.id === "identity") ? modules : [...modules, proven(person)], person, more);
   }
   override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Spring guide" } }; }
-}
-/** A team device on which identity already runs, as it does in the app as soon as anything there asks who is who. */
-export class Seated extends Device {
-  override async open(): Promise<Orbit> {
-    const orbit = await super.open();
-    await this.world.finish(orbit.part("identity").start());
-    return orbit;
-  }
 }
 export const module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
 export const project = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };

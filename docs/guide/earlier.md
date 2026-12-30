@@ -30,6 +30,8 @@ Orbit copies recognized records from `Orbit/` into `Orbit-Ob/` once, leaving ori
 - On first startup after switching, Orbit adopts supported settings and shortcuts without overwriting existing Orbit or unrelated shortcuts. It can add shortcuts later as commands become available.
 - PDF export uses `orbit-pdf/data.json` until you save new layout and format options. Missing fields use the earlier defaults, including A4 and the theme background. If there was no saved layout, Orbit also checks Obsidian’s PDF preferences. Saving a layout leaves custom PDF CSS and the choice to replace Obsidian’s PDF export unchanged until you change or reset each one.
 
+If you import a shared note on more than one device, keep it at the same path until the devices sync. Renaming it on just one device during the import can leave two note keys and conflicting references.
+
 ## What needs you
 
 In **Details**, check shortcuts without a matching command and any clashes. Orbit shows where an action moved when known, which command ID is affected and whether shortcuts will be combined or kept.

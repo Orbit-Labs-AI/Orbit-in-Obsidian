@@ -37,10 +37,18 @@ type Input = Of<typeof resolveFileConflict.input>;
 
 async function setup(t: TestContext, options: { draft?: boolean; issue?: ConflictIssue; path?: string; body?: string } = {}) {
   const target = options.path ?? path, world = new World();
+  const digests = t.mock.method(crypto.subtle, "digest");
   async function wait<T>(work: PromiseLike<T>) {
     let ended = false;
     work.then(() => { ended = true; }, () => { ended = true; });
-    for (let i = 0; !ended && i < 1_000; i++) await world.run(world.now + 5);
+    for (let i = 0; !ended && i < 1_000; i++) {
+      await world.run(world.now + 5);
+      const calls = digests.mock.calls;
+      if (calls.length) {
+        digests.mock.resetCalls();
+        await Promise.allSettled(calls.map(call => call.result));
+      }
+    }
     assert.ok(ended, "the simulated device finished the request");
     return work;
   }

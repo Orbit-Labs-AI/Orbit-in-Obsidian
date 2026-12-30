@@ -1,9 +1,9 @@
-import { items, listChanges, type ItemCode, type ItemData } from "../../contracts/detail.ts";
+import { listChanges, type ItemData } from "../../contracts/detail.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { Refusal, type Act, type Change, type Context, type Eye, type Item, type Json, type Of, type Type } from "../../kernel/index.ts";
+import { Refusal, type Act, type Change, type Context, type Eye, type Json, type Of, type Type } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { authorOf } from "../../shared/author.ts";
-import { homesOf, type Home } from "./page.ts";
+import type { Home, ItemCatalog } from "./page.ts";
 import { changeStamp, isCredited } from "../../shared/record-credit.ts";
 import { nameOfField } from "./rules.ts";
 
@@ -60,16 +60,13 @@ function entry(act: Act, change: Change, before: Map<string, Change>, home: Home
   };
 }
 
-export function changes(context: Context) {
-  let homes = new Map<string, Home>(), kinds: readonly Item<ItemData, ItemCode>[] = [], identityNow: IdentityReads | undefined;
+export function changes(context: Context, catalog: ItemCatalog) {
+  let identityNow: IdentityReads | undefined;
   context.defer(watchPoint(context, identityReads, code => { identityNow = code; }).dispose);
-  const ready = Promise.all([
-    new Promise<void>(done => context.items(items, all => { kinds = all; done(); })),
-    new Promise<void>(done => context.modules(all => { homes = homesOf(all); done(); })),
-  ]);
+
   return async ({ item, after, limit, act }: Request, eye: Eye): Promise<Of<typeof listChanges.output>> => {
-    await ready;
-    const prefix = item.split(":", 1)[0]!, home = homes.get(prefix), kind = kinds.find(one => one.data.kind === prefix);
+    await catalog.ready;
+    const prefix = item.split(":", 1)[0]!, home = catalog.homes.get(prefix), kind = catalog.kind(prefix);
     const missing = () => new Refusal("missing", listChanges.refuses.missing);
     if (!home || !kind) throw missing();
     if (!kind.code) await kind.load();

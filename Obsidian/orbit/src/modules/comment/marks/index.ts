@@ -1,9 +1,9 @@
 import { passages, type AnchorKey, type EditStep, type Span, type Version } from "../../../contracts/anchor.ts";
 import { showResolved, type CommentPassages, type NotePassage, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
-import type { NoteMarkHost, NoteMarksCode } from "../../../contracts/editor.ts";
+import type { NoteMarksCode } from "../../../contracts/editor.ts";
 import type { Context, Stop } from "../../../kernel/index.ts";
-import { createMarksDriver, type MarkHostLike } from "../../../shared/passage/index.ts";
+import { createMarksDriver } from "../../../shared/passage/index.ts";
 import { marksOf, placedOf, type PassageMark } from "./rules.ts";
 
 export interface MarksNeed {
@@ -37,6 +37,6 @@ export function noteMarksOf(context: Context, need: MarksNeed): NoteMarksCode {
   });
   return {
     onClick: ({ mark, event }) => driver.onClick({ mark: mark as PassageMark, event }),
-    watch: (host: NoteMarkHost) => driver.watch(host as unknown as MarkHostLike<PassageMark>),
+    watch: driver.watch,
   };
 }
