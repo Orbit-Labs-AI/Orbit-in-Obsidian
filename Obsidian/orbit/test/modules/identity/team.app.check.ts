@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { invite, join as enter } from "../../../src/contracts/identity.ts";
@@ -6,7 +7,7 @@ import { Hand, walk } from "../../e2e/hand.ts";
 import { deliver } from "./deliver.ts";
 import { Seat } from "./seats.ts";
 
-const shots = process.argv[2];
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({ name: "identity-team", deadlineMs: 135_000, seedFiles: { "Collaboration/team/marker.json": "{}" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots ? join(shots, "join-") : undefined);
 const ready = () => hand.until("a team vault", () => (window as any).app?.plugins?.plugins?.orbit?.running?.orbit?.me?.workspace.kind === "team");

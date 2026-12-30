@@ -184,7 +184,7 @@ test("measured-time shares keep every discovered case exactly once for five to t
   assert.ok(marked.length >= 45 && marked.length <= 60, String(marked.length));
   for (const wanted of [
     "test/modules/metrics/writing.app.check.ts",
-    "test/modules/model/page.app.check.ts",
+    "test/modules/model/page.app.check.ts#first",
     "test/modules/lifecycle/menu.app.check.ts",
     "test/modules/system/build/version.app.check.ts",
     "test/modules/agent/seen.app.check.ts#stop",
@@ -192,8 +192,8 @@ test("measured-time shares keep every discovered case exactly once for five to t
     "test/modules/alphaino/passage.app.check.ts",
     "test/modules/editor/editor-notes.app.check.ts",
     "test/modules/notify/tell.app.check.ts",
-    "test/ui/shell/places.app.check.ts",
-    "test/ui/shell/margin.app.check.ts",
+    "test/ui/shell/places.app.check.ts#real",
+    "test/ui/shell/margin.app.check.ts#editor",
     "test/ui/shell/obsidian.app.check.ts#states",
     "test/ui/shell/obsidian.app.check.ts#restart",
   ]) assert.ok(keys(marked).includes(wanted), wanted);
@@ -269,28 +269,69 @@ test("workflow settings choose shares and limits for try, package and package-al
   assert.throws(() => parseShard("11/10"), /--shard/);
 });
 
-test("a dry run prints all three package plans with billed minutes", () => {
+test("a dry run prints each package plan from the discovered cases, with every case in one share and the billed minutes added up", async () => {
   const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan"], {
     encoding: "utf8", timeout: 30_000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /=== ci\/package-try ===/);
-  assert.match(result.stdout, /wave 1 windows-latest 4\/8: 11 cases, 102\.0 s, step 4\.90 min, job 5\.90 min, billed 12/);
-  assert.match(result.stdout, /wave 1 windows-latest 5\/8: 7 cases, 88\.4 s, step 4\.24 min, job 5\.24 min, billed 12/);
-  assert.match(result.stdout, /wave 1 windows-latest 8\/8: 9 cases, 91\.3 s, step 4\.38 min, job 5\.38 min, billed 12/);
-  assert.match(result.stdout, /total expected billed: 41 \(build 1 \+ shares 36 \+ installer 4\)/);
-  assert.match(result.stdout, /budget cap 68 billed min; wave 2 runs in order while spent \+ reserve fits:/);
-  assert.match(result.stdout, /wave 2 windows-latest 3\/8: 6 cases, 88\.8 s, reserve 12 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 6\/8: 8 cases, 88\.9 s, reserve 12 billed min/);
-  assert.match(result.stdout, /wave 2 windows-latest 1\/8: 1 cases, 125\.3 s, reserve 28 billed min/);
-  assert.match(result.stdout, /=== ci\/package ===/);
-  assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
-  assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
-  assert.match(result.stdout, /=== ci\/package-all ===/);
-  assert.match(result.stdout, /ubuntu-latest 1\/13: 10 cases, 207\.6 s, step 8\.32 min, job 9\.32 min, billed 10/);
-  assert.match(result.stdout, /windows-latest 1\/13: 10 cases, 207\.6 s, step 15\.98 min, job 16\.98 min, billed 34/);
-  assert.match(result.stdout, /total expected billed: 399 \(build 1 \+ shares 392 \+ installer 6\)/);
+  const { discoverApps, planShares, shareCounts, stepMinutes, windowsCases, workflowSettings } =
+    await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const dir = fileURLToPath(new URL("../..", import.meta.url));
+  const cases = discoverApps(dir);
+  const key = (one: { file: string; part: string | null }) => one.part ? one.file + "#" + one.part : one.file;
+  const keys = (list: readonly { file: string; part: string | null }[]) => list.map(key).sort();
+  const all = keys(cases), marked = keys(windowsCases(cases));
+  const lines = result.stdout.split("\n").map(line => line.trimEnd()).filter(line => line.trim());
+  for (const mode of ["package-try", "package", "package-all"] as const) {
+    const ref = "ci/" + mode, settings = workflowSettings(ref);
+    const start = lines.indexOf("=== " + ref + " ===");
+    assert.ok(start >= 0, "missing plan " + ref);
+    const next = lines.findIndex((line, at) => at > start && /^=== ci\//.test(line));
+    const body = lines.slice(start + 1, next < 0 ? undefined : next);
+    const expected: string[] = [];
+    let shareBilled = 0;
+    const covered = new Set<string>();
+    const planFor = (job: { os: string; index: number; of: number }) => {
+      const windows = job.os === "windows-latest";
+      const selected = windows && job.of === shareCounts.windows ? windowsCases(cases) : cases;
+      const shares = planShares(selected, job.of);
+      const group = job.os + " " + job.of;
+      if (!covered.has(group)) {
+        covered.add(group);
+        const union = shares.flatMap((share: { cases: readonly { file: string; part: string | null }[] }) => keys(share.cases)).sort();
+        assert.deepEqual(union, windows && job.of === shareCounts.windows ? marked : all, ref + " " + group + " cases");
+      }
+      return { share: shares[job.index - 1]!, system: windows ? "windows" as const : "linux" as const };
+    };
+    const wave1 = settings.rest_jobs.length > 0;
+    for (const job of settings.app_jobs) {
+      const { share, system } = planFor(job);
+      const step = stepMinutes(share, system), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
+      shareBilled += billed;
+      if (mode !== "package-all" || system === "linux") {
+        assert.ok(step <= settings.app_step_timeout, `${ref} ${job.os} ${job.index}/${job.of} step ${step.toFixed(2)} over ${settings.app_step_timeout}`);
+        assert.ok(jobMinutes <= settings.app_job_timeout, `${ref} ${job.os} ${job.index}/${job.of} job ${jobMinutes.toFixed(2)} over ${settings.app_job_timeout}`);
+      }
+      expected.push("  " + (wave1 ? "wave 1 " : "") + `${job.os} ${job.index}/${job.of}: ${share.cases.length} cases, ${share.seconds.toFixed(1)} s, step ${step.toFixed(2)} min, job ${jobMinutes.toFixed(2)} min, billed ${billed}`);
+    }
+    const installer = settings.installer_os.reduce((sum: number, os: string) => sum + (os === "windows-latest" ? 4 : 2), 0);
+    expected.push(`  total expected billed: ${1 + shareBilled + installer} (build 1 + shares ${shareBilled} + installer ${installer})`);
+    if (wave1) {
+      expected.push(`  budget cap ${settings.budget_minutes} billed min; wave 2 runs in order while spent + reserve fits:`);
+      for (const job of settings.rest_jobs) {
+        const { share } = planFor(job);
+        expected.push(`  wave 2 ${job.os} ${job.index}/${job.of}: ${share.cases.length} cases, ${share.seconds.toFixed(1)} s, reserve ${job.reserve} billed min`);
+      }
+    }
+    assert.deepEqual(body, expected, ref);
+    const text = body.join("\n");
+    const billed = [...text.matchAll(/ billed (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
+    const total = /total expected billed: (\d+) \(build 1 \+ shares (\d+) \+ installer (\d+)\)$/m.exec(text);
+    assert.ok(total, ref);
+    assert.equal(Number(total[2]), billed, ref + " shares billed");
+    assert.equal(Number(total[1]), 1 + billed + Number(total[3]), ref + " total billed");
+  }
 });
 
 test("an empty package selection cannot be green", t => {

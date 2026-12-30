@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-在仓库根目录选择一项运行。每项检查都用全新的配置目录和模拟仓库启动 Obsidian 桌面端。一次只运行一项。
+在仓库根目录用 `node Obsidian/orbit/test/<module>/<name>.app.check.ts [part] [folder for pictures]` 运行一项检查或一个部分：先给场景，再给图片目录，图片目录也可以来自 `ORBIT_APP_PICTURES`。场景未声明时检查会结束并列出它 `appParts` 中的全部部分。一轮测试（`npm run test:apps`）按 `node FILE PART` 运行每个已声明的部分，没有 `appParts` 的检查则不传部分参数运行一次。只有 `test/kit/app-parts.ts` 中的 `appCheckArgs` 为检查读取 `process.argv`。每项启动 Obsidian 桌面端的检查都使用全新的配置目录和模拟仓库；手动运行时请一次只运行一项。
 
 ```sh
 node Obsidian/orbit/test/e2e/touch.app.check.ts phone
@@ -30,7 +30,7 @@ npm run test:apps -- --on android --json "$ORBIT_ANDROID_ROOT/run.json"
 ## 添加模块
 
 1. 在 `test/modules/<module>/touch.ts` 中导出一个 `TouchStep`。可参考[设置示例](../modules/config/touch.ts)（英文）。通过公开命令进入页面，再用轻触执行操作。
-2. 在 [touch.app.check.ts](touch.app.check.ts)（英文）中导入这一步，加入相应的步骤列表。结束时让下一个模块能正常操作。`npm run test:apps -- --at-once 1` 从数组字面量 `appParts` 中逐项识别检查。
+2. 在 [touch.app.check.ts](touch.app.check.ts)（英文）中导入这一步，加入相应的步骤列表。结束时让下一个模块能正常操作。检查接受的每个场景都写进字面量数组 `appParts`，并且只通过 `test/kit/app-parts.ts` 中的 `appCheckArgs(appParts)` 读取命令行（先场景，后可选的图片目录，也可以由 `ORBIT_APP_PICTURES` 提供）。字面量数组 `appParts` 让 `npm run test:apps -- --at-once 1` 逐项识别每一项检查。
 3. 检查轻触之前尚未出现的结果。判断函数在 Obsidian 中运行，所需的值要通过参数传入，不能引用外部局部变量。
 
 [Touch](touch.ts)（英文）继承 [Hand](hand.ts)（英文）。用 `tap`、`longPress`、`swipe(selector, dx, dy)` 和 `turn()` 模拟手势。`write` 轻触输入框，上报高度为 336 像素的键盘，直到调用 `keyboard(0)`。`visible` 检查内容，`target` 检查实际可点的区域，例如包住输入框的标签。两者都检查屏幕边缘、键盘和其他元素是否挡住了内容。`target` 还检查宽高是否都达到 44 像素；`action` 会再轻触并验证结果。所有布局问题最后一起报告。设置 `ORBIT_APP_PICTURES` 可保留截图。

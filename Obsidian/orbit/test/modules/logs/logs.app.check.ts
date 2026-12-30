@@ -1,10 +1,12 @@
+// Logs in the real Obsidian: node test/modules/logs/logs.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
-const [language = appParts[0], shotsArg] = process.argv.slice(2), shots = shotsArg || process.env.ORBIT_APP_PICTURES;
+const { part: language, shots } = appCheckArgs(appParts);
 const say = (zh: string, en: string) => language === "zh" ? zh : en;
 const session = await openOrbitApp({ name: "logs", deadlineMs: 55_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
