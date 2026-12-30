@@ -167,7 +167,9 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(a!);
     await screen.click({ x: 5, y: 890 });
     await until(none);
-    const count = () => screen.run(() => [document.querySelectorAll("*").length, detail.waiting.size]), first = await count();
+    const count = async () => ({ ...await screen.held(), shown: await screen.run(() => document.querySelectorAll("*").length), timers: await screen.run(() => detail.waiting.size) });
+    await screen.rest(400);
+    const first = await count();
     await screen.run(async (item: TaskKey) => {
       for (let turn = 0; turn < 50; turn += 1) {
         await detail.open(item);
@@ -177,7 +179,9 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     }, a!);
     await until(none);
     await screen.rest(400);
-    deepStrictEqual(await count(), first);
+    const last = await count();
+    t.diagnostic(`After collection, before and after 50 more closes: ${JSON.stringify({ first, last })}`);
+    deepStrictEqual(last, first);
   }));
 
   test("Done and Delete take what is below along at once; one line says so, names nothing hidden, and Undo brings it back", t => use(t, async ({ screen, make, open, press, until }) => {

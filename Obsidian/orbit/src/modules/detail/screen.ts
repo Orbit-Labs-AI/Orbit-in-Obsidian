@@ -138,6 +138,10 @@ export class Screen implements Stage, Seat {
     const { desk } = this;
     if (this.#keyed === layer) return;
     this.#keyed = layer;
+    layer.life.own(() => {
+      if (this.#keyed === layer) this.#keyed = null;
+      if (this.#form?.layer === layer) this.#form = null;
+    });
     for (const sign of ["pointerdown", "focusin"] as const) layer.life.on(layer.element, sign, () => { this.pair.use(desk); }, { capture: true });
     layer.life.on(layer.element, "keydown", event => {
       const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
