@@ -10,11 +10,11 @@ import { shorten } from "../../shared/old.ts";
 import { find, placeOf, read as readPlace, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import {
   ActionRow, asWritten, Button, h, mount, pair, Picker, screens, Segmented, sentence, state, toast,
-  WritingField, type Child, type Live, type PickerOption, type Screens, type Words,
+  WritingField, type Live, type PickerOption, type Screens, type Words,
 } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import type { NoteCalls } from "./note-calls.ts";
-import type { Going } from "./strip.ts";
+import type { WishLine } from "./strip.ts";
 import { seatOf } from "./waiting.ts";
 import { refusals, words } from "./words.ts";
 
@@ -42,8 +42,7 @@ export interface NoteBoxAround {
   now(): number;
   asker(): Pick<Asker, "terms" | "send"> | undefined;
   fileOf(path: string): Promise<FileKey>;
-  wishLine(one: Going, change: (next: Wish) => void): Child;
-  look(going: readonly Going[]): void;
+  readonly wishLine: WishLine;
 }
 
 export function openAskBoxOp(context: Context) {
@@ -197,10 +196,12 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
       const list = eligible();
       const current = selectedAgent();
       const wish = current ? wishOf(current) : noWish;
-      const going: readonly Going[] = current
-        ? [{ agent: current.agent, how: "asked", choice: { target: current.agent, wish, ask: true }, picks: [] }]
-        : [];
-      if (going.length) around.look(going);
+      const remote = current?.place && !current.place.mine;
+      const privateNote = remote && around.calls?.blocked(path, current.agent);
+      const model = current && !privateNote ? around.wishLine(
+        { agent: current.agent, how: "asked", choice: { target: current.agent, wish, ask: true }, picks: [] },
+        next => { pickedWish.value = { of: agentId(current), wish: next }; },
+      ) : null;
       const options: readonly PickerOption[] = list.map(row => ({
         id: agentId(row),
         label: nameOf(list, row.agent),
@@ -214,15 +215,13 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
         ? ["请写下问题", "Write a question"]
         : undefined;
       const told = blocked ?? trouble.value ?? undefined;
-      const remote = current?.place && !current.place.mine;
-      const privateNote = remote && around.calls?.blocked(path, current.agent);
       return [
         selected.value ? sentence(words.passage, { passage: asWritten(shortPassage(selected.value.passage)) }, "side") : null,
-        h(WritingField, { label: ["问题", "Question"], value: question, first: true }),
+        h(WritingField, { label: ["问题", "Question"], place: "slip", placeholder: ["写下问题", "Ask a question"], value: question, first: true }),
         !remote && h(Segmented, { label: ["回答位置", "Answer place"], options: placeOptions, value: answer }),
         list.length && (!current || list.length > 1) ? h(Picker, { label: ["Agent", "Agent"], options, value: chosenId }) : null,
-        !privateNote && going.length ? around.wishLine(going[0]!, next => { pickedWish.value = { of: agentId(current!), wish: next }; }) : null,
-        privateNote || h(ActionRow, { label: words.askHere },
+        model?.body,
+        privateNote || !model?.setup && h(ActionRow, { label: words.askHere },
           h(Button, { tone: "main", label: words.askHere, blocked, onPress: from => submit(screen.pressed(from.event)) }),
           told ? sentence(words.why, { why: told }, "side") : null),
       ];

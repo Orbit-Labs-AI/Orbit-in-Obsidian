@@ -55,6 +55,10 @@
     grid-area: 1 / 1;
   }
 
+  .orbit-list-counts {
+    flex: none;
+  }
+
   .orbit-list-name,
   .orbit-list-under {
     display: flex;
@@ -172,7 +176,7 @@
   .orbit-list-line:has(> .orbit-list-under) {
     align-content: center;
     min-block-size: max(56px, calc(var(--orbit-row) + 16px));
-    padding-block: 4px;
+    padding-block: 8px;
   }
 
   .orbit-list-end {
@@ -201,6 +205,22 @@
     min-inline-size: 0;
     overflow-x: clip;
     overflow-y: visible;
+  }
+
+  .orbit-list :is(.orbit-list-fact, .orbit-list-cell) .orbit-sentence-pattern:has(.orbit-time) {
+    display: flex;
+    align-items: center;
+    white-space: pre;
+  }
+
+  .orbit-list .orbit-sentence-pattern:has(.orbit-time) > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .orbit-list .orbit-sentence-pattern > :has(> .orbit-time),
+  .orbit-list-under > .orbit-list-fact:has(.orbit-time) ~ .orbit-list-fact {
+    flex: none;
   }
 
   .orbit-list .orbit-stem-sign {
@@ -267,8 +287,8 @@
   }
 
   .orbit-list-more {
+    display: grid;
     grid-column: 1 / -1;
-    padding-block-end: 8px;
     padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
   }
 

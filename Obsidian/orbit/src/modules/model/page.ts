@@ -224,7 +224,7 @@ export function linesOf(known: Known, offerPi = false): readonly Line[] {
 
 type SearchWork = "vectors" | "ranking";
 export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
-  const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
+  const zh = work === "vectors" ? "语义搜索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
   const input = { work }, id = "model." + work;
   const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
   if (!choice) return {
@@ -260,13 +260,13 @@ const offer = (size: string, program?: { readonly name: string; readonly licence
 function localLine(panel: LocalPanel, vectors?: Out<typeof status>): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), seen = panel.seen.peek();
   const whole = seen ? seen.bytes + (seen.program?.bytes ?? 0) : undefined;
-  const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
+  const name = { zh: "语义搜索：EmbeddingGemma 2（本机）", en: "Semantic search: EmbeddingGemma 2 (local)" };
   const says = progress && whole ? called(`${modelSize(progress.received)} / ${modelSize(whole)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
     : info && !info.supported ? vectors?.choice && vectors.choice.model !== localId
-      ? { zh: `这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建；语义检索当前使用 ${vectors.choice.name}。`, en: `This device has no llama.cpp and Orbit has no official build for this system; search by meaning uses ${vectors.choice.name}.` }
-      : { zh: "这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建，搜索只按文字查找。", en: "This device has no llama.cpp and Orbit has no official build for this system, so search goes by words." }
+      ? { zh: `这台设备未安装 llama.cpp，Orbit 也没有适用于此系统的官方构建。语义搜索当前使用 ${vectors.choice.name}。`, en: `This device has no llama.cpp and Orbit has no official build for this system. Semantic search uses ${vectors.choice.name}.` }
+      : { zh: "这台设备未安装 llama.cpp，Orbit 也没有适用于此系统的官方构建。当前仅支持关键词搜索。", en: "This device has no llama.cpp and Orbit has no official build for this system. Only keyword search is available." }
     : whole !== undefined ? offer(modelSize(whole), seen?.program)
     : offer("310 MB");
   const act: Press = {

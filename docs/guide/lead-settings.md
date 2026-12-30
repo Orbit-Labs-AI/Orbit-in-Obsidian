@@ -10,6 +10,12 @@ In Orbit’s settings, find **For the whole team** settings such as **Additional
 
 A suggestion leaves the choice to each person and does not replace a choice someone already made. To follow the team suggestion again, press the arrow beside the setting’s name on that row. A lock makes the setting read-only for members.
 
+## Share the look, the plugins and Obsidian's settings
+
+On a computer using Git, a verified maintainer can open **Team**, find **Team plugin builds** under **Protection rules and signing**, and choose **Review builds**. Enter the plugin ID and the SHA-256 digests for `main.js`, `manifest.json` and, if included, `styles.css`. Choose **Review approval** and compare every digest with a trusted source before confirming. Approval replaces the previous build for this plugin.
+
+To withdraw approval, enter the plugin ID, choose **Review removal** and check the listed files before confirming. Neither action installs or uninstalls a plugin.
+
 ## Say what everybody sees first
 
 Any member in the team space can share a board starting point: set up the view, open **More** at the top of the board and choose **Save view…**, or **Save view as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views. Only the person who created a shared view can replace, rename or delete it; others save a copy with **Save view as…**.

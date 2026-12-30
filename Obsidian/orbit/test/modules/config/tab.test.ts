@@ -203,6 +203,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
   assert.deepEqual(soloGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.agent"]);
+  assert.equal(soloGroups.find(g => g.id === "orbit.pages.agent")?.heading, "模型与自动化");
   const soloPages = soloGroups.flatMap(g => g.rows).filter(isPage);
   assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
@@ -221,6 +222,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
   assert.deepEqual(teamGroups.map(g => g.id), ["orbit.pages.everyday", "orbit.pages.notes", "orbit.pages.together", "orbit.pages.agent"]);
+  assert.equal(teamGroups.find(g => g.id === "orbit.pages.agent")?.heading, "Models and automation");
   const teamPages = teamGroups.flatMap(g => g.rows).filter(isPage);
   assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "team", "agents"]);
   const generalTeam = teamPages.find(p => p.id === "general")!;
@@ -603,6 +605,25 @@ test("a row that is still the same keeps what draws it when modules come and go"
   tell(modulesOf(["git.branch", "git.program", "sync.method"]));
   assert.ok(draws().get("git.program") !== first.get("git.program"));
   stop();
+});
+
+test("the home page and Advanced describe the visible settings with noun phrases", { tags: ["config.unified-settings"] }, () => {
+  const topics = (page: string, ids: string[], advanced = false) => {
+    const of = PAGES.find(one => one.id === page)!;
+    return lineOf(advanced ? of.advanced ?? [] : of.what, ids);
+  };
+  assert.deepEqual(topics("sync", ["sync.method"]), { zh: "设备间的同步方式。", en: "Device sync methods." });
+  assert.deepEqual(topics("files", ["split.layout"]), { zh: "文件列表的样式。", en: "File list layout." });
+  assert.deepEqual(topics("files", ["split.layout", "lifecycle.attachment-lists", "property.team-scheme"]), {
+    zh: "文件列表的样式、附件清单和笔记属性。", en: "File list layout, attachment lists and note properties.",
+  });
+  assert.deepEqual(topics("files", ["split.hidden-extensions"], true), { zh: "隐藏的文件。", en: "Hidden files." });
+  assert.deepEqual(topics("github", ["forge.auth-source"], true), { zh: "连接方式与服务器地址。", en: "Connection method and server address." });
+  assert.deepEqual(topics("notify", ["notify.system-banners"]), { zh: "通知的事项与方式。", en: "Notification events and delivery methods." });
+  for (const page of PAGES) for (const topic of [...page.what, ...page.advanced ?? []]) {
+    assert.doesNotMatch(topic.zh, /怎样|哪些|什么|是否|多少|几个|哪里|多久|给谁用|我是谁/);
+    assert.doesNotMatch(topic.en, /^(how|what|when|where|whether|which|who|whom)\b/i);
+  }
 });
 
 test("the line below the name of a page speaks only of what stands on it", () => {

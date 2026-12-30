@@ -8,19 +8,19 @@ import { lockWords, matchesWhen, targetScopeOf, toWords, writeSentence, type Set
 
 const words = {
   find: ["查找", "Find"],
-  hint: ["找一项设置，或说说哪里不对", "Find a setting, or say what is wrong"],
-  none: ["没有找到。换个说法，或者说说哪里不对。", "Nothing found. Try other words, or say what is wrong."],
+  hint: ["搜索设置，或描述遇到的问题", "Search settings, or describe the problem"],
+  none: ["没有匹配的设置。请换一个关键词，或描述遇到的问题。", "No matching settings. Try another word, or describe the problem."],
   former: ["以前的设置：{name}", "A former setting: {name}"],
   feature: ["功能", "Feature"],
   off: ["功能，已停用", "Feature, off"],
   why: ["{name}？找出原因", "{name}? Find the cause"],
   unchecked: ["没有找到原因。", "No cause was found."],
-  done: ["改好了。", "Done."],
+  done: ["设置已更新。", "Setting updated."],
   unknown: ["没有找到原因，已检查以下项目：", "No cause was found. Checked:"],
   mended: ["已修复。如果问题仍在，以下项目也已检查：", "Fixed. If the issue persists, these were also checked:"],
   looking: ["正在查找原因…", "Looking for the cause…"],
   failed: ["未能完成原因排查。", "Could not finish checking for the cause."],
-  perhaps: ["你可能在找", "You might be looking for"],
+  perhaps: ["其他匹配项", "Other matches"],
   view: ["查看", "View"],
 } satisfies Record<string, Words>;
 const filled = ([zh, en]: Words, [a, b]: Words): Words => [zh.replace("{name}", a), en.replace("{name}", b)];

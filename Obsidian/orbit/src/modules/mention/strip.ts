@@ -108,9 +108,11 @@ interface ShownEntry { readonly mounted: Mounted; seen: boolean; readonly terms:
 interface OwnEntry { readonly mounted: Mounted; readonly recipient: Recipient; readonly terms: Map<string, Reading>; readonly end: () => void }
 interface UnderEntry { readonly mounted: Mounted; readonly terms: Map<string, Reading>; readonly end: () => void }
 
+export type WishLine = (one: Going, change: (next: Wish) => void) => { readonly body: Child; readonly setup: boolean };
+
 export function stripOf({ host, agents, models, payers, offers, names, setUp, askOnSave }: Around): Required<Pick<TriggerCode, "going" | "strip">> & {
   lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: boolean; readonly act?: LineAct | undefined }): Child;
-  wishLine(one: Going, change: (next: Wish) => void): Child;
+  readonly wishLine: WishLine;
   line: AskingBox["line"];
   recipientLines: NonNullable<AskingBox["lines"]>;
   underLine(asks: readonly Ask[], place: HTMLElement): () => void;
@@ -260,7 +262,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     return going.map(one => line(one, change, label, undefined, record, openKeys, leads, one === last ? act : undefined));
   };
   const wishWords = { both: ["{model} · {level}", "{model} · {level}"] } as const;
-  const wishLine = (one: Going, change: (next: Wish) => void): Child => {
+  const wishLine: WishLine = (one, change) => {
     const { agent, choice } = one, wish = choice.wish;
     const match = (): AgentRow | undefined => agents.value.find(row => addressKey(row.agent) === addressKey(agent) && row.place?.key === wish.at?.key);
     const pool = (): readonly Model[] => match()?.program?.models ?? models.value;
@@ -295,11 +297,13 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     const reading = offers.of(agent, wish).value;
     if (reading && "cannot" in reading) {
       const not = whyNot(reading.cannot, reading), isNew = !payers.value.length;
-      return lacks(reading)
+      const setup = lacks(reading);
+      const body = setup
         ? h(ActionRow, { key: "wish", label: words.asked },
             sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"),
             h(Button, { label: isNew ? words.connect : words.setUp, tone: "quiet", onPress: setUp }))
         : h(ActionRow, { key: "wish", label: words.asked }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
+      return { body, setup };
     }
     const groups = (w: Wish, r: Reading) => {
       const program = match()?.program;
@@ -332,7 +336,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     const beside = reading && "remote" in reading ? sentence(remoteWords(reading), {}, "side")
       : reading && "model" in reading ? sentence(words.facts, { account: describe(reading).account, to: describe(reading).to }, "side")
       : sentence(words.looking, {}, "side");
-    return h(ActionRow, { key: "wish", label: words.asked }, chooser, beside);
+    return { body: h(ActionRow, { key: "wish", label: words.asked }, chooser, beside), setup: false };
   };
 
   const connectedOwn = () => [...ownLines.entries()].filter(([place]) => place.isConnected);

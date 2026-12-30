@@ -18,6 +18,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
+- On computers using Git, verified maintainers can review a team plugin’s files and approve a build or remove its approval in Team settings.
 - When it’s your turn to decide, you can save and revise a private suggestion without voting, settling the question or changing any tasks.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - The calendar keeps its controls on two lines and shows each task’s parent on one line. Dates use the same order in lists, calendars and task windows. Task windows distinguish assignment from completion, and the first-use privacy notice appears when you turn on **Only for me**.
@@ -44,6 +45,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In portrait view, the dependency graph gives each task the width below its step heading. In task and project dialogs, the state sign also lets you finish or reopen a task, and overdue days read as in the list.
 - Trash has one “Back to the tasks” button in the header. The footer still shows the deleted task count and lets you load older tasks.
 - On phones, badge icons in Reading view no longer make the line taller.
+- Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- The question box now shows how to connect a model account before prompting you to select a passage or write a question.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
@@ -78,6 +81,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
 - The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
+- Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
 - With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.

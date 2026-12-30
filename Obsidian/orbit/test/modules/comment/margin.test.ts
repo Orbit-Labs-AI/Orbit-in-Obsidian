@@ -18,7 +18,6 @@ import { Names } from "../../../src/modules/mention/names.ts";
 import { reader } from "../../../src/modules/mention/reads.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
 import { mount, state, type Line, type Live, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
-import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
 import { A, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
@@ -191,8 +190,7 @@ test("cards stand at their passage offsets, hide self-author and peer reaction c
   const atWordsCard = byId.get(atWords)!;
   assert.equal(atWordsCard.brief.by, null, "alone: never names self or colleagues");
   assert.equal(atWordsCard.brief.at, listed.first?.at, "the time beside the author is the first comment's own");
-  const lastClock = atClock(listed.last!.at!, solo.dom.clock.now())!;
-  assert.deepEqual(atWordsCard.brief.facts, [[`1 条回复 · ${lastClock[0]}`, `1 reply, ${lastClock[1]}`]]);
+  assert.deepEqual(atWordsCard.brief.facts, [["1 条回复", "1 reply"]]);
 
   const fakeComments = [{
     comment: "comment:1" as CommentKey,
@@ -213,8 +211,7 @@ test("cards stand at their passage offsets, hide self-author and peer reaction c
   assert.equal(teamCard?.brief.by, "Lin Qiao", "team: names the colleague who wrote it");
 });
 
-test("a brief card puts the first author's own time beside their name and the last reply's time beside the reply count", { tags: ["comment.margin"] }, () => {
-  const now = new Date(2026, 11, 29, 9, 0).getTime();
+test("a brief card shows the first author's time only once and counts replies without a second clock", { tags: ["comment.margin"] }, () => {
   const firstAt = new Date(2026, 11, 28, 16, 20).toISOString();
   const lastAt = new Date(2026, 11, 29, 8, 55).toISOString();
   const by = { person: "yining", agent: null, name: "Yining Shen" };
@@ -227,16 +224,16 @@ test("a brief card puts the first author's own time beside their name and the la
     },
     first: "7 个有空斑的样方", passage: null, count, last: { who: ["Yining Shen", "Yining Shen"], at: lastAt }, state: null,
   }) as unknown as TalkOf;
-  const options = { solo: false, alone: () => false, draw: () => null, now };
+  const options = { solo: false, alone: () => false, draw: () => null };
 
   const oneReply = cardOf(talkWith(2), 0, undefined, options);
   assert.equal(oneReply.brief.by, "Yining Shen");
   assert.equal(oneReply.brief.at, firstAt, "the name carries the time of the first comment, not the last reply");
-  assert.deepEqual(oneReply.brief.facts, [["1 条回复 · 08:55", "1 reply, 08:55"]]);
+  assert.deepEqual(oneReply.brief.facts, [["1 条回复", "1 reply"]]);
 
   const twoReplies = cardOf(talkWith(3), 0, undefined, options);
   assert.equal(twoReplies.brief.at, firstAt);
-  assert.deepEqual(twoReplies.brief.facts, [["2 条回复 · 08:55", "2 replies, 08:55"]]);
+  assert.deepEqual(twoReplies.brief.facts, [["2 条回复", "2 replies"]]);
 
   const fresh = cardOf(talkWith(1), 0, undefined, options);
   assert.equal(fresh.brief.at, firstAt, "without replies the time is still the first comment's own");
@@ -278,11 +275,12 @@ test("an unidentified note hides counts and writing, leads to the former device 
   await filtered.close();
   setWaiting(true);
   await h.settle();
+  assert.match(view.text(), /Confirm your former device and they appear\./);
   await view.press("Show the devices");
   assert.deepEqual(visits, ["former"]);
   setWaiting(false);
   await h.settle();
-  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
+  assert.doesNotMatch(view.text(), /Show the devices|Confirm your former device|No comments/);
   await h.share("");
   assert.deepEqual(view.rows(), [thread]);
   assert.equal(h.content()?.cards[0]?.id, thread);

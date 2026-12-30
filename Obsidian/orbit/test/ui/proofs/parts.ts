@@ -23,6 +23,35 @@ const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]
 ];
 
 export const parts: readonly Proof[] = [
+  { name: "settings distinguish sections, regular row names and wrapping explanations", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("levels", () => orbit.createElement("div", { class: "orbit-settings orbit-settings-plain" },
+        orbit.createElement("div", { class: "setting-item-heading" }, orbit.createElement("div", { class: "setting-item-name" }, "Agent")),
+        orbit.h(orbit.SettingPart, { title: ["回答与费用", "Answers and spending"] }),
+        orbit.h(orbit.SettingRow, {
+          name: ["回答详略程度", "Answer length"],
+          what: ["设置 AlphainO 回答问题时的默认篇幅。可以选择按需、简短或详细。提问时如果指定了回答长度，AlphainO 将按照本次提问的要求回答。", "Set the default length of AlphainO’s answers. A request for a specific length takes precedence."],
+        })), "width:280px;--font-text-size:16px");
+    });
+    const levels = await screen.run(() => {
+      const style = (part: string) => getComputedStyle(document.querySelector("#levels ." + part)!);
+      const type = (part: string) => {
+        const { fontSize, lineHeight, fontWeight } = style(part);
+        return [Math.round(parseFloat(fontSize) * 2) / 2, Math.round(parseFloat(lineHeight)), Number(fontWeight)];
+      };
+      const space = (part: string) => [style(part).paddingTop, style(part).paddingBottom];
+      return {
+        heading: type("setting-item-name"), part: type("orbit-setting-part-title"), row: type("orbit-setting-row-name"), detail: type("orbit-setting-row-what"),
+        native: space("setting-item-heading"), dynamic: space("orbit-setting-part"),
+        quiet: style("orbit-setting-row-what").color !== style("orbit-setting-row-name").color,
+        wraps: document.querySelector("#levels .orbit-setting-row-what")!.getBoundingClientRect().height > 19,
+      };
+    });
+    assert.deepEqual(levels, {
+      heading: [14, 20, 600], part: [14, 20, 600], row: [14, 20, 400], detail: [12.5, 19, 400],
+      native: ["32px", "8px"], dynamic: ["32px", "8px"], quiet: true, wraps: true,
+    });
+  }},
   { name: "priority is legible by shape in forty rows and agent marks match the four registered brand drawings", async run({ screen }) {
     await screen.run(() => {
       const levels = ["none", "low", "medium", "high", "urgent"] as const;

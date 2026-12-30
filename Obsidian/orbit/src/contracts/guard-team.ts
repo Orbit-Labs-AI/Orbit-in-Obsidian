@@ -778,6 +778,12 @@ export const handOverDialog = dialog({
   input: shape({}),
 });
 
+export const pluginBuildDialog = dialog({
+  id: "guard.plugin-build-dialog", feature: "guard.unapproved-plugins", when: { ...teamComputerGit, ...teamMaintainer },
+  name: { zh: "团队插件版本", en: "Team plugin builds" },
+  icon: "package", size: "medium", input: shape({}),
+});
+
 export const protectedPathsDialog = dialog({
   id: "guard.paths-dialog", feature: "guard.protected-paths", when: teamMaintainer,
   name: { zh: "受保护路径", en: "Protected paths" },

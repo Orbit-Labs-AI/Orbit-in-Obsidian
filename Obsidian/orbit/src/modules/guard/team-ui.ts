@@ -1,7 +1,8 @@
 import { openSettings } from "../../contracts/config.ts";
 import { policyChanged, privateFolder } from "../../contracts/guard.ts";
 import {
-  beginTeam, beginTeamDialog, copyInvite, handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
+  approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, handOverDialog, handOverMaintainers, heldConfigChanged,
+  pinSignersOp, pluginBuildDialog, protectedPathsDialog, protectionLimits, type ApprovedBuild,
   signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
 import { listDevices } from "../../contracts/identity.ts";
@@ -12,6 +13,7 @@ import {
   SettingIntro, SettingListEditor, state, Switch, toast, type From, type PersonNames, type Words,
 } from "../../ui/index.ts";
 import { foundTeamPage } from "./found-ui.ts";
+import { PLUGIN_BUILD_ASSETS, validateApprovedBuildInput } from "./plugins.ts";
 
 type Status = Of<typeof teamGuardStatus.output>;
 const failure = (error: unknown) => error instanceof Refusal ? error.says : { zh: "操作未完成，请重试。", en: "Could not complete the action. Try again." };
@@ -94,7 +96,14 @@ const teamLines = (names: PersonNames): Lines => (stay, show) => {
           what: s.fallbackActive ? fallback : s.protection.topLevel
             ? { zh: `${n} 条路径及一级文件夹`, en: `${n === 1 ? "1 path" : `${n} paths`} and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
           ...verified(s) && { control: { words: { zh: "编辑规则", en: "Edit rules" }, act: { opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" } } } } });
-        const available = git(stay);
+        if (verified(s) && stay.deviceKind === "computer" && stay.setting(gitCarries)) {
+        const manage = { zh: "核对版本", en: "Review builds" };
+        lines.push({ kind: "row", id: "plugin-builds", name: pluginBuildDialog.name,
+          what: { zh: "核对通过 Git 同步的插件文件，批准指定版本或移除批准。",
+            en: "Check plugin files synced through Git, then approve a specific build or remove its approval." },
+          control: { words: manage, act: { opens: pluginBuildDialog, name: manage } } });
+      }
+      const available = git(stay);
         lines.push({ kind: "row", id: "signatures", name: signersDialog.name,
           what: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
           ...available && { control: { words: { zh: "查看", en: "Show" }, act: { opens: signersDialog, name: signerStatusOp.name } } } });
@@ -287,6 +296,64 @@ const signers: Draw = (screen, stay) => {
   });
 };
 
+const pluginBuilds: Draw = (screen, stay) => {
+  mount(screen, stay, surface => {
+    const status = surface.answer<Status>(teamGuardStatus, {});
+    const id = state("");
+    const files = PLUGIN_BUILD_ASSETS.map(file => ({ file, digest: state("") }));
+    const title = pair(pluginBuildDialog.name);
+    const review = (pluginId: string, prior: ApprovedBuild | undefined, build?: Readonly<Record<string, string>>) => {
+      const remove = !build;
+      const items = Object.entries(build ?? prior!.assets).map(([file, digest]) => file + ": " + digest);
+      return confirm({
+        title: remove ? [`移除对 ${pluginId} 的批准？`, `Remove approval for ${pluginId}?`]
+          : [`批准 ${pluginId} 的这个版本？`, `Approve this build of ${pluginId}?`],
+        says: remove
+          ? ["团队将不再接受以下插件文件。此操作不会卸载插件。", "The team will no longer accept these files. This does not uninstall the plugin."]
+          : ["团队将只接受校验值与下列值一致的插件文件，原有批准会被替换。此操作不会安装插件。",
+            "Only plugin files matching these digests will be accepted for the team. This replaces any previous approval and does not install the plugin."],
+        items, tone: remove ? "danger" : "main",
+        act: {
+          label: remove ? ["移除批准", "Remove approval"] : ["批准此版本", "Approve build"],
+          onPress: async ({ event }) => {
+            const current = status.value.peek(), press = screen.pressed(event);
+            if (!current || !verified(current) || !press) throw new Refusal("unverified", approvePluginBuild.refuses.unverified);
+            if (stay.get(approvedBuilds, `plugin:${pluginId}`)?.$.revision !== prior?.$.revision)
+              throw new Refusal("changed", { zh: "批准记录已变更，请重新核对。", en: "The approval changed. Review the build again." });
+            await stay.call(approvePluginBuild, build ? { pluginId, assets: build } : { pluginId, remove: true },
+              { press, ...prior && { expect: prior.$.revision } });
+            screen.close();
+          },
+        },
+      });
+    };
+    return () => {
+      const s = status.value.value;
+      if (status.error.value) return h(AlertBar, { tone: "crit", text: pair(failure(status.error.value)) });
+      if (!s) return h(LoadingState, {});
+      if (!verified(s)) return h(AlertBar, { tone: "warn", text: pair(approvePluginBuild.refuses.unverified) });
+      const pluginId = id.value.trim().toLowerCase();
+      const prior = pluginId ? stay.get(approvedBuilds, `plugin:${pluginId}`) : undefined;
+      const assets = Object.fromEntries(files.flatMap(({ file, digest }) => digest.value.trim() ? [[file, digest.value]] : []));
+      const checked = validateApprovedBuildInput({ pluginId, assets });
+      return h(Page, { title },
+        h(SettingIntro, { text: ["从可信来源核对每个文件的 SHA-256 校验值。只填写此版本包含的文件。",
+          "Check each SHA-256 digest against a trusted source. Include every file in this build."] }),
+        h(PlainField, { label: ["插件编号", "Plugin ID"], value: id, first: true }),
+        files.map(({ file, digest }) => h(PlainField, { key: file, value: digest,
+          label: file === "styles.css" ? ["styles.css（如有）", "styles.css (if included)"] : asWritten(file) })),
+        h(ActionRow, { label: title },
+          h(Button, { label: ["核对并批准…", "Review approval"], tone: "main",
+            blocked: checked.ok ? undefined : checked.reason === "invalid-plugin-id"
+              ? ["请填写有效的插件编号。", "Enter a valid plugin ID."] : pair(approvePluginBuild.refuses["invalid-digest"]),
+            onPress: from => checked.ok && review(pluginId, prior, checked.normalized)(from) }),
+          prior && Object.keys(prior.assets).length > 0 && h(Button, {
+            label: ["核对并移除…", "Review removal"], onPress: review(pluginId, prior),
+          })));
+    };
+  });
+};
+
 export const teamUi = (context: Context) => {
   const names = personNames(context);
   return {
@@ -294,6 +361,7 @@ export const teamUi = (context: Context) => {
     "guard.begin-team-dialog": begin,
     "guard.found-team-dialog": foundTeamPage,
     "guard.hand-over-dialog": handOverOf(names),
+    "guard.plugin-build-dialog": pluginBuilds,
     "guard.paths-dialog": paths,
     "guard.signers-dialog": signers,
   };

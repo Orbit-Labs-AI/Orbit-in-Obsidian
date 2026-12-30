@@ -713,8 +713,10 @@ test("the local row names the remote model search uses when there is no llama.cp
   const { box, opened } = await accounts(t, s);
   const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-state, .orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
   ok(row, box.textContent ?? "");
-  match(row.textContent ?? "", /search by meaning uses/i);
-  doesNotMatch(row.textContent ?? "", /search goes by words/i);
+  const { choice } = (await s.soon(s.me().call(status, options))).out;
+  ok(choice);
+  ok(row.textContent?.includes(`Semantic search uses ${choice.name}.`), row.textContent ?? "");
+  doesNotMatch(row.textContent ?? "", /only keyword search is available|search goes by words/i);
   const button = row.querySelector("button");
   ok(button, "the row keeps the action that opens the local search sheet");
   button.click();
