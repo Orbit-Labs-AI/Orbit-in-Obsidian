@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import { switchModule, type ModuleState, type Screen, type Stay } from "../../../../src/kernel/index.ts";
-import { guideTop } from "../../../../src/contracts/system-reader.ts";
+import { guideFeature, guideTop } from "../../../../src/contracts/system-reader.ts";
 import { parseGuideLink, type GuideBody, type GuideMeta, type GuideTarget, type GuideWhenEnv, type PackedGuide } from "../../../../src/shared/guide/index.ts";
 import { inlineGuideDrawings } from "../../../../src/modules/system/reader/drawings.ts";
 import { drawGuideView } from "../../../../src/modules/system/reader/view.ts";
@@ -57,6 +57,8 @@ export function mountGuideSurfaceForTest(
 ): MockGuideSurfaceHandle {
   const root = document.createElement("div");
   root.className = "orbit-guide-test-box";
+  root.dataset.orbitSurfaceKind = "view";
+  root.dataset.orbitSurfaceFeature = guideFeature;
   root.style.cssText = "height:720px;width:100%;display:block;";
   document.body.append(root);
 
