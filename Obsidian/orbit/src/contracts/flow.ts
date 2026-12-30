@@ -296,8 +296,8 @@ const sentenceOf = (state: Omit<GateState, "sentence">, templateName: string): W
   const sent = missing.some(step => step.sentBack);
   const expired = state.expired ? { en: " An earlier exception expired; ", zh: "此前的豁免已到期；" } : { en: "", zh: "" };
   return {
-    en: `${expired.en}“${templateName}” blocks this: ${steps.join(" and ")}${sent ? " (sent back; approvals start again)" : ""}. Open Project approvals to see the next step.`,
-    zh: `${expired.zh}“${templateName}”阻止了这一步：${zhSteps.join("；")}${sent ? "（已退回，需要重新批准）" : ""}。请打开“项目审批”查看下一步。`,
+    en: `${expired.en}“${templateName}” blocks this: ${steps.join(" and ")}${sent ? " (sent back; approvals start again)" : ""}.`,
+    zh: `${expired.zh}“${templateName}”阻止了这一步：${zhSteps.join("；")}${sent ? "（已退回，需要重新批准）" : ""}。`,
   };
 };
 

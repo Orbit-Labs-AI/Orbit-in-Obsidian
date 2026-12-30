@@ -1,6 +1,7 @@
 import { flowGuardKinds, flowTemplates, saveTemplate, templateDialog, type FlowGuardKind, type FlowStep, type StepBy } from "../../contracts/flow.ts";
 import { identityChanged, members, type Members } from "../../contracts/identity.ts";
-import { digest, type Draw, type Of, type Stay } from "../../kernel/index.ts";
+import { matchSeats } from "../../contracts/review.ts";
+import { digest, same, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, h, mount, pair, Picker, PlainField, SettingIntro, SettingItemRow, SettingSheet,
@@ -12,15 +13,18 @@ const by = {
   approval: ["直接批准", "Direct approval"], review: ["审阅通过", "Approved review"], decision: ["决策已定", "Concluded decision"],
 } as const satisfies Record<StepBy, Words>;
 
+const stepId = (stay: Stay) => digest(`${stay.me}:${stay.now()}:${Math.random()}`).slice(0, 20);
+const changed: Words = ["模板已更改。你的草稿仍在这里，请复制修改内容后重新打开模板。", "The template changed. Your draft is still here. Copy your edits before reopening the template."];
+
 function draft(stay: Stay, step?: FlowStep) {
   const solo = stay.workspace.kind === "solo";
-  const id = step?.id ?? digest(`${stay.me}:${stay.now()}:${Math.random()}`).slice(0, 20);
+  const id = step?.id ?? stepId(stay);
   const name = state(step?.name ?? ""), basis = state<string>(step?.by ?? "approval");
   const approvers = state<readonly string[]>(step?.approvers ?? (solo ? [stay.me] : [])), need = state(String(step?.need ?? 1));
   const separation = state(step?.separation ?? !solo), humanOnly = state(step?.humanOnly ?? false);
   const read = (): FlowStep => ({
     id, name: name.value.trim(), by: basis.value as StepBy, approvers: approvers.value, need: Number(need.value),
-    separation: separation.value, humanOnly: humanOnly.value,
+    separation: separation.value, ...((step?.humanOnly !== undefined || humanOnly.value) && { humanOnly: humanOnly.value }),
   });
   return { id, name, basis, approvers, need, separation, humanOnly, read };
 }
@@ -31,6 +35,12 @@ export const drawTemplate: Draw = (screen, stay) => {
     const before = kept && stay.get(flowTemplates, kept);
     if (kept && !before) return () => h(AlertBar, { tone: "warn", text: ["找不到这个版本，请重新打开模板。", "This version is missing. Reopen the template."] });
     const solo = stay.workspace.kind === "solo", submit = submission(ground);
+    const stale = state(false);
+    const checkVersion = () => {
+      stale.value = !!before && (stay.get(flowTemplates, before.kept)?.$.revision !== before.$.revision ||
+        [...stay.all(flowTemplates)].some(one => one.template === before.template && one.version > before.version));
+    };
+    if (before) life.own(stay.live(flowTemplates, { where: one => one.template === before.template }, checkVersion));
     const name = state(before?.name ?? ""), emergency = state(before?.emergency ?? ""), ownException = state(emergency.peek() === stay.me);
     const kinds = new Set<FlowGuardKind>([...before?.guards ?? [], ...Object.keys(flowGuardKinds) as FlowGuardKind[]]);
     const guards = [...kinds].map(kind => ({ kind, checked: state(before?.guards.includes(kind) ?? true) }));
@@ -67,14 +77,30 @@ export const drawTemplate: Draw = (screen, stay) => {
         emergency: solo ? (ownException.value ? stay.me : null) : emergency.value || null,
       };
       const valid = input.name && input.guards.length && input.stages.flat().every(one => one.name && one.need <= one.approvers.length) && saveTemplate.input.check(input).ok;
+      const impossible = solo && valid && input.stages.some(stage =>
+        !matchSeats(stage.map(one => ({ id: one.id, count: one.need, qualified: one.approvers })), [stay.me]).complete);
+      const save = (event: unknown) => {
+        checkVersion();
+        if (stale.peek()) return;
+        // Actions refer to a step ID across versions. A changed stage also changes the prerequisites of every later stage.
+        let renew = !!before && !same(input.guards, before.guards);
+        const stages = input.stages.map((stage, i) => {
+          renew ||= !!before && !same(stage, before.stages[i]);
+          return renew ? stage.map(one => ({ ...one, id: stepId(stay) })) : stage;
+        });
+        return submit.run(() => stay.call(saveTemplate, { ...input, stages }, { press: screen.pressed(event) }), () => screen.close());
+      };
       return h(SettingSheet, { act: h(Button, {
-        label: ["保存模板", "Save template"], tone: "main", blocked: valid ? undefined : pair(saveTemplate.refuses!.invalid!),
-        onPress: ({ event }) => submit.run(() => stay.call(saveTemplate, input, { press: screen.pressed(event) }), () => screen.close()),
+        label: ["保存模板", "Save template"], tone: "main", onPress: ({ event }) => save(event),
+        blocked: stale.value ? changed : impossible ? ["个人空间的每个阶段只能由你批准一次。", "In a personal workspace, you can approve only once per stage."]
+          : valid ? undefined : pair(saveTemplate.refuses!.invalid!),
       }) },
+      stale.value && h(AlertBar, { tone: "warn", text: changed }),
       h(TextField, { label: ["模板名称", "Template name"], value: name, first: true }),
       h(ActionRow, { label: ["需要审批的操作", "Require approval for"] },
         guards.map(({ kind, checked }) => h(Checkbox, { key: kind, label: pair(flowGuardKinds[kind]), checked }))),
-      h(SettingIntro, { text: ["阶段依次进行。同一阶段的步骤并行，每人只能批准其中一步。", "Stages run in order. Parallel steps need different approvers."] }),
+      h(SettingIntro, { text: solo ? ["每个步骤各占一个阶段，依次进行。", "Use one stage for each step. Stages run in order."]
+        : ["阶段依次进行。同一阶段的步骤并行，每人只能批准其中一步。", "Stages run in order. Parallel steps need different approvers."] }),
       all.map((stage, i) => stage.map((one, j) => {
         const title: Words = [`第 ${i + 1} 阶段，第 ${j + 1} 步`, `Stage ${i + 1}, step ${j + 1}`];
         return one !== step
@@ -89,7 +115,7 @@ export const drawTemplate: Draw = (screen, stay) => {
             !solo && h(Checkbox, { label: ["经办人不能批准", "Exclude people who did the work"], checked: one.separation }),
             one.basis.value === "approval" && h(Checkbox, { label: ["禁止紧急豁免", "Never allow an exception"], checked: one.humanOnly }),
             h(ActionRow, { label: title },
-              stage.length < 20 && h(Button, { label: ["添加并行步骤", "Add parallel step"], icon: "plus", onPress: () => add(true) }),
+              !solo && stage.length < 20 && h(Button, { label: ["添加并行步骤", "Add parallel step"], icon: "plus", onPress: () => add(true) }),
               all.flat().length > 1 && h(Button, { label: ["移除步骤", "Remove step"], onPress: remove })),
           ];
       })),

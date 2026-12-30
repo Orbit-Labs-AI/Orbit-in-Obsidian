@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
 import { openItem, type PartCode } from "../../../src/contracts/detail.ts";
+import { createMember } from "../../../src/contracts/identity-team.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, evaluateGate, approveStep, bindTemplate, disableRule, grantException, recordNotice, saveTemplate, sendBackStep, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
 import { matchSeats } from "../../../src/contracts/review.ts";
@@ -138,6 +139,12 @@ async function flowWindow(t: TestContext, at: Here, person = at.person) {
       assert.ok(part.draw);
       await show(part.draw, action.input);
     },
+    async addGuard(label: string) {
+      const input = [...el.querySelectorAll("label")].find(one => one.textContent?.trim() === label)?.querySelector("input");
+      assert.ok(input && !input.checked);
+      input.click();
+      await settle();
+    },
     async type(label: string, text: string) {
       const name = [...el.querySelectorAll("label")].find(one => one.textContent?.trim() === label);
       const input = document.getElementById(name?.htmlFor ?? "") as HTMLInputElement | null;
@@ -167,10 +174,12 @@ test("the template and project controls save stages, pin a version, upgrade expl
   assert.equal(at.me.get(flowBindings, project)?.version, 1);
   assert.match(says(await at.show(project), "flow.project") ?? "", /Release.*1/u);
   await ui.launch(first.template);
-  await ui.click("Add parallel step");
+  await ui.click("Edit");
   await ui.type("Step name", "Check links");
   await ui.click("Save template");
-  assert.deepEqual(at.me.get(flowTemplates, templateKeyOf(first.template, 2))?.stages.map(stage => stage.length), [2, 1]);
+  const second = at.me.get(flowTemplates, templateKeyOf(first.template, 2))!;
+  assert.equal(second.stages[0]![0]!.id, first.stages[0]![0]!.id);
+  assert.notEqual(second.stages[1]![0]!.id, first.stages[1]![0]!.id);
   assert.equal(at.me.get(flowBindings, project)?.version, 1);
   await ui.project(project);
   await ui.click("Send back");
@@ -182,6 +191,25 @@ test("the template and project controls save stages, pin a version, upgrade expl
   await ui.click("Upgrade to version 2");
   assert.equal(at.me.get(flowBindings, project)?.version, 2);
   assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "blocked");
+});
+
+test("a maintainer can add a parallel step with another approver", { tags: ["flow.template"] }, async t => {
+  const { at, templateId } = await bound();
+  const [cy] = (await at.call(createMember, { members: [{ name: "Cy", username: "cy" }] })).out.added;
+  const ui = await flowWindow(t, at);
+  await ui.launch(templateId);
+  await ui.click("Add parallel step");
+  await ui.type("Step name", "Check links");
+  ui.el.querySelector<HTMLButtonElement>(".orbit-picker-add")!.click();
+  await ui.settle();
+  const option = ui.el.ownerDocument.querySelector<HTMLElement>(`[role="option"][data-opt="${cy}"]`);
+  assert.ok(option);
+  option.click();
+  await ui.settle();
+  await ui.click("Save template");
+  const second = at.me.get(flowTemplates, templateKeyOf(templateId, 2))!;
+  assert.deepEqual(second.stages.map(stage => stage.length), [2]);
+  assert.deepEqual(second.stages[0]![1]!.approvers, [cy]);
 });
 
 test("only the eligible reviewer sees the step actions and can grant a reasoned exception until its chosen date", { tags: ["flow.exception", "flow.gate"] }, async t => {
@@ -238,10 +266,7 @@ test("a new publishing decision does not inherit a human approval for checking p
   assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "satisfied");
   await ui.launch(template);
   await ui.type("Step name", "Authorize publication");
-  const publish = [...ui.el.querySelectorAll("label")].find(one => one.textContent?.trim() === "Note publish")?.querySelector("input");
-  assert.ok(publish && !publish.checked);
-  publish.click();
-  await ui.settle();
+  await ui.addGuard("Note publish");
   await ui.click("Save template");
   assert.equal(gateStateOf(at.me, project, "note-publish", at.world.now), null);
   await ui.project(project);
@@ -249,6 +274,23 @@ test("a new publishing decision does not inherit a human approval for checking p
   const gate = gateStateOf(at.me, project, "note-publish", at.world.now);
   assert.equal(gate?.stages[0]?.[0]?.name, "Authorize publication");
   assert.equal(gate?.status, "blocked");
+});
+
+test("adding a guarded action alone requires a fresh approval after upgrade", { tags: ["flow.gate", "flow.template"] }, async t => {
+  const at = await open();
+  const project = (await at.call(createProject, { name: "Handbook" })).out.project;
+  const { template } = (await at.call(saveTemplate, {
+    name: "Proof", guards: ["task-done"], stages: [[step("proof", { approvers: [at.person] })]],
+  })).out;
+  await at.call(bindTemplate, { project, template });
+  await at.call(approveStep, { project, step: "proof" });
+  const ui = await flowWindow(t, at);
+  await ui.launch(template);
+  await ui.addGuard("Note publish");
+  await ui.click("Save template");
+  await ui.project(project);
+  await ui.click("Upgrade to version 2");
+  assert.equal(gateStateOf(at.me, project, "note-publish", at.world.now)?.status, "blocked");
 });
 
 test("an upgrade cannot redirect a pending task exception to closing the project", { tags: ["flow.exception"] }, async t => {
@@ -270,9 +312,18 @@ test("an upgrade cannot redirect a pending task exception to closing the project
   });
   await at.call(bindTemplate, { project, template: templateId, upgrade: true });
   await bob.settle();
-  if (bob.button("Grant exception")) await bob.click("Grant exception");
+  await bob.click("Grant exception");
   assert.deepEqual([...at.me.all(flowExceptions)].map(one => one.kind), []);
   assert.equal([...at.me.all(tasks)].length, 0);
+  bob.el.querySelector<HTMLElement>('[role="combobox"]')!.click();
+  await bob.settle();
+  const close = bob.el.ownerDocument.querySelector<HTMLElement>('[role="option"][data-opt="project-close"]');
+  assert.ok(close);
+  close.click();
+  await bob.settle();
+  await bob.type("Reason", "Close after final handoff");
+  await bob.click("Grant exception");
+  assert.deepEqual([...at.me.all(flowExceptions)].map(one => one.kind), ["project-close"]);
 });
 
 test("a stale template editor cannot silently replace a newer mandatory approval", { tags: ["flow.template"] }, async t => {
@@ -287,6 +338,8 @@ test("a stale template editor cannot silently replace a newer mandatory approval
   await ui.click("Save template");
   const latest = [...at.me.all(flowTemplates)].toSorted((a, b) => b.version - a.version)[0]!;
   assert.deepEqual(latest.stages.flat().map(one => one.name), ["Sign off"]);
+  assert.match(ui.el.textContent ?? "", /template changed/i);
+  assert.ok([...ui.el.querySelectorAll("input")].some(input => input.value === "Updated release title"));
 });
 
 test("a person alone cannot save a stage requiring two distinct people", { tags: ["flow.template"] }, async t => {

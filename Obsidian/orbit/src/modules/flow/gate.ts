@@ -51,7 +51,10 @@ export const projectPart: PartCode = {
       const revision = state(0), refresh = () => { revision.value = revision.peek() + 1; };
       const onProject = { where: (row: { project?: string | null }) => row.project === project };
       life.own(stay.live(projects, { where: row => row.key === project }, refresh));
-      life.own(stay.live(flowBindings, onProject, refresh));
+      life.own(stay.live(flowBindings, onProject, () => {
+        if (granting.peek()) kind.value = "";
+        refresh();
+      }));
       life.own(stay.live(flowTemplates, {}, refresh));
       life.own(stay.live(flowActions, onProject, refresh));
       life.own(stay.live(flowExceptions, onProject, refresh));
@@ -90,7 +93,8 @@ export const projectPart: PartCode = {
         const latest = choices.find(one => one.template === bound.template && one.version > bound.version);
         const pending = gate.stages.find(stage => stage.some(step => !step.satisfied));
         const canGrant = pending && !stay.by.agent && template.emergency === stay.me && permitsException(template) && !gate.conflicts.length;
-        const grantKind = template.guards.find(one => one === kind.value) ?? template.guards[0]!;
+        const grantKind = template.guards.find(one => one === kind.value);
+        const chooseAgain = grantKind ? undefined : ["流程已更改，请重新选择要豁免的操作。", "The flow changed. Select the action again."] as const;
         const expiresAt = expiry.value();
         return [
           h(SettingItemRow, { name: pair(version(template)) },
@@ -107,19 +111,20 @@ export const projectPart: PartCode = {
             eligible && !step.approved.includes(stay.me) && h(Button, { label: ["批准", "Approve"], onPress: ({ event }) => act(approveStep, event) }),
             eligible && h(Button, { label: ["退回", "Send back"], onPress: ({ event }) => act(sendBackStep, event) }));
           }),
-          canGrant && !granting.value && h(Button, { label: ["紧急豁免", "Emergency exception"], onPress: () => { kind.value = grantKind; granting.value = true; } }),
+          canGrant && !granting.value && h(Button, { label: ["紧急豁免", "Emergency exception"], onPress: () => { kind.value = template.guards[0]!; granting.value = true; } }),
           canGrant && granting.value && [
-            h(Picker, { label: ["豁免操作", "Allow without approval"], value: kind,
+            h(Picker, { label: ["豁免操作", "Allow without approval"], value: kind, problem: chooseAgain,
               options: template.guards.map((id: FlowGuardKind) => ({ id, label: pair(flowGuardKinds[id]) })) }),
             h(WritingField, { label: ["原因", "Reason"], value: reason, lines: "one" }),
             expiry.draw(),
             h(SettingIntro, { text: ["签发后会创建补交任务。", "Granting an exception creates a follow-up task."] }),
             h(ActionRow, { label: pair(grantException.name) },
-              h(Button, { label: ["签发豁免", "Grant exception"], tone: "main",
-                blocked: !reason.value.trim() ? pair(grantException.refuses!["no-reason"]!) : !expiresAt || Date.parse(expiresAt) <= stay.now() ? pair(grantException.refuses!.past!) : undefined,
-                onPress: ({ event }) => submit.run(() => stay.call(grantException, {
+              h(Button, { label: ["签发豁免", "Grant exception"],
+                blocked: chooseAgain ?? (!reason.value.trim() ? pair(grantException.refuses!["no-reason"]!) : !expiresAt || Date.parse(expiresAt) <= stay.now() ? pair(grantException.refuses!.past!) : undefined),
+                onPress: ({ event }) => grantKind && submit.run(() => stay.call(grantException, {
                   project, kind: grantKind, reason: reason.peek().trim(), expiresAt: expiresAt!,
-                }, { press: screen.pressed(event) }), () => { granting.value = false; reason.value = ""; expiry.clear(); }) }),
+                }, { press: screen.pressed(event), expect: { [`${flowBindings.id}/${project}`]: { template: bound.template, version: bound.version } } }),
+                () => { granting.value = false; reason.value = ""; expiry.clear(); }) }),
               h(Button, { label: ["取消", "Cancel"], onPress: () => { granting.value = false; } })),
           ],
           submit.alert(),
