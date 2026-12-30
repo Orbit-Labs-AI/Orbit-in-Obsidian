@@ -95,12 +95,8 @@ export function taskProof(look: Pick<Look, "wrote">, row: Task, context: ProofCo
   return recordProof(taskStamps(look, row), { workspace: context.workspace, private: false, identity: proofChecker(context.identity) });
 }
 
-export const ownDeviceWrite = (wrote: Pick<Wrote, "by" | "device" | "old">, device: string, person: string): boolean =>
-  !wrote.old && wrote.device === device && (wrote.by?.person === person || wrote.by?.person === "me");
-
 export const keepsProof = (wrote: Wrote, context: ProofRightContext): boolean => {
   if (context.workspace === "solo" || context.private) return true;
-  if (ownDeviceWrite(wrote, context.device, context.person)) return true;
   const proof = stampProof(wrote, context);
   return proof.state === "proven" || (Boolean(wrote.old) && proof.why === "old");
 };

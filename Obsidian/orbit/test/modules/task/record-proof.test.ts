@@ -6,7 +6,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
 import { needsUnprovenSign, proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
-import { taskProof } from "../../../src/modules/task/proof.ts";
+import { keepsProof, proofWho, taskProof } from "../../../src/modules/task/proof.ts";
 import { Device, only, taskModules } from "./fixture.ts";
 
 const names = new Map([["gh-alice", "Alice"], ["gh-bob", "Bob"], ["alphaino", "AlphainO"]]);
@@ -50,6 +50,20 @@ async function pair() {
 }
 
 const proofFor = (rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined }) => ({ proof: proofStandIn(wrote => rule.answer(wrote)) });
+
+test("an unproven or mismatched stamp naming my own device and name is not credited while a proven one is", () => {
+  const spoof: Wrote = { act: "a.spoof", device: "mac", by: { person: "ada" } };
+  const unproven = { proof: proofStandIn("unproven") };
+  const mismatch = { proof: proofStandIn({ state: "unproven", why: "mismatch" }) };
+  const proven = { proof: proofStandIn("proven") };
+  const right = { workspace: "team" as const, device: "mac", person: "ada" };
+  strictEqual(keepsProof(spoof, { ...right, identity: unproven }), false);
+  strictEqual(keepsProof(spoof, { ...right, identity: mismatch }), false);
+  strictEqual(keepsProof(spoof, { ...right, identity: proven }), true);
+  strictEqual(proofWho("team", "ada", "mac", unproven)("ada", spoof), null);
+  strictEqual(proofWho("team", "ada", "mac", mismatch)("ada", spoof), null);
+  strictEqual(proofWho("team", "ada", "mac", proven)("ada", spoof), "ada");
+});
 
 test("a proven task keeps its author, acceptor and status report", async () => {
   const { alice, bob, meet, rule, world } = await pair();
