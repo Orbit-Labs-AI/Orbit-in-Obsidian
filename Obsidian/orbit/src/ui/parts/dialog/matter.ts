@@ -44,7 +44,7 @@ export type DialogSpec<V extends Values> = {
      * member has thought better of it, such as in the file dialog of the system, and the window stays.
      */
     readonly run: (values: V, changes: Partial<V>) => Promise<unknown>;
-    /** Cancel can be pressed while it runs: whoever wrote `run` ends the work in `onClose`. */
+    /** While it runs, Cancel stands beside it: whoever wrote `run` ends the work in `onClose`. */
     readonly stops?: true;
     readonly refuse?: (values: V) => Words | null;
   };
@@ -87,8 +87,6 @@ const words = {
   again: ["重新打开", "Open again"],
   discard: ["放弃这些内容", "Discard it"],
   cancel: ["取消", "Cancel"],
-  given: ["已放弃刚才输入的内容。", "Your unsent text was discarded."],
-  undo: ["撤销", "Undo"],
 } satisfies Record<string, Words>;
 
 const isLive = <V extends Values>(start: V | Live<V>): start is Live<V> => typeof (start as Live<V>).peek === "function";
@@ -246,18 +244,6 @@ class Matter<V extends Values> {
     this.#release();
   }
 
-  /** Gives up what was typed, at once and without a question, because it can be taken back. */
-  cancel() {
-    const typed = this.draft.changed.peek() ? this.draft.typed() : null, ground = this.#ground, owner = this.#owner, { spec } = this;
-    this.draft.discard();
-    this.pane?.leave(this, "closed");
-    if (!typed || owner.ended) return;
-    owner.own(toast(ground, { key: this.#about, text: words.given, action: { label: words.undo, onPress: () => {
-      openDialog(ground, owner, spec);
-      deskOf(ground.host).get(spec.key)?.draft.retype(typed);
-    } } }).close);
-  }
-
   /** Everything that holds now, each for itself, so that no line hides another. */
   news(): News[] {
     const { draft, spec: { save } } = this, lines: News[] = [], failure = draft.failure.value, refused = this.#held.value ? save?.refuse?.(draft.values.value) : null, both = draft.overtaken.value;
@@ -288,8 +274,8 @@ class Matter<V extends Values> {
   foot(): Child {
     const { save } = this.spec;
     return save && [
-      h(Button, { key: "cancel", label: words.cancel, blocked: this.draft.busy.value && !save.stops ? words.saving : undefined, onPress: () => this.cancel() }),
       h(Button, { key: "save", label: save.label, tone: "main", onPress: () => this.save() }),
+      save.stops && this.draft.busy.value && h(Button, { key: "cancel", label: words.cancel, onPress: () => { this.pane?.leave(this, "closed"); } }),
     ];
   }
 
