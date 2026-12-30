@@ -100,7 +100,7 @@ test("a Seat signs its log lines with its device key, so a host with keys verifi
       assert.match(seal.seal, /^[\w-]{43}$/, "the seal names the signing key");
       assert.equal(typeof seal.sig, "string", "the group carries its signature");
       const group = lines.slice(i - seal.of, i).join("\n") + "\n";
-      assert.equal(await keys.authentic("orbit/log/1\n" + group, { seal: seal.seal, sig: seal.sig! }), true);
+      assert.equal(await keys.authentic!("orbit/log/1\n" + group, { ...seal, sig: seal.sig! }), true);
       sealed += 1;
     }
   }

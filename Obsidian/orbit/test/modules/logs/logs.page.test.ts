@@ -20,9 +20,11 @@ class Page {
   readonly say: (zh: string, en: string) => string;
   constructor(screen: Screen, language: Language) { this.screen = screen; this.say = (zh, en) => language === "zh" ? zh : en; }
   static async open(t: TestContext, language: Language = "en", more = "", width = 1100): Promise<Page> {
-    const screen = await chrome.page(`${files.url}/test/modules/logs/page/index.html?lang=${language}${more}`), page = new Page(screen, language);
+    const screen = await chrome.page("about:blank");
     t.after(() => screen.close());
     await screen.size(width, 800, width < 600);
+    await screen.send("Page.navigate", { url: `${files.url}/test/modules/logs/page/index.html?lang=${language}${more}` });
+    const page = new Page(screen, language);
     await page.until("the page", () => "logs" in window && document.querySelector("#view .orbit-page") !== null);
     return page;
   }
@@ -91,7 +93,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     for (const width of [1100, 390]) {
       const page = await Page.open(t, language, "", width), { screen, say } = page;
       await page.shows(say("没有同步", "Did not sync"));
-      await page.until("the failed row in a list that knows its width", slim => {
+      await page.until(`the failed row in a list that knows its width (${width})`, slim => {
         const list = document.querySelector(".orbit-logs-beside-list [role=treegrid]");
         return !!list && list.hasAttribute("data-slim") === slim
           && document.querySelectorAll(".orbit-logs-beside-list .orbit-state-mark[data-state='failed']").length === 1;
