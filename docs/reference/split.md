@@ -215,6 +215,22 @@ Shows files and folders whose name begins with a dot, such as the instructions a
 | `true` | On this device, the file list shows files and folders that start with a dot. |
 | `false` | On this device, the file list hides files and folders that start with a dot. |
 
+### Show Orbit's folder of records (`split.show-records`)
+
+Tasks, comments, decisions and settings are kept in the folder Orbit-Ob. Orbit reads and writes them; please don't change them by hand.
+
+| Property | Value |
+| --- | --- |
+| Normal | `false` |
+| Type and limits | `boolean` |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | On this device, the file list shows Orbit's folder of records. |
+| `false` | On this device, the file list hides Orbit's folder of records. |
+
 ## Operations
 
 ### Save device-local split rules (`split.apply-local-rules`)
@@ -456,7 +472,7 @@ Explains which store root, property, place record, glob rule, hidden default, or
 | `kind` | `enum: record \| audit \| null` | Yes | Agent item kind |
 | `pane` | `string (<= 80)` | Yes | Pane ID |
 | `visible` | `boolean` | Yes | — |
-| `hiddenBy` | `enum: shown \| extension \| dot-protected \| dot-off \| dot-rule \| collapsed-kind` | Yes | — |
+| `hiddenBy` | `enum (7)` | Yes | — |
 | `summary` | `string (<= 400)` | Yes | — |
 
 ### Record a move (`split.keep-move`)
@@ -809,7 +825,7 @@ Finds a file in the pane that holds it: unfolds the pane, switches to its folder
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `pane` | `string (<= 80) \| null` | Yes | Pane ID |
-| `why` | `enum: hidden \| extension \| missing \| null` | Yes | — |
+| `why` | `enum: hidden \| records \| extension \| missing \| null` | Yes | — |
 
 #### Example
 

@@ -19,7 +19,7 @@ import { archive } from "../../../src/modules/export/markdown/archive.ts";
 import { desktopExportFiles } from "../../../src/platform/desktop/export-files.ts";
 import { saveVaultExport } from "../../../src/platform/export-files.ts";
 import { createMarkdownPlace } from "../../../src/platform/markdown-place.ts";
-import { ExportSession } from "../../../src/modules/export/session.ts";
+import { ExportSession, pdfOmissionsText } from "../../../src/modules/export/session.ts";
 import { outgo } from "../../../src/shared/outgoing.ts";
 import { join as joinText, slugs, travel } from "../../../src/shared/travel.ts";
 import { Life, screens, type Screens } from "../../../src/ui/index.ts";
@@ -466,6 +466,74 @@ test("team: private embed, private link, missing and good picture all finish in 
   assert.ok(!mdText.includes("SecretTarget") && !mdText.includes("Private/") && !mdText.includes("CANARY_PRIVATE_SECRET_BODY_999") && !mdText.includes("missing-picture"));
   assert.equal(mdOut.written.filter(p => p.endsWith(".png")).length, 1, "good picture copied once");
   assert.ok(mdOut.omissions.some(o => o.kind === "embed-missing") && mdOut.omissions.some(o => o.kind === "picture-missing"));
+});
+
+test("PDF preview and save report omitted private links, embeds and missing pictures without naming them", async t => {
+  const root = "Private/我的私人笔记.md";
+  const text = [
+    "# 我的私人笔记",
+    "",
+    "正文标记 KEEP_BODY_1。",
+    "",
+    "[[Private/另一篇私有笔记]]",
+    "",
+    "![[Private/另一篇私有笔记]]",
+    "",
+    "![[missing-private-pic.png]]",
+    "",
+  ].join("\n");
+  const h = await openHarness({
+    kind: "solo",
+    files: { [root]: text, "Private/另一篇私有笔记.md": "CANARY_PRIVATE_OTHER_BODY_77" },
+    saveDialog: async () => "/out/omissions.pdf",
+  });
+  t.after(() => h.close());
+  const life = new Life({
+    win: h.pdf.exports.ui.here.win,
+    report: () => {},
+    clock: { now: () => h.pdf.clock.now(), after: (ms, fn) => { const id = h.pdf.clock.setTimeout(fn, ms); return () => { h.pdf.clock.clearTimeout(id); }; } },
+  });
+  t.after(() => life.end());
+  const session = new ExportSession(h.module, life, [h.module.notesIn([root])[0]!], "我的私人笔记", "pdf");
+  const runSession = async (fn: () => Promise<boolean>) => {
+    const work = fn();
+    let done = false;
+    work.then(() => { done = true; }, () => { done = true; });
+    const deadline = Date.now() + 15_000;
+    while (!done && Date.now() < deadline) {
+      await h.world.run(h.world.now + 50);
+      await h.pdf.clock.advance(50);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (!done) throw new Error("session save did not settle");
+    return work;
+  };
+  for (let i = 0; i < 60 && !session.printed.peek(); i++) {
+    await h.world.run(h.world.now + 50);
+    await h.pdf.clock.advance(50);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(session.printed.peek(), "PDF preview ready");
+  const omissions = session.pdfOmissions.peek();
+  assert.ok(omissions.some(o => o.kind === "vault-link"), "private link reported");
+  assert.ok(omissions.some(o => o.kind === "embed-missing"), "private embed reported");
+  assert.ok(omissions.some(o => o.kind === "picture-missing" && o.samples.includes("missing-private-pic.png")), "missing picture reported by name");
+  assert.ok(!/另一篇私有笔记|CANARY_PRIVATE_OTHER_BODY_77|Private\//.test(JSON.stringify(omissions)), "no private title, body or path in omissions");
+  const dialogText = pdfOmissionsText(omissions);
+  assert.ok(dialogText, "dialog says what is omitted");
+  const shown = h.module.inLanguage(dialogText);
+  assert.match(shown, /Links to other notes converted to plain text \(1\)/);
+  assert.match(shown, /Embedded notes or sections could not be found \(1\)/);
+  assert.match(shown, /Images could not be loaded \(1\): missing-private-pic\.png/);
+  assert.ok(!/另一篇私有笔记|CANARY_PRIVATE_OTHER_BODY_77|Private\//.test(shown), "dialog text leaks nothing private");
+  const before = h.pdf.messages.length;
+  assert.equal(await runSession(() => session.save()), true);
+  const said = h.pdf.messages.slice(before);
+  assert.equal(said[0], "Saved as /out/omissions.pdf");
+  const notice = said.find(line => /Check these items in this PDF/.test(line));
+  assert.ok(notice, "save toast mentions omissions: " + JSON.stringify(said));
+  assert.match(notice, /Images could not be loaded \(1\): missing-private-pic\.png/);
+  assert.ok(!/另一篇私有笔记|CANARY_PRIVATE_OTHER_BODY_77|Private\//.test(notice), "save notice leaks nothing private");
 });
 
 test("PDF links modes never expose private paths or titles and omit private targets in all internalLinks modes", async t => {

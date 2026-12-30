@@ -24,7 +24,7 @@ function kindOf({ found }: Row, kinds: Kinds): Kind {
 function factOf({ found, place }: Row): Words | null {
   const at = place?.at;
   const page = at && found.file && /\.pdf$/i.test(found.file) && /^page=[1-9]\d{0,6}$/.test(at) ? Number(at.slice(5)) : null;
-  const parts = [...page === null ? [] : [fill(["第 {page} 页", "Page {page}"], { page })], ...found.matches === 0 ? [byMeaning] : []];
+  const parts = [...page === null ? [] : [fill(["第 {page} 页", "Page {page}"], { page })], ...found.matches === 0 && !found.reached ? [byMeaning] : []];
   return parts.length ? said(parts) : null;
 }
 
@@ -82,7 +82,7 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, 
   return list<Row>({
     label, place: "search.main", rows, id: row => row.id, parent: row => row.parent,
     name, title: row => row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row)),
-    after: ({ found }) => found.state && pair(found.state),
+    after: ({ found }) => found.reached ? pair(found.reached) : found.state && pair(found.state),
     sign: row => { const kind = kindOf(row, kinds); return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" }); },
     facts: [{ id: "search.place", name: ["位置", "Place"], width: 144, end: true, draw: factOf }],
     belongs: ({ place, found }) => {

@@ -145,3 +145,64 @@ test("an answer to a press stands over settings covering all corners where nothi
     }
   }
 });
+
+test("a standing notice at the bottom leaves room below pages as high as it reaches up", () => {
+  const { env, stack } = cornerToast();
+  try {
+    const doc = env.win.document, card = doc.querySelector<HTMLElement>(".orbit-toast-card")!;
+    settleIn(stack, env.ground, { banner: false, insists: true });
+    const box = card.getBoundingClientRect();
+    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), `${Math.round(env.win.innerHeight - box.top)}px`);
+    assert.ok(env.win.innerHeight - box.top >= 56, "at least the height of the notice");
+    card.remove();
+    settleIn(stack, env.ground, { banner: false, insists: true });
+    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "the room goes when no notice stands");
+  } finally {
+    env.dispose();
+  }
+});
+
+test("what arrives by itself waits for Orbit's first window and for a question of Obsidian, then stands", async () => {
+  const env = domHost(), doc = env.win.document;
+  const settle = async () => { env.flushFrames(); await new Promise(done => setImmediate(done)); env.flushFrames(); };
+  const wake = async () => { env.win.dispatchEvent(new env.win.Event("resize")); await settle(); };
+  try {
+    env.dom.resize({ width: 1100, height: 800 });
+    env.dom.css(".orbit-toast", { position: "fixed", width: "300px", height: "56px", "pointer-events": "none" });
+    env.dom.css('.orbit-toast[data-corner="below-end"]', { right: "16px", bottom: "40px" });
+    env.dom.css(".orbit-toast-card", { width: "300px", height: "56px", "pointer-events": "auto" });
+    const first = doc.createElement("div");
+    first.className = "orbit orbit-layer";
+    first.dataset.kind = "dialog";
+    const page = doc.createElement("div");
+    page.className = "orbit-setting-sheet";
+    const dialog = doc.createElement("section");
+    dialog.className = "orbit-dialog";
+    dialog.append(page);
+    first.append(dialog);
+    doc.body.append(first);
+    Object.assign(env.host, { front: () => ({ elements: [first], presses: "", bars: [], dialog: true }) });
+    const offer = toast(env.ground, { key: "ui.look.offer", text: ["Orbit 有一套自己的外观。", "Orbit has a look of its own."], arrives: true, action: { label: ["试试看", "Try it"], onPress: () => {} } });
+    await settle();
+    const card = () => doc.querySelector<HTMLElement>(".orbit-toast-card");
+    assert.equal(card()?.hasAttribute("data-waits"), true, "the arriving notice waits for the first window");
+    first.remove();
+    const container = doc.createElement("div");
+    container.className = "notice-container";
+    const question = doc.createElement("div");
+    question.className = "notice";
+    question.append(doc.createElement("button"));
+    container.append(question);
+    Object.assign(env.host, { front: () => ({ elements: [question], presses: "", bars: [], dialog: false }) });
+    doc.body.append(container);
+    await wake();
+    assert.equal(card()?.hasAttribute("data-waits"), true, "it still waits for the question of Obsidian");
+    question.remove();
+    Object.assign(env.host, { front: () => ({ elements: [], presses: "", bars: [], dialog: false }) });
+    await settle();
+    assert.equal(card()?.hasAttribute("data-waits"), false, "it stands once nothing stands before it");
+    offer.close();
+  } finally {
+    env.dispose();
+  }
+});

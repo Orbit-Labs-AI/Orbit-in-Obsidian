@@ -1,10 +1,13 @@
+// Layout in the real Obsidian: node test/modules/layout/obsidian.app.check.ts [all|alone|bar|menus|sidebar|startup|unload] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots, ...parts] = process.argv.slice(2);
+export const appParts = ["all", "alone", "bar", "menus", "sidebar", "startup", "unload"] as const;
+const { part, shots } = appCheckArgs(appParts);
 const seedFiles: Record<string, string> = {
   "Notes/plain.md": "# Plain note\n\nOrdinary body text for readable width checks.\n",
   "Notes/Weekly plan.md": "# Weekly plan\n\nMonday: count the waders.\n",
@@ -408,4 +411,4 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
   }
 });
 
-await walk(session, hand, "layout", ready, steps.filter(([name]) => !parts.length || parts.some(part => name.startsWith(`${part}:`))));
+await walk(session, hand, "layout", ready, steps.filter(([name]) => part === "all" || name.startsWith(`${part}:`)));

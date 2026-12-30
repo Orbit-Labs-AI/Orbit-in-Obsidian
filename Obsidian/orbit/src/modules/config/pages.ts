@@ -151,7 +151,7 @@ export const PAGES: readonly Page[] = [
         })
     ],
     "advanced": [
-      topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
+      topic(["split.hidden-", "split.show-"], "不显示哪些文件", "which files stay hidden"),
       topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
       topic(["split.member-folders"], "成员文件夹", "member folders"),
       topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
