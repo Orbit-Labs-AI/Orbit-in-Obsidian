@@ -59,6 +59,8 @@ A replacement **Waits for your decision**. If the passage changes, the location 
 - If the passage changed, press **Compare and replace**. Compare **This will be removed** with **This will stand there instead** character by character before pressing **Replace what stands there now**.
 - **Copy the answer** copies the original text, without any closing lines the preview added for unfinished code, formulas or comments. Copying keeps the saved answer. **Throw it away** removes it from this device.
 
+Select the change count below the answer to see which edits still apply. If you undo one of two edits in history, **Take back this change** undoes only the remaining edit. The count also updates when an undo arrives from another device.
+
 Use **Undo the answer** beside the request or reply to remove an unchanged answer. If later edits make it impossible to isolate the answer, the button disappears or Orbit explains why it can’t undo.
 
 If writing or undoing was interrupted, Orbit checks the original receipt when the file changes or a pane opens or closes. Matching words alone aren’t proof. If asked, press **Check the note**, read the passage and choose **It is there** or **It isn’t there**. This updates the record, not the note.
