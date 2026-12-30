@@ -18,7 +18,7 @@ async function applyMobile(stage: Stage, mobile: boolean, width: number, height:
   await stage.still();
 }
 
-async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, height: number, homeFolder: string): Promise<void> {
+async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, height: number): Promise<void> {
   await closeModals(stage).catch(() => {});
   await applyMobile(stage, mobile, width, height);
   const appJsonPath = join(stage.session.vault, ".obsidian", "app.json");
@@ -31,7 +31,6 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
   let appearance: Record<string, unknown> = { showRibbon: false, theme: "moonstone" };
   try { appearance = { ...appearance, ...JSON.parse(await readFile(appearancePath, "utf8")) }; } catch {}
   appearance["cssTheme"] = "";
-  appearance["showInlineTitle"] = true;
   await writeFile(appearancePath, JSON.stringify(appearance));
   await stage.hand.run(async (profile: string) => {
     const { plugins, workspace } = (window as any).app, plugin = plugins.plugins.orbit;
@@ -62,7 +61,6 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
       await app.customCss.loadTheme?.();
     }
     vault.setConfig("cssTheme", "");
-    vault.setConfig("showInlineTitle", true);
     vault.setConfig("settingsPopoutWindow", false);
     vault.setConfig("userIgnoreFilters", Array.from(new Set([...(vault.getConfig("userIgnoreFilters") || []), "Orbit-Ob/"])));
     const t = performance.timeOrigin;
@@ -95,18 +93,15 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
 
 async function prepareBackdrop(stage: Stage, reportPath: string, homeFolder: string, mobile: boolean, width: number, height: number): Promise<void> {
   await stage.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile });
-  await stage.hand.run(async (reportPath: string, homeFolder: string, mobile: boolean) => {
+  await stage.hand.run((mobile: boolean) => {
     const { app } = window as any;
-    const file = app.vault.getAbstractFileByPath(reportPath);
-    if (!file) throw new Error("no report note " + reportPath);
-    const leaf = app.workspace.getLeaf(false);
-    await leaf.openFile(file, { active: true, state: { mode: "preview", source: false } });
+    app.vault.setConfig("showInlineTitle", true);
     if (!mobile) {
       app.workspace.leftSplit?.expand?.();
       app.workspace.rightSplit?.collapse?.();
     }
-  }, reportPath, homeFolder, mobile);
-  await stage.still();
+  }, mobile);
+  await stage.openNote(reportPath, "preview");
   if (!mobile) {
     await untilLong(stage, "file explorer shows story folder", () => stage.hand.run((home: string) => [...document.querySelectorAll<HTMLElement>(".nav-folder-title")].some(t => t.getAttribute("data-path") === home), homeFolder).catch(() => false), 10_000);
     for (let turn = 0; turn < 5; turn += 1) {
@@ -156,16 +151,24 @@ async function prepareBackdrop(stage: Stage, reportPath: string, homeFolder: str
     }
   }, { homeFolder, mobile });
   await stage.still();
+  await stage.hand.until("report title above first window", (path: string) => {
+    const preview = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view");
+    const title = preview?.querySelector<HTMLElement>(".inline-title");
+    const dialog = document.querySelector<HTMLElement>(".orbit-dialog");
+    if (!preview || !title || !title.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || !dialog || title.innerText.trim() !== path.split("/").at(-1)!.replace(/\.md$/, "")) return false;
+    const r = title.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= preview.getBoundingClientRect().top && r.bottom <= dialog.getBoundingClientRect().top;
+  }, reportPath);
 }
 
 export default async function firstWindow(stage: Stage): Promise<void> {
   const at = paths(stage.language);
-  await cleanFirstStart(stage, false, 750, 640, at.home);
+  await cleanFirstStart(stage, false, 750, 640);
   await prepareBackdrop(stage, at.report, at.home, false, 750, 640);
   await stage.shot("first-window-computer", { x: 0, y: 0, width: 750, height: 640 });
 
   await closeModals(stage).catch(() => {});
-  await cleanFirstStart(stage, true, 390, 640, at.home);
+  await cleanFirstStart(stage, true, 390, 640);
   await prepareBackdrop(stage, at.report, at.home, true, 390, 640);
   await stage.shot("first-window-phone", { x: 0, y: 0, width: 390, height: 640 });
 
