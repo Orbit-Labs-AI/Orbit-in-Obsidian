@@ -63,6 +63,7 @@ export function factsOf(board: Board, fields: readonly BoardField[], layout: str
     ...(AT_END.has(id) || layout === "columns" && id === "priority") && { end: true },
     below: ({ item }) => {
       if (id === "status") return item.status === "todo" ? "omit" : "spare"
+      if (id === "assignees" && !item.assignees.length) return "omit"
       return id === "due" && !item.due && !closed(item.row) ? "omit" : undefined
     },
   }))
