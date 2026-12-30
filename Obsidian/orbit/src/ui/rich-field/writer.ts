@@ -269,7 +269,7 @@ export abstract class Writer extends Component {
       { ...options, get label() { return words.label; }, get hint() { return words.hint ?? ""; }, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send" || !!this.options.askAbout, asksAgents: this.options.asksAgents === true,
+        sends: this.action === "send" || !!this.options.askAbout, asksAgents: this.options.asksAgents ?? false,
         clock: this.clock,
         ...(this.shared.pasting ? { pasting: this.shared.pasting } : {}),
         onUpdate: (typed, update) => this.#mirror(typed, update),
