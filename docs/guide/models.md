@@ -14,6 +14,8 @@ Orbit stores the key in Obsidian Secret Storage on this device, outside the vaul
 - To change the generated name, choose **Rename**, edit **Account name** and press **Save**.
 - Choose **Enter another key**, then **Save and check** to replace a key. Orbit stops using the old key and asks again before sending content with the new one.
 
+On a computer, press **Add** beside **Your own model server**. Enter the server address, turn on **Requires an API key** if needed, and press **Save**. Saving contacts no server. If the server needs a key, use **Connect an account** and check the address under the provider name before entering the key. Otherwise you can skip connecting an account. Press **Check** on the server row to list its models, then **Choose a model**. Use **Edit** to change the address or **Remove** to forget it on this device. Remove any associated account first.
+
 For a Pi subscription, use a computer with Pi installed. Orbit has been tested with Pi 1.12.
 
 1. In Other agent programs, press Check again. Under Add a Pi subscription, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra.

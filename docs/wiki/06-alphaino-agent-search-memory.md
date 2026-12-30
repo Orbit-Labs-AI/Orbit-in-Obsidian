@@ -181,7 +181,7 @@ Before sending, Orbit reserves the highest estimate based on published prices. S
 
 ### Use your own server or search models
 
-On a computer, **Own model server** supports Ollama, LM Studio, vLLM and llama.cpp. Use HTTPS over the internet. HTTP is allowed locally or on private networks. Keys are bound to the address; keyless servers use an account without a key. Only you can check the model list. The check is free, sends no note text and grants no consent. Changing the address, key setting or list invalidates consent even if you undo the change. Removing the server from Orbit leaves it running.
+On a computer, press **Add** beside **Your own model server** to set up Ollama, LM Studio, vLLM or llama.cpp. Saving the address makes no request. Use HTTPS over the internet. HTTP is allowed locally or on private networks. If the server needs a key, verify the address under **Connect an account**. Keys are bound to that address. A keyless server needs no separate account. Only you can press **Check** to request the model list. The check is free, sends no note text and grants no consent. Changing the address, key setting or list invalidates consent even if you undo the change. **Remove** leaves the server running.
 
 For local search, **Check the local search model** opens **Find by meaning on this device**. **Check size on Hugging Face** fetches metadata only. Check the size on **Agree and download**. Orbit checks the license and free space, verifies SHA-256 and tests EmbeddingGemma 2 with two sample texts. The model is downloaded separately and cached outside the vault. Orbit refuses vault caches and symbolic links.
 

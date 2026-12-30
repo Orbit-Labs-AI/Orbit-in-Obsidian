@@ -133,7 +133,7 @@ test("sentence formatting handles every placeholder, plural, list length, and va
     locked: true,
     wrote: { act: "a1", at: Date.UTC(2026, 11, 3), by: { kind: "person", id: "linche", name: "林澈" }, device: "d1" },
   });
-  assert.ok(locked?.[0].includes("林澈") && locked?.[0].includes("12 月 3 日"));
+  assert.ok(locked?.[0].includes("林澈") && locked?.[0].includes("12月3日"));
   assert.ok(locked?.[1].includes("3 Dec"));
 
   const suggested = teamSuggestionWords(lang!, { value: "en", from: "person", locked: false, wrote: null, team: "zh-CN" });
@@ -643,7 +643,7 @@ test("lockWords formats the lock date in local time rather than UTC (ui-42)", ()
     wrote: { act: "a1", at: localMorning, by: { kind: "person", id: "u1", name: "Ada" }, device: "d1" },
   });
   assert.ok(words);
-  assert.match(words[0], /12 月 29 日/);
+  assert.match(words[0], /12月29日/);
   assert.match(words[1], /29 Dec/);
 });
 

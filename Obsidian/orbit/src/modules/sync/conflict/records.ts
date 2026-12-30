@@ -5,10 +5,13 @@ import {
 } from "../../../contracts/conflict.ts";
 import { fileRegister, registeredFiles, type FileRegister } from "../../../contracts/document.ts";
 import { askingAgain, livePrivacy, transferGuard, type Guard } from "../../../contracts/guard.ts";
+import { identityReads } from "../../../contracts/identity.ts";
 import {
   digest, files, Refusal, same, type By, type Context, type Eye, type Key, type Look, type Rec, type Revision, type Speaker, type Stamp, type Tx, type Values,
 } from "../../../kernel/index.ts";
 import { canonical, compare, oneLine, plain, shorten } from "../../../shared/old.ts";
+import { watchPoint } from "../../../shared/points.ts";
+import { creditedBy } from "../../../shared/record-credit.ts";
 import { legacyConflict } from "./legacy.ts";
 
 type Row = Rec<typeof conflicts>;
@@ -51,10 +54,10 @@ function evidence(issue: ConflictIssue) {
   return { kind: issue.kind, at, preview: shorten(oneLine(excerpt), conflictLimits.line) };
 }
 
-function alternatives(row: Row, eye: Look, solo: boolean) {
+function alternatives(row: Row, eye: Look, nameOf: (stamp: Stamp) => string | null) {
   const picks: Found["picks"][number][] = [];
   function add(choice: ConflictChoice, stamp: Stamp | null) {
-    picks.push({ choice, by: { person: solo ? null : stamp?.by?.person ?? null, device: stamp?.device ?? null, at: stamp?.at ?? null } });
+    picks.push({ choice, by: { person: stamp ? nameOf(stamp) : null, device: stamp?.device ?? null, at: stamp?.at ?? null } });
   }
   if (row.choice) add(row.choice, eye.wrote(conflicts, row.key, "choice"));
   for (const open of row.$.open) {
@@ -72,6 +75,9 @@ function round(row: Row, path: string) {
 
 export function records(context: Context, source: Pick<ConflictFiles, "local"> | undefined) {
   const solo = context.workspace.kind === "solo";
+  const identity = watchPoint(context, identityReads);
+  context.defer(identity.dispose);
+  const nameOf = solo ? () => null : creditedBy(context, () => identity.now);
   const vault = context.has(files) ? context.use(files) : undefined;
   let guard: Guard | undefined, register: FileRegister | undefined, access: AccessReads | undefined;
   context.defer(context.items(accessReads, items => { access = items.find(item => item.module === "access")?.code; }));
@@ -128,7 +134,7 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
     if (row.choice && !row.$.open.length) return;
     const target = place(row, eye, row.$.private);
     if (!target) return;
-    const picks = alternatives(row, eye, solo);
+    const picks = alternatives(row, eye, nameOf);
     const stamp = round(row, target.path);
     const receipt = eye.get(conflictReceipts, receiptKey(row.key));
     const state = !target.ready || !picks ? "waiting" : picks.length ? "competing" : receipt?.binding === stamp ? "retry" : "open";

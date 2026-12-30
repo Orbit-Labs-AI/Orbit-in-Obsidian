@@ -2,9 +2,9 @@ import { groupings, happened, here, listActivity, markSeen, origins, periods, th
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { files, Refusal, type Context, type Draw, type Item, type Name, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
-import { localDay } from "../../shared/day.ts";
+import { clockText, dateWords, localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, choiceMenu, menu, mount, Page, pair, screens, sentence, state,
+  AlertBar, asWritten, Button, dayWords, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, choiceMenu, menu, mount, Page, pair, screens, sentence, state,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -22,7 +22,7 @@ const words = {
   concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
   many: ["“{title}”及其他 {more} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], untitled: ["没有标题", "Untitled"],
-  at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
+  at: ["时间", "Time"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
   none: ["还没有动态", "Nothing has happened yet"], first: ["修改一篇笔记、新建一项任务或写一条评论，这里就会出现第一行。", "Edit a note, create a task or write a comment, and the first line appears here."],
   noneNew: ["上次查看之后没有新变化", "Nothing new since your last visit"], noFit: ["没有符合的动态", "Nothing fits"], all: ["显示全部动态", "Show everything"],
   reading: ["正在往前读取…", "Reading further back…"], further: ["再往前找", "Search further back"], late: ["{name}还在读取，其余已经列出。", "{name} is still being read; everything else is here."],
@@ -110,12 +110,9 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
 
     // What a line says
 
-    const zh = () => language.value === "zh", format = (at: string | Date, how: Intl.DateTimeFormatOptions): Words => [new Intl.DateTimeFormat("zh-CN", how).format(new Date(at)), new Intl.DateTimeFormat("en", how).format(new Date(at))];
-    const clock = (at: string) => format(at, { hour: "2-digit", minute: "2-digit", hour12: false });
-    const dayWords = (day: string): Words => {
-      const now = context.now(), today = localDay(now);
-      return day === today ? words.today : day === localDay(now - 86_400_000) ? words.yesterday : format(`${day}T12:00:00`, { month: "long", day: "numeric", weekday: "long", ...day.slice(0, 4) !== today.slice(0, 4) && { year: "numeric" } });
-    };
+    const zh = () => language.value === "zh", today = () => localDay(context.now());
+    const clock = (at: string) => asWritten(clockText(at));
+    const date = (at: string) => dateWords(localDay(at), { base: today() });
     const nameOf = (by: Listed["by"]): Words => {
       if (by?.person.startsWith(GIT)) return asWritten(by.person.slice(GIT.length));
       return authorLabel(nameAuthor(by, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: identity.value, nameOf: id => stay.nameOf(id) }));
@@ -133,7 +130,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     };
     const facts: readonly Fact<Row>[] = [
       { id: "where", name: words.where, width: 200, draw: ({ line }) => line.under && asWritten(line.under) },
-      { id: "at", name: words.at, width: 104, end: true, draw: ({ line }) => group.value === "day" ? clock(line.at) : listed([format(line.at, { month: "short", day: "numeric" }), clock(line.at)]) },
+      { id: "at", name: words.at, width: 104, end: true, draw: ({ line }) => group.value === "day" ? clock(line.at) : listed([date(line.at), clock(line.at)]) },
     ];
     const idOf = (row: Row) => row.id, wholeOf = (row: Row) => row.whole, shut = (row: Row) => !row.parts ? false : row.line.item ? true : "press" as const, unread = ({ line }: Row) => line.fresh;
     const headOf = ({ line }: Row): string => group.value === "day" ? localDay(line.at) : group.value === "who" ? line.by ? whoOf(line) : line.from : line.place ?? "";
@@ -215,7 +212,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
         const all: readonly Together[] = gathered(drawn, weigh(things.events, stay));
         rows = all.flatMap((line): Row[] => [{ id: line.key, whole: null, line, parts: line.parts.length }, ...line.parts.map(part => ({ id: `${line.key} ${part.line}`, whole: line.key, line: part, parts: 0 }))]);
         heads = [...new Map(rows.filter(row => !row.whole).map(row => [headOf(row), row.line]))].map(([id, line]) => ({
-          id, more: "", name: under === "day" ? dayWords(id) : under === "who" ? line.by ? nameOf(line.by) : who(line) ?? words.unknown : placeOf(id || null),
+          id, more: "", name: under === "day" ? dayWords(id, today()) : under === "who" ? line.by ? nameOf(line.by) : who(line) ?? words.unknown : placeOf(id || null),
         }));
       }
       if (reel.answer && reel.more && !reel.reading && rows.length < FULL && fills < FILLS) { fills++; life.frame(() => { reel.older(); }); }
@@ -247,7 +244,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
           partial && sentence(words.gaps, {}),
         ],
         foot: answer && (reel.reading || reel.more && rows.length < FULL || begins) && h(FootLine, {}, [
-          reel.reading ? sentence(words.reading, {}) : begins && sentence(fill(words.before, { day: format(gap!, { month: "long", day: "numeric" }) }), {}),
+          reel.reading ? sentence(words.reading, {}) : begins && sentence(fill(words.before, { day: date(gap!) }), {}),
           reel.more && !reel.reading && rows.length < FULL && h(Button, { label: words.further, onPress: () => { reel.older(); } }),
         ]),
       }, !answer && !rows.length ? !failed && h(LoadingState, { shape: "rows", count: 8 }) : !rows.length ? !reel.more && nothing() : list<Row>({

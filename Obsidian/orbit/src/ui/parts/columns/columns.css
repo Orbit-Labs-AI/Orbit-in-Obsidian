@@ -448,6 +448,10 @@
   }
 
   @media (hover: none) {
+    .orbit-columns-main .orbit-tooltip {
+      align-items: start;
+    }
+
     .orbit-columns-entry {
       padding-block: 0.55em;
     }
