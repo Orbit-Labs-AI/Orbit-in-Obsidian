@@ -3,6 +3,7 @@ import { comments, mostPassages, threads } from "./comment.ts";
 import { privacy } from "./context-privacy.ts";
 import { registeredFiles } from "./document.ts";
 import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./ask.ts";
+import { messages, type MessageKey } from "./message-records.ts";
 import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
@@ -20,6 +21,7 @@ export const sourceKinds = [
   "around",
   "note",
   "thread",
+  "message",
   "task",
   "project",
   "memory",
@@ -91,7 +93,10 @@ export type ContextPacket = Of<typeof contextPacket>;
 /** What gives this is asked at the beginning of each reading, the function about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
 export type Takes = () => (line: Discussion["lines"][number]) => boolean;
 /** Somebody who reads: what he may do, and at once what he sees at this moment. */
-export type Reader = Speaker & Pick<Look, "get"> & { readonly speaker?: Speaker };
+export type Reader = Speaker & Pick<Look, "get"> & {
+  readonly speaker?: Speaker;
+  unposted?(message: MessageKey): boolean;
+};
 export const sourceStates = {
   same: { zh: "没有变化", en: "Unchanged" },
   changed: { zh: "读过之后改过", en: "Changed since it was read" },
@@ -183,7 +188,7 @@ export const contextModule = contract({
     zh: "为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。",
     en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.",
   },
-  reads: [comments, passages, projects, registeredFiles, tasks, threads],
+  reads: [comments, messages, passages, projects, registeredFiles, tasks, threads],
   operations: { checkSources, readDiscussion, recordPrivacy },
   points: [privacy, packer, beside],
   gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],

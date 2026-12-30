@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { comments, createComment, deleteComment, deleteThread, replyTo, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
-import { readDiscussion, recordPrivacy } from "../../../src/contracts/context.ts";
+import { checkSources, readDiscussion, recordPrivacy } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { getFile } from "../../../src/contracts/document.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { inboxModule } from "../../../src/contracts/inbox.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
+import { createMessage, getMessage, messageModule } from "../../../src/contracts/message.ts";
 import { createProject, getProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, getTask, tasks, ties, type FileKey, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, Refusal, updateSettings, type Guard, type Key } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import { makeAsk, openHarness } from "./harness.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { makeAsk, openHarness, proofIdentity } from "./harness.ts";
 
 const privacy = { tags: ["context.privacy", "context.pack"] };
 const budget = { tags: ["context.budget", "context.pack"] };
@@ -40,6 +43,39 @@ for (const op of [getFile, getTask, getProject]) {
     assert.doesNotMatch(JSON.stringify(packet), /Hidden|Sensitive/);
   });
 }
+
+test("a colleague's message is read only by the addressed agent and loses standing when access changes", privacy, async t => {
+  const deny = new Set<string>();
+  const env = await openHarness({
+    workspace: "team", shared: true, guard: guardFor(deny),
+    extra: [
+      proofIdentity("me", proofStandIn("proven")),
+      { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
+      { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
+    ],
+  });
+  t.after(env.close);
+  const bob = env.orbit.as({ person: "bob" }, "window");
+  const text = "Which harbour?\n北港还是南港？", title = "Dock plan";
+  const { out: { message } } = await env.world.finish(bob.call(createMessage, {
+    title, text, to: [{ to: "agent", person: "me", agent: "alphaino" }],
+  }));
+  const ask = makeAsk(text, [item(message)], { asker: "bob", toPerson: "me" });
+  const packet = await env.pack(ask);
+  assert.deepEqual(packet.sources.map(s => [s.address, s.kind, s.title, s.text, s.private]), [[message, "message", title, text, false]]);
+  const sources = packet.sources.map(({ address, revision }) => ({ address, revision }));
+  const standing = (as = env.bot) => env.world.finish(as.call(checkSources, { sources })).then(({ out }) => out.sources[0]);
+  assert.deepEqual(await standing(), { title, state: "same" });
+  const other = env.orbit.as({ person: "me", agent: { id: "scout" } }, "agent");
+  const hidden = await env.pack(makeAsk("?", [item(message)], { agent: "scout" }), 8_000, other);
+  assert.equal(hidden.sources.length, 0);
+  assert.doesNotMatch(JSON.stringify(hidden), /Dock plan|北港/);
+  assert.deepEqual(await standing(other), { title: null, state: "not-allowed" });
+  assert.equal(env.isCurrent(packet), true);
+  deny.add(getMessage.id);
+  assert.equal(env.isCurrent(packet, "publishing"), false);
+  assert.equal((await env.pack(ask)).sources.length, 0);
+});
 
 test("a missing note and one hidden from the agent have identical answers", privacy, async t => {
   const hidden = new Set<string>(), env = await openHarness({ guard: guardFor(new Set(), hidden) });
@@ -561,7 +597,7 @@ test("trashed tasks and odd addresses are omitted cleanly without leaking delete
     ["project:nope", "gone"],
     ["comment:nope", "gone"],
     ["thread:nope", "gone"],
-    ["message:x", "unsupported"],
+    ["message:x", "not-allowed"],
   ] as const) {
     const packet = await env.pack(makeAsk("?", [item(address as Key)]));
     assert.equal(packet.sources.length, 0, address);
