@@ -138,12 +138,23 @@ export interface Guard {
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
+  privacyLive?(path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
   attestOutgoing?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
   incomingInfo?(path: string): IncomingHoldInfo | null;
   going: Inspect;
   coming: Inspect;
+}
+
+const retryLater: Name = { en: "Try again in a moment.", zh: "请稍后再试。" };
+
+export const askingAgain = (words: Name): Name => ({ en: `${words.en} ${retryLater.en}`, zh: `${words.zh}${retryLater.zh}` });
+
+export async function livePrivacy(guard: Guard | undefined, path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>> {
+  const scope = guard?.privacy(path) ?? "unknown";
+  if (scope !== "unknown" || !guard?.privacyLive) return scope;
+  return await guard.privacyLive(path, signal);
 }
 
 export const transferGuard = point<null, Guard>({
