@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { projects } from "../../../src/contracts/project.ts";
+import { tasks } from "../../../src/contracts/task.ts";
 import type { RecordProof } from "../../../src/contracts/identity.ts";
 import { test } from "node:test";
-import type { Answer, Found, Place } from "../../../src/contracts/search.ts";
+import type { Answer, Found, Place, ItemSource } from "../../../src/contracts/search.ts";
 import { fileKinds } from "../../../src/contracts/search.ts";
 import { chips, filters } from "../../../src/modules/search/page/chips.ts";
 import type { Screen } from "../../../src/kernel/index.ts";
 import { hasTerms, keys, start, title } from "../../../src/modules/search/page/field.ts";
-import { findRows, finds, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
+import { findRows, finds, tablesOf, openAt, type Row } from "../../../src/modules/search/page/finds.ts";
 import { coverage, foot, meaningLabel, meaningNote, nothing } from "../../../src/modules/search/page/foot.ts";
 import { chooseKind } from "./picker.ts";
 import { h, mount, Page, state, type Entries, type Words } from "../../../src/ui/index.ts";
@@ -213,4 +215,12 @@ test("work-90: a find that nobody signed carries the quiet sign once, of whateve
     assert.equal(marked(found(kind), { ...none, state: "unknown", why: "loading" }), false, kind);
     assert.equal(marked({ ...found(kind), id: "second", parent: kind }, { ...none, state: "unproven", why: "unsigned" }), false, "a further passage of the same find");
   }
+});
+
+test("work-90: a module that can't load takes only its own finds out of the check", { tags: ["search.items"] }, async () => {
+  const source = (tables: ItemSource["tables"]): ItemSource => ({ tables, entries: () => [], watch: () => () => {} });
+  const found = await tablesOf([
+    { load: async () => source([projects]) }, { load: () => Promise.reject(new Error("broken")) }, { load: async () => source([projects, tasks]) },
+  ]);
+  assert.deepEqual(found.map(table => table.id), [projects.id, tasks.id]);
 });

@@ -1,6 +1,6 @@
 import { openItem } from "../../../contracts/detail.ts";
-import { openPlace, type Found, type Place } from "../../../contracts/search.ts";
-import type { Key, Of, Stay } from "../../../kernel/index.ts";
+import { openPlace, type Found, type ItemSource, type Place } from "../../../contracts/search.ts";
+import type { AnyCollection, Key, Of, Stay } from "../../../kernel/index.ts";
 import type { RecordProof } from "../../../contracts/identity.ts";
 import { asWritten, Chip, fill, h, list, Native, needsUnprovenSign, pair, ProofMark, sentence, type From, type Words } from "../../../ui/index.ts";
 
@@ -98,6 +98,12 @@ function excerpt(place: Place) {
       el.append(place.excerpt.slice(start));
     },
   });
+}
+
+/** A module that can't load costs only the signs of its own finds. */
+export async function tablesOf(sources: readonly { load(): Promise<ItemSource> }[]): Promise<readonly AnyCollection[]> {
+  const loaded = await Promise.allSettled(sources.map(source => source.load()));
+  return [...new Set(loaded.flatMap(one => one.status === "fulfilled" ? one.value.tables : []))];
 }
 
 const name = ({ found }: Row) => found.title || found.file || found.item || found.kind;

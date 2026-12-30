@@ -6,7 +6,7 @@ import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, s
 import { filters } from "./chips.ts";
 import { history } from "./empty.ts";
 import { hasTerms, keys, start, title } from "./field.ts";
-import { findRows, finds, open, type Kind, type Row } from "./finds.ts";
+import { findRows, finds, tablesOf, open, type Kind, type Row } from "./finds.ts";
 import { exitLabel, foot, nothing, type Meaning, type Status } from "./foot.ts";
 
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["搜索遇到问题，请重试。", "Search failed. Try again."];
@@ -26,7 +26,7 @@ export const page: Draw = (screen, stay) => {
     }));
     const tables = state<readonly AnyCollection[]>([]), identity = state<IdentityReads | undefined>(undefined);
     life.own(stay.items(itemSources, items => {
-      void Promise.all(items.map(item => item.load())).then(sources => { if (!life.ended) tables.value = [...new Set(sources.flatMap(source => source.tables))]; }, () => {});
+      void tablesOf(items).then(found => { if (!life.ended) tables.value = found; });
     }));
     life.own(stay.items(identityReads, ([item]) => { identity.value = item?.code; }));
     const proofOf = (item: Key) => {
