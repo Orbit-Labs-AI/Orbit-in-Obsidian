@@ -39,7 +39,10 @@ export const sampleModule: Module = { of: sample, load: async () => ({ default: 
   return {
     operations: {
       openList: input => ui().open(listView, input),
-      look: () => { const { note } = ui(); return { note: note.value && { ...note.value } }; },
+      look: () => {
+        const { note, notes } = ui(), picked = notes.picked();
+        return { note: note.value && { ...note.value }, words: picked?.spans.map(({ from, to }) => picked.text.slice(from, to)) ?? [] };
+      },
       openSide: () => ui().open(sideView),
       refuse: async () => { throw refusal(); },
       break_: async () => { throw new Error("broken on purpose"); },
