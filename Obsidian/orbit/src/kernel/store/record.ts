@@ -127,6 +127,10 @@ export interface Past {
   }>;
 }
 export interface Archive extends Past {
+  recordHistory<C extends AnyCollection>(of: C, key: KeyOf<C>): AsyncIterable<{
+    readonly changes: readonly { readonly stamp: Stamp; readonly change: Change }[];
+    readonly coverage: "more" | "complete" | "incomplete";
+  }>;
   said<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>): Promise<{
     readonly act: ActId; readonly did: string; readonly by: By; readonly at: string; readonly device: string; readonly words: string;
   } | null>;

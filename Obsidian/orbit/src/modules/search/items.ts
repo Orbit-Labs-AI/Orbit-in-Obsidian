@@ -140,8 +140,8 @@ export class SearchItems {
         return null;
       }
       if (reuse && !this.#watches.has(source)) this.#watches.set(source, source.watch(() => this.#invalidate()));
-      const { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, said, past, may } = eye;
-      const reader: Eye = { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, said, past, may, signal };
+      const { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, said, past, recordHistory, may } = eye;
+      const reader: Eye = { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, said, past, recordHistory, may, signal };
       const rows: Row[] = [];
       for await (const row of source.entries(reader, all ? "all" : "shared", path => this.#to.closed(path))) {
         if (signal.aborted) return null;
