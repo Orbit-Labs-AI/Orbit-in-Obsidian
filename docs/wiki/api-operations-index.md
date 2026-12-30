@@ -49,7 +49,7 @@ Orbit listens only on loopback, using the first program's saved port or a port a
 
 A plan may group several changes for approval. Check each step: some may already have run while others wait for a decision or an earlier result. If the reply includes a `plan` ID, use `read` to call `tool.get-steps` with that ID in the same session. Do not send the change again. If no plan is available yet, ask the person to check Orbit and inspect the affected item before trying again. In the same session, the same request ID and arguments identify a retry while the change runs and for 5 minutes after it finishes. After that, or after Orbit restarts, the request counts as new.
 
-Skills are instructions, not a connection. Orbit adapts the Markdown files in `Obsidian/orbit/skills/` to the workspace, active modules and language. Agents can request a skill through help. To save the starter file, choose **Instructions for outside agents** in **Other programs**.
+Skills are instructions, not a connection. Orbit adapts the Markdown files in `Obsidian/orbit/skills/` to the workspace, active modules and language. Agents can request a skill through help. To save the starter file, choose **Save** beside **Instructions for outside agents** in **Other programs**.
 
 ## Command-line requests
 
