@@ -57,7 +57,7 @@ sequenceDiagram
   L->>G: Back up approved changes on a separate branch
 ```
 
-Lin opens **Review sync conflicts** or the prompt on the sync page. The card names her devices and marks the words that differ. If exactly one version matches the file, it comes first, under **In the file now**. If she has kept writing, **Now in the note** shows the newest text. She can **Open side by side**, then choose **Keep what is in the file**, **Use the other version** or **Keep both**.
+Lin opens **Review sync conflicts** or the prompt on the sync page. The card names each device it knows and marks the words that differ. If exactly one version matches the file, it comes first, under **In the file now**. If she has kept writing, **Now in the note** shows the newest text. She can **Open side by side**, then choose **Keep what is in the file**, **Use the other version** or **Keep both**.
 
 Orbit rechecks the passage and her edit rights, saves a [local copy](#protection-guard) and replaces only the disputed text. Her laptop backs up approved changes to Git. To recover a sentence from before either edit, she opens **Show the history of this note** and compares a saved version with the current note.
 
