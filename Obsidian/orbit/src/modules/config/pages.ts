@@ -301,7 +301,8 @@ export const PAGES: readonly Page[] = [
       {
         "id": "files",
         "level": "main",
-        "name": { zh: "归档、回收站与附件", en: "Archive, trash and attachments" }
+        "name": { zh: "归档、回收站与附件", en: "Archive, trash and attachments" },
+        "parts": [{ "part": "lifecycle.care" }]
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
