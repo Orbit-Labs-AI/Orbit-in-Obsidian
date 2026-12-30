@@ -23,7 +23,7 @@ import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
 import { fill, inLanguage, pair, type Words } from "../words.ts";
-import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
+import { blockEmbedAt, insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
 import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
@@ -350,7 +350,11 @@ export class Shell extends Component {
     this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
       if (!file) return;
       const line = this.#linkLineOf(editor);
-      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.host.language, this.#choose);
+      const entries = this.#lines("editor", line ? { path: file.path, line } : { path: file.path });
+      const from = editor.getCursor("from"), marker = editor.getLine(from.line).indexOf("![[");
+      const at = marker >= 0 && from.line === editor.getCursor("to").line
+        ? blockEmbedAt(editor.getValue(), editor.posToOffset({ line: from.line, ch: marker })) : null;
+      intoMenu(menu, arrange(at ? [...entries, ...this.#lines("editor-embed", { file: file.path, at })] : entries), this.host.language, this.#choose);
     }));
   }
   override onunload() {
