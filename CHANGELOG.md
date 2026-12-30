@@ -13,12 +13,22 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Changed
+
+- Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+
 ### Fixed
 
+- If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
+- The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
+- Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
+- After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
+- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
+- In task lists, long names stay on one line, and unassigned tasks no longer reserve an empty line. The day and the person stay close to the task title, even on a tablet, and a group heading adds no indentation.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
 - In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
@@ -31,9 +41,20 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
+- In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
+- Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
+- When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
+- In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
+- While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
+- In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
+- The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
+- Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
+- With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
+- The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

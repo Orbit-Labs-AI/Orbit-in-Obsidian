@@ -1,5 +1,5 @@
 import { piCompany, piModelOf, piProvider } from "../../contracts/crew.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, spending, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
   AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
@@ -182,7 +182,7 @@ function useOf({ cost, requests, read, written, atMost }: Spent) {
 }
 
 const MonthUse = component({
-  id: "model-month", name: ["本月用量", "This month’s usage"], purpose: ["按模型和账号列出本月估算的费用。", "Lists estimated cost this month by model and account."], props: parts, ...quiet,
+  id: "model-month", name: pair(spending.name), purpose: ["按模型和账号列出本月估算的费用。", "Lists estimated cost this month by model and account."], props: parts, ...quiet,
 }, ui => {
   const { stay } = ui.props.peek(), usage = state<Usage | null>(null), trouble = state<Words | null>(null);
   ui.life.own(stay.answer(listUsage, {}, answer => { usage.value = answer; }, () => { trouble.value = failed; }));

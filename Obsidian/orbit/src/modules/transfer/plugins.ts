@@ -1,4 +1,5 @@
 import type { LegacyEdition } from "../../contracts/transfer.ts";
+import { RETIRED_V001_PLUGIN_IDS } from "../../shared/install-preflight.ts";
 
 export const TEAM_LEGACY_PLUGINS = [
   "orbit-identity", "orbit-board", "orbit-decisions", "orbit-comments", "orbit-notify",
@@ -12,7 +13,6 @@ export const PERSONAL_LEGACY_PLUGINS = [...PERSONAL_CORE_PLUGINS, ...PERSONAL_OP
 export const ALL_LEGACY_PLUGINS = [...new Set<string>([...TEAM_LEGACY_PLUGINS, ...PERSONAL_LEGACY_PLUGINS])] as const;
 export const TEAM_ONLY_PLUGINS = new Set<string>(["orbit-identity", "orbit-decisions", "orbit-comments", "orbit-sync"]);
 export const PERSONAL_ONLY_PLUGINS = new Set<string>(["orbit-personal", "orbit-pdf"]);
-export const RETIRED_V001_PLUGIN_IDS = new Set<string>(["orbit-service", "orbit-core-service"]);
 
 
 export const isLegacyPluginId = (id: string) => ALL_LEGACY_PLUGINS.includes(id) || RETIRED_V001_PLUGIN_IDS.has(id);

@@ -252,7 +252,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 </p>
 <!-- markdownlint-enable MD033 -->
 
-**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. When a change was lost with its device, a person or an agent can stop waiting for it once; what depended on it is shown and keeps a mark.
+**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. If the device will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows later changes without the missing ones, and the item stays marked incomplete. An agent needs approval.
 
 Every record that you may erase has **Erase for good…** at the end of its **More** menu, apart from Delete, which only moves things to the trash.
 

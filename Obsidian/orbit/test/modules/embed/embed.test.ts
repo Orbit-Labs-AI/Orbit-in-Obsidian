@@ -720,6 +720,7 @@ test("embed.open-picker opens the item picker dialog, respects scope, inserts ch
       default: implement(fakeSearch, () => ({
         gives: {
           "fakesearch.tasks": {
+            tables: [],
             entries: (_eye, scope) => {
               seenScopes.push(scope);
               const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
@@ -887,6 +888,7 @@ test("embed.open-picker and embed.picker reject mismatched paths or missing care
       default: implement(fakeSearch, () => ({
         gives: {
           "fakecaret.tasks": {
+            tables: [],
             entries: () => [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }],
             watch: () => () => {},
           },
@@ -1248,6 +1250,7 @@ test("embed.picker rechecks scope and invalidates stale private rows when a note
           gives: {
             "fakereg.register": reg,
             "fakereg.tasks": {
+              tables: [],
               entries: (eye, scope) => {
                 const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
                 return scope === "all" && eye.readPrivate()

@@ -133,7 +133,11 @@ try {
       await hand.until("the chat guide card closes", () => ![...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover']:not([data-leaving])")].some(one => one.getClientRects().length > 0));
     }
     await pressNamed(hand, "Connect an account", ".workspace-leaf.mod-active", "连接账号");
-    await hand.until("the account dialog", () => Boolean(document.querySelector(".orbit-dialog")) && document.body.innerText.includes("API 密钥"));
+    await hand.until("the account dialog lists its providers", () => {
+      const dialog = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(one => one.getClientRects().length > 0).at(-1);
+      const text = dialog?.innerText ?? "";
+      return text.includes("API 密钥") && text.includes("钥匙串") && text.includes("Google") && text.includes("Anthropic");
+    });
     const accountText = await hand.run(() => ([...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(one => one.getClientRects().length > 0).at(-1)?.innerText ?? "").replace(/\s+/g, " "));
     assert.ok(accountText.includes("API 密钥") && accountText.includes("钥匙串"), "account dialog names the key and the keychain: " + accountText.slice(0, 400));
     assert.ok(accountText.includes("Google") && accountText.includes("Anthropic"), "account dialog lists providers: " + accountText.slice(0, 400));

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { emptyPackedGuide, packBytes, packGuide } from "../../../scripts/guide-pack.ts";
 import { drivers } from "../../../src/contracts/agent.ts";
+import { propertyModule } from "../../../src/contracts/property.ts";
 import { getHelp, isSideEffectFreeRead, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import { agentEntry, collection, contract, flag, give, key, offer, one, operation, shape, text, writes } from "../../../src/kernel/index.ts";
@@ -119,6 +120,21 @@ const harbourContract = contract({
   collections: [syncState],
   operations: { readSample, askSample, personOnlySample, silentSample, driverSendsSample, teamOnlySample, screenOpen, clipCopy },
   gives: [give(drivers, { id: "harbour.driver", feature: "harbour.read", data: { agent: "harbour-bot", sends: driverSendsSample } })],
+});
+
+test("the vault care skill submits the exact property preview and waits for approval in Orbit", { tags: ["tool.skills", "property.normalize-all"] }, () => {
+  const skill = "look-after-vault";
+  for (const language of ["en", "zh"] as const) {
+    const served = serveSkill(skill, bundledSkillTexts[skill]![language], {
+      language, workspace: "solo", isOn: id => id === "document" || id === propertyModule.id,
+      noteOf: id => id === propertyModule.id ? propertyModule.skill?.[language] : undefined,
+    });
+    assert.ok(served);
+    assert.doesNotMatch(served.text, /without asking|不必先问/);
+    assert.match(served.text, language === "en"
+      ? /property\.list-changes.*choice.*property\.tidy-all.*wait.*(?:confirm|approv).*Orbit/i
+      : /property\.list-changes.*choice.*原样.*property\.tidy-all.*等.*Orbit.*确认/);
+  }
 });
 
 test("tool.help and tool.skills serve active catalogue, permissions, filtering, skills and pagination", { tags: ["tool.help", "tool.skills"] }, async () => {
