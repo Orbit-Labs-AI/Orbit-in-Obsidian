@@ -266,16 +266,18 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
     const inlineTitle = (pane: PaneConfig): Cell => {
       const label: Words = [pane.name.zh, pane.name.en];
       if (!shared.yes) return label;
-      return h(EditableWord, {
-        name: W.paneName,
-        value: label,
-        change: {
-          slip: close => h(PaneRename, {
-            initial: stay.say(pane.name),
-            onSave: trimmed => stay.call(updatePane, { action: "update", pane: pane.id, name: { zh: trimmed, en: trimmed } }),
-            onClose: close,
-          }),
-        },
+      return sentence(["{name}", "{name}"], {
+        name: h(EditableWord, {
+          name: W.paneName,
+          value: label,
+          change: {
+            slip: close => h(PaneRename, {
+              initial: stay.say(pane.name),
+              onSave: trimmed => stay.call(updatePane, { action: "update", pane: pane.id, name: { zh: trimmed, en: trimmed } }),
+              onClose: close,
+            }),
+          },
+        }),
       });
     };
 
