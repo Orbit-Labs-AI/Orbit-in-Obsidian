@@ -1,9 +1,11 @@
 import {
   storeDiagnostics,
+  storeHealthChanged,
   storeInspection,
   storeModule,
   type StoreInspection,
 } from "../../contracts/store.ts";
+import { diagnostic } from "../../contracts/system.ts";
 import { implement, type Line, type Lines } from "../../kernel/index.ts";
 import { createStoreErase } from "./erase/index.ts";
 import { storeState } from "./logs-source.ts";
@@ -46,6 +48,7 @@ function drawStoreState(
 export default implement(storeModule, context => {
   const getInspection = (): StoreInspection => context.use(storeInspection);
   const solo = context.workspace.kind === "solo";
+  context.hear(diagnostic, ({ step }) => { if (step === "store.aside" || step === "store.newer") context.emit(storeHealthChanged, null); });
   const erase = createStoreErase(context);
 
   return {

@@ -69,6 +69,8 @@ export const card = shape({
   until: maybe(named(seenActs, heardRoom.keys)),
   /** Devices among `gone` that had been confirmed here. Only of these does `until` also vouch for what it names; of any other it just says what had been seen. */
   knew: maybe(list(keyText, 500)),
+  /** Unsigned 20-char seal.sums present in the founder's solo vault at team founding, bound once under this device's signature. */
+  brought: maybe(list(text(20), 50_000)),
   settles: maybe(list(text(100), 100)),
 });
 export type Card = Of<typeof card>;
@@ -94,6 +96,7 @@ export const known = collection({
     home: maybe(keyText),
     self: flag(),
     autoName: maybe(flag()),
+    broughtChecked: maybe(flag()),
     beforeJoin: maybe(text(80)),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
@@ -185,10 +188,10 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const refreshed = ["home", "self", "autoName", "beforeJoin", "until", "card", "agents", "heard", "conflict"] as const;
+const refreshed = ["home", "self", "autoName", "broughtChecked", "beforeJoin", "until", "card", "agents", "heard", "conflict"] as const;
 const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
 const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
-const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "until", "card", "agents", "heard", "kept", "conflict"] });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "broughtChecked", "beforeJoin", "answer", "whose", "gone", "until", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -258,6 +261,7 @@ export const openIdentity = operation({
   feature: "identity.overview",
   does: "read",
   agent: "may",
+  opens: "page",
   name: { zh: "打开身份与设备", en: "Open identity and devices" },
   what: { zh: "显示我、我的 Agent 和我的设备。", en: "Shows me, my agents and my devices." },
   input: invitationInput,
@@ -346,6 +350,7 @@ export const update = operation({
   writes: [refreshList],
   refuses: { over: identityRefusals.over },
   says: ({ called, device }, language) => language === "zh" ? `改名为“${called ?? device ?? ""}”` : `Change the name to "${called ?? device ?? ""}"`,
+  saysField: "called",
 });
 
 export const updateAgent = operation({

@@ -33,5 +33,16 @@
     "copyright": [
       "Copyright (c) 2026 Steph Ango (@kepano)"
     ]
+  },
+  {
+    "name": "llama.cpp",
+    "version": "b13805",
+    "usedIn": "Obsidian/orbit/src/platform/desktop/llama-builds.ts",
+    "data": "Official prebuilt binaries (llama-server and the libraries it loads), not bundled: downloaded at the person’s request when the computer has no llama.cpp, checked against the SHA-256 in the source, kept outside the vault and never updated. The build for Windows includes libomp.dll of LLVM OpenMP under the Apache License v2.0 with LLVM Exceptions; its licence text comes with the build.",
+    "sources": [
+      "https://github.com/ggml-org/llama.cpp/releases/tag/b13805"
+    ],
+    "license": "MIT",
+    "licenseUrl": "https://github.com/ggml-org/llama.cpp/blob/master/LICENSE"
   }
 ]

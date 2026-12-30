@@ -241,7 +241,8 @@
             "identity.status",
             "identity.devices",
             "identity.trust",
-            "identity.remove-device"
+            "identity.remove-device",
+            "guard.found-team"
           ],
           "says": "What the name is used for; name this device, say that another one is yours after comparing its code, take a lost one off."
         },
@@ -1983,7 +1984,12 @@
           "from": [
             "flow"
           ],
-          "owns": []
+          "owns": [
+            "flow.exception",
+            "flow.gate",
+            "flow.rule",
+            "flow.template"
+          ]
         },
         {
           "id": "yes",
@@ -2671,7 +2677,8 @@
           "owns": [
             "search.filters",
             "search.operators",
-            "search.order"
+            "search.order",
+            "search.hops"
           ]
         },
         {
@@ -3007,7 +3014,8 @@
           ],
           "owns": [
             "metrics.statistics",
-            "metrics.layout"
+            "metrics.layout",
+            "metrics.metric-pages"
           ]
         },
         {
@@ -3041,7 +3049,8 @@
             "metrics.agent-writing",
             "metrics.outside-words",
             "metrics.personal-changes",
-            "metrics.keywords"
+            "metrics.keywords",
+            "metrics.measure"
           ],
           "says": "The rules that change how one reads the number; each definition stands in the reference."
         },
@@ -3749,7 +3758,7 @@
         "en": "How do I give somebody a task, and who says that it is done?",
         "zh": "怎样把任务交给别人，由谁说它做完了？"
       },
-      "lines": 60,
+      "lines": 72,
       "old": [
         "tasks"
       ],
@@ -3832,6 +3841,20 @@
           "owns": [
             "project.people"
           ]
+        },
+        {
+          "id": "gates",
+          "en": "Pass a project gate",
+          "zh": "通过项目关口",
+          "for": "team",
+          "from": [
+            "flow",
+            "flow-gate"
+          ],
+          "owns": [
+            "flow-gate.enforce"
+          ],
+          "says": "Who approves, who may waive, and what switches rules off."
         }
       ]
     },
@@ -4430,7 +4453,9 @@
           "zh": "开始团队设置",
           "for": "maintainer",
           "from": [],
-          "owns": [],
+          "owns": [
+            "guard.found-team"
+          ],
           "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
         },
         {

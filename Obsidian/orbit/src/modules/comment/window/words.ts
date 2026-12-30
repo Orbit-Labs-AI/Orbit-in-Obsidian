@@ -86,7 +86,7 @@ export const words = {
   makeTask: both(labels.task),
   copied: ["已复制", "Copied"],
   missingComment: ["找不到这条评论。它可能已经删除，或者你看不到它。", "This comment can’t be found. It may have been deleted, or you may not be able to see it."],
-  moreActions: ["更多操作", "More actions"],
+  moreActions: ["更多", "More"],
   deleteComment: ["删除评论", "Delete comment"],
   deleteThread: ["删除整段讨论", "Delete thread"],
   restore: ["恢复", "Restore"],

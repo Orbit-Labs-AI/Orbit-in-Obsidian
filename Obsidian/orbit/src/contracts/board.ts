@@ -385,6 +385,7 @@ export const createView = operation({
   input: shape({ name: called, of: maybe(text(40)), view: boardView, shared: share }), output: written,
   writes: [writes(views, { create: true }), writes(ownViews, { create: true })],
   says: ({ name, shared }, language) => `${language === "zh" ? `保存视图“${name}”` : `Save the view ${name}`}${shared ? `${language === "zh" ? "，" : ", "}${toEverybody.yes[language]}` : ""}`,
+  saysField: "name",
   refuses: { taken, unnamed, today: noToday, "no-kind": noKind, "not-shared": { zh: "个人空间没有团队共享视图", en: "A personal workspace has no shared team views" }, private: onlyMine },
   example: { input: { name: "To the printer", view: { layout: "list", filters: { project: ["project:guide"], status: ["todo", "in-progress"] }, group: "assignees" } } },
 })
@@ -399,6 +400,7 @@ export const updateView = operation({
   }), output: written,
   writes: [writes(views, { fields: ["name", ...viewFields] }), writes(ownViews, { fields: ["name", ...viewFields] })],
   says: saysView({ zh: "修改视图", en: "Change the view" }),
+  saysField: "name",
   refuses: { taken, unnamed, today: noToday, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, private: onlyMine, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
 })
 const deletes = { feature: "board.shared-views", does: "write", agent: "may", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
@@ -515,6 +517,7 @@ export const createMemberNote = operation({
     "not-written": { zh: "无法写入成员任务笔记，请检查目标路径后重试", en: "Could not write the member board note; check the folder and try again" },
   },
   says: ({ name, person: who }, language) => language === "zh" ? "生成成员任务笔记：" + (name || who) : "Create member board note for " + (name || who),
+  saysField: "name",
 })
 
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, picture: true, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
@@ -560,8 +563,8 @@ export const boardModule = contract({
   points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
-    way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
-    way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),
+    way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban", direct: true, menuOrder: 10 }),
+    way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban", direct: true, menuOrder: 10 }),
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
     touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,

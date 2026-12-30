@@ -69,6 +69,9 @@ test("a saved view keeps every choice, also that only the title is shown and tha
   deepStrictEqual(["filters", "fields"].map(field => field in viewOf(me.get(views, key)!)), [false, false])
   deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes"])
   deepStrictEqual(unsupportedIn({ layout: "canvas" }).map(one => one.en), ["canvas layout"])
+  deepStrictEqual(unsupportedIn({ layout: "columns", swimlane: "priority" }), [])
+  deepStrictEqual(unsupportedIn({ layout: "table", swimlane: "priority" }).map(one => one.en), ["swimlanes"])
+  deepStrictEqual(unsupportedIn({ layout: "list", swimlane: "priority" }).map(one => one.en), ["swimlanes"])
 })
 
 test("a view has a name of its own, neither one that is there already nor that of a view which is always there", async () => {

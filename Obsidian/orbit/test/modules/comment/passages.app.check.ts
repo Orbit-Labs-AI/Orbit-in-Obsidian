@@ -1,14 +1,17 @@
+// Comment passages in the real Obsidian: node test/modules/comment/passages.app.check.ts [default|recovery] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
-import { chooseStatus, pressCommentAction, useCommentDialog } from "./surfaces.ts";
+import { chooseStatus, pressCommentAction, pressThreadBack, useCommentDialog } from "./surfaces.ts";
 
 const NOTE = "Notes/Harbour.md";
 const BODY = "# Harbour Fees\n\nThe **fee** is 40 crowns for every boat.\n\nBoats leave before *noon* in winter.\n\n- [ ] Paint the mast\n- Count the ropes\n\nThe last paragraph stays as it is.\n";
 const SOLO = /\b(?:member|colleague|sign in|log ?in)\b|成员|同事|登录/i;
-const shots = process.env["ORBIT_SHOTS"];
+export const appParts = ["default", "recovery"] as const;
+const { part, shots } = appCheckArgs(appParts);
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 const ADD = ["补充另一处原文", "Add another passage"], TAKE = ["就是这处", "It's this one", "It’s this one"], HERE = ["加进这段讨论", "Add it to this thread"], AGAIN = ["重新选择原文", "Choose the passage again"];
 
@@ -139,12 +142,12 @@ async function run(): Promise<void> {
       return {
         actions: actions.map(el => el.getAttribute("aria-label") ?? el.textContent?.trim()),
         oneRow: row.length > 0 && Math.max(...row.map(r => r.top)) < Math.min(...row.map(r => r.bottom)),
-        back: visible(".orbit-thread-head").some(el => ["全部讨论", "All threads"].includes(el.textContent!.trim())),
+        back: !visible(".orbit-thread-head").some(el => ["全部讨论", "All threads"].includes(el.textContent!.trim())) && visible(".orbit-thread-foot-extra").some(el => ["更多", "More"].includes(el.textContent!.trim())),
       };
     });
     assert.ok(atRest.actions.length <= 4, "at most four discussion actions including Send: " + JSON.stringify(atRest.actions));
     assert.ok(atRest.oneRow, "the discussion actions stand in one row");
-    assert.ok(atRest.back, "the way back is in the thread header");
+    assert.ok(atRest.back, "the way back is in the foot menu, not the thread header");
     await picture(session, "2-rest");
     await press(session, ["2 passages", "2 处原文"]);
     const thread = await until(session, "the thread shows both passages", now => now.entries === 1 && now.passages.length === 2 && now.passages.every(({ note }) => !note));
@@ -241,7 +244,7 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["全部讨论", "All threads"]);
+    await pressThreadBack(session);
     await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
@@ -370,9 +373,17 @@ async function recovery(): Promise<void> {
     await session.launch({ enableOrbit: true });
     await openNote(session);
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await session.host.eval(async () => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    for (const end = Date.now() + 8_000; Date.now() < end && await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role() !== "maintainer"); ) await sleep(50);
+    assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role()), "maintainer");
     await session.host.eval(async (folder: string) => {
       const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
-      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } });
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } }, { press: orbit.press() });
       await orbit.still();
     }, NOTE.split("/")[0]!);
     await command(session);
@@ -390,6 +401,6 @@ async function recovery(): Promise<void> {
     await session.close();
   }
 }
-if (process.argv.includes("--recovery")) await recovery();
+if (part === "recovery") await recovery();
 else await run();
 console.log("comment passages: ok");

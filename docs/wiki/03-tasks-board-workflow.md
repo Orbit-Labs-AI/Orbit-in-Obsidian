@@ -231,9 +231,11 @@ Voting, deciding and reopening are not in this table: only a person can do them 
 
 ## Review (`review`)
 
-A review carries a note through rounds until somebody approves it. Press **Submit for review** and choose who reviews it, by when, and whether **One approval is enough** or **Everybody has to approve**. One line above the note says how it stands, whose turn it is and by when, and that line is never written into the file.
+A review carries a note through rounds until somebody approves it. Press **Submit for review** and choose who reviews it, by when, and whether **One approval is enough** or **Everybody has to approve**. Instead of naming reviewers you can choose **Sign-off seats** and press **Add a seat**: each seat has a **Seat name**, **How many** people fill it, and **Members who may fill it**, **Or a group**, or **Maintainers may fill it too**. One line above the note says how it stands, whose turn it is and by when, and that line is never written into the file.
 
 The reviewer presses **Approve** for the version on the screen, or **Request changes** with a reason, and the note goes back to whoever asked. The author presses **Mark revised** and the next round begins. **Give back** says that a reviewer cannot do it this time, and whoever asked may invite somebody else. **Withdraw** ends a request that is no longer needed and keeps the earlier rounds.
+
+With seats, one approval fills one seat, also when its author could fill several; Orbit uses the largest possible matching, so two people fill two seats in either approval order. The round's submitter, the person whose agent submitted it, the person who first asked or asked again in a later round, agents and a member who left the team fill no seat. A reviewer who gives the review back is no longer waited for in that round until somebody asks them again. Every seat shows who fills it and whom it waits for, and only people who can fill a waiting seat find the review in their Inbox. A changed text asks every seat again, and requesting changes begins the next round with the same seats. Earlier reviews keep the one-approval or everybody rule they were judged by, and `review.check` names the rule that applies.
 
 Orbit keeps the text of every version somebody judged and compares it with the present one. A later edit therefore shows by itself: the state becomes **Approved, changed since**, and the approved text is still there to read, without Git. Properties named in the settings may change without ending an approval; every other change of text or properties does.
 
@@ -270,7 +272,7 @@ Approving, requesting changes and reopening are not in this table: only a person
 
 The calendar puts every task and decision with a date on its day, in **Month**, in **Week** or, on a phone, in a list by day. Overdue items come first. A crowded day or the items without a date can be unfolded, and a task can be made on a day. Drag a task, or the day on which a decision is looked at again, to another day, use the keyboard, or choose a date from the menu. **Undo** restores the previous date, and a locked item says why it cannot move.
 
-**My reminders** opens the Inbox with the dated items first. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
+**My reminders** opens the Inbox with the dated items first. On a computer a bell stands in the status bar while a reminder is unread; it carries no number and says how many on pointing. An open task reminds from three days before its day, on the day, and every day while it is overdue. One message a day names the only thing due or counts the dates in each stage, and it stays until it is opened or closed; a setting switches it off. After hours or days of sleep there is one message about today, not one for each day that was missed.
 
 **Chinese holidays** marks public holidays and adjusted workdays, and one switch hides both the marks and the explanation. **Save to vault** writes what has a date as an `.ics` file for another calendar, all of it, only yours or one project; private tasks stay out, and the dialog says how many.
 
@@ -288,7 +290,7 @@ Input, results and refusals are in the [calendar reference](../reference/calenda
 
 ## Projects (`project`)
 
-A project gathers the tasks, notes, folders and repositories of one goal. A name is enough; folders and GitHub repositories are optional. Its page shows what the project is for, its tasks with what comes next, its notes, folders, decisions and repositories, and whether it is archived. It opens from the board, from a task, from the menu of a folder and from a link.
+A project gathers the tasks, notes, folders and repositories of one goal. A name is enough; folders and GitHub repositories are optional. Its page shows what the project is for, its tasks with what comes next, its notes, folders, decisions and repositories, and whether it is archived. It opens from the board, from a task, from the menu of a folder and from a link. A project can also be bound to a flow template, so finishing a task, closing the project or publishing a note waits at a gate that says what is missing and who can approve it (see [Automations](#automations-flow)).
 
 **Folders** binds up to fifty folders to a project, **GitHub repositories** several repositories with a branch and a folder for publications. Only confirmed shared folders can be bound; the archive, hidden folders and Orbit's own folders are left out. A project follows its folder when an authorized person moves or renames it, and a move that an agent asks for needs a confirmation.
 
@@ -335,6 +337,8 @@ An automation is one sentence on this device: what starts it and what your agent
 
 Each event asks once, also after a crash. What could not start within a day is skipped and says why, and one automation asks at most twenty times a day. **What automations did** lists each run as **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. What agents and automatic steps do, what was undone and what is private starts nothing.
 
+A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version, later changes count for new projects or explicit upgrades, and a bound template guards task completion, project close and note publishing with a gate that says what is missing and who can approve it. A maintainer writes templates in a team, the project lead or a maintainer binds one, and only a person approves a step, sends it back or grants the named emergency member's time-limited exception with its reason and follow-up task. Rules of the form “when this happens, post that notice” are declared by the project lead; they run through the ordinary gate with the setter's rights, fire at most once per event and switch themselves off with a notice after three steps in a chain. Steps are in [Let something happen by itself](../guide/automate.md).
+
 ### What an agent can do
 
 | Purpose | Operations |
@@ -348,7 +352,9 @@ Turning an automation on, changing it and deleting it are not in this table: the
 
 **Statistics** counts writing, tasks, comments, decisions and reviews over a period and compares it with the one before. Choose a number and follow it over 7, 30, 90 or 365 days; **All numbers** opens the whole set, and **Customize** arranges, hides and restores the widgets on this device. **Copy as CSV** takes the daily rows out.
 
-Every number comes with its definition. **What counts** names what is counted, and an agent reads the same list of definitions. A day without data is shown as missing, never as a measured zero, and an estimate is labelled **Estimated**. A module that is switched off takes its numbers along.
+From the page menu, **Metric pages** composes pages of metric questions; a saved page keeps only the questions and the places of its tiles, and opening it asks again. Personal pages stay on this computer, and shared pages are published for the whole workspace.
+
+Every number comes from one dictionary, each with its name in both languages, version, unit, aggregation, allowed splits, sources and visibility; **What counts** names what is counted, and an agent reads the same definitions. A figure carries one of five states — known, nothing to divide by, incomplete with bounds, its source module off, or unknown — and only a known figure is shown as a number; the other four are never shown as zero. A total for several people is withheld while fewer than four people count, and an individual value is visible only to that person. **Explain** beside a figure shows its formula, definition version, counted numerator and denominator and what is missing, and **Forecast** estimates P50 and P85 completion days from 28 or 56 days of delivery throughput. A day without data is shown as missing, never as a measured zero, and an estimate is labelled **Estimated**. A number whose source module is switched off is shown as such, never as zero.
 
 **Words** separates what you typed, what an agent wrote, what came from outside and what was changed in bulk. **Activity score** puts writing, work outside the editor, checks, tasks and rhythm into one figure and shows its parts, weights, daily limit and points beside it.
 
@@ -362,6 +368,8 @@ In a personal workspace the figures are yours and your agents'. In a team you sw
 | --- | --- |
 | Read the numbers of a period, with the one before | `metrics.list` |
 | Read what each number counts | `metrics.list-definitions` |
+| Query a metric, explain it or forecast completion | `metrics.query`, `metrics.explain`, `metrics.forecast` |
+| Read saved metric pages | `metrics.page-list`, `metrics.page-get` |
 | Open the statistics at a period or a day | `metrics.open` |
 | Read the figures of a member | `metrics.by-member` |
 | Count the commits that Git has not given yet | `metrics.run-count` |

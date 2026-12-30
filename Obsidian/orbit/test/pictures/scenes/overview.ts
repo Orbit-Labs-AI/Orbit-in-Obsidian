@@ -1,0 +1,52 @@
+import { CHAT, VIEW, type Stage } from "../kit.ts";
+import { alone, answer, asks, passages, paths, TODAY, work } from "../story.ts";
+import { GAP } from "../plates.ts";
+
+const SIDE = 360, MAIN = 780, ROW = 60;
+
+export default async function overview(stage: Stage): Promise<void> {
+  const at = paths(stage.language), tell = stage.say.bind(stage);
+  await alone(stage);
+  const { project } = await work(stage);
+  await stage.at("2026-11-17T16:20:00");
+  const { thread } = await stage.call("comment.create", { on: { passages: [await stage.passage(at.report, passages(stage.language).low)] }, text: tell("空斑出现在哪几个样方？", "Which quadrats have the bare patches?") });
+  await stage.at("2026-11-17T16:21:00");
+  await stage.agent("comment.reply", { thread, text: tell("7 个：B2-02、03、05、06、08、09 和 10。都在低潮线。", "Seven of them: B2-02, 03, 05, 06, 08, 09 and 10, all on the low shore.") }, (await stage.call("comment.get", { thread })).revision);
+  await stage.at(TODAY);
+
+  await stage.size(SIDE + 16, 1000);
+  await stage.openNote(at.report);
+  await stage.bare();
+  const comment = (atLeast = 0) => stage.dialog("overview-comment", () => stage.call("comment.open", { thread }), SIDE, atLeast), card = await comment();
+
+  await stage.model();
+  await stage.size(MAIN, 760);
+  await stage.openNote(at.report);
+  await stage.bare();
+  const last = await stage.ask(asks(stage.language), at.report, 340, [at.gale, at.second]);
+  last.say(answer(stage.language));
+  last.end();
+  await stage.hand.until("the answer", (chat: string, words: string) => document.querySelector<HTMLElement>(chat)?.innerText.includes(words), CHAT, tell("还不能写成定论", "Not proven yet"));
+  await stage.still();
+  const needed = 760 + await stage.hidden(CHAT);
+
+  await stage.board("list", { filters: { project: [project] } });
+  const list = await stage.whole(VIEW, SIDE, needed - GAP - card + ROW), least = card + GAP + list.height;
+  await stage.shot("overview-tasks", list);
+
+  await stage.size(MAIN, least);
+  await stage.openNote(at.report);
+  await stage.hand.run((chat: string) => {
+    const { workspace } = (window as any).app, others: any[] = [];
+    workspace.iterateAllLeaves((leaf: any) => { if (leaf.getRoot() === workspace.rightSplit && /^orbit/.test(leaf.view.getViewType()) && !leaf.view.containerEl.matches(chat)) others.push(leaf); });
+    for (const leaf of others) leaf.detach();
+    workspace.rightSplit.expand();
+  }, CHAT);
+  await stage.still();
+  const high = await stage.clear(MAIN, least);
+  await stage.size(MAIN, high);
+  const hidden = await stage.hidden(CHAT);
+  if (hidden) throw new Error(`${hidden} px of the answer are out of view at a height of ${high} px`);
+  await stage.shot("overview-note", { x: 0, y: 0, width: MAIN, height: high });
+  if (high > least) await comment(high - GAP - list.height);
+}

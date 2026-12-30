@@ -1,5 +1,5 @@
-import { getIdentity, update } from "../../../contracts/identity.ts";
-import type { Gesture } from "../../../kernel/index.ts";
+import { getIdentity, join, update } from "../../../contracts/identity.ts";
+import type { Gesture, Stay } from "../../../kernel/index.ts";
 import { h, PlainField, popover, state, type From, type Words } from "../../../ui/index.ts";
 import type { Doing } from "./commenting.ts";
 
@@ -12,13 +12,20 @@ export interface Asking extends Doing {
 
 const label: Words = ["你的名字", "Your name"];
 
+export async function commitName(stay: Stay, name: string, options: { readonly press: Gesture | undefined }): Promise<void> {
+  const next = name.trim();
+  if (!next) return;
+  if (stay.workspace.kind === "team") await stay.call(join, { name: next }, options);
+  else await stay.call(update, { called: next }, options);
+}
+
 export async function sayName({ stay, from, pressed }: Asking): Promise<unknown> {
   const { out: { called } } = await stay.call(getIdentity, {}), value = state(called);
   return popover({
     title: label, head: "heard",
     draw: close => h(PlainField, {
       label, value, kind: "words", place: "slip", first: true,
-      onCommit: (name, event) => stay.call(update, { called: name.trim() }, pressed(event)),
+      onCommit: (name, event) => commitName(stay, name, pressed(event)),
       onDone: () => close(),
     }),
   })(from);

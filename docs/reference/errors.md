@@ -12,17 +12,17 @@ Refusal codes declared by the kernel and by module operations.
 | `busy` | Several runs are active. Try again when one finishes. | 18 |
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
 | `changed` | The record or the selected version has changed since you reviewed it. | 40 |
-| `conflict` | Choose between the competing values before approving this record. | 2 |
-| `erased` | This record was permanently erased and cannot be restored. | 1 |
+| `conflict` | Choose between the competing values before approving this record. | 3 |
+| `erased` | This record was erased for good and cannot be restored. | 1 |
 | `failed` | Orbit could not save this private file. | 4 |
 | `forbidden` | rights cannot be checked | 0 |
 | `full` | There is not enough storage space on this device to save this file. Free space and try again. | 2 |
 | `incomplete` | Part of this record is missing. Wait for it before deciding. | 0 |
-| `invalid` | Only team settings can be locked or unlocked. | 4 |
+| `invalid` | Only team settings can be locked or unlocked. | 6 |
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
 | `missing` | The record is not here. | 42 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
-| `not-allowed` | This setting is locked by the team. | 23 |
+| `not-allowed` | This setting is locked by the team. | 26 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
 | `on-its-way` | The record or part of its content has not reached this device yet. | 5 |
 | `over` | This operation ended. | 25 |
@@ -30,7 +30,7 @@ Refusal codes declared by the kernel and by module operations.
 | `plan-changed` | The plan changed or expired. Check it again. | 0 |
 | `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 48 |
 | `reused` | Another request already used this key. | 5 |
-| `stale` | The action no longer matches the current state. Check the latest version and try again. | 15 |
+| `stale` | The action no longer matches the current state. Check the latest version and try again. | 16 |
 | `too-large` | This file is larger than 20 MB and cannot be attached. | 3 |
 | `too-long` | The operation exceeded its time limit. | 5 |
 | `too-many` | This run has reached the limit for private proposals. | 18 |
@@ -62,11 +62,14 @@ Refusal codes declared by the kernel and by module operations.
 | `alone` | [`memory.share`](memory.md) | You are alone in this workspace, so there is nobody to share it with |
 | `already-applied` | [`agent.apply-proposal`](agent.md) | This proposed change was already handled |
 | `already-applied` | [`agent.dismiss-proposal`](agent.md) | This proposed change was already handled |
+| `already-approved` | [`flow.approve`](flow.md) | This step is already satisfied |
 | `already-approved` | [`review.approve`](review.md) | This version is already approved. Only a person can reopen an unchanged note. |
 | `already-approved` | [`review.submit`](review.md) | This version is already approved. Only a person can reopen an unchanged note. |
 | `already-asked` | [`review.submit`](review.md) | This note is under review already. Whoever asked can change the people and the day. |
 | `already-asking` | [`agent.ask-back`](agent.md) | This request already has a question waiting for an answer |
+| `already-bound` | [`flow.bind-template`](flow.md) | The project is bound to another version; choose upgrade to move it |
 | `already-submitted` | [`task.submit`](task.md) | It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again. |
+| `already-team` | [`guard.found-team`](guard.md) | This Git repository already is a team workspace. Clone it and choose “Somebody new” when you open it. |
 | `always-asks` | [`tool.create-approval`](tool.md) | This kind of change needs your yes every time |
 | `anchors-off` | [`task.add-passages`](task.md) | Passages can’t be read or kept now. Nothing was written. |
 | `anchors-off` | [`task.create`](task.md) | Passages can’t be read or kept now. Nothing was written. |
@@ -202,6 +205,7 @@ Refusal codes declared by the kernel and by module operations.
 | `competing` | [`decision.vote`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `conflict` | [`component.add-row`](component.md) | This row may have been added already. Look at the table before you add it again. |
 | `conflict` | [`docmodel.patch`](docmodel.md) | It cannot be told whether an earlier attempt was written. |
+| `conflict` | [`flow.grant-exception`](flow.md) | A conflict is open, so no exception can be granted |
 | `cross-person` | [`agent.start-part`](agent.md) | A request from another person cannot be split into multiple Swarm subtasks. |
 | `cut` | [`docmodel.patch`](docmodel.md) | only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen. |
 | `damaged` | [`search.list-excerpts`](search.md) | This file is damaged and can't be read |
@@ -244,6 +248,8 @@ Refusal codes declared by the kernel and by module operations.
 | `denied` | [`forge.update-item`](forge.md) | GitHub doesn’t let this account do this here. |
 | `denied` | [`guard.hand-over-maintainers`](guard.md) | Only the verified super administrator can appoint or remove maintainers. |
 | `denied` | [`guard.keep-erases`](guard.md) | Only a verified maintainer can sign accepted erases. |
+| `denied` | [`metrics.page-get`](metrics.md) | A personal metric page is visible only to its owner. |
+| `denied` | [`metrics.page-set`](metrics.md) | A personal metric page is visible only to its owner. |
 | `denied` | [`sync.resolve-conflict`](sync.md) | You cannot change this file. Both versions are kept. |
 | `depth-limit` | [`agent.start-part`](agent.md) | Swarm subtasks can be nested at most two levels deep and cannot be split further. |
 | `details-changed` | [`memory.merge`](memory.md) | The details have changed since they were read. Read them again |
@@ -379,6 +385,8 @@ Refusal codes declared by the kernel and by module operations.
 | `in-conflict` | [`docmodel.patch`](docmodel.md) | this note contains a merge conflict. Choose which version to keep before making other edits. |
 | `in-review` | [`forge.publish-note`](forge.md) | It is waiting for review. Publish it once it is approved. |
 | `invalid` | [`docmodel.patch`](docmodel.md) | An edit lacks something or says too much. |
+| `invalid` | [`flow.save-template`](flow.md) | A template needs at least one step, unique step IDs, and a required count no larger than the approvers |
+| `invalid` | [`flow.set-rule`](flow.md) | A template needs at least one step, unique step IDs, and a required count no larger than the approvers |
 | `invalid` | [`mention.ask`](mention.md) | A request doesn’t match its digest |
 | `invalid` | [`mention.store-sending`](mention.md) | A request doesn’t match its digest |
 | `invalid` | [`task.add-passages`](task.md) | Select at least one passage. |
@@ -540,6 +548,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-folder` | [`project.create`](project.md) | There is no such folder |
 | `no-folder` | [`project.open-new`](project.md) | There is no such folder |
 | `no-footnote` | [`cite.update-citation`](cite.md) | The note has no such footnote. |
+| `no-git` | [`guard.found-team`](guard.md) | A team workspace needs a Git remote, and this vault has none yet. Create a Git repository and connect a remote first. |
 | `no-group` | [`identity.delete-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-group` | [`identity.update-group`](identity.md) | There is no such group, or its record hasn’t arrived. |
 | `no-headings` | [`compose.split`](compose.md) | This note has no headings to split at. |
@@ -558,7 +567,10 @@ Refusal codes declared by the kernel and by module operations.
 | `no-kind` | [`board.open`](board.md) | No module that shows it is on |
 | `no-label` | [`forge.update-item`](forge.md) | The repository has no such label. |
 | `no-link` | [`card.update`](card.md) | This line is not a link that stands alone. |
+| `no-metric` | [`metrics.explain`](metrics.md) | There is no such metric. See metrics.list-definitions. |
+| `no-metric` | [`metrics.forecast`](metrics.md) | There is no such metric. See metrics.list-definitions. |
 | `no-metric` | [`metrics.list`](metrics.md) | There is no such metric. See metrics.list-definitions. |
+| `no-metric` | [`metrics.query`](metrics.md) | There is no such metric. See metrics.list-definitions. |
 | `no-name` | [`auth.create-account`](auth.md) | Give the account a name. |
 | `no-name` | [`auth.update-account`](auth.md) | Give the account a name. |
 | `no-name` | [`memory.create`](memory.md) | Say what it is about |
@@ -635,6 +647,8 @@ Refusal codes declared by the kernel and by module operations.
 | `no-option` | [`decision.vote`](decision.md) | There is no such option |
 | `no-own-words` | [`decision.vote`](decision.md) | Answers in one's own words aren't allowed here |
 | `no-page` | [`detail.open-new`](detail.md) | No page belongs to this operation |
+| `no-page` | [`metrics.page-get`](metrics.md) | There is no such metric page. |
+| `no-page` | [`metrics.page-set`](metrics.md) | There is no such metric page. |
 | `no-passage` | [`comment.add-passage`](comment.md) | The passage that was chosen isn’t on this device any more; choose it again |
 | `no-passage` | [`comment.create`](comment.md) | The passage that was chosen isn’t on this device any more; choose it again |
 | `no-person` | [`memory.create`](memory.md) | Nobody is known by that ID. For somebody without an account write people/NAME |
@@ -658,6 +672,8 @@ Refusal codes declared by the kernel and by module operations.
 | `no-plan` | [`tool.open-plan`](tool.md) | These changes aren’t on this device |
 | `no-plan` | [`tool.undo-steps`](tool.md) | These changes aren’t on this device |
 | `no-project` | [`calendar.export`](calendar.md) | Choose a project. |
+| `no-project` | [`flow.bind-template`](flow.md) | The project cannot be found |
+| `no-project` | [`flow.set-rule`](flow.md) | The project cannot be found |
 | `no-project` | [`memory.create`](memory.md) | This project can't be found |
 | `no-project` | [`memory.rename-subject`](memory.md) | This project can't be found |
 | `no-project` | [`memory.replace`](memory.md) | This project can't be found |
@@ -672,6 +688,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-properties` | [`property.update`](property.md) | This workspace writes no properties into notes |
 | `no-properties` | [`property.update-people`](property.md) | This workspace writes no properties into notes |
 | `no-reader` | [`search.list-excerpts`](search.md) | Orbit can't read this kind of file yet |
+| `no-reason` | [`flow.grant-exception`](flow.md) | An exception needs a reason |
 | `no-reason` | [`review.send-back`](review.md) | Say what should change when you request changes. |
 | `no-reference` | [`cite.add-citation`](cite.md) | There is no such reference. |
 | `no-reference` | [`cite.delete-reference`](cite.md) | There is no such reference. |
@@ -689,9 +706,12 @@ Refusal codes declared by the kernel and by module operations.
 | `no-run` | [`property.get-run`](property.md) | This device doesn't know of this tidying |
 | `no-run` | [`property.undo-tidy`](property.md) | This device doesn't know of this tidying |
 | `no-run` | [`template.undo`](template.md) | This device doesn't know of this use. |
+| `no-samples` | [`metrics.forecast`](metrics.md) | There are no positive throughput samples to forecast from. |
 | `no-selection` | [`task.from-selection`](task.md) | Select a passage in the note first |
 | `no-source` | [`memory.create`](memory.md) | Say where it comes from, with the exact words that stand there |
 | `no-source` | [`memory.replace`](memory.md) | Say where it comes from, with the exact words that stand there |
+| `no-step` | [`flow.approve`](flow.md) | This template has no such step |
+| `no-step` | [`flow.send-back`](flow.md) | This template has no such step |
 | `no-target` | [`review.approve`](review.md) | Name a note path, file key or review key. |
 | `no-target` | [`review.check`](review.md) | Name a note path, file key or review key. |
 | `no-target` | [`review.give-back`](review.md) | Name a note path, file key or review key. |
@@ -703,6 +723,10 @@ Refusal codes declared by the kernel and by module operations.
 | `no-target` | [`review.submit`](review.md) | Name a note path, file key or review key. |
 | `no-target` | [`review.update`](review.md) | Name a note path, file key or review key. |
 | `no-target` | [`review.withdraw`](review.md) | Name a note path, file key or review key. |
+| `no-template` | [`flow.approve`](flow.md) | There is no such flow template |
+| `no-template` | [`flow.bind-template`](flow.md) | There is no such flow template |
+| `no-template` | [`flow.grant-exception`](flow.md) | There is no such flow template |
+| `no-template` | [`flow.send-back`](flow.md) | There is no such flow template |
 | `no-template` | [`layout.apply-team-layout`](layout.md) | No team sidebar layout offer has been published yet. |
 | `no-template` | [`template.create-note`](template.md) | There is no such template. |
 | `no-template` | [`template.get`](template.md) | There is no such template. |
@@ -713,6 +737,8 @@ Refusal codes declared by the kernel and by module operations.
 | `no-time` | [`memory.replace`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-time` | [`memory.update`](memory.md) | Write a stretch of time as time/2026-12, time/2026-W52 or time/2026-12-29 |
 | `no-user` | [`forge.update-item`](forge.md) | GitHub knows no such user. Nobody was asked. |
+| `no-version` | [`metrics.explain`](metrics.md) | This metric has no such version. |
+| `no-version` | [`metrics.query`](metrics.md) | This metric has no such version. |
 | `no-view` | [`board.list`](board.md) | This view can't be found |
 | `no-view` | [`board.open`](board.md) | This view can't be found |
 | `no-view` | [`detail.open`](detail.md) | No module that shows it is on |
@@ -720,6 +746,7 @@ Refusal codes declared by the kernel and by module operations.
 | `no-way-back` | [`property.tidy`](property.md) | The way back could not be saved, so no note was changed |
 | `no-way-back` | [`property.tidy-all`](property.md) | The way back could not be saved, so no note was changed |
 | `no-way-back` | [`property.undo-tidy`](property.md) | The way back could not be saved, so no note was changed |
+| `no-window` | [`metrics.forecast`](metrics.md) | The sample window must be 28 or 56 days. |
 | `no-words` | [`forge.review-pull`](forge.md) | Say what should change. |
 | `no-work` | [`compose.undo`](compose.md) | No record on this device. |
 | `nobody` | [`access.ask`](access.md) | Nobody is in charge here, and no maintainer is known. |
@@ -739,7 +766,10 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed` | [`agent.keep-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.place-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.md) | Only Orbit itself records this |
+| `not-allowed` | [`anchor.scrub-seen`](anchor.md) | Only Orbit itself removes remembered passage places. |
 | `not-allowed` | [`comment.resolve`](comment.md) | You cannot resolve these threads together. |
+| `not-allowed` | [`inbox.scrub-reports`](inbox.md) | Only Orbit itself removes completion reports. |
+| `not-allowed` | [`inbox.scrub-snapshots`](inbox.md) | Only Orbit itself cleans cached inbox views. |
 | `not-allowed` | [`logs.record-incident`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.record-run`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`logs.scrub-incidents`](logs.md) | Only Orbit itself records program log entries. |
@@ -763,7 +793,11 @@ Refusal codes declared by the kernel and by module operations.
 | `not-allowed-here` | [`split.undo-last`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
 | `not-allowed-here` | [`split.undo-move`](split.md) | Something in it may not be moved by you, so everything stays where it is. |
 | `not-alone` | [`embed.update`](embed.md) | It stands in a sentence, a heading or a table, where it can only be a link. |
+| `not-approval-step` | [`flow.approve`](flow.md) | This step is decided by a review or a decision; it cannot be approved directly |
+| `not-approval-step` | [`flow.send-back`](flow.md) | This step is decided by a review or a decision; it cannot be approved directly |
 | `not-approved` | [`review.reopen`](review.md) | Only an approved note can be reopened. |
+| `not-approver` | [`flow.approve`](flow.md) | You are not among the approvers of this step |
+| `not-approver` | [`flow.send-back`](flow.md) | You are not among the approvers of this step |
 | `not-asked` | [`memory.create`](memory.md) | Somebody else asked this, so nothing goes into the person's memory |
 | `not-asked` | [`memory.replace`](memory.md) | Somebody else asked this, so nothing goes into the person's memory |
 | `not-asked` | [`review.approve`](review.md) | You weren’t asked to review this note. |
@@ -777,6 +811,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-connected` | [`agent.connect-program`](agent.md) | Check this program first, then connect it. |
 | `not-connected` | [`agent.start-part`](agent.md) | Check this program first, then connect it. |
 | `not-deleted` | [`alphaino.restore-chat`](alphaino.md) | This chat is not deleted |
+| `not-emergency` | [`flow.grant-exception`](flow.md) | Only the emergency member named in the template can grant an exception |
 | `not-found` | [`agent.apply-proposal`](agent.md) | This proposed change wasn’t found |
 | `not-found` | [`agent.undo-proposal`](agent.md) | This proposed change wasn’t found |
 | `not-found` | [`logs.get-run`](logs.md) | This run trace was not found on this device. |
@@ -787,11 +822,17 @@ Refusal codes declared by the kernel and by module operations.
 | `not-in-note` | [`card.fetch`](card.md) | An agent can load only a link that stands in the note it names. |
 | `not-in-note` | [`card.get`](card.md) | An agent can load only a link that stands in the note it names. |
 | `not-invited` | [`message.confirm-co-sender`](message.md) | You are not listed as a co-sender on this message |
+| `not-lead` | [`flow.bind-template`](flow.md) | Only the project lead or a maintainer can set rules or bind a template |
+| `not-lead` | [`flow.set-rule`](flow.md) | Only the project lead or a maintainer can set rules or bind a template |
 | `not-looked` | [`activity.mark-seen`](activity.md) | Only what the person has looked at themselves counts as seen |
+| `not-maintainer` | [`flow.save-template`](flow.md) | Only a maintainer can write a flow template |
+| `not-maintainer` | [`metrics.page-set`](metrics.md) | Shared pages are published by a maintainer. |
 | `not-moved` | [`memory.end-copy`](memory.md) | The other copy isn't written yet, so this one stays |
 | `not-moved` | [`memory.share`](memory.md) | The other copy isn't written yet, so this one stays |
 | `not-moved` | [`memory.unshare`](memory.md) | The other copy isn't written yet, so this one stays |
 | `not-on-phone` | [`model.create-server`](model.md) | Add a model server of your own on a computer. |
+| `not-open` | [`flow.approve`](flow.md) | Earlier steps are not done yet; finish them first |
+| `not-open` | [`flow.send-back`](flow.md) | Earlier steps are not done yet; finish them first |
 | `not-owner` | [`decision.apply`](decision.md) | Only the owner can do that. |
 | `not-prepared` | [`anchor.follow-move`](anchor.md) | No verified move is available. |
 | `not-prepared` | [`comment.follow-move`](comment.md) | No verified move is available. |
@@ -811,6 +852,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-several` | [`memory.merge`](memory.md) | Choose two or more, all of them private or all of them shared |
 | `not-shared` | [`board.create-view`](board.md) | A personal workspace has no shared team views |
 | `not-shared` | [`layout.set-startup-views`](layout.md) | Orbit can't tell yet that the team may see these notes, so the team's startup list was not saved. |
+| `not-shared` | [`metrics.page-set`](metrics.md) | A personal workspace has no shared metric pages. |
 | `not-there` | [`identity.delete-member`](identity.md) | Nobody of that ID is in the list, or the record hasn’t arrived. |
 | `not-there` | [`identity.join`](identity.md) | Nobody of that ID is in the list, or the record hasn’t arrived. |
 | `not-there` | [`identity.take-folder`](identity.md) | Join the team first. |
@@ -832,6 +874,8 @@ Refusal codes declared by the kernel and by module operations.
 | `not-trusted` | [`agent.stop-part`](agent.md) | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 | `not-trusted` | [`agent.stop-request`](agent.md) | Only the person of this device can stop a request |
 | `not-trusted` | [`agent.undo-proposal`](agent.md) | Only the person can undo a proposed change |
+| `not-trusted` | [`flow.disable-rule`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
+| `not-trusted` | [`flow.record-notice`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
 | `not-voting` | [`decision.apply`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.create`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.object`](decision.md) | It isn't open for votes |
@@ -841,6 +885,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-voting` | [`decision.vote`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.withdraw-vote`](decision.md) | It isn't open for votes |
 | `not-waiting` | [`message.end-waiting`](message.md) | This message is not waiting for a reply from this person |
+| `not-waivable` | [`flow.grant-exception`](flow.md) | Basic rights and human-only approvals cannot be waived |
 | `not-wanted` | [`memory.create`](memory.md) | The person has switched off that agents remember. Tell him the sentence, and he can keep it himself |
 | `not-wanted` | [`memory.replace`](memory.md) | The person has switched off that agents remember. Tell him the sentence, and he can keep it himself |
 | `not-written` | [`board.create-member-note`](board.md) | Could not write the member board note; check the folder and try again |
@@ -858,6 +903,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-yours` | [`message.ask-people`](message.md) | Only its author withdraws a message, or the person whose agent wrote it; messages of earlier versions can only be read |
 | `not-yours` | [`message.end-waiting`](message.md) | Only its author withdraws a message, or the person whose agent wrote it; messages of earlier versions can only be read |
 | `not-yours` | [`message.withdraw`](message.md) | Only its author withdraws a message, or the person whose agent wrote it; messages of earlier versions can only be read |
+| `not-yours` | [`metrics.page-set`](metrics.md) | That personal page belongs to somebody else. |
 | `not-yours` | [`property.continue-tidy`](property.md) | Only a maintainer can tidy all notes |
 | `not-yours` | [`property.hand-over`](property.md) | Only the owner of this note or a maintainer can hand it over |
 | `not-yours` | [`property.tidy`](property.md) | Tidying would change who can hand over the note. Ask a maintainer to tidy it in person. |
@@ -910,6 +956,9 @@ Refusal codes declared by the kernel and by module operations.
 | `on-its-way` | [`review.submit`](review.md) | This note is still syncing. Try again in a moment. |
 | `one-answer` | [`decision.vote`](decision.md) | Only one answer is allowed |
 | `only-pull` | [`forge.update-item`](forge.md) | Only a pull request can do this. |
+| `only-self` | [`metrics.explain`](metrics.md) | Individual metrics are visible only to that person; ask for everyone for a team total. |
+| `only-self` | [`metrics.forecast`](metrics.md) | Individual metrics are visible only to that person; ask for everyone for a team total. |
+| `only-self` | [`metrics.query`](metrics.md) | Individual metrics are visible only to that person; ask for everyone for a team total. |
 | `open` | [`mention.ask`](mention.md) | A request is still open, so the sending stays |
 | `open` | [`mention.delete-sending`](mention.md) | A request is still open, so the sending stays |
 | `open` | [`mention.settle-sending`](mention.md) | A request is still open, so the sending stays |
@@ -983,6 +1032,7 @@ Refusal codes declared by the kernel and by module operations.
 | `past` | [`decision.reword`](decision.md) | The deadline has passed |
 | `past` | [`decision.start`](decision.md) | The deadline has passed |
 | `past` | [`decision.update`](decision.md) | The deadline has passed |
+| `past` | [`flow.grant-exception`](flow.md) | An exception must expire in the future |
 | `past-due` | [`review.reopen`](review.md) | Choose today or a later date. |
 | `past-due` | [`review.submit`](review.md) | Choose today or a later date. |
 | `past-due` | [`review.update`](review.md) | Choose today or a later date. |
@@ -1044,6 +1094,7 @@ Refusal codes declared by the kernel and by module operations.
 | `private` | [`template.create`](template.md) | This note is not known to be shared. Choose a private template folder. |
 | `private` | [`template.create-note`](template.md) | The template or an included note is not shared. Choose a private note and deselect team tasks. |
 | `private` | [`template.insert`](template.md) | The template or an included note is not shared. Choose a private note and deselect team tasks. |
+| `private-in-git` | [`guard.found-team`](guard.md) | Git already holds private files, and everybody who joins would get them. Remove them from Git and its history first, or start with a new, empty repository. |
 | `private-source` | [`memory.confirm`](memory.md) | A shared memory can only cite sources that everybody can read. |
 | `private-source` | [`memory.create`](memory.md) | A shared memory can only cite sources that everybody can read. |
 | `private-source` | [`memory.replace`](memory.md) | A shared memory can only cite sources that everybody can read. |
@@ -1103,6 +1154,15 @@ Refusal codes declared by the kernel and by module operations.
 | `save-failed` | [`layout.apply-team-layout`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.open-device-tabs`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `seat-empty` | [`review.reopen`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-empty` | [`review.submit`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-empty` | [`review.update`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-role` | [`review.reopen`](review.md) | Each seat needs a name. |
+| `seat-role` | [`review.submit`](review.md) | Each seat needs a name. |
+| `seat-role` | [`review.update`](review.md) | Each seat needs a name. |
+| `seats-solo` | [`review.reopen`](review.md) | Seats are for team reviews. |
+| `seats-solo` | [`review.submit`](review.md) | Seats are for team reviews. |
+| `seats-solo` | [`review.update`](review.md) | Seats are for team reviews. |
 | `secret` | [`agent.start-part`](agent.md) | This text may hold a key or sign-in credential, so it can’t be handed to a Swarm part. |
 | `secret` | [`alphaino.add-answer`](alphaino.md) | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 | `secret` | [`memory.confirm`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
@@ -1122,8 +1182,11 @@ Refusal codes declared by the kernel and by module operations.
 | `self-review` | [`review.update`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `sent` | [`mention.ask`](mention.md) | This was already sent; no agent was asked again |
 | `sent` | [`mention.store-sending`](mention.md) | This was already sent; no agent was asked again |
+| `separation` | [`flow.approve`](flow.md) | Whoever did it cannot approve this step |
+| `separation` | [`flow.send-back`](flow.md) | Whoever did it cannot approve this step |
 | `several` | [`template.create-note`](template.md) | Several templates have this name; give the path. |
 | `several` | [`template.insert`](template.md) | Several templates have this name; give the path. |
+| `shallow` | [`guard.found-team`](guard.md) | This computer has only part of the Git history, so it cannot be checked. Fetch all of it first. |
 | `shape` | [`identity.create-group`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
 | `shape` | [`identity.create-member`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
 | `shape` | [`identity.join`](identity.md) | A name has 1 to 60 characters and begins with a letter or digit. Spaces, dots, underscores and hyphens may stand inside, no space or dot at the end. |
@@ -1142,6 +1205,7 @@ Refusal codes declared by the kernel and by module operations.
 | `stale` | [`docmodel.get`](docmodel.md) | The note has changed since the first page of this reading. |
 | `stale` | [`guard.deletions`](guard.md) | The waiting deletions changed. Check them again. |
 | `stale` | [`message.list`](message.md) | This page cursor is no longer in the list; start again from the beginning |
+| `stale` | [`metrics.page-set`](metrics.md) | Somebody changed this page; open it again before saving. |
 | `stale` | [`store.erase`](store.md) | Something changed after the preview. Check the list again before erasing for good. |
 | `stale` | [`store.schedule-erase`](store.md) | Something changed after the preview. Check the list again before erasing for good. |
 | `stale` | [`sync.resolve-conflict`](sync.md) | This passage changed. Compare it again before choosing. |
@@ -1258,6 +1322,7 @@ Refusal codes declared by the kernel and by module operations.
 | `uncertain` | [`agent.confirm-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.drop-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.place-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
+| `unchecked` | [`guard.found-team`](guard.md) | The Git history could not be checked, so no team workspace was set up. Try again later. |
 | `unclear` | [`access.confirm-people`](access.md) | A name is unknown or shared by two people. Check their identities before confirming access. |
 | `unclear` | [`property.credit`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
 | `unclear` | [`property.hand-over`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
@@ -1282,6 +1347,9 @@ Refusal codes declared by the kernel and by module operations.
 | `unknown-author` | [`comment.restore`](comment.md) | Comments without a known author cannot be deleted or restored yet |
 | `unknown-author` | [`comment.update`](comment.md) | Comments without a known author can’t be changed; you can reply |
 | `unknown-candidate` | [`guard.pin-signers`](guard.md) | That candidate key version was not found. Refresh and try again. |
+| `unknown-group` | [`review.reopen`](review.md) | This group cannot be found. |
+| `unknown-group` | [`review.submit`](review.md) | This group cannot be found. |
+| `unknown-group` | [`review.update`](review.md) | This group cannot be found. |
 | `unknown-kind` | [`search.find`](search.md) | There is no such kind, or its module is off |
 | `unknown-person` | [`guard.hand-over-maintainers`](guard.md) | One or more people in this list are not recognized yet. |
 | `unknown-person` | [`project.set-people`](project.md) | Nobody is known by that name. Choose a member. |
@@ -1297,6 +1365,7 @@ Refusal codes declared by the kernel and by module operations.
 | `unnamed` | [`board.create-view`](board.md) | It needs a name |
 | `unnamed` | [`board.update-view`](board.md) | It needs a name |
 | `unnamed` | [`graph.create-canvas`](graph.md) | It needs a name |
+| `unnamed` | [`metrics.page-set`](metrics.md) | It needs a name. |
 | `unplaced` | [`agent.confirm-answer`](agent.md) | It was not written; the answer is still kept for you |
 | `unplaced` | [`agent.drop-answer`](agent.md) | It was not written; the answer is still kept for you |
 | `unplaced` | [`agent.place-answer`](agent.md) | It was not written; the answer is still kept for you |
@@ -1304,6 +1373,7 @@ Refusal codes declared by the kernel and by module operations.
 | `unproven` | [`anchor.remove`](anchor.md) | This place is no longer certain; choose again |
 | `unproven` | [`comment.add-passage`](comment.md) | This place is no longer certain; choose again |
 | `unproven` | [`comment.create`](comment.md) | This place is no longer certain; choose again |
+| `unreachable` | [`guard.found-team`](guard.md) | The Git remote could not be reached. Check your connection and sign-in, then try again. |
 | `unread` | [`memory.merge`](memory.md) | There are details here that weren't read. Read them with memory.get first and pass its detailsDigest back |
 | `unread` | [`memory.update`](memory.md) | There are details here that weren't read. Read them with memory.get first and pass its detailsDigest back |
 | `unread` | [`metrics.run-count`](metrics.md) | Git’s history can’t be read right now. The numbers stay as they are; try again later. |

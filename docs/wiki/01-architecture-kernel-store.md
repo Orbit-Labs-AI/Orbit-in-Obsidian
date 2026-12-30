@@ -23,7 +23,7 @@ The kernel is the small part every module stands on. It owns the life of modules
 
 ## Where Orbit keeps its files
 
-Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault.
+Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault. On this device the file list hides `Orbit-Ob/` until you turn on **Show Orbit's folder of records**.
 
 | What | Where |
 | --- | --- |
@@ -256,7 +256,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 
 Every record that you may erase has **Erase for good…** at the end of its **More** menu, apart from Delete, which only moves things to the trash.
 
-Permanent erasure starts with a preview and a person's press. **Preview erasing for good** lists the records, their exact revision, dependents, attachments, local copies and the external places Orbit cannot reach. **Erase for good** writes an erase act, rewrites this device's own log files while keeping untouched signatures, removes unreferenced private attachments and scrubs copies from local images, drafts, indexes, request receipts and kept versions. A scheduled erasure waits under **Scheduled erasures** and runs after the undo window, which is at most 30 days; undoing the change, editing a target or adding a dependent cancels it. Only the author or a verified maintainer may erase a shared record; alone, the person on this device may erase any record. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
+Permanent erasure starts with a preview and a person's press. **Preview erasing for good** lists the records, their exact revision, dependents, attachments, local copies and the external places Orbit cannot reach. **Erase for good** writes an erase act, rewrites this device's own log files while keeping untouched signatures, removes unreferenced private attachments and scrubs copies from local images, drafts, cached inbox views, completion reports, indexes, request receipts, kept versions and the places this device remembered in passages. A scheduled erasure waits under **Scheduled erasures** and runs after the undo window, which is at most 30 days; undoing the change, editing a target or adding a dependent cancels it. Only the author or a verified maintainer may erase a shared record, including a shared passage; alone, the person on this device may erase any record. Erasing a comment for good also erases the passage of the note that it quoted once nothing else points at it; a passage another item still points at, or a shared one you may not erase, stays and the preview lists it.
 
 Deleting a comment or decision writes a receipt that hides its records, so removing the receipt restores everything. Unsent drafts are saved on input by account and target, and the device identifier names files while keeping earlier per-plugin identifiers as aliases. A local record image lets a tab show its saved view at once, before newly arrived log files are scanned.
 

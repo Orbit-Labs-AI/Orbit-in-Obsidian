@@ -529,6 +529,35 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([look.lines, look.moveWords], [1, "icon"], JSON.stringify(look));
     await screen.key("Escape");
   } },
+  { name: "at 360 px with a mouse, the folded words in a dialog head add no sideways overflow at rest or under the pointer", async run({ screen }) {
+    await screen.size(360, 740, false);
+    await screen.rest(60);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.speak("en");
+      (orbit.host.hands as unknown as { value: { form: string; keyboard: string } }).value = { form: "computer", keyboard: "keys" };
+      orbit.stand("narrow-words", () => null, "width:320px");
+      orbit.openDialog(orbit.grounds.get("narrow-words")!, orbit.lives.get("narrow-words")!, { key: "proof:words", title: ["Join notes", "Join notes"], start: {}, draw: () => [] });
+    });
+    await screen.rest(120);
+    const look = () => screen.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!, head = dialog.querySelector<HTMLElement>(".orbit-dialog-head")!;
+      const box = dialog.getBoundingClientRect();
+      const words = [...dialog.querySelectorAll<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action-words")].map(one => {
+        const { left, right } = one.getBoundingClientRect();
+        return { text: one.textContent, out: Math.round(Math.max(0, box.left - left, right - box.right)) };
+      });
+      return { inside: inside.scrollWidth - inside.clientWidth, head: head.scrollWidth - head.clientWidth, words };
+    });
+    const seen: Awaited<ReturnType<typeof look>>[] = [await look()];
+    const buttons = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")].map(one => {
+      const { left, top, width, height } = one.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    }));
+    for (const at of buttons) { await screen.move(at); await screen.rest(360); seen.push(await look()); }
+    assert.deepEqual(seen.filter(one => one.inside > 1 || one.head > 1 || one.words.some(word => word.out > 1)), [], JSON.stringify(seen));
+    await screen.key("Escape");
+  } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);
@@ -697,9 +726,102 @@ export const dialog: readonly Proof[] = [
       };
     });
     assert.ok(gaps.barToAlert >= 12, `ActionRow to AlertBar gap should be >= 12px, got ${JSON.stringify(gaps)}`);
-    assert.ok(gaps.alertToBtn >= 12, `AlertBar to Button gap should be >= 12px, got ${JSON.stringify(gaps)}`);
-    assert.ok(gaps.btnToDisc >= 12, `Button to Disclosure across hidden sibling gap should be >= 12px, got ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.alertToBtn >= 12 && gaps.alertToBtn <= 16, `AlertBar to Button gap should be 12..16px, got ${JSON.stringify(gaps)}`);
+    assert.ok(gaps.btnToDisc >= 12 && gaps.btnToDisc <= 16, `Button to Disclosure across hidden sibling gap should be 12..16px, got ${JSON.stringify(gaps)}`);
     assert.ok(gaps.btnWidth < gaps.rootWidth * 0.6, `Standalone Button in .orbit-root must not stretch to full width: ${JSON.stringify(gaps)}`);
+    await screen.key("Escape");
+  } },
+  { name: "a composer notice mounted below the frame in a dialog never covers Send or doubles sibling gaps", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      const e = orbit.createElement;
+      const { ActionRow, Button, Native, Picker, sentence } = orbit;
+      const chosen = orbit.state(["ai"]);
+      orbit.stand("msg-notice-host", (ground, life) => e(Button, { label: ["写消息", "Write a message"], onPress: () => {
+        orbit.openDialog(ground, life, {
+          key: "msg:notice", title: ["写消息", "Write a message"], width: "medium", start: {},
+          draw: () => e(Native, { mount: (el, own) => {
+            const mounted = orbit.mount(orbit.host, el, () => [
+              e(Picker, {
+                label: ["收件人", "To"], multiple: true, selected: chosen, place: "dialog",
+                options: [{ id: "ai", label: ["AlphainO", "AlphainO"], person: { kind: "agent", name: "AlphainO" } }],
+              }),
+              e(Button, { label: ["添加标题", "Add a title"], icon: "heading", onPress: () => {} }),
+              e(Native, { mount: (host, sub) => {
+                const doc = host.ownerDocument;
+                const composer = doc.createElement("div");
+                composer.className = "orbit-composer";
+                const frame = doc.createElement("div");
+                frame.className = "orbit-composer-frame";
+                const field = doc.createElement("div");
+                field.className = "orbit-field";
+                field.dataset.shape = "long";
+                field.textContent = "Hello";
+                const foot = doc.createElement("div");
+                foot.className = "orbit-composer-foot";
+                const send = doc.createElement("button");
+                send.className = "mod-cta";
+                send.textContent = "发送";
+                foot.append(send);
+                frame.append(field, foot);
+                const under = doc.createElement("div");
+                under.className = "orbit-composer-under";
+                const readers = doc.createElement("p");
+                readers.className = "orbit";
+                readers.textContent = "读者：AlphainO";
+                const ask = doc.createElement("div");
+                ask.dataset.slot = "ask";
+                under.append(readers, ask);
+                composer.append(frame, under);
+                host.append(composer);
+                const askMounted = orbit.mount(orbit.host, ask, () => [
+                  sentence(["还没有连接模型账号。", "No model account is connected yet."], {}, "side"),
+                  e(ActionRow, { label: ["操作", "Actions"] },
+                    e(Button, { label: ["连接模型账号", "Connect a model account"], onPress: () => {} }),
+                    e(Button, { label: ["这次不请求，只保留名字", "Don’t ask it, keep only the name"], onPress: () => {} }),
+                  ),
+                ]);
+                sub.own(() => { askMounted.end(); composer.remove(); });
+              } }),
+            ]);
+            own.own(() => mounted.end());
+          } }),
+        });
+      } }), "padding:20px");
+    });
+    await screen.click(await screen.at("#msg-notice-host .orbit-button"));
+    await screen.rest(60);
+    const check = await screen.run(() => {
+      const root = document.querySelector<HTMLElement>(".orbit-dialog .orbit-root")!;
+      const picker = root.querySelector<HTMLElement>(".orbit-picker")!.getBoundingClientRect();
+      const addTitle = root.querySelector<HTMLElement>(":scope > .orbit-button")!.getBoundingClientRect();
+      const frame = root.querySelector<HTMLElement>(".orbit-composer-frame")!.getBoundingClientRect();
+      const send = root.querySelector<HTMLElement>(".orbit-composer-foot button.mod-cta")!;
+      const sendRect = send.getBoundingClientRect();
+      const hit = document.elementFromPoint(sendRect.left + sendRect.width / 2, sendRect.top + sendRect.height / 2);
+      const readers = root.querySelector<HTMLElement>(".orbit-composer-under > p")!.getBoundingClientRect();
+      const notice = root.querySelector<HTMLElement>('[data-slot="ask"] .orbit-sentence-pattern')!.getBoundingClientRect();
+      const row = root.querySelector<HTMLElement>('[data-slot="ask"] .orbit-action-row')!;
+      const rowStyle = getComputedStyle(row);
+      const rowRect = row.getBoundingClientRect();
+      return {
+        pickerToTitle: Math.round(addTitle.top - picker.bottom),
+        titleToFrame: Math.round(frame.top - addTitle.bottom),
+        sendInsideFrame: sendRect.top >= frame.top && sendRect.bottom <= frame.bottom + 1,
+        sendClickable: Boolean(hit && send.contains(hit)),
+        underBelowFrame: readers.top >= frame.bottom,
+        sameQuietLine: Math.abs(readers.top - notice.top) <= 4,
+        actsBelowLine: rowRect.top >= Math.max(readers.bottom, notice.bottom) - 2,
+        rowNotSticky: rowStyle.position !== "sticky",
+      };
+    });
+    assert.ok(check.pickerToTitle >= 12 && check.pickerToTitle <= 16, `picker to Add title gap should be 12..16px: ${JSON.stringify(check)}`);
+    assert.ok(check.titleToFrame >= 12 && check.titleToFrame <= 16, `Add title to composer frame gap should be 12..16px: ${JSON.stringify(check)}`);
+    assert.deepEqual(
+      { sendInsideFrame: check.sendInsideFrame, sendClickable: check.sendClickable, underBelowFrame: check.underBelowFrame, sameQuietLine: check.sameQuietLine, actsBelowLine: check.actsBelowLine, rowNotSticky: check.rowNotSticky },
+      { sendInsideFrame: true, sendClickable: true, underBelowFrame: true, sameQuietLine: true, actsBelowLine: true, rowNotSticky: true },
+      JSON.stringify(check),
+    );
     await screen.key("Escape");
   } },
 ];

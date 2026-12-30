@@ -8,9 +8,9 @@ import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
+  approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, copyInvite, forgetHeldConfig, foundTeam, foundTeamStatus, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
-  handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
+  foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -138,12 +138,23 @@ export interface Guard {
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
+  privacyLive?(path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
   attestOutgoing?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
   incomingInfo?(path: string): IncomingHoldInfo | null;
   going: Inspect;
   coming: Inspect;
+}
+
+const retryLater: Name = { en: "Try again in a moment.", zh: "请稍后再试。" };
+
+export const askingAgain = (words: Name): Name => ({ en: `${words.en} ${retryLater.en}`, zh: `${words.zh}${retryLater.zh}` });
+
+export async function livePrivacy(guard: Guard | undefined, path: string, signal?: AbortSignal): Promise<ReturnType<typeof pathPrivacy>> {
+  const scope = guard?.privacy(path) ?? "unknown";
+  if (scope !== "unknown" || !guard?.privacyLive) return scope;
+  return await guard.privacyLive(path, signal);
 }
 
 export const transferGuard = point<null, Guard>({
@@ -260,8 +271,11 @@ export const guardModule = contract({
   operations: {
     approvePluginBuild,
     beginTeam,
+    copyInvite,
     decideDeletions,
     forgetHeldConfig,
+    foundTeam,
+    foundTeamStatus,
     handOverMaintainers,
     ...guardOldOperations,
     runInstallPreflight,
@@ -285,6 +299,7 @@ export const guardModule = contract({
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     beginTeamDialog,
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    foundTeamDialog,
     handOverDialog,
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),

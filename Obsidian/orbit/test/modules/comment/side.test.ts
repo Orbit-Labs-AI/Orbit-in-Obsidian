@@ -93,7 +93,7 @@ test("each note keeps the thread that was open in it, and the way back leads to 
   assert.deepEqual(view.rows(), [tide]);
   await h.go(A);
   assert.deepEqual(view.entries().map(entry => h.me.get(threads, fee)!.last === entry), [true]);
-  await view.press("All threads");
+  await view.back();
   assert.deepEqual(view.rows(), [fee, other]);
   view.row(other).click();
   await h.settle();
@@ -198,7 +198,7 @@ test("the threads of a private note stay with it, and what was said before a not
   const shared = Object.entries(await h.commonLog()).filter(([name]) => !name.startsWith("private/")).map(([, text]) => text).join("\n");
   assert.ok(shared.includes("Is 40 right?"));
   for (const word of ["Ask the doctor", mine, "Diary"]) assert.ok(!shared.includes(word), word);
-  await view.press("All threads");
+  await view.back();
   h.services.files.rename(A, moved);
   h.services.files.flush();
   await h.settle();

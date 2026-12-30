@@ -39,6 +39,15 @@
   .orbit-picker-value-wrap {
     flex-wrap: wrap;
     gap: 4px 8px;
+    max-inline-size: 100%;
+  }
+
+  .orbit-picker-value-wrap:has(> .orbit-icon) {
+    flex-wrap: nowrap;
+  }
+
+  .orbit-picker-value-wrap > .orbit {
+    min-inline-size: 0;
   }
 
   .orbit.orbit-picker-tokens {
@@ -166,12 +175,25 @@
     line-height: 1.45;
   }
 
+  @media (hover: none) {
+    .orbit-picker-list-title,
+    .orbit-picker-list-note,
+    .orbit-picker-mention :is(.suggestion-title, .suggestion-note) {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .orbit-picker-list-title :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
     vertical-align: top;
   }
 
   .orbit-picker-list-title > .orbit-icon {
+    display: inline-block;
     margin-inline-end: 8px;
+    vertical-align: -0.2em;
   }
 
   .orbit-picker-list-body > .orbit-picker-list-note {

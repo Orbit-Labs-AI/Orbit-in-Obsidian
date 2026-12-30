@@ -76,7 +76,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
   const { store, me } = orbit;
   if (privateProof) {
     const commit = store.commit.bind(store);
-    store.commit = (what, signal, device, mine) => commit(what, signal, device, mine || what.do.every(c => c.made));
+    store.commit = (what, signal, device, mine) => commit(what, signal, device, mine || what.do.length > 0 && what.do.every(c => c.made));
   }
   await orbit.caughtUp();
   await orbit.still();

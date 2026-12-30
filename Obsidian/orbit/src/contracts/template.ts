@@ -134,6 +134,7 @@ export const createNote = operation({
   says: ({ template: which, title, tasks }, language) => language === "zh"
     ? `用模板“${nameOfTemplate(which)}”新建笔记${title ? `“${title}”` : ""}${withTasks(tasks, language)}`
     : `New note${title ? ` "${title}"` : ""} from the template "${nameOfTemplate(which)}"${withTasks(tasks, language)}`,
+  saysField: "title",
   refuses: { ...refusals, title: { zh: "请给新笔记写标题。", en: "The new note needs a title." }, exists: { zh: "已有同名笔记。", en: "A note of that name exists." } },
   example: { input: { template: "Meeting notes", title: "Harbour survey", folder: "Meetings", answers: { Topic: "Harbour survey" } } },
 });
@@ -152,6 +153,7 @@ export const insertTemplate = operation({
     const note = file.startsWith("file:") ? nameOf(file) : file;
     return language === "zh" ? `把模板“${nameOfTemplate(which)}”写进“${note}”${withTasks(tasks, language)}` : `Write the template "${nameOfTemplate(which)}" into "${note}"${withTasks(tasks, language)}`;
   },
+  saysField: "file",
   refuses: {
     ...refusals, "no-note": { zh: "没有这篇笔记。", en: "There is no such note." },
     changed: { zh: "笔记在读取之后有修改，什么也没有写。", en: "The note has changed since it was read. Nothing was written." },
@@ -171,6 +173,7 @@ export const undoTemplate = operation({
     kept: list(key("task"), limits.tasks, { zh: "之后有人改过、保留的任务", en: "Tasks that were changed since and stay" }),
   }),
   says: ({ path: note }, language) => language === "zh" ? `撤回套用在“${note}”的模板和它创建的任务` : `Take back what a template wrote to "${note}", with its tasks`,
+  saysField: "path",
   refuses: { "no-run": { zh: "这台设备上没有这次套用的记录。", en: "This device doesn't know of this use." }, busy },
   example: { input: { run: "8f2k0c", path: "Meetings/Harbour survey.md" } },
 });
@@ -200,6 +203,7 @@ export const createTemplate = operation({
     const what = name ?? ("example" in from ? examples[from.example][language] : from.file);
     return language === "zh" ? `新建模板“${what}”` : `Make the template "${what}"`;
   },
+  saysField: "name",
   refuses: {
     "no-note": { zh: "没有这篇笔记。", en: "There is no such note." }, exists: { zh: "已有同名模板。", en: "A template of that name exists." }, busy,
     private: { zh: "无法确认这篇笔记可共享。请选择私密模板文件夹。", en: "This note is not known to be shared. Choose a private template folder." },
@@ -271,7 +275,7 @@ export const templateModule = contract({
   operations: { createTemplate, createNote, getTemplate, insertTemplate, keepRun, listTemplates, openTemplates, undoTemplate },
   settings: [folderSetting, folderTemplates],
   gives: [
-    way("menu", openTemplates, { id: "template.in-folder", at: "file", input: { as: "note" }, name: { zh: "从模板新建笔记…", en: "New note from a template…" }, icon: "layout-template", group: "open" }),
+    way("menu", openTemplates, { id: "template.in-folder", at: "file", input: { as: "note" }, name: { zh: "从模板新建笔记…", en: "New note from a template…" }, icon: "layout-template", group: "open", menuGroup: 2, menuOrder: 10 }),
     command(openTemplates, { id: "template.insert-here", name: { zh: "插入模板…", en: "Insert a template…" }, input: { as: "insert" }, icon: "layout-template", needs: "note" }),
     command(openTemplates, { id: "template.new-note", name: { zh: "从模板新建笔记…", en: "New note from a template…" }, input: { as: "note" }, icon: "layout-template" }),
     give(managedNotes, { id: "template.notes", feature: "template.insert", data: {} }),

@@ -6,7 +6,7 @@ In a team workspace, a decision can run as a vote before settling on an outcome.
 
 ## Start a vote
 
-An agent can create only a **Draft**. As the owner, review the question and its options, then press **Start the vote**. A vote requires at least two options, and any deadline you set must lie in the future.
+A decision waits as a **Draft** until its owner, or the owner’s agent, starts the vote. Review the question and its options, then press **Start the vote**. A vote requires at least two options, and any deadline you set must lie in the future.
 
 Before starting, edit the rule sentences inside **Votes**:
 
@@ -33,7 +33,7 @@ Only a ballot written by the voter counts. Different voters never overwrite one 
 Once the two-minute **Counting** window closes, Orbit tallies every valid ballot on each device to reach the same result:
 
 - If nobody votes or too few people meet **Minimum voters**, the vote extends by three days automatically, up to three times. After that, the state becomes **No answer has won** for the owner to decide.
-- If a single-choice vote wins with enough ballots (and more than half when required), the decision settles. The owner can press **Add the reason** or **Carry it out** to start, cancel, assign, or create related tasks together; one **Undo** takes both back.
+- If a single-choice vote wins with enough ballots (and more than half when required), the decision settles. The owner can press **Add the reason**. The owner or the owner’s agent can press **Carry it out** to start, cancel, assign, or create related tasks together; one **Undo** takes both back.
 - If top options end with the same count, the state becomes **Tie**. The **Tie-breaker** picks among the tied options, and may choose even without more than half. A timely ballot arriving later can replace that tie-break until the decision is carried out.
 
 ## When the question is changed
@@ -49,4 +49,4 @@ A maintainer can manage or archive a decision under their own name. This does no
 
 The owner manages the decision, starts or ends the vote, reopens it, corrects wording, and carries out the outcome. Each voter alone writes their own ballot and their own **Objections**. After an outcome exists, members can press **Raise an objection** or **Change my objection**, and leaving the text empty or pressing **Take it back** removes it; changing the outcome leaves earlier objections in history.
 
-Only a person can vote, end a vote, decide, correct wording, ask anew, reopen, raise an objection, or carry out an outcome. Undo and choosing between two versions follow the same rules: a ballot is only ever appended, and a decided result returns only when its owner decides again. While people vote, an agent may only add points, background, priority, and relations.
+Only a person can vote, end a vote, decide, reopen, raise an objection, or mark a correction that keeps existing votes. The owner’s agent can start the vote, correct the wording while no ballot has been cast, ask the question anew, and carry out an outcome that the ballots decided; while people vote, it may otherwise only add points, background, priority, and relations. Undo and choosing between two versions follow the same rules: a ballot is only ever appended, and a decided result returns only when its owner decides again.

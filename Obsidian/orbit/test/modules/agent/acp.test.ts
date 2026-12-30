@@ -103,12 +103,12 @@ test("in a team its answer waits, because it could have read more than it was gi
 
 test("the models and thinking levels that Antigravity names can be chosen from then on", { tags: ["agent.programs"] }, async t => {
   const at = await antigravity(t), names = async () => (await at.about("agy")).models.map(({ model, name, levels }) => [model, name, levels.join(" ")]);
-  assert.deepEqual(await names(), [["default", "default", ""]]);
+  assert.deepEqual(await names(), [["default", "Antigravity", ""]]);
   at.acts("names");
   const first = await at.ask("agy", "first");
   assert.equal(await at.sends(first), null);
   assert.deepEqual(await at.over(first), ["answered", null]);
-  const known = [["default", "default", "medium high"], ["neon", "Gemini Neon", "medium high"], ["helium", "Gemini Helium", "medium high"]];
+  const known = [["default", "Antigravity", "medium high"], ["neon", "Gemini Neon", "medium high"], ["helium", "Gemini Helium", "medium high"]];
   assert.deepEqual(await names(), known);
   await at.check();
   assert.deepEqual(await names(), known);

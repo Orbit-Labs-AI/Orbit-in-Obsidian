@@ -26,17 +26,22 @@ export interface Ways {
   readonly below: ReadonlyMap<number, number>;
 }
 
-const DETOUR = 8, NEVER = 1000, CROWD = 20, SIGN = 3.5, ROUNDS = 12;
+const DETOUR = 8, NEVER = 1000, CROWD = 20, ROUNDS = 12, MAX_LANES = 3;
 const within = (at: number, a: number, b: number) => at > Math.min(a, b) && at < Math.max(a, b);
-/** What goes up and down in one space belongs together by its source or by its target, whichever joins more lines there: so lines part from one trunk or meet at one arrow, and few lanes hold many lines. One that is too late goes alone, since its sign speaks of no other. */
-interface Trunk { readonly turns: readonly Turn[]; readonly ways: readonly Way[]; readonly low: number; readonly high: number; readonly wide: number }
+const turning = (gap: number, from: Level, to: Level): Turn[] => from === to ? [] : [{ gap, from, to, lane: 0, of: 1 }];
+
+interface Trunk { readonly turns: readonly Turn[]; readonly ways: readonly Way[]; readonly low: number; readonly high: number }
+interface Raw { readonly key: string; readonly source: Piece; readonly target: Piece; readonly lines: MapLine[]; readonly deciding: boolean; readonly late: boolean }
+interface Placed { readonly raw: Raw; readonly level: Level | null }
+type Trace = Pick<Raw, "source" | "target" | "late">
 
 /**
  * Finds the way of every line before the page is laid out. Up and down it goes only in the space after a column, across only through free places of a row
- * or in the space below one, and no two lines of different tasks share a lane. So whatever the heights will be, no line crosses a card.
+ * or in the space below one. Lines to the same goal share one height and one lane as early as they can, and at most three lanes stand between two columns:
+ * whatever needs a fourth shares a lane with another line; pointing at a line lifts its whole way out.
  */
 export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly MapLine[]): Ways {
-  const wide = tracks.length, full = new Set(pieces.map(({ row, track }) => row * wide + track)), taken = new Map<number, Way[]>();
+  const wide = tracks.length, full = new Set(pieces.map(({ row, track }) => row * wide + track)), taken = new Map<number, Trace[]>();
   const joined = new Map<string, { readonly key: string; readonly source: Piece; readonly target: Piece; readonly lines: MapLine[] }>();
   for (const line of lines) {
     const source = places.get(line.source), target = places.get(line.target);
@@ -45,39 +50,90 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
     one.lines.push(line);
     joined.set(key, one);
   }
+  const sorted: Raw[] = [...joined.values()].map(one => ({ ...one, deciding: one.lines.some(line => line.deciding), late: one.lines.some(line => line.late) }))
+    .sort((a, b) => Number(b.deciding) - Number(a.deciding) || a.target.track - a.source.track - (b.target.track - b.source.track));
 
   /** A late line shares no row with another one, since its sign stands on it. */
-  const free = (level: Level, { source, target, late }: Pick<Way, "source" | "target" | "late">) => {
+  const free = (level: Level, { source, target, late }: Trace) => {
     if (level % 1) return true;
     for (let track = source.track + 1; track < target.track; track += 1) { const cell = level * wide + track; if (full.has(cell) || taken.get(cell)?.some(way => way.late || late || way.source !== source && way.target !== target)) return false; }
     return true;
   };
-  const price = (level: Level, { source, target }: Pick<Way, "source" | "target">) => Math.abs(level - source.row) + Math.abs(level - target.row) + (level === source.row || level === target.row ? 0 : 0.6);
-  const wanted = [...joined.values()].map(one => ({ ...one, deciding: one.lines.some(line => line.deciding), late: one.lines.some(line => line.late) }))
-    .sort((a, b) => Number(b.deciding) - Number(a.deciding) || a.target.track - a.source.track - (b.target.track - b.source.track));
-  const signOf = ({ late, source, target }: Pick<Way, "late" | "source" | "target">, level: Level): Turn | null => late && source.row === target.row && level === source.row ? { gap: source.track, from: level, to: level, lane: 0, of: 1 } : null;
-  /** Loose lines never go along the names of a row, so that they can part from their source and meet their target on two lanes. */
-  const route = (loose: ReadonlySet<string>): Way[] => {
-    taken.clear();
-    return wanted.map((one): Way => {
-      const { key, source, target } = one, turn = (gap: number, from: Level, to: Level): Turn[] => from === to ? [] : [{ gap, from, to, lane: 0, of: 1 }], bound = !loose.has(key), next = target.track - source.track === 1;
-      if (next && (bound || source.row === target.row)) return { ...one, turns: turn(source.track, source.row, target.row), run: null, sign: signOf(one, source.row) };
-      const low = Math.min(source.row, target.row), high = Math.max(source.row, target.row), tries = bound ? [source.row, target.row] : [];
-      let level = next ? target.row + (target.row > source.row ? -0.5 : 0.5) : high + 0.5, best = NEVER;
-      if (!next) for (let row = Math.max(0, low - DETOUR); row <= Math.min(rows.length - 1, high + DETOUR); row += 1) tries.push(row + 0.5);
-      for (const at of new Set(tries)) { const cost = price(at, one); if (cost < best && free(at, one)) { best = cost; level = at; } }
-      const way: Way = { ...one, turns: [...turn(source.track, source.row, level), ...turn(target.track - 1, level, target.row)], run: { level, lane: 0, of: 1 }, sign: signOf(one, level) };
-      if (level % 1 === 0) for (let track = source.track + 1; track < target.track; track += 1) { const cell = level * wide + track; taken.set(cell, [...taken.get(cell) ?? [], way]); }
-      return way;
-    });
+  const price = (level: Level, { source, target }: Pick<Trace, "source" | "target">) => Math.abs(level - source.row) + Math.abs(level - target.row) + (level % 1 ? 0.6 : 0);
+  const halves = (sources: readonly Piece[], target: Piece): Level[] => {
+    let low = target.row, high = target.row;
+    for (const source of sources) { if (source.row < low) low = source.row; if (source.row > high) high = source.row; }
+    const out: Level[] = [];
+    for (let row = Math.max(0, low - DETOUR); row <= Math.min(rows.length - 1, high + DETOUR); row += 1) out.push(row + 0.5);
+    return out;
   };
+  const fit = (group: readonly Raw[], at: Level): number => {
+    let cost = 0;
+    for (const one of group) { if (!free(at, one)) return -1; cost += price(at, one); }
+    return cost;
+  };
+  const remember = (way: Trace, level: Level | null) => {
+    if (level === null || level % 1) return;
+    for (let track = way.source.track + 1; track < way.target.track; track += 1) { const cell = level * wide + track; taken.set(cell, [...taken.get(cell) ?? [], way]); }
+  };
+
+  /** Lines that lead to one card pick one height together, so that they run as one line and part only at their sources. */
+  const route = (loose: ReadonlySet<string>): Placed[] => {
+    taken.clear();
+    const placed: Placed[] = [], groups = new Map<string, Raw[]>();
+    for (const one of sorted) {
+      const direct = one.target.track - one.source.track === 1;
+      if (direct || loose.has(one.key)) { placed.push({ raw: one, level: direct ? null : choose(one) }); continue; }
+      groups.set(one.target.key, [...groups.get(one.target.key) ?? [], one]);
+    }
+    for (const group of groups.values()) {
+      const target = group[0]!.target, sources = group.map(raw => raw.source);
+      let best: { readonly level: Level; readonly cost: number } | null = null;
+      for (const level of [target.row, ...sources.map(source => source.row)]) {
+        if (best && best.level === level) continue;
+        const cost = fit(group, level);
+        if (cost >= 0 && (best === null || cost < best.cost)) best = { level, cost };
+      }
+      if (best === null) for (const level of halves(sources, target)) {
+        const cost = fit(group, level);
+        if (cost >= 0 && (best === null || cost < best.cost)) best = { level, cost };
+      }
+      if (best === null) { for (const raw of group) placed.push({ raw, level: choose(raw) }); continue; }
+      for (const raw of group) { remember(raw, best.level); placed.push({ raw, level: best.level }); }
+    }
+    return placed;
+  };
+  const choose = (one: Raw): Level => {
+    let level = -1, best = NEVER;
+    for (const at of [one.target.row, one.source.row]) {
+      if (at < 0 || (level === at && best < NEVER)) continue;
+      const cost = price(at, one);
+      if (cost < best && free(at, one)) { best = cost; level = at; }
+    }
+    if (level < 0) {
+      level = one.target.row;
+      for (const at of halves([one.source], one.target)) { const cost = price(at, one); if (cost < best && free(at, one)) { best = cost; level = at; } }
+    }
+    remember(one, level);
+    return level;
+  };
+
+  const build = (placed: readonly Placed[]): Way[] => placed.map(({ raw, level }): Way => {
+    const { source, target, key, lines: of, deciding, late } = raw, direct = target.track - source.track === 1;
+    const turns = direct ? turning(source.track, source.row, target.row) : [...turning(source.track, source.row, level!), ...turning(target.track - 1, level!, target.row)];
+    const run = direct ? null : { level: level!, lane: 0, of: 1 };
+    const straight = source.row === target.row && (run === null || run.level === source.row);
+    const sign = late && straight ? { gap: source.track, from: source.row, to: source.row, lane: 0, of: 1 } : null;
+    return { ...raw, key, lines: of, deciding, late, turns, run, sign };
+  });
+
   const loose = new Set<string>();
-  let ways = route(loose), trunks = trunksOf(ways);
+  let ways = build(route(loose)), trunks = trunksOf(ways);
   for (let round = 0; round < ROUNDS; round += 1) {
     const found = [...trunks.values()].flatMap(circles);
     if (!found.length) break;
     for (const way of found) loose.add(way.key);
-    ways = route(loose);
+    ways = build(route(loose));
     trunks = trunksOf(ways);
   }
 
@@ -85,37 +141,39 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
   for (const [gap, list] of trunks) beside[gap] = layLanes(inOrder(list));
   for (const way of ways) if (way.run && way.run.level % 1) { const row = Math.floor(way.run.level), runs = byRow.get(row) ?? new Map<string, Way[]>(); byRow.set(row, runs.set(way.source.key, [...runs.get(way.source.key) ?? [], way])); }
   for (const [row, runs] of byRow) {
-    const lanes: number[] = [], all = [...runs.values()].map(list => ({ list, from: list[0]!.source.track, to: Math.max(...list.map(way => way.target.track)), high: list.reduce((sum, way) => sum + way.source.row + way.target.row, 0) / list.length })).sort((a, b) => a.high - b.high || a.from - b.from);
-    for (const { list, from, to } of all) { let lane = lanes.findIndex(end => end <= from); if (lane < 0) lane = lanes.length; lanes[lane] = to; for (const way of list) way.run!.lane = lane; }
+    const lanes: number[] = [], all = [...runs.values()].map(list => ({ list, from: list[0]!.source.track, to: Math.max(...list.map(way => way.target.track)) - 1, high: list.reduce((sum, way) => sum + way.source.row + way.target.row, 0) / list.length })).sort((a, b) => a.high - b.high || a.from - b.from);
+    for (const { list, from, to } of all) {
+      let lane = lanes.findIndex(end => end < from);
+      if (lane < 0) lane = lanes.length < MAX_LANES ? lanes.length : lanes.indexOf(Math.min(...lanes));
+      lanes[lane] = to;
+      for (const way of list) way.run!.lane = lane;
+    }
     for (const { list } of all) for (const way of list) way.run!.of = lanes.length;
     below.set(row, lanes.length);
   }
   return { ways, beside, below };
 }
 
+/** Turns of one gap belong together when their lines share a source or a goal: they part from one trunk or meet at one arrow. */
 function trunksOf(ways: readonly Way[]): ReadonlyMap<number, readonly Trunk[]> {
-  type One = { readonly turn: Turn; readonly way: Way; readonly signed: boolean; readonly names: readonly string[] };
-  const found = new Map<number, One[]>();
-  for (const way of ways) (way.sign ? [way.sign] : way.turns).forEach((turn, at, all) => {
-    const from = turn.gap === way.source.track && at === 0, names = way.late ? [`${at} ${way.key}`] : [...from ? [`from ${way.source.key}`] : [], ...!from || turn.to === way.target.row ? [`to ${way.target.key}`] : []];
-    found.set(turn.gap, [...found.get(turn.gap) ?? [], { turn, way, signed: way.late && at === all.length - 1, names }]);
-  });
-  const gaps = new Map([...found].map(([gap, all]) => {
-    const list = new Map<string, One[]>();
-    for (let left: readonly One[] = all; left.length;) {
-      const many = new Map<string, number>();
-      for (const { names } of left) for (const name of names) many.set(name, (many.get(name) ?? 0) + 1);
-      const [most] = left.flatMap(one => one.names).reduce<readonly [string, number]>((best, name) => many.get(name)! > best[1] ? [name, many.get(name)!] : best, ["", 0]);
-      list.set(most, left.filter(one => one.names.includes(most)));
-      left = left.filter(one => !one.names.includes(most));
-    }
-    return [gap, list] as const;
-  }));
-  return new Map([...gaps].map(([gap, list]) => [gap, [...list.values()].map((all): Trunk => {
-    const turns = all.map(one => one.turn), ends = turns.flatMap(turn => [turn.from, turn.to]);
-    return { turns, ways: all.map(one => one.way), low: Math.min(...ends), high: Math.max(...ends), wide: all.some(one => one.signed) ? SIGN : 1 };
-  })]));
+  const gaps = new Map<number, { readonly turn: Turn; readonly way: Way }[]>();
+  for (const way of ways) (way.sign ? [way.sign] : way.turns).forEach(turn => gaps.set(turn.gap, [...gaps.get(turn.gap) ?? [], { turn, way }]));
+  const out = new Map<number, Trunk[]>();
+  for (const [gap, all] of gaps) {
+    const parent = all.map((_, at) => at), find = (at: number): number => parent[at] === at ? at : (parent[at] = find(parent[at]!));
+    const join = (a: number, b: number) => { const [x, y] = [find(a), find(b)]; if (x !== y) parent[y] = x; };
+    const owners = new Map<string, number>();
+    all.forEach(({ way }, at) => { for (const name of [`from ${way.source.key}`, `to ${way.target.key}`]) { const first = owners.get(name); if (first === undefined) owners.set(name, at); else join(first, at); } });
+    const parts = new Map<number, { turn: Turn; way: Way }[]>();
+    all.forEach((one, at) => parts.set(find(at), [...parts.get(find(at)) ?? [], one]));
+    out.set(gap, [...parts.values()].map(part => {
+      const turns = part.map(({ turn }) => turn), ends = turns.flatMap(turn => [turn.from, turn.to]);
+      return { turns, ways: [...new Set(part.map(({ way }) => way))], low: Math.min(...ends), high: Math.max(...ends) };
+    }));
+  }
+  return out;
 }
+
 /** Where one trunk comes from a card at the height at which another one goes into the next card, the first has to lie on the left: else the two would look like one line. */
 const leads = (a: Trunk, b: Trunk) => a !== b && a.turns.some(one => one.from % 1 === 0 && b.turns.some(other => other.to === one.from));
 /** Trunks that ask this of each other in a circle; of each circle one line gives way, a deciding one last. */
@@ -124,7 +182,7 @@ function circles(trunks: readonly Trunk[]): readonly Way[] {
   const visit = (trunk: Trunk, path: readonly Trunk[]) => {
     const at = path.indexOf(trunk);
     if (at >= 0) {
-      const ways = path.slice(at).flatMap(({ ways, turns }) => ways.filter((_, index) => turns[index]!.from % 1 === 0 && turns[index]!.to % 1 === 0 && turns[index]!.from !== turns[index]!.to));
+      const ways = path.slice(at).flatMap(({ ways, turns }) => ways.filter(way => way.turns.some(turn => turns.includes(turn) && turn.from % 1 === 0 && turn.to % 1 === 0 && turn.from !== turn.to)));
       const way = ways.sort((a, b) => Number(a.deciding) - Number(b.deciding))[0];
       if (way) found.push(way);
       return;
@@ -158,17 +216,15 @@ function inOrder(trunks: readonly Trunk[]): Trunk[] {
   while (list.length) placed.push(...list.splice(Math.max(0, list.findIndex(trunk => !list.some(other => leads(other, trunk)))), 1));
   return placed;
 }
-/** Every trunk lies right of all that it meets before it; those that lie together stand in the middle of the space. Gives how many lanes that takes. */
+/** Trunks that meet stand on different lanes as long as there are three; whoever comes later shares the lane that frees first. */
 function layLanes(list: readonly Trunk[]): number {
   const ends: number[] = [];
-  list.forEach((trunk, at) => { ends[at] = list.slice(0, at).reduce((most, other, index) => meet(other, trunk) ? Math.max(most, ends[index]!) : most, 0) + trunk.wide; });
-  let high = -1, together: Trunk[] = [];
-  const center = () => { const of = Math.max(...together.map(trunk => ends[list.indexOf(trunk)]!)); for (const trunk of together) for (const turn of trunk.turns) { turn.lane = ends[list.indexOf(trunk)]! - (trunk.wide + 1) / 2; turn.of = of; } };
-  for (const trunk of [...list].sort((a, b) => a.low - b.low)) {
-    if (together.length && trunk.low > high) { center(); together = []; }
-    together.push(trunk);
-    high = Math.max(high, trunk.high);
+  for (const trunk of list) {
+    let lane = ends.findIndex(end => end < trunk.low);
+    if (lane < 0) lane = ends.length < MAX_LANES ? ends.length : ends.indexOf(Math.min(...ends));
+    ends[lane] = Math.max(ends[lane] ?? -Infinity, trunk.high);
+    for (const turn of trunk.turns) turn.lane = lane;
   }
-  if (together.length) center();
-  return Math.max(0, ...ends);
+  for (const trunk of list) for (const turn of trunk.turns) turn.of = ends.length;
+  return ends.length;
 }

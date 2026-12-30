@@ -411,7 +411,7 @@ const IdentityPage = component(
       }
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
-      const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const { info, rows, places } = read.value, page = pageSays(info, rows, places, id => team?.members.of(id)?.name);
       const mine = myself();
       if (mode.value === "join" && naming) return naming.draw(mine);
       if (mode.value === "members" && listing) return listing.draw(head());
@@ -427,8 +427,8 @@ const IdentityPage = component(
         folderBar(),
         !!naming && !!info.key && h(SettingItemRow, { key: "name", icon: "user-round", name: joinWords.name, ...mine && { beside: asWritten(mine.name) } },
           h(ActionRow, { label: joinWords.name }, mine
-            ? h(UnfoldingAction, { icon: "pencil", label: joinWords.change, toward: "start", onPress: () => { naming.begin(mine); mode.value = "join"; } })
-            : h(Button, { label: joinWords.join, tone: "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }))),
+            ? h(UnfoldingAction, { icon: "pencil", label: joinWords.change, toward: "start", onPress: () => { naming.begin(mine, info.called); mode.value = "join"; } })
+            : h(Button, { label: joinWords.join, tone: "main", onPress: () => { naming.begin(mine, info.called); mode.value = "join"; } }))),
         !team && h(
           SettingItemRow,
           { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },
@@ -438,6 +438,8 @@ const IdentityPage = component(
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
           rows.length === 1 && h(SettingItemRow, { key: "another", icon: "plus", name: W.anotherDevice, beside: info.key ? W.oneDeviceHint : W.notYetHint })),
+        page.otherDevices.length > 0 && h(SettingGroup, { key: "other-devices", name: W.otherDevices },
+          page.otherDevices.map(line => lineOf(line, info, page.leads))),
         (unconfirmed?.read() ?? []).length > 0 && h(SettingGroup, { key: "unconfirmed", name: W.unconfirmed },
           (unconfirmed?.read() ?? []).map(({ act, reason, signer }) => {
             const who = team?.members.of(act.by.person)?.name ?? act.by.person;

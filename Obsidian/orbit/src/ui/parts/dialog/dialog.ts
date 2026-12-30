@@ -17,7 +17,7 @@ const WIDTH_PX = { small: 420, medium: 640, large: 920, wide: 1120, full: 9999 }
 /** Below this width a second dialog cannot stand beside the first. */
 export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
-const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16;
+const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16, HEAD_FLOOR_PX = 44;
 const EDGES: readonly Edge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
 /** Without a width or a height where nobody has set one: moving a window doesn't size it. */
 type Kept = { readonly dx: number; readonly top: number; readonly width: number | null; readonly height: number | null };
@@ -155,6 +155,13 @@ export const Dialog = component({
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
+    const headHigh = Math.ceil(head.current?.getBoundingClientRect().height ?? 0), insideHigh = inside.current?.clientHeight ?? 0;
+    const keepsHead = headHigh > 0 && insideHigh - headHigh >= HEAD_FLOOR_PX;
+    if (headHigh !== headPx || keepsHead !== keptHead) {
+      if (headHigh !== headPx) { headPx = headHigh; frame.current.style.setProperty("--orbit-head-height", px(headHigh)); }
+      if (keepsHead !== keptHead) { keptHead = keepsHead; frame.current.toggleAttribute("data-keeps-head", keepsHead); }
+      if (inside.current?.contains(frame.current.ownerDocument.activeElement)) layer.keepSight();
+    }
     if (page.peek()) {
       grown.value = Math.max(grown.peek(), Math.ceil(frame.current.getBoundingClientRect().height));
       if (ui.props.peek().pages.length > 1 || frame.current.querySelector(FIELD)) whole.value = true;
@@ -164,7 +171,7 @@ export const Dialog = component({
     if (ownHeight.value > box.peek().height + 24 && !writes()) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
-  let short = false, carried: number | null = null, reason = 0, about = "";
+  let short = false, carried: number | null = null, reason = 0, about = "", headPx = -1, keptHead = false;
   const scroller = () => short ? inside.current! : shownPage();
   const isFree = (event: Event) => { const held = (event.target as Element).closest(HELD_BY_OTHERS); return !held || !head.current!.contains(held); };
   const isHandle = (event: Event) => isFree(event) || (event.target as Element).closest(".orbit-dialog-move") !== null;

@@ -151,7 +151,7 @@ export const PAGES: readonly Page[] = [
         })
     ],
     "advanced": [
-      topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
+      topic(["split.hidden-", "split.show-"], "不显示哪些文件", "which files stay hidden"),
       topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
       topic(["split.member-folders"], "成员文件夹", "member folders"),
       topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
@@ -258,7 +258,7 @@ export const PAGES: readonly Page[] = [
         "scope": "person"
       },
       advanced("tuning", { zh: "合并与提醒", en: "Grouping and reminders" },
-        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒数量。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder count in the status bar."), {
+        words("调整同类通知的合并时间窗口、免打扰时段以及状态栏的到期提醒铃铛。", "Configure how repeated notifications are grouped, quiet hours, and the due reminder bell in the status bar."), {
           "scope": "person"
         })
     ],

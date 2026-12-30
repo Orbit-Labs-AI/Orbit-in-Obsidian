@@ -6,6 +6,7 @@ import { logFolder, mentionsPrivateFolder, privateFolders, readmePath, taskPage 
 import { teamGuardStatus } from "../../../src/contracts/guard-team.ts";
 import { unconfirmedList } from "./unconfirmed.ts";
 import { keptVersions, listKept, portable, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
+import { transport, type Transport } from "../../../src/contracts/sync.ts";
 import { commentModule, comments, createComment } from "../../../src/contracts/comment.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -141,6 +142,14 @@ test("configured attachment lists stay open to upkeep inside Attachments but nev
   strictEqual(guard.excluded("Private/manifest.json"), true);
   strictEqual(guard.excluded("Archive/manifest.json"), true);
   strictEqual(guard.excluded("Old/manifest.json"), true);
+});
+
+test("an archive folder with surrounding spaces or trailing slashes still exempts its files", { tags: ["guard.excluded-folders"] }, async t => {
+  const { guard, set, orbit } = await open(t, "team", undefined, undefined, undefined, undefined, true, ["lifecycle"]);
+  orbit.setRole("maintainer");
+  await set({ [archiveFolder.id]: "  Old\\Sub/  " });
+  strictEqual(guard.excluded("Old/Sub/Q.md"), true);
+  strictEqual(guard.excluded("Old/Subway/Q.md"), false);
 });
 
 test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
@@ -654,4 +663,76 @@ test("a cancelled inspection does not release the last batch, even when the guar
   stop.abort();
   await rejects(world.finish(running), { name: "AbortError" });
   strictEqual((await status()).waiting[0]?.batch, first.batch);
+});
+
+test("a live Git question answers an unscanned path once, and stays unknown on error, timeout or changed rules", { tags: ["guard.private-folder"] }, async t => {
+  const world = new World(169);
+  const asked: string[] = [];
+  let reply: (path: string) => Promise<boolean | null> = async () => null;
+  const road = { ignored: (path: string) => { asked.push(path); return reply(path); } } as unknown as Transport;
+  const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me");
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" }, services: [offer(transport, road)] });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  const stop = orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  ok(guard);
+  const live = guard.privacyLive?.bind(guard);
+  ok(live, "the guard answers live Git questions");
+  guard.ignoresChanged(() => null);
+  strictEqual(guard.privacy("Notes/New.md"), "unknown");
+  strictEqual(await live("Notes/New.md"), "unknown");
+  strictEqual(asked.length, 0, "no Git question while the team's private folder is unconfirmed");
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }, { press: orbit.press() }));
+  reply = async () => false;
+  strictEqual(await live("Notes/New.md"), "shared");
+  strictEqual(guard.privacy("Notes/New.md"), "shared");
+  deepStrictEqual(asked, ["Notes/New.md"]);
+  guard.ignoresChanged(() => null);
+  strictEqual(guard.privacy("Notes/New.md"), "unknown");
+  reply = async () => true;
+  strictEqual(await live("Notes/New.md"), "private");
+  strictEqual(guard.privacy("Notes/New.md"), "private");
+  guard.ignoresChanged(() => null);
+  reply = async () => { throw new Error("git failed"); };
+  strictEqual(await live("Notes/New.md"), "unknown");
+  guard.ignoresChanged(() => null);
+  reply = () => new Promise<boolean | null>(() => {});
+  const began = world.now;
+  strictEqual(await world.finish(live("Notes/New.md")), "unknown");
+  ok(world.now >= began + 2_000, `the live question waits two seconds (waited ${world.now - began} ms)`);
+});
+
+test("a live ignore answer never outlives a generation bump or overrides a null lookup after invalidation", { tags: ["guard.private-folder"] }, async t => {
+  const world = new World(169);
+  let reply: (path: string) => Promise<boolean | null> = async () => false;
+  const road = { ignored: (path: string) => reply(path) } as unknown as Transport;
+  const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me");
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" }, services: [offer(transport, road)] });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  const stop = orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  ok(guard);
+  const live = guard.privacyLive?.bind(guard);
+  ok(live);
+  guard.ignoresChanged(() => null);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }, { press: orbit.press() }));
+  strictEqual(await live("Notes/Cached.md"), "shared");
+  strictEqual(guard.privacy("Notes/Cached.md"), "shared");
+
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [deletionLimit.id]: 7 } }, { press: orbit.press() }));
+  strictEqual(guard.privacy("Notes/Cached.md"), "unknown", "a generation bump clears the live cache rather than letting it override lookup null");
+
+  const pending = Promise.withResolvers<boolean | null>();
+  reply = () => pending.promise;
+  const inflight = live("Notes/InFlight.md");
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [deletionLimit.id]: 8 } }, { press: orbit.press() }));
+  pending.resolve(false);
+  strictEqual(await world.finish(inflight), "unknown", "an answer from an older generation is not kept");
+  strictEqual(guard.privacy("Notes/InFlight.md"), "unknown");
 });

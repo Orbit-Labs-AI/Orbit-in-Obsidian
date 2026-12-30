@@ -59,7 +59,7 @@ export const Disclosure = component({
     /** What stands at the right end of the line whatever is open, such as the menu of the whole. */
     end: s.optional(s.slot()),
   },
-  words: { more: ["更多标签", "More tabs"] },
+  words: { more: ["更多", "More"] },
   role: "group",
   keys: [{ press: "Enter", does: ["打开或收起", "Opens or folds it"] }, { press: " ", does: ["打开或收起", "Opens or folds it"] }],
   states: {
@@ -102,7 +102,8 @@ export const Disclosure = component({
     const activeId = currentAt && folds.some(fold => fold.id === currentAt) ? currentAt : null;
     const shown = new Set<string>();
     const view = bar.ownerDocument.defaultView!, fs = parseFloat(view.getComputedStyle(bar).fontSize) || 14, finger = typeof view.matchMedia === "function" && view.matchMedia("(hover: none)").matches;
-    const moreWidth = finger ? Math.max(44, fs * 2.6667) : Math.max(MORE_WIDTH, fs * 2.2857);
+    const moreButton = bar.querySelector<HTMLElement>(".orbit-disclosure-more");
+    const moreWidth = moreButton ? Math.ceil(moreButton.getBoundingClientRect().width) : finger ? Math.max(44, fs * 2.6667) : Math.max(MORE_WIDTH, fs * 2.2857);
     let budget = Math.max(0, barWidth - endWidth - moreWidth - gap);
     if (activeId) {
       const activeFold = folds.find(fold => fold.id === activeId)!;
@@ -189,7 +190,7 @@ export const Disclosure = component({
           name && createElement("span", { class: "orbit", id: ui.id(`says-${id}`), hidden: true }, ui.say(says)),
           createElement("span", { ...ui.at("name"), ...(name && { "aria-hidden": "true" }) }, ui.say(name ?? says)),
           count !== undefined && count !== "" && createElement("span", { ...ui.at("count"), ...(name && { "aria-hidden": "true" }) }, String(count)))),
-        overflow.length > 0 && createElement("span", { ...ui.at("more", { alone: !endNode }), ...(endNode ? { style: { marginInlineStart: "-8px" } } : {}) }, createElement(UnfoldingAction, {
+        overflow.length > 0 && createElement("span", ui.at("more", { alone: !endNode }), createElement(UnfoldingAction, {
           key: "more", icon: "ellipsis", label: ui.words("more"), words: "icon", toward: "start",
           onPress: menu(() => overflow.map(fold => ({
             id: `fold:${fold.id}`,

@@ -17,7 +17,7 @@ import {
 import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
 export type ReviewKey = Key<"review">;
-export const reviewLimits = { path: 1_000, title: 300, reason: 4_000, note: 2_000, entries: 200, supersedes: 50, text: 2_000_000, atOnce: 500, people: 50, parts: 500, handedIn: 20 } as const;
+export const reviewLimits = { path: 1_000, title: 300, reason: 4_000, note: 2_000, entries: 200, supersedes: 50, text: 2_000_000, atOnce: 500, people: 50, parts: 500, handedIn: 20, seats: 20 } as const;
 const limits = reviewLimits;
 
 const review = key("review", { zh: "审阅编号（review:…）", en: "Review key (review:…)" });
@@ -46,6 +46,58 @@ export const enoughs = {
 } as const satisfies Record<string, Name>;
 export type Enough = keyof typeof enoughs;
 
+export const reviewRules = {
+  "legacy-single-verdict": { zh: "旧版单人通过", en: "Earlier single verdict" },
+  "flat-one": { zh: "任意一人通过", en: "One approval is enough" },
+  "flat-every": { zh: "每个人都要通过", en: "Everybody has to approve" },
+  "seats-v1": { zh: "按席位会签", en: "By seats" },
+} as const satisfies Record<string, Name>;
+export type ReviewRule = keyof typeof reviewRules;
+
+export const reviewSeat = shape({
+  id: text(60, { zh: "席位编号", en: "Seat ID" }), role: text(80, { zh: "席位名称", en: "Seat name" }),
+  count: whole(1, 20, { zh: "需要几位成员", en: "How many people fill it" }),
+  people: list(person, limits.people, { zh: "可以担任的成员", en: "Members who may fill it" }),
+  group: maybe(text(80, { zh: "可以担任的小组", en: "Group whose members may fill it" })),
+  maintainers: maybe(flag({ zh: "维护者可以担任", en: "Maintainers may fill it" })),
+});
+export type ReviewSeat = Of<typeof reviewSeat>;
+
+export const reviewSeatAsk = shape({
+  id: maybe(text(60, { zh: "席位编号（可选）", en: "Seat ID (optional)" })), role: text(80, { zh: "席位名称", en: "Seat name" }),
+  count: maybe(whole(1, 20, { zh: "需要几位成员", en: "How many people fill it" })),
+  people: maybe(list(person, limits.people, { zh: "可以担任的成员", en: "Members who may fill it" })),
+  group: maybe(orNull(text(80, { zh: "可以担任的小组", en: "Group whose members may fill it" }))),
+  maintainers: maybe(flag({ zh: "维护者可以担任", en: "Maintainers may fill it" })),
+});
+export type ReviewSeatAsk = Of<typeof reviewSeatAsk>;
+
+export interface SeatNeed { readonly id: string; readonly count: number; readonly qualified: readonly string[] }
+export interface SeatFill { readonly id: string; readonly people: readonly string[] }
+export interface SeatMatch { readonly total: number; readonly filled: number; readonly complete: boolean; readonly seats: readonly SeatFill[] }
+
+/** The largest matching between seat places and the people who approved, apart from any review record; flow gates uses it too. One person fills at most one place. */
+export function matchSeats(seats: readonly SeatNeed[], approvers: readonly string[]): SeatMatch {
+  const allowed = new Set(approvers), slots: { readonly seat: number; readonly pool: number; readonly qualified: readonly string[] }[] = [];
+  seats.forEach((seat, index) => { for (let n = 0; n < seat.count; n += 1) slots.push({ seat: index, pool: seat.qualified.length, qualified: seat.qualified.filter(one => allowed.has(one)).toSorted() }); });
+  const order = slots.map((_, at) => at).toSorted((a, b) => slots[a]!.pool - slots[b]!.pool || slots[a]!.qualified.length - slots[b]!.qualified.length || slots[a]!.seat - slots[b]!.seat || a - b);
+  const holds = new Map<string, number>();
+  const fill = (slot: number, seen: Set<string>): boolean => {
+    for (const person of slots[slot]!.qualified) {
+      if (seen.has(person)) continue;
+      seen.add(person);
+      const taken = holds.get(person);
+      if (taken === undefined || fill(taken, seen)) { holds.set(person, slot); return true; }
+    }
+    return false;
+  };
+  let filled = 0;
+  for (const slot of order) if (slots[slot]!.qualified.length > 0 && fill(slot, new Set())) filled += 1;
+  const per: string[][] = seats.map(() => []);
+  for (const [person, slot] of holds) per[slots[slot]!.seat]!.push(person);
+  return { total: slots.length, filled, complete: filled === slots.length, seats: seats.map((seat, at) => ({ id: seat.id, people: per[at]!.toSorted() })) };
+}
+
 /** All but `give-back` begin a round, and only the verdicts of the present round count. */
 const reviewTime = either(moment(), one([""]));
 const requestKind = one(["submit", "revise", "reopen", "withdraw", "give-back"]), decisionKind = one(["approve", "send-back"]);
@@ -72,6 +124,8 @@ export const reviews = collection({
     decisions: each(reviewDecision, limits.entries, one => one.id, { zh: "本人的通过与修改要求", en: "Approvals and requests for changes, each by the person himself" }),
     asked: each(person, limits.people, { zh: "请谁审阅；独自使用时为空", en: "Who is asked; empty for somebody who works alone" }),
     enough: maybe(one(enoughs), { zh: "几个人通过才算数；不写就是一人即可", en: "How many have to approve; without it one is enough" }),
+    seats: maybe(list(reviewSeat, limits.seats, { zh: "会签席位；不写就按一人或所有人通过", en: "Sign-off seats; without them one approval or everybody" })),
+    rule: maybe(one(reviewRules), { zh: "按哪条规则判定这份审阅", en: "Which rule judges this review" }),
     due: maybe(day({ zh: "希望哪天之前看完", en: "The day by which it should be looked at" })),
   },
 });
@@ -156,6 +210,9 @@ export interface ReviewTeam {
   readonly asker: string | null;
   readonly author?: string | null;
   readonly left?: (person: string) => boolean;
+  readonly seats?: readonly ReviewSeat[];
+  readonly qualified?: (seat: ReviewSeat) => readonly string[];
+  readonly authors?: readonly string[];
 }
 export interface ReviewKnown {
   /** Without it the workspace belongs to one person, and every decision in it is his. */
@@ -169,15 +226,17 @@ export const personStates = {
 } as const satisfies Record<string, Name>;
 export type PersonState = keyof typeof personStates;
 export interface ReviewPerson { readonly person: string; readonly is: PersonState; readonly decision: ReviewDecision | null }
+export interface ReviewSeatState { readonly id: string; readonly role: string; readonly count: number; readonly filled: readonly string[]; readonly waiting: readonly string[] }
 
 export interface ReviewEvaluation {
-  readonly round: number; readonly state: ReviewState; readonly holding: ReviewDecision | null;
+  readonly round: number; readonly authors: readonly string[]; readonly state: ReviewState; readonly holding: ReviewDecision | null;
   /** What the same person decided on another device without knowing of what holds. */
   readonly others: readonly ReviewDecision[]; readonly latestRequest: ReviewRequest | null;
   readonly approvedVersion: string | null; readonly reason: string; readonly note: string;
   readonly waiting: boolean; readonly since: string | null;
   /** In a team: everybody who is asked or has answered in this round, and whose turn it is. */
   readonly people: readonly ReviewPerson[]; readonly turn: readonly string[];
+  readonly rule: ReviewRule; readonly seats: readonly ReviewSeatState[];
 }
 
 /**
@@ -185,24 +244,92 @@ export interface ReviewEvaluation {
  * A person's last decision of the round is his answer. A request for changes stands until the next round, until he answers anew or, where one
  * approval is enough, until somebody approves who knew of it. An approval counts for the text it was given for.
  */
-export function evaluateReview(row: Pick<Review, "requests" | "decisions">, currentVersion?: string | null, { team, holds = version => version === currentVersion }: ReviewKnown = {}): ReviewEvaluation {
+export function reviewRound(row: Pick<Review, "requests" | "decisions">): number {
   let round = 1;
   for (const one of [...row.requests, ...row.decisions]) if (one.round > round) round = one.round;
+  return round;
+}
+export function roundAuthors(requests: readonly ReviewRequest[], round: number): readonly string[] {
+  return [...new Set(requests.filter(one => one.round === round && one.kind !== "give-back" && one.by).map(one => one.by))];
+}
+export function originalAuthorOf(requests: readonly ReviewRequest[]): string | null {
+  const first = requests.filter(one => one.kind !== "give-back" && one.by).toSorted((a, b) =>
+    a.round !== b.round ? a.round - b.round : a.at === b.at ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.at < b.at ? -1 : 1)[0];
+  return first?.by || null;
+}
+export function reviewAuthors(requests: readonly ReviewRequest[], round: number): { readonly original: string | null; readonly round: readonly string[]; readonly all: readonly string[] } {
+  const original = originalAuthorOf(requests), rounders = roundAuthors(requests, round);
+  return { original, round: rounders, all: [...new Set([...original ? [original] : [], ...rounders])] };
+}
+export function gaveBackInRound(requests: readonly ReviewRequest[], asked: readonly string[], round: number): ReadonlySet<string> {
+  return new Set(requests.filter(one => one.kind === "give-back" && one.round === round && one.by && !asked.includes(one.by)).map(one => one.by));
+}
+export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { readonly seats?: readonly ReviewSeat[] | null; readonly rule?: ReviewRule | null }, currentVersion?: string | null, { team, holds = version => version === currentVersion }: ReviewKnown = {}): ReviewEvaluation {
+  const round = reviewRound(row);
   const latestRequest = row.requests.filter(one => one.round === round && one.kind !== "give-back")
     .toSorted((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))[0] ?? null;
+  const seatList = team ? team.seats ?? row.seats ?? [] : [];
+  const rule: ReviewRule = seatList.length ? "seats-v1" : team?.enough === "every" ? "flat-every" : row.rule === "flat-one" ? "flat-one" : "legacy-single-verdict";
+  const withdrawn = latestRequest?.kind === "withdraw";
+  const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
+  const left = (one: string) => team?.left?.(one) ?? false;
+  const info = reviewAuthors(row.requests, round), fixed = team ? team.author ?? team.asker : null;
+  const authors = new Set([...(team?.authors ?? []), ...info.all]);
+  if (fixed) authors.add(fixed);
+  const seated = Boolean(team && seatList.length > 0);
+  const blocked = new Set(round > 1 || !team ? authors : fixed ? [fixed] : info.round);
+  const authorList = seated ? [...authors] : [...blocked];
+
+  if (team && seatList.length > 0) {
+    const gave = gaveBackInRound(row.requests, team.asked, round);
+    const qualified = seatList.map(seat => [...new Set((team.qualified ? team.qualified(seat) : seat.people).filter(one => !authors.has(one) && !gave.has(one) && !left(one)))]);
+    const eligible = new Set(qualified.flat());
+    const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && eligible.has(one.by) && !left(one.by)).toSorted((a, b) => compareDecisions(a, b, currentVersion));
+    const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && one.by === old.by;
+    const open = given.filter(old => !given.some(one => settles(one, old)));
+    const answers = new Map<string, ReviewDecision>();
+    for (const one of open) if (!answers.has(one.by)) answers.set(one.by, one);
+    const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
+    const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one));
+    const needs: SeatNeed[] = seatList.map((seat, at) => ({ id: seat.id, count: seat.count, qualified: qualified[at]! }));
+    const soundMatch = matchSeats(needs, sound.map(one => one.by)), allMatch = matchSeats(needs, approvals.map(one => one.by));
+    const enough = soundMatch.total > 0 && soundMatch.complete;
+    const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : allMatch.total > 0 && allMatch.complete ? "changed"
+      : latestRequest?.kind === "revise" ? "revised" : "waiting";
+    const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
+    const matched = new Set(soundMatch.seats.flatMap(one => one.people));
+    const approvedVersion = state === "approved"
+      ? [...matched].some(person => !sound.find(one => one.by === person)?.version) ? null : sound.find(one => matched.has(one.by) && one.version)?.version ?? null
+      : holding?.kind === "approve" ? holding.version || null : null;
+    const waiting = state === "waiting" || state === "revised" || state === "changed";
+    const everyone = [...eligible], last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
+    const people = everyone.map((one): ReviewPerson => {
+      const decision = last(one);
+      return { person: one, decision, is: !decision ? left(one) ? "left" : "waiting" : decision.kind === "send-back" ? "sent-back" : fits(decision) ? "approved" : "changed" };
+    });
+    const soundSet = new Set(sound.map(one => one.by));
+    const waiters = waiting ? everyone.filter(one => !left(one) && matchSeats(needs, [...soundSet, one]).filled > soundMatch.filled) : [];
+    const turn = state === "approved" || state === "withdrawn" ? [] : state === "sent-back" ? team.asker ? [team.asker] : [] : waiters.length ? waiters : team.asker ? [team.asker] : [];
+    const seats: ReviewSeatState[] = seatList.map((seat, at) => {
+      const filled = soundMatch.seats[at]?.people ?? [], open = seat.count - filled.length;
+      return { id: seat.id, role: seat.role, count: seat.count, filled, waiting: open > 0 ? waiters.filter(one => qualified[at]!.includes(one)) : [] };
+    });
+    return {
+      round, authors: authorList, state, holding, others: open.filter(one => answers.get(one.by) !== one), latestRequest, approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "",
+      waiting, since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn, rule, seats,
+    };
+  }
 
   const whose = (one: ReviewDecision) => team ? one.by : "", every = team?.enough === "every", asked = team ? team.asked : [""];
-  const withdrawn = latestRequest?.kind === "withdraw";
   const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && (!team || asked.includes(one.by))).toSorted((a, b) => compareDecisions(a, b, currentVersion));
   const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
   const open = given.filter(old => !given.some(one => settles(one, old)));
   const answers = new Map<string, ReviewDecision>();
   for (const one of open) if (!answers.has(whose(one))) answers.set(whose(one), one);
 
-  const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
-  const author = team ? team.author ?? team.asker : null, missing = asked.filter(one => !answers.has(one) && one !== author), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
+  const missing = asked.filter(one => !answers.has(one) && !blocked.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
   const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
     : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
@@ -211,17 +338,17 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
     : holding?.kind === "approve" ? holding.version || null : null;
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
-  const left = (one: string) => team?.left?.(one) ?? false, last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
-  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => one !== author || answers.has(one)).map((one): ReviewPerson => {
+  const last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
+  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => !blocked.has(one) || answers.has(one)).map((one): ReviewPerson => {
     const decision = last(one);
     return { person: one, decision, is: !decision ? left(one) ? "left" : "waiting" : decision.kind === "send-back" ? "sent-back" : fits(decision) ? "approved" : "changed" };
   });
   const called = (state === "changed" ? lapsed.map(whose) : waiting ? [...missing, ...every ? lapsed.map(whose) : []] : []).filter(one => !left(one));
   const turn = !team || state === "approved" || state === "withdrawn" ? [] : called.length ? called : team.asker ? [team.asker] : [];
   return {
-    round, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
+    round, authors: authorList, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
     approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "", waiting,
-    since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn,
+    since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn, rule, seats: [],
   };
 }
 
@@ -268,6 +395,10 @@ export const reviewRefusals = {
   "too-loose": { zh: "团队要求每个人都通过。", en: "Your team requires everybody’s approval." },
   private: { zh: "私密笔记只留在你这里，不能请别人审阅。", en: "A private note stays with you, so nobody else can review it." },
   "not-yours": { zh: "只有发起审阅的人或维护者可以这样做。", en: "Only whoever asked for the review, or a maintainer, can do that." },
+  "seat-role": { zh: "每个席位都要写名称。", en: "Each seat needs a name." },
+  "seat-empty": { zh: "每个席位都要指定成员、小组或维护者来担任。", en: "Each seat needs people, a group or the maintainers who may fill it." },
+  "unknown-group": { zh: "找不到这个小组。", en: "This group cannot be found." },
+  "seats-solo": { zh: "个人工作区不用席位。", en: "Seats are for team reviews." },
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof reviewRefusals>(...codes: K[]) =>
   Object.fromEntries(codes.map(code => [code, reviewRefusals[code]])) as Pick<typeof reviewRefusals, K>;
@@ -277,8 +408,9 @@ const seenVersion = maybe(versionDigest, { zh: "看到的是哪一版，来自 r
 const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅（团队中必须指定，且不能是当前轮次的发起人）", en: "Which members should review it (required in a team and never the round’s asker)" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
+  seats: maybe(list(reviewSeatAsk, limits.seats, { zh: "按席位会签：每个席位写明需要几位，以及哪些成员、哪个小组或维护者可以担任", en: "Sign-off seats: for each, how many people are needed and which members, group or maintainers may fill it" })),
 };
-const askRefusals = ["nobody-asked", "self-review", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "self-review", "members-unavailable", "unknown-person", "too-loose", "too-many", "past-due", "private", "seat-role", "seat-empty", "unknown-group", "seats-solo"] as const, asks = ["requests", "asked", "enough", "due", "seats", "rule"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -295,6 +427,8 @@ const howItStands = {
   askedBy: orNull(shape({ person, agent: orNull(text(80)) }), { zh: "谁发起的；独自使用时只写 Agent", en: "Who asked; alone only an agent is named" }),
   people: list(shape({ person, is: one(personStates), at: orNull(moment()), reason: text(limits.reason), version: orNull(versionDigest) }), limits.people + limits.entries, { zh: "请了谁，各自怎么答复；独自使用时为空", en: "Who is asked and what each has answered; empty alone" }),
   turn: list(person, limits.people, { zh: "现在轮到谁", en: "Whose turn it is" }), enough: one(enoughs), due: orNull(day()),
+  rule: one(reviewRules, { zh: "按哪条规则判定；旧记录是旧版单人通过", en: "Which rule judges this review; an old record is the earlier single verdict" }),
+  seats: list(shape({ id: text(60), role: text(80), count: whole(1, 20), filled: list(person, limits.people), waiting: list(person, limits.people) }), limits.seats, { zh: "每个席位由谁填上、还在等谁", en: "Who fills each seat, and whom it waits for" }),
   can: list(one(reviewActions), reviewActions.length, { zh: "调用者现在可以做什么", en: "What the caller may do now" }),
   seen: maybe(flag({ zh: "调用者在这台设备上看过这一版；没有就是不知道", en: "The caller has had this version on this screen; without it nobody knows" })),
 };
@@ -415,8 +549,8 @@ export const updateReview = operation({
   id: "review.update", feature: "review.new-reviewer", does: "write", agent: "may", when: { workspace: "team" }, uses: [files],
   name: { zh: "调整审阅", en: "Change a review" },
   what: { zh: "加入或移除审阅人，修改日期，或改变几个人通过才算数。已经给出的意见和之前的轮次保留。只有发起人和维护者可以这样做。", en: "Adds or takes off reviewers, changes the day or how many have to approve. Answers and earlier rounds stay. Only whoever asked and maintainers may do it." },
-  input: shape({ ...targetFields, people: maybe(shape({ add: maybe(list(person, limits.people)), remove: maybe(list(person, limits.people)) })), enough: askFields.enough, due: askFields.due }),
-  output: writtenReview, writes: [writes(reviews, { fields: ["asked", "enough", "due"] })],
+  input: shape({ ...targetFields, people: maybe(shape({ add: maybe(list(person, limits.people)), remove: maybe(list(person, limits.people)) })), enough: askFields.enough, due: askFields.due, seats: askFields.seats }),
+  output: writtenReview, writes: [writes(reviews, { fields: ["asked", "enough", "due", "seats", "rule"] })],
   refuses: refuses("no-target", "no-note", "no-review", "answered", "not-yours", ...askRefusals),
   says: saysNote({ zh: "调整审阅", en: "Change the review" }), example: { input: { path: "Notes/Plan.md", due: "2027-01-08" } },
 });
@@ -479,7 +613,7 @@ export const handIn = operation({
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
   refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("members-unavailable", "unknown-person") },
-  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
+  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, saysField: "summary", replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });
 
@@ -516,7 +650,7 @@ export const freeProperties = setting({
 const of = { of: reviews } as const;
 export const reviewChanged = event({
   id: "review.changed", feature: "review.flow", name: { zh: "审阅状态已更新", en: "Review updated" },
-  ...of, is: "changed", fields: ["requests", "decisions", "asked", "enough", "due"], replaces: ["team/orbit-identity/event/orbit-reviews:changed", "personal/orbit-personal/event/orbit-reviews:changed"],
+  ...of, is: "changed", fields: ["requests", "decisions", "asked", "enough", "seats", "rule", "due"], replaces: ["team/orbit-identity/event/orbit-reviews:changed", "personal/orbit-personal/event/orbit-reviews:changed"],
 });
 export const reviewCreated = event({ id: "review.created", feature: "review.request", name: { zh: "新建审阅", en: "Review started" }, ...of, is: "created" });
 
@@ -598,11 +732,11 @@ export const reviewModule = contract({
     give(oldKinds, { id: "review.old", feature: "review.legacy", data: { feature: "review.legacy" } }),
     command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] }),
     command(openAsk, { needs: "note", icon: "user-round-check" }),
-    way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" }),
+    way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check", menuGroup: 2, menuOrder: 35 }),
     give(reference, { id: "review.reference", feature: "lifecycle.reference-registry", data: {} }),
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
-    way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),
+    way("menu", submitReview, { at: "file", group: "change", icon: "file-check", menuGroup: 2, menuOrder: 40 }),
     give(itemRules, { id: "review.talk", feature: "comment.in-item", data: { kind: "review" } }),
     give(ties, { id: "review.ties", feature: "task.prerequisites", data: { kind: "review" } }),
     give(waitingPoint, { id: "review.waiting", feature: "inbox.review-actions", data: {} }),

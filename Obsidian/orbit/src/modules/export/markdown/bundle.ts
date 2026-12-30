@@ -1,5 +1,5 @@
 import { getMarkdown, noNotes } from "../../../contracts/export.ts";
-import { Refusal } from "../../../kernel/index.ts";
+import { Refusal, type Words } from "../../../kernel/index.ts";
 import { folderKey } from "../../../shared/home.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges, FileText } from "../../../shared/markdown/text.ts";
@@ -25,6 +25,7 @@ export interface MarkdownSource {
   shared(path: string): boolean;
   sharedTarget?(path: string): boolean;
   privatePath?(path: string): boolean;
+  rootRefusalWords?(path: string): Words | undefined;
   read(path: string): Promise<{ readonly text: string; readonly version: string }>;
   follow(target: string, from: string): string | null;
   asset(path: string): Omit<BundleFile, "to"> | null;
@@ -34,8 +35,8 @@ export interface MarkdownSource {
   select?(text: string): readonly Span[];
 }
 
-export function noNote(): never {
-  throw new Refusal("no-note", getMarkdown.refuses["no-note"]!);
+export function noNote(words: Words = getMarkdown.refuses["no-note"]!): never {
+  throw new Refusal("no-note", words);
 }
 
 function unsafe(): never {
@@ -359,7 +360,7 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     const rootOk = (path: string) => rootInitial.get(path) ? source.shared(path) : targetOk(path);
     const guardRoot = (path: string) => {
       if (!rootInitial.has(path)) rootInitial.set(path, source.privatePath?.(path) ?? false);
-      if (!rootOk(path)) noNote();
+      if (!rootOk(path)) noNote(source.rootRefusalWords?.(path));
       touched.add(path);
     };
     const guardDep = (path: string) => {
@@ -369,7 +370,7 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     };
     const check = () => {
       signal.throwIfAborted();
-      for (const path of rootInitial.keys()) if (!rootOk(path)) noNote();
+      for (const path of rootInitial.keys()) if (!rootOk(path)) noNote(source.rootRefusalWords?.(path));
       for (const path of deps) if (!targetOk(path)) noNote();
     };
     const readRoot = async (path: string) => {

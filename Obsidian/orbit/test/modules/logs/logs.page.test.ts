@@ -20,9 +20,11 @@ class Page {
   readonly say: (zh: string, en: string) => string;
   constructor(screen: Screen, language: Language) { this.screen = screen; this.say = (zh, en) => language === "zh" ? zh : en; }
   static async open(t: TestContext, language: Language = "en", more = "", width = 1100): Promise<Page> {
-    const screen = await chrome.page(`${files.url}/test/modules/logs/page/index.html?lang=${language}${more}`), page = new Page(screen, language);
+    const screen = await chrome.page("about:blank");
     t.after(() => screen.close());
     await screen.size(width, 800, width < 600);
+    await screen.send("Page.navigate", { url: `${files.url}/test/modules/logs/page/index.html?lang=${language}${more}` });
+    const page = new Page(screen, language);
     await page.until("the page", () => "logs" in window && document.querySelector("#view .orbit-page") !== null);
     return page;
   }
@@ -85,6 +87,43 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.shows(say("已撤销：改名：Harbour guide", "Undone: Renamed: Harbour guide"));
     assert.equal(await screen.run(() => logs.note()), "Harbour");
     await page.clean();
+  });
+
+  for (const language of ["zh", "en"] as const) test(`a failed row says failed with its sign as the first fact at the right, and every row name begins at the title's edge (${language})`, { timeout: 40_000, tags: ["logs.acts"] }, async t => {
+    for (const width of [1100, 390]) {
+      const page = await Page.open(t, language, "", width), { screen, say } = page;
+      await page.shows(say("没有同步", "Did not sync"));
+      await page.until(`the failed row in a list that knows its width (${width})`, slim => {
+        const list = document.querySelector(".orbit-logs-beside-list [role=treegrid]");
+        return !!list && list.hasAttribute("data-slim") === slim
+          && document.querySelectorAll(".orbit-logs-beside-list .orbit-state-mark[data-state='failed']").length === 1;
+      }, width < 600);
+      const look = () => {
+        const titleLeft = document.querySelector(".orbit-page-title")!.getBoundingClientRect().left;
+        const rows = [...document.querySelectorAll<HTMLElement>(".orbit-logs-beside-list [data-id]")].filter(one => one.getClientRects().length);
+        const failed = rows.find(one => one.innerText.includes("同步") || one.innerText.includes("sync"))!;
+        const normal = rows.find(one => one.innerText.includes("Harbour"))!;
+        const firstFact = (row: HTMLElement) => row.querySelector<HTMLElement>(".orbit-list-cell")?.innerText.trim() ?? "";
+        return {
+          count: document.querySelectorAll(".orbit-logs-beside-list .orbit-state-mark[data-state='failed']").length,
+          failedFirst: firstFact(failed), normalFirst: firstFact(normal),
+          failedText: failed.innerText.replace(/\s+/g, " "), normalText: normal.innerText.replace(/\s+/g, " "),
+          wordsLeft: rows.map(row => Math.round((row.querySelector(".orbit-list-words")!.getBoundingClientRect().left - titleLeft) * 10) / 10),
+        };
+      };
+      const seen = await screen.run(look);
+      assert.ok(seen.wordsLeft.every(left => Math.abs(left) <= 1), width + " left " + JSON.stringify(seen.wordsLeft));
+      assert.equal(seen.count, 1, JSON.stringify(seen));
+      if (width === 1100) {
+        assert.equal(seen.failedFirst, say("失败", "Failed"), JSON.stringify(seen));
+        assert.notEqual(seen.normalFirst, say("失败", "Failed"));
+        assert.doesNotMatch(seen.normalFirst, /Failed|失败/);
+      } else {
+        assert.match(seen.failedText, new RegExp(say("失败", "Failed")));
+        assert.doesNotMatch(seen.normalText, new RegExp(say("失败", "Failed")));
+      }
+      await page.clean();
+    }
   });
 
   test("a run opens beside the list, says its facts in one sentence, and what it read is one folded line", { timeout: 40_000, tags: ["logs.runs"] }, async t => {

@@ -15,7 +15,7 @@ import {
   filesChanged, Refusal, type Context, type Draw, type Eye, type Json, type Key, type Look, type Name, type Of, type Screen, type Speaker, type Stay, type Stop,
 } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, h, list, mount, Native, pair, screens, Segmented, sentence, state, TextField, toast,
+  ActionRow, AlertBar, Button, h, list, mount, Native, pair, screens, Segmented, sentence, state, WritingField, toast,
   type Life, type Screens, type Words,
 } from "../../ui/index.ts";
 import { createTaskModule } from "./index.ts";
@@ -246,6 +246,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
       life.own(stay.live(tasks, {}, rows => { available.value = rows; }));
       return () => {
         const openTasks = available.value.filter(one => !one.archived && one.status !== "done" && one.status !== "canceled");
+        const path = about(input.file)?.path;
         const chosenTask = [...chosen.value][0];
         const blocked = mode.value === "new" ? (!title.value.trim() ? words.titleNeeded : undefined) : (!chosenTask ? words.pickNeeded : undefined);
         const submit = async (from: { readonly event: Event }) => {
@@ -269,7 +270,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
           ...quotes,
           !input.task && h(Segmented, { label: words.act, options: [{ id: "new", label: words.newTask }, { id: "task", label: words.addToTask }], value: mode, along: "row" }),
           mode.value === "new"
-            ? h(TextField, { label: words.title, value: title, first: true, ...(blocked && !title.value.trim() ? { problem: words.titleNeeded } : {}) })
+            ? h(WritingField, { label: words.title, value: title, lines: "one", first: true, ...(path ? { path } : {}), ...(blocked && !title.value.trim() ? { problem: words.titleNeeded } : {}) })
             : list({
               label: words.pickTask, place: "task.passages-dialog", rows: openTasks, id: one => one.key, name: one => one.title,
               facts: [], chosen, empty: sentence(words.noTasks, {}),

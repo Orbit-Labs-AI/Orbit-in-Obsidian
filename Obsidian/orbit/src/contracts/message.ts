@@ -113,6 +113,7 @@ export const createMessage = operation({
   writes: [writes(messages, { create: true }), writes(replyWaits, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "nobody", "too-many", "too-many-senders", "not-here", "no-item", "private", "taken", "team-only"),
   says: ({ title, text }, language) => language === "zh" ? `写消息：“${start(title || text)}”` : `Write a message: "${start(title || text)}"`,
+  saysField: "title",
   replaces: ["team/orbit-notify/operation/notify.notice"],
   example: { input: { title: "Anchors checked", text: "All 214 links in the harbour guide lead somewhere again.", notes: ["Docs/Harbour guide.md"] } },
 });
@@ -130,6 +131,7 @@ export const createFromOrbit = operation({
   writes: [writes(messages, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "private", "no-item", "orbit-only"),
   says: ({ title, text }, language) => language === "zh" ? `Orbit 发布：“${start(title || text)}”` : `Orbit posts: "${start(title || text)}"`,
+  saysField: "title",
 });
 
 export const withdrawMessage = operation({

@@ -1,6 +1,9 @@
+import { passages, type AnchorKey } from "../../contracts/anchor.ts";
 import { comments, threads, type Comment, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { EraseDependentResolver, EraseOwnStaying, EraseStayingDetail, TargetRef } from "../../contracts/erase.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
+import { mentionLinks, type MentionLink } from "../../contracts/mention-links.ts";
+import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context } from "../../kernel/index.ts";
 
 function allThreads(context: Context): Map<ThreadKey, Thread> {
@@ -19,6 +22,71 @@ function allComments(context: Context): Map<CommentKey, Comment> {
     if (!byKey.has(row.comment)) byKey.set(row.comment, row);
   }
   return byKey;
+}
+
+function allTasks(context: Context): Map<TaskKey, Task> {
+  const byKey = new Map<TaskKey, Task>();
+  for (const row of context.all(tasks)) byKey.set(row.key, row);
+  for (const row of context.deletedOf(tasks)) {
+    if (!byKey.has(row.key)) byKey.set(row.key, row);
+  }
+  return byKey;
+}
+
+function allMentionLinks(context: Context): Map<string, MentionLink> {
+  const byKey = new Map<string, MentionLink>();
+  for (const row of context.all(mentionLinks)) byKey.set(row.link, row);
+  for (const row of context.deletedOf(mentionLinks)) {
+    if (!byKey.has(row.link)) byKey.set(row.link, row);
+  }
+  return byKey;
+}
+
+function eraseClosure(threadMap: Map<ThreadKey, Thread>, commentMap: Map<CommentKey, Comment>, keys: ReadonlySet<string>): Set<string> {
+  const erasing = new Set<string>(keys);
+  for (let changed = true; changed;) {
+    changed = false;
+    const add = (key: string | null | undefined) => {
+      if (key && !erasing.has(key)) { erasing.add(key); changed = true; }
+    };
+    for (const thread of threadMap.values()) {
+      if (erasing.has(thread.on) || erasing.has(thread.thread)) add(thread.thread);
+    }
+    const rootThreads = new Set<string>();
+    for (const comment of commentMap.values()) {
+      if (!erasing.has(comment.comment) || !comment.thread || comment.after !== null) continue;
+      const parent = threadMap.get(comment.thread);
+      if (parent && comment.$.made.act === parent.$.made.act) rootThreads.add(comment.thread);
+    }
+    for (const comment of commentMap.values()) {
+      if (comment.thread && erasing.has(comment.thread)) add(comment.comment);
+      else if (comment.after && erasing.has(comment.after)) add(comment.comment);
+      else if (comment.thread && rootThreads.has(comment.thread) && comment.after === null) add(comment.comment);
+    }
+  }
+  return erasing;
+}
+
+function referencedAnchors(
+  erasing: ReadonlySet<string>,
+  threadMap: Map<ThreadKey, Thread>,
+  commentMap: Map<CommentKey, Comment>,
+  taskMap: Map<TaskKey, Task>,
+  linkMap: Map<string, MentionLink>,
+): Set<AnchorKey> {
+  const anchors = new Set<AnchorKey>();
+  for (const key of erasing) {
+    const thread = threadMap.get(key as ThreadKey);
+    if (thread) for (const anchor of thread.anchors) anchors.add(anchor);
+    const comment = commentMap.get(key as CommentKey);
+    if (comment?.about) anchors.add(comment.about);
+    const task = taskMap.get(key as TaskKey);
+    if (task) for (const passage of task.passages) anchors.add(passage.anchor);
+  }
+  for (const link of linkMap.values()) {
+    if (link.anchor && (erasing.has(link.link) || !!link.task && erasing.has(link.task))) anchors.add(link.anchor);
+  }
+  return anchors;
 }
 
 function authorName(row: Comment, identity: IdentityReads | undefined): string | undefined {
@@ -47,6 +115,27 @@ export function createCommentEraseDependents(
         deps.push({ of, key });
       };
 
+      const taskMap = allTasks(context);
+      const anchorKeys: AnchorKey[] = [];
+      let hasOtherKey = false;
+      for (const key of keySet) {
+        if (context.get(passages, key as AnchorKey) || context.deleted(passages, key as AnchorKey)) anchorKeys.push(key as AnchorKey);
+        else hasOtherKey = true;
+      }
+      if (hasOtherKey) {
+        for (const anchor of anchorKeys) {
+          for (const thread of threadMap.values()) {
+            if (thread.anchors.includes(anchor)) add(threads.id, thread.thread);
+          }
+          for (const comment of commentMap.values()) {
+            if (comment.about === anchor) add(comments.id, comment.comment);
+          }
+          for (const task of taskMap.values()) {
+            if (task.passages.some(passage => passage.anchor === anchor)) add(tasks.id, task.key);
+          }
+        }
+      }
+
       const rootThreads = new Set<ThreadKey>();
       for (const thread of threadMap.values()) {
         if (keySet.has(thread.on)) add(threads.id, thread.thread);
@@ -64,6 +153,26 @@ export function createCommentEraseDependents(
           add(comments.id, comment.comment);
         }
       }
+
+      const erasing = eraseClosure(threadMap, commentMap, keySet);
+      const links = allMentionLinks(context);
+      for (const link of links.values()) {
+        if (link.person === context.me && ((!!link.task && erasing.has(link.task)) || (!!link.anchor && erasing.has(link.anchor)))) {
+          add(mentionLinks.id, link.link);
+          erasing.add(link.link);
+        }
+      }
+      const candidates = referencedAnchors(erasing, threadMap, commentMap, taskMap, links);
+      if (candidates.size > 0) {
+        for (const anchor of candidates) {
+          if (!context.get(passages, anchor) && !context.deleted(passages, anchor)) continue;
+          const kept = [...threadMap.values()].some(row => row.anchors.includes(anchor) && !erasing.has(row.thread))
+            || [...commentMap.values()].some(row => row.about === anchor && !erasing.has(row.comment))
+            || [...taskMap.values()].some(row => row.passages.some(passage => passage.anchor === anchor) && !erasing.has(row.key))
+            || [...links.values()].some(row => row.anchor === anchor && !erasing.has(row.link) && (!row.task || taskMap.has(row.task) && !erasing.has(row.task)));
+          if (!kept) add(passages.id, anchor);
+        }
+      }
       return deps;
     },
 
@@ -71,23 +180,52 @@ export function createCommentEraseDependents(
       const details: EraseStayingDetail[] = [];
       const needsIdentity = targets.some(t => t.of === comments.id);
       const identity = needsIdentity ? await loadIdentity() : undefined;
+      const threadMap = allThreads(context);
+      const keeper = () => {
+        const keep: TargetRef[] = [];
+        const seenKeep = new Set<string>();
+        return {
+          add(of: string, key: string) {
+            const id = of + "/" + key;
+            if (seenKeep.has(id)) return;
+            seenKeep.add(id);
+            keep.push({ of, key });
+          },
+          list: keep,
+        };
+      };
       for (const target of targets) {
         if (target.of === comments.id) {
           const row = context.get(comments, target.key as CommentKey) ?? context.deleted(comments, target.key as CommentKey);
           const by = row ? authorName(row, identity) : undefined;
+          const kept = keeper();
+          const thread = row?.thread ? threadMap.get(row.thread) : undefined;
+          if (row?.thread) kept.add(threads.id, row.thread);
+          if (row?.about) kept.add(passages.id, row.about);
+          if (thread) for (const anchor of thread.anchors) kept.add(passages.id, anchor);
           details.push({
             of: comments.id,
             key: target.key,
             kind: "comments",
             ...(by ? { by } : {}),
-            ...(row?.thread ? { keep: [{ of: threads.id, key: row.thread }] } : {}),
+            ...(kept.list.length ? { keep: kept.list } : {}),
           });
         } else if (target.of === threads.id) {
+          const row = threadMap.get(target.key as ThreadKey);
+          const kept = keeper();
+          for (const anchor of row?.anchors ?? []) kept.add(passages.id, anchor);
           details.push({
             of: threads.id,
             key: target.key,
             kind: "comments",
             skipCount: true,
+            ...(kept.list.length ? { keep: kept.list } : {}),
+          });
+        } else if (target.of === passages.id) {
+          details.push({
+            of: passages.id,
+            key: target.key,
+            kind: "items",
           });
         }
       }

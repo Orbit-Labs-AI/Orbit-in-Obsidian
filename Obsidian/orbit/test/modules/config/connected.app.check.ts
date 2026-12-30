@@ -1,11 +1,12 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-bar|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests (-own opens Obsidian's settings window of its own): node test/modules/config/connected.app.check.ts [kept|off|first|again|find|looks-en|looks-zh|ways-bar|ways-ribbon|kept-own|off-own|find-own|current|phone|phone-zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 
-export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
-const [asked = appParts[0], shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
+export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own", "current", "phone", "phone-zh"] as const;
+const { part: asked, shots } = appCheckArgs(appParts), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
 await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario.startsWith("ways-") ? "withWays" : "modules");
@@ -17,6 +18,10 @@ const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".set
 const switchTarget = (name: string) => {
   const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
   return row?.querySelector<HTMLElement>("[role=switch]");
+};
+const pressSwitch = (name: string) => {
+  const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+  row?.querySelector<HTMLElement>("[role=switch]")?.click();
 };
 const switchIs = (name: string, want: boolean, at: Hand = pane) => at.until(`the switch of ${name}`, (name: string, want: string) => {
   const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
@@ -188,12 +193,12 @@ if (scenario === "first") {
   step("a complaint does not conceal the settings it names", async () => {
     for (const query of ["link cards", "链接 卡片", "lianjie kapian", "导出", "PDF export"]) {
       const seen = await type(query);
-      check(query, !seen.includes("No cause was found") && (query.includes("导出") || query.includes("PDF") ? seen.includes("Export to PDF") : seen.includes("Live Preview") && seen.includes("goes online")), seen);
+      check(query, !seen.includes("No cause was found") && (query.includes("导出") || query.includes("PDF") ? seen.includes("Export to PDF") : seen.includes("Where link cards appear") && seen.includes("Fetch link cards online")), seen);
     }
     await pane.picture("topic");
-    for (const query of ["为什么我的网页卡片不出来", "why are my link cards not showing up", "不想发使用数据", "stop sending telemetry"]) {
+    for (const [query, expected] of [["为什么我的网页卡片不出来", ["Link cards don't appear", "This device stays offline for link cards.", "Go online"]], ["why are my link cards not showing up", ["Link cards don't appear", "This device stays offline for link cards.", "Go online"]], ["不想发使用数据", ["Send anonymous usage data"]], ["stop sending telemetry", ["Send anonymous usage data"]]] as const) {
       const seen = await type(query);
-      check(query, /No cause was found|goes online|sends its makers/.test(seen), seen);
+      check(query, expected.every(words => seen.includes(words)), seen);
     }
   });
   step("a refused press explains how to proceed, only on this page", async () => {
@@ -201,32 +206,21 @@ if (scenario === "first") {
     await pane.until("the features stand", said, "Thumbnails");
     const features = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
     check("no team-only switches", !/Access|Activity|Roster/.test(features), features);
-    const control = ".vertical-tab-content .orbit-checkbox input";
-    const inPlace = () => pane.until("the switch is under the pointer", selector => {
-      const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
-      return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-    }, control);
-    await inPlace();
-    await pane.run(selector => { document.querySelectorAll<HTMLElement>(selector)[1]!.click(); }, control);
+    await pane.until("the protected switch stands", switchTarget, "Memory");
+    await pane.run(pressSwitch, "Memory");
     await settled();
     const reason = await pane.run(() => document.body.innerText);
     check("only a person may change it", /yourself|directly|in person/.test(reason) && !/developer console|reverted/.test(reason), reason.slice(-300));
     await settled();
     await pane.picture("refusal");
     await open("writing");
-    await pane.until("another page", said, "This device goes online");
+    await pane.until("another page", said, "Fetch link cards online");
     check("the reason goes away", !await pane.run(() => /yourself|directly|in person|developer console|reverted/.test(document.body.innerText)), "");
     await open("features");
-    await pane.until("switches again", said, "Thumbnails");
-    await inPlace();
-    const at = await pane.run(selector => {
-      const button = document.querySelectorAll<HTMLInputElement>(selector)[1]!, box = button.getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.checked };
-    }, control);
-    assert.ok(at.checked);
-    await pane.click(at.x, at.y);
-    await pane.until("a real press works", selector => document.querySelectorAll<HTMLInputElement>(selector)[1]?.checked === false, control);
-    await pane.until("the page confirms that it is off", said, "Switched off; its notes and records are still there.");
+    await pane.until("the protected switch again", switchTarget, "Memory");
+    await pane.reach("the protected switch", switchTarget, "Memory");
+    await switchIs("Memory", false);
+    await pane.until("the page confirms that it is off", shows, "Switched off; its notes and records are still there.");
   });
   step("Obsidian's own search finds a setting and a feature by pinyin", async () => {
     await open();
@@ -238,16 +232,16 @@ if (scenario === "first") {
     await pane.run(selector => { document.querySelector<HTMLInputElement>(selector)!.focus(); }, native);
     await pane.until("the native search has the focus", selector => document.activeElement?.matches(selector), native);
     await pane.type("lianjiekapian");
-    await pane.until("a setting", shows, "Fetch link cards online");
+    await pane.until("a setting", shows, "Where link cards appear");
     await pane.until("a feature", () => document.body.innerText.split("\n").includes("Link cards"));
     await pane.picture("native");
     const hit = await pane.run(() => {
-      const row = [...document.querySelectorAll<HTMLElement>("div, span")].find(one => one.offsetWidth && one.innerText === "Fetch link cards online")!;
+      const row = [...document.querySelectorAll<HTMLElement>("div, span")].find(one => one.offsetWidth && one.innerText === "Where link cards appear")!;
       const { left, top, width, height } = row.getBoundingClientRect();
       return { x: left + width / 2, y: top + height / 2 };
     });
     await pane.click(hit.x, hit.y);
-    await pane.until("the setting opens", said, "This device goes online");
+    await pane.until("the setting opens", said, "Chooses the views in which links appear as cards.");
     assert.deepEqual(wrong, []);
   });
 } else if (scenario === "phone" || scenario === "phone-zh") {

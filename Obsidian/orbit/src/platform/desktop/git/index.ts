@@ -9,12 +9,12 @@ import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
-import { converted, hooksConfigured, remotes, settings, type Settings } from "./settings.ts";
+import { converted, hooksConfigured, remotes, remoteUrls, settings, transport, trustedDirectories, type Settings } from "./settings.ts";
 import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
 export type { Worktree } from "./worktrees.ts";
-import { Recorder, refName } from "./record.ts";
+import { Recorder, refName, remoteUrl } from "./record.ts";
 import { history, lineAuthors, type HistoryOptions } from "./history.ts";
 export type { Commit, ParentDiff, HistoryOptions, LineCredit } from "./history.ts";
 export type { CommitInfo, Transfer } from "./record.ts";
@@ -156,6 +156,46 @@ class Repository extends Recorder {
   settings(signal?: AbortSignal, watch?: Set<string>) { return settings(this.#git, this.#gitDir, this.#commonDir, signal, watch); }
 
   remotes(signal?: AbortSignal) { return remotes(this.#git, this.#gitDir, signal); }
+
+  remoteUrls(signal?: AbortSignal) { return remoteUrls(this.#git, this.#gitDir, signal); }
+
+  async listRemoteRefs(remote: string, signal?: AbortSignal, options: { timeout?: number } = {}): Promise<{ ref: string; oid: string }[]> {
+    const url = remoteUrl(remote);
+    const env = await transport(this.#git, url, signal);
+    const timeout = options.timeout ?? 20_000;
+    const run = () => this.#git.text(["ls-remote", "--refs", "orbit"], { env, signal, timeout });
+    let out: string;
+    try { out = await run(); }
+    catch (error) {
+      if (!(error instanceof GitError && error.kind === "ownership")) throw error;
+      env.GIT_CONFIG_GLOBAL = await trustedDirectories(this.#git, signal);
+      try { out = await run(); } finally { await rm(env.GIT_CONFIG_GLOBAL, { force: true }); }
+    }
+    if (!out) return [];
+    const list: { ref: string; oid: string }[] = [];
+    for (const line of out.split("\n")) {
+      if (!line) continue;
+      const tab = line.indexOf("\t");
+      if (tab <= 0) continue;
+      const id = line.slice(0, tab), ref = line.slice(tab + 1);
+      list.push({ ref, oid: oid(id, this.objectFormat) });
+    }
+    return list;
+  }
+
+  async commitReachable(commit: string, signal?: AbortSignal, options: { timeout?: number } = {}): Promise<boolean> {
+    try {
+      const ref = await this.#git.text(["for-each-ref", "--contains", oid(commit, this.objectFormat), "--count=1", "--format=%(refname)"], {
+        signal, timeout: options.timeout ?? 10_000,
+      });
+      return ref.length > 0;
+    } catch (error) {
+      if (signal?.aborted || (error instanceof GitError && (error.kind === "cancelled" || error.kind === "disposed"))) throw error;
+      return false;
+    }
+  }
+
+  get process(): GitProcess { return this.#git; }
 
   converted(paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>) {
     return converted(this.#git, paths, signal, source && oid(source, this.objectFormat), endings);

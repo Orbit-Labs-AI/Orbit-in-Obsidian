@@ -172,7 +172,6 @@
   body:not(.is-phone) .setting-page:has(> .setting-page-titlebar > .setting-page-title) .orbit-setting-head-title,
   .is-phone .orbit-setting-head-title,
   .orbit-setting-row-control :is(.orbit-switch-head, .orbit-switch-meta, .orbit-field-frame-head, .orbit-field-frame-locked),
-  .orbit-setting-row-control .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble,
   .orbit-setting-find-input::-webkit-search-cancel-button,
   .orbit-setting-find-results:empty {
     display: none;
@@ -222,7 +221,7 @@
     .orbit-settings .setting-item.mod-navigable {
       display: grid !important;
       gap: 2px 8px !important;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: auto minmax(0, 1fr) minmax(0, 45%);
     }
 
     .orbit-settings .setting-item.mod-navigable > .setting-item-icon {
@@ -235,16 +234,26 @@
 
     .orbit-settings .setting-item.mod-navigable > .setting-item-control {
       grid-area: 1 / 3;
-      block-size: 20px;
+      block-size: auto;
       min-block-size: 0 !important;
       max-inline-size: none !important;
     }
 
+    .orbit-settings .setting-item.mod-navigable .setting-item-name,
+    .orbit-settings .setting-item.mod-navigable .setting-item-value {
+      overflow: visible !important;
+      text-overflow: clip !important;
+      overflow-wrap: anywhere;
+    }
+
+    .orbit-settings .setting-item.mod-navigable .setting-item-value {
+      white-space: normal !important;
+      text-align: end;
+    }
+
     .orbit-settings .setting-item.mod-navigable .setting-item-description {
       grid-area: 2 / 2 / 3 / -1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
   }
 
@@ -618,6 +627,10 @@
     line-height: 1.6;
   }
 
+  .orbit-setting-sheet > .orbit-button {
+    justify-self: start;
+  }
+
   .orbit-setting-sheet-act {
     position: sticky;
     inset-block-end: calc(-1 * var(--orbit-foot, 0px));
@@ -630,6 +643,10 @@
     margin-block-start: 10px;
     padding-block: 10px 6px;
     background: var(--orbit-ground);
+  }
+
+  .orbit-dialog[data-page] .orbit-setting-sheet-act > .orbit-button[data-tone="main"] {
+    flex: 1 1 auto;
   }
 
   .orbit-setting-find,

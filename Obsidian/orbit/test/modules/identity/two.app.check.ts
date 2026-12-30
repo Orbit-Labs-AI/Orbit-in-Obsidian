@@ -1,3 +1,5 @@
+// Two-device identity in the real Obsidian: node test/modules/identity/two.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
@@ -6,7 +8,8 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 import { deliver } from "./deliver.ts";
 
-const [language = "en", shots] = process.argv.slice(2), zh = language === "zh";
+export const appParts = ["en", "zh"] as const;
+const { part: language, shots } = appCheckArgs(appParts), zh = language === "zh";
 const L = zh
   ? { mine: "是我的", allow: "开始接受", rename: "改名", remove: "移除", removing: "移除设备", wrote: "是我写的", takeBack: "收回", advanced: "高级", agents: "这里的 Agent", devices: "我的设备",
       asks: "“iPad”是你的吗？", phoneAsks: "“iPhone”是你的吗？", oneAsks: "“iPad”也在用它，是你的吗？", step: "还差一步：在“iPad”上点一下", also: "还要在上面按“开始接受”", then: "同步后就能从“iPad”请这里的“AlphainO”做事", both: "已互相确认", asked: "“iPad”可以请它做事", elsewhere: "在“iPad”上，可以从这里请它做事",
@@ -83,7 +86,7 @@ const here = () => hand.run(async () => { const { orbit } = (window as any).app.
 const meet = async (seat: Seat) => { await feed(seat); await give(seat); };
 const trusted = async (seat: Seat) => { await feed(seat); await seat.press(trustDevice, { key: (await here()).key }); await give(seat); };
 
-const [pad, phone] = await Promise.all([Seat.at("iPad", { form: "tablet", language: zh ? "zh" : "en" }), Seat.at("iPhone", { form: "phone", language: zh ? "zh" : "en" })]);
+const [pad, phone] = await Promise.all([Seat.at("iPad", { form: "tablet", language: zh ? "zh" : "en", signedLog: true }), Seat.at("iPhone", { form: "phone", language: zh ? "zh" : "en", signedLog: true })]);
 const steps: [string, () => Promise<void>][] = [
   ["alone nothing speaks of another device; then the tablet asks, and a yes by keyboard leaves the focus on its row", async () => {
     if (zh) {

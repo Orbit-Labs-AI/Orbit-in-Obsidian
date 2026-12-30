@@ -318,6 +318,7 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
       const row = owned(tx, active(tx, decision));
       if (row.asked || row.outcome) refuse("not-voting");
       if (review !== undefined && row.$.revision !== review) refuse("changed");
+      if (team && typeof rules?.tieBreaker === "string") confirmed(rules.tieBreaker);
       tx.change(decisions, decision, { ...ruleChanges(row, rules), asked: tx.now, ...closes !== undefined && { closes: until(closes) } });
       ready(tx.need(decisions, decision), tx.now);
       return said(decision);
@@ -357,6 +358,7 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
         if (id && holds(id)) rest.tieBreaker = id;
         else if (id) stale(id, tx.by);
       }
+      if (team && typeof rest.tieBreaker === "string") confirmed(rest.tieBreaker);
       const key = tx.create(decisions, {
         several: false, own: false, majority: false, ...rest,
         question: question.trim(), options: added.options.add, points: added.points.add,
@@ -376,6 +378,7 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
       if (tx.by.agent && row.asked && closes !== undefined) refuse("not-voting");
       const fixed = set?.question !== undefined || set?.reason !== undefined || options || rules;
       if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now), who).state !== "open")) refuse("not-voting");
+      if (team && typeof rules?.tieBreaker === "string") confirmed(rules.tieBreaker);
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
       const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);

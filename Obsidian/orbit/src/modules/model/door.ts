@@ -173,6 +173,10 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
   const without = (own: string): Look => ({ ...context, all: of => of === exchanges ? [...context.all(exchanges)].filter(({ key }) => key !== own) as never : context.all(of) });
 
   const door: OwnDoor = {
+    chosen() {
+      const row = choiceRow(context, "answers");
+      return row?.model ? { model: row.model, level: row.level } : null;
+    },
     async terms({ work, model, level }: ModelWanted, signal) {
       return (await find({ work, model, level }, signal)).terms;
     },
