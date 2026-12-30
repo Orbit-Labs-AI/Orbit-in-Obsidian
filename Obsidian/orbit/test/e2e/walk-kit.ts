@@ -109,7 +109,8 @@ export function indexedDbHoldings(hand: Hand, words: readonly string[]): Promise
         }
       } finally { db.close(); }
     }
-    return hits;
+    // Obsidian's own vault file cache (<appId>-cache, store file) keeps only paths and drops them on its own rescan.
+    return hits.filter(hit => !(hit.database.endsWith("-cache") && hit.store === "file"));
   }, words);
 }
 

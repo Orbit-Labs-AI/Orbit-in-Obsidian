@@ -126,7 +126,7 @@ try {
 
   assert.deepEqual(await foundBytes([session.vault], skipState, phrases), [], "working files and Orbit store no longer hold the phrase or its comment");
   const idbAfter = await indexedDbHoldings(hand, idbWords);
-  assert.deepEqual(idbAfter.filter(hit => /^orbit[:\-]/.test(hit.database)), [], "Orbit IndexedDB holds no live record with the erased words: " + JSON.stringify(idbAfter));
+  assert.deepEqual(idbAfter, [], "IndexedDB holds no live record with the erased words: " + JSON.stringify(idbAfter));
   assert.equal(await git(server, "grep", "-F", GIT_PHRASE, "main", "--").catch(() => ""), "", "remote current tree no longer holds the phrase");
   assert.equal(await git(server, "grep", "-F", COMMENT_PHRASE, "main", "--").catch(() => ""), "", "remote current tree no longer holds the comment");
   const history = await git(server, "log", "--all", "-S", GIT_PHRASE, "--oneline");
@@ -139,7 +139,7 @@ try {
   await board();
   const text = await hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.body).innerText);
   assert.ok(!text.includes(TITLE), "still gone after restart");
-  assert.deepEqual((await indexedDbHoldings(hand, idbWords)).filter(hit => /^orbit[:\-]/.test(hit.database)), [], "Orbit IndexedDB still holds no live record with the erased words after restart");
+  assert.deepEqual(await indexedDbHoldings(hand, idbWords), [], "IndexedDB still holds no live record with the erased words after restart");
   await hand.picture("git-on-after-restart");
   console.log("PASS erase-git: search sees the task before and not after; working files and remote main cleaned; Git history kept the old copy (as warned); cancel wrote nothing");
 } catch (error) {

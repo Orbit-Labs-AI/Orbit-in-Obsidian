@@ -102,8 +102,7 @@ try {
   const vaultHits = await foundBytes([session.vault], skipState, allWords);
   assert.deepEqual(vaultHits, [], "every word of the conversation and its attachment is gone from the vault: " + vaultHits.join(", "));
   const idbAfter = await indexedDbHoldings(hand, idbWords);
-  assert.deepEqual(idbAfter.filter(hit => /^orbit[:\-]/.test(hit.database)), [], "Orbit IndexedDB holds no live record with the conversation words: " + JSON.stringify(idbAfter));
-  if (idbAfter.length) console.log("other IndexedDB holds only path keys: " + JSON.stringify(idbAfter));
+  assert.deepEqual(idbAfter, [], "IndexedDB holds no live record with the conversation words: " + JSON.stringify(idbAfter));
   const deviceClean = async (when: string) => {
     const hits = await foundBytes([session.userdata], () => false, allWords);
     const outsideWal = hits.filter(hit => !/\.indexeddb\.leveldb\/[^/]+\.log /.test(hit));
@@ -117,7 +116,7 @@ try {
   await settle();
   assert.equal((await call(hand, "alphaino.list-chats", { words: TITLE })).chats.length, 0, "chat still gone after restart");
   assert.deepEqual(await foundBytes([session.vault], skipState, allWords), [], "still no words or attachment bytes in the vault after restart");
-  assert.deepEqual((await indexedDbHoldings(hand, idbWords)).filter(hit => /^orbit[:\-]/.test(hit.database)), [], "Orbit IndexedDB still holds no live record with the conversation words after restart");
+  assert.deepEqual(await indexedDbHoldings(hand, idbWords), [], "IndexedDB still holds no live record with the conversation words after restart");
   await deviceClean("after restart");
   await hand.picture("chat-after-restart");
   const errors = session.host.consoleErrors.filter(one => /orbit/i.test(one));
