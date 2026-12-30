@@ -330,7 +330,7 @@ export function createMaintainersPart(
     if (role === "roster") {
       const previous = write.previous as MaintainerRoster | undefined;
       if (operation === importMaintainers.team.id && change.old) return !previous && importsVerified(change, by.person, beforeSwitch);
-      if (!previous && gitSnapshot?.orbit === "mixed") return false;
+      if (!previous && (!change.made || gitSnapshot?.orbit === "mixed")) return false;
       const before = previous ? resolveRoster(previous) : beforeSwitch;
       if (operation === keepErasesOp.id) return !(change.made && previous) && keepsErases(change, before, by.person);
       if (operation !== handOverMaintainers.id) return false;
