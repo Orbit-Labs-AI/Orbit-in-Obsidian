@@ -457,7 +457,9 @@ async function trace(label: string) {
       const content = await readFile(join(orbitLogDir, f), "utf8").catch(() => "");
       if (content) log(`${label} Orbit-Ob/log/${f}:\n${content.slice(-2000)}`);
     }
-    report.diagnostics = { hostConsoleErrors, ...records, obsidianLogTail: obsLog.slice(-3000) };
+    const noticesNow = await readNotices().catch(() => [] as string[]);
+    if (noticesNow.length) log(`${label} notices: ${JSON.stringify(noticesNow)}`);
+    report.diagnostics = { hostConsoleErrors, notices: noticesNow, ...records, obsidianLogTail: obsLog.slice(-3000) };
   }
   traces.push({ label, entries, calls, hostConsoleErrors, ...records });
 }
@@ -888,9 +890,9 @@ async function readGitInfoExclude(): Promise<string> {
 }
 
 function countPrivateRules(text: string): { current: number; legacy: number } {
-  const lines = text.split(/\r?\n/).map(line => line.trim());
-  const current = lines.filter(line => line === "/Orbit-Ob/private/" || line === "Orbit-Ob/private/").length;
-  const legacy = lines.filter(line => line === "/Orbit/private/" || line === "Orbit/private/").length;
+  const lines = text.split(/\r?\n/).map(line => line.trim().replace(/^\/|\/$/g, ""));
+  const current = lines.filter(line => line === "Orbit-Ob/private").length;
+  const legacy = lines.filter(line => line === "Orbit/private").length;
   return { current, legacy };
 }
 
