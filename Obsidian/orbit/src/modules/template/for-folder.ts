@@ -20,8 +20,9 @@ export function startFolderTemplates(context: Context): void {
         text: fill(["“{path}”在上次中断后还有任务没有创建。", "After the last interruption, some tasks for “{path}” were not created."], { path: asWritten(row.path) }),
         action: {
           label: ["打开模板", "Open template"],
-          onPress: () => {
-            void Promise.resolve(context.own.call(openTemplates, { as: row.isNew ? "note" : "insert", path: row.path, template: row.template })).catch(() => {});
+          onPress: async from => {
+            const caller = ui.stay(AbortSignal.any([context.signal, from.life.signal]));
+            await caller.call(openTemplates, { as: row.isNew ? "note" : "insert", path: row.path, template: row.template }, { press: ui.pressed(from.event) });
           },
         },
         lasting: true,
@@ -31,7 +32,7 @@ export function startFolderTemplates(context: Context): void {
 
   offerInterrupted();
 
-  context.hear(filesChanged, change => {
+  context.hear(filesChanged, async (change, from) => {
     const map = context.setting(folderTemplates);
     if (!map || !Object.keys(map).length) return;
     if (!context.has(files)) return;
@@ -61,11 +62,7 @@ export function startFolderTemplates(context: Context): void {
         }
       }
       if (!matchedTemplate) continue;
-      void Promise.resolve(context.own.call(openTemplates, {
-        as: "insert",
-        path: entry.path,
-        template: matchedTemplate,
-      })).catch(() => {});
+      await from.call(openTemplates, { as: "insert", path: entry.path, template: matchedTemplate });
     }
   });
 }

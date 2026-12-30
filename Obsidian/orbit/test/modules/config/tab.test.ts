@@ -14,6 +14,9 @@ import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
 import { drawWhenOpen, drawPartRow, drawSettingRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
+import { finder } from "../../../src/modules/config/finder.ts";
+import { folderSetting, folderTemplates } from "../../../src/contracts/template.ts";
+import { renderTabPageInto } from "./harness.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import {
@@ -331,6 +334,93 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.activeModuleListeners, 0);
   assert.equal(standin.stats.activePartListeners, 0);
   assert.equal(standin.stats.activeSettingListeners, 0);
+});
+
+function writingPage(env: ReturnType<typeof domHost>, stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting, main: Setting) {
+  const modules: ModuleState[] = [{ id: setting.id.split(".")[0]!, name: setting.name, what: setting.what, state: "running", takes: [], settings: [main, setting] }];
+  const writing = buildTabGroups({ host: env.host, stay, modules }).flatMap(group => group.rows).filter(isPage).find(page => page.id === "writing");
+  assert.ok(writing, `${setting.id} belongs on Writing and export`);
+  const find = finder({ env: { workspace: stay.workspace, form: stay.form }, modules, pages: new Set([writing.id]), commands: [] });
+  for (const words of [setting.name.en, setting.name.zh]) {
+    assert.ok(find(words).hits.some(hit => hit.kind === "setting" && hit.of.id === setting.id), words);
+  }
+  const box = env.dom.document.body;
+  const stop = renderTabPageInto(box, writing);
+  box.querySelector<HTMLButtonElement>(".orbit-setting-fold")!.click();
+  env.flushFrames();
+  return stop;
+}
+
+test("Writing pairs folders with templates, preserves refused edits and reopens the saved pairs", { tags: ["template.for-folder", "config.search"] }, async t => {
+  const env = domHost(), box = env.dom.document.body;
+  t.after(() => env.dispose());
+  const { id } = folderTemplates;
+  const workspace = { kind: "team", role: "maintainer", name: "Harbour" } as const;
+  const stand = createStandinStay({ workspace, refuse: (_, value) => JSON.stringify(value).includes("Refused")
+    ? Object.assign(new Error("refused"), { says: { zh: "无法保存。", en: "Save refused." } }) : null });
+  let stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  const row = () => box.querySelector<HTMLElement>(`[data-row-id="${id}"]`)!;
+  const field = (index: number) => row().querySelectorAll<HTMLInputElement>("input")[index]!;
+  const enter = (index: number, value: string) => {
+    const input = field(index);
+    input.focus();
+    input.value = value;
+    input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+  };
+  const settle = async () => { await new Promise<void>(done => setImmediate(done)); env.flushFrames(); };
+  const press = async (label: string) => {
+    await settle();
+    const action = [...row().querySelectorAll("button")].find(button => button.textContent === label);
+    assert.ok(action, label);
+    action.click();
+    await settle();
+  };
+  await settle();
+  assert.equal(row().querySelectorAll("input").length, 2);
+  for (const [folder, template] of [["Daily", "Templates/Day.md"], ["会议", "Templates/Meeting.md"]] as const) {
+    enter(0, folder); enter(1, template);
+    await press("Add");
+    assert.ok(env.dom.document.activeElement === field(0));
+  }
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Day.md", 会议: "Templates/Meeting.md" });
+  enter(0, "/Daily/"); enter(1, "Templates/Other.md");
+  await press("Add");
+  assert.match(row().textContent ?? "", /already has a template/);
+  assert.equal(stand.stats.updateCalls.length, 2);
+  await press("Cancel");
+  await press("Edit Daily");
+  enter(1, "Refused");
+  await press("Save");
+  assert.match(row().textContent ?? "", /Save refused/);
+  stop();
+  stop = writingPage(env, stand.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.equal(field(0).value, "Daily");
+  assert.equal(field(1).value, "Refused");
+  enter(1, "Templates/Plan.md");
+  await press("Save");
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md", 会议: "Templates/Meeting.md" });
+  await press("Remove 会议");
+  assert.ok(env.dom.document.activeElement === field(0));
+  assert.deepEqual(stand.stay.setting(folderTemplates), { Daily: "Templates/Plan.md" });
+  assert.ok(stand.stats.updateCalls.every(call => call.scope === "team"));
+  stop();
+  const teamSuggested = { [id]: stand.stay.setting(folderTemplates) };
+  const again = createStandinStay({ workspace, teamSuggested });
+  stop = writingPage(env, again.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.match(row().textContent ?? "", /Templates\/Plan\.md/);
+  assert.doesNotMatch(row().textContent ?? "", /\[object Object\]|\{\}|会议/);
+  await press("Back to “no folders”");
+  assert.deepEqual(again.stay.setting(folderTemplates), {});
+  assert.equal(again.stats.updateCalls.at(-1)?.value, null);
+  stop();
+  const member = createStandinStay({ teamSuggested, workspace: { ...workspace, role: "member" } });
+  stop = writingPage(env, member.stay, folderTemplates, folderSetting);
+  await settle();
+  assert.match(row().textContent ?? "", /Templates\/Plan\.md/);
+  assert.equal(row().querySelectorAll("button, input").length, 0);
+  stop();
 });
 
 test("changed settings survive a simulated restart through persistent storage", { tags: ["config.unified-settings"] }, async () => {

@@ -540,6 +540,31 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
+  test("the two folder template paths have visible labels, sharing a line only when both fit", async () => {
+    const screen = await openBlank();
+    try {
+      await screen.run((rows: readonly RawRegisterRow[]) => {
+        const { orbit, configHarness: harness } = window as any;
+        orbit.speak("en");
+        const { modules } = harness.buildSettingsFromRows(rows, ["template.folder", "template.for-folders"]);
+        const { stay } = harness.createBrowserStandin({ modules });
+        const groups = harness.buildTabGroups({ host: orbit.host, stay, modules });
+        const writing = groups.flatMap((g: any) => g.rows).find((row: { id: string }) => row.id === "writing");
+        const box = document.body.appendChild(document.createElement("div"));
+        harness.renderTabPageInto(box, writing);
+        box.querySelector<HTMLButtonElement>(".orbit-setting-fold")!.click();
+      }, RAW_ROWS);
+      for (const width of [1100, 390]) {
+        await screen.size(width, 844, width === 390);
+        await screen.rest();
+        const labels = await screen.run(() => [...document.querySelectorAll<HTMLElement>('[data-row-id="template.for-folders"] .orbit-field-frame-head')]
+          .filter(el => el.offsetWidth > 0).map(el => ({ label: el.innerText, y: el.getBoundingClientRect().top })));
+        assert.deepEqual(labels.map(item => item.label), ["Folder", "Template"]);
+        assert.equal(labels[0]!.y === labels[1]!.y, width === 1100);
+      }
+    } finally { await screen.close(); }
+  });
+
   test("holds geometry, contrast, hit targets, long paths, and narrow layout at 700, 580, and 360 px across themes, languages, and solo/team", async () => {
     const screen = await openBlank();
     const THEMES = ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"];

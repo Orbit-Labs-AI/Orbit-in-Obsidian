@@ -344,7 +344,7 @@ Starting recurring notes from scratch repeats the same headings, properties and 
 
 Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Built-in placeholders for title, date, time and relative dates (such as `{{date+7d}}`) fill themselves in, while each named blank prompts once—as text, lines, date, choice, person or yes/no—beside a live preview.
 
-Start a checkbox line with `- [ ] {{task}}` to create linked tasks with dates and assignees in the same run, unticking any you do not need. Templates can also hold an interactive form and its table, with blanks filled before writing. Run **Save this note as a template…** to turn an existing note into a template without changing the original, and assign default templates per folder under **Templates of folders** (closest matching folder wins; Templater folders are skipped).
+Start a checkbox line with `- [ ] {{task}}` to create linked tasks with dates and assignees in the same run, unticking any you do not need. Templates can also hold an interactive form and its table, with blanks filled before writing. Run **Save this note as a template…** to turn an existing note into a template without changing the original, then open **Advanced settings** in **Writing and export**. Under **Templates of folders**, add the folder and template paths. A new empty note opens the nearest matching template for preview and insertion. Orbit skips folders that Templater handles.
 
 ### Templater syntax, safety and one-step undo
 

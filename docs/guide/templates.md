@@ -28,7 +28,9 @@ To include a form, put the [table and form](live-parts.md) in the template toget
 
 ## Give a folder its template
 
-In **Templates of folders**, pair a folder with its template. Make an empty note there and Orbit opens the template for you. If several folders on the path have a template, the closest one wins. Orbit skips folders that Templater already handles.
+In **Writing and export**, open **Advanced settings** and find **Templates of folders**. Enter a folder path and a template path from the vault root, for example `Meetings` and `Templates/Meeting.md`. Choose **Add**. Use the pencil to change a pair and **Save**, or the cross to remove the pair.
+
+Create an empty note in that folder. Orbit opens the template for you to preview. Fill in any blanks and choose **Insert template**. Existing notes stay unchanged. If several folders on the path have a template, the closest one wins. Orbit skips folders that Templater already handles.
 
 ## Use templates written for Templater
 
