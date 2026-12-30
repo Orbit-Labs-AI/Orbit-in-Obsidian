@@ -723,6 +723,7 @@ try {
           "Nothing was changed. A maintainer can pass -TeamVault to proceed."
         )
       }
+      Say "Vault: $vaultPath"
       $answer = [string](Read-Host -Prompt "This is a team vault ($teamReason): changing plugins here may affect other members. Install anyway? [y/N]")
       if ($answer.Trim() -notmatch '^(y|yes)$') {
         Stop-Install 'Nothing was changed. A maintainer can pass -TeamVault to proceed.'

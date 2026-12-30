@@ -22,8 +22,8 @@ const bodyOf = (asked: number) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, longest = 0, month = 1 } = {}) {
-  const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, longest = 0, month = 1, seed = 7 } = {}) {
+  const world = new World(seed), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
@@ -80,7 +80,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
   return { here, world, web, vault, providers, got, press, ask, settle, until, begin, begun, rows, account, terms, openOpts };
 }
 
-const DELAYS = [0, 0.99, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8, 12];
+const DELAYS = [0, 0.99, ...Array.from({ length: 25 }, (_, i) => 1 + i / 4), 8, 12];
 
 test("quitting via leaving charges nothing for an unsent question and keeps sent reservations across every moment", { tags: ["model.cost-limit", "model.usage"] }, async t => {
   for (const mode of ["stop", "leaving+close", "stop+leaving+close"] as const) {
@@ -165,11 +165,11 @@ test("direct close and switching the model module off refund unsent reservations
   }
 });
 
-test("kill and power cut refund only rows provably before the sending mark and keep marked or sent rows", { tags: ["model.cost-limit", "model.usage"] }, async t => {
+for (const seed of [7, 23]) test(`kill and power cut refund only rows provably before the sending mark and keep marked or sent rows (seed ${seed})`, { tags: ["model.cost-limit", "model.usage"] }, async t => {
   for (const mode of ["power", "killed"] as const) {
     let sawBeforeReserve = 0, sawAfterReserveBeforeMark = 0, sawAfterSend = 0;
     for (const delay of DELAYS) {
-      const it = await open(t, { month: 1 }), a = await it.begun("request:first");
+      const it = await open(t, { month: 1, seed }), a = await it.begun("request:first");
       const { world, here } = it;
       a.send();
       if (delay) await world.run(world.now + delay);
@@ -200,7 +200,7 @@ test("kill and power cut refund only rows provably before the sending mark and k
     ok(sawAfterReserveBeforeMark > 0, `${mode}: expected after-reservation pre-mark phase`);
     ok(sawAfterSend > 0, `${mode}: expected after-send phase`);
 
-    const exact = await open(t, { month: 1 }), a = await exact.begun("request:marked");
+    const exact = await open(t, { month: 1, seed }), a = await exact.begun("request:marked");
     exact.web.setHandler(() => {
       exact.here.cut(mode);
       return new Promise(() => undefined);

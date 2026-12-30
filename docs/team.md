@@ -152,4 +152,4 @@ Nothing is lost while a change waits; Orbit keeps it on the computer where it wa
 | Two versions of the same passage | You choose; the other version is kept for 30 days ([Choose between two versions](guide/two-versions.md#choose-between-two-versions)) |
 | Many deletions at once, in either direction | A person looks at the list and restores or confirms them ([When many files are gone](guide/two-versions.md#when-many-files-are-gone-or-a-note-is-empty)) |
 
-One limit of this version: **Mass-deletion limit** is saved for you, on all your devices, and not for the team. A maintainer can only suggest a value.
+Orbit asks when more files are deleted within 10 minutes than **Mass-deletion limit** allows. You set it for yourself, on all your devices, and a maintainer can set a value for the team as well. The lowest value counts. If the team has locked its value, that one holds for everybody.
