@@ -118,7 +118,7 @@ async function workerFor(context: Context, gate: PartGate, part: PartWork, life:
       catch (error) {
         if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
         await part.progress(context.say(WAITING_WORKER));
-        await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve()); });
+        await new Promise<void>(resolve => { waited.onabort = () => resolve(); context.work.after(SLOT_WAIT, key, () => resolve(), context.own); });
       }
     }
   } finally {
@@ -137,7 +137,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
   const model = await gate.door();
   const activity = context.say(ANSWERING_WITH, { model: terms.model }).slice(0, crewLimits.maxActivity);
   const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {
-    if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; });
+    if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; }, context.own);
   };
   let now: Talk | undefined, closed: Promise<void> | undefined, cost: CostRecord | null = null, forbidden = false;
   const opened = await model.open({ request, seal: terms.seal, signal, model: terms.model, level: terms.thinking ?? undefined, reply: message => now?.reply(message) });
@@ -188,7 +188,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
     signal.onabort = null;
     now?.close();
     if (context.signal.aborted) over.abort();
-    else context.work.after(LEAVES, close, () => over.abort());
+    else context.work.after(LEAVES, close, () => over.abort(), context.own);
     await closed;
     context.work.forget(close);
     over.abort();

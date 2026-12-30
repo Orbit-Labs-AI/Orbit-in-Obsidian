@@ -30,6 +30,7 @@ const MOST_READ = 60_000;
 /** Bytes by which the question may still grow, while the door waits, through what somebody types beside it. */
 const ROOM = 4_000;
 const PATIENCE = 5_000;
+const PERSON_WAIT = 5_000, PERSON_PAUSE = 10;
 const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
 const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 const PI_SYSTEM = "You are AlphainO, the agent that lives in Orbit, inside the person's own notes. Answer the question in the prompt, and call only the orbit_* tools offered to you when you need to read or change Orbit or ask the person.";
@@ -136,6 +137,8 @@ function only<T>(context: Context, point: Point<Record<never, never>, T>): Promi
 
 export class Program implements Driver {
   readonly #context: Context;
+  readonly #person: Speaker;
+  readonly #persons = new Set<Speaker>();
   readonly #door: Only<ModelDoor>;
   readonly #answers: Only<Answering>;
   readonly #packer: Only<Packer>;
@@ -154,8 +157,9 @@ export class Program implements Driver {
   #live: Handoff | undefined;
   #last: Promise<void> = Promise.resolve();
 
-  private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
+  private constructor(context: Context, person: Speaker, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
     this.#context = context;
+    this.#person = person;
     this.#door = door;
     this.#answers = answers;
     this.#packer = packer;
@@ -174,8 +178,8 @@ export class Program implements Driver {
     context.defer(context.items(privacy, items => { this.#classifiers = items; }));
     context.defer(context.items(fileRegister, items => { this.#registers = items; }));
   }
-  static async open(context: Context): Promise<Program> {
-    return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
+  static async open(context: Context, person: Speaker): Promise<Program> {
+    return new Program(context, person, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
   }
 
   /** The agents of this device that may take a part of this ask: only the built-in one, only for the person himself, and only with the model and the effort he confirmed. */
@@ -339,34 +343,65 @@ export class Program implements Driver {
 
   /** Whether the person and the agent of the run at work may still send this part at this moment. */
   async #partMay(part: PartWork): Promise<boolean> {
-    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
-    if (!handoff || part.root !== handoff.request) return false;
+    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run }, me = this.#person;
+    if (!handoff || part.root !== handoff.request || part.signal.aborted) return false;
     if (this.#drawn.has(handoff) && this.#sharedAnswer(handoff, part.place.shared, true)) return false;
-    return this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
+    try {
       const check = this.#sharedAnswer(handoff, part.place.shared, true) ? undefined : "permission";
       return this.#may(me, handoff, part.place.shared)
         && me.may(sendQuestion, input).yes
         && handoff.as.may(sendQuestion, input, check).yes;
-    }).catch(() => false);
+    } catch { return false; }
+  }
+
+  #livePerson(): Speaker | undefined {
+    for (const speaker of this.#persons) {
+      if (speaker.signal.aborted || speaker.via !== "automatic" || speaker.by.agent) { this.#persons.delete(speaker); continue; }
+      return speaker;
+    }
+    return undefined;
   }
 
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
   async #partLeaves(part: PartWork, begin: () => Promise<unknown>): Promise<void> {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
     if (!handoff || part.root !== handoff.request || (this.#drawn.has(handoff) && this.#sharedAnswer(handoff, part.place.shared, true))) throw cannot("rule");
-    await this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
-      if (!this.#may(me, handoff, part.place.shared)) throw cannot("rule");
-      this.#starts.set(run, { by: me.by, request: part.request, begin });
-      try { await me.call(sendQuestion, { request: part.request, run }, { key: run, signal: part.signal }); }
-      finally { this.#starts.delete(run); }
-    });
+    const until = this.#context.now() + PERSON_WAIT;
+    let last: unknown;
+    for (;;) {
+      if (part.signal.aborted || this.#context.signal.aborted) throw new Refusal("cancelled", "the job was stopped");
+      const from = this.#livePerson();
+      try {
+        const left = await this.#context.work.run({ lane: "now", signal: part.signal, ...(from && { from }) }, async me => {
+          if (me.via !== "automatic" || me.by.agent) return false;
+          this.#persons.add(me);
+          try {
+            if (!this.#may(me, handoff, part.place.shared)) throw cannot("rule");
+            this.#starts.set(run, { by: me.by, request: part.request, begin });
+            try { await me.call(sendQuestion, { request: part.request, run }, { key: run, signal: part.signal }); }
+            finally { this.#starts.delete(run); }
+            return true;
+          } finally { this.#persons.delete(me); }
+        });
+        if (left) return;
+      } catch (error) {
+        if (part.signal.aborted) throw error;
+        if (!(error instanceof Refusal) || error.code !== "busy") throw error;
+        last = error;
+      }
+      if (part.signal.aborted || this.#context.signal.aborted) throw new Refusal("cancelled", "the job was stopped");
+      if (this.#context.now() >= until) { if (last) throw last; throw cannot("rule"); }
+      await new Promise<void>(resolve => this.#context.work.after(PERSON_PAUSE, `person:${part.request}`, () => resolve(), this.#context.own));
+    }
   }
 
-  async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {
+  async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, from: Speaker): Promise<void> {
     const start = this.#starts.get(run);
-    if (!start || start.by !== by || start.request !== request) throw cannot("over");
+    if (!start || start.by !== from.by || start.request !== request) throw cannot("over");
     this.#starts.delete(run);
-    await start.begin();
+    this.#persons.add(from);
+    try { await start.begin(); }
+    finally { this.#persons.delete(from); }
   }
 
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
