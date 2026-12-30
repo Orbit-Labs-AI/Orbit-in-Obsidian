@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { keyRanges, listKeys } from "./profile.ts";
 import fs, { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -39,17 +40,7 @@ function profile(t: TestContext) {
     put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
     delete: (key: string) => { rows.delete(key); },
     transaction: { commit() {} },
-    openKeyCursor(start: string) {
-      const keys = [...rows.keys()].filter(key => key >= start).sort();
-      const one: { result: unknown; onsuccess?: () => void } = { result: null };
-      const step = () => {
-        const key = keys.shift();
-        one.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
-        one.onsuccess?.();
-      };
-      queueMicrotask(step);
-      return one;
-    },
+    getAllKeys: listKeys(rows),
   };
   const db = {
     close() {},
@@ -59,7 +50,7 @@ function profile(t: TestContext) {
       return tx;
     },
   };
-  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: keyRanges });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); });
   return { rows, store };
 }
