@@ -215,7 +215,7 @@
   }
 
   .orbit-picker-list-note[data-refused] {
-    color: var(--orbit-crit);
+    color: var(--orbit-soft);
     white-space: normal;
   }
 
