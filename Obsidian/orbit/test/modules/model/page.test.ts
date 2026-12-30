@@ -275,7 +275,8 @@ test("a desktop server survives reopening, edits and failed saves, and only Chec
   const connect = await dialog(settings.first());
   const choices = [...connect.el.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   const own = choices.find(one => one.textContent?.includes("https://models.example.org/v1"));
-  ok(own?.textContent?.includes("Google"));
+  ok(own, "The configured server must be listed with its own address");
+  ok(own.textContent?.includes("Google"));
   ok(choices.some(one => one.textContent === "Google"));
   ok(!connect.el.querySelector('[role="radio"][aria-checked="true"]'));
   own.click();

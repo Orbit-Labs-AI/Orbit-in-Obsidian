@@ -428,7 +428,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           const opened = openScreenDialog(env, draw, {
             ...stay,
             call(op, input, options) {
-              if (op === deleteServer) removed++;
+              if (op.id === deleteServer.id) removed++;
               return stay.call(op, input, options);
             },
           }, { key: `model.server:${key}`, input: { server, remove: true }, pressed: () => orbit.press() });
