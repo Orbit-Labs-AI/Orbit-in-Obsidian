@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../e2e/app.ts";
 import { Hand, pastFirstPage } from "../e2e/hand.ts";
+import { ensureVisualProbe } from "../e2e/touch.ts";
 import { PageSweep } from "../e2e/package/sweep.ts";
 import {
   CENTRE_SIZES,
@@ -145,6 +146,7 @@ const setSize = async (width: number, height: number, touch: boolean) => {
     });
   }
   await light();
+  await ensureVisualProbe(hand, session);
 };
 
 const clear = async () => {
@@ -179,6 +181,7 @@ const ensureGuideActive = async () => {
 };
 
 const sweep = process.env.ORBIT_PACKAGE_SWEEP ? new PageSweep(session, hand) : undefined;
+const failureIssues: string[] = [];
 const measureSelector = async (
   page: string,
   selectors: readonly string[],
@@ -186,7 +189,7 @@ const measureSelector = async (
   width: number,
   height: number,
 ): Promise<CentreMeasure> => {
-  const measured = await hand.run(
+  const { measure, issues } = await hand.run(
     (payload: { page: string; selectors: readonly string[]; kind: CentreKind; width: number; height: number; fnSource: string }) => {
       let target: HTMLElement | null = null;
       for (const sel of payload.selectors) {
@@ -201,18 +204,24 @@ const measureSelector = async (
       }
       if (!target) throw new Error("target not found for selectors: " + payload.selectors.join(", "));
       const fn = new Function("return (" + payload.fnSource + ")")() as typeof measureCentre;
-      return fn(target, {
+      const measure = fn(target, {
         page: payload.page,
         kind: payload.kind,
         viewportWidth: payload.width,
         viewportHeight: payload.height,
         clipToViewport: true,
       });
+      const issues: string[] = (window as any).__orbitVisual.orbitFailureIssues(target, payload.page);
+      return { measure, issues };
     },
     { page, selectors, kind, width, height, fnSource: MEASURE_SOURCE },
   );
+  if (issues.length) {
+    failureIssues.push(...issues);
+    await hand.picture(`red-${page.replaceAll("/", "-")}-${width}x${height}`);
+  }
   if (sweep) await sweep.visit(page, selectors, width, height, rest);
-  return measured;
+  return measure;
 };
 
 const measured: MeasuredSurface[] = [];
@@ -561,6 +570,7 @@ try {
   const appBaseline = baselineAll.filter(entry => !entry.page.startsWith("gallery/"));
   for (const skip of skipped) console.log("SKIP " + skip.page + " " + skip.size + ": " + skip.reason);
   sweep?.verify();
+  assert.equal(failureIssues.length, 0, failureIssues.join("\n"));
   const diff = checkBaseline(measured, appBaseline);
   assert.ok(
     diff.regressions.length === 0 && diff.improvements.length === 0 && diff.unreasoned.length === 0,
