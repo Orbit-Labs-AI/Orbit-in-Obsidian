@@ -137,6 +137,9 @@ test("whenTabVisible draws at once when shown, else when an observer sees the el
   assert.deepEqual([secondDraw, winA.observers.length, winA.observers[1]!.targets], [0, 2, [el]]);
 
   el.ownerDocument = winB.document;
+  winA.observers[1]!.seen(true);
+  assert.equal(secondDraw, 0, "a queued observation from before a silent move cannot show the new tab");
+  assert.equal(winB.observers.length, 1);
   for (const run of [...migrations]) run();
   assert.deepEqual([secondDraw, winA.observers[1]!.disconnected, winB.observers.length, winB.observers[0]!.targets], [0, true, 1, [el]]);
   winB.observers[0]!.seen(true);
