@@ -4,10 +4,27 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { App } from "obsidian";
 import { inspectPath, revealFile, settingShowRecords, status } from "../../../src/contracts/split.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { updateSettings, type Line } from "../../../src/kernel/index.ts";
+import { statusSettingsLines } from "../../../src/modules/split/view.ts";
 import { protectedPath } from "../../../src/modules/split/hidden.ts";
 import { desktopFolders } from "../../../src/platform/services/obsidian-explorer.ts";
 import { openSplit } from "./kit.ts";
+
+test("file settings count only nonempty sections and retain Manage even in an empty vault", { tags: ["split.sections"] }, async t => {
+  for (const files of [{ "Plan.md": "# Plan" }, {}] as Record<string, string>[]) {
+    const { world, orbit } = await openSplit({ files });
+    const controller = new AbortController();
+    t.after(async () => { controller.abort(); await world.finish(orbit.close()); });
+    let lines: readonly Line[] = [];
+    statusSettingsLines(true)(orbit.stay(orbit.me, controller.signal), rows => { lines = rows; });
+    await world.finish(orbit.settled);
+    const row = lines.find(one => one.id === "split-open-manager");
+    assert.ok(row?.kind === "row" && row.control && "act" in row.control && row.control.act && "opens" in row.control.act);
+    assert.equal(row.control.act.opens.id, "split.pane-manager");
+    if (files["Plan.md"]) assert.deepEqual(row.what, { zh: "人工区 1 项。", en: "Human: 1." });
+    else assert.doesNotMatch(row.what.zh + row.what.en, /0|Agent|人工区|Human/);
+  }
+});
 
 test("when hidden indexing is unavailable the vault is left alone", () => {
   assert.equal(desktopFolders({ vault: { adapter: {} } } as App), undefined);

@@ -168,9 +168,11 @@ In a team workspace, a maintainer can save a section change for paths confirmed 
 
 ## Settings (`config`)
 
-Orbit has one entry in Obsidian's settings. Its pages are **General**, **Features**, **Sync and backup**, **Files**, **Writing and export**, **Notifications**, **Maintenance**, **Agents**, **GitHub** and **Identity and devices**, and a team workspace adds the team pages. Each row says in a sentence what its setting does and saves in place when you change it. Less common settings stand under **Advanced settings** at the end of a page, and a setting that you found by search opens even when it sits there. A module that is switched off can be switched on again here, and every installed module owns its settings: their page, their order and their sentences. A value that was not confirmed comes back as a draft for the same person and is never applied by itself.
+Orbit has one entry in Obsidian’s settings. It contains **General**, **Features**, **Sync and backup**, **Files**, **Writing and export**, **Notifications**, **Maintenance**, **Agents**, **GitHub** and **Identity and devices**. Team workspaces also have a **Team** page. On the home page, **Agents** is under **Models and automation**. Section headings use a heavier weight than setting names. Each setting has an explanation below its name. On narrow desktop windows, a page uses the full settings pane. The back button returns to the list.
 
-### Find a setting, or say what is wrong
+Changes are saved in place. Search opens settings even under **Advanced settings** at the end of a page. You can re-enable a disabled module here. Each installed module defines the location, order and wording of its settings. Unconfirmed changes remain drafts for the same person and are not applied automatically.
+
+### Search settings or describe a problem
 
 **Find in settings** in the command palette opens settings with the cursor in **Find**. It accepts a name or phrase in either language, pinyin, a former name or a typo, and lists settings, pages, features and the actions available now. An available, unlocked setting shows its value and scope and can be changed there. A result that belongs to another device explains where to use it. Obsidian’s own settings search finds setting names and aliases, but not every Orbit action.
 

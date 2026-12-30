@@ -68,7 +68,7 @@ export function searchTerms(work: SearchWork, model: string) {
 export function searchModels(facts: Facts, work: SearchWork) {
   const { accounts, choice, form, servers } = facts;
   if (form !== "computer") return {
-    plan: () => blockedBy("not-on-phone", "语义检索和结果排序模型只能在电脑上使用。", "Models for semantic search and ranking are only available on a computer."),
+    plan: () => blockedBy("not-on-phone", "语义搜索和结果排序模型只能在电脑上使用。", "Models for semantic search and ranking are only available on a computer."),
     models: () => [],
   };
   const all: Option[] = servers.flatMap(server => server.models.filter(one => one.work === work).map(listed => {

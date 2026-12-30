@@ -116,7 +116,7 @@ if (scenario === "first") {
   step("narrow desktop settings use the full pane, with a way back to the host settings", async () => {
     await open("writing");
     await hand.until("the writing page stands", () => !!document.querySelector(".orbit-setting-head"));
-    for (const width of [360, 390]) {
+    for (const width of [390, 360]) {
       await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
       const box = await hand.run(() => {
         const head = document.querySelector<HTMLElement>(".orbit-setting-head")!;
@@ -137,7 +137,17 @@ if (scenario === "first") {
       const list = document.querySelector<HTMLElement>(".orbit-setting-find");
       return Boolean(list && list.offsetWidth >= list.closest<HTMLElement>(".modal.mod-settings")!.clientWidth - 64 && document.querySelector<HTMLElement>(".vertical-tab-header")?.offsetWidth);
     });
-    await hand.picture("desktop-list-390");
+    await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-setting-find-input")!.select());
+    await hand.key("Backspace", "Backspace", 8);
+    await hand.until("the full list returns", () => !!document.querySelector<HTMLElement>(".orbit-settings .mod-navigable")?.offsetWidth);
+    const prompt = await hand.run(() => {
+      const input = document.querySelector<HTMLInputElement>(".orbit-setting-find-input")!;
+      const style = getComputedStyle(input, "::placeholder"), measure = document.createElement("canvas").getContext("2d")!;
+      measure.font = style.fontSize + " " + style.fontFamily;
+      return { text: measure.measureText(input.placeholder).width, available: input.clientWidth };
+    });
+    await hand.picture("desktop-list-360");
+    assert.ok(prompt.text <= prompt.available, JSON.stringify(prompt));
   });
 } else if (scenario.startsWith("ways-")) {
   const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());

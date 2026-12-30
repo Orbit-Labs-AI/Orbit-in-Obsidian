@@ -439,6 +439,10 @@ describe("config settings pages in Chrome", () => {
           modules: () => modules, pages: () => new Map([["writing", ""], ["files", ""]]), commands: () => [],
         })(box);
         const frame = () => new Promise<void>(done => requestAnimationFrame(() => done()));
+        now.query.value = "qxyzzqxyzz";
+        await frame();
+        const hint = box.querySelector<HTMLInputElement>(".orbit-setting-find-input")!.placeholder;
+        const none = box.querySelector<HTMLElement>(".orbit-setting-find-results")!.innerText;
         now.query.value = "网页卡片不出来";
         await frame();
         const repair = () => box.querySelector<HTMLButtonElement>(".orbit-setting-cause button")!;
@@ -451,9 +455,11 @@ describe("config settings pages in Chrome", () => {
         await frame();
         const empty = box.querySelector<HTMLElement>(".orbit-setting-cause")!.innerText;
         stop();
-        return { ready, disabled, reason, empty, writes: stand.stats.updateCalls.length };
+        return { ready, disabled, reason, empty, hint, none, writes: stand.stats.updateCalls.length };
       }, RAW_ROWS);
       assert.deepEqual([result.ready, result.disabled, result.writes], [null, "true", 0]);
+      assert.equal(result.hint, "Search settings, or describe the problem");
+      assert.equal(result.none.trim(), "No matching settings. Try another word, or describe the problem.");
       assert.match(result.reason, /Lin/);
       assert.match(result.empty, /No cause was found\./);
       assert.doesNotMatch(result.empty, /looked at/);
@@ -540,9 +546,10 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
-  test("settings use ordinary type for instructions and paths, ink for the step controls and code tools only for CSS", async () => {
+  for (const touch of [false, true]) test(`settings use ordinary type for instructions and paths, ink for steps and code tools only for CSS (${touch ? "touch" : "mouse"})`, async () => {
     const screen = await openBlank();
     try {
+      if (touch) await screen.size(390, 850, true);
       const seen = await screen.run(async (rows: readonly RawRegisterRow[]) => {
         const { configHarness: harness, orbit } = window as any;
         const { modules } = harness.buildSettingsFromRows(rows, ["alphaino.instructions", "template.folder", "export.pdf-custom-css", "layout.text-width-default"]);
