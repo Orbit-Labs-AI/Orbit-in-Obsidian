@@ -41,7 +41,7 @@ Orbit in Obsidian is one plugin for a single person or a whole team. You go on w
 
 ### Discuss and review beside the text
 
-Select a sentence and comment on it; the text stays as it is. When the note is renamed, moved or edited later, the comment still finds its sentence. If two places look alike, Orbit lists them and asks you instead of guessing. A finished note can be submitted for review: the reviewer sees what has changed since they last reviewed it, or since the last approval if they have not reviewed it yet, and an edit after the approval is announced at the top of the note. A question that needs weighing becomes a decision that keeps its options, reasons and votes. Once it is settled, the tasks that waited for it can start.
+Select a sentence and comment on it; the text stays as it is. When the note is renamed, moved or edited later, the comment still finds its sentence. If two places look alike, Orbit lists them and asks you instead of guessing. A finished note can be submitted for review: the reviewer sees what has changed since their own last review, or, the first time, since the last approval. If the note is edited after its approval, a line at its top says so. A question that needs weighing becomes a decision that keeps its options, reasons and votes. Once it is settled, the tasks that waited for it can start.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: discuss -->
@@ -79,7 +79,7 @@ AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar o
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model for searching by meaning runs on your computer, once you have agreed to download it, and nothing is uploaded for the search. If you choose a model of a service instead, your search words and matching passages go to that service, again only after you agree. Phones and tablets search notes by words and names, and attachments by filename. On macOS and Windows, search also finds words in pictures and on scanned PDF pages, but does not match images by appearance. The computer reads them with its own text recognition ([what Windows needs for it](docs/guide/find.md)), and the pictures are not uploaded for this.
+Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model that compares meanings runs on your computer, once you have agreed to download it, and nothing is uploaded for the search. If you choose a model of a service instead, your search words and matching passages go to that service, again only after you agree. On macOS and Windows, search also finds words in pictures and on scanned PDF pages; the computer reads them with its own text recognition ([what Windows needs for it](docs/guide/find.md)), and the pictures are not uploaded for this. It does not find pictures by what they show. Phones and tablets search notes by words and names, and attachments by filename.
 
 For answers you use an API key of one of ten providers, among them Anthropic, OpenAI, Google and DeepSeek, or a model server of your own such as Ollama. On a computer, a ChatGPT (Codex), GitHub Copilot or Google AI Ultra subscription that you are signed in to with Pi works as well. Keys are kept in Obsidian's secret storage and never written into the vault.
 
@@ -128,7 +128,7 @@ For the steps, see [Start with Orbit](docs/guide/start.md) and [Make Orbit fit y
 
 ## Your notes stay with you
 
-A freshly installed Orbit does not use the network. Sync, link cards, GitHub and model services are all switched on by you. There are four ways to keep several devices in step. The other features work the same with each, and you can change your mind later.
+A freshly installed Orbit does not use the network. Sync, link cards, GitHub and model services are all switched on by you. You decide whether the vault stays on one device or is kept in step on several, and what carries it. The other features work the same with each way, and you can change your mind later.
 
 | Way | Right for | Good to know |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ Shared records are kept in the vault under `Orbit-Ob/log/`, private ones under `
 
 You need a computer and Obsidian `1.15.0` or later. Create an empty vault first, for example `Orbit Test`, open it once, and quit Obsidian completely.
 
-1. Download `orbit-installer.zip` and `SHA256SUMS` from the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), [compare the checksum](docs/install.md#what-you-need), and unpack the installer into a folder outside your vaults. If the version isn't there yet, [build it from source](docs/install.md#build-from-source).
+1. Download `orbit-installer.zip` from the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases), [check the download](docs/install.md#check-the-download), and unpack it into a folder outside your vaults. If the version isn't there yet, [build it from source](docs/install.md#build-from-source).
 2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, run `bash ./install.sh` in a terminal. Check the path of the vault in the window before you confirm.
 3. Open the vault again, make sure that Orbit in Obsidian is on among the community plugins, and run **Open the board** from the command palette.
 
@@ -199,7 +199,7 @@ flowchart LR
 
 ## Platforms
 
-Orbit is developed on macOS, and the full round of checks in the real Obsidian runs there. On Windows, the installer and part of the checks in Obsidian have run on GitHub's hosted machines, all but one of them with success, and nobody has tried this version by hand. On Linux, the automated tests last ran on a slightly earlier state, and nobody has tried this version in Obsidian there yet. The layouts for iPhone and iPad have been checked in Obsidian's own phone and tablet mode on a computer only. Work on Android is paused.
+Orbit is developed on macOS, and the checks in the real Obsidian run there. On Windows, the installer and part of these checks have run on hosted computers, and one check failed. On Linux, only automated tests have run, on a slightly earlier state. Nobody has tried this version by hand on Windows, on Linux, or on an iPhone or iPad yet; the layouts for iPhone and iPad have been checked only in Obsidian's own phone and tablet mode on a computer. Work on Android is paused.
 
 [Platform status](SUPPORT.md#platform-status) has the details, and [What works where](docs/reference/platforms.md) lists the features that differ.
 

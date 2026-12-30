@@ -4,7 +4,8 @@
 
 要为团队共享仓库，先看[怎样建立团队空间](guide/lead-start.zh-CN.md)。已有团队的维护者在邀请成员或调整权限前，先确认[谁有权做哪些事](#维护者的职责与边界)。成员日常操作见[团队指南](team.zh-CN.md)。如果你负责维护 GitHub 上的 Orbit 源码，请看[开发与维护文档](#维护-orbit-源码)。
 
-> 预览期间只在使用虚构数据的测试仓库中操作。请团队安装前，先确认安装包已经验证，且对应的提交已经审阅。单凭 Git 同步来的插件文件，无法判断安装包是否可信。
+> [!CAUTION]
+> 预览期间只在使用虚构内容的测试仓库中操作。请团队安装前，先确认安装包已经验证，且对应的提交已经审阅。单凭 Git 同步来的插件文件，无法判断安装包是否可信。
 
 <!-- guide:start -->
 ## 从这里开始
@@ -114,17 +115,8 @@
 
 维护 Orbit 源码请查阅[维护者名单](../MAINTAINERS.zh-CN.md)、[治理规则](../GOVERNANCE.zh-CN.md)、[贡献指南](../CONTRIBUTING.zh-CN.md)和[检查与持续集成](contributing-checks.zh-CN.md)。开发和支持工作另见[代码架构](architecture.zh-CN.md)、[模块编写指南](../Obsidian/orbit/src/kernel/README.zh-CN.md)、[发布流程](releases.zh-CN.md)、[发布说明](release-notes/0.1.0-dev.24.zh-CN.md)、[支持与求助](../SUPPORT.zh-CN.md)和[编码 Agent 指南](../AGENTS.zh-CN.md)。
 
-## 旧多插件档案（只读）
+## 早期插件的文档与代码
 
-在归档索引 `docs/archive/README.md` 中查找现行替代文档。以下快照描述旧插件，不代表当前行为。
-
-| 旧版页面（已归档） | 原主题 |
-| --- | --- |
-| 旧版 Agent 桥接（`docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md`） | 已退休的 `agent.mjs` 桥接请求格式 |
-| 旧版架构说明（`docs/archive/legacy-dev23/agent-orbit-collab/architecture.md`） | 多插件包目录结构与打包方式 |
-| 旧版平台笔记（`docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.md`） | 观察记录的旧版 Obsidian、Electron 和 Git 行为 |
-| 旧版存储契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/store.md`） | 旧存储位置与保留规则 |
-| 旧版团队文件契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/team-files.md`） | 旧共享设置、受保护文件与维护者信任规则 |
-| 旧版成员维护者指南（`docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md`） | 已退休的 10 插件维护者手册 |
+`docs/archive/README.md` 列出了早期插件的文档，包括它们的维护者手册、桥接参考和存储契约，并说明现在该读什么。这些页面记录的是当时的行为。
 
 为迁移和测试保留的旧包有 [Orbit Collab Core](../Obsidian/orbit-collab-core/README.zh-CN.md)、[Orbit Core](../Obsidian/orbit-core/README.zh-CN.md) 和[测试工具包](../Obsidian/orbit-testkit/README.zh-CN.md)。[现行插件](../Obsidian/orbit/)位于独立目录。

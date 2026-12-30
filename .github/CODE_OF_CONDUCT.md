@@ -18,7 +18,7 @@ A maintainer who is involved must step aside. An uninvolved maintainer reviews t
 
 # 行为准则
 
-讨论改动本身，不评价作者的人品。表达异议时给出具体例子，欢迎使用英文或简体中文提问，注明所引用成果的贡献者。这些要求适用于议题、拉取请求、审阅以及代表 Orbit in Obsidian 发言的场合。
+讨论修改本身，不评价作者的人品。不同意时给出具体的例子，欢迎别人用英文或简体中文提问，用到别人的成果时注明是谁做的。这些要求适用于议题、拉取请求、审阅以及代表 Orbit in Obsidian 发言的场合。
 
 ## 不可接受的行为
 
@@ -26,8 +26,8 @@ A maintainer who is involved must step aside. An uninvolved maintainer reviews t
 
 ## 报告与执行
 
-请通过已有私密渠道联系维护者，或在不披露细节的前提下提交[私密联系请求](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml)。若事件涉及 GitHub 上的滥用行为或维护者本人，请[向 GitHub 举报](https://github.com/contact/report-abuse)。只分享处理报告所必需的信息。
+请通过已有私密渠道联系维护者，或在不披露细节的前提下提交[私密联系请求](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml)。如果事情涉及 GitHub 上的滥用行为或维护者本人，请[向 GitHub 举报](https://github.com/contact/report-abuse)。只分享处理报告所必需的信息。
 
-我们的目标是在 3 个工作日内确认收到私密报告，并在 7 天内同步初步处理进展。
+我们的目标是在 3 个工作日内确认收到私密报告，并在 7 天内告知初步进展。
 
-涉事维护者须回避。未涉事的维护者审阅证据，酌情分别听取当事人意见，并私下解释处理决定。视情节轻重，维护者可以要求更正、移除内容，或临时/永久限制参与。如对决定有异议，可请另一位未涉事的维护者复核。
+涉事维护者须回避。未涉事的维护者审阅证据，酌情分别听取当事人意见，并私下解释处理决定。视情节轻重，维护者可以要求更正、移除内容，或者暂时、永久地限制参与。如对决定有异议，可请另一位未涉事的维护者复核。

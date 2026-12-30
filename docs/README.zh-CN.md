@@ -129,7 +129,7 @@ updated: 2026-12-30
 
 | 页面 | 用来做什么 |
 | --- | --- |
-| [贡献指南](../CONTRIBUTING.zh-CN.md)、[检查与持续集成](contributing-checks.zh-CN.md) | 准备源码、提交 Pull Request，以及会检查哪些内容 |
+| [贡献指南](../CONTRIBUTING.zh-CN.md)、[检查与持续集成](contributing-checks.zh-CN.md) | 准备源码、提交拉取请求，以及会检查哪些内容 |
 | [架构](architecture.zh-CN.md)、[内核编写指南](../Obsidian/orbit/src/kernel/README.md) | 分层和允许的引用方向，以及怎样声明记录和操作 |
 | [AGENTS](../AGENTS.zh-CN.md)、[Orbit 的技能](../Obsidian/orbit/skills/orbit.zh-CN.md) | 编码 Agent 在这个代码仓库里要守的规则，以及 Agent 怎样读写笔记仓库 |
 | [更新日志](../CHANGELOG.zh-CN.md)、[发布指南](releases.zh-CN.md)、[路线图](../ROADMAP.zh-CN.md) | 改了什么、一个版本怎样做出来、接下来做什么 |
