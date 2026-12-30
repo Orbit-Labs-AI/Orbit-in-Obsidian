@@ -496,7 +496,8 @@ export class Gate {
   }
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
-    const { lookUp, archive } = this.#store;
+    const store = this.#store, { lookUp, archive } = store;
+    const openRules = (name: string) => this.#openRules([{ in: name }]);
     const allowed = (of: AnyCollection, id: string, scope?: "shared") => {
       if (signal.aborted) return false;
       if (source && source === this.#judging) return this.#visible(by, of, id);
@@ -542,6 +543,31 @@ export class Gate {
           }];
         });
         return { acts, arrived: page.arrived, since: page.since, next: page.more && acts.length ? position(acts.at(-1)!.act) : null };
+      },
+      async *recordHistory(of, id) {
+        const name = of.id, personal = !by.agent && readPrivate();
+        const visible = () => sees(name, id, personal) && (!personal || readPrivate());
+        await openRules(name);
+        if (of.place === "device" || !visible()) {
+          yield { changes: [], coverage: "incomplete" };
+          return;
+        }
+        const batches = store.pastBatches({ records: [id], most: 100 }, personal,
+          targets => targets.some(([collection, key]) => collection === name && key === id));
+        let partial = false;
+        for await (const page of batches) {
+          await openRules(name);
+          if (!visible()) {
+            yield { changes: [], coverage: "incomplete" };
+            return;
+          }
+          const changes = page.acts.flatMap(({ act, stamp }) => {
+            const matches = !personal && store.privateEvent(act) ? [] : act.do.filter(c => c.in === name && c.id === id);
+            if (!matches.length || matches.some(c => c.redacted)) partial = true;
+            return matches.map(change => ({ stamp, change }));
+          });
+          yield { changes, coverage: page.more ? "more" : partial || page.since() ? "incomplete" : "complete" };
+        }
       },
       said: async (of, id, field) => {
         const personal = !by.agent && readPrivate();
