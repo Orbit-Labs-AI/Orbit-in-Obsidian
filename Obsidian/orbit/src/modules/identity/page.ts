@@ -39,9 +39,10 @@ const joined = (...parts: readonly (Words | null)[]): Words => {
   return [all.map(part => part[0]).join(""), all.map(part => part[1]).join(" ")];
 };
 
-export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonly Place[], personName?: (id: PersonId) => string | undefined): PageSays {
+export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonly Place[], personName?: (id: PersonId) => string | undefined, ledTo?: string): PageSays {
   const nameOf = (key: string) => rows.find(row => row.source === key)?.name ?? "";
-  const asks = rows.find(row => row.former && row.is === "waiting") ?? null, paused = info.stoppedBy.length > 0 || info.restoredConflict;
+  const open = rows.filter(row => row.former && row.is === "waiting" || row.remembered && (row.is === "was-mine" || row.is === "not-mine" && row.source === ledTo));
+  const asks = open.find(row => row.source === ledTo) ?? open.find(row => row.remembered) ?? open[0] ?? null, paused = info.stoppedBy.length > 0 || info.restoredConflict;
   const present = rows.filter(row => !row.former && row.is !== "gone"), mine = present.filter(row => row.is === "mine"), waiting = present.filter(row => row.is === "waiting" || row.is === "stopped");
   const after = (row: DeviceRow) => present.find(one => one !== row && one.person !== null && one.person === row.person && (one.lastSeen ?? "") > (row.lastSeen ?? ""));
   const peers = present.filter(row => (row.is === "mine" || row.is === "other") && !after(row)), askers = peers.filter(row => row.knowsMe);
@@ -97,7 +98,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     bars: [
       ...info.stoppedBy.length ? [{ id: "stopped", text: fill(W.stoppedBar, { who: listed(info.stoppedBy) }) } as const] : [],
       ...info.restoredConflict ? [{ id: "restored", text: asks ? W.emptyBar : [0, 1].map(at => W.restoredBar[at]! + (on.length ? fill(W.restoredOn, { agent: agents }) : W.restoredOff)[at]!) as unknown as Words } as const] : [],
-      ...asks ? [{ id: "new", text: W.newBar } as const] : [],
+      ...asks ? [{ id: "new", text: asks.remembered ? W.rememberedBar : W.newBar } as const] : [],
     ],
     agents: info.agents.map(({ id, name, answers }) => {
       const offered = info.key !== null && (peers.length > 0 || answers);
@@ -111,7 +112,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     otherDevices,
     leaving: removed.filter(({ notes }) => notes.length > 0),
     removed: removed.filter(({ row, notes }) => !row.former && !notes.length),
-    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine", trusted: row.is === "mine" || row.is === "other" || row.is === "stopped" })),
+    earlier: rows.filter(row => row.former && row !== asks && row.is !== "waiting" && row.is !== "gone").map(row => row.remembered ? { row, beside: row.is === "mine" ? W.rememberedConfirmed : W.rememberedOpen, code: null, notes: [], linked: row.is === "mine", trusted: false } : ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine", trusted: row.is === "mine" || row.is === "other" || row.is === "stopped" })),
     asks,
     leads,
     diagnostics: (() => {

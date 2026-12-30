@@ -429,7 +429,7 @@ export function begin(
   ]);
   if (former?.length) {
     for (const item of former) {
-      if (!item.key || item.key === me.key || seeded.has(item.key)) continue;
+      if (!item.key || item.key === me.key || item.held === "copied" || seeded.has(item.key)) continue;
       seeded.set(item.key, {
         ...blank(item.key, found?.get(item.key)?.card ?? null),
         answer: "words",
@@ -750,7 +750,7 @@ export function byline(
     ? former?.find(item => {
         if (item.id !== device || (item.person && item.person !== by.person)) return false;
         const entry = list.get(item.key);
-        return entry ? entry.answer === "words" && entry.whose === me.person : !list.has(me.key);
+        return entry ? entry.answer === "words" && entry.whose === me.person : item.held !== "copied" && !list.has(me.key);
       })
     : undefined;
   if (formerMatch) {
@@ -953,6 +953,10 @@ const elsewhereFor = (
   return entries.slice(0, 100).map(one => one.entry);
 };
 
+/** This device had the key itself, for the person who still uses it: his yes alone brings back what the key had signed. Whoever still uses it is a copy, so it starts no agent here. */
+export const isHeldHere = (former: readonly FormerDevice[] | undefined, source: Source): boolean =>
+  former?.some(one => one.key === source && one.held !== undefined) ?? false;
+
 export function rows(
   list: List,
   me: Me,
@@ -961,6 +965,7 @@ export function rows(
   seenAt?: (key: KeyText) => string | null,
   former?: readonly FormerDevice[],
   admin: AdminCheck = null,
+  team = false,
 ): readonly DeviceRow[] {
   const cards = new Map<KeyText, Card>();
   for (const one of found) cards.set(one.card.key, one.card);
@@ -1001,6 +1006,7 @@ export function rows(
               : "waiting";
     const stoppedBy = [...stops(list, me, source)];
     const code = !isUnsigned(source) && card ? codeOf(source) : null;
+    const isRemoved = [...cards.values()].some(one => one.key !== me.key && one.person === me.person && one.gone.includes(source));
     return {
       source,
       name: card?.name ?? (isOld(source) ? source.slice(source.indexOf(":", 4) + 1) : ""),
@@ -1011,7 +1017,9 @@ export function rows(
       stoppedBy,
       knowsMe: !isSelf && !!card?.knows.includes(me.key),
       removedMe: !isSelf && heardOf(list, me, me.key).includes(source),
-      removedBefore: status === "waiting" && [...cards.values()].some(one => one.key !== me.key && one.person === me.person && one.gone.includes(source)),
+      removedBefore: status === "waiting" && isRemoved,
+      remembered: team && isHeldHere(former, source) && cards.get(source)?.person === me.person && !stoppedBy.length && !isRemoved
+        && (status === "waiting" || status === "was-mine" || status === "not-mine" || status === "mine"),
       former: !isSelf && (card?.person === me.person || Boolean(formerByKey.has(source) && (formerByKey.get(source)!.retired || !card))),
       person: card?.person ?? null,
       elsewhere: isSelf ? [] : elsewhereFor(list, me, source, cards, admin),
