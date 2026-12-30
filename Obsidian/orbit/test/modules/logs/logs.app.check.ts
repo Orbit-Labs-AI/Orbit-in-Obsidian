@@ -44,6 +44,7 @@ await walk(session, hand, "logs", ready, [["opened by command it is calm; a reco
   assert.equal(blocked.length, 1);
   assert.equal(blocked[0].action.target, "store.diagnostics");
   assert.ok(!JSON.stringify(blocked).includes(raw));
+  await hand.run(() => { const { workspace } = (window as any).app; for (const leaf of workspace.getLeavesOfType("orbit-logs.page")) leaf.detach(); });
   await command("logs.open-state");
   await shows(say("无法继续", "Blocked"));
   await shows(say("存储与记录", "Store and records"));
