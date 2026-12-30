@@ -1,6 +1,6 @@
 import { moduleSeenKey, type GuideSurface, type ModuleTourDef, type ModuleTourStep } from "../../../contracts/system-guide.ts";
 import type { Name } from "../../../kernel/index.ts";
-import { ActionRow, Button, fill, h, Icon, Life, popover, sentence, toast, UnfoldingAction, type Ground, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, fill, h, Icon, keyboardRaised, Life, popover, sentence, toast, UnfoldingAction, type Ground, type Words } from "../../../ui/index.ts";
 import { moduleTours } from "./module-tours.ts";
 
 const SHEET_SELECTOR = ".orbit-layer:not([data-leaving]) .orbit-setting-sheet, .orbit-dialog:not([data-leaving]) .orbit-setting-sheet";
@@ -127,6 +127,7 @@ export class ModuleCoach {
   start(module: string, surface: Place | null = null): boolean {
     const def = this.#tours.find(one => one.module === module);
     if (!def) return false;
+    if (this.#phone() && keyboardRaised(this.#deps.ground.win.peek())) return false;
     const steps = this.#availableSteps(def, surface);
     if (!steps.length) return false;
     this.stop();
@@ -376,7 +377,8 @@ export class ModuleCoach {
 
   #blocked(kind: GuideSurface["kind"]): boolean {
     if (this.#deps.suppressed?.()) return true;
-    const doc = this.#deps.ground.win.peek().document;
+    const win = this.#deps.ground.win.peek(), doc = win.document;
+    if (this.#phone() && keyboardRaised(win)) return true;
     if (doc.querySelector(SHEET_SELECTOR)) return true;
     if ([...doc.querySelectorAll<HTMLElement>(STANDING_SELECTOR)].some(one => this.#shown(one))) return true;
     if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]):is([data-lasting], [data-tone='crit'], [data-tone='warn']:has(.orbit-toast-actions .orbit-button))")].some(one => this.#shown(one))) return true;
@@ -385,7 +387,7 @@ export class ModuleCoach {
       const emptySettingsInput = kind === "settings" && focused.matches(".orbit-setting-find input, .modal.mod-settings input") && (focused as HTMLInputElement).value === "";
       if (!emptySettingsInput) return true;
     }
-    if (kind === "dialog") return false;
+    if (kind === "dialog") return Boolean(doc.querySelector(".modal-container"));
     if (kind === "settings") return Boolean(doc.querySelector(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])"));
     return Boolean(doc.querySelector("[role='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving]), .modal-container"));
   }

@@ -224,7 +224,13 @@ const MARKED = "nine of them pay", passage: Steps = [
       await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .markdown-source-view .cm-sizer .cm-content');
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
-    const marginPath = await hand.run(() => Boolean(document.querySelector(".orbit-margin")) && !document.querySelector('.workspace-leaf-content[data-type="orbit-comment.side"]'));
+    const marginPath = await hand.run(() => {
+      const visible = (selector: string) => {
+        const el = document.querySelector<HTMLElement>(selector);
+        return Boolean(el && el.getClientRects().length > 0);
+      };
+      return visible(".orbit-margin") && !visible('.workspace-leaf-content[data-type="orbit-comment.side"]');
+    });
     await hand.run((words: string, openNew: boolean) => {
       const { app } = window as any, { editor } = app.workspace.activeEditor, from = editor.getValue().indexOf(words);
       editor.replaceRange("eleven of them pay", editor.offsetToPos(from), editor.offsetToPos(from + words.length));

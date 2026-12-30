@@ -56,7 +56,7 @@ export const Confirm = component({
     element.setAttribute("role", "alertdialog");
     element.setAttribute("aria-labelledby", ui.id("title"));
     element.setAttribute("aria-describedby", ui.id("says"));
-    focusDialog(layer, [slip.current], { target: spec().tone === "main" ? undefined : buttons[0] });
+    focusDialog(layer, [slip.current], { target: spec().tone === "main" ? undefined : buttons[1] });
   });
   claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek() && inFront(ui.ground).at(-1) === layer.element);
   const act = async ({ event }: From) => {
@@ -82,8 +82,8 @@ export const Confirm = component({
         also,
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
         createElement("footer", ui.at("foot"),
-          h(Button, { label: ui.words("cancel"), blocked: busy.value ? ui.words("doing") : undefined, onPress: () => layer.close("closed") }),
-          h(Button, { label: assertWords(label, "confirm.act.label"), tone, blocked, onPress: act }))),
+          h(Button, { label: assertWords(label, "confirm.act.label"), tone, blocked, onPress: act }),
+          h(Button, { label: ui.words("cancel"), blocked: busy.value ? ui.words("doing") : undefined, onPress: () => layer.close("closed") }))),
     ];
   };
 });

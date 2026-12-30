@@ -51,7 +51,7 @@
 
   .orbit-property-list[data-along="row"] .orbit-property-list-lines {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     min-inline-size: 0;
@@ -76,10 +76,11 @@
     padding-block: 0;
   }
 
-  /* The name of the project gives way first: the row keeps its one line and the sign to add stands after the last fact. */
+  /* The name of the project takes what the others leave, so that the sign to add stands after it in the same line. */
   .orbit-property-list[data-along="row"] .orbit-property-list-line:has(> .orbit-property-list-part > .orbit-item-link) {
-    flex: 0 1 auto;
+    flex: 1 1 8em;
     min-inline-size: 0;
+    max-inline-size: max-content;
   }
 
   .orbit-property-list[data-along="row"] .orbit-property-list-part:has(> .orbit-item-link) {
@@ -152,23 +153,6 @@
     .orbit-property-list:not([data-along="row"]) .orbit-property-list-line {
       grid-template-columns: minmax(0, 1fr);
       padding-block: 4px 8px;
-    }
-
-    .orbit-property-list[data-along="row"] .orbit-property-list-lines {
-      flex-wrap: wrap;
-    }
-
-    .orbit-property-list[data-along="row"] .orbit-property-list-line {
-      flex: 0 1 auto;
-    }
-
-    .orbit-property-list[data-along="row"] .orbit-property-list-part:has(> .orbit-item-link) {
-      overflow: visible;
-    }
-
-    .orbit-property-list[data-along="row"] .orbit-property-list-part:has(> .orbit-item-link) > .orbit-item-link {
-      overflow: visible;
-      white-space: normal;
     }
   }
 }

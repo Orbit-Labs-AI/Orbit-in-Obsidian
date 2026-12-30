@@ -27,9 +27,9 @@ When you close the settings, Orbit starts right away without changing your theme
 
 On install or update, Orbit starts at once and leaves your Obsidian theme alone. After a first start in a new vault (when you are not already using Orbit's look), one quiet notice appears in the corner offering Orbit's own look with **Try it** (followed by **Undo** if you try it), goes away by itself, and never comes back. You can also switch looks any time in Obsidian's settings under Orbit in Obsidian or from the command palette (see [Language, look and text width](settings.md#language-look-and-text-width)).
 
-Only when a setting has no good default and needs your choice does **Orbit is ready** (or **Orbit was updated** after an update) open to show only what is new. Press **Start** or close the window to finish; if Obsidian closes before you dismiss it, it appears once more on the next start.
+On the very first start on a device, **Orbit is ready** opens once. It says where to find Orbit on this device. Press **Take the first steps** to open the guide, or **Start** to look around on your own; Escape and the cross close the window too, and it doesn't come back. If you used an earlier version of Orbit here, the window stays away, and as long as the old plugins are on, switching from them comes first (see [Come from an earlier Orbit](earlier.md)).
 
-When that window opens, you can press **Take the first steps** to open the guide instead of the board; otherwise run **Open the guide** from the command palette at any time.
+Later it opens only when a setting has no good default and needs your choice, as **Orbit is ready** or, after an update, as **Orbit was updated**, and shows only what is new. You can open the guide at any time with **Open the guide** in the command palette.
 
 ## First steps and the tour
 

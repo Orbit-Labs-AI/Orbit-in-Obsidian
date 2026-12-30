@@ -126,6 +126,9 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
+  get configured(): boolean {
+    return Boolean(this.#run || this.#requested !== false || this.#choice?.sync === true || this.#is.obsidianSync?.());
+  }
   /** Git programs started since this repository was opened. */
   get processes(): number { return this.#opened?.repo.stats.starts ?? 0; }
 

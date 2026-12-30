@@ -51,7 +51,7 @@ In a personal workspace, choose one carrier for two-way file changes: Obsidian S
 
 With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: Sync all other types (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
 
-In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
+In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. A new team can't be founded inside Orbit yet: a vault opens as a team space when the records of a team are already in it. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
 
 ## What happens to private files when I use Git or join a team?
 

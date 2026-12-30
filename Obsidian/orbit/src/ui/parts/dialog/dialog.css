@@ -197,8 +197,12 @@
     /* It stands at the edge itself: below it, in the room that the page leaves there, nothing may show through. */
     inset-block-end: calc(-1 * var(--orbit-foot));
     z-index: 1;
-    padding-block: 6px;
+    padding-block: 6px 16px;
     background: var(--orbit-ground);
+  }
+
+  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-action-row:last-child {
+    margin-block-end: calc(-1 * var(--orbit-foot));
   }
 
   /* A part that brings its own row keeps the edge; the acts of the item wait at the end of the text. */
@@ -327,7 +331,6 @@
     flex: none;
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     gap: 8px;
     padding: 10px 24px 16px;
   }

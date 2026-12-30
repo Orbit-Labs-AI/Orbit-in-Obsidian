@@ -76,7 +76,7 @@ For the steps, see [Write and rearrange](docs/guide/write.md) and [Make a PDF, W
 
 ### Alone or in a team
 
-When you work alone, the interface shows only you and your agents: no members, no assignment, no voting. Once you join a team workspace, the same plugin shows members, permissions and shared reviews, and the format of your notes does not change. Computer, tablet and phone run the same plugin. The first time you open the board, search or another feature, a small card points to its buttons and says what they do. You can skip it at any time and see it again from the guide. Modules that you don't need can be switched off, and settings are found with everyday words.
+When you work alone, the interface shows only you and your agents: no members, no assignment, no voting. Once you join a team workspace, the same plugin shows members, permissions and shared reviews, and the format of your notes does not change. Orbit recognizes the vault of an existing team; a new team can't be founded inside Orbit yet. Computer, tablet and phone run the same plugin. The first time you open the board, search or another feature, a small card points to its buttons and says what they do. You can skip it at any time and see it again from the guide. Modules that you don't need can be switched off, and settings are found with everyday words.
 
 <!-- PLATE: everywhere -->
 

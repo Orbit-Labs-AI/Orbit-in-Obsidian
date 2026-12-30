@@ -475,6 +475,76 @@ export const toasts: readonly Proof[] = [
     assert.ok(await screen.run(() => document.querySelector(".orbit-toast-card")!.getBoundingClientRect().width > 300), "a drawer that pushes the views away leaves the message its width");
     await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
   } },
+  { name: "a notice stays in the corner when a margin card is open with a reply field, and still keeps clear of a chat input", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(stand);
+    await screen.run(() => {
+      const main = document.createElement("div");
+      main.className = "bench mod-root";
+      main.style.cssText = "position:fixed;left:40px;right:0;top:0;bottom:0";
+      const card = document.createElement("div");
+      card.className = "bench orbit-margin-card";
+      card.setAttribute("data-open", "");
+      card.style.cssText = "position:fixed;left:800px;width:280px;top:260px;height:280px;display:flex;flex-direction:column;justify-content:flex-end;padding:12px;box-sizing:border-box";
+      const composer = document.createElement("div");
+      composer.className = "orbit-composer";
+      composer.style.cssText = "height:110px;display:flex;flex-direction:column;justify-content:space-between";
+      const input = document.createElement("textarea");
+      input.style.cssText = "height:60px";
+      const reply = document.createElement("button");
+      reply.type = "button";
+      reply.textContent = "回复";
+      reply.style.cssText = "height:32px";
+      composer.append(input, reply);
+      card.append(composer);
+      document.body.append(main, card);
+    });
+    const measure = () => screen.run(() => {
+      const toast = document.querySelector<HTMLElement>(".orbit-toast-card")!.getBoundingClientRect();
+      const card = document.querySelector<HTMLElement>(".orbit-margin-card")!.getBoundingClientRect();
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const chat = document.querySelector<HTMLElement>(".bench.chat-field")?.getBoundingClientRect() ?? null;
+      const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return {
+        corner: stack.dataset.corner,
+        left: toast.left,
+        right: toast.right,
+        bottom: toast.bottom,
+        overCard: overlaps(toast, card),
+        overChat: chat ? overlaps(toast, chat) : false,
+      };
+    });
+    await say(screen, "一");
+    await screen.rest(60);
+    const mid = await measure();
+    assert.deepEqual({ corner: mid.corner, right: mid.right, bottom: mid.bottom, overCard: mid.overCard }, { corner: "below-end", right: 1084, bottom: 760, overCard: false }, "a margin card reply field mid-note does not lift the notice");
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-margin-card")!.style.top = "480px"; });
+    await say(screen, "二");
+    await screen.rest(60);
+    const low = await measure();
+    assert.deepEqual({ corner: low.corner, left: low.left, bottom: low.bottom, overCard: low.overCard }, { corner: "below-start", left: 56, bottom: 760, overCard: false }, "an open margin card at the bottom-right moves the notice to the free corner without lifting it");
+    await screen.run(() => {
+      document.querySelector<HTMLElement>(".mod-root")!.style.right = "300px";
+      document.querySelector<HTMLElement>(".orbit-margin-card")!.style.left = "500px";
+      const chat = document.createElement("div");
+      chat.className = "bench chat-field orbit-composer";
+      chat.style.cssText = "position:fixed;left:810px;width:280px;bottom:90px;height:100px";
+      document.body.append(chat);
+    });
+    await say(screen, "三");
+    await screen.rest(80);
+    const side = await measure();
+    assert.deepEqual({ corner: side.corner, left: side.left, bottom: side.bottom, overCard: side.overCard, overChat: side.overChat }, { corner: "below-start", left: 56, bottom: 760, overCard: false, overChat: false }, "with a chat in the side pane the notice stays in the corner clear of both card and chat");
+    await screen.run(() => {
+      document.querySelector<HTMLElement>(".orbit-margin-card")!.style.top = "260px";
+      document.querySelector<HTMLElement>(".bench.chat-field")!.style.left = "480px";
+    });
+    await say(screen, "四");
+    await screen.rest(60);
+    const inView = await measure();
+    assert.deepEqual({ bottom: inView.bottom, overCard: inView.overCard, overChat: inView.overChat }, { bottom: 602, overCard: false, overChat: false }, "a chat input in the views still lifts the notice above it without being hoisted by the margin card");
+    await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
+  } },
   { name: "over a dialog that leaves no free corner only a failure and an Undo are shown; a plain notice waits until it is closed", async run({ screen }) {
     for (const [width, height, touch] of [[1100, 800, false], [390, 844, true]] as const) {
       await screen.size(width, height, touch);
@@ -682,7 +752,7 @@ export const toasts: readonly Proof[] = [
     await screen.click(await screen.at("#ask button"));
     await say(screen, ..."一二三".split("").map(name => name + "：核对潮间带样线记录并把结果写回项目页".repeat(2)));
     await screen.rest(60);
-    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
+    const seen = await screen.run(() => [".orbit-toast-card", ".orbit-confirm-foot button:last-child", ".orbit-confirm-foot button:first-child"].map(selector => { const element = document.querySelector(selector)!, { left, top, width, height } = element.getBoundingClientRect(); return top >= 0 && element.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
     assert.deepEqual([seen, (await texts(screen)).length], [[true, true, true], 1]);
     await screen.key("Escape");
   } },

@@ -65,7 +65,7 @@ npm run build
 
 ## First launch
 
-Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is; a small notice in the corner offers Orbit's own look with **Try it** (followed by **Undo** if you try it) and never comes back. To open the guide, run **Open the guide** from the command palette.
+Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is. On the first start a window opens once and says where to find Orbit: **Take the first steps** opens the guide, **Start** closes the window. A small notice in the corner offers Orbit's own look with **Try it** (followed by **Undo** if you try it) and never comes back. To open the guide later, run **Open the guide** from the command palette.
 
 Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux and run **Open the board**. Create a test task, restart Obsidian and check that the task is still there. Orbit stores its records in `Orbit-Ob/` at the vault root, and your notes stay in Markdown.
 
