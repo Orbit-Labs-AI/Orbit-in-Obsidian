@@ -294,7 +294,7 @@ A project gathers the tasks, notes, folders and repositories of one goal. A name
 
 **Folders** binds up to fifty folders to a project, **GitHub repositories** several repositories with a branch and a folder for publications. Only confirmed shared folders can be bound; the archive, hidden folders and Orbit's own folders are left out. A project follows its folder when an authorized person moves or renames it, and a move that an agent asks for needs a confirmation.
 
-In a team only the **Lead** and the maintainers change the project team, the folders and the repositories; an agent asks first. Orbit publishes to a repository, branch and folder only once a maintainer has set or confirmed them on a confirmed device. **Archive** takes a project out of the pickers and the groups, **Delete** puts it into the trash for thirty days, and its tasks stay as they are. A project without a lead can be edited by anyone on the team.
+In a team the **Lead** and the maintainers change the project team, and only the maintainers change the folders and the repositories; an agent asks first. A team's note goes out only if a maintainer has connected both its folder and the repository on a confirmed device; a branch or a publishing folder, if one is set, has to come from there too. **Archive** takes a project out of the pickers and the groups, **Delete** puts it into the trash for thirty days, and its tasks stay as they are. A project without a lead can be edited by anyone on the team.
 
 ### What an agent can do
 
