@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  commentLink, commentModule, comments, createComment, replyTo, resolveThread, threads, updateComment,
+  commentLink, commentModule, comments, createComment, draftOf, replyTo, resolveThread, threads, updateComment,
   type ThreadKey,
 } from "../../../../src/contracts/comment.ts";
 import { openNew } from "../../../../src/contracts/detail.ts";
 import { readLink } from "../../../../src/contracts/links.ts";
 import type { Asker } from "../../../../src/contracts/mention.ts";
-import type { FieldsService } from "../../../../src/contracts/editor.ts";
+import { draftKeyToId, drafts, setDraft, type ComposerOptions, type FieldsService } from "../../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../../src/kernel/index.ts";
+import { modules } from "../../../../src/modules/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { makeTask } from "../../../../src/modules/comment/thread/link.ts";
 import type { ThreadGround } from "../../../../src/modules/comment/thread/part.ts";
 import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
-import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
+import type { CommentIdentity } from "../../../../src/modules/comment/rules.ts";
+import { proofStandIn } from "../../../../src/shared/record-proof.ts";
+import { start } from "../peers.ts";
+import { reactionButton } from "../side-stand.ts";
+import { partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import { createBox } from "../../../../src/modules/mention/box.ts";
 import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
@@ -39,10 +44,11 @@ async function settle(world?: World, dom?: ReturnType<typeof domHost>) {
   dom?.flushFrames();
 }
 
-function makeFakeFields(): FieldsService {
+function makeFakeFields(open?: (options: ComposerOptions) => void): FieldsService {
   return () => ({
     field: () => { throw new Error("unexpected field"); },
-    composer: (el: HTMLElement, opts: { readonly sendLabel?: string; readonly sendTone?: string }) => {
+    composer: (el: HTMLElement, opts: ComposerOptions) => {
+      open?.(opts);
       const box = el.ownerDocument.createElement("div");
       box.className = "orbit-composer";
       const area = el.ownerDocument.createElement("textarea");
@@ -117,7 +123,6 @@ function mountView(
 test("thread view follows one-centre: quiet fact line above the words, quiet action row with Resolve and More below, and one accent Reply act", {
   tags: ["comment.reply", "comment.resolve", "comment.copy", "comment.delete"],
 }, async () => {
-  assert.equal(commentParts.length, 2);
   const dom = domHost();
   const world = new World(61);
   const commentMod: Module = {
@@ -236,8 +241,127 @@ test("late consent details scroll above sticky Reply without moving keyboard foc
   assert.ok(dom.win.document.activeElement === field);
 });
 
-test("partsOf exposes copy and remove parts in action order and hides remove when thread is closed", {
-  tags: ["comment.copy", "comment.delete"],
+test("a keyboard edit keeps its base, opens earlier wordings and reaches the other reader with a reaction", {
+  tags: ["comment.edit", "comment.react"],
+}, async t => {
+  const dom = domHost();
+  const identity: CommentIdentity = {
+    author: stamp => stamp.by?.person ?? null,
+    proof: proofStandIn("proven"),
+    byline: ({ by }) => ({ you: by?.person === "gh-ann", name: by?.person === "gh-ann" ? "Ann" : "Bo", person: by?.person ?? null, agent: null }),
+  };
+  const { one, two, world, meet } = await start(["gh-ann", "gh-bo"], { moduleOptions: { identity } });
+  t.after(async () => { await one.device.close(); await two.device.close(); dom.dispose(); });
+  const { thread, comment } = (await one.call(createComment, { on: { item: NOTE_KEY }, text: "Low tide" })).out;
+  await meet();
+  const reply = (await two.call(replyTo, { thread, text: "At the quay" })).out.comment;
+  await meet();
+  const edits: ComposerOptions[] = [];
+  const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread }, {
+    identity, fields: makeFakeFields(options => { if (options.draft[2] === "edit") edits.push(options); }),
+  });
+  t.after(view.dispose);
+  const entry = (id: string) => view.root.querySelector<HTMLElement>(`[data-entry="${id}"]`)!;
+  const actions = async (id: string) => {
+    entry(id).dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+    await settle(world, dom);
+    return [...dom.win.document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+  };
+  const edit = async () => {
+    const item = (await actions(comment)).find(button => button.textContent?.trim() === "Edit");
+    assert.ok(item, "my comment has Edit");
+    item.click();
+    await settle(world, dom);
+    return edits.at(-1)!;
+  };
+  await settle(world, dom);
+  const first = await edit();
+  assert.equal(first.base?.text, "Low tide");
+  assert.equal(first.sendLabel, "Save");
+  assert.deepEqual(first.draft, ["comment", "gh-ann", "edit", comment]);
+  const send = (options: ComposerOptions, text: string, key: string) => world.finish(options.send(text, {
+    key, base: options.base, picks: [], lapsed: [], action: "send", question: "none",
+  }));
+  await one.call(updateComment, { comment, text: "Tide at noon @Bo", names: [{ from: 13, to: 16, target: { to: "person", person: "gh-bo" } }] }, { expect: one.comment(comment)!.$.revision });
+  await settle(world, dom);
+  assert.equal(edits.length, 1, "incoming words do not remount a live editor");
+  const stale = await send(first, "Tide at ten", "stale-edit");
+  assert.equal("changed" in stale && stale.changed.text, "Tide at noon @Bo");
+  assert.equal(one.comment(comment)!.said.text, "Tide at noon @Bo");
+  first.onCancel!();
+  await settle(world, dom);
+  const fresh = await edit();
+  assert.ok("done" in await send(fresh, "Tide at two @Bo", "fresh-edit"));
+  entry(comment).querySelector(".orbit-composer")!.dispatchEvent(new dom.win.Event("orbit-sent", { bubbles: true }));
+  await settle(world, dom);
+  const changed = [...entry(comment).querySelectorAll("button")].find(b => b.textContent?.trim() === "Edited");
+  assert.ok(changed, "the changed wording links to history");
+  changed.click();
+  await settle(world, dom);
+  assert.match(entry(comment).textContent!, /Low tide/);
+  assert.equal(entry(comment).textContent!.match(/Tide at two/g)?.length, 1, "history does not repeat the current wording");
+  const like = () => reactionButton(entry(reply), "Like");
+  like().click();
+  await settle(world, dom);
+  assert.equal(like().getAttribute("aria-pressed"), "true");
+  assert.equal(like().textContent?.trim(), "1");
+  assert.match(like().title, /Ann|You/);
+  await meet();
+  assert.equal(two.comment(comment)!.said.text, "Tide at two @Bo");
+  assert.deepEqual(two.comment(comment)!.said.names, [{ from: 12, to: 15, target: { to: "person", person: "gh-bo" } }]);
+  assert.equal(two.comment(reply)!.reactions["gh-ann"], "like");
+  assert.equal((await actions(reply)).some(button => button.textContent?.trim() === "Edit"), false);
+});
+
+test("an edit draft can be discarded, but its Undo never replaces newer words", { tags: ["comment.edit", "comment.drafts"] }, async t => {
+  const dom = domHost();
+  const { one, world } = await start(["me"], { extraModules: modules.filter(m => m.of.id === "editor") });
+  t.after(async () => { await one.device.close(); dom.dispose(); });
+  const { thread, comment } = (await one.call(createComment, { on: { item: NOTE_KEY }, text: "初稿" })).out;
+  const parts = draftOf("me", { edit: comment }), draft = draftKeyToId(parts);
+  const save = (text: string) => one.call(setDraft, { draft, module: "comment", parts: [...parts], text, preview: text });
+  await save("保留原稿");
+  const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread });
+  t.after(view.dispose);
+  await settle(world, dom);
+  view.root.querySelector("[data-entry]")!.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true }));
+  await settle(world, dom);
+  const byName = (selector: string, name: string) =>
+    [...dom.win.document.querySelectorAll<HTMLElement>(selector)].find(b => b.textContent?.trim() === name);
+  const remove = byName('[role="menu"] [role="menuitem"]', "Discard edit");
+  assert.ok(remove);
+  remove.click();
+  await settle(world, dom);
+  assert.equal(Boolean(one.device.orbit.me.get(drafts, draft)), false);
+  const undo = byName(".orbit-toast button", "Undo");
+  assert.ok(undo);
+  await save("新的修改");
+  undo.click();
+  await settle(world, dom);
+  assert.equal(one.device.orbit.me.get(drafts, draft)?.preview, "新的修改");
+  assert.equal(one.comment(comment)?.said.text, "初稿");
+});
+
+test("in a personal thread the same buttons change or withdraw my reaction without numbers", { tags: ["comment.react"] }, async t => {
+  const dom = domHost();
+  const { one, world } = await start(["me"]);
+  t.after(async () => { await one.device.close(); dom.dispose(); });
+  const { thread, comment } = (await one.call(createComment, { on: { item: NOTE_KEY }, text: "渡口" })).out;
+  const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread });
+  t.after(view.dispose);
+  await settle(world, dom);
+  for (const [name, expected] of [["Like", "like"], ["Dislike", "dislike"], ["Dislike", null]] as const) {
+    const press = reactionButton(view.root, name);
+    press.click();
+    await settle(world, dom);
+    assert.equal(one.comment(comment)!.reactions.me ?? null, expected);
+    assert.equal(press.getAttribute("aria-pressed"), String(expected !== null));
+    assert.doesNotMatch(press.textContent!, /\d/);
+  }
+});
+
+test("partsOf offers Edit only to the author and leaves Copy available in a closed thread", {
+  tags: ["comment.copy", "comment.edit", "comment.delete"],
 }, async () => {
   let copied = "";
   const threadRow = {
@@ -267,7 +391,8 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
       configurable: true,
     });
     const parts = partsOf({
-      stay: { by: { person: "me" } } as any,
+      around: { fileOf: async () => NOTE_KEY },
+      stay: { by: { person: "me" }, wrote: () => commentRow.$.made, isOn: () => false } as any,
       life: {} as any,
       host: dom.host,
       ground: { ...dom.host.home, host: dom.host, view: { own: () => {}, on: () => {}, ended: false } } as any,
@@ -284,7 +409,7 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
       attempt: async work => { await work(); return true; },
     });
     const openActs = parts.flatMap(part => part.acts?.(commentRow as any) ?? []);
-    assert.deepEqual(openActs.map(a => a.id), ["copy", "delete"]);
+    assert.deepEqual(openActs.map(a => a.id), ["copy", "edit", "delete"]);
     await openActs[0]!.onPress({} as any);
     assert.equal(copied, "Copy **me**");
 
@@ -295,6 +420,47 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
   } finally {
     dom.dispose();
   }
+});
+
+test("a second device revises my comment while the dialog is open, and every earlier wording remains readable", { tags: ["comment.edit"] }, async t => {
+  const dom = domHost();
+  const identity: CommentIdentity = { author: stamp => stamp.by?.person ?? null, proof: proofStandIn("proven") };
+  const { one, two, world, meet } = await start(["gh-ann", "gh-ann"], { moduleOptions: { identity } });
+  t.after(async () => { await one.device.close(); await two.device.close(); dom.dispose(); });
+  const { thread, comment } = (await one.call(createComment, { on: { item: NOTE_KEY }, text: "Quay 0" })).out;
+  await meet();
+  let editor: ComposerOptions | undefined;
+  const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread }, {
+    identity, fields: makeFakeFields(options => { if (options.draft[2] === "edit") editor = options; }),
+  });
+  t.after(view.dispose);
+  const click = async (label: string) => {
+    const control = [...dom.win.document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find(el => el.textContent?.trim() === label);
+    assert.ok(control, label);
+    control.click();
+    await settle(world, dom);
+  };
+  await settle(world, dom);
+  const entry = view.root.querySelector<HTMLElement>("[data-entry]")!;
+  entry.focus();
+  entry.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+  await settle(world, dom);
+  await click("Edit");
+  assert.ok(editor);
+  const original = editor;
+  for (let i = 1; i <= 7; i++) await two.call(updateComment, { comment, text: "Quay " + i }, { expect: two.comment(comment)!.$.revision });
+  await meet();
+  await settle(world, dom);
+  assert.ok(original === editor);
+  const result = await world.finish(original.send("My berth", { base: original.base, key: "my-berth", picks: [], lapsed: [], action: "send", question: "none" }));
+  assert.equal("changed" in result && result.changed.text, "Quay 7");
+  assert.equal(one.comment(comment)!.said.text, "Quay 7");
+  original.onCancel!();
+  await settle(world, dom);
+  await click("Edited");
+  await click("Show earlier versions");
+  const text = entry.textContent!;
+  for (let i = 0; i <= 7; i++) assert.equal(text.split("Quay " + i).length, 2, "Quay " + i + " appears once");
 });
 
 test("Make a task opens only a blank page with the first words and a link; stale or private text cannot leave the discussion", { tags: ["comment.copy", "comment.jump"] }, async () => {

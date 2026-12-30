@@ -64,6 +64,8 @@ Use Cmd+Shift+M for selected text or Cmd+Shift+K for a block (Ctrl instead of Cm
 
 You cannot comment on an excluded or archived note. In a team, comments are read-only until Orbit knows whether the note is private or shared. Sharing a note does not publish earlier private threads. Start a new thread for the new audience. A shield beside a comment or message means Orbit could not verify the author’s device; see [Identity](02-sync-history-security.md#identity-identity).
 
+Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
+
 ### When a thread is settled
 
 **Resolve** moves a thread and its replies to **Resolved**. A later reply reopens it. If another device sends a reply you haven’t seen just as you resolve the thread, it stays open so you can read the reply first.
@@ -78,6 +80,7 @@ Agents comment, reply and resolve threads under their own names. You can undo th
 | --- | --- |
 | Find and read threads | `comment.list`, `comment.get` |
 | Comment, reply, change one's own words | `comment.create`, `comment.reply`, `comment.update` |
+| Read earlier wordings or react | `comment.list-wordings`, `comment.react` |
 | Resolve or reopen | `comment.resolve`, `comment.reopen` |
 | Delete or restore | `comment.delete`, `comment.restore` |
 
