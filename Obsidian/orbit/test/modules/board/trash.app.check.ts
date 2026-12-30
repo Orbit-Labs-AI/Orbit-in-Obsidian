@@ -1,11 +1,12 @@
-// Deleting and getting back in the real Obsidian, alone, in an isolated profile and vault: node test/modules/board/trash.app.check.ts [folder for pictures] [zh]
+// Deleting and getting back in the real Obsidian, alone, in an isolated profile and vault: node test/modules/board/trash.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { openOrbitApp } from "../../e2e/app.ts"
 import { Hand, walk } from "../../e2e/hand.ts"
 
 export const appParts = ["en", "zh"] as const
-const [shots, language = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2), zh = language === "zh", say = (chinese: string, english: string) => zh ? chinese : english
+const { part: language, shots } = appCheckArgs(appParts), zh = language === "zh", say = (chinese: string, english: string) => zh ? chinese : english
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
 const session = await openOrbitApp({ name: `trash-${language}`, deadlineMs: 110_000, seedFiles: { "Alpha.md": "# Alpha\n" } })
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send as never, shots && join(shots, `trash-${language}-`))

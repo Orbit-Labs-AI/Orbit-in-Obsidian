@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2), NOTE = "Notes/Harbour.md";
+const { shots } = appCheckArgs(), NOTE = "Notes/Harbour.md";
 const session = await openOrbitApp({
   name: "chat-shelf",
   deadlineMs: 90_000,

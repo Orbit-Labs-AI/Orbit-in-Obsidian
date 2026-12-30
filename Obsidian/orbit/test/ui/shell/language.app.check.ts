@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -5,7 +6,7 @@ import { excludedFolders } from "../../../src/contracts/document.ts";
 import { mixed } from "../../../scripts/registry/language.ts";
 import { Hand, otherWindow, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({ name: "language", deadlineMs: 150_000, seedFiles: { "Alpha.md": "# Alpha 甲\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "language-"));
 const ready = () => hand.until("the commands are ready", () => (window as any).app.commands.commands["orbit:task.new"]);

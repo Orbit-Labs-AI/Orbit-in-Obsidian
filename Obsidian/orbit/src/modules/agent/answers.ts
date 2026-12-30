@@ -6,11 +6,12 @@ import { isTeamTurn } from "../../contracts/alphaino.ts";
 import { comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { itemRules, type ItemRule } from "../../contracts/comment-items.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
-import { getBlocks } from "../../contracts/docmodel.ts";
+import { getBlocks, growingAnswers, patchNote, type GrowingAnswers } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
+import { NoteOverlay, type OverlayAnchor } from "./live-overlay.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
 import { wayTo, type Fate, type Undo, type Way } from "./ways.ts";
@@ -43,6 +44,8 @@ interface Growing {
   drew: boolean;
   readonly sources: Set<AnswerSource>;
   to: Placement | null;
+  anchor?: OverlayAnchor | null;
+  overlay?: NoteOverlay;
   reading?: Promise<void | { error: unknown }>;
   finishing?: Promise<Why | null>;
 }
@@ -53,6 +56,8 @@ export class Answers implements Answering {
   readonly #runs: Pick<Runs, "session" | "outerOf">;
   readonly #drafts = new Map<RequestKey, Growing>();
   readonly #watching = new Map<RequestKey, Set<Show>>();
+  readonly #overlayWatchers = new Map<RequestKey, Set<(active: boolean) => void>>();
+  readonly #activeOverlays = new Set<RequestKey>();
   readonly #undos = new Map<RequestKey, { prepare: Undo; saved: Kept }>();
   readonly #writing = new Set<RequestKey>();
   readonly #unsettled = new Set<RequestKey>();
@@ -60,15 +65,24 @@ export class Answers implements Answering {
   readonly #recording = new Map<RequestKey, Kept | Key | null>();
   #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
   #itemRules: readonly Item<{ readonly kind: string }, ItemRule>[] = [];
+  #growing: readonly Item<Record<never, never>, GrowingAnswers>[] = [];
+  #overlaySeq = 0;
 
   constructor(context: Context, runs: Pick<Runs, "session" | "outerOf">) {
     this.#context = context;
     this.#runs = runs;
     context.hear(leaving, async () => {
-      for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
+      for (const draft of this.#drafts.values()) {
+        draft.overlay?.drop();
+        if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
+      }
+    });
+    context.defer(() => {
+      for (const draft of this.#drafts.values()) draft.overlay?.drop();
     });
     context.items(privacy, all => { this.#classifiers = all; });
     context.items(itemRules, all => { this.#itemRules = all; });
+    context.defer(context.items(growingAnswers, all => { this.#growing = all; }));
     const changed = () => {
       for (const request of this.#unsettled) this.#changed.add(request);
       if (this.#changed.size) this.#retry();
@@ -98,7 +112,9 @@ export class Answers implements Answering {
     if (!outer || this.#drafts.has(request) || !this.#isLive(handoff)) throw cannot("over");
     const to = this.#placementOf(handoff.ask), draft: Growing = { handoff, outer, text: "", shown: "", queued: false, sources: new Set(), drew: false, to };
     const read = (packet: ContextPacket) => {
+      const wasPrivate = draft.drew;
       draft.drew ||= privateIn(packet);
+      if (!wasPrivate && draft.drew) draft.overlay?.checkPrivacy();
       const threads = new Set<ThreadKey>();
       for (const { address } of packet.sources) {
         if (address.startsWith("thread:")) threads.add(address as ThreadKey);
@@ -115,12 +131,64 @@ export class Answers implements Answering {
     };
     if (packet) read(packet);
     this.#drafts.set(request, draft);
-    if (isNote(to) && !isWhole(to)) {
-      draft.reading = this.#passage(to).then(found => {
-        if (typeof found !== "string" && (to.was === null || found.version === to.since || isStill(to, found))) draft.to = { ...to, was: wordsOf(found) };
-      }, (error: unknown) => ({ error }));
+    if (isNote(to)) {
+      if (isWhole(to)) {
+        draft.anchor = { file: fileOf(to.place), at: "", where: "end" };
+      } else {
+        draft.reading = this.#passage(to).then(found => {
+          if (typeof found !== "string") {
+            if (to.was === null || found.version === to.since || isStill(to, found)) draft.to = { ...to, was: wordsOf(found) };
+            const last = found.parts.at(-1);
+            draft.anchor = found.over === null && last
+              ? { file: fileOf(to.place), at: last.at, since: found.version, where: "after" }
+              : null;
+          } else {
+            draft.anchor = null;
+          }
+        }, (error: unknown) => {
+          draft.anchor = null;
+          return { error };
+        });
+      }
+      draft.overlay = new NoteOverlay({
+        signal,
+        nextKey: () => `live:${handoff.run}:${++this.#overlaySeq}`,
+        growing: () => this.#growingAnswers(),
+        anchor: async () => {
+          if (isWhole(to)) return { file: fileOf(to.place), at: "", where: "end" };
+          await draft.reading;
+          return draft.anchor ?? null;
+        },
+        canShow: async () => {
+          if (signal.aborted || this.#context.signal.aborted) return false;
+          if (this.#context.get(requests, request)?.from) return false;
+          if (draft.drew || this.#context.use(agentEntry).drew(draft.outer)) {
+            if (this.#context.workspace.kind === "team") {
+              const local = await this.#context.work.run({ lane: "now", signal }, from => this.#localOnly(to, from)).catch(() => false);
+              if (!local) return false;
+            }
+          }
+          return true;
+        },
+        canEdit: (caller, anchor) => {
+          try {
+            const edit = to.how === "instead" && anchor.at
+              ? { do: "replace" as const, at: anchor.at, text: "" }
+              : { do: "insert" as const, ...(anchor.at && { at: anchor.at }), where: anchor.where, text: "" };
+            return caller.may(patchNote, { file: anchor.file, ...(anchor.since !== undefined && { since: anchor.since }), edits: [edit] }).yes;
+          } catch {
+            return false;
+          }
+        },
+        openCaller: () => this.#openOverlayCaller(draft),
+        onActive: active => this.#tellOverlay(request, active),
+      });
     }
+    const abortWatch = draft.overlay && !signal.aborted ? AbortSignal.any([signal]) : null;
+    if (abortWatch) abortWatch.onabort = () => { draft.overlay?.drop(); };
     void over(signal).then(async () => {
+      if (abortWatch) abortWatch.onabort = null;
+      draft.overlay?.drop();
       this.#context.work.forget(`preview:${request}`);
       try { if (!draft.finishing) await this.#savePreview(draft); }
       finally {
@@ -137,8 +205,12 @@ export class Answers implements Answering {
         if (draft.finishing || signal.aborted) return;
         draft.text = whole;
         this.#queuePreview(draft);
+        draft.overlay?.update(whole);
       },
-      finish: stillShared => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft, stillShared),
+      finish: stillShared => {
+        if (signal.aborted) draft.overlay?.drop();
+        return draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft, stillShared);
+      },
     };
   }
 
@@ -147,6 +219,42 @@ export class Answers implements Answering {
     this.#watching.set(request, all.add(show));
     this.#show(show, this.#drafts.get(request)?.shown ?? null);
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
+  }
+  watchOverlay(request: RequestKey, show: (active: boolean) => void): () => void {
+    const all = this.#overlayWatchers.get(request) ?? new Set<(active: boolean) => void>();
+    this.#overlayWatchers.set(request, all.add(show));
+    this.#showOverlay(show, this.#activeOverlays.has(request));
+    return () => { if (all.delete(show) && !all.size && this.#overlayWatchers.get(request) === all) this.#overlayWatchers.delete(request); };
+  }
+  async #growingAnswers(): Promise<GrowingAnswers | undefined> {
+    const [item] = this.#growing;
+    if (!item) return undefined;
+    return item.code ?? await item.load().catch(() => undefined);
+  }
+  #openOverlayCaller(draft: Growing): Speaker | null {
+    const { agent } = draft.outer.by;
+    const { signal } = draft.handoff;
+    if (!agent || signal.aborted || this.#context.signal.aborted) return null;
+    try {
+      return this.#context.use(agentEntry).open({
+        agent,
+        from: draft.outer,
+        signal,
+        bounds: () => !signal.aborted && !this.#context.signal.aborted
+          ? { yes: true }
+          : { yes: false, code: "over", says: answerRefusals.unplaced },
+      });
+    } catch {
+      return null;
+    }
+  }
+  #tellOverlay(request: RequestKey, active: boolean): void {
+    if (active) this.#activeOverlays.add(request);
+    else this.#activeOverlays.delete(request);
+    for (const show of [...this.#overlayWatchers.get(request) ?? []]) this.#showOverlay(show, active);
+  }
+  #showOverlay(show: (active: boolean) => void, active: boolean): void {
+    try { show(active); } catch (error) { this.#report(error); }
   }
   async undoing(request: RequestKey, caller: Speaker, when?: "press"): Promise<TakeBack | null> {
     const row = await this.#ready(request), undo = this.#undos.get(request);
@@ -251,35 +359,40 @@ export class Answers implements Answering {
   }
 
   async #finish(draft: Growing, stillShared?: () => boolean): Promise<Why | null> {
-    if (draft.handoff.crew) draft.text = await draft.handoff.crew.join(draft.text);
-    if (!draft.text.trim()) return "no-answer";
-    const { handoff } = draft, { request } = handoff;
-    this.#context.work.forget(`preview:${request}`);
-    await draft.saving;
-    let row: Kept;
     try {
-      const problem = await draft.reading;
-      if (problem) throw problem.error;
-      row = await this.#fresh(this.#keptOf(draft, {}));
-    }
-    catch (error) {
-      if (!(error instanceof Refusal)) this.#report(error);
-      row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
-    }
-    await this.#keep(request, row);
-    if (!handoff.signal.aborted && row.text !== draft.shown) this.#tell(request, draft.shown = row.text);
-    try {
-      await handoff.publish(async signal => {
-        if (row.why === "asks") return null;
-        if (row.why) throw refusal("unplaced");
-        return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), stillShared, from: draft.outer });
-      });
-      return null;
-    } catch (error) {
-      const now = this.#context.get(answers, request);
-      if (now?.state === "writing" && !now.why) await this.#settle(request, this.#plain(now));
-      if (!(error instanceof Refusal)) throw error;
-      return error.code === "uncertain" ? "unclear" : "not-placed";
+      if (draft.handoff.crew) draft.text = await draft.handoff.crew.join(draft.text);
+      if (!draft.text.trim()) return "no-answer";
+      const { handoff } = draft, { request } = handoff;
+      this.#context.work.forget(`preview:${request}`);
+      await draft.saving;
+      let row: Kept;
+      try {
+        const problem = await draft.reading;
+        if (problem) throw problem.error;
+        row = await this.#fresh(this.#keptOf(draft, {}));
+      }
+      catch (error) {
+        if (!(error instanceof Refusal)) this.#report(error);
+        row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
+      }
+      await this.#keep(request, row);
+      if (!handoff.signal.aborted && row.text !== draft.shown) this.#tell(request, draft.shown = row.text);
+      draft.overlay?.drop();
+      try {
+        await handoff.publish(async signal => {
+          if (row.why === "asks") return null;
+          if (row.why) throw refusal("unplaced");
+          return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), stillShared, from: draft.outer });
+        });
+        return null;
+      } catch (error) {
+        const now = this.#context.get(answers, request);
+        if (now?.state === "writing" && !now.why) await this.#settle(request, this.#plain(now));
+        if (!(error instanceof Refusal)) throw error;
+        return error.code === "uncertain" ? "unclear" : "not-placed";
+      }
+    } finally {
+      draft.overlay?.drop();
     }
   }
 

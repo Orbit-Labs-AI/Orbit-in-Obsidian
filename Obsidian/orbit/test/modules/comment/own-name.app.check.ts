@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -269,7 +270,7 @@ async function producePeerReply(options: {
 }
 
 async function run(): Promise<void> {
-  const shotsDir = process.argv[2];
+  const { shots: shotsDir } = appCheckArgs();
   const session = await openOrbitApp({
     name: "comment-own-name",
     deadlineMs: 150_000,

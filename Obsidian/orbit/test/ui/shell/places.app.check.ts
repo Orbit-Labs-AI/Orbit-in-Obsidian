@@ -1,10 +1,12 @@
 // Places under the title in the real Obsidian, in an isolated profile and vault without a ribbon: node test/ui/shell/places.app.check.ts [real|tabs|windows|states|team|keys|sizes|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, otherWindow, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 
-const [scenario = "real", shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
+export const appParts = ["real", "tabs", "windows", "states", "team", "keys", "sizes", "phone"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts), pictures = shots && join(shots, scenario + "-");
 const session = await openOrbitApp({ name: "places-" + scenario, deadlineMs: 110_000, seedFiles: { "Lookup.md": "# Lookup\n", ".obsidian/appearance.json": JSON.stringify({ showRibbon: false }) } });
 if (scenario !== "real") await installWith(session.pluginDir, "../../test/ui/shell/places-sample.ts", "places", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures);
