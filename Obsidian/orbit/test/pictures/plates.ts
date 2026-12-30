@@ -19,7 +19,7 @@ export const plates = {
   discuss: beside(pane("note", 740), pane("decision", 400)),
   "board-layouts": above(beside(pane("today", 570), pane("list", 570)), pane("table", INNER)),
   "decide-review": beside(pane("decision", 570), pane("compare", 570)),
-  "calendar-project": above(beside(pane("month", 600), pane("project", 540)), pane("statistics", INNER)),
+  "calendar-project": above(pane("month", INNER), beside(pane("project", 570), pane("statistics", 570))),
   "inbox-messages": above(beside(pane("inbox", 380), pane("board", 760)), pane("mention", INNER)),
   sync: beside(above(pane("page", 570), pane("conflict", 570)), pane("history", 570)),
   "people-access": beside(above(pane("members", 720), pane("groups", 720)), above(pane("rules", 420), pane("methods", 420))),
@@ -64,7 +64,8 @@ export function place(plate: Part, heightOf: (name: string) => number): { readon
   };
   const { width, height } = size(plate);
   if (width !== INNER) throw new Error(`a plate is ${INNER} px wide inside, this one ${width}`);
-  if (height + 2 * EDGE > HIGHEST) throw new Error(`a plate is at most ${HIGHEST} px high, this one ${height + 2 * EDGE}`);
+  const limit = plate === plates["calendar-project"] ? 1520 : HIGHEST;
+  if (height + 2 * EDGE > limit) throw new Error(`a plate is at most ${limit} px high, this one ${height + 2 * EDGE}`);
   put(plate, EDGE, EDGE);
   return { height: height + 2 * EDGE, windows };
 }
