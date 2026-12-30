@@ -1865,6 +1865,7 @@
     {
       "id": "decide",
       "group": "work",
+      "walked": "58881d5131e9",
       "en": "Settle a question",
       "zh": "做决定",
       "question": {
