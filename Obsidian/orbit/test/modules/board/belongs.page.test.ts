@@ -27,7 +27,12 @@ async function press(screen: Screen, find: string) {
   await screen.click((await screen.run(centreOf, find))!)
 }
 const titleIs = (screen: Screen, words: string) => until(screen, `the title "${words}"`, (words: string) => document.querySelector<HTMLElement>("h2 .orbit-button-words")?.innerText === words, words)
-const line = (id: string) => `.orbit-menu-line[data-line="board.at.${id}"]`
+const line = (id: string) => `[data-opt="board.at.${id}"]`
+const search = 'input[role="combobox"]'
+async function find(screen: Screen, words: string) {
+  await press(screen, search)
+  await screen.type(words)
+}
 const rows = (screen: Screen) => screen.run(() => document.querySelectorAll('.orbit-list-line[data-id^="task:"]').length)
 const headings = (screen: Screen) => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=group]")].length)
 
@@ -54,9 +59,9 @@ const picture = async (screen: Screen, name: string) => { if (shots) { mkdirSync
 describe("projects and notes at the title", { concurrency: 2 }, () => {
   test("one of eighty projects is found by typing; it narrows the board, its notes stand below it, and the same press leads back", { timeout: 55_000, tags: ["board.belongs"] }, () => stand("en", [1280, 900, false], async (screen, { guide, rings, empty }) => {
     await press(screen, "h2 button")
-    await until(screen, "the list", (find: string) => document.querySelector(find), line(`project.${guide}`))
+    await until(screen, "the picker", (find: string) => document.querySelector(find), search)
     const took = await screen.run(async () => {
-      const field = document.querySelector<HTMLInputElement>(".orbit-menu-search")!, times: number[] = []
+      const field = document.querySelector<HTMLInputElement>('input[role="combobox"]')!, times: number[] = []
       for (const typed of ["r", "ri", "rin", "ring", "rings"]) {
         const from = performance.now()
         field.value = typed
@@ -64,7 +69,7 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
         await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
         times.push(performance.now() - from)
       }
-      return { lines: document.querySelectorAll(".orbit-menu-line").length, slowest: Math.max(...times) }
+      return { lines: document.querySelectorAll("[data-opt]").length, slowest: Math.max(...times) }
     })
     strictEqual(took.lines, 1)
     inTime(took.slowest, 120, "a key in the search of 80 projects")
@@ -79,8 +84,8 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
     strictEqual(await rows(screen), 2)
     strictEqual(await screen.run(() => document.querySelector(".orbit-page-narrowed")), null)
     await press(screen, "h2 button")
-    await until(screen, "the chosen note", (find: string) => document.querySelector(find)?.getAttribute("aria-current") === "page", line(`note.${rings}`))
-    const signed = (id: string) => screen.run((id: string) => !!document.querySelector(`[data-line="${id}"] .orbit-menu-check svg`), id)
+    await until(screen, "the chosen note", (find: string) => document.querySelector(find)?.getAttribute("aria-selected") === "true", line(`note.${rings}`))
+    const signed = (id: string) => screen.run((id: string) => !!document.querySelector(`[data-opt="${id}"] .orbit-picker-list-tick svg`), id)
     deepStrictEqual([await signed("board.view.all"), await signed(`board.at.note.${rings}`)], [false, true], "All tasks gives way to what is chosen")
     await picture(screen, "belongs-chosen-1280-en")
     await press(screen, line(`note.${rings}`))
@@ -89,6 +94,7 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
     await press(screen, line(`project.${guide}`))
     await titleIs(screen, "All tasks")
     await press(screen, "h2 button")
+    await find(screen, "Empty so far")
     await press(screen, line(`project.${empty}`))
     await until(screen, "an empty project", () => document.querySelector(".orbit-empty-state")?.textContent?.includes("No task here yet"))
     strictEqual(await screen.run(() => [...document.querySelectorAll("button")].filter(one => /^New task$/.test(one.innerText.trim())).length), 1, "one New task is enough")
@@ -96,15 +102,16 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
 
   test("at 360 px by finger, in Chinese: every line is 44 px high, long names stay inside, and nothing scrolls sideways", { timeout: 55_000, tags: ["board.belongs"] }, () => stand("zh", [360, 740, true], async (screen, { guide }) => {
     await press(screen, "h2 button")
-    await until(screen, "the list", (find: string) => document.querySelector(find), line(`project.${guide}`))
+    await until(screen, "the picker", (find: string) => document.querySelector(find), search)
     await screen.rest(300)
     const seen = await screen.run(() => {
-      const lines = [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")], { innerWidth: width } = window
+      const lines = [...document.querySelectorAll<HTMLElement>("[data-opt]")], { innerWidth: width } = window
       return { n: lines.length, low: lines.filter(one => one.getBoundingClientRect().height < 44).length, out: lines.filter(one => { const { left, right } = one.getBoundingClientRect(); return left < 0 || right > width }).length, sideways: document.documentElement.scrollWidth > width }
     })
-    ok(seen.n > 80)
+    ok(seen.n > 0 && seen.n < 60, "only a window of the 80 projects is mounted")
     deepStrictEqual({ low: seen.low, out: seen.out, sideways: seen.sideways }, { low: 0, out: 0, sideways: false })
     await picture(screen, "belongs-360-zh")
+    await find(screen, "Tree rings of the north")
     await press(screen, line(`project.${guide}`))
     await titleIs(screen, "Tree rings of the north")
     await picture(screen, "belongs-narrowed-360-zh")

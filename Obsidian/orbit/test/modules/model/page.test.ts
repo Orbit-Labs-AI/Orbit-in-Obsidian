@@ -1,19 +1,36 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
-import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, spending, status } from "../../../src/contracts/model.ts";
 import { modelDoor, type ModelDoor } from "../../../src/contracts/door.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
-import { localRemoveName, searchAction } from "../../../src/modules/model/page.ts";
+import { linesOf, localRemoveName, searchAction } from "../../../src/modules/model/page.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { neon } from "./pi.ts";
+
+test("the monthly usage row, button and dialog carry one name in both languages", { tags: ["model.usage"] }, () => {
+  const lines = linesOf({
+    now: { choice: null, terms: null, blocked: null },
+    kept: { accounts: [], blocked: null }, payers: { accounts: [], blocked: null }, models: { models: [], blocked: null },
+    usage: { month: "2026-12", limit: 0, cost: 1, lines: [
+      { model: neon.model, name: "Neon", account: null, label: null, requests: 1, read: 1, written: 1, cost: 1, atMost: 0 },
+    ] },
+  });
+  const row = lines.find(one => one.id === "model.spent");
+  ok(row?.kind === "row" && row.control && "act" in row.control && row.control.act);
+  const action = row.control.act;
+  ok("opens" in action && action.opens === spending);
+  deepStrictEqual(row.name, { zh: "本月用量", en: "This month’s usage" });
+  deepStrictEqual(action.name, row.name);
+  deepStrictEqual(spending.name, row.name);
+});
 
 test("the local model removal action says before the press whether the file stays for another member or is freed, in both languages", { tags: ["model.search-models"] }, () => {
   const shared = localRemoveName(325_000_000, true), last = localRemoveName(325_000_000, false);
@@ -151,6 +168,7 @@ test("semantic search and ranking have distinct settings and switching one off l
   ok(limited.kind === "state" && limited.says === says);
   ok(![limited.act, ...limited.or ?? []].some(act => act && "opens" in act && act.opens === reading), "what it sends is no matter while the limit is reached");
   deepStrictEqual(limited.act?.input, { page: "agents", setting: "model.month-limit" });
+  deepStrictEqual(limited.act?.name, { zh: "修改限额", en: "Change limit" });
   ok(off);
   await it.take(off);
   deepStrictEqual(action("model.vectors").input, { work: "vectors" });

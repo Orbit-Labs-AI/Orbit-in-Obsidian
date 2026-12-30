@@ -718,6 +718,36 @@ test("the list of archived and deleted files credits a move's author only by pro
   assert.deepEqual(stopped.files.map(issue => issue.ticket), [signed]);
 });
 
+test("a loose task links to its notes once per read and shares its revision across actions without building a schedule", { tags: ["lifecycle.health-check"] }, async t => {
+  const { world, device, me } = await openFull();
+  t.after(() => device.close());
+  const { file } = (await world.finish(me.call(ensureFile, { path: "Plans/Launch.md" }))).out;
+  await world.finish(me.call(createTask, { title: "Plan", files: [file], subtasks: [{ title: "Step" }] }));
+  let read: References | undefined;
+  const stop = me.items(reference, items => { read = items.find(item => item.module === "task")?.code; });
+  await world.run();
+  stop();
+  assert.ok(read);
+  let files = 0, revisions = 0, schedules = 0;
+  const rows = [...me.all(tasks)].map(row => ({
+    ...row,
+    get files() { files++; return row.files; },
+    get prerequisites() { schedules++; return row.prerequisites; },
+    $: { ...row.$, get revision() { revisions++; return row.$.revision; } },
+  }));
+  const look = Object.create(me, { all: { value: (of: typeof tasks) => of === tasks ? rows : me.all(of) } }) as typeof me;
+  const keys = [file];
+  const archive = read(keys, look, "archive")[0]!;
+  const remove = read(keys, look, "delete")[0]!;
+  assert.equal(revisions, 0, "unopened entries need no revisions");
+  assert.equal(archive.revisions[0], remove.revisions[0]);
+  assert.equal(remove.revisions.length, 2);
+  assert.deepEqual(remove.along?.map(title => title.en), ["Step"]);
+  assert.deepEqual({ files, revisions, schedules }, { files: rows.length, revisions: 2, schedules: 0 });
+  const changed = Object.create(look, { all: { value: () => [] } }) as typeof me;
+  assert.equal(read(keys, changed, "delete").length, 0);
+});
+
 test("task deletion captures the original family and revisions without consulting the expired eye or reading unrelated leaf stamps", { tags: ["lifecycle.health-check"] }, async t => {
   const { world, device, me } = await openFull();
   t.after(() => device.close());

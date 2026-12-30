@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { createAdapter, installOrbitSwitch, type AdapterContext, type PeerAdapter } from "./app.ts";
+import { createAdapter, installOrbitSwitch, readSharedNotes, type AdapterContext, type PeerAdapter } from "./app.ts";
 import { PULL_BUDGET_MS, withinBudget } from "./budget.ts";
 import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
@@ -342,13 +342,18 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       ...(gaps.length ? { unproven: gaps } : {}),
       ...(shots.length ? { shots } : {}),
     };
+    if (!order.seed) {
+      await hear(entry.journey, "done");
+      if (order.adapter === "orbit") {
+        const paths = entry.dayActions
+          ? entry.dayActions.filter(action => action.kind === "edit-note" || action.kind === "new-note").map(action => action.path!)
+          : [spec.note];
+        report.shared = await readSharedNotes(remote, home, paths);
+      }
+    }
     const file = await writeReport(out, report);
     console.error(`${order.login} [${entry.journey}]: report ${file}`);
-    if (order.seed) {
-      say(entry.journey, "done");
-    } else {
-      await hear(entry.journey, "done");
-    }
+    if (order.seed) say(entry.journey, "done");
   } finally {
     const left = await adapter.quit();
     allGone = allGone && left.gone;

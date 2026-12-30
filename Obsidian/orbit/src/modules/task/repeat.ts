@@ -56,7 +56,6 @@ export function follow(work: Work, tx: Tx, row: Task, seen: Repeating) {
   if (source?.revision !== row.$.revision) throw changed();
   const { following } = nextRepeat(row.repeat, row.due, work.today);
   if (!following?.position) return;
-  if (!work.knowsPeople(row)) throw changed();
   const { context } = work;
   const { held } = rights(context, tx, tx.by, row, false, work.identity);
   const who = proofWho(context.workspace.kind, context.me, context.device, work.identity, { old: true, private: Boolean(row.$.private) });

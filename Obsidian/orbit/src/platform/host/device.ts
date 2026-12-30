@@ -2,7 +2,7 @@ import type { FormerDevice, KnownPerson, RenewWhy } from "../../contracts/identi
 import { readReceipt } from "../../contracts/git-backup.ts";
 import type { Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
-import { changePerson, generateDevice, randomHex, type DeviceRecord, type Roster } from "./people.ts";
+import { changePerson, generateDevice, mergeFormer, randomHex, type DeviceRecord, type Roster } from "./people.ts";
 
 const utf8 = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -109,10 +109,14 @@ export function ephemeralDevice(): ThisDevice {
   };
 }
 
+const formerOf = (record: DeviceRecord | undefined, held: "copied" | "lost"): readonly FormerDevice[] | undefined =>
+  record?.key ? mergeFormer(record.former, [{ id: record.id, key: record.key, held }]) : record?.former;
+
 export async function device(local: Local, renewed?: (id: string, why: HostRenewal) => Promise<void>, area?: DeviceArea): Promise<ThisDevice> {
   async function createSamePerson(why?: "team" | "removed" | "copied", old?: DeviceRecord): Promise<DeviceRecord> {
     const previous = why === "removed" ? old?.key ?? undefined : undefined;
-    const identity = await generateDevice({ previous, allowUnsigned: !old?.key });
+    const former = why === "copied" ? formerOf(old, "copied") : undefined;
+    const identity = await generateDevice({ previous, former, allowUnsigned: !old?.key });
     await local.write(new Map([["device", identity]]));
     return identity;
   }
@@ -127,7 +131,7 @@ export async function device(local: Local, renewed?: (id: string, why: HostRenew
   const stored = (await local.read(["device"])).get("device") as DeviceRecord | undefined;
   let current: DeviceRecord;
   if (!stored || !canResumeDevice(stored)) {
-    const former = stored?.key ? [{ id: stored.id, key: stored.key }] : stored?.former;
+    const former = stored?.retired && stored.key ? [{ id: stored.id, key: stored.key }] : formerOf(stored, "lost");
     const fresh = await generateDevice({ former, allowUnsigned: !stored?.key });
     await local.write(new Map([["device", fresh]]));
     current = fresh;

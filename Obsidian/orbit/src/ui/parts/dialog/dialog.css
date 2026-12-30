@@ -12,6 +12,7 @@
 
   .orbit-dialog {
     --orbit-head-height: 0px;
+    --orbit-tools: 1;
     position: absolute;
     pointer-events: auto;
     display: flex;
@@ -38,9 +39,9 @@
   .orbit-dialog-head {
     flex: none;
     display: grid;
-    grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-target), 1fr) auto;
+    --orbit-tools-width: calc(var(--orbit-tools) * var(--orbit-target));
+    grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-tools-width), 1fr) auto;
     align-items: start;
-    column-gap: 12px;
     padding: 18px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2)) 4px 24px;
     touch-action: none;
     user-select: none;
@@ -55,21 +56,23 @@
     grid-template-areas: "path tools controls" "title title title";
   }
 
-  .orbit-dialog[data-page] .orbit-dialog-head {
+  .orbit-dialog-head[data-stack] {
     grid-template: "title controls" auto "tools tools" auto / minmax(0, 1fr) auto;
+  }
+
+  .orbit-dialog[data-page] .orbit-dialog-head {
     padding-inline: 20px max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
     touch-action: auto;
     cursor: default;
   }
 
-  .orbit-dialog[data-page] .orbit-dialog-head[data-leads] {
-    grid-template: "path controls" auto "title title" auto "tools tools" auto / minmax(0, 1fr) auto;
+  .orbit-dialog-head[data-stack][data-leads] {
+    grid-template-areas: "path controls" "title title" "tools tools";
   }
 
   .orbit-dialog-tools {
     grid-area: tools;
-    /* The gap grows with the text, as the two hangs beside it do. */
-    margin-inline-end: calc(var(--orbit-control) / 2 - 12px);
+    --orbit-bar: var(--orbit-target);
     display: flex;
     min-inline-size: 0;
   }
@@ -224,6 +227,8 @@
   }
 
   @media (hover: hover) {
+    .orbit-dialog-head { column-gap: 12px; }
+    .orbit-dialog-tools { margin-inline-end: calc(var(--orbit-control) / 2 - 12px); }
     .orbit-dialog-tools,
     .orbit-dialog-move {
       transition: opacity var(--orbit-quick);
@@ -254,7 +259,7 @@
   }
 
   .orbit-dialog[data-short] .orbit-dialog-head {
-    grid-template: "title tools" auto / minmax(0, 1fr) auto;
+    grid-template: "title tools" auto / minmax(0, 1fr) minmax(var(--orbit-tools-width), auto);
     padding-block-start: 4px;
   }
 
@@ -273,13 +278,13 @@
     grid-template-areas: "path tools" "title title";
   }
 
-  .orbit-dialog[data-short][data-page] .orbit-dialog-head {
+  .orbit-dialog[data-short] .orbit-dialog-head[data-stack] {
     grid-template: "title" auto "tools" auto / minmax(0, 1fr);
     column-gap: 0;
   }
 
-  .orbit-dialog[data-short][data-page] .orbit-dialog-head[data-leads] {
-    grid-template: "path" auto "title" auto "tools" auto / minmax(0, 1fr);
+  .orbit-dialog[data-short] .orbit-dialog-head[data-stack][data-leads] {
+    grid-template-areas: "path" "title" "tools";
   }
 
   .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-controls {
@@ -367,10 +372,10 @@
   .orbit-dialog-edge:is([data-edge="e"], [data-edge="w"]) { inset-block: 8px; inline-size: 8px; cursor: ew-resize; }
   .orbit-dialog-edge:is([data-edge="ne"], [data-edge="sw"]) { inline-size: 14px; block-size: 14px; cursor: nesw-resize; }
   .orbit-dialog-edge:is([data-edge="nw"], [data-edge="se"]) { inline-size: 14px; block-size: 14px; cursor: nwse-resize; }
-  .orbit-dialog-edge:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) { top: -4px; }
-  .orbit-dialog-edge:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) { bottom: -4px; }
-  .orbit-dialog-edge:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) { right: -4px; }
-  .orbit-dialog-edge:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) { left: -4px; }
+  .orbit-dialog-edge[data-edge^="n"] { top: -4px; }
+  .orbit-dialog-edge[data-edge^="s"] { bottom: -4px; }
+  .orbit-dialog-edge[data-edge$="e"] { right: -4px; }
+  .orbit-dialog-edge[data-edge$="w"] { left: -4px; }
 
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="s"] { inset: auto 20px -24px; block-size: 24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="n"] { inset: -24px 8px auto; block-size: 24px; }
