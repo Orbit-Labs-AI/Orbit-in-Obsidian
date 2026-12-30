@@ -16,6 +16,7 @@ import { compare, drawPieces, type Compared, type Piece } from "./compare.ts";
 type Shown = Compared | { readonly alike: "empty"; readonly goes: null; readonly comes: readonly [Piece] };
 type Looked = Of<typeof viewAnswer.output> & { readonly compared?: Shown | undefined };
 export interface Around { readonly host: Host; readonly fields: FieldsService; readonly screens?: Pick<Screens, "again" | "pressed" | "stay"> }
+type LiveAnswering = Answering & { watchOverlay?(request: RequestKey, show: (active: boolean) => void): () => void };
 
 const both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
@@ -117,7 +118,7 @@ const isProgram = (agent: string): agent is ProgramKind => Object.hasOwn(program
 const agentOf = (agent: string): Words => isProgram(agent) ? both(programKinds[agent]) : agent === BUILT_IN ? ["AlphainO", "AlphainO"] : [agent, agent];
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
-function requestsView({ fields, screens }: Around, answering: Answering, { screen, stay, life, watch, live, ground, items }: Surface<KernelScreen, Stay>): () => Child {
+function requestsView({ fields, screens }: Around, answering: LiveAnswering, { screen, stay, life, watch, live, ground, items }: Surface<KernelScreen, Stay>): () => Child {
   const { on, done, stops, beside, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const contributions = items<Item<{ readonly order: number }, { readonly draw: Draw }>>(belowAnswer);
   const below = (request: RequestKey): Child[] => !screens ? [] : contributions.value.toSorted((a, b) => a.data.order - b.data.order).map(item =>
@@ -213,13 +214,27 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
   };
   const markdown = (key: string, text: string): Child => h(Native, { key, mount: (element: HTMLElement, own: Life) => { fields(own).show(element, { text, shape: "short" }); } });
   const growing = (request: RequestKey): Child => h(Native, { key: `growing ${request}`, mount: (element: HTMLElement, own: Life) => {
+    const inNotePanel = Boolean(element.closest(".orbit-note-panel"));
     const shown = fields(own).show(element, { text: "", shape: "short" });
-    let latest = "", drawn = "", drawing = false;
+    let latest = "", drawn = "", drawing = false, masked = false;
     const draw = async (): Promise<void> => {
       if (drawing) return;
       drawing = true;
-      try { while (drawn !== latest && !own.ended) await shown.update(drawn = latest); } finally { drawing = false; }
+      try {
+        while (!own.ended) {
+          const want = masked ? "" : latest;
+          if (drawn === want) break;
+          await shown.update(drawn = want);
+        }
+      } finally { drawing = false; }
     };
+    if (inNotePanel && answering.watchOverlay) {
+      own.own(answering.watchOverlay(request, active => {
+        masked = active;
+        element.hidden = active;
+        void draw();
+      }));
+    }
     own.own(answering.follow(request, whole => { latest = whole ?? latest; void draw(); }));
   } });
 
@@ -372,7 +387,7 @@ export const undoBeside = (answering: Pick<Answering, "undoing">): NonNullable<B
   return () => { over = true; stop(); };
 };
 
-export const drawRequests = (answering: Answering, around: () => Around): Draw => (screen, stay) => {
+export const drawRequests = (answering: LiveAnswering, around: () => Around): Draw => (screen, stay) => {
   const at = around();
   mount(at.host, screen, stay, surface => requestsView(at, answering, surface));
 };

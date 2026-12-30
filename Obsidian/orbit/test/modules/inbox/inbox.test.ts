@@ -99,20 +99,24 @@ test("an entry that was put off comes back by itself when its hour has come, unr
   assert.equal((await me(listWaiting, { of: "away" })).entries.length, 0);
 });
 
-test("a task that is due within three days stands in the list, but the number counts only what calls for an act", async () => {
+test("a task that is due within three days stands in the list and counts in the one waiting number", async () => {
   const { world, me, orbit } = await alone();
   const during = async <T>(work: PromiseLike<T>) => { let out: T | undefined; work.then(value => { out = value; }); await world.run(world.now + 1000); return out!; };
   const list = async () => (await during(orbit.me.call(listWaiting, {}))).out.entries;
+  const badge = async () => (await during(orbit.me.call(countWaiting, {}))).out.count;
   await me(createTask, { title: "Later", due: "2027-01-20" });
   await me(createTask, { title: "Soon", due: "2026-12-31" });
   const [one] = await list();
-  assert.deepEqual([one!.title, (await during(orbit.me.call(countWaiting, {}))).out.count], ["Soon", 0]);
+  assert.deepEqual([one!.title, await badge()], ["Soon", 1]);
   await during(orbit.me.call(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { away: true } }));
   assert.deepEqual(titles(await list()), []);
+  assert.equal(await badge(), 0);
   await world.run(new Date(2027, 0, 1, 1).getTime());
   assert.deepEqual(titles(await list()), ["due Soon"], "being overdue is a new round");
+  assert.equal(await badge(), 1);
   await world.run(new Date(2027, 0, 17, 1).getTime());
   assert.deepEqual(titles(await list()), ["due Soon", "due Later"]);
+  assert.equal(await badge(), 2);
 });
 
 test("what an agent has read is kept apart from what the person has read, and reading writes nothing", async () => {
