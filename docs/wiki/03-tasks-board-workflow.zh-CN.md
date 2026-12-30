@@ -23,7 +23,7 @@
 | [决策（`decision`）](#决策decision) | 记录选项、投票、结论、理由和后续工作。 | 可以 | [做决定](../guide/decide.zh-CN.md) |
 | [审阅（`review`）](#审阅review) | 记录笔记的哪一版通过了审阅，之后又改过哪些地方。 | 可以 | [请人审阅笔记](../guide/review.zh-CN.md) |
 | [日历（`calendar`）](#日历calendar) | 显示到期日，按天提醒。 | 可以 | [按日期安排](../guide/calendar.zh-CN.md) |
-| [项目（`project`）](#项目project) | 按目标归集任务、笔记、文件夹和 GitHub 仓库。 | 可以 | [把一个项目放在一起](../guide/projects.zh-CN.md) |
+| [项目（`project`）](#项目project) | 按目标归集任务、笔记、文件夹和 GitHub 仓库。 | 可以 | [管理项目](../guide/projects.zh-CN.md) |
 | [GitHub（`forge`）](#githubforge) | 把议题和拉取请求关联到任务，也能将笔记发布到 GitHub。 | 可以 | [使用 GitHub](../guide/github.zh-CN.md) |
 | [自动化（`flow`）](#自动化flow) | 在这台设备上执行自动化，设置项目流程。 | 可以 | [让事情自动进行](../guide/automate.zh-CN.md) |
 | [项目关口守卫（`flow-gate`）](#项目关口守卫flow-gate) | 停用自动化后仍检查项目要求的批准。 | 不能，始终启用 | [通过项目关口](../guide/share-tasks.zh-CN.md#通过项目关口) |

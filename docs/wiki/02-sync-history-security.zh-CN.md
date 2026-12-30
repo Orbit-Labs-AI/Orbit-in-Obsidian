@@ -27,14 +27,14 @@ Obsidian Sync 在 Obsidian 自己的设置里配置。Git 则在电脑上 Orbit 
 
 | 模块 | 作用 | 能否停用 | 指南 |
 | --- | --- | --- | --- |
-| [同步与备份（`sync`）](#同步与备份sync) | 合并修改，显示冲突和送达情况。 | 可以 | [同步设备](../guide/devices.zh-CN.md) |
-| [Obsidian Sync（`obsidian-sync`）](#obsidian-syncobsidian-sync) | 显示同步限制，经你同意后可修改两项设置。 | 可以，仅个人空间 | [同步设备](../guide/devices.zh-CN.md) |
-| [Git（`git`）](#gitgit) | 同步或备份文件，列出已保存的版本与工作树。 | 可以 | [同步设备](../guide/devices.zh-CN.md) |
-| [修改记录（`history`）](#修改记录history) | 对比和恢复不同来源的版本。 | 可以 | [找回原文](../guide/versions.zh-CN.md) |
-| [账号（`auth`）](#账号auth) | 连接模型服务商和 GitHub。 | 可以 | [模型与费用](../guide/models.zh-CN.md) |
+| [同步与备份（`sync`）](#同步与备份sync) | 合并修改，显示冲突和送达情况。 | 可以 | [让几台设备保持同步](../guide/devices.zh-CN.md) |
+| [Obsidian Sync（`obsidian-sync`）](#obsidian-syncobsidian-sync) | 显示同步限制，经你同意后可修改两项设置。 | 可以，仅个人空间 | [让几台设备保持同步](../guide/devices.zh-CN.md) |
+| [Git（`git`）](#gitgit) | 同步或备份文件，列出已保存的版本与工作树。 | 可以 | [让几台设备保持同步](../guide/devices.zh-CN.md) |
+| [修改记录（`history`）](#修改记录history) | 对比和恢复不同来源的版本。 | 可以 | [找回以前的版本](../guide/versions.zh-CN.md) |
+| [账号（`auth`）](#账号auth) | 连接模型服务商和 GitHub。 | 可以 | [选择模型，控制费用](../guide/models.zh-CN.md) |
 | [身份（`identity`）](#身份identity) | 识别人员、设备和 Agent，管理小组。 | 不能 | [加入团队](../guide/join.zh-CN.md) |
-| [权限（`access`）](#权限access) | 核对编辑权限，执行锁定规则。 | 不能 | [共同写作](../guide/together.zh-CN.md) |
-| [保护（`guard`）](#保护guard) | 检查私有路径、批量删除和维护者权限。 | 不能 | [设置团队规则](../guide/lead-rules.zh-CN.md) |
+| [权限（`access`）](#权限access) | 核对编辑权限，执行锁定规则。 | 不能 | [在同一个仓库里写作](../guide/together.zh-CN.md) |
+| [保护（`guard`）](#保护guard) | 检查私有路径、批量删除和维护者权限。 | 不能 | [规定谁可以修改什么](../guide/lead-rules.zh-CN.md) |
 
 ## 这些模块怎样配合
 
@@ -501,7 +501,7 @@ Orbit 核对的是写入者当时有没有权限，Git 提交里的作者和日�
 
 使用 Git 的电脑上，维护者可以为团队文件开启 SSH 提交签名核验、查看指纹并固定信任的密钥。手机和平板用设备签名核验维护操作，不使用 SSH 提交签名。新设备还不能核验维护者时，受保护文件、受限文件夹和新增一级文件夹会暂留，普通笔记照常同步。
 
-在使用 Git 的电脑上，已核实的维护者可以在团队设置中[核对团队插件版本](../guide/lead-settings.zh-CN.md#分享外观插件和-obsidian-的设置)。确认窗口会列出插件编号和各文件的校验值，确认后才会登记或移除批准记录。
+在使用 Git 的电脑上，已核实的维护者可以在团队设置中[批准团队使用的插件版本](../guide/lead-settings.zh-CN.md#批准团队使用的插件版本)。确认窗口会列出插件编号和各文件的校验值，确认后才会登记或移除批准记录。
 
 收到的团队设置或插件版本如果不是由经核实的维护者写入、未通过文件清单检查或启动失败，原版本会继续保留。未经批准的团队插件文件会在 Obsidian 加载前移开。手动安装的插件不受影响。
 

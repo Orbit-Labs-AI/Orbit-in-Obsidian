@@ -27,14 +27,14 @@ Obsidian Sync is set up in Obsidian itself. For Git, Orbit's **Sync and backup**
 
 | Module | What it does | Can you turn it off? | Guide |
 | --- | --- | --- | --- |
-| [Sync and backup (`sync`)](#sync-and-backup-sync) | Merges changes and reports conflicts and delivery status. | Yes | [Sync devices](../guide/devices.md) |
-| [Obsidian Sync (`obsidian-sync`)](#obsidian-sync-obsidian-sync) | Reports sync limits and can change two settings with your permission. | Yes, personal only | [Sync devices](../guide/devices.md) |
-| [Git (`git`)](#git-git) | Syncs or backs up files and lists saved states and worktrees. | Yes | [Sync devices](../guide/devices.md) |
-| [Edit history (`history`)](#edit-history-history) | Compares and restores versions across sources. | Yes | [Recover text](../guide/versions.md) |
-| [Accounts (`auth`)](#accounts-auth) | Connects model providers and GitHub. | Yes | [Models and costs](../guide/models.md) |
+| [Sync and backup (`sync`)](#sync-and-backup-sync) | Merges changes and reports conflicts and delivery status. | Yes | [Keep your computers in step](../guide/devices.md) |
+| [Obsidian Sync (`obsidian-sync`)](#obsidian-sync-obsidian-sync) | Reports sync limits and can change two settings with your permission. | Yes, personal only | [Keep your computers in step](../guide/devices.md) |
+| [Git (`git`)](#git-git) | Syncs or backs up files and lists saved states and worktrees. | Yes | [Keep your computers in step](../guide/devices.md) |
+| [Edit history (`history`)](#edit-history-history) | Compares and restores versions across sources. | Yes | [Get an earlier version back](../guide/versions.md) |
+| [Accounts (`auth`)](#accounts-auth) | Connects model providers and GitHub. | Yes | [Choose models and limit the cost](../guide/models.md) |
 | [Identity (`identity`)](#identity-identity) | Identifies people, devices and agents and manages groups. | No | [Join a team](../guide/join.md) |
-| [Permissions (`access`)](#permissions-access) | Checks edit rights and enforces locks. | No | [Write together](../guide/together.md) |
-| [Protection (`guard`)](#protection-guard) | Checks private paths, mass deletions and maintainer authority. | No | [Set team rules](../guide/lead-rules.md) |
+| [Permissions (`access`)](#permissions-access) | Checks edit rights and enforces locks. | No | [Write in one vault](../guide/together.md) |
+| [Protection (`guard`)](#protection-guard) | Checks private paths, mass deletions and maintainer authority. | No | [Say who may change what](../guide/lead-rules.md) |
 
 ## How they work together
 
@@ -501,7 +501,7 @@ What counts is whether the writer has the right at that moment; the author or da
 
 On a computer with Git, maintainers can enable SSH signature checks for team files, inspect fingerprints and pin trusted keys. Phones and tablets verify maintainer actions through device signatures, not SSH commits. Until a new device can verify maintainers, protected files, restricted folders and new top-level folders wait. Ordinary notes still sync.
 
-On a computer using Git, a verified maintainer can [review a team plugin build](../guide/lead-settings.md#share-the-look-the-plugins-and-obsidians-settings) in Team settings. The confirmation shows the plugin ID and a checksum for each file before an approval is recorded or removed.
+On a computer using Git, a verified maintainer can [approve a plugin version for the team](../guide/lead-settings.md#approve-plugin-versions-for-the-team) in Team settings. The confirmation shows the plugin ID and a checksum for each file before an approval is recorded or removed.
 
 If incoming team settings or plugin builds were not written by a verified maintainer, fail the check of their file list or fail to start, the previous version stays in place. Orbit sets unapproved team plugin files aside before Obsidian loads them. Plugins you installed manually stay untouched.
 
