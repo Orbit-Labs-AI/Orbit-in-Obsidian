@@ -207,6 +207,7 @@ const CATALOG: readonly Entry[] = [
 
 const NOT_OPENED: Readonly<Record<string, string>> = {
   "contract:access.window": "team workspace only; a solo vault cannot become a team in this build",
+  "contract:flow.template-dialog": "opened from the flow template controls when saving or viewing a template",
   "contract:guard.begin-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.found-team-dialog": "team workspace only; a solo vault cannot become a team in this build",
   "contract:guard.hand-over-dialog": "team workspace only; a solo vault cannot become a team in this build",
