@@ -3,7 +3,9 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { modules } from "../../src/modules/index.ts";
+import { drivers, type DriverData } from "../../src/contracts/agent.ts";
 import { taskModule } from "../../src/contracts/task.ts";
+import { isSideEffectFreeRead } from "../../src/contracts/tool.ts";
 
 type Language = "en" | "zh";
 
@@ -58,6 +60,28 @@ for (const of of wiredContracts) {
       declaredIds.set(setting.id, of.id);
     }
   }
+}
+
+const operations = new Map(wiredContracts.flatMap(of => Object.values(of.operations ?? {}).map(op => [op.id, op] as const)));
+const driverCalls = new Set(wiredContracts.flatMap(of => (of.gives ?? []).flatMap(gift =>
+  gift.to === drivers && "data" in gift ? [(gift.data as DriverData).sends] : [])));
+
+function checkCalls(body: string): string[] {
+  const faults: string[] = [];
+  for (const [, id, example] of body.matchAll(/`([a-z][a-z-]*\.[a-z][a-z-]*)`(?: `(\{[^`]*\})`)?/g)) {
+    const op = operations.get(id!);
+    if (!op) faults.push(`${id}: not an operation`);
+    else if (op.agent === "never" || driverCalls.has(op) || op.does === "write" && op.silent
+      || op.does === "read" && !isSideEffectFreeRead(op)) faults.push(`${id}: not callable by an agent`);
+    else if (!example) faults.push(`${id}: missing input example`);
+    else {
+      const input = JSON.parse(example);
+      const result = op.input.check(input);
+      if (!result.ok) faults.push(`${id}: ${JSON.stringify(result.mistakes)}`);
+      if (id === "docmodel.patch" && (input.dryRun || "key" in input)) faults.push(`${id}: Orbit supplies the preview and retry key`);
+    }
+  }
+  return faults;
 }
 
 const blockPattern = /<!-- with: (\S+) -->\n([\s\S]*?)<!-- end -->\n/g;
@@ -201,6 +225,7 @@ for (const name of expectedSkills) {
     const en = readFileSync(join(skillsDir, `${name}.md`), "utf8");
     const zh = readFileSync(join(skillsDir, `${name}.zh-CN.md`), "utf8");
     assert.deepEqual(findFaults(en, zh, name), []);
+    for (const text of [en, zh]) assert.deepEqual(checkCalls(parse(text).body), []);
     assert.ok(en.endsWith("\n") && zh.endsWith("\n"), `${name} must end with a newline`);
   });
 }
