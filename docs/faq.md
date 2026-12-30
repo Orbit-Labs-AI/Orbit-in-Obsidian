@@ -18,15 +18,15 @@ For both, with the same package. In a personal vault you see only yourself and y
 
 ## What does it cost?
 
-Orbit is free and comes under the [MIT License](../LICENSE). A model provider, Obsidian Sync or GitHub may charge you under their own terms. Before anything goes to a model service for the first time, Orbit shows who receives it, which account pays, what it costs and your monthly limit, and sends it only after you agree.
+Orbit is free and comes under the [MIT License](../LICENSE). A model provider, Obsidian Sync or GitHub may charge you under their own terms. Before anything goes to a model service for the first time, Orbit shows who receives it, which account pays, what it costs and your monthly limit, and sends it only after you agree. If one of these changes, it asks again.
 
 ## Does it work without the internet?
 
-Yes. Notes, tasks, comments, decisions, reviews, search, diagrams and export run on your device, and a freshly installed Orbit does not go online by itself. Only what lies elsewhere needs a connection: the models of a provider, the content of a new link card, GitHub, and sync. A link card that has been loaded once can still be read.
+Yes. Notes, tasks, comments, decisions, reviews, search, diagrams and export run on your device, and a freshly installed Orbit does not go online by itself. You need a connection for the models of a provider, for loading or refreshing link cards, for checking a citation online, for GitHub and for sync, and once to download the model for search by meaning. A link card that has been loaded can still be read.
 
 ## Which models can answer, and does my subscription work?
 
-You can use an API key of Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq or Mistral, or a model server of your own, for example Ollama. On a computer, a subscription to ChatGPT (Codex), GitHub Copilot or Google AI Ultra works as well, if you are signed in to it with [Pi](https://pi.dev). It answers only your own questions on that computer, and when its sign-in is missing, Orbit says so and does not switch to a key that costs money. A Claude subscription doesn't work, because Anthropic does not allow other programs to sign in with one. See [Choose models and limit the cost](guide/models.md).
+You can use an API key of Anthropic, OpenAI, Google, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq or Mistral, or a model server of your own, for example Ollama. On a computer, a subscription to ChatGPT (Codex), GitHub Copilot or Google AI Ultra works as well, if you are signed in to it with [Pi](https://pi.dev). It answers only your own questions on that computer, not scheduled ones, and when its sign-in is missing, Orbit says so and does not switch to a key that costs money. AlphainO can't use a Claude subscription, because Anthropic does not allow other programs to sign in with one. See [Choose models and limit the cost](guide/models.md).
 
 ## Should I use Obsidian Sync or Git?
 
@@ -34,7 +34,7 @@ On your own, use Obsidian Sync if a phone or tablet is among your devices, and G
 
 ## Who can see my private notes?
 
-Git sync leaves out every folder named `private`, `私有` or `私人` and the private records of Orbit. In a team that uses Git, Orbit writes private records only on a computer, and only when it can prove that Git leaves them out. Obsidian Sync does carry private folders to your own other devices, unless you exclude them there. What Git has already sent stays in the history of the remote repository. Private means kept apart, not encrypted: whoever can open the vault on your computer can read it. See [Privacy and data](privacy.md#private-work-in-a-team-that-uses-git).
+Git sync leaves out every folder named `private`, `私有` or `私人` and the private records of Orbit. In a team that uses Git, Orbit writes private records only on a computer, and only when it can prove that Git leaves them out. Obsidian Sync does carry private folders to your own other devices, unless you exclude them there. What Git has already sent stays in the history of the remote repository. Private means kept apart, not encrypted: whoever can read the files on your computer can read it, even without Orbit. See [Privacy and data](privacy.md#private-work-in-a-team-that-uses-git).
 
 ## Does Orbit report how I use it?
 
@@ -42,11 +42,11 @@ No. The released packages, and what you build with `npm run build`, contain noth
 
 ## What can an agent never do?
 
-An agent can't approve a review, vote, or agree in your place that content goes to a model service, and it can't confirm a mass deletion that arrives through Git. It can prepare such things: submit a note for review, or draft a plan that you then approve. See [Decide what agents may do](guide/agents.md).
+An agent can't approve a review or send it back, vote or close a vote, erase something for good, publish a note on GitHub, or agree in your place that content goes to a model service, and it can't confirm a mass deletion that arrives through Git. It can prepare such things: submit a note for review, or draft a plan that you then approve. See [Decide what agents may do](guide/agents.md).
 
 ## Can Claude Code or Codex work with my vault?
 
-Yes, on a computer. In the settings, open **Agents** → **Other programs** and press **Connect a program**. Each program gets a key of its own that works only on this computer; its calls pass the same permission checks as everything else, and disconnecting it ends its access at once. The [tutorial](wiki/tutorials.md#6-connecting-and-disconnecting-an-outside-agent) shows it step by step, and [Calling Orbit from agents and scripts](wiki/api-operations-index.md) explains the interface.
+Yes, on a computer. In Orbit's settings, open **Agents**, expand **Advanced settings**, and press **Connect** under **Other programs**; Orbit then shows the command that sets the program up. Each program gets a key of its own that works only on this computer; its calls pass the same permission checks as everything else, and **Disconnect** ends its access at once. The [tutorial](wiki/tutorials.md#6-connecting-and-disconnecting-an-outside-agent) shows it step by step, and [Calling Orbit from agents and scripts](wiki/api-operations-index.md) explains the interface.
 
 ## Which devices does it run on?
 

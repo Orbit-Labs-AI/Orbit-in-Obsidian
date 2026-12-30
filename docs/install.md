@@ -23,7 +23,7 @@ Orbit is installed on a computer. The installer copies the plugin into the vault
 
 1. Unpack the whole installer into a new folder outside the vault and keep its files together. Leave the plugin archive inside it packed: the installer checks it before it copies anything.
 2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, open a terminal in the unpacked folder and run `bash ./install.sh`.
-3. Check the full path of the vault in the window. If Obsidian knows only one vault, press Enter at `Install into this vault? [Y/n]`, or type `n` to stop. If it knows several, type the number of `Orbit Test` at `Number of the vault to install into`; the installation then starts without asking again. If the installer asks you to quit Obsidian, quit it and press Enter, or type `q` to stop.
+3. Check the full path of the vault in the window. If Obsidian knows only one vault, press Enter at `Install into this vault? [Y/n]`, or type `n` to stop. If it knows several, type the number of `Orbit Test` at `Number of the vault to install into`; there is no second question for an ordinary vault. If the installer asks you to quit Obsidian, quit it and press Enter, or type `q` to stop. If it finds the vault of a team, it asks `Install anyway? [y/N]`; [only a maintainer should say yes](update.md#moving-from-earlier-multi-plugin-setups).
 4. When `Installed Orbit in Obsidian` appears, open the test vault again. Allow community plugins if Obsidian asks, and check under “Settings → Community plugins” that Orbit in Obsidian is on.
 
 If Gatekeeper or SmartScreen blocks the launcher, leave the protection on. Check the source and the checksum once more, and copy the plugin by hand as described under [Manual installation](#manual-installation).
@@ -66,13 +66,13 @@ The files are then in `Obsidian/orbit/dist/`. Create the folder `.obsidian/plugi
 
 ## First launch
 
-The first time you open the vault, a window says where to find Orbit. **Take the first steps** opens the guide, **Start** closes the window. Your theme stays as it is.
+In a new vault, a window opens first and says where to find Orbit. **Take the first steps** opens the guide; **Start** opens the first place of Orbit, usually the chat with AlphainO. Your theme stays as it is. A small notice in the corner offers Orbit's own look: **Try it** shows it, and **Undo** takes it back. In a vault that still has earlier Orbit plugins, the window stays away.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: first-window -->
 <p align="center">
   <img src="./assets/readme/plate-first-window-en.png" alt="Orbit’s first window, on a computer at the left and on a phone at the right. It says that Orbit is ready and where to find it, and offers “Take the first steps” and “Start”." width="100%"><br>
-  <em>On the very first start on a device, this window opens once.</em>
+  <em>On the first start in a new vault, this window says where to find Orbit.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -82,7 +82,7 @@ To see whether everything works, open the command palette with `Cmd+P` on macOS 
 
 Nobody has tried this version on a real iPhone or iPad yet. Install it in a personal test vault on a computer first, and then choose one of two ways to bring it over.
 
-- Obsidian Sync: connect the vault on the computer to a separate remote vault for testing, and connect a new local vault on the iPhone or iPad to the same remote. In “Settings → Sync”, turn on “Installed community plugins”, “Active community plugins” and, for the records of Orbit, “Sync all other types” on both devices. Wait until the sync is finished. This way is for personal vaults; a team space needs Git.
+- Obsidian Sync: connect the vault on the computer to a separate remote vault for testing, and connect a new local vault on the iPhone or iPad to the same remote. In “Settings → Sync”, turn on “Installed community plugins”, “Active community plugin list” and, for the records of Orbit, “Sync all other types” on both devices. Wait until the sync is finished. This way is for personal vaults; a team space needs Git.
 - iCloud Drive: create `Orbit Test` in iCloud Drive with Obsidian on the iPhone or iPad. On a Mac, copy the plugin folder in Finder to `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`; `Cmd+Shift+.` shows hidden folders. Wait until all three files have arrived.
 
 Then open the vault on the device, allow community plugins under “Settings → Community plugins”, refresh the list, and switch on Orbit in Obsidian.

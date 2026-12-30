@@ -148,4 +148,4 @@ updated: 2026-12-30
 
 <!-- markdownlint-enable MD033 -->
 
-关于早期插件的页面保存在 `docs/archive/README.md` 里，每一页都注明日期和取代它的页面。它们记录的是当时的情况。如果你是从旧链接来到这里的：契约见[架构](architecture.zh-CN.md)，示意图见[绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md)，本地检查见[检查与持续集成](contributing-checks.zh-CN.md)。
+关于早期插件的页面原样保留，`docs/archive/README.md` 列出了它们，并说明现在该读什么。它们记录的是当时的情况。如果你是从旧链接来到这里的：契约见[架构](architecture.zh-CN.md)，示意图见[绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md)，本地检查见[检查与持续集成](contributing-checks.zh-CN.md)。

@@ -31,7 +31,7 @@ The released packages send [no usage data](#usage-data).
 
 Four things follow from this:
 
-- Private means kept apart, not encrypted. Whoever can open the vault on your computer can read `Orbit-Ob/private/`.
+- Private means kept apart, not encrypted. Whoever can read the files on your computer can read `Orbit-Ob/private/`, even without Orbit.
 - The local storage of Obsidian is no backup. It does not come along when you copy or clone the vault, and it is gone when you clear Obsidian's data, use a cleaning tool or move to another user account. If you then choose your earlier name again, your past work carries your name, but private records, keys and drafts don't come back.
 - The secret storage belongs to Obsidian, so other plugins in the same vault can read it too. Removing a key in Orbit deletes it from this device only. If somebody else may have seen it, revoke it on the website of the provider.
 - Don't edit, rename or delete files under `Orbit-Ob/` by hand.
@@ -60,7 +60,7 @@ A change that touches private and shared records at once is refused as a whole. 
 Before the first request, **Who receives what you ask** shows the provider, the model, the address, the account that pays, the price per million tokens (or that it is unknown) and your limits. For Google it adds that Google may use what is sent on its free tier to improve its products, because Orbit cannot see which tier a key belongs to. Nothing is sent until you press **Agree**.
 
 - Only a person can agree. An agent can neither agree nor choose who pays, but it can withdraw a consent.
-- A consent holds for one purpose (answers, search or ranking), one account and one model. When the address, the key, the model or the price changes, Orbit asks you again.
+- A consent holds for one purpose (answers, search or ranking), one account and one model. When the address, the key, the model, the price or a limit changes, Orbit asks you again.
 - **Stop sending** takes effect at once and also breaks off a request that is under way.
 - Orbit checks each request before it leaves. Where the service offers it, the request says that it must not be stored. Pictures are sent as content; a request that would make the provider fetch a picture or document from an address is not sent.
 - Checking a model server of your own only asks for its list of models and sends no text.
@@ -69,7 +69,7 @@ The model for search by meaning runs on your computer. Orbit downloads it, and l
 
 ## What a connected program can do
 
-Claude Code, Codex and other programs that you connect on a computer under **Agents** → **Other programs** each get a key of their own. Orbit listens only on this computer (`127.0.0.1`) and refuses requests from web pages. The calls pass the same permissions as everything else. What you have to decide opens a window in Orbit; a yes in the chat of the program does not count. When you disconnect a program, its key stops working at once. On phones and tablets no program can connect. [Calling Orbit from agents and scripts](wiki/api-operations-index.md) has the technical limits.
+Claude Code, Codex and other programs that you connect on a computer under **Agents**, in **Advanced settings** → **Other programs**, each get a key of their own. Orbit listens only on this computer (`127.0.0.1`) and refuses requests from web pages. The calls pass the same permissions as everything else. What you have to decide opens a window in Orbit; a yes in the chat of the program does not count. When you disconnect a program, its key stops working at once. On phones and tablets no program can connect. [Calling Orbit from agents and scripts](wiki/api-operations-index.md) has the technical limits.
 
 Two things are out of Orbit's hands: what the program passes on to its own model, and files that it opens on your disk without asking Orbit.
 

@@ -18,15 +18,15 @@
 
 ## 要花钱吗？
 
-Orbit 免费，采用 [MIT 许可证](../LICENSE)。模型服务商、Obsidian Sync 和 GitHub 可能按各自的条款收费。内容第一次发往某个模型服务之前，Orbit 会写明发给谁、由哪个账号付费、价格和每月上限，你同意以后才发送。
+Orbit 免费，采用 [MIT 许可证](../LICENSE)。模型服务商、Obsidian Sync 和 GitHub 可能按各自的条款收费。内容第一次发往某个模型服务之前，Orbit 会写明发给谁、由哪个账号付费、价格和每月上限，你同意以后才发送。其中一项变了，会再问你一次。
 
 ## 不联网能用吗？
 
-能。笔记、任务、评论、决策、审阅、搜索、示意图和导出都在你的设备上运行，刚装好的 Orbit 也不会自己联网。只有内容在别处的功能才需要网络：服务商的模型、新链接卡片的内容、GitHub 和同步。加载过一次的链接卡片，断网时仍然能看。
+能。笔记、任务、评论、决策、审阅、搜索、示意图和导出都在你的设备上运行，刚装好的 Orbit 也不会自己联网。使用服务商的模型、加载或刷新链接卡片、联网核对文献、使用 GitHub 和同步时需要网络，第一次下载按意思搜索用的模型时也需要。加载过的链接卡片，断网时仍然能看。
 
 ## 能用哪些模型，订阅可以用吗？
 
-可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己的模型服务器，例如 Ollama。在电脑上，如果用 [Pi](https://pi.dev) 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，也能用它回答。订阅只回答你自己在这台电脑上的提问；没有登录时，Orbit 会告诉你，不会改用要花钱的密钥。Claude 订阅用不了，因为 Anthropic 不允许其他程序用它登录。见[选择模型，控制费用](guide/models.zh-CN.md)。
+可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己的模型服务器，例如 Ollama。在电脑上，如果用 [Pi](https://pi.dev) 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，也能用它回答。订阅只回答你自己在这台电脑上的提问，不用于定时的提问；没有登录时，Orbit 会告诉你，不会改用要花钱的密钥。AlphainO 用不了 Claude 订阅，因为 Anthropic 不允许其他程序用它登录。见[选择模型，控制费用](guide/models.zh-CN.md)。
 
 ## 用 Obsidian Sync 还是 Git？
 
@@ -34,7 +34,7 @@ Orbit 免费，采用 [MIT 许可证](../LICENSE)。模型服务商、Obsidian S
 
 ## 谁能看到我的私密笔记？
 
-Git 同步会跳过所有名为 `private`、`私有` 或 `私人` 的文件夹，也跳过 Orbit 的私密记录。在使用 Git 的团队里，Orbit 只在电脑上写入私密记录，而且要先证明 Git 不会带上它们。Obsidian Sync 会把私密文件夹带到你自己的其他设备，除非你在那里把它们排除。Git 已经发送出去的内容，会留在远程仓库的历史里。私密的意思是分开存放，不是加密：能在你的电脑上打开这个仓库的人，都能读到。见[隐私与数据](privacy.zh-CN.md#使用-git-的团队里的私密内容)。
+Git 同步会跳过所有名为 `private`、`私有` 或 `私人` 的文件夹，也跳过 Orbit 的私密记录。在使用 Git 的团队里，Orbit 只在电脑上写入私密记录，而且要先证明 Git 不会带上它们。Obsidian Sync 会把私密文件夹带到你自己的其他设备，除非你在那里把它们排除。Git 已经发送出去的内容，会留在远程仓库的历史里。私密的意思是分开存放，不是加密：能读取你电脑上这些文件的人，不用 Orbit 也能读到。见[隐私与数据](privacy.zh-CN.md#使用-git-的团队里的私密内容)。
 
 ## Orbit 会上报我怎样使用它吗？
 
@@ -42,11 +42,11 @@ Git 同步会跳过所有名为 `private`、`私有` 或 `私人` 的文件夹�
 
 ## 哪些事 Agent 永远不能做？
 
-Agent 不能通过审阅，不能投票，不能替你同意把内容发给模型服务，也不能确认经 Git 传来的大批删除。它可以做准备，例如把笔记提交审阅，或者起草一个方案请你批准。见[决定 Agent 能做什么](guide/agents.zh-CN.md)。
+Agent 不能通过或退回审阅，不能投票或结束投票，不能彻底抹除内容，不能把笔记发布到 GitHub，不能替你同意把内容发给模型服务，也不能确认经 Git 传来的大批删除。它可以做准备，例如把笔记提交审阅，或者起草一个方案请你批准。见[决定 Agent 能做什么](guide/agents.zh-CN.md)。
 
 ## Claude Code 或 Codex 能在我的仓库里工作吗？
 
-能，要在电脑上。在设置里打开 **Agent** → **其他程序**，点**连接程序**。每个程序有自己的密钥，只在这台电脑上有效；它的调用和别的操作一样要经过权限检查，断开以后立刻不能再访问。操作步骤见[教程](wiki/tutorials.zh-CN.md#6-接入并断开一个外部-agent)，接口见[从 Agent 和脚本调用 Orbit](wiki/api-operations-index.zh-CN.md)。
+能，要在电脑上。在 Orbit 设置里打开 **Agent**，展开**高级设置**，在**其他程序**里点**连接**，Orbit 会给出接入这个程序的命令。每个程序有自己的密钥，只在这台电脑上有效；它的调用和别的操作一样要经过权限检查，点**断开**以后，它立刻不能再访问。操作步骤见[教程](wiki/tutorials.zh-CN.md#6-接入并断开一个外部-agent)，接口见[从 Agent 和脚本调用 Orbit](wiki/api-operations-index.zh-CN.md)。
 
 ## 能在哪些设备上用？
 
