@@ -58,8 +58,8 @@ class Page {
   }
 }
 const W = {
-  zh: { mine: "是我的", rename: "改名", failed: "未能保存", advanced: "高级" },
-  en: { mine: "It’s mine", rename: "Rename", failed: "Could not save", advanced: "Advanced" },
+  zh: { mine: "是我的", rename: "改名", failed: "未能保存", advanced: "高级设置" },
+  en: { mine: "It’s mine", rename: "Rename", failed: "Could not save", advanced: "Advanced settings" },
 } as const;
 
 describe("the page Identity and devices in a window, on real kernels with real signatures", { concurrency: 3 }, () => {
@@ -179,7 +179,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     stopped: [
       ["9-stopped", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); await identity.press("iPad", "remove", {}, "Mac"); await identity.meet(); }, /已在“iPad”上移除|was removed on iPad/],
-      ["10-kept", async () => { const pad = (await identity.rows("iPad")).find(row => row.is === "this")!; await identity.press("Mac", "confirm", { seen: [pad.source] }); }, /只能在“高级”里重新开始|only if you start this device anew/],
+      ["10-kept", async () => { const pad = (await identity.rows("iPad")).find(row => row.is === "this")!; await identity.press("Mac", "confirm", { seen: [pad.source] }); }, /只能在“高级设置”里重新开始|only if you start this device anew/],
     ],
     restored: [
       ["11-restored", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); await identity.press("Mac", "agent", { agent: "alphaino", answers: true }); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.press("Mac", "agent", { agent: "alphaino", answers: false }); await identity.again(kept); }, /保持关闭，直到你重新允许|stay off until you allow them again/],
