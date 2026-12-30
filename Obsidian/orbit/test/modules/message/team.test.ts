@@ -3,26 +3,28 @@ import { test } from "node:test";
 import { requests, type RequestRow } from "../../../src/contracts/agent.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
-import { detailModule } from "../../../src/contracts/detail.ts";
+import { detailModule, type ItemNow } from "../../../src/contracts/detail.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { inboxModule, listWaiting, marks, updateEntries, waiting as waitingPoint, type Found, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import {
-  acknowledgeMessage, askPeople, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
+  acknowledgeMessage, askPeople, coSenderConfirms, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
-import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { createMember, identityReads, join, members, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import type { Actor } from "../../../src/contracts/access.ts";
+import { messageItemCode } from "../../../src/modules/message/item.ts";
 import { readOps } from "../../../src/modules/message/read.ts";
 import { boardUpdateEntries } from "../../../src/modules/message/board.ts";
-import { discoverSoloRecipients, discoverTeamRecipients } from "../../../src/modules/message/recipients.ts";
+import { discoverSoloRecipients, discoverTeamRecipients, teamParticipants } from "../../../src/modules/message/recipients.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
+import { Mac } from "../delivery/pair.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
@@ -115,6 +117,91 @@ test("message note searches exclude moved private paths and mask a deleted note 
   assert.deepEqual(out.about.map(one => [one.path, one.title]), [[null, null], [null, null]]);
 });
 
+test("a person who joined under a listed name can confirm the invitation selected before any prior message", { tags: ["message.co-senders", "message.recipients"] }, async t => {
+  const writer = new Mac("Writer", 31), phone = new Mac("Phone", 32);
+  for (const mac of [writer, phone]) {
+    mac.messages = mac.signs = true;
+    await mac.open();
+    t.after(() => mac.orbit.close());
+  }
+  await phone.copy(writer);
+  await writer.copy(phone);
+  await phone.trust(writer);
+  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
+  assert.ok(key);
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  await phone.press(join, { as: key, name: "Lin" });
+  await writer.copy(phone);
+  await phone.copy(writer);
+  let roster: readonly Member[] = [];
+  const stop = writer.orbit.me.items(members, ([one]) => { roster = one?.code?.list() ?? []; });
+  await writer.rest();
+  stop();
+  assert.ok(roster.some(one => one.name === "Lin" && one.stands === "confirmed" && one.ids.includes(phone.person)));
+  const options = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster });
+  const lin = teamParticipants(options, writer.person, writer.identity).people.find(one => one.option.person?.name === "Lin");
+  assert.ok(lin);
+  assert.deepEqual(lin.recipient, { to: "person", person: phone.person });
+  const { message } = await writer.press(createMessage, {
+    text: "Can we send this together?", to: [{ to: "everyone" }], with: [lin.recipient],
+  });
+  await phone.copy(writer);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, false);
+  assert.equal((await phone.press(confirmCoSender, { message })).confirmed, true);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true);
+  await writer.copy(phone);
+  const again = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster, history: [writer.orbit.me.get(messages, message)!] });
+  assert.deepEqual(teamParticipants(again, writer.person, writer.identity).people.map(one => one.recipient.person), [phone.person]);
+  await writer.rest();
+  const confirmation = [...writer.orbit.me.all(coSenderConfirms)].find(row => row.message === message);
+  assert.equal(confirmation?.confirmed, true);
+  assert.equal(confirmation?.sender?.person, phone.person);
+  assert.equal(confirmation?.$.made.by?.person, phone.person);
+  assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
+});
+
+test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
+  const world = new World(843), team = new WorkspaceDevice(world, "team", "gh-ada");
+  await team.open();
+  t.after(() => team.close());
+  const { person } = callers(team, world);
+  const { out: { message } } = await person("gh-lin")(createMessage, { to: [{ to: "everyone" }], text: "Before I leave" });
+  const choices = discoverTeamRecipients({
+    me: team.person, history: [team.orbit.me.get(messages, message)!],
+    members: [{ key: "gh-lin", name: "Lin", left: true }], nameOf: id => id === "gh-lin" ? "Lin" : id,
+  });
+  const { people, senders } = teamParticipants(choices, team.person);
+  assert.deepEqual([people.length, senders.length], [0, 0]);
+});
+
+test("the reply picker distinguishes namesakes who joined separately before sync", { tags: ["message.recipients"] }, () => {
+  const options = discoverTeamRecipients({
+    me: "gh-ada",
+    members: [{ key: "bob-one", name: "Bob", left: false }, { key: "bob-two", name: "Bob", left: false }],
+  });
+  const { people } = teamParticipants(options, "gh-ada");
+  assert.equal(people.length, 2);
+  assert.equal(new Set(people.map(({ option }) => option.person?.name)).size, 2, "both choices say Bob");
+  assert.deepEqual(people.map(({ option }) => option.label[1]), ["Bob · bob-one", "Bob · bob-two"]);
+});
+
+test("a picked mention and a completed reply are not signatures, even when the respondent was invited", { tags: ["message.ask-people", "message.co-senders"] }, async t => {
+  const world = new World(844), team = new WorkspaceDevice(world, "team", "gh-ada");
+  await team.open();
+  t.after(() => team.close());
+  const { person } = callers(team, world), writer = person(team.person), lin = person("gh-lin");
+  const { out: { message } } = await writer(createMessage, {
+    text: "@Jo shared the date.", names: [{ from: 0, to: 3, target: { to: "person", person: "gh-jo" } }],
+    to: [{ to: "everyone" }], with: [{ to: "person", person: "gh-lin" }], askReply: ["gh-lin"],
+  });
+  await lin(endWaiting, { message, person: "gh-lin", as: "replied" });
+  const { out } = await writer(getMessage, { message });
+  assert.deepEqual(out.waitingPeople, [{ person: "gh-lin", status: "replied" }]);
+  assert.deepEqual(out.coSenders, [{ sender: { to: "person", person: "gh-lin" }, confirmed: false }]);
+  await assert.rejects(() => person("gh-jo")(confirmCoSender, { message }), only("not-invited"));
+});
+
 test("message.co-senders: up to nine named co-senders join only after confirming for themselves; solo refuses co-senders", { tags: ["message.co-senders"] }, async t => {
   const world = new World(801);
   const team = new WorkspaceDevice(world, "team", "gh-alice");
@@ -139,6 +226,14 @@ test("message.co-senders: up to nine named co-senders join only after confirming
     with: [{ to: "person", person: "gh-bob" }, { to: "agent", person: "gh-bob", agent: "pi" }],
   });
 
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const stay = team.orbit.stay(team.orbit.me, stop.signal);
+  const item = messageItemCode({ context: Object.create(team.orbit.me, { now: { value: () => world.now } }), register: () => undefined, identity: () => provenReads });
+  const snapshots: ItemNow[] = [];
+  t.after(item.watch(message, stay, now => { snapshots.push(now); }));
+  const from = () => item.nameOf("from", message, stay);
+  assert.doesNotMatch(from(), /gh-bob|pi/, "an invitation is not a byline");
   const before = (await alice(getMessage, { message })).out;
   assert.equal(before.coSenders.length, 2);
   assert.equal(before.coSenders.every(one => one.confirmed === false), true);
@@ -151,6 +246,9 @@ test("message.co-senders: up to nine named co-senders join only after confirming
 
   const botConfirmed = (await bobBot(confirmCoSender, { message })).out;
   assert.equal(botConfirmed.confirmed, true);
+  assert.match(from(), /gh-bob\/pi/);
+  const sent = snapshots.at(-1);
+  assert.ok(sent?.fate === "here" && sent.tools?.some(tool => tool.id === askPeople.id), "the poster can ask for a reply on the sent message");
 
   const after = (await carol(getMessage, { message })).out;
   assert.deepEqual(after.coSenders.map(one => [one.sender.to, one.confirmed]), [["person", true], ["agent", true]]);
@@ -335,18 +433,25 @@ test("message.recipients (team) and board.notices-tab (release updates share Inb
     me: "gh-alice",
     history: [],
     nameOf: id => id === "gh-bob" ? "Bob" : id,
+    members: [{ key: "gh-chen", name: "陈林", left: false }, { key: "retired", name: "Gone", left: true }],
     identity: {
       here: () => ({ called: "Alice", name: "Mac", device: "d1", key: null, code: null, person: "gh-alice", agents: [], stoppedBy: [], stoppedKeys: [], restoredConflict: false, waiting: 0 }),
       localAgents: () => [{ id: "alphaino", name: "AlphainO", answers: true }],
       places: () => [{ person: "gh-bob", called: "Bob", agent: "pi", name: "Pi", on: "Bob Mac", device: "d2", key: "k2", mine: false, answers: true }],
     } as never,
   });
+  assert.deepEqual(teamChoices.find(c => c.recipient.to === "person" && c.recipient.person === "gh-chen")?.option.label, ["陈林", "陈林"], "a teammate without an agent or message history can be named");
+  assert.equal(teamChoices.some(c => c.recipient.to === "person" && c.recipient.person === "retired"), false);
   assert.ok(teamChoices.some(c => c.recipient.to === "everyone"));
   assert.ok(teamChoices.some(c => c.recipient.to === "person" && c.recipient.person === "gh-bob"));
   assert.equal(teamChoices.some(c => c.recipient.to === "agents-of"), false);
   const bobPi = teamChoices.find(c => c.recipient.to === "agent" && c.recipient.person === "gh-bob" && c.recipient.agent === "pi");
   assert.ok(bobPi);
   assert.equal(bobPi.place?.device, "d2");
+  const { people, senders } = teamParticipants(teamChoices, "gh-alice");
+  assert.deepEqual(people.map(one => one.recipient.person).sort(), ["gh-bob", "gh-chen"]);
+  assert.ok(senders.some(one => one.id === bobPi.id));
+  assert.equal(senders.some(one => one.recipient.to === "person" && one.recipient.person === "gh-alice"), false);
 
   const soloChoices = discoverSoloRecipients({
     me: "me",
