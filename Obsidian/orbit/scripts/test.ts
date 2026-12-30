@@ -198,6 +198,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
     options: {
+      all: { type: "boolean" }, release: { type: "boolean" },
       changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
       times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true },
