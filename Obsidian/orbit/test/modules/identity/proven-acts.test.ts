@@ -950,3 +950,40 @@ test("core-181: an offline legitimate act supersedes a colleague's proven pre-sq
   const after = carol.inst.me.get(orbit.comment.comments, "c:after");
   assert.equal(after?.said.text, "After offline", "Alice's offline act supersedes the colleague's pre-squat on the third peer");
 });
+
+test("core-181: a bad-signature group cannot impersonate a confirmed colleague in comments, tasks or messages", async t => {
+  const { needsUnprovenSign } = await imp("src/shared/record-proof.ts");
+  const { net, bob, carol } = await team(t, 6210);
+  const base = { v: 1, at: AT, device: bob.id(), by: { person: "bob" }, via: "window" };
+  const acts = [
+    { ...base, act: "badsigcomment.1", n: 900, op: "comment.create", do: [{ in: orbit.comment.comments.id, id: "c:bad-sig", made: true, seen: [], set: { said: { text: "Impersonated comment", names: [] } } }] },
+    { ...base, act: "badsigmessage.1", n: 901, op: "message.send", do: [{ in: orbit.message.messages.id, id: "m:bad-sig", made: true, seen: [], set: { title: "Impersonated notice", body: "Fake" } }] },
+    { ...base, act: "badsigtask0001.1", n: 902, op: "task.create", do: [{ in: orbit.task.tasks.id, id: "t:bad-sig", made: true, seen: [], set: { title: "Impersonated task", status: "todo" } }] },
+  ];
+  const lines = acts.map(act => JSON.stringify(act) + "\n").join("");
+  const sig = Array.from({ length: 86 }, (_, i) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[(i * 17 + 5) % 64]).join("");
+  const body = lines + JSON.stringify({ seal: bob.key(), of: acts.length, sum: sha20(lines), sig }) + "\n";
+  const file: LogFile = [`log/${bob.id()}/badsigcomment-1-1.${sha20(body)}.jsonl`, body];
+  await carol.receive([file]);
+
+  const rows = [
+    [carol.inst.me.get(orbit.comment.comments, "c:bad-sig")!, "comment"],
+    [carol.inst.me.get(orbit.message.messages, "m:bad-sig")!, "message"],
+    [carol.inst.me.get(orbit.task.tasks, "t:bad-sig")!, "task"],
+  ] as const;
+  for (const [row, label] of rows) {
+    assert.ok(row, label + " words stay readable");
+    const pf = carol.idApi.proof(row.$.made);
+    assert.equal(pf.state, "unproven", label + ": bad signature is unproven");
+    assert.equal(pf.why, "unsigned", label + ": bad signature has no proof of signing");
+    assert.equal(needsUnprovenSign(pf), true, label + ": the unproven sign is shown");
+    assert.equal(carol.idApi.author(row.$.made), null, label + ": nobody is credited");
+    const line = carol.idApi.byline(row.$.made);
+    assert.equal(line.person, null, label + ": byline names no person");
+    assert.equal(line.sure, "open", label + ": byline stays open");
+    assert.ok(!line.name.includes("bob") && !line.name.includes("Bob"), label + ": byline never names Bob, got " + JSON.stringify(line.name));
+  }
+  assert.equal(rows[0][0].said.text, "Impersonated comment");
+  assert.equal(rows[1][0].title, "Impersonated notice");
+  assert.equal(rows[2][0].title, "Impersonated task");
+});

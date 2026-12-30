@@ -644,7 +644,7 @@ export function author(
   team = false,
 ): PersonId | null {
   if (wrote.old || !wrote.by) return null;
-  if (team && !isPrivate && wrote.act !== undefined && (wrote.key !== undefined || wrote.group !== undefined)) {
+  if (team && !isPrivate && wrote.act !== undefined) {
     const checked = proof(list, me, found, wrote, isPrivate, admin, current, team);
     return checked.state === "proven" ? checked.person : null;
   }
@@ -708,7 +708,7 @@ export function byline(
     const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
   }
-  if (team && !isPrivate && wrote.act !== undefined && (wrote.key !== undefined || wrote.group !== undefined)) {
+  if (team && !isPrivate && wrote.act !== undefined) {
     const checked = proof(list, me, found, wrote, isPrivate, admin, current, team);
     const removedKnown = checked.why === "removed" && wrote.key !== undefined && list.get(wrote.key)?.answer === "yes";
     if (checked.state !== "proven" && !removedKnown) {

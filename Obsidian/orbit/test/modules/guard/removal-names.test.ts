@@ -10,7 +10,6 @@ const { access: { localRights, places }, comment: { comments }, guardTeam: { app
 const built = (seat: Seat, id: string) => seat.orbit.me.get(approvedBuilds, "plugin:" + id) !== undefined;
 const admin = (seat: Seat) => seat.maint().administrator();
 const press = (seat: Seat) => ({ press: seat.orbit.press() });
-const stampOf = ({ act, n, at, by, device }: any) => ({ act, n, at, by, device });
 const say = (seat: Seat, of: any, id: string, fields: object) => seat.store.commit({ by: { person: seat.person }, op: "test.say", via: "window", do: [seat.store.table(of).change(id, fields, true)] });
 const rule = (seat: Seat, path: string) => say(seat, places, "place:" + path, { path, edits: "everyone" });
 const ruleOf = (seat: Seat, path: string) => {
@@ -54,7 +53,8 @@ test("a removal by an older Orbit names nothing, and no update fills it in; its 
   const old = await openSeat("admin", "Admin-1"), mine = await openSeat("admin", "Admin-2"), carol = await openSeat("carol", "Carol-1");
   await trustMesh(old, mine, carol);
   await old.approveBuild("before");
-  const wrote = stampOf(await say(old, comments, "comment:before", { said: { text: "before", names: [] } }));
+  await say(old, comments, "comment:before", { said: { text: "before", names: [] } });
+  const wrote = old.orbit.me.wrote(comments, "comment:before", "said")!;
   for (const seat of [mine, carol]) await seat.receive(old.files());
   await mine.remove(old.host.key);
   const forget = async (of: any, id: string, fields: object) => { await mine.store.commit({ by: { person: "admin" }, op: "identity.remove-device", via: "window", do: [mine.store.table(of).change(id, fields)] }); };
@@ -91,7 +91,9 @@ test("neither an unsigned file nor a leap in the numbers makes an act count that
   await boss.handOver({ remove: ["bob"] });
   await other.remove(bob.host.key);
   await syncAll(boss, other, carol);
-  const after = await rule(bob, "After"), remark = stampOf(await say(bob, comments, "comment:after", { said: { text: "after", names: [] } }));
+  await rule(bob, "After");
+  await say(bob, comments, "comment:after", { said: { text: "after", names: [] } });
+  const remark = bob.orbit.me.wrote(comments, "comment:after", "said")!, after = bob.orbit.me.wrote(places, "place:After", "edits")!;
   const forged = (id: string, act: string, unsigned: boolean) => bob.rawAct({ v: 1, act, n: number, at: during.at, device: bob.host.id, by: { person: "bob" }, via: "window", op: "access.set", do: [{ in: places.id, id: "place:" + id, made: true, seen: [], set: { path: id, edits: "everyone" } }] }, { unsigned });
   const late = [...bob.files(), await forged("Unsigned", during.act, true), await forged("Again", during.act, false), await forged("Nobody", run + ".7777", true)];
   for (const seat of here) await seat.receive(late);
@@ -105,7 +107,7 @@ test("neither an unsigned file nor a leap in the numbers makes an act count that
     deepStrictEqual(["Early", "While", "After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(seat, path)), [false, true, undefined, undefined, undefined, undefined], seat.name);
     equal(seat.identity().author(remark), null, seat.name + " knows no author for what the removed device says");
     notEqual(seat.maint().maintained(remark), true, seat.name);
-    notEqual(seat.maint().maintained(stampOf(after)), true, seat.name);
+    notEqual(seat.maint().maintained(after), true, seat.name);
   }
   deepStrictEqual(["After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(cold, path)), [undefined, undefined, undefined, undefined], "a device that hears all of it at the end and in reverse");
 });

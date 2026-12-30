@@ -623,6 +623,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
       local: bobLocal,
       clock: new Time(),
       device: { id: bobHost.id },
+      ...(bobHost.key ? { keys: logKeys(bobHost, bobPerson) } : {}),
       hash: async text => hash(text),
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
     },
