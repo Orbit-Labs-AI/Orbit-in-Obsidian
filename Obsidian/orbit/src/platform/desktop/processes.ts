@@ -9,6 +9,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
+import { fetchedBuilds } from "./local-embeddings.ts";
 import { EmbeddingPrograms, entry } from "./program.ts";
 import { jobFailed, windowsJob } from "./windows-job.ts";
 
@@ -175,7 +176,8 @@ export function createDesktopProcesses(options: {
   readonly vault?: string;
   readonly home?: string;
 }): ProcessesController & { programs: EmbeddingPrograms } {
-  const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
+  const { vault } = options;
+  const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]), undefined, vault ? () => fetchedBuilds(vault) : undefined);
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {

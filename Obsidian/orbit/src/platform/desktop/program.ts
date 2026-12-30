@@ -156,12 +156,21 @@ export class EmbeddingPrograms {
   readonly #handles = new WeakMap<object, { file: string; check(): void }>();
   readonly #servers = new WeakMap<object, { file: string; port: number; key: string }>();
   readonly #signal: AbortSignal;
-  readonly directories: readonly string[];
+  readonly #more: () => Promise<readonly string[]>;
+  /** Where programs install themselves on this computer. */
+  readonly own: readonly string[];
 
-  constructor(signal: AbortSignal, directories: readonly string[] = embeddingFolders) {
+  constructor(signal: AbortSignal, directories: readonly string[] = embeddingFolders, more: () => Promise<readonly string[]> = async () => []) {
     this.#signal = signal;
-    this.directories = directories;
+    this.own = directories;
+    this.#more = more;
   }
+
+  /** The builds of llama.cpp that were fetched for this vault. */
+  fetched(): Promise<readonly string[]> { return this.#more(); }
+
+  /** Where llama.cpp may lie: where programs install themselves, then the builds that were fetched. */
+  async folders(): Promise<readonly string[]> { return [...this.own, ...await this.fetched()]; }
 
   readonly command = (file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand => {
     if (this.#signal.aborted) refused();
@@ -203,13 +212,13 @@ export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?
     ? { programs: embeddings, files: command.files, vault } : undefined;
   const server = open && command.program === "llama-server" ? open.programs.takeServer(open.files) : undefined;
   if (open && server) {
-    const path = await serverProgram(open.vault, open.programs.directories);
+    const path = await serverProgram(open.vault, await open.programs.folders());
     if (!path) refused();
     return { at: path, path, env: environment(), args: ["--offline", "-m", server.file, "--host", "127.0.0.1", "--port", String(server.port), "--api-key", server.key, "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"] };
   }
   const embedding = open && command.program === "llama-embedding" ? open.programs.take(open.files) : undefined;
   if (open && embedding) {
-    const path = await embeddingProgram(open.vault, open.programs.directories);
+    const path = await embeddingProgram(open.vault, await open.programs.folders());
     if (!path) refused();
     return { at: path, path, env: environment(), check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
   }

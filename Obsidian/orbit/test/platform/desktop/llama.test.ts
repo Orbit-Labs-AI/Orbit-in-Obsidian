@@ -5,19 +5,29 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { gzipSync } from "node:zlib";
 import type { ProcessHandle } from "../../../src/contracts/services.ts";
 import type { Refusal } from "../../../src/kernel/index.ts";
-import { desktopEmbeddings } from "../../../src/platform/desktop/local-embeddings.ts";
+import { desktopEmbeddings, fetchedBuilds } from "../../../src/platform/desktop/local-embeddings.ts";
+import type { LlamaBuild } from "../../../src/platform/desktop/llama-builds.ts";
 import { EmbeddingPrograms, entry } from "../../../src/platform/desktop/program.ts";
+import { bytes, tar } from "../../kit/archive.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 
 const desktop = { tags: ["model.search-models"], skip: process.platform === "win32" };
-const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const weights = "synthetic local weights", sha = digest(weights);
 const vector = (seed: number) => Array.from({ length: 768 }, (_, at) => (seed + 1) * (at + 1) / 1000);
+const archive = gzipSync(tar([
+  { name: "llama-b13805/llama-server", data: new Uint8Array([127, 69, 76, 70]), mode: 0o755 },
+  { name: "llama-b13805/libllama.so.1", data: bytes("library") }, { name: "llama-b13805/libllama.so", link: "libllama.so.1" },
+  { name: "llama-b13805/LICENSE", data: bytes("MIT") }, { name: "llama-b13805/llama-cli", data: bytes("another program") },
+]));
+const build: LlamaBuild = { url: "https://github.com/ggml-org/llama.cpp/releases/download/b13805/llama-b13805-bin-linux-x64.tar.gz", bytes: archive.length, sha256: digest(archive), kept: 40 };
 
 interface Started {
+  path: string;
   port: number;
   key: string;
   file: string;
@@ -27,20 +37,32 @@ interface Started {
 }
 
 /** A computer with llama-server beside the vault and the model in its cache. The program that starts is a real server on the port and with the key it was given. */
-async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false } = {}) {
+async function computer(t: TestContext, { dies = false, open = false, fails = false, silent = false, installed = true, build = undefined as LlamaBuild | undefined, elsewhere = false } = {}) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "orbit-llama-"))), old = process.env.HOME;
   process.env.HOME = home;
   const vault = join(home, "vault"), dir = join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault));
   await mkdir(vault);
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, sha + ".gguf"), weights);
-  await writeFile(join(home, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
-  const life = new AbortController(), net = createFakeNet({ signal: life.signal }), started: Started[] = [];
-  const programs = new EmbeddingPrograms(life.signal, [home]);
+  if (installed) {
+    await writeFile(join(dir, sha + ".gguf"), weights);
+    await writeFile(join(home, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
+  }
+  const life = new AbortController(), started: Started[] = [];
+  const net = createFakeNet({
+    signal: life.signal,
+    handler: async ({ url }) => {
+      if (url.includes("/api/models/")) return { status: 200, headers: {}, body: bytes(JSON.stringify({ sha: "1".repeat(40), cardData: { license: "apache-2.0" }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: sha, size: weights.length } }] })) };
+      if (url.startsWith("https://huggingface.co/")) return { status: 200, headers: { "content-range": `bytes 0-${weights.length - 1}/${weights.length}` }, body: bytes(weights) };
+      if (url.startsWith("https://github.com/")) return { status: 302, headers: { location: elsewhere ? "https://evil.example/asset" : "https://release-assets.githubusercontent.com/asset" }, body: new Uint8Array() };
+      if (url === "https://release-assets.githubusercontent.com/asset") return { status: 200, headers: {}, body: archive };
+      return { status: 404, headers: {}, body: bytes("not here") };
+    },
+  });
+  const programs = new EmbeddingPrograms(life.signal, [home], () => fetchedBuilds(vault));
   const processes = createFakeProcesses({
     signal: life.signal,
     open: (command, signal): ProcessHandle => {
-      const ended = Promise.withResolvers<number>(), record: Started = { port: 0, key: "", file: "", args: [], batches: [], ended: false };
+      const ended = Promise.withResolvers<number>(), record: Started = { path: "", port: 0, key: "", file: "", args: [], batches: [], ended: false };
       started.push(record);
       let server: http.Server | undefined;
       const over = () => { record.ended = true; server?.closeAllConnections(); server?.close(); ended.resolve(0); };
@@ -48,7 +70,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
       void (async () => {
         const start = await entry(command, vault, "open", undefined, programs);
         const at = (name: string) => start.args[start.args.indexOf(name) + 1]!;
-        Object.assign(record, { port: Number(at("--port")), key: at("--api-key"), file: at("-m"), args: start.args });
+        Object.assign(record, { path: start.path, port: Number(at("--port")), key: at("--api-key"), file: at("-m"), args: start.args });
         if (dies) { record.ended = true; ended.resolve(1); return; }
         server = http.createServer((request, response) => {
           const keyed = request.headers.authorization === `Bearer ${record.key}`;
@@ -77,7 +99,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
     if (old === undefined) delete process.env.HOME; else process.env.HOME = old;
     await rm(home, { recursive: true, force: true });
   });
-  const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs).for({
+  const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs, build).for({
     module: "model", by: { person: "me" }, signal: life.signal, pressed, operation: "model.manage-local", takePress: () => true,
   });
   return { dir, home, life, processes, programs, started, use, vault };
@@ -178,6 +200,40 @@ test("a search stopped while the server is starting does not hold up the removal
   await here.remove(sha);
   equal(started[0]!.ended, true);
   deepEqual((await readdir(dir)).filter(name => name.endsWith(".gguf")), []);
+});
+
+test("with no llama.cpp on the computer the official build is fetched with the model after the same press, checked, kept outside the vault and used", desktop, async t => {
+  const { dir, started, use } = await computer(t, { installed: false, build }), here = use(true), asking = { signal: new AbortController().signal, leaves: () => true };
+  equal((await here.inspect()).supported, true);
+  const offer = await here.review();
+  deepEqual(offer.program, { name: "llama.cpp b13805", licence: "MIT", url: build.url, bytes: build.bytes });
+  ok(offer.reserve > 512 * 1024 * 1024 + build.bytes);
+  const seen: number[] = [];
+  for await (const received of here.install(offer.ticket)) seen.push(received);
+  deepEqual(seen.at(-1), offer.bytes + build.bytes);
+  deepEqual((await readdir(join(dir, "llama.cpp"))).sort(), [build.sha256]);
+  deepEqual((await readdir(join(dir, "llama.cpp", build.sha256))).sort(), ["LICENSE", "libllama.so", "libllama.so.1", "llama-server"]);
+  equal((await here.inspect()).sha, sha);
+  await here.embed(sha, ["one"], asking);
+  equal(started.length, 2);
+  equal(started[1]!.path, join(dir, "llama.cpp", build.sha256, "llama-server"));
+  deepEqual(started[1]!.batches.map(({ input }) => input), [["one"]]);
+});
+
+test("a wrong SHA-256 of the program refuses it and leaves nothing behind", desktop, async t => {
+  const { dir, use } = await computer(t, { installed: false, build: { ...build, sha256: "0".repeat(64) } }), here = use(true);
+  const work = here.install((await here.review()).ticket);
+  equal((await work.next()).value, weights.length);
+  await rejects(work.next(), { code: "checksum" });
+  deepEqual([await readdir(dir), (await here.inspect()).sha], [[], ""]);
+});
+
+test("a redirect of the program to another address is refused and leaves nothing behind", desktop, async t => {
+  const { dir, use } = await computer(t, { installed: false, build, elsewhere: true }), here = use(true);
+  const work = here.install((await here.review()).ticket);
+  await work.next();
+  await rejects(work.next(), { code: "local-unavailable" });
+  deepEqual([await readdir(dir), (await here.inspect()).sha], [[], ""]);
 });
 
 test("the loaded server is only llama-server with exactly the arguments of its own, bound to the loopback", desktop, async t => {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { localEmbeddings, type LocalEmbeddings, type LocalInventory, type LocalOffer, type NetAnswer } from "../../contracts/services.ts";
 import { Refusal, type ServiceCall } from "../../kernel/index.ts";
 import type { NetController } from "../services/net.ts";
+import { llamaBuild, type LlamaBuild } from "./llama-builds.ts";
 
 const repo = "ggml-org/embeddinggemma-2-GGUF";
 const host = "https://huggingface.co/";
@@ -17,6 +18,9 @@ const failedRuntime = () => new Refusal("local-unavailable", {
   zh: "本地模型无法运行。请检查这台电脑上的 llama.cpp。仍然可以按文字查找。",
 });
 const space = () => new Refusal("disk", { en: "There isn't enough free space for the model and its safety margin.", zh: "可用空间不足以容纳模型并留出安全余量。" });
+const checksum = () => new Refusal("checksum", { en: "The SHA-256 check failed. Orbit cannot use this file.", zh: "SHA-256 校验失败，无法使用这个文件。" });
+const fetchFailed = () => new Refusal("local-unavailable", { en: "The program that runs the model could not be fetched. Search by words still works.", zh: "无法获取运行模型的程序。仍然可以按文字查找。" });
+const programFailed = () => new Refusal("local-unavailable", { en: "The program that runs the model could not be unpacked. Search by words still works.", zh: "无法解压运行模型的程序。仍然可以按文字查找。" });
 
 export interface GemmaFiles {
   free(): Promise<number>;
@@ -33,13 +37,23 @@ export interface GemmaFiles {
 }
 
 export interface GemmaRuntime {
+  /** Whether the model can run here at all: a llama.cpp is on the computer, or one can be fetched. */
   available(): Promise<boolean>;
+  /** Whether a llama.cpp is already on this computer, so that nothing has to be fetched for it. */
+  installed(): Promise<boolean>;
   run(path: string, texts: readonly string[], asking: { readonly signal: AbortSignal; readonly leaves: () => boolean }): Promise<readonly (readonly number[])[]>;
   /** Ends what holds the model in memory, so that its file can go. */
   release(): Promise<void>;
 }
 
-interface Offer extends LocalOffer { readonly sha: string; readonly url: string }
+/** What runs the model when the computer has none: the build to fetch, how its bytes come in, and where its files are kept. */
+export interface GemmaProgram {
+  readonly build: LlamaBuild | undefined;
+  fetch(url: string, signal: AbortSignal): Promise<Uint8Array>;
+  install(archive: Uint8Array, sha: string): Promise<void>;
+}
+
+interface Offer extends LocalOffer { readonly sha: string; readonly url: string; readonly build?: LlamaBuild }
 
 async function manifest(response: NetAnswer) {
   const decoder = new TextDecoder();
@@ -65,10 +79,23 @@ async function verify(files: GemmaFiles, path: string, sha: string, signal: Abor
     signal.throwIfAborted();
     hash.update(chunk);
   }
-  if (hash.digest("hex") !== sha) throw new Refusal("checksum", { en: "The SHA-256 check failed. Orbit cannot use this file.", zh: "SHA-256 校验失败，无法使用这个文件。" });
+  if (hash.digest("hex") !== sha) throw checksum();
 }
 
-export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"]) {
+/** Brings the program that runs the model: its bytes, their SHA-256, then the files of the build. */
+async function bring(program: GemmaProgram | undefined, build: LlamaBuild, signal: AbortSignal): Promise<number> {
+  if (!program) throw programFailed();
+  let bytes: Uint8Array;
+  try { bytes = await program.fetch(build.url, signal); }
+  catch (error) { signal.throwIfAborted(); if (error instanceof Refusal) throw error; throw fetchFailed(); }
+  signal.throwIfAborted();
+  if (bytes.length !== build.bytes || createHash("sha256").update(bytes).digest("hex") !== build.sha256) throw checksum();
+  try { await program.install(bytes, build.sha256); }
+  catch (error) { signal.throwIfAborted(); if (error instanceof Refusal) throw error; throw programFailed(); }
+  return bytes.length;
+}
+
+export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"], program?: GemmaProgram) {
   let offer: Offer | undefined, verified: string | undefined;
   let working: { signal: AbortSignal; done: Promise<void> } | undefined;
   let installed = new AbortController();
@@ -104,8 +131,12 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         if (!supported || sha) throw changed();
         const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal));
         signal.throwIfAborted();
-        const seen = { ticket: randomUUID(), reserve, free, bytes: meta.bytes };
-        offer = { ...seen, ...meta };
+        const build = await runtime.installed() ? undefined : program?.build;
+        const seen = {
+          ticket: randomUUID(), reserve: reserve + (build ? build.bytes + build.kept : 0), free, bytes: meta.bytes,
+          ...(build && { program: { ...llamaBuild, url: build.url, bytes: build.bytes } }),
+        };
+        offer = { ...seen, ...meta, ...(build && { build }) };
         return seen;
       },
       async *install(ticket, stop) {
@@ -155,6 +186,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             await stage.finish();
             await verify(files, stage.path, item.sha, signal);
             signal.throwIfAborted();
+            if (item.build) yield item.bytes + await bring(program, item.build, signal);
             const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted });
             if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
             signal.throwIfAborted();

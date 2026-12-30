@@ -4,6 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import type { ProcessHandle, Processes } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 import type { GemmaRuntime } from "./gemma.ts";
+import type { LlamaBuild } from "./llama-builds.ts";
 import { embeddingProgram, serverProgram, type EmbeddingPrograms } from "./program.ts";
 
 /** How long the model stays loaded without being asked, how often its readiness is asked for, and for how long. */
@@ -74,7 +75,7 @@ async function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /**
  * Until the server says that the model is loaded, and proves that it is the one that was started: it takes the key of this run
- * and refuses a request without it. `/health` and `/v1/models` are open without a key, so neither tells which program answers.
+ * and refuses a request without it. `/health` is open without a key, so it does not tell which program answers.
  */
 async function up(port: number, key: string, signal: AbortSignal): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -166,12 +167,16 @@ export function loadedServer(processes: Processes, serve: EmbeddingPrograms["ser
 }
 
 /** What runs the model here: the loaded server where there is one, otherwise a process of llama-embedding for each batch. */
-export function llamaRuntime(vault: string, processes: Processes, programs: EmbeddingPrograms): GemmaRuntime {
+export function llamaRuntime(vault: string, processes: Processes, programs: EmbeddingPrograms, build?: LlamaBuild): GemmaRuntime {
   const server = loadedServer(processes, programs.serve);
+  const find = async (folders: readonly string[]) => await serverProgram(vault, folders) ?? await embeddingProgram(vault, folders);
+  /** A llama.cpp that is already on this computer comes first, then a build that was fetched: llama-server before llama-embedding in each. */
+  const present = async () => !!(await find(programs.own) ?? await find(await programs.fetched()));
   return {
-    available: async () => !!(await serverProgram(vault, programs.directories) ?? await embeddingProgram(vault, programs.directories)),
+    available: async () => (await present()) || !!build,
+    installed: present,
     async run(file, texts, asking) {
-      if (await serverProgram(vault, programs.directories)) return server.ask(file, texts, asking);
+      if (await present()) return server.ask(file, texts, asking);
       if (asking.signal.aborted || !asking.leaves()) throw changed();
       const child = processes.open(programs.command(file, texts, asking.leaves), asking.signal);
       const read = async () => {

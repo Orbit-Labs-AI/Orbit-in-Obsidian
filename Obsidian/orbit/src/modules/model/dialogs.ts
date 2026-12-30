@@ -237,7 +237,7 @@ const LocalSearch = component({
     } finally { progress.value = null; }
   };
   return () => {
-    const now = info.value, offer = seen.value, current = progress.value;
+    const now = info.value, offer = seen.value, current = progress.value, whole = offer ? offer.bytes + (offer.program?.bytes ?? 0) : 0;
     const said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
     if (!now) return said || h(LoadingState, { kind: "line" });
     const lack = offer ? Math.max(0, offer.bytes + offer.reserve - offer.free) : 0;
@@ -246,7 +246,7 @@ const LocalSearch = component({
         try { await stay.call(choose, { work: "vectors", model: localId }); await refresh(); } catch (error) { report(error); }
       } })
       : now.sha || !now.supported ? null : offer ? h(Button, {
-        key: "install", label: [`同意并下载 ${modelSize(offer.bytes)}`, `Agree and download ${modelSize(offer.bytes)}`], tone: "main",
+        key: "install", label: [`同意并下载 ${modelSize(whole)}`, `Agree and download ${modelSize(whole)}`], tone: "main",
         blocked: lack ? [`空间不足，还差 ${modelSize(lack)}`, `Free another ${modelSize(lack)} first`] : undefined,
         onPress: ({ event }) => manage({ action: "install", ticket: offer.ticket }, event),
       }) : h(Button, { key: "review", label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
@@ -258,10 +258,12 @@ const LocalSearch = component({
         : [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。在设置行的菜单中移除会删除这台电脑上的模型文件，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Removing it from the settings row menu deletes the model file on this computer and keeps your notes.`] })
         : !now.storageBlocked && h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
       offer && h(SettingIntro, { text: [`另需预留 ${modelSize(offer.reserve)}。点击下载即表示同意许可并启用本地索引。`, `Keep another ${modelSize(offer.reserve)} free. Downloading accepts the licence and enables local indexing.`] }),
+      offer?.program && h(SettingIntro, { text: [`这台电脑没有 llama.cpp：会同时下载 ${offer.program.name}（${offer.program.licence}，${modelSize(offer.program.bytes)}），来自 ${new URL(offer.program.url).host}，下载后验证 SHA-256。它保存在库外，不会自行更新。`, `This computer has no llama.cpp: ${offer.program.name} (${offer.program.licence}, ${modelSize(offer.program.bytes)}) is downloaded with it from ${new URL(offer.program.url).host} and checked against its SHA-256. It is kept outside the vault and never updates itself.`] }),
+      offer?.program && h(ItemLink, { title: "MIT", to: "web", onOpen: () => { ui.ground.win.peek().open("https://opensource.org/license/mit", "_blank", "noopener,noreferrer"); } }),
       h(SettingIntro, { text: ["Google 的文本模型，由 ggml-org 转为 Q8 GGUF。从 Hugging Face 下载后验证 SHA-256。", "Google’s text model, converted to Q8 GGUF by ggml-org. Orbit verifies the SHA-256 after downloading from Hugging Face."] }),
       h(ItemLink, { title: "Apache 2.0", to: "web", onOpen: () => { ui.ground.win.peek().open("https://www.apache.org/licenses/LICENSE-2.0", "_blank", "noopener,noreferrer"); } }),
-      current && offer && h(LoadingState, { kind: "line", progress: current.received / offer.bytes, delay: 0, deadline: 0, label: ["正在下载", "Downloading"] }),
-      current && offer && h(SettingIntro, { text: [`${modelSize(current.received)} / ${modelSize(offer.bytes)} · 停止后删除未下完的文件。`, `${modelSize(current.received)} / ${modelSize(offer.bytes)} · Stopping discards the partial file.`] }),
+      current && offer && h(LoadingState, { kind: "line", progress: current.received / whole, delay: 0, deadline: 0, label: ["正在下载", "Downloading"] }),
+      current && offer && h(SettingIntro, { text: [`${modelSize(current.received)} / ${modelSize(whole)} · 停止后删除未下完的文件。`, `${modelSize(current.received)} / ${modelSize(whole)} · Stopping discards the partial file.`] }),
       !!lack && h(AlertBar, { tone: "warn", text: [`空间不足，还差 ${modelSize(lack)}。请先释放空间。`, `Free another ${modelSize(lack)} to download.`], exits: [{ label: ["再检查一次", "Check again"], onPress: ({ event }) => manage({ action: "review" }, event) }] }),
       said);
   };

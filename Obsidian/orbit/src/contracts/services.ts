@@ -40,6 +40,8 @@ export interface LocalOffer {
   readonly reserve: number;
   readonly free: number;
   readonly ticket: string;
+  /** What runs the model and is fetched with it, when the computer has none. */
+  readonly program?: { readonly name: string; readonly licence: string; readonly url: string; readonly bytes: number };
 }
 
 export interface LocalEmbeddings {

@@ -22,10 +22,13 @@ const hash = createHash("sha256").update(bytes).digest("hex");
 const options = { work: "vectors" } as const;
 const notes = { "Note.md": "a whale" };
 
+const programText = "synthetic llama.cpp", programBytes = new TextEncoder().encode(programText);
+const program = { url: "https://github.com/ggml-org/llama.cpp/releases/download/b1/llama-b1-bin-linux-x64.tar.gz", bytes: programBytes.length, sha256: createHash("sha256").update(programText).digest("hex"), kept: 40 };
+
 function fixture() {
   const state = {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
-    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[],
+    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[], present: true, programSha: program.sha256,
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
     pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
@@ -51,6 +54,7 @@ function fixture() {
   };
   const local = gemma(files, {
     available: async () => state.supported,
+    installed: async () => state.present,
     async run(file, inputs, { signal, leaves }) {
       state.order.push("run");
       if (file !== "partial") {
@@ -83,6 +87,10 @@ function fixture() {
       yield state.corrupt ? new Uint8Array(most) : bytes.subarray(offset);
     }
     return { status: offset ? 206 : 200, headers: { "content-range": `bytes ${offset}-${bytes.length - 1}/${bytes.length}` }, out: receive() };
+  }, {
+    build: { ...program, sha256: state.programSha },
+    async fetch(url) { state.order.push("fetch"); equal(url, program.url); return programBytes; },
+    async install() { state.order.push("install"); },
   });
   const pressed = (signal = new AbortController().signal) => {
     let fresh = true;
@@ -299,6 +307,37 @@ test("what holds the model for the trial run is ended before the file is publish
   const work = pressed().install((await pressed().review()).ticket);
   while (!(await work.next()).done);
   deepEqual(state.order, ["run", "release", "publish", "release", "discard"]);
+});
+
+test("the offer names the program that runs the model when the computer has none, and a computer that has one gets no program", tags, async () => {
+  const { pressed, state } = fixture();
+  state.present = false;
+  const offer = await pressed().review();
+  deepEqual(offer.program, { name: "llama.cpp b13805", licence: "MIT", url: program.url, bytes: program.bytes });
+  equal(offer.reserve, 512 * 1024 * 1024 + program.bytes + program.kept);
+  deepEqual(state.requests, ["details"]);
+  state.present = true;
+  equal((await pressed().review()).program, undefined);
+});
+
+test("the program is fetched with the model after the same press: no space refuses before anything is fetched, a wrong SHA-256 leaves nothing", tags, async () => {
+  const { pressed, state } = fixture();
+  state.present = false;
+  const offer = await pressed().review();
+  state.free = offer.bytes + offer.reserve - 1;
+  await rejects(pressed().install(offer.ticket).next(), { code: "disk" });
+  deepEqual([state.requests, state.order], [["details"], []]);
+  state.free = offer.bytes + offer.reserve;
+  state.programSha = "0".repeat(64);
+  const work = pressed().install((await pressed().review()).ticket);
+  equal((await work.next()).value, bytes.length);
+  await rejects(work.next(), { code: "checksum" });
+  deepEqual([state.order, state.staged, state.installed], [["fetch"], false, ""]);
+  state.programSha = program.sha256;
+  state.order.length = 0;
+  const again = pressed().install((await pressed().review()).ticket);
+  while (!(await again.next()).done);
+  deepEqual(state.order, ["fetch", "install", "run", "release", "publish", "release", "discard"]);
 });
 
 test("Stop before publication discards staged bytes and consumes the consent; a cut stream resumes at the exact byte", tags, async () => {

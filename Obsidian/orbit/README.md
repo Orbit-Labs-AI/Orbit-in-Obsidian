@@ -109,7 +109,7 @@ Press the page title for the places in Orbit and its settings. The current page 
 
 ## Local search by meaning
 
-On computers with llama.cpp, [Model and accounts](../../docs/guide/models.md) offers Google’s EmbeddingGemma 2 for text. Review the licence and space before downloading. Searches and permitted passages stay on the computer. Search by words needs no download.
+On computers, [Model and accounts](../../docs/guide/models.md) offers Google’s EmbeddingGemma 2 for text, with the official llama.cpp build (MIT) when the computer has none. Review the licence and space before downloading. Searches and permitted passages stay on the computer. Search by words needs no download.
 
 ## Send a request from a computer
 
