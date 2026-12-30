@@ -124,6 +124,23 @@ step("whoever types in the search goes on while the pane gets narrower and wide 
   await wide(1400)
   await hand.run(() => { const { workspace } = (window as any).app; workspace.leftSplit.collapse(); workspace.rightSplit.collapse() })
   await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
+  await hand.until("the list and its resting magnifier", () => {
+    const input = document.querySelector<HTMLInputElement>(".orbit-page-find input")
+    return document.querySelector(".orbit-list") && input && input.clientWidth > 0 && input.clientWidth < 60
+  })
+  const { x, y } = await hand.run(() => {
+    const box = document.querySelector(".orbit-page-find .orbit-plain-field-lead")!.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  })
+  await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+  await hand.until("search expands under the pointer", () => {
+    const find = document.querySelector(".orbit-page-find:hover")
+    return find && find.querySelector("input")!.clientWidth > 100 && !find.getAnimations({ subtree: true }).length
+  })
+  await hand.click(x, y)
+  assert.deepEqual(await field(), { here: true, seen: true, says: "" })
+  await hand.key("Escape", "Escape", 27)
+  await hand.until("search releases focus", () => !document.activeElement?.matches(".orbit-page-find input"))
   await hand.searchPage()
   await hand.type("Print")
   for (const width of [900, 620, 404]) await wide(width)
