@@ -1,3 +1,5 @@
+// Founding a team and reading what its members wrote, in the real Obsidian: node test/modules/guard/found-team.app.check.ts [zh|en] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,15 +13,16 @@ import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import {
   CONTENT, checkCloneGitPrivacy, localChannel, pressSyncNow,
   pressFoundingDialog, runFounderAlone, runFounderConfirmJoiner, runFounderFinalChecks, runFounderTeamSetup, runJoinerWalk,
+  runRecordsProof,
 } from "./found-team-walk.ts";
 
 export const appParts = ["zh", "en"] as const;
 
-const language = process.argv[2] === "en" ? "en" : "zh";
+const { part: language, shots } = appCheckArgs(appParts);
 const zh = language === "zh";
 const orbitDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const tmpRoot = mkdtempSync(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-found-walk-"));
-const shotsRoot = process.env.ORBIT_APP_PICTURES ?? join(tmpRoot, "shots");
+const shotsRoot = shots ?? join(tmpRoot, "shots");
 const distDir = join(tmpRoot, "dist");
 const remoteRoot = join(tmpRoot, "remote");
 const remote = join(remoteRoot, "team.git");
@@ -48,7 +51,7 @@ try {
     name: "founder-" + language,
     tmp: tmpRoot,
     guide: true,
-    deadlineMs: 260_000,
+    deadlineMs: 420_000,
     seedFiles: {
       [CONTENT.note]: "# Shared note\n\nWe plan the spring budget together.\n",
       [CONTENT.privateNote]: "# Private note\n\n" + CONTENT.privateNoteBody + "\n",
@@ -90,6 +93,8 @@ try {
     stamp("founder confirmed joiner device");
     await runFounderFinalChecks(fHand, zh, fChan, { zh, vaultDir: founder.vault, home });
     stamp("founder saw answer and remote git log is clean of private words");
+    await runRecordsProof(fHand, zh, fChan, { vaultDir: founder!.vault, home, forges: false });
+    stamp("founder's screen: her records stand under her name, the forged ones carry the sign");
   })();
 
   const joinerChain = (async () => {
@@ -112,7 +117,7 @@ try {
     joiner = new OrbitAppSession({
       name: "joiner-" + language, root: jRoot, vault: cloneVault, userdata: jUserdata, home: jHome,
       pluginDir: join(cloneVault, ".obsidian/plugins/orbit"), lease, build: founder!.build,
-      deadlineAt: Date.now() + 260_000, guide: true, log: () => {},
+      deadlineAt: Date.now() + 420_000, guide: true, log: () => {},
     });
     await joiner.launch({ enableOrbit: true });
     const jHand = new Hand((m, p) => joiner!.host.cdp!.send(m, p), join(shotsRoot, language + "-j-"), 9000);
@@ -127,6 +132,8 @@ try {
     await pressSyncNow(jHand, zh, 2);
     await checkCloneGitPrivacy(cloneVault, jHome);
     stamp("clone git log -p --all has shared work and no private words");
+    await runRecordsProof(jHand, zh, jChan, { vaultDir: cloneVault, home: jHome, forges: true });
+    stamp("joiner's screen: her records stand under her name, the forged ones carry the sign");
   })();
 
   await Promise.all([founderChain, joinerChain]);
