@@ -7,7 +7,7 @@
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->
 <p align="center">
-  <img src="../assets/readme/plate-everywhere-zh.png" alt="三个窗口。左上是设置搜索，输入“链接卡片不出来”后，说明这台设备不联网加载链接卡片，并提供“允许联网”按钮。左下是“今天”页面，引导卡片“新建任务”是第 1 步，共 2 步，指着同名按钮。右边是手机上的同一批任务。" width="100%"><br>
+  <img src="../assets/readme/plate-everywhere-zh.png" alt="三个窗口。左上是设置搜索，输入“链接卡片不出来”后，说明这台设备不联网加载链接卡片，并提供“允许联网”按钮。左下是“今天”页面，引导卡片“换一种布局”是第 1 步，共 4 步，指着标题下方的几种视图。右边是手机上的同一批任务。" width="100%"><br>
   <em>图中链接卡片已启用，但这台设备不允许联网加载卡片。直接搜索遇到的问题，就能找到要检查的设置。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
