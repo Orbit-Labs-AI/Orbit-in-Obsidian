@@ -157,22 +157,32 @@ await walk(session, hand, "identity-team", ready, [
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         return (await orbit.me.call(orbit.named("identity.list-devices"), {})).out.some((row: any) => row.source === key);
       }, pad.host.key);
-      const [roster, signed] = await hand.run(async (key, member, person, device) => {
+      const { before, roster, signed } = await hand.run(async (key, member, person, device) => {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const card = async (of: object) => {
+          const { out } = await orbit.me.call(orbit.named("identity.get-card"), of);
+          const input = (id: string) => out.lines.find((one: any) => one.opens === id).input;
+          return { name: out.name, board: input("board.open"), note: input("board.create-member-note") };
+        };
+        const before = await card({ person, device });
         await orbit.me.call(orbit.named("identity.trust-device"), { key, person: member }, { press: orbit.press() });
         await orbit.me.call(orbit.named("task.create"), { title: "Mend the sail", assignees: [{ to: "person", person: member }] });
         const note = async (of: object) => {
-          const { out } = await orbit.me.call(orbit.named("identity.get-card"), of);
-          const line = out.lines.find((one: any) => one.opens === "board.create-member-note");
-          return { name: out.name, ...(await orbit.me.call(orbit.named(line.opens), line.input)).out };
+          const shown = await card(of);
+          return { ...shown, ...(await orbit.me.call(orbit.named("board.create-member-note"), shown.note)).out };
         };
-        return [await note({ person: member }), await note({ person, device })];
+        return { before, roster: await note({ person: member }), signed: await note({ person, device }) };
       }, pad.host.key, member, pad.person, pad.host.id);
+      assert.equal(before.note.person, pad.person, "the unconfirmed claim does not select the roster entry");
       assert.equal(roster.name, "Bo");
       assert.equal(signed.name, roster.name);
+      assert.deepEqual(signed.board.view.filters.assignees, [member]);
+      assert.deepEqual(signed.board, roster.board);
+      assert.deepEqual(signed.note, { person: member, name: roster.name });
       assert.match(await readFile(join(session.vault, roster.path), "utf8"), /Mend the sail/);
       assert.match(await readFile(join(session.vault, signed.path), "utf8"), /Mend the sail/);
       assert.equal(signed.link, roster.link);
+      assert.equal(new URL(signed.link).searchParams.get("person"), member);
     } finally { await pad.orbit.close(); }
   }],
 ]);

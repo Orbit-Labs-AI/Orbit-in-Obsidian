@@ -25,7 +25,9 @@ export function cardOperations(
     const there = around(eye), { row, card } = writtenOn(of, there), { kind, name, behalf, model } = named(of), agent = of.agent ?? null;
     const own = reads.mine(), mine = !of.old && (own.includes(of.person) || row?.whose === there.me.person);
     const whose = mine ? W.mineAgent : behalf ? fill(W.hisAgent, { who: say(behalf) }) : card ? W.agentElsewhere : null;
-    const asked = { person: of.person, name: say(name), ids: mine ? own : [of.person], agent }, missing: CardShown["missing"][number][] = [];
+    const entry = there.team ? (there.member?.(of.person) ?? null) : null;
+    const person = !agent && entry?.stands === "confirmed" ? entry.key : of.person;
+    const asked = { person, name: say(name), ids: mine ? own : [person], agent }, missing: CardShown["missing"][number][] = [];
     const found = await Promise.all((of.old ? [] : lines).map(async source => {
       try {
         const line = await (source.code ?? await source.load()).line(asked, eye);
@@ -36,7 +38,6 @@ export function cardOperations(
         return null;
       }
     }));
-    const entry = there.team ? (there.member?.(of.person) ?? null) : null;
     const confirmed = there.team && !of.old && (mine || row?.answer === "yes" || entry?.stands === "confirmed");
     const roleIds = entry ? entry.ids : mine ? own : row?.whose ? [row.whose] : [of.person];
     const role = !agent && confirmed ? roleOf(roleIds) : null;
