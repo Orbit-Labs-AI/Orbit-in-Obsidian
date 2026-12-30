@@ -1172,6 +1172,39 @@ async function privateChatAsMember(ranEarlier: boolean) {
     issues.push(`s8 (bob): unexpected private/sources notice during member private chat: ${unexpectedNotice}`);
   }
 
+  // Restart Bob's Obsidian and prove the private chat + answer survive restart (#25115).
+  const runningBob = getHost();
+  if (!runningBob) throw new Error("s8 (bob): missing Obsidian host before restart");
+  const quitRes = await runningBob.quit();
+  host = null;
+  if (!quitRes.gone || !quitRes.portClosed) {
+    throw new Error(`s8 (bob): Obsidian did not close cleanly before restart: ${JSON.stringify(quitRes)}`);
+  }
+  await launch(false);
+  await syncSettled(12);
+  const listedAfterRestart = await mustOp<{ chats: { chat: string; member?: string; title: string; turns: number }[] }>("alphaino.list-chats", {});
+  const bobChatAfterRestart = listedAfterRestart.chats.find(c => c.chat === bobChat.chat && !c.member);
+  if (!bobChatAfterRestart) {
+    throw new Error(`s8 (bob): private chat ${bobChat.chat} missing after restart: ${JSON.stringify(listedAfterRestart.chats)}`);
+  }
+  const chatAfterRestart = await mustOp<{ title: string; turns: { words: string }[] }>("alphaino.get-chat", { chat: bobChat.chat });
+  if (!chatAfterRestart.turns.some(t => t.words.includes(qCanary)) || !chatAfterRestart.turns.some(t => t.words.includes(aCanary))) {
+    throw new Error(`s8 (bob): private chat turns missing after restart: ${JSON.stringify(chatAfterRestart)}`);
+  }
+  await mustOp("alphaino.open", { chat: bobChat.chat });
+  await hand.until(
+    "Bob private chat visible after restart",
+    (q: string, a: string) => {
+      const thread = document.querySelector<HTMLElement>('.orbit-thread[data-look="exchange"]');
+      if (!thread) return false;
+      const text = thread.innerText;
+      return text.includes(q) && text.includes(a);
+    },
+    qCanary,
+    aCanary,
+  );
+  await capture("s8-2b-bob-after-restart");
+
   const sharedMarker = `Shared sync check after Bob private chat (${tag}).`;
   const beforeRefs = await remoteRefsDigest();
   await hand.run(async (path: string, line: string) => {
@@ -1213,6 +1246,8 @@ async function privateChatAsMember(ranEarlier: boolean) {
     maintains: teamStatus.maintains,
     chatId: bobChat.chat,
     turns: chatDetail.turns.length,
+    survivedRestart: true,
+    turnsAfterRestart: chatAfterRestart.turns.length,
     modelCalls: providers.answers.length - beforeCalls,
     privateFiles: afterPrivate,
     privateChatHits,
