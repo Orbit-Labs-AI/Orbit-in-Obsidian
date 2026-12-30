@@ -123,7 +123,7 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
     return thread;
   };
   /** The team says which folder is private; before that nothing of it is shared. */
-  const share = async (folder: string) => {
+  const share = async (folder: string | null) => {
     const before = me.role();
     h.device.orbit.setRole("maintainer");
     try { await h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } })); }

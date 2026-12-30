@@ -12,7 +12,8 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { h, ItemLink, mount, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
   formatMoment, mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,

@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { emptyPackedGuide, packBytes } from "../../../scripts/guide-pack.ts";
+import { emptyPackedGuide, packBytes, packGuide } from "../../../scripts/guide-pack.ts";
 import { drivers } from "../../../src/contracts/agent.ts";
 import { getHelp, isSideEffectFreeRead, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import { agentEntry, collection, contract, flag, give, key, offer, one, operation, shape, text, writes } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { bundledSkillTexts } from "../../../src/platform/skills.ts";
+import { bundledSkills } from "../../../src/platform/skills.ts";
 import type { GuideBody, GuideMeta } from "../../../src/shared/guide/index.ts";
 import { loadGuideBody, loadGuideMeta, setGuidePackForTest } from "../../../src/ui/guide-pack.ts";
 import { serveSkill } from "../../../src/modules/tool/skills.ts";
 import { drive, start, words } from "../../kernel/review/desk.ts";
+
+const bundledSkillTexts = bundledSkills(packGuide(join(import.meta.dirname, "../../../../.."))).for();
 
 const readSample = operation({
   id: "harbour.read-log",

@@ -115,6 +115,10 @@ export function outline<T>({ rows, id, parent, shut: closes, group, groups = [],
 
   const all = [...heads, ...[...nodes.values()].filter(node => node.kind !== "group")], shut = new Set<string>();
   for (const { key, kind, group, row } of all) if (!(folds.get(key) ?? (kind === "row" ? !closes?.(row!) : kind === "group" && !group!.folded))) shut.add(key);
+  if (heads.length && heads.every(head => shut.has(head.key))) {
+    const first = heads.find(head => !folds.has(head.key));
+    if (first) shut.delete(first.key);
+  }
   const depths = new Map<string, number>();
   return flatten(all, node => node.key, node => node.parent, shut).map(({ row: node, id: key, level, parent, open, position, of }) => {
     const above = parent === null ? null : nodes.get(parent)!, depth = above === null ? 0 : depths.get(parent!)! + (above.kind === "row" ? 1 : 0);

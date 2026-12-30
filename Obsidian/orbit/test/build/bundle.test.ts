@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Blob, resolveObjectURL } from "node:buffer";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -60,6 +60,21 @@ test("a script runs as the entry point even on Node without import.meta.main", (
   assert.equal(isEntryPoint({ filename, main: true }, ""), true);
 });
 
+test("the bundle rejects a missing or blank skill in either language or the MIT collection", { tags: ["system.bundle-build", "tool.skills"] }, t => {
+  const root = fixture(t, {});
+  const skills = join(root, "Obsidian", "orbit", "skills");
+  cpSync(new URL("../../skills/", import.meta.url), skills, { recursive: true });
+  for (const name of ["orbit.md", "orbit.zh-CN.md", "obsidian-skills/json-canvas/SKILL.md"]) {
+    const path = join(skills, name);
+    const original = readFileSync(path);
+    unlinkSync(path);
+    assert.throws(() => packGuide(root), { code: "ENOENT", path });
+    writeFileSync(path, "  \n");
+    assert.throws(() => packGuide(root), { message: `Empty skill: ${path}` });
+    writeFileSync(path, original);
+  }
+});
+
 test("the plugin is a reproducible, desktop and phone Obsidian plugin without sidecars", { tags: ["system.bundle-build"] }, async t => {
   const dir = fixture(t, {});
   const first = await buildPlugin();
@@ -81,7 +96,8 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   assert.ok(workers.alphaino);
   const guide = packGuide(resolve(import.meta.dirname, "../../../.."), { usage: false });
   const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)].map(match => match[1]!);
-  assert.equal(payloads.length, Object.keys(workers).length + 2, "only complete workers and the packed guide are compressed");
+  assert.ok(payloads.includes(guide.skills), "main.js must contain the packed skills");
+  assert.equal(payloads.length, Object.keys(workers).length + 3, "only complete workers, the guide and skills are compressed");
   assert.ok(payloads.includes(guide.meta), "main.js must contain the packed guide metadata");
   assert.ok(payloads.includes(guide.body), "main.js must contain the packed guide body");
   const decoded = payloads.map(data => gunzipSync(compressedBytes(data, atob)));
@@ -107,6 +123,7 @@ test("bundling the shared matcher carries verbatim third-party licence notices",
     "manifest.json": pluginManifest,
     "THIRD_PARTY_NOTICES.txt": readFileSync(new URL("../../THIRD_PARTY_NOTICES.txt", import.meta.url), "utf8"),
     "src/main.ts": 'export { createMatchIndex } from "./shared/match/index.ts";',
+    "src/shared/memo.ts": readFileSync(new URL("../memo.ts", matchDir), "utf8"),
     ...matchFiles,
   });
   const files = await buildPlugin(root);

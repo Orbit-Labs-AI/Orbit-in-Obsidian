@@ -14,10 +14,16 @@ const paneOf = ({ editor }: MarkdownView) => editor && "cm" in editor ? editor.c
 const inSource = (view: FileView | null | undefined): boolean => view instanceof MarkdownView && view.getMode() === "source";
 
 /** What is selected in a drawn view. While the focus is elsewhere the page has another selection, so the last one of the note counts: undefined. */
-function drawnIn(view: FileView): Range | null | undefined {
+function drawnIn(view: FileView, held?: Range): Range | null | undefined {
   const found = view.containerEl.ownerDocument.getSelection();
-  return found?.anchorNode && view.contentEl.contains(found.anchorNode) ? found.isCollapsed ? null : found.getRangeAt(0).cloneRange() : undefined;
+  if (!found?.anchorNode || !view.contentEl.contains(found.anchorNode)) return;
+  if (!found.isCollapsed) return found.getRangeAt(0).cloneRange();
+  // Remounting a section collapses both the palette's selection and our clone to the same gap.
+  if (held?.collapsed && found.anchorNode === held.startContainer && found.anchorOffset === held.startOffset) return;
+  return null;
 }
+
+type DrawnSelection = { range: Range; held?: { text: string; span: Span | null } };
 
 /**
  * The note that the person came from: he may press in the sidebar, in a dialog or in another window and it stays, until something else
@@ -25,15 +31,29 @@ function drawnIn(view: FileView): Range | null | undefined {
  */
 export function openNote(app: App, { life }: { readonly life: Life }, sections: Sections, host: () => Host): { now(): Live<OpenNote | null>; readonly notes: Notes } {
   const { workspace, vault } = app, now = state<OpenNote | null>(null);
-  let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
+  let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, hearing: Life | null = null, mode: string | null = null, drawn: DrawnSelection | null = null;
   const readingStamp = new WeakMap<WorkspaceLeaf, number>();
   /** Outline and backlinks are views of a file too, but no note. */
   const beside = (one: WorkspaceLeaf) => !(one.view instanceof MarkdownView) && [workspace.leftSplit, workspace.rightSplit].some(side => side === one.getRoot());
+  const hold = (event: FocusEvent) => {
+    const view = leaf?.view;
+    if (!(view instanceof MarkdownView) || !view.file || inSource(view) || !view.contentEl.contains(event.target as Node)) return;
+    const range = drawnIn(view);
+    if (!range) return;
+    const text = view.getViewData();
+    drawn = { range, held: { text, span: sections.spanOf(range, view.file.path, text) } };
+  };
   const look = () => {
     const view = leaf?.view, file = view instanceof FileView && view.containerEl.isShown() ? view.file : null, before = now.peek();
     if (!file) { now.value = mode = drawn = null; return; }
     const page = (view as FileView).containerEl.ownerDocument;
-    if (page !== heard) { deaf?.(); heard = page; deaf = life.on(page, "selectionchange", look); }
+    if (page !== heard) {
+      hearing?.end();
+      heard = page;
+      hearing = life.child();
+      hearing.on(page, "selectionchange", look);
+      hearing.on(page, "focusout", hold, { capture: true });
+    }
     const past = mode;
     mode = view instanceof MarkdownView ? view.getMode() : "file";
     if (view instanceof MarkdownView) {
@@ -42,8 +62,9 @@ export function openNote(app: App, { life }: { readonly life: Life }, sections: 
     }
     if (inSource(view as FileView)) drawn = null;
     else {
-      const found = drawnIn(view as FileView);
-      if (found !== undefined || before?.path !== file.path || past !== mode) drawn = found ?? null;
+      if (drawn?.held && view instanceof MarkdownView && view.getViewData() !== drawn.held.text) drawn = null;
+      const found = drawnIn(view as FileView, drawn?.held && drawn.range);
+      if (found !== undefined || before?.path !== file.path || past !== mode) drawn = found ? { range: found } : null;
     }
     const selected = inSource(view as FileView) ? (view as MarkdownView).editor.somethingSelected() : drawn !== null;
     if (before?.path !== file.path || before.selected !== selected) now.value = { path: file.path, selected };
@@ -141,7 +162,7 @@ export function openNote(app: App, { life }: { readonly life: Life }, sections: 
         const spans = editor.listSelections().map(({ anchor, head }) => [editor.posToOffset(anchor), editor.posToOffset(head)] as const).map(([a, b]) => ({ from: Math.min(a, b), to: Math.max(a, b) }));
         return { path, text, spans: spans.filter(({ from, to }) => text.slice(from, to).trim()) };
       }
-      const text = view.getViewData(), span = drawn && sections.spanOf(drawn, path, text);
+      const text = view.getViewData(), span = drawn?.held ? drawn.held.span : drawn && sections.spanOf(drawn.range, path, text);
       return { path, text: new FileText(text).text, spans: span ? [span] : [] };
     },
     cursor(): Cursor | null {
