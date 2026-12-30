@@ -3,7 +3,7 @@ import {
   type Answer, type Asked, type Coverage, type Metric, type MetricId, type Standing,
 } from "../../contracts/metrics.ts";
 import { files, Refusal, type Context, type Day, type Eye, type Name } from "../../kernel/index.ts";
-import { addDays, localDay, weekday } from "../../shared/day.ts";
+import { addDays, dateWords, localDay, weekday } from "../../shared/day.ts";
 import { keywords } from "../../shared/writing/terms.ts";
 import { activity, onDay, Related, total, type Activity } from "./activity.ts";
 import type { Here, HereDays } from "./here.ts";
@@ -21,8 +21,10 @@ function coverage(rows: Activity[], from: Day | null, here: HereDays | undefined
   const history = here?.history ?? "none", says: Name[] = [];
   if (missing.length === rows.length) says.push({ zh: "这段时间还没有统计写作。", en: "Writing wasn’t counted in this time." });
   else if (missing.length) {
-    if (from && missing.every(day => day < from)) says.push({ zh: `写作从 ${from} 开始统计。`, en: `Writing has been counted since ${from}.` });
-    else says.push({ zh: `有 ${missing.length} 天没有统计写作。`, en: `Writing wasn’t counted on ${missing.length} ${missing.length === 1 ? "day" : "days"}.` });
+    if (from && missing.every(day => day < from)) {
+      const [zh, en] = dateWords(from, { base: rows.at(-1)!.day });
+      says.push({ zh: `写作从 ${zh} 开始统计。`, en: `Writing has been counted since ${en}.` });
+    } else says.push({ zh: `有 ${missing.length} 天没有统计写作。`, en: `Writing wasn’t counted on ${missing.length} ${missing.length === 1 ? "day" : "days"}.` });
   }
   if (estimated.length) says.push({ zh: `有 ${estimated.length} 天按文件时间估算，没有字数。`, en: `Note counts on ${estimated.length} ${estimated.length === 1 ? "day are" : "days are"} estimated from file times. There are no word counts for those dates.` });
   if (here?.memory) says.push({ zh: "写作统计暂存在内存中，关闭后会丢失未保存的数字。", en: "Writing counts are in memory. Unsaved counts will be lost when you close Orbit." });

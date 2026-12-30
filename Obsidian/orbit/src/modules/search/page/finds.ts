@@ -82,20 +82,30 @@ export async function open(stay: Stay, row: Row, beside: boolean) {
   return (await stay.call(openPlace, openAt(row, beside))).out.shown === "here";
 }
 
-function excerpt(place: Place) {
+function excerpt(place: Place, note?: string) {
   return h(Native, {
-    key: JSON.stringify([place.excerpt, place.marks]),
+    key: JSON.stringify([note, place.in, place.excerpt, place.marks]),
     mount(el) {
-      el.classList.add("orbit-search-excerpt");
-      let start = 0;
+      if (note) {
+        const label = el.ownerDocument.createElement("span");
+        label.className = "orbit";
+        label.dataset.unseen = "";
+        label.textContent = note + " ";
+        el.append(label);
+      }
+      const text = el.ownerDocument.createElement("span");
+      text.className = "orbit-search-excerpt";
+      el.append(text);
+      const prefix = place.in === "text" && /^[ \t]*(?:(?:#{1,6}|[-+*>]|\d{1,9}[.)])[ \t]+)+(?:\[[ xX]\][ \t]+)?(?=\S)/.exec(place.excerpt);
+      let start = prefix ? prefix[0].length : 0;
       for (const { from, to } of place.marks) {
         if (to <= start) continue;
         const mark = el.ownerDocument.createElement("mark");
         mark.textContent = place.excerpt.slice(Math.max(start, from), to);
-        el.append(place.excerpt.slice(start, from), mark);
+        text.append(place.excerpt.slice(start, from), mark);
         start = to;
       }
-      el.append(place.excerpt.slice(start));
+      text.append(place.excerpt.slice(start));
     },
   });
 }
@@ -112,19 +122,28 @@ const label: Words = ["搜索结果", "Search results"];
 export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, from?: From) => void, kinds: Kinds, proofOf: (item: Key) => RecordProof | null = () => null) {
   return list<Row>({
     label, place: "search.main", rows, id: row => row.id, parent: row => row.parent,
-    name, title: row => row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row)),
+    name, title: row => {
+      if (row.parent && row.place) return excerpt(row.place, name(row));
+      return row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row));
+    },
     after: ({ found, parent }) => {
-      const state = found.reached ? pair(found.reached) : found.state && pair(found.state), proof = !parent && found.item ? proofOf(found.item) : null;
+      if (parent) return null;
+      const state = found.reached ? pair(found.reached) : found.state && pair(found.state), proof = found.item ? proofOf(found.item) : null;
       return proof && needsUnprovenSign(proof)
         ? sentence(["{state}{sign}", "{state}{sign}"], { state: state ?? null, sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) }) : state;
     },
-    sign: row => { const kind = kindOf(row, kinds); return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" }); },
+    sign: row => {
+      if (row.parent) return null;
+      const kind = kindOf(row, kinds);
+      return h(Chip, { icon: kind.icon, label: kind.name, words: "hidden" });
+    },
     facts: [{ id: "search.place", name: ["位置", "Place"], width: 144, end: true, draw: factOf }],
-    belongs: ({ place, found }) => {
-      const where = [found.where, ...place?.under ?? []].filter(Boolean).join(" › ");
+    belongs: ({ place, found, parent }) => {
+      if (parent) return null;
+      const where = [found.where, ...place?.under ?? []].filter(part => part && part !== found.title).join(" › ");
       return where ? asWritten(where) : null;
     },
-    more: row => row.place && (row.place.in !== "name" || row.place.excerpt !== name(row)) ? excerpt(row.place) : null,
+    more: row => !row.parent && row.place && (row.place.in !== "name" || row.place.excerpt !== name(row)) ? excerpt(row.place) : null,
     empty: label, onOpen,
     actions: row => [
       { id: "search.open", icon: "arrow-up-right", label: ["打开", "Open"], onPress: from => onOpen(row, false, from) },

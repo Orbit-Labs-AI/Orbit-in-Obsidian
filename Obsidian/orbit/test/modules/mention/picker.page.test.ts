@@ -112,7 +112,7 @@ test("More belongs to one composer and one agent; Send never accepts a changed d
     Array(4).fill([true, "Small", "Model default"]));
   await screen.click(await screen.at(".one .orbit-unfolding-action"));
   await screen.rest();
-  assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-action-row .orbit-button")].map(b => b.innerText)), ["Don’t ask it, keep only the name"]);
+  assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-action-row .orbit-button")].map(b => b.innerText)), ["Don’t ask for an answer"]);
   assert.deepEqual(await facts(), initial);
   assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-unfolding-action")].map(b => b.getAttribute("aria-pressed"))),
     ["true", "false", "false", "false"]);
