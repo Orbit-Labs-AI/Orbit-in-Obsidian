@@ -191,8 +191,6 @@ export const stays = [
   { kind: "operation", id: "guard.import-maintainers-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import the maintainer roster into a personal vault." },
   { kind: "operation", id: "guard.import-protected", gate: "never", zone: "core", rule: "rights", why: "Only a person can import protected paths and exceptions into the team workspace." },
   { kind: "operation", id: "guard.import-protected-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import protected paths and exceptions into a personal vault." },
-  { kind: "operation", id: "guard.import-signer-pin", gate: "never", zone: "core", rule: "rights", why: "Only a person can import the device’s pinned signing keys into the team workspace." },
-  { kind: "operation", id: "guard.import-signer-pin-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import the device’s pinned signing keys into a personal vault." },
   { kind: "operation", id: "guard.import-signers", gate: "never", zone: "core", rule: "rights", why: "Only a person can import trusted signing keys into the team workspace." },
   { kind: "operation", id: "guard.import-signers-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import trusted signing keys into a personal vault." },
   { kind: "operation", id: "guard.list-versions", gate: "never", zone: "core", rule: "rights", why: "Lists paths from local backups that may now belong to private notes." },
