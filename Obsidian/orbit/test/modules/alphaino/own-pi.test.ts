@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { BUILT_IN, permission, receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, permission, receiveRequest, requests, stopRequest, type Permit } from "../../../src/contracts/agent.ts";
+import { authModule } from "../../../src/contracts/auth.ts";
+import { choose, exchanges, listModels, listUsage, modelModule, status } from "../../../src/contracts/model.ts";
 import { createQuestion, turns } from "../../../src/contracts/alphaino.ts";
 import { disconnectProgram, ownPi, piModel, programs, scanPrograms, type OwnPi, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask } from "../../../src/contracts/task.ts";
@@ -11,14 +13,20 @@ import { privateFiles, type PrivateFiles } from "../../../src/contracts/services
 import { contract, give, implement, offer, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
 import { folderFor, piAccount, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { begun, desk, gone, type Desk } from "../agent/program-lab.ts";
-import { about } from "./harbour.ts";
+import { about, aboutLine, type Harbour } from "./harbour.ts";
 
 const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
 const deliveryOf = contract({ id: "delivery", gives: [give(permission, { id: "delivery.permit", feature: "agent.rules", data: {} })] });
+const permitFromBob: Permit = { from: { person: "bob", device: "bob-mac", key: "k-bob", letter: "letter:1" }, signal: new AbortController().signal, valid: () => true };
 const remotePermit: Module = {
   of: deliveryOf,
-  load: async () => ({ default: implement(deliveryOf, () => ({ gives: { "delivery.permit": () => ({ from: { person: "bob", device: "bob-mac" }, valid: () => true }) } })) }),
+  load: async () => ({ default: implement(deliveryOf, () => ({ gives: { "delivery.permit": () => permitFromBob } })) }),
 };
+
+async function askBuiltIn(at: Desk, key: string, more: { readonly asker?: string; readonly wish?: { readonly model: string | null; readonly thinking: string | null } | null } = {}) {
+  const { request: { ask: { about: on } } } = await aboutLine(at as Harbour, key);
+  return at.request({ key, answer: "below", about: on, ...more.asker && { asker: more.asker }, to: [{ agent: { person: "ada", agent: BUILT_IN }, wish: more.wish ?? null }] });
+}
 
 const piFolderAt = (at: Desk, pi: PiSelection) => {
   const owner = piOwner({ device: at.orbit.store.device, me: at.orbit.person });
@@ -70,7 +78,7 @@ test("AlphainO answers an own question through Pi with Orbit tools, streams in p
   assert.equal(account?.blocked, null);
   assert.deepEqual(account?.models.map(one => [one.model, one.sees]), [[model, true]]);
 
-  const request = await at.ask(BUILT_IN, "pi-own");
+  const request = await askBuiltIn(at, "pi-own");
   const grown: (string | null)[] = [];
   at.answering.follow(request.ask.request, whole => grown.push(whole));
 
@@ -117,7 +125,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   const { at, model } = await setupPlan(t, { isTeam: true, more: [remotePermit] });
   await at.real(at.orbit.part("delivery").start());
   const before = at.starts();
-  const colleague = await at.ask(BUILT_IN, "pi-colleague", { asker: "bob" });
+  const colleague = await askBuiltIn(at, "pi-colleague", { asker: "bob" });
   const refusedColleague = await at.real(at.port().offer(colleague));
   assert.equal("cannot" in refusedColleague && refusedColleague.cannot, "not-trusted");
   await assert.rejects(
@@ -129,13 +137,13 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   assert.deepEqual(at.door.opened, []);
 
   // 2. Notice changed / disconnected between preview and run
-  const own = await at.ask(BUILT_IN, "pi-changed");
+  const own = await askBuiltIn(at, "pi-changed");
   const offered = await at.real(at.port().offer(own));
   assert.equal("cannot" in offered, false);
   await at.real(at.orbit.me.call(disconnectProgram, { kind: "pi" }, { press: at.orbit.press() }));
   const pi = await ownPiOf(at);
   assert.equal(pi.whyNot(at.orbit.me, { model, level: "high" })?.why, "program-disconnected");
-  const afterDisconnect = await at.real(at.port().offer(await at.ask(BUILT_IN, "pi-disconnected")));
+  const afterDisconnect = await at.real(at.port().offer(await askBuiltIn(at, "pi-disconnected")));
   assert.equal("cannot" in afterDisconnect && afterDisconnect.cannot, "unavailable");
   assert.match("cannot" in afterDisconnect ? afterDisconnect.says?.en ?? "" : "", /not connected/i);
   if (!("cannot" in offered)) {
@@ -149,7 +157,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   // Reconnect, start a run, and disconnect mid-run -> cuts the process and ends as changed
   await at.connect("pi");
   at.acts("hangs");
-  const midRun = await at.ask(BUILT_IN, "pi-mid-disconnect");
+  const midRun = await askBuiltIn(at, "pi-mid-disconnect");
   assert.equal(await at.sends(midRun), null);
   const midPid = await begun(at);
   await at.real(at.orbit.me.call(disconnectProgram, { kind: "pi" }, { press: at.orbit.press() }));
@@ -162,7 +170,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   await select(at, { slot: 2, add: "openai-codex" });
   await at.connect("pi");
   assert.equal(pi.whyNot(at.orbit.me, { model, level: "high" })?.why, "program-slot-changed");
-  const wrongSlotOffer = await at.real(at.port().offer(await at.ask(BUILT_IN, "pi-wrong-slot")));
+  const wrongSlotOffer = await at.real(at.port().offer(await askBuiltIn(at, "pi-wrong-slot")));
   assert.equal("cannot" in wrongSlotOffer && wrongSlotOffer.cannot, "unavailable");
   assert.match("cannot" in wrongSlotOffer ? wrongSlotOffer.says?.en ?? "" : "", /different sign-in/i);
 
@@ -171,7 +179,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   await at.connect("pi");
   const beforeSignOut = at.starts();
   at.acts("key");
-  const signedOutReq = await at.ask(BUILT_IN, "pi-signed-out");
+  const signedOutReq = await askBuiltIn(at, "pi-signed-out");
   assert.equal(await at.sends(signedOutReq), null);
   assert.deepEqual(await at.over(signedOutReq), ["failed", "signed-out"]);
   assert.equal(at.starts(), beforeSignOut, "failed auth check starts no RPC process");
@@ -186,7 +194,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
   assert.ok(phonePi.blocked);
   assert.deepEqual(phonePi.accounts(phone.orbit.me), []);
   assert.equal(phonePi.whyNot(phone.orbit.me, { model, level: "high" })?.why, "program-desktop-only");
-  const phoneOffer = await phone.real(phone.port().offer(await phone.ask(BUILT_IN, "pi-phone")));
+  const phoneOffer = await phone.real(phone.port().offer(await askBuiltIn(phone, "pi-phone")));
   assert.equal("cannot" in phoneOffer && phoneOffer.cannot, "no-home");
   assert.match("cannot" in phoneOffer ? phoneOffer.says?.en ?? "" : "", /computer/i);
   assert.deepEqual(phone.door.opened, []);
@@ -195,7 +203,7 @@ test("a colleague, a phone, a changed notice, and a sign-out are refused with th
 test("Stop ends the Pi process and cleans up its empty folder without touching the API door", { tags: ["agent.programs", "agent.stop", "alphaino.program"] }, async t => {
   const { at } = await setupPlan(t);
   at.acts("hangs");
-  const request = await at.ask(BUILT_IN, "pi-stop");
+  const request = await askBuiltIn(at, "pi-stop");
   assert.equal(await at.sends(request), null);
   const pid = await begun(at), cwd = last(at).cwd!;
   await at.real(at.orbit.me.call(stopRequest, { request: request.ask.request }, { press: at.orbit.press() }));
@@ -213,7 +221,7 @@ test("a Swarm part targeting AlphainO while on a Pi subscription is refused with
     name: "orbit_swarm",
     input: { key: "sub", title: "Count boats", prompt: "Count boats in harbour.", agent: BUILT_IN },
   }));
-  const request = await at.ask(BUILT_IN, "pi-swarm");
+  const request = await askBuiltIn(at, "pi-swarm");
   assert.equal(await at.sends(request), null);
   assert.deepEqual(await at.over(request), ["answered", null]);
   const err = found(at, "toolError") as string;
@@ -269,4 +277,37 @@ test("pictures reach a vision-capable Pi model and are refused before launch on 
   assert.deepEqual(await at.over(reqBlind), ["failed", "pictures"]);
   assert.equal(at.starts(), before, "text-only Pi model never receives pictures");
   assert.deepEqual(at.door.opened, []);
+});
+
+test("end-to-end with real model and auth modules: choose Pi model, answer via Pi, and book zero API monthly spend", { tags: ["agent.programs", "alphaino.program", "model.choose"] }, async t => {
+  const realModel: Module = { of: modelModule, load: () => import("../../../src/modules/model/index.ts") };
+  const realAuth: Module = { of: authModule, load: () => import("../../../src/modules/auth/index.ts") };
+  const at = await desk(t, { more: [toolPart] });
+  at.device.modules = [...at.device.modules.filter(({ of }) => of.id !== "standindoor"), realAuth, realModel];
+  await at.again();
+  at.orbit.me.live(exchanges, {}, () => undefined);
+  await at.install("pi");
+  at.acts("plan");
+  await select(at, { slot: 1, add: "openai-codex" });
+  await at.connect("pi");
+
+  const model = piModel(1, "openai-codex/pro");
+  const listed = (await at.real(at.orbit.me.call(listModels, {}))).out;
+  const option = listed.models.find(one => one.model === model);
+  assert.ok(option?.inPlan, "Pi model is listed as part of the plan");
+
+  await at.real(at.orbit.me.call(choose, { model, level: "high" }, { press: at.orbit.press() }));
+  const now = (await at.real(at.orbit.me.call(status, {}))).out;
+  assert.equal(now.blocked, null);
+  assert.equal(now.terms, null);
+  assert.ok(now.signIn?.label, "status names the Pi sign-in");
+
+  const request = await askBuiltIn(at, "pi-e2e-real-model");
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  assert.match(at.note, /Nine boats pay./);
+  assert.deepEqual([...at.orbit.me.all(exchanges)], [], "no API exchange row created");
+  const usage = (await at.real(at.orbit.me.call(listUsage, {}))).out;
+  assert.equal(usage.cost, 0);
+  assert.deepEqual(usage.lines, []);
 });
