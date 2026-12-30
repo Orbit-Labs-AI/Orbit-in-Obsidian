@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
-const shots = process.env.ORBIT_APP_PICTURES ?? process.argv[2];
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({
   name: "identity-day",
   deadlineMs: 150_000,
