@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -39,7 +40,7 @@ const server = createServer(async (req, res) => {
 });
 const session = await openOrbitApp({ name: "forge-read", deadlineMs: 46_000, seedFiles: { "Guide.md": "# Guide\n" } });
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params);
-const shots = process.argv[2], hand = new Hand(send, shots ? join(shots, "forge-") : undefined);
+const { shots } = appCheckArgs(), hand = new Hand(send, shots ? join(shots, "forge-") : undefined);
 async function capture(place: string) {
   for (const width of [1440, 760, 360]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 800 : 960, deviceScaleFactor: 1, mobile: false });
@@ -117,7 +118,7 @@ try {
     const detail = document.querySelector(".orbit-dialog");
     return !!detail?.querySelector("time") && !detail.querySelector('.orbit-alert-bar:not([data-tone="ink"]), .orbit-alert-bar[role="alert"]');
   }));
-  await hand.press("open item actions", "全部操作");
+  await hand.press("open item actions", "更多");
   await hand.until("the verified item offers its GitHub actions", () =>
     ["刷新", "在浏览器中打开", "复制链接"].every(word => document.body.innerText.includes(word)));
   await hand.key("Escape", "Escape", 27);

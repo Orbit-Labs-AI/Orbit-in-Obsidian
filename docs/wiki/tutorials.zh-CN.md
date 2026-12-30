@@ -17,7 +17,13 @@
 
 走完这篇教程后，你的测试仓库里会有一篇潮间带观测笔记、一条在看板上新建的任务、一条从笔记复选框转成的任务，以及按你习惯排好的看板布局。大约需要 15 分钟，只需提前准备好一个启用了 Orbit 的测试仓库。
 
-<!-- PLATE: first-steps -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: first-steps -->
+<p align="center">
+  <img src="../assets/readme/plate-first-steps-zh.png" alt="两个 Orbit 窗口。左边是指南页：四个上手步骤已完成一个，下一步是“评论一篇笔记”，带有“写评论”按钮，下面是指南各章。右边是任务列表，上面浮着引导卡片“搜索与筛选”，第 2 步，共 5 步，指着搜索按钮，带有返回箭头和“下一步”。" width="100%"><br>
+  <em>指南离线也能看；模块引导就在你自己的任务上一步步讲解，随时可以重看。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. 新建一篇名为 `Autumn Survey.md` 的笔记，写一小段正文，再加一行复选框：`- [ ] Check salinity log for Station B`。
    这是一篇普通的 Markdown 笔记，里面有一个未勾选的复选框，Orbit 不会修改正文格式。
@@ -30,7 +36,13 @@
 5. 点击工具栏左侧的**今天**、**列表**、**表格**和**分列**切换视图，再在**分列**里把 `Compile autumn survey summary` 从**待处理**拖到**进行中**。
    所有视图里的任务状态同步更新，拖动的卡片停在**进行中**一列。
 
-<!-- PLATE: board-layouts -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: board-layouts -->
+<p align="center">
+  <img src="../assets/readme/plate-board-layouts-zh.png" alt="同一批任务的三种布局。左上是“今天”，分成可开始和在等待；右上是秋季报告的列表，子任务缩进显示；下方是表格，列出状态、负责人、截止日期、优先级、项目和在等什么。" width="100%"><br>
+  <em>“今天”、列表和表格显示的是同一批任务，切换布局不会改动任务。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 6. 打开**显示**调整要展示的字段顺序，再点放大镜（或按 `/`）输入 `salinity`。
    看板立刻筛出匹配的任务，搜索框保持高亮，连按两次 Escape 即可清空并退出搜索。
@@ -76,7 +88,13 @@
 5. 仔细阅读披露说明并确认发送。
    AlphainO 逐段生成回答，下方附有来源列表，标出它读过的每一篇笔记或记忆；方向跑偏时，随时点**停止**中止。
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-zh.png" alt="单人使用时的四个 AlphainO 窗口。左上：内容发给谁，写明模型、价格、地址和每月费用上限，带有“同意发送”按钮。右上：搜索“坏天气”，按意思找到没有写这几个字的笔记。左下：回答 B2 的贻贝为什么少了这么多，指出最可能是十月 26–27 日的大风，链接两篇现场记录，并说明哪些还不能下结论。右下：记忆，列出关于调查、设备和方法的简短事实。" width="100%"><br>
+  <em>AlphainO 根据你的笔记回答并注明出处；发送之前，你能看到内容发给谁、最多花多少钱。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 6. 展开回答下方的来源列表，点开被引用的笔记核对原文是否与回答一致；如果 AlphainO 做了可撤销修改，试着点回答下方的**撤销**确认能够完整退回。
    原文片段在笔记里高亮定位，撤销后的修改也会干净退回，不改你原本写下的文字。
@@ -121,7 +139,13 @@
 4. 回到电脑的**同步与备份**页，让 **Git 同步**保持关闭，只开启 **Git 实时备份**。
    电脑开始把快照备份到远端 Git 仓库，Obsidian Sync 继续作为唯一的双向同步通道。
 
-<!-- PLATE: sync -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: sync -->
+<p align="center">
+  <img src="../assets/readme/plate-sync-zh.png" alt="左上是同步页，说明这台设备通过 Git 同步，有一处冲突等待决定。下方并列秋季报告中同一句话的两个版本，标出不同之处，可以保留文件当前内容、采用另一个版本，或两版都保留。右侧是修改记录中的一个版本与上一版的对比：删去的文字标红并划线，新增的文字标绿并加下划线，另有恢复这一版的按钮。" width="100%"><br>
+  <em>两台设备改了同一处文字时，Orbit 会列出两个版本，由人来选；以前的每个版本都能对比和恢复。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 5. 从命令面板运行**查看同步状态**，并展开**没有同步的文件**。
    面板列出 Obsidian Sync 的状态和最近一次 Git 备份回执；被跳过的目录（例如名为 `private` 的文件夹或 `Orbit-Ob/private`）会在路径旁写明原因。
@@ -151,9 +175,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
-    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出之前会列给你看。" width="100%">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>交出去的只有该交的内容，留下了什么在导出之前就能看到。</em>
+  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 Word 时，不同之处写在“选项”里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -164,7 +188,13 @@
 3. 从命令面板运行**导出这篇笔记**，打开默认选中左上角 **PDF** 的导出窗口。
    左侧显示整页预览，右侧显示纸张与页码选项，页边评论已自动排除在预览之外。
 
-<!-- PLATE: export -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export -->
+<p align="center">
+  <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
+  <em>预览就是导出后的样子；导出 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. 查看**导出**按钮上方的内部链接提示，并打开**选项**检查**链接和保存**与**显示笔记属性**。
    **显示笔记属性**默认停用，以免带出内部属性；**指向其他笔记的链接**默认为**在 Obsidian 中打开**，页面会提醒这会把包含仓库名的 `obsidian://` 地址写进文件。
@@ -194,11 +224,17 @@
 1. 在维护者的电脑上用 Obsidian 打开团队 Git 仓库，进入 Orbit 设置的**通用**页查看**工作空间**一行，再打开**同步与备份**开启 **Git 同步**。
    Orbit 自动将仓库识别为团队空间，首轮同步完成后状态变为**已同步**。
 2. 如果团队在 `private/` 和 `Orbit-Ob/private/` 之外还有本地专属目录，在**同步与备份**里查看**额外的私有文件夹**设置。
-   Orbit 会确认这些私密目录都不会提交进团队 Git 仓库。
+   设置说明里写着：任何层级下的同名文件夹都不共享，内置私有文件夹和 Git 忽略的文件仍保持私密。
 3. 从命令面板运行**打开身份与设备**，切换到**成员**，再点**复制邀请链接**，把它发给已克隆同一 Git 仓库的另一位成员。
    邀请链接已复制，链接本身不授予访问权限；对方在同一个仓库中打开链接后，两边会显示用于比对的核对码。
 
-<!-- PLATE: people-access -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: people-access -->
+<p align="center">
+  <img src="../assets/readme/plate-people-access-zh.png" alt="团队仓库的成员、小组和文件夹规则。左上是三位成员，林青是超级管理员，沈以宁是维护者；左下是三个小组，每组两人。右上是现场记录文件夹的“谁能修改”，规则已展开：沈以宁和周沐可以修改，沈以宁是负责人，文件夹未锁定，Agent 可以修改。右下是方法文件夹的同一窗口，林青可以修改。" width="100%"><br>
+  <em>成员和小组列在一处；每个文件夹谁能修改，都用完整的句子写明。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. 在两台电脑的**我的设备**下当面或电话核对验证码，自己的设备点**是我的**，对方成员的设备点**按对方设备确认**。
    双方设备变为已确认状态，可以正常使用签名团队记录，并按需发起跨设备 Agent 请求。
@@ -207,7 +243,13 @@
 6. 打开 `Reports/Autumn Survey.md`，从命令面板运行**请人审阅**（或**提交审阅**），在**审阅人**中选定对方成员后提交。
    笔记顶部出现显示**待审阅**的审阅栏，对方的收件箱也收到这条审阅请求。
 
-<!-- PLATE: decide-review -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: decide-review -->
+<p align="center">
+  <img src="../assets/readme/plate-decide-review-zh.png" alt="左侧是决策“大风后要不要提前复测 B2？”，三个选项写明利弊，选定的是按原计划进行，下面是理由。右侧把报告与上次通过的版本对照：删去的文字标红并划线，新增的文字标绿并加下划线，下方有“再次通过”按钮。" width="100%"><br>
+  <em>决策保留理由；笔记通过后又有修改时，会逐字标出改了哪里。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 7. 在审阅人的电脑上从收件箱打开这篇笔记，点**要求修改**，在 **需要改什么？** 中填一句简短说明并确认；作者修改正文后点**标为已修改**，审阅人点**有什么变化**对比差异再点**通过**。
    状态依次变为**已修改，待复审**和**已通过**，并锁定到这一具体版本；日后再改正文，旧批准会失效并提醒审阅人。
@@ -232,7 +274,13 @@
 
 走完这篇教程后，你会在电脑上把 Claude Code、Codex、Pi 或本地脚本接入 Orbit，试一遍可撤销修改、确认弹窗与撤销操作。随后你会彻底断开连接，确认旧密钥立刻失效。大约需要 15 分钟，需要一台开启了 Orbit 的电脑，以及 Claude Code、Codex、Pi 或用于本地脚本的 Node.js。
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-zh.png" alt="三个窗口。左边是 AlphainO 的设置：正在使用的账号“我的密钥”（Anthropic）、回答详略程度、每次回答前先读的说明，以及每月 25 美元的费用限额。右上是已接入、等待首次连接的 Claude Code 和 Codex，以及这台电脑上的 Agent 程序。右下是今天的日志，列出 AlphainO 各次运行已完成还是已停止，以及时间。" width="100%"><br>
+  <em>账号和每月限额由你决定，其他程序可以接入，日志里能看到运行过什么。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. 从命令面板运行**在设置中查找**，进入 **Agent**，打开**其他程序**（该页面仅在电脑上提供）。
    列表为空，页面说明本机程序接入后可以读取非私密内容、直接做可撤销修改，旁边放着**连接程序**和**给外部 Agent 的说明**按钮。

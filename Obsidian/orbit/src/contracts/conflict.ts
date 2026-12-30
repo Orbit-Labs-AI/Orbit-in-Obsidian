@@ -158,8 +158,8 @@ export const conflictDialog = dialog({
   id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
 });
 export const conflictWays = [
-  way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName }),
-  way("menu", showConflicts, { id: "sync.conflicts-in-file", at: "file", group: "open", name: showName }),
+  way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName, menuGroup: 1, menuOrder: 20 }),
+  way("menu", showConflicts, { id: "sync.conflicts-in-file", at: "file", group: "open", name: showName, menuGroup: 1, menuOrder: 20 }),
 ] as const;
 export const conflictWaiting = give(waiting, {
   id: "sync.conflict-todos", feature: "sync.conflict-todo", data: {}, name: { en: "Conflicts to settle", zh: "待处理的同步冲突" },

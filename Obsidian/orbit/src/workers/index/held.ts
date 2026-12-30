@@ -3,6 +3,7 @@ import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex, Wanted } from "..
 import { atOnce } from "../../shared/search/types.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
 import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { walk } from "./hops.ts";
 import { itemId, Meaning } from "./meaning.ts";
 import type { VectorStore } from "./vector-store.ts";
 import { wordsSheet } from "./word.ts";
@@ -203,12 +204,16 @@ interface Search {
   readonly results: Results;
   readonly scan: Generator<void>;
   readonly links: (path: string) => readonly string[];
+  /** Goes on from the best finds once the question has been answered; absent when nobody asked for it. */
+  readonly walk: Generator<void, void> | undefined;
   last: number;
   of: number;
   scanned: boolean;
   timer: boolean;
   /** It goes on when the disk has said which vectors are there. */
   paused: boolean;
+  /** Every file has been looked at and only the texts that were asked for are missing; nothing is to be done until one arrives. */
+  halted: boolean;
 }
 
 const none = new Uint32Array(0);
@@ -290,6 +295,10 @@ export function createIndex(worker: Worker) {
       }
       yield;
     }
+    search.halted = waiting.size > 0;
+    while (waiting.size) yield;
+    search.halted = false;
+    if (search.walk) yield* search.walk;
   }
 
   function start(ask: Ask, words: ReadWords, last = -Infinity) {
@@ -301,7 +310,8 @@ export function createIndex(worker: Worker) {
       return file ? sources.get(file) ?? file.sheet?.links ?? [] : [];
     };
     const results = new Results(ask, worker, words, links, cursors);
-    const search: Search = { ask, words, results, sources, links, awaited: new Set(), scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, paused: false, last };
+    const search: Search = { ask, words, results, sources, links, awaited: new Set(), scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, paused: false, halted: false, last,
+      walk: ask.input.hops ? walk({ limits: ask.limits, placesOf: worker.placesOf, shelf, answers: results, now: worker.now, near: (id, fits) => meaning.nearTo(id, fits) }, ask.input.hops) : undefined };
     function* scanLater() { yield* scan(search); }
     active.set(ask.ask, search);
     schedule(search);
@@ -355,7 +365,7 @@ export function createIndex(worker: Worker) {
       ready.delete(search);
       touched.add(search);
       if (!search.scanned) search.scanned = !!search.scan.next().done;
-      if (!search.scanned && !search.paused && !(search.waiting.size && search.of === 0)) ready.add(search);
+      if (!search.scanned && !search.paused && !search.halted && !(search.waiting.size && search.of === 0)) ready.add(search);
       if (worker.now() >= end) break;
     }
     for (const search of touched) publish(search);

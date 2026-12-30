@@ -133,7 +133,6 @@
   .orbit-field-frame-problem,
   .orbit-text-field-problem,
   .orbit-checkbox-problem {
-    min-block-size: 1.5em;
     color: var(--orbit-crit);
   }
 
@@ -267,7 +266,6 @@
   .orbit-picker-trigger,
   .orbit.orbit-picker-tokens,
   .orbit-picker-list-search-wrap,
-  .orbit-picker-list-title,
   .orbit-date-field-trigger,
   .orbit-date-field-slip-extra,
   .orbit-switch-head,

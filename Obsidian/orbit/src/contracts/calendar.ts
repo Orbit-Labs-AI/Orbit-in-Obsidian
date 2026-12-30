@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, dialog, files, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { SignStatusData } from "./layout.ts";
 import type { Act, Mark } from "./detail.ts";
 import { projects } from "./project.ts";
 import { storedRepeat } from "./repeat.ts";
@@ -148,9 +149,12 @@ export const openReminders = operation({
   input: shape({}), output: shape({ shown: one(shown) }), example: { input: {}, output: { shown: "here" } },
 });
 const myReminders = command(openReminders, { icon: "bell", replaces: ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] });
+const reminderStatusData: SignStatusData = {
+  id: "calendar.reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", opens: myReminders, sign: true,
+};
 export const reminderStatus = give(statusItems, {
   id: "calendar.reminders", feature: "calendar.dialog", when: { device: "computer" },
-  data: { id: "calendar.reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", opens: myReminders },
+  data: reminderStatusData,
 });
 
 // The page

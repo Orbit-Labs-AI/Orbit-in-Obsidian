@@ -7,6 +7,7 @@ import { automation, preferredGit, type RunningGit } from "../git-backup/automat
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { ensurePrivateFolder, type PrivateFolderState } from "../git/private.ts";
 import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
 import type { DeviceSummary } from "../../../contracts/transfer.ts";
@@ -105,6 +106,7 @@ export class GitCarrier implements Carrier, Transport {
   #decision: Decision | undefined;
   #backup: BackupLoop | undefined;
   #recording = false;
+  #privateExclude: { readonly promise: Promise<PrivateFolderState>; readonly cancel: AbortController; waiters: number } | undefined;
 
   readonly team: DesktopGuard;
 
@@ -114,10 +116,68 @@ export class GitCarrier implements Carrier, Transport {
     this.#state = this.#says(new Trouble("off"));
   }
 
+  async #openPrivateRepo(signal: AbortSignal) {
+    return openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program), historyOnly: true });
+  }
+
   async privateFolderProof(signal: AbortSignal) {
-    const repo = await openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program) });
+    const repo = await this.#openPrivateRepo(signal);
     try { return await repo.privateFolderProof(signal); }
     finally { await repo.dispose(); }
+  }
+
+  ensurePrivateFolderExcluded(signal: AbortSignal): Promise<PrivateFolderState> {
+    if (signal.aborted) return Promise.reject(signal.reason ?? new GitError("cancelled"));
+    let flight = this.#privateExclude;
+    if (!flight) {
+      const cancel = new AbortController();
+      let accepted: { readonly exchange: Exchange; readonly epoch: number | null } | undefined;
+      const run = ensurePrivateFolder(async runSignal => {
+        const repo = await this.#openPrivateRepo(runSignal ?? cancel.signal);
+        return {
+          prove: sig => repo.privateFolderProof(sig),
+          history: sig => repo.privateFolderHistory(sig),
+          common: async () => repo.common,
+          prefix: async () => "",
+          close: () => repo.dispose(),
+        };
+      }, cancel.signal, {
+        onWritten: async write => {
+          const exchange = this.#opened?.exchange;
+          if (!exchange) return;
+          accepted = { exchange, epoch: await exchange.acceptOwnExclude(write) };
+        },
+        onProven: async write => {
+          if (!accepted || this.#opened?.exchange !== accepted.exchange) return;
+          await accepted.exchange.confirmOwnExclude(write, accepted.epoch);
+        },
+      });
+      const entry = { cancel, waiters: 0, promise: run.finally(() => { if (this.#privateExclude === entry) this.#privateExclude = undefined; }) };
+      entry.promise.catch(() => {});
+      this.#privateExclude = flight = entry;
+    }
+    const active = flight;
+    active.waiters++;
+    return new Promise<PrivateFolderState>((resolve, reject) => {
+      let settled = false;
+      const release = () => {
+        if (settled) return false;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        active.waiters--;
+        return true;
+      };
+      const onAbort = () => {
+        if (!release()) return;
+        if (active.waiters === 0) active.cancel.abort();
+        reject(signal.reason ?? new GitError("cancelled"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      active.promise.then(
+        value => { if (release()) resolve(value); },
+        error => { if (release()) reject(error); },
+      );
+    });
   }
 
   async ignored(path: string, signal?: AbortSignal): Promise<boolean | null> {
@@ -589,12 +649,14 @@ export class GitCarrier implements Carrier, Transport {
       const settings = await copy.bind(this.#wasOff, signal, this.#choice?.branch ?? this.#is.branch);
       this.#wasOff = false;
       const owner = this;
+      const folder = new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes);
+      await folder.initExclude();
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
         prepare: signal => owner.prepare(signal),
         get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
+        now: () => clock.now(), folder,
       });
       for (const path of this.#touched) exchange.touch(path);
       for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);

@@ -21,11 +21,6 @@
     padding-block-end: var(--orbit-kb);
   }
 
-  /* In the text of a note a form is as tight as the text; the room for a problem comes with the problem. */
-  [data-orbit-form] .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble {
-    display: none;
-  }
-
   /* The signs stand in the margin beside the first line, below each other: never over what the block shows. A finger has a long press instead. */
   .orbit-block > .orbit-root {
     position: relative;

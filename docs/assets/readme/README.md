@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The [English](../../../README.md) and [Simplified Chinese](../../../README.zh-CN.md) front pages and the wiki chapters use the pictures in this folder. The [MIT License](../../../LICENSE) covers the project’s code and documentation; it does not grant trademark rights. See the [trademark policy](../../../TRADEMARKS.md) and [attributions](../../../NOTICE.md).
+The [English](../../../README.md) and [Simplified Chinese](../../../README.zh-CN.md) front pages, the installation page and the wiki chapters use the pictures in this folder. The [MIT License](../../../LICENSE) covers the project’s code and documentation; it does not grant trademark rights. See the [trademark policy](../../../TRADEMARKS.md) and [attributions](../../../NOTICE.md).
 
 ## Plates
 
@@ -21,7 +21,7 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 | calendar-project | month, project page and statistics |
 | blocks | a form, a button, a heat map and a Mermaid diagram |
 | references | link cards, the citation picker, a bibliography and the note check |
-| export | the export dialog for PDF, Word and internal links |
+| export | the export dialog for PDF and for Markdown, with the list of what stays in the vault |
 | inbox-messages | the inbox, the message board and the list of mentions |
 | sync | the sync page, a conflict card and the edit history |
 | people-access | members and folder rules |
@@ -29,6 +29,7 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 | models-tools | accounts and cost limit, connected programs and logs |
 | layout | the split file list, a saved window layout and looks |
 | first-steps | the guide page and a module guide in progress |
+| first-window | the window that opens once on the very first start, on a computer and on a phone |
 
 ## Diagrams
 
@@ -56,12 +57,12 @@ The opening banner of each front page is hero-banner-en-light.svg, hero-banner-e
 
 ## Demonstration content
 
-The vault, the people, the notes, the tasks, the comments, the answers and the figures in the screenshots and plates were written for demonstration. They follow the autumn survey of an intertidal station; the notes, plot counts, charts, names and numbers in them are invented and have nothing to do with a real station or real people. The answers shown from AlphainO were prepared for the same demonstration. The Chinese pictures show a Chinese Obsidian and the English pictures an English one, with the same vault, the same people and the same story.
+The vault, the people, the notes, the tasks, the comments, the answers and the figures in the screenshots and plates were written for demonstration. They follow the autumn survey of an intertidal station; the notes, plot counts, charts, names and numbers in them are invented and have nothing to do with a real station or real people. Only the two papers in the bibliography of references are real, and they are cited as they were published: Paine and Levin 1981, Guichard and others 2003. The answers shown from AlphainO were prepared for the same demonstration. The Chinese pictures show a Chinese Obsidian and the English pictures an English one, with the same vault, the same people and the same story.
 
 ## How the pictures are made again
 
 The diagrams come from small Python drawing scripts, with one layout for all four files of a name. They are checked on GitHub’s light and dark grounds at 1200 px for overlap, clipping and contrast before they go in. The banner and the golden O are drawn from the Orbit Brand path with the letters turned into shapes, so every system shows the same shapes.
 
-The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data.
+The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data. One command takes all of them again in about ten minutes: `node Obsidian/orbit/test/pictures/take.ts`, followed by `zh` or `en` and the names of single plates if only those are wanted. It needs a Mac with Obsidian, Google Chrome and about 5 GB of free memory, and puts the finished plates into `pictures-taken/plates`.
 
 To change a picture, change its text or layout in the script, render the English and Chinese files in both colour schemes, and check them again at the width at which the page shows them.

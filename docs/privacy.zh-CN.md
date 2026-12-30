@@ -38,7 +38,7 @@ Git 团队中写入私密内容前的严格证明。在没有共享同步的 Git
 3. 仓库不是浅克隆（`--is-shallow-repository` 返回 `false`）；
 4. `git rev-list --all --reflog --full-history` 找不到任何涉及这两个私有目录的提交或引用日志记录。
 
-只要任何一项检查失败或结果未知，该 Git 团队中的私密内容写入就会被拒绝，并提示未写入任何私密内容。请保留完整克隆，不要破坏 Orbit 管理的忽略规则。
+如果只是缺少忽略规则，且索引和历史中都没有这两个目录的任何内容，Orbit 会自动补上规则：在这台电脑的 Git 目录里，向 `info/exclude` 写入一个标记区块；Git 不会提交或共享这个文件。随后重新执行同一套检查。如果仍有任何一项检查失败或结果未知，该 Git 团队中的私密内容写入就会被拒绝，并提示未写入任何私密内容。请保留完整克隆，不要破坏 Orbit 管理的忽略规则。
 
 托管的 `.gitignore` 区块。设置 Git 实时备份或共享 Obsidian 文件备份时，Orbit 会在 `.gitignore` 中写入从 `# BEGIN Orbit Sync: shared Obsidian files` 到 `# END Orbit Sync` 的标记区块（写入前先通过保护模块备份原文件）。该区块忽略私有目录和 `.obsidian/` 的大部分内容，只放行明确列出的共享 Obsidian 配置文件、已启用插件的构建文件、当前主题和已启用的 CSS 片段。不要把整个 `Orbit-Ob/` 加入忽略规则：共享记录需要 `Orbit-Ob/log/` 正常同步；若 `Orbit-Ob` 被 Git 忽略，预检会阻止切换。
 

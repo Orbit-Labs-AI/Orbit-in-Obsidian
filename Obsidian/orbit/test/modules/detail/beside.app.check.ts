@@ -1,10 +1,11 @@
 // Two items side by side, one held at the side, and a place in a note, in the real Obsidian: node test/modules/detail/beside.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const NOTE = "# Harbour\n\nThe first words.\n\n## Fees\n\n" + "A line about boats.\n\n".repeat(40) + "> [!note]- Rates\n> Nine of them pay double.\n\nThe night rate begins at ten. ^rate\n\n## After\n\nThe end.\n";
 const session = await openOrbitApp({ name: "beside", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE, "Other.md": "# Other\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "beside-"));

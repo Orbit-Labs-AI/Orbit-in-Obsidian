@@ -44,10 +44,6 @@
     block-size: auto;
   }
 
-  .orbit-advanced-help {
-    margin-block-start: 8px;
-  }
-
   .orbit-guide-help {
     display: grid;
     place-items: center;

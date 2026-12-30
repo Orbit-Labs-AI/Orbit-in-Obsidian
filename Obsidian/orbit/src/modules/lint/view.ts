@@ -44,7 +44,7 @@ const W = {
   problems: ["问题", "Problems"],
   countBroken: ["{n} 处错误", "{n} errors"],
   countHints: ["{n} 条建议", "{n} suggestions"],
-  more: ["更多操作", "More actions"],
+  more: ["更多", "More"],
   fixAll: ["全部修复同类 {n} 处", "Fix all {n} of this kind"],
   setAside: ["不再提示", "Stop showing"],
   repaired: ["已修复。", "Repaired."],

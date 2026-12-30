@@ -4,7 +4,13 @@ English | [简体中文](05-collaboration-comments-messages.zh-CN.md)
 
 Comments, mentions, messages, the inbox, notifications and activity carry the conversations around a note without changing the note itself. After this chapter you can start a thread on a sentence, ask a member or an agent a question, and follow what happens at each step. You can find everything that waits for you in one list, decide when Orbit may interrupt you, and read what happened while you were away. A comment keeps its place through changes with an anchor, a mention turns a name into a request, and a message carries words outside the note; only an agent that you pick starts to work with it. The inbox gathers what waits, notifications decide whether to interrupt you, and activity records it all.
 
-<!-- PLATE: inbox-messages -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: inbox-messages -->
+<p align="center">
+  <img src="../assets/readme/plate-inbox-messages-en.png" alt="Top left: the inbox of Qing Lin with seven items waiting: a result to accept, a vote, a review and four messages. Top right: the message board with the same four messages, grouped into today and yesterday. Bottom: the autumn report with a new comment in the margin; after @ a list offers AlphainO, the three members, three groups and everyone." width="100%"><br>
+  <em>Messages reach the inbox of the people they are meant for, and @ names a person, a group or an agent.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -53,7 +59,13 @@ sequenceDiagram
 
 ## Comments (`comment`)
 
-<!-- PLATE: discuss -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: discuss -->
+<p align="center">
+  <img src="../assets/readme/plate-discuss-en.png" alt="Left: a note with the bar “Yining Shen asks you to review this” and the button Approve above it, two marked passages, and the comments of Yining Shen and Mu Zhou in the margin beside them. Right: a vote on permanent quadrats with three options, the reasons for and against each, and two votes so far." width="100%"><br>
+  <em>Comments stand beside the passage they are about, a review waits above the note, and a vote keeps its reasons.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere.
 
@@ -203,6 +215,8 @@ The Inbox lists in the right sidebar everything that waits for you in one place,
 ### What waits
 
 It holds none of those matters itself: tasks, decisions, reviews, mentions, threads and messages tell it what waits. The list has **Waiting**, **Progress** and **Put away**. **Waiting** orders by due date first, then by how long an entry has waited; each row says who asks for what and until when, and a small dot marks what is unread. It carries tasks to accept and tasks due within three days or overdue, decisions to settle, notes to review or revise, mentions and broadcasts, threads, messages, and tasks given to you. **Progress** shows assignment updates, completed tasks and decision outcomes without adding waiting work. **Put away** holds what was snoozed or moved aside, with its count beside the name.
+
+The ribbon badge, the **Waiting** tab, the board’s waiting-count button and the page title menu show the same number: every entry in **Waiting**. Put-away, snoozed, finished and unseen entries count nowhere.
 
 Reading is not doing. Opening a row marks it read, except a mention from a note, whose preview never marks it read. An entry leaves **Waiting** only when its matter is done on any device. A new reply, another submission, an edited title or due date, or a day that has passed begins a new round, and the entry comes back unread even after it was put away.
 

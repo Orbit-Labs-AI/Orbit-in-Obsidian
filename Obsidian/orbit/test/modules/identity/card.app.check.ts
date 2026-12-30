@@ -1,8 +1,9 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
-const [shots] = process.argv.slice(2), NOTE = "Notes/Harbour.md";
+const { shots } = appCheckArgs(), NOTE = "Notes/Harbour.md";
 const TEAM = /\b(?:members?|colleagues?|teams?|sign[- ]?in)\b|成员|同事|团队|登录/i;
 const session = await openOrbitApp({ name: "identity-card", deadlineMs: 120_000, seedFiles: { [NOTE]: "# Harbour\n\nThe lighthouse needs paint.\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots);
