@@ -43,6 +43,32 @@ export const stepRowsProofs: readonly Proof[] = [
     assert.ok(Math.abs(seen.high - 60) <= 4 && seen.people <= 22 && seen.end <= 1, JSON.stringify(seen));
     assert.ok(Math.abs(seen.day) <= 1 && seen.whole && seen.gap >= 8 && seen.aligned <= 1, JSON.stringify(seen));
   } },
+  { name: "a phone keeps the project and source below a long task without narrowing its title", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.run(() => {
+      const tasks: Task[] = [{ id: "print", title: "Confirm the printing schedule with the workshop in Nantong before the winter holidays begin", status: "todo" }];
+      const chosen = orbit.state<string | null>(null);
+      orbit.stand("paper", () => orbit.stepRows<Task>({
+        ...orbit.uglyEntries("paper", tasks), chosen, other: id => ({ name: id }),
+        steps: [{ step: 1, tasks: ["print"], side: "here", meets: false }],
+        facts: [
+          { id: "project", name: ["项目", "Project"], width: 120, draw: () => orbit.h(orbit.EditableWord, { name: ["项目", "Project"], value: ["Project Beta", "Project Beta"], change: { turn() {} } }) },
+          { id: "files", name: ["笔记", "Note"], width: 120, draw: () => "Spec" },
+        ],
+      }), "width:334px");
+    });
+    await screen.rest(60);
+    const seen = await screen.run(() => {
+      const box = (part: string) => document.querySelector<HTMLElement>("#paper .orbit-step-rows-" + part)!;
+      const item = box("item").getBoundingClientRect(), name = box("title").getBoundingClientRect();
+      const project = box("fact").getBoundingClientRect(), note = box("fact:last-child").getBoundingClientRect();
+      return { right: item.right - name.right, below: Math.min(project.top, note.top) - name.bottom,
+        indent: project.left - name.left, gap: note.left - project.right, fits: note.right <= item.right + 1,
+        words: box("facts").innerText.replace(/\s+/g, " ") };
+    });
+    assert.ok(Math.abs(seen.right) <= 1 && seen.below >= -1 && Math.abs(seen.indent) <= 1, JSON.stringify(seen));
+    assert.ok(seen.gap > 0 && seen.fits && seen.words.includes("Project Beta") && seen.words.includes("Spec"), JSON.stringify(seen));
+  } },
   {
     name: "ugly.json U-006..U-014 renders nine steps with U-015 beside step 2, side by side at 760 px and stacked without overflow at 360 px",
     async run({ screen }) {

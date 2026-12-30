@@ -164,7 +164,7 @@
     .orbit-step-rows-belongs,
     .orbit-step-rows-more-text,
     .orbit-step-rows-ties,
-    .orbit-step-rows-facts[data-inline-facts] {
+    .orbit-step-rows-facts:has(> :nth-child(2)) {
       flex: 1 0 100%;
       max-inline-size: none;
       padding-inline-start: 24px;
