@@ -354,8 +354,6 @@ export function createWorkerBundlePlugin(dir = root) {
   return workerShimPlugin(dir, new Set());
 }
 
-export const receiver = "http://127.0.0.1:8411";
-
 export function packWorker(source: string) {
   const compressed = gzipSync(source, { level: 9 });
   const pairs = Math.ceil(compressed.length * 8 / 13);
@@ -403,7 +401,7 @@ function workerDataPlugin(dir: string, packed: Record<string, string>): Plugin {
   };
 }
 
-export async function compileBundle(dir = root, usage = false) {
+export async function compileBundle(dir = root, { usage, receiver } = buildOptions([])) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
@@ -485,14 +483,14 @@ function checkOutputs(files: Map<string, Buffer>) {
   validateOrbitManifest(JSON.parse(raw.toString()));
 }
 
-export async function buildPlugin(dir = root, usage = false) {
-  const { files } = await compileBundle(dir, usage);
+export async function buildPlugin(dir = root, options = buildOptions([])) {
+  const { files } = await compileBundle(dir, options);
   checkOutputs(files);
   return files;
 }
 
-export async function checkPlugin(dir = root, usage = false) {
-  const { files, metafiles } = await compileBundle(dir, usage);
+export async function checkPlugin(dir = root, options = buildOptions([])) {
+  const { files, metafiles } = await compileBundle(dir, options);
   checkOutputs(files);
   verifyNotices(dir, metafiles);
   return { files, parts: measureParts(metafiles[0]!) };
@@ -512,22 +510,30 @@ export function writeUsage(folder: string, { build, map }: NonNullable<Awaited<R
 
 export function buildOptions(args: string[]) {
   const { values } = parseArgs({ args, options: {
-    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
+    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" }, receiver: { type: "string" },
   } });
-  const distribution = values.distribution ?? (values.usage ? "direct" : "community");
+  const distribution = values.distribution ?? "community";
   if (distribution !== "direct" && distribution !== "community") throw new Error("Expected --distribution=community or --distribution=direct");
-  if (values.usage && distribution !== "direct") throw new Error("--usage is only for direct releases");
-  return { ...values, distribution, usage: values.usage ?? false };
+  if (!values.usage && values.receiver === undefined) return { ...values, distribution, usage: false, receiver: undefined };
+  if (distribution !== "direct" || !values.usage || !values.receiver) {
+    throw new Error("Usage reporting requires --distribution=direct --usage --receiver=HTTPS_URL");
+  }
+  const url = URL.parse(values.receiver);
+  if (!url || url.protocol !== "https:" || !/^https:\/\/[^/]/i.test(values.receiver) || /[\s\\?#]/.test(values.receiver)
+      || url.username || url.password) {
+    throw new Error("--receiver must be an HTTPS base URL without credentials, a query or a fragment");
+  }
+  return { ...values, distribution, usage: true, receiver: url.href.replace(/\/+$/, "") };
 }
 
 if (isEntryPoint(import.meta)) {
   const values = buildOptions(process.argv.slice(2));
   if (values.check) {
-    const { files, parts } = await checkPlugin(root, values.usage);
+    const { files, parts } = await checkPlugin(root, values);
     for (const [part, { bytes }] of [...parts].sort(([a], [b]) => a.localeCompare(b))) console.log(`${part}: ${bytes} bytes`);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes`);
   } else {
-    const { files, usage } = await compileBundle(root, values.usage);
+    const { files, usage } = await compileBundle(root, values);
     checkOutputs(files);
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });

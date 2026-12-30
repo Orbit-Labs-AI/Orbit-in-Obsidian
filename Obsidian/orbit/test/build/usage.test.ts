@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
-import { compileBundle, writeUsage } from "../../scripts/build.ts";
+import { buildOptions, compileBundle, writeUsage } from "../../scripts/build.ts";
 import { mapProblem, Places } from "../../server/telemetry/source.ts";
 import { isBuild } from "../../server/telemetry/store.ts";
 import { modules } from "../../src/modules/index.ts";
@@ -45,16 +45,19 @@ function unpackStrings(code: string) {
   return chunks.join("\n");
 }
 
+const receiver = "https://usage.example.invalid";
+const direct = buildOptions(["--distribution=direct", "--usage", `--receiver=${receiver}`]);
+
 test("the default bundle contains no sender, consent sentence, receiver or source map", { tags: ["telemetry.community-build"] }, async () => {
   const { files, metafiles } = await compileBundle();
   const text = unpackStrings(files.get("main.js")!.toString());
-  ok(!text.includes("127.0.0.1:8411") && !text.includes("sends its makers") && !text.includes("/v1/days") && !text.includes("telemetry.send"));
+  ok(!text.includes("127.0.0.1:8411") && !text.includes(receiver) && !text.includes("sends its makers") && !text.includes("/v1/days") && !text.includes("telemetry.send"));
   deepStrictEqual(metafiles.flatMap(meta => Object.keys(meta.inputs).filter(file => /^src\/(?:modules\/telemetry\/|contracts\/telemetry\.ts$|(?:modules|shared)\/usage\.ts$)/.test(file))), []);
   ok(!files.has("main.js.map"));
 });
 
 test("--usage keeps its map outside the plugin and describes every operation including undo", { tags: ["telemetry.community-build"] }, async t => {
-  const { files, metafiles, usage } = await compileBundle(undefined, true);
+  const { files, metafiles, usage } = await compileBundle(undefined, direct);
   const inputs = metafiles[0]!.outputs["dist/main.js"]!.inputs;
   const sender = Object.entries(inputs).filter(([name]) => /^src\/modules\/(telemetry\/|usage\.ts$)/.test(name))
     .reduce((bytes, [, file]) => bytes + file.bytesInOutput, 0);
@@ -63,7 +66,7 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   const code = files.get("main.js")!.toString();
   const text = unpackStrings(code);
   strictEqual(code[0], "\n");
-  ok(text.includes("127.0.0.1:8411") && text.includes("sends its makers") && text.includes("/v1/days"));
+  ok(text.includes(receiver) && !text.includes("127.0.0.1:8411") && text.includes("sends its makers") && text.includes("/v1/days"));
   ok(!files.has("main.js.map"));
   const folder = fixture(t, {});
   writeUsage(folder, usage);
@@ -88,7 +91,7 @@ test("a planted error points back to its source even with Obsidian text before l
     ].join("\n"),
   });
   linkDependencies(root);
-  const { files, usage } = await compileBundle(root, true);
+  const { files, usage } = await compileBundle(root, direct);
   ok(usage);
   const folder = fixture(t, {});
   writeUsage(folder, usage);
