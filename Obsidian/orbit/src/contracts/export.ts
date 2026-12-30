@@ -53,7 +53,7 @@ export const pdfCustomCss = setting({
 });
 
 /** What the program lends to the export: its two adapters, made when the export starts. `runs` hears of the export that runs, for scripts. */
-export interface ExportHost { open(): Promise<unknown>; runs(module: unknown): void }
+export interface ExportHost { open(checkCreation: (path: string) => void): Promise<unknown>; runs(module: unknown): void }
 export const exportHost = service<ExportHost>("export.host", { zh: "这里不能导出。", en: "Nothing can be exported here." });
 
 export const noNotes = { zh: "没有可导出的笔记。", en: "There are no notes to export." };
