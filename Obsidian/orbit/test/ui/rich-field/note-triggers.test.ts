@@ -6,6 +6,7 @@ import { StreamLanguage } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import type { EditorView } from "@codemirror/view";
 import type { App, Editor } from "obsidian";
+import { domHost } from "../dom-host.ts";
 import { installObsidianStub } from "./obsidian-stub.ts";
 import type { EditorCommand, InternalApp, SuggestList } from "../../../src/ui/rich-field/internals.ts";
 import type { Picked, Trigger } from "../../../src/ui/rich-field/types.ts";
@@ -426,6 +427,51 @@ test(
     triggers.close();
   },
 );
+
+for (const end of ["pointercancel", "pointerup", "blur"] as const) test(`the next search stays still during a press and resumes in order after ${end}`, { tags: ["editor.insert-menu"] }, async t => {
+  const dom = domHost(), fake = makeFakeView("@Al", 3), list = new Triggers({ workspace: {} } as App);
+  t.after(() => { list.dispose(); dom.dispose(); });
+  const menu = dom.win.document.createElement("div"), target = dom.win.document.createElement("div");
+  target.className = "suggestion-item";
+  menu.appendChild(target);
+  dom.win.document.body.appendChild(menu);
+  Object.assign(list, { suggestEl: menu });
+  const suggestions = (list as unknown as SuggestList).suggestions!;
+  const shown = () => (suggestions.values as { item: string }[]).map(row => row.item);
+  const pointer = (type: string, pointerId = 1) => target.dispatchEvent(new dom.win.PointerEvent(type, {
+    pointerId, isPrimary: true, button: 0, bubbles: true,
+  }));
+  const late = Promise.withResolvers<readonly string[]>(), pending = end === "blur";
+  list.add<string>({
+    id: "mention.at", opens: "@",
+    find: ({ query }) => query === "Al" ? ["Alice", "AlphainO"] : pending ? late.promise : { items: ["Alan"], more: late.promise },
+    show() {}, text: name => "@" + name,
+  });
+  assert.ok(list.onTrigger({ line: 0, ch: 3 }, fake.editor));
+  suggestions.setSuggestions!(await list.getSuggestions());
+  suggestions.setSelectedItem!(1);
+  if (!pending) pointer("pointerdown");
+  fake.view.dispatch({ changes: { from: 3, insert: "a" }, selection: { anchor: 4 } });
+  assert.ok(list.onTrigger({ line: 0, ch: 4 }, fake.editor));
+  const update = Promise.resolve(list.getSuggestions()).then(rows => suggestions.setSuggestions!(rows));
+  if (pending) pointer("pointerdown");
+  late.resolve(pending ? ["Alan", "Alana"] : ["Alana"]);
+  pointer("pointercancel", 2);
+  await new Promise<void>(done => queueMicrotask(done));
+  assert.deepEqual(shown(), ["Alice", "AlphainO"]);
+  assert.equal(suggestions.selectedItem, 1);
+  if (end === "blur") dom.win.dispatchEvent(new dom.win.Event("blur"));
+  else pointer(end);
+  if (end === "pointerup") {
+    await Promise.resolve();
+    assert.deepEqual(shown(), ["Alice", "AlphainO"], "pointerup still precedes the native click");
+    dom.flushFrames();
+  }
+  await update;
+  await Promise.resolve();
+  assert.deepEqual(shown(), ["Alan", "Alana"]);
+  assert.equal(fake.getState().doc.toString(), "@Ala");
+});
 
 test(
   "Space never chooses in the list, choosing never starts anybody, and Mod+Enter without trigger.now only closes",

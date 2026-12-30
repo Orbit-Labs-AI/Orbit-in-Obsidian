@@ -1,9 +1,61 @@
-import { effect, untracked, type ReadonlySignal } from "@preact/signals";
+import { effect, Signal, untracked, type ReadonlySignal } from "@preact/signals";
 import type { Clock } from "./draft.ts";
 import type { Size } from "./place.ts";
 
 export type Win = Window & typeof globalThis;
 export type End = () => void;
+
+type Movable = {
+  readonly parentNode?: ParentNode | null;
+  readonly ownerDocument?: { readonly defaultView?: unknown } | null;
+  onWindowMigrated?(run: () => void): End | void;
+};
+
+const windowOf = (element: Movable) => element.ownerDocument?.defaultView as Win | null | undefined;
+
+/** Moving a whole leaf can skip the root's migration hook. Watch only the links to its ancestors, not edits inside the view. */
+function watchWindow(element: Movable, wake: () => void): End {
+  let observer: MutationObserver | undefined;
+  const follow = () => {
+    observer?.disconnect();
+    const win = windowOf(element);
+    if (!element.parentNode || !win?.MutationObserver) return;
+    const path = new Set<Node>();
+    observer = new win.MutationObserver(records => {
+      for (const record of records) for (const node of record.removedNodes) if (path.has(node)) return moved();
+    });
+    for (let node = element as Node; node.parentNode; node = node.parentNode) {
+      path.add(node);
+      observer.observe(node.parentNode, { childList: true });
+    }
+  };
+  const moved = () => { follow(); wake(); };
+  const release = element.onWindowMigrated?.(moved);
+  follow();
+  return () => { observer?.disconnect(); release?.(); };
+}
+
+export class ElementWindow extends Signal<Win> {
+  readonly #element: Movable;
+
+  constructor(element: Movable) {
+    const win = windowOf(element);
+    if (!win) throw new Error("Expected an element in a window");
+    let release: End | undefined;
+    super(win, {
+      watched() { release = watchWindow(element, () => this.peek()); },
+      unwatched() { release?.(); release = undefined; },
+    });
+    this.#element = element;
+  }
+
+  override get value() {
+    const win = windowOf(this.#element);
+    if (win) super.value = win;
+    return super.value;
+  }
+}
+
 /** Where something lives: the window it is in now, the clock, and who hears of errors. */
 export type Around = { readonly win: ReadonlySignal<Win>; readonly clock: Clock; report(error: unknown): void };
 
@@ -165,7 +217,10 @@ export class Life {
   seen(element: Element, run: (seen: boolean) => void, within?: number | string | { readonly root?: Element | null; readonly rootMargin?: string }): End {
     return this.#inWindow(win => {
       const options = typeof within === "number" ? { rootMargin: `${within}px` } : typeof within === "string" ? { rootMargin: within } : within;
-      const watch = new win.IntersectionObserver(entries => { const last = entries.at(-1); if (last) this.#safely(() => run(last.isIntersecting)); }, options);
+      const watch = new win.IntersectionObserver(entries => {
+        const last = entries.at(-1);
+        if (last && !this.ended && this.#around.win.peek() === win) this.#safely(() => run(last.isIntersecting));
+      }, options);
       watch.observe(element);
       return () => watch.disconnect();
     });

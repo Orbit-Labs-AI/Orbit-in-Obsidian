@@ -391,6 +391,11 @@
     gap: 8px;
   }
 
+  .orbit-setting-state-says[data-place] {
+    display: flex;
+    white-space: nowrap;
+  }
+
   .orbit-setting-state-sign {
     flex: none;
     display: grid;

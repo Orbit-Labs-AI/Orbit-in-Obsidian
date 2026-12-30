@@ -65,12 +65,34 @@
     max-inline-size: 100%;
   }
 
-  @media (hover: hover) {
-    .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern > .orbit-sentence-pattern-place > .orbit-unfolding-action {
-      position: static;
-      inset: auto;
-      opacity: 1;
-      background: none;
-    }
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern:has(.orbit-button) {
+    flex: 0 1 auto;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-sentence-pattern:has(> :only-child) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    max-inline-size: none;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern-place:first-child {
+    min-inline-size: 0;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern-place:has(> .orbit-unfolding-action) {
+    flex: none;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-button {
+    margin-inline-start: 0;
+    padding-inline: 0;
+    max-inline-size: 100%;
+  }
+
+  .orbit-thread-foot .orbit-sentence-pattern .orbit-button-words {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

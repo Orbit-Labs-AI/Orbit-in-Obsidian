@@ -207,18 +207,27 @@
     overflow-y: visible;
   }
 
-  .orbit-list :is(.orbit-list-fact, .orbit-list-cell) .orbit-sentence-pattern:has(.orbit-time) {
+  .orbit-list-name > .orbit-list-after:has(> .orbit-sentence-pattern) {
+    flex: none;
+    max-inline-size: calc(100% - 8em);
+  }
+
+  :is(.orbit-list-after, .orbit-list-fact, .orbit-list-cell) > .orbit-sentence-pattern {
     display: flex;
     align-items: center;
     white-space: pre;
   }
 
-  .orbit-list .orbit-sentence-pattern:has(.orbit-time) > :first-child {
+  .orbit-list-after > .orbit-sentence-pattern > :first-child {
+    flex-shrink: 99999;
+  }
+
+  :is(.orbit-list-after, .orbit-list-fact, .orbit-list-cell) > .orbit-sentence-pattern > * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .orbit-list .orbit-sentence-pattern > :has(> .orbit-time),
+  .orbit-list .orbit-sentence-pattern > :has(> .orbit-time, > .orbit-proof-mark),
   .orbit-list-under > .orbit-list-fact:has(.orbit-sentence-pattern .orbit-time) + .orbit-list-fact {
     flex: none;
   }
@@ -292,6 +301,22 @@
     padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
   }
 
+  .orbit-list[data-preview] .orbit-list-line[data-kind="row"]:not(:has(> .orbit-list-under)) {
+    grid-template-rows: minmax(var(--orbit-row), auto);
+  }
+
+  .orbit-list[data-preview] .orbit-list-line:has(> .orbit-list-under) {
+    align-content: start;
+  }
+
+  .orbit-list[data-preview] .orbit-list-more > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    max-inline-size: 720px;
+  }
+
   .orbit-list-line[data-kind="group"] {
     min-block-size: 0;
     padding-block: 24px 4px;
@@ -322,17 +347,19 @@
   }
 
   @media (hover: hover) {
-    @container orbit (inline-size >= 510px) {
-      .orbit-page-body .orbit-list[data-picks],
-      .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
-        --orbit-pick: 0px;
-      }
+    .orbit-page-body .orbit-list[data-picks],
+    .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
+      --orbit-pick: 0px;
+    }
 
-      .orbit-page-body .orbit-list .orbit-stem-pick {
-        inset-inline-start: -32px;
-        inline-size: 14px;
-        block-size: 14px;
-      }
+    .orbit-page-body .orbit-list .orbit-stem-pick {
+      inset-inline-start: calc(-1 * var(--orbit-page-edge));
+      inline-size: 14px;
+      block-size: 14px;
+    }
+
+    .orbit-page:has(.orbit-list[data-folds][data-picks]) {
+      --orbit-page-edge: 32px;
     }
 
     .orbit-list-counts > .orbit-button {

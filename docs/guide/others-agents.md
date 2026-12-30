@@ -8,7 +8,7 @@ Keep private information out of the request. People with access to the shared fi
 
 ## Say who may ask your agents
 
-Only the built-in AlphainO accepts other members’ requests. First [confirm both devices](join.md#have-your-device-confirmed) and [allow requests](agents.md#see-your-agents) on the receiving computer.
+Only the built-in AlphainO accepts other members’ requests. First [confirm both devices](join.md#have-your-device-confirmed). On the receiving computer, open Identity and devices and choose [Allow requests](agents.md#see-your-agents) beside AlphainO.
 
 When **Your approval is needed** appears below a comment or message, work hasn’t started. Check the sender and the question. You pay for any model use.
 
@@ -26,7 +26,7 @@ To let your agent use a sentence in an answer, you don’t need to share the who
 
 In a comment or reply, type `@` and select the agent. In a message, check the recipients or select it with `@` outside quotes and code. Pasting a name doesn’t send a request. Check the owner and device. If the same agent appears on two devices, remove the conflicting picks and choose one.
 
-Check the payer above the send button. Choose a model and thinking level where offered. In a comment, **Don’t ask it, keep only the name** leaves a mention without a request. The first time you ask that member’s agent on that device by comment or message, check the text and who pays, then press **Send request**. The agent can read the shared thread and related material, but private quotes stay out even in a shared note.
+Check the payer above the send button. Choose a model and thinking level where offered. In a comment, **Don’t ask for an answer** leaves a mention without a request. The first time you ask that member’s agent on that device by comment or message, check the text and who pays, then press **Send request**. The agent can read the shared thread and related material, but private quotes stay out even in a shared note.
 
 In a shared note, pick one colleague’s agent with `@` or choose it in **Ask an agent here**. Check the question and press **Send**. The team can read the question and answer in a comment on that paragraph. If you also picked your own agent, it answers below the paragraph. In a private note, **Ask by message** opens the message composer for that agent without copying the note.
 

@@ -9,7 +9,14 @@ const ROOM = 800;
 /** Where a window of this height stands in a room of ROOM: a little above the middle. */
 const standing = (height: number) => 0.4 * (ROOM - height);
 
-test("a window whose body arrives late stands in the room again instead of hugging its lower edge", async t => {
+for (const [name, event] of [
+  ["a window whose body arrives late stands in the room again instead of hugging its lower edge", null],
+  ["a focused, prefilled field does not pin a growing window", "focus"],
+  ["an editor placeholder does not pin a growing window", "placeholder"],
+  ["a growing window stays put once somebody typed", "input"],
+  ["a growing window stays put during composition", "compositionstart"],
+  ["a growing window stays put after a paste", "paste"],
+] as const) test(name, async t => {
   const env = domHost();
   t.after(env.dispose);
   const win = env.win as unknown as Record<string, unknown>;
@@ -18,7 +25,9 @@ test("a window whose body arrives late stands in the room again instead of huggi
   const body = state(40);
   const layer = openDialog(env.ground, env.life, {
     key: "late:body", title: ["晚到的正文", "A body that arrives late"], start: {},
-    draw: () => createElement("div", { style: { height: `${body.value}px` } }),
+    draw: () => createElement("div", { style: { height: `${body.value}px` } },
+      event === "placeholder" ? createElement("div", { contenteditable: "true", tabIndex: 0 }, "Write here")
+        : event && createElement("input", { value: "Guide" })),
   });
   assert.ok(layer?.open);
   const frame = env.dom.document.querySelector<HTMLElement>(".orbit-dialog")!;
@@ -32,8 +41,20 @@ test("a window whose body arrives late stands in the room again instead of huggi
   };
   await settle();
   assert.ok(Math.abs(top() - standing(frame.offsetHeight)) <= 8, `at first: top ${top()} of a window of ${frame.offsetHeight}`);
-  body.value = 500;
+  const before = top();
+  const editing = event === "input" || event === "paste" || event === "compositionstart";
+  if (event) {
+    const field = frame.querySelector<HTMLElement>("input, [contenteditable]")!;
+    field.focus();
+    assert.ok(env.dom.document.activeElement === field);
+    if (editing) {
+      field.dispatchEvent(new env.win.Event(event, { bubbles: true }));
+      field.blur();
+    }
+  }
+  body.value += 300;
   await settle();
-  assert.ok(frame.offsetHeight >= 500, `the body of 500 px is in the window, got ${frame.offsetHeight}`);
+  assert.ok(frame.offsetHeight >= body.value, `the body is in the window, got ${frame.offsetHeight}`);
+  if (editing) return assert.equal(top(), before);
   assert.ok(Math.abs(top() - standing(frame.offsetHeight)) <= 8, `afterwards: top ${top()} of a window of ${frame.offsetHeight}`);
 });

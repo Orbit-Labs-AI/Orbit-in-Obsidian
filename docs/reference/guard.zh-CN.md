@@ -782,7 +782,7 @@
 | `obsidianSync` | `object` | 是 | — |
 | `none` | `object` | 是 | — |
 | `held` | `array<object> (<= 200)` | 是 | — |
-| `counts` | `array<object> (<= 15)` | 是 | — |
+| `counts` | `array<object> (<= 16)` | 是 | — |
 | `setup` | `object \| null` | 是 | — |
 | `waiting` | `array<object> (<= 2)` | 是 | — |
 
@@ -815,6 +815,7 @@
 | `verified` | `boolean \| null` | 是 | — |
 | `administrator` | `string (<= 120) \| null` | 是 | 成员编号或已确认的 GitHub 登录名 |
 | `canBegin` | `boolean` | 否 | — |
+| `waitingForRoster` | `enum: team \| takeover` | 否 | — |
 | `founders` | `array<string (<= 120)> (<= 100)` | 否 | — |
 | `maintains` | `boolean \| null` | 是 | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | 是 | — |

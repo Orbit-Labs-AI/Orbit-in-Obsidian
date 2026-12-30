@@ -556,7 +556,7 @@ test("UI: comments part includes message, delivery.on-message renders remote sta
   const text = slot.textContent ?? "";
   assert.match(text, /AlphainO/i);
   assert.match(text, /High/i, "remote agent line displays editable thinking level");
-  const leaveBtn = [...slot.querySelectorAll("button")].find(b => /leave|keep only/i.test(b.textContent ?? ""));
+  const leaveBtn = [...slot.querySelectorAll("button")].find(b => b.textContent?.trim() === "Don’t ask for an answer");
   assert.ok(leaveBtn, "recipient-picked agent line offers Leave out button");
   leaveBtn.click();
   assert.equal(leftOut, true, "clicking Leave out removes agent from called list");
@@ -685,6 +685,10 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
   }
   assert.match(draft.el.textContent ?? "", /Ask Alice to reply/);
   assert.match(draft.el.textContent ?? "", /Invite Alice to co-send/);
+  const expanded = draft.el.querySelector(".orbit-composer-under > p")!.textContent ?? "";
+  assert.match(expanded, /^Readers: /);
+  assert.match(expanded, /AlphainO/);
+  assert.match(expanded, /(?:^|, )Alice(?:,|$)/, "an invited reader outside To must be named");
   draft.close();
   await flush();
   assert.equal([...bob.orbit.me.all(messages)].length, 0);
@@ -693,11 +697,12 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
   const d1 = await openCompose("Read this later without waking");
   assert.match(d1.el.textContent ?? "", /Ask for a reply/);
   assert.match(d1.el.textContent ?? "", /Invite co-senders/);
-  assert.match(d1.el.textContent ?? "", /Readers:/);
+  assert.equal(d1.el.querySelector(".orbit-composer-under > p")?.textContent, "Only the recipients can read it.");
+  assert.match(d1.el.textContent ?? "", /Advanced settings: Days on the message board(?!\.)/);
   assert.doesNotMatch(d1.el.textContent ?? "", /Starts no agent/);
   const askSlot1 = d1.el.querySelector<HTMLElement>('[data-slot="ask"]');
   assert.ok(askSlot1 && /AlphainO/i.test(askSlot1.textContent ?? ""), "ask slot lists picked agent before Send");
-  const leaveBtn = [...askSlot1.querySelectorAll("button")].find(b => /leave|keep only/i.test(b.textContent ?? ""));
+  const leaveBtn = [...askSlot1.querySelectorAll("button")].find(b => b.textContent?.trim() === "Don’t ask for an answer");
   assert.ok(leaveBtn, "Leave out button shown in ask slot");
   leaveBtn.click();
   await flush();

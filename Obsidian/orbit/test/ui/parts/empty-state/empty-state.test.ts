@@ -8,12 +8,12 @@ import { domHost } from "../../dom-host.ts";
 const nothing = () => {};
 const exit: EmptyExit = { label: ["清除筛选", "Clear filters"], onPress: nothing };
 
-test("only the empty state fills its exit; a recovery state offers it quietly beside the act of its page", t => {
-  for (const [kind, tone] of [["empty", "main"], ["filtered", "quiet"], ["off", "quiet"], ["locked", "quiet"], ["elsewhere", "quiet"]] as const) {
+test("an empty or switched-off page fills its main exit; secondary recovery actions stay quiet", t => {
+  for (const [kind, tone, density = "page"] of [["empty", "main"], ["filtered", "quiet"], ["off", "main"], ["off", "quiet", "inline"], ["locked", "quiet"], ["elsewhere", "quiet"]] as const) {
     const env = domHost();
     const root = env.win.document.createElement("div");
     env.win.document.body.append(root);
-    const mounted = mount(env.host, root, () => createElement(EmptyState, { kind, reason: ["这里没有内容。", "Nothing here."], primary: exit }));
+    const mounted = mount(env.host, root, () => createElement(EmptyState, { kind, density, reason: ["这里没有内容。", "Nothing here."], primary: exit }));
     env.flushFrames();
     assert.equal(root.querySelector("button")?.getAttribute("data-tone"), tone, kind);
     mounted.end();

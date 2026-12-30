@@ -14,7 +14,7 @@ A table in a Markdown note can supply both the latest figures and a chart. Chang
 
 ## The modules of this chapter
 
-| Module | What it does | Optional | Guide |
+| Module | What it does | Can you turn it off? | Guide |
 | --- | --- | --- | --- |
 | [Document model (`docmodel`)](#document-model-docmodel) | Locates blocks and checks proposed edits against the note you read. | No; always on | — |
 | [Notes and files (`document`)](#notes-and-files-document) | Tracks files across moves and renames, checks filenames and sets the scan area. | No; always on | [Keep files in order](../guide/files.md) |
@@ -52,17 +52,19 @@ flowchart TD
 
 ## Document model (`docmodel`)
 
-The document model works behind the scenes. It identifies an ordered tree of blocks so an edit can target one passage. It distinguishes ordinary text from literal sections such as code, formulas, comments and properties, and preserves byte order marks and Windows line endings.
+The document model works behind the scenes. It reads a note as an ordered tree of blocks, so that an edit can target one passage. It tells ordinary text from code, formulas, comments and properties, and it preserves the byte order mark and Windows line endings of a file.
 
-Suppose an agent reads a paragraph and you edit it before the agent replies. Use the version and block location from that read. A unique block ID written by an author can identify a block without the version. Orbit refuses ambiguous targets, and rejects changes that require an exact match when the text differs. A successful patch is one undo step and returns the edits needed to reverse it; a retried write can return no inverse edits if the note changed again. Automatic updates to dates, authors and moved links stay out of your typing history.
+Suppose an agent reads a paragraph and you change it before the agent replies. The agent's edit names the version it read and the location of the block. Orbit therefore notices that the text is different, and refuses an edit that requires the original wording. A block can also be named by a unique ID that its author wrote; then no version is needed. If the target is not clear, Orbit refuses the edit.
 
-A note button cannot edit a managed vote, review or task section directly. It must use the corresponding module’s operation. A streaming agent reply appears first in a preview below the target block. Orbit checks editing rights at the start and again before writing. A run that reads a private note may write only where that person alone can read.
+A successful edit is one undo step and returns what is needed to reverse it. If a finished write is repeated after the note has changed again, that part of the answer can be empty. Automatic updates to dates, authors and moved links stay out of your typing history.
 
-When Orbit displays external Markdown, it does not give it vault access, run active HTML or load media. An error in one block does not prevent adjacent blocks from displaying.
+A button in a note cannot edit a vote, review or task section that a module manages; it has to use that module’s operation. While an agent writes its reply, the text appears in a preview below the target block. Orbit checks the right to edit at the start and again before writing. A run that has read a private note may write only where that same person alone can read.
+
+When Orbit displays Markdown from outside, that text gets no access to the vault, its HTML is not run and no media is loaded. An error in one block does not prevent adjacent blocks from displaying.
 
 ### What an agent can do
 
-For a long note, read the outline first, then the sections you need. The block read includes unsaved editor text. Use that read’s version and locations for the edit, even if you started with a line excerpt.
+For a long note, read the outline first and then the sections you need. Reading by block includes text that is not saved yet. Before an edit, always read the block, even after reading an excerpt by line, and use the version and location from that reading.
 
 | Purpose | Operations |
 | --- | --- |
@@ -83,7 +85,7 @@ In a team you can choose co-authors here. If the team uses 7 properties with aut
 
 ### Moving an open note
 
-When you move or rename an open note, Orbit keeps the tab, cursor position and undo history, updates indexed links and lists links it cannot repair. Private paths stay out of shared file identifiers. Even before a file has an identifier, Orbit treats an open private file as private.
+When you move or rename an open note, Orbit keeps the tab, cursor position and undo history, updates indexed links and lists links it cannot repair. Private paths stay out of shared file identifiers. An open private file is treated as private even before it has an identifier.
 
 ### What an agent can do
 
@@ -97,7 +99,7 @@ See the [notes and files reference](../reference/document.md).
 
 ### Alone and on a phone
 
-A personal workspace has no team co-authors, owners or reviewers to select. If you use Obsidian Sync in a personal workspace, it can carry moved files to phones and tablets; Orbit does not require it and does not offer it as a team transport. On computers, Orbit can recognize renames during a Git sync.
+A personal workspace has no team co-authors, owners or reviewers to select. If you use Obsidian Sync there, it can carry moved files to phones and tablets. Orbit does not require it, and team workspaces do not use it. On computers, Orbit can recognize renames during a Git sync.
 
 ## Editor (`editor`)
 
@@ -120,9 +122,11 @@ The shortcuts do not interrupt text composition with an input method.
 
 ### Drafts and simultaneous edits
 
-Unsent drafts are stored on this device and survive window closures and restarts. Nothing is sent automatically. **Open unsent drafts** lets you resume, copy or delete a draft. **Undo** reverses deletion. A device keeps up to 200 drafts and clears closed drafts after 90 days of use without changes. At 200 drafts, saving a new closed draft may replace the oldest closed one; if all 200 drafts are open, Orbit cannot save another.
+Unsent drafts are stored on this device and survive closing the window or restarting. Nothing is sent automatically. **Open unsent drafts** lets you resume, copy or delete a draft, and **Undo** brings a deleted one back.
 
-Edits from another device or program merge without moving the cursor or adding an undo step if they affect different text. For overlapping edits, compare the other version below the field, then choose **Keep mine** or **Take theirs**. If the native editor is unavailable, Orbit reports the missing support and uses a plain Markdown field with preview.
+A device keeps up to 200 drafts. A closed draft is cleared after 90 days of use without changes. When the limit is reached, a new draft replaces the oldest closed one; if all drafts are still open, Orbit cannot save another.
+
+If another device or program changes a different part of the text, Orbit merges the edit without moving your cursor or adding an undo step. For overlapping edits, compare the other version below the field, then choose **Keep mine** or **Take theirs**. If Obsidian's own editor cannot be used, Orbit says what is missing and offers a plain Markdown field with preview.
 
 ### What an agent can do
 
@@ -140,7 +144,7 @@ In a personal workspace, simultaneous edits can come from your other devices or 
 
 ## Block reuse (`compose`)
 
-Moving a section by hand can leave its footnotes, links and discussions behind. To keep them together, use the selection menu for a passage. To join notes, select several notes in the file explorer or run **Join notes…** and add another note; on one note’s file menu, **Split at headings…** splits it. The commands also appear in the command palette. On desktop you can drag the selection handle at the top of a note.
+Moving a section by hand can leave its footnotes, links and discussions behind. The commands below keep them together. For a passage, use the selection menu; to split a note, its file menu; to join notes, select several in the file explorer. All commands are also in the command palette. On desktop you can also drag the selection handle at the top of a note.
 
 - **Move to another note…** searches notes and headings together, with the last destination first. Enter a new title to extract the selection into a new note. **Leave in place after extract** controls whether the original location stays empty, links to the new note or shows the live text.
 - **Split at headings…** checks every filename first, then splits at the chosen heading level and leaves links in the original.
@@ -150,9 +154,17 @@ To reuse a passage without moving it, choose **Show in another note…**. A **Li
 
 ### If a move is interrupted
 
-Orbit writes to the destination before removing text from the source and records its progress on this device. After a restart, it checks both notes. If the source is unchanged it can finish the move. If someone edited the source, it keeps both copies for inspection.
+Orbit writes to the destination before it removes text from the source, and records its progress on this device. After an interruption, it checks both notes at the next start.
 
-Footnotes and link definitions move with the passage. Orbit renames conflicting definitions, keeps those still in use at the source and leaves a link behind if an incoming link cannot be updated, even if you chose to leave nothing.
+```mermaid
+flowchart LR
+    A[Text written to the destination] --> B{Source changed since?}
+    B -->|No| C[Text removed from the source]
+    B -->|Yes| D[Both copies kept for you to check]
+    C --> E[Undo is offered]
+```
+
+Footnotes and link definitions move with the passage. Orbit renames definitions that clash and keeps those the source still uses. If a link to the passage cannot be updated, Orbit leaves a link in the old place, even if you chose to leave nothing.
 
 A discussion follows only if its entire passage moves between shared notes. Tasks follow by ID or a unique matching line. Private discussions and tasks stay put. Neither moving nor undoing posts replies or wakes agents.
 
@@ -174,9 +186,9 @@ Personal workspaces have no shared team discussions to move. On phones and table
 
 ## Component framework (`component`)
 
-Interactive blocks in Orbit look alive inside Obsidian yet stay readable plain text on disk. The component framework has no page of its own; it defines one set of rules so every module's block draws consistently in Live Preview, Reading view, hover popovers and Canvas cards, renders cleanly in exports, and returns plain text to agents. It also arranges callouts inside a `multi-column` callout side by side when there is space, and keeps reading legacy vote, choice and permissions blocks from earlier Orbit builds without rewriting old notes.
+An interactive block, such as a chart or a form, works inside Obsidian and is still readable plain text in the file. The component framework makes sure of that and has no page of its own. It sets the rules by which the blocks of every module are drawn in Live Preview, Reading view, hover previews and canvas cards, become static in exports and reach agents as plain text. It also places the callouts inside a `multi-column` callout side by side when there is room. Vote, choice and permission blocks from earlier Orbit versions are still displayed, without rewriting the notes.
 
-Below is the plain Markdown behind a live chart block. Even without Orbit, the data table stays ordinary Markdown and the block lines explain what the chart draws:
+This is the Markdown behind a chart. Without Orbit, the table is still an ordinary table, and the lines of the block say what the chart shows:
 
 ~~~~markdown
 | Zone | Barnacles |
@@ -191,25 +203,31 @@ as: bars
 ```
 ~~~~
 
-### Safe presses, drafts and freezing
+### Forms and buttons
 
-Suppose you fill half of an in-note form to append a survey row, switch notes, or Obsidian quits mid-submit. Half-filled form drafts save letter by letter on this device (hidden from agents), follow the form across note moves, and prevent an older view from overwriting newer words. Every press requires a person's own click or tap, verifies that the block and target table have not changed since drawing, and carries a request key so a double press writes once. If the app closes before confirmation and Orbit cannot tell whether the row landed, the form asks once with **Already there** and **Not there, add again** instead of guessing.
+What you enter in a form is saved on this device as you type. It is hidden from agents and stays with the form when the note moves. An older view of the same form cannot overwrite newer words.
 
-Off-screen blocks pause subscriptions and hold their last height until within one screen of the view, so long notes do not jump, and typing elsewhere in the note triggers zero redraws. When a block contains a line Orbit cannot understand, the framework highlights that line with a plain explanation and a direct fix button. Choosing **Turn into text** replaces any block with its current plain Markdown snapshot in one step of **Undo**.
+A button or form acts only when a person clicks or taps it. Before writing, Orbit checks that the block and its table have not changed since they were drawn, and a double click writes only once. If Obsidian closes before the result is certain, the form asks you to look at the table and choose **Already there** or **Not there, add again**.
+
+### Long notes and faulty lines
+
+Blocks far outside the visible part of a note stop updating and keep their height, so the note does not jump. Typing elsewhere in the note does not redraw them. If Orbit cannot understand a line in a block, it marks the line, explains the problem and offers a repair.
+
+**Turn into text** replaces a block with its current content as plain Markdown. One **Undo** brings the block back.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Discover available block kinds and validate syntax | `component.list-kinds`, `component.check` |
-| Read a frozen snapshot or turn a block into text | `component.get`, `component.to-text` |
-| Append one verified row to a note table | `component.add-row` |
+| List the available kinds of block and check syntax | `component.list-kinds`, `component.check` |
+| Read a static copy or turn a block into text | `component.get`, `component.to-text` |
+| Append one checked row to a table in a note | `component.add-row` |
 
-Full fields and refusal codes are in the [component framework reference](../reference/component.md), with walkthroughs in [Put live parts into a note](../guide/live-parts.md).
+The [component framework reference](../reference/component.md) lists all fields and refusal codes, and [Put live parts into a note](../guide/live-parts.md) shows the steps.
 
 ### Alone and on a phone
 
-When working alone, `component.list-kinds` hides team-only block kinds, and decision blocks in a note let you settle the choice yourself without voters (see [Chapter 3](03-tasks-board-workflow.md#decisions-decision)). Multi-column callouts stack into one column on narrow phone screens.
+In a personal workspace, `component.list-kinds` leaves out blocks meant for teams. In a decision block you settle the question yourself, without voters (see [Chapter 3](03-tasks-board-workflow.md#decisions-decision)). On a narrow phone screen, the callouts of a multi-column callout stand below each other.
 
 ## Interactive blocks (`genui`)
 
@@ -221,79 +239,105 @@ When working alone, `component.list-kinds` hides team-only block kinds, and deci
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Built on top of the component framework, this module supplies the everyday interactive blocks you can drop into any note using readable key-value lines inside an `orbit` fence:
+Interactive blocks put charts, key figures, a table of contents, buttons and forms into a note. Each is written as a few readable lines in an `orbit` code block.
 
-- **Chart**: draws up to 120 table rows or 120 periods, with up to 5 series, from a table in the note or from workspace statistics (see [Chapter 3](03-tasks-board-workflow.md#statistics-metrics)) as bars, lines or a heatmap. It reports any omitted rows or periods.
-- **Numbers**: places up to 6 figures from a table or statistics side by side, each with its meaning and an optional target when showing a single figure.
-- **Contents**: renders a table of contents that tracks the note's headings to a chosen depth and jumps directly to each line.
-- **Button**: binds one button to an operation opened to notes and writes out the exact action beside it before you press, confirming consequential actions that leave the vault or wake another person's agent.
-- **Form**: derives input fields automatically from the columns of the table above (or from a declared operation) and shows no submit button until the target is valid.
+| Block | What it does |
+| --- | --- |
+| **Chart** | Draws bars, lines or a heatmap from a table in the note or from workspace statistics (see [Chapter 3](03-tasks-board-workflow.md#statistics-metrics)). It takes up to 120 rows or periods and 5 series and says what it leaves out. |
+| **Numbers** | Shows up to 6 figures from a table or from statistics side by side, each with its meaning. A single figure can have a target. |
+| **Contents** | Lists the headings of the note down to a chosen level and jumps to each of them. |
+| **Button** | Runs one operation that is open to notes. The text beside it says exactly what will happen. If the action leaves the vault or wakes another person's agent, you confirm it first. |
+| **Form** | Takes its fields from the columns of the table above or from an operation. The submit button appears only when the target is valid. |
 
-You do not have to memorize block syntax. Type `/` in a note to insert a starter example of any enabled block kind. Inside an `orbit` fence, type in English or Chinese to complete block kinds, unused keys and allowed values. To adjust an existing block without touching its source lines, open the block menu and choose **Edit block** to change its title, chart style or options, with **Undo** ready if you change your mind.
+You do not have to remember the syntax. Type `/` in a note to insert an example of any enabled block. Inside an `orbit` block, Orbit completes kinds, keys and allowed values as you type, in English or Chinese. To change an existing block without editing its lines, open its menu and choose **Edit block**. There you can change the title, chart style or options, and **Undo** takes the change back.
 
 ### What an agent can do
 
-This module declares no operations of its own. Agents work through the component framework and the note patcher:
+This module has no operations of its own. Agents use those of the component framework and the document model:
 
 | Purpose | Operations |
 | --- | --- |
-| Discover active block kinds, lines and examples | `component.list-kinds` |
-| Insert blocks into a note and verify their syntax | `docmodel.patch`, `component.check` |
+| List the available blocks with their lines and examples | `component.list-kinds` |
+| Insert a block into a note and check its syntax | `docmodel.patch`, `component.check` |
 
-Details are in the [interactive blocks reference](../reference/genui.md) and [Put live parts into a note](../guide/live-parts.md).
+See the [interactive blocks reference](../reference/genui.md) and [Put live parts into a note](../guide/live-parts.md).
 
 ### Alone and on a phone
 
-In a personal workspace, buttons and forms only expose operations valid for working alone. Every block kind renders and edits cleanly across desktop, tablet and phone.
+In a personal workspace, buttons and forms offer only operations that make sense for one person. All blocks can be used and edited on computers, tablets and phones.
 
 ## Embedded items (`embed`)
 
-Tasks, decisions, reviews, projects, threads and messages do not have to stay locked away on separate panels. Embedded items let you place them directly inside a note while keeping plain Markdown on disk: the file stores only the title and a vault-free address, so it still reads cleanly outside Orbit.
+A report often refers to a task or a decision whose state changes later. An embedded item shows a task, decision, review, project, thread or message inside the note, with its current title and state. The file holds only plain Markdown, a title and an address without the vault name, so the note stays readable outside Orbit.
 
-An item appears in three forms depending on where it sits. Inside a sentence, heading or table it renders as an **Item link** showing the live title and state, and opens on click or via **Open the item at the cursor**. Alone on a line, it can stand as an **Item card** with its title, state, summary sentence and next action (running the same operation, permission check and undo as on its own page). A task or decision on its own line—including inside a list or quote—can also stand as a **Live block**. On a live task block, a person with the required permission can finish or reopen the task; ticking a Markdown checkbox marked with a task ID instead submits the task for acceptance. A live decision block lets you cast a choice directly.
+An item can take three forms:
 
-Run **Insert a task, decision or thread…** to pick an item at the cursor, or paste an item address to fill in its title right away alongside a strip offering link, card, live block or **Plain address**. Later, switch an embedded item from its menu (**Show as link**, **Show as card**, **Show as live block**) as one undo step. A card needs its own line, and a live block also needs a supported item type such as a task or decision; inside a sentence, use an item link. Legacy `obsidian://orbit-board` links continue to display and open cleanly.
+| Form | Where it stands | What it offers |
+| --- | --- | --- |
+| **Item link** | In a sentence, heading or table | The current title and state. Click it, or run **Open the item at the cursor**, to open the item. |
+| **Item card** | Alone on a line | Title, state, a one-sentence summary and the next action, with the same permission checks and undo as on the item's own page. |
+| **Live block** | Alone on a line, also in a list or quote; for supported items such as tasks and decisions | A person with permission can finish or reopen the task, or vote in the decision, without leaving the note. |
 
-### Keeping titles and exports clean
+Ticking a Markdown checkbox that carries a task ID does something else: it submits the task for acceptance.
 
-Suppose someone renames a task on the board after you embedded it in a report. Opening the note never rewrites your file silently; Orbit shows the live title on screen, while **Note checks** or an agent can update outdated Markdown titles on request without overwriting custom labels you chose yourself. When inspecting an item's details, expand **Notes that name it** and press **Find notes that name it** to search readable notes on demand rather than scanning the vault on every view. In PDF, Word and Markdown exports, embedded items freeze to their title, state and date with no active buttons.
+Run **Insert a task, decision or thread…** to pick an item at the cursor, or paste an item's address. Orbit fills in the title and offers link, card, live block or **Plain address** beside it. To change the form later, choose **Show as link**, **Show as card** or **Show as live block** from the item's menu. Each change is one undo step. Older `obsidian://orbit-board` links still display and open.
+
+### When a title changes
+
+If somebody renames a task after you embedded it, the note shows the new title at once, but Orbit does not rewrite the file by itself. **Note checks** or an agent can update outdated titles in the Markdown when you ask. Labels you wrote yourself stay as they are.
+
+To see which notes mention an item, expand **Notes that name it** in its details and select **Find notes that name it**. Orbit searches the notes you can read only when you ask.
+
+In PDF, Word and Markdown exports, an embedded item becomes its title, state and date, without buttons.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Read embedded items, generate syntax or find referencing notes | `embed.list`, `embed.get`, `embed.list-places` |
-| Switch display form or refresh outdated titles | `embed.update`, `embed.update-titles` |
+| List the items in a note, get their Markdown or find notes that mention an item | `embed.list`, `embed.get`, `embed.list-places` |
+| Change the form or update outdated titles | `embed.update`, `embed.update-titles` |
 | Open the item picker or the item at the cursor | `embed.open-picker`, `embed.open-here` |
 
 Refusal codes and output fields are in the [embedded items reference](../reference/embed.md).
 
 ### Alone and on a phone
 
-In a personal workspace only your own items appear, and items unreadable to a caller appear as unknown. On a phone, press and hold a link or card to open its menu in a bottom sheet.
+In a personal workspace, only your own items appear. An item that a caller may not read is shown as unknown. On a phone, press and hold a link or card to open its menu at the bottom of the screen.
 
 ## Diagrams (`diagram`)
 
-Diagrams turn short text blocks into theme-aware Mermaid graphics, heatmaps and live folder maps while leaving your note untouched and isolating SVG identifiers so multiple drawings never clash. When Obsidian uses its built-in Pele renderer, Orbit wraps it cleanly and restores it if the module is switched off.
+Orbit draws diagrams from short text blocks. Their colors follow the light or dark theme, and the text in the note is not changed.
 
-In `mermaid` blocks, the built-in node classes `accent`, `ok`, `warn`, `crit` and `muted` and the eight numbered color variables `--mermaid-color-1` through `--mermaid-color-8` follow Obsidian’s light and dark themes automatically. A `heatmap` block (or a Mermaid heatmap block) turns compact rows of numbers into a scaled grid with units, missing-value markers and hover values, redrawing whenever column width shifts by more than 6%.
+| Block | What it draws |
+| --- | --- |
+| `mermaid` | Flowcharts, sequences and the other Mermaid diagrams. The node classes `accent`, `ok`, `warn`, `crit` and `muted` and the color variables `--mermaid-color-1` through `--mermaid-color-8` adapt to the theme. |
+| `heatmap`, or a heatmap in a Mermaid block | A grid of numbers with a scale, units, marks for missing values and the value under the pointer. |
+| `orbit-folders` | A map of your folders that stays up to date. You choose the root, depth and title and whether agent folders appear. |
 
-An `orbit-folders` block draws a live folder tree with configurable root, depth, title and agent visibility. The map omits files, dot folders, the top-level `archive` folder, and any folder the workspace marks as private or has not yet classified. This applies to nested folders too. If the chosen root cannot be shown, the map displays a question mark instead of its name.
+The folder map leaves out files, folders whose names start with a dot, the top-level `archive` folder and, at any depth, folders that are private or whose sharing has not been decided. If the chosen root cannot be shown, a question mark takes the place of its name.
 
-Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. In **Settings**, under **Writing and export**, expand **Advanced settings** and **Diagrams** to change **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (it fits wide diagrams to the text column) and **Diagram full-size button**. All three are on by default. Press **Redraw** in the same section to refresh all open diagrams without changing the settings.
+If Obsidian draws Mermaid with its built-in Pele renderer, Orbit adapts its appearance and restores it when you switch this module off.
+
+### Enlarge, copy and save
+
+Select a diagram or heatmap to open it in full size. Zoom with the mouse wheel, two fingers or the keyboard, and select the scale number to switch between actual size and full view. **Copy image** and **Save image** are in the same view. On desktop, buttons for copying and enlarging also appear when you hover over a diagram. If you copy an SVG, WebP, GIF, AVIF, BMP or TIFF attachment through Obsidian's image menu, Orbit puts a PNG on the clipboard.
+
+### Settings
+
+In **Settings**, under **Writing and export**, expand **Advanced settings** and **Diagrams**. **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (wide diagrams shrink to the text column) and **Diagram full-size button** are all on by default. **Redraw** in the same section refreshes all open diagrams without changing a setting.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Validate Mermaid, heatmap and folder-map syntax | `diagram.check` |
-| Redraw open diagrams with current theme and settings | `diagram.redraw` |
+| Check the syntax of Mermaid diagrams, heatmaps and folder maps | `diagram.check` |
+| Redraw open diagrams with the current theme and settings | `diagram.redraw` |
 
-Full fields are in the [diagrams reference](../reference/diagram.md) and examples are in [Draw diagrams and maps](../guide/diagrams.md).
+All fields are in the [diagrams reference](../reference/diagram.md), and [Draw diagrams and maps](../guide/diagrams.md) has examples.
 
 ### Alone and on a phone
 
-In a team workspace, shared diagram settings show lock indicators when synced across members; alone, there are no team locks and slow-render diagnostics stay local. On a phone, tap a diagram to enlarge it with pinch zoom and bottom buttons for **Copy image** and **Save image**, using the browser clipboard where the mobile WebView permits image writes.
+In a team workspace, settings that the team shares and locks carry a lock. A personal workspace has no such locks. Reports about slow drawing stay on this device. On a phone, tap a diagram to enlarge it, zoom with two fingers and use **Copy image** or **Save image** at the bottom. Copying works only where the phone's browser component allows images on the clipboard.
 
 ## Link cards (`card`)
 
@@ -307,9 +351,18 @@ On a computer, drag the side handle to save the width in the link itself. **Cust
 
 **Fetch link cards online** is off by default. Opening a note uses the device cache; an uncached card waits for you to request it. **Offline link card cache limit** defaults to 300 cards on each device; set it from 0 to 1,000, where 0 disables caching. Private and excluded notes are skipped. Archived notes are skipped unless you enable **Show cards in archived notes**, which uses the same network settings.
 
-On a computer with online fetching on, uncached cards within 600 px of the view load after 300 ms at rest. Up to 4 requests run at once, with a 20-second timeout. Private GitHub repositories use the workspace’s [GitHub connection](03-tasks-board-workflow.md#github-forge) and stay out of the cache.
+On a computer with online fetching on, cards that are not cached load when you stop scrolling near them. Private GitHub repositories use the workspace’s [GitHub connection](03-tasks-board-workflow.md#github-forge) and stay out of the cache.
 
-On desktop, Orbit checks public HTTPS destinations, certificates and visible redirects, including when using a proxy or TUN. It can verify the hostname through Cloudflare or AliDNS. The resolver sees the domain, not the path or your note. A private or reserved address is refused. Check the explanation before choosing **Retry**.
+```mermaid
+flowchart TD
+    A[A card comes into view] --> B{In the cache?}
+    B -->|Yes| C[Shown without a connection]
+    B -->|No| D{Computer with online fetching on?}
+    D -->|Yes| E[Loaded from the site]
+    D -->|No| F[Waits until you ask for it]
+```
+
+On desktop, Orbit checks public HTTPS destinations, certificates and visible redirects, including when using a proxy or TUN. It can verify the hostname through Cloudflare or AliDNS. That service sees the domain, not the path or your note. An address in a private or reserved network is refused. Read the explanation before choosing **Retry**.
 
 ### What an agent can do
 
@@ -325,7 +378,7 @@ An agent needs your confirmation to change online access. See the [link cards re
 
 Teams can sync and lock appearance settings. Online access and cache stay local. Read-only notes hide resize handles and reject card edits.
 
-On phones and tablets, tap to load each uncached card and each image. Orbit cannot verify the resolved address or hidden redirects, stop a download in progress or limit its size before it finishes. Private GitHub cards open the website instead of signing in. To change card width, use **Wider** or **Narrower** in the bottom menu.
+On phones and tablets, tap to load each uncached card and each image. There, Orbit cannot check which address a domain leads to or whether it redirects, and it cannot stop a download or limit its size on the way. Private GitHub cards open the website instead of signing in. To change card width, use **Wider** or **Narrower** in the bottom menu.
 
 ## Citations (`cite`)
 
@@ -339,7 +392,7 @@ On phones and tablets, tap to load each uncached card and each image. Orbit cann
 
 Keep a work once and cite it in several notes. Orbit writes standard Markdown footnotes, so the citations remain readable without Orbit.
 
-Type `[^` or run **Cite…**. Search by title, author (including Pinyin), year or identifier. Orbit inserts the citation mark and the formatted entry at the end of the note in one undoable edit. Citing it again reuses the entry. A pasted DOI, arXiv, PubMed or ISBN identifier or BibTeX entry stays as pasted until you choose **Cite this work**.
+Type `[^` for suggestions or run **Cite…** to start in the search field. Search by title, author (including Pinyin), year or identifier. Orbit inserts the citation mark and the formatted entry at the end of the note in one undoable edit. Citing it again reuses the entry. A pasted DOI, arXiv, PubMed or ISBN identifier or BibTeX entry stays as pasted until you choose **Cite this work**.
 
 Use **Open the references** to search saved works, find citing notes or merge **Possible duplicates**. Both citation labels still work after a merge, and you can undo it.
 
@@ -351,7 +404,7 @@ Choose Orbit plain, GB/T 7714—2025, APA or IEEE under **Citation style**. Use 
 
 Results can confirm a work, flag a retraction, expression of concern or correction, or identify a published preprint. Unconfirmed and retracted citations are marked in the note. Editing the title, authors, date or identifier clears confirmation.
 
-On a computer, Orbit reads local Zotero over a read-only connection without extra plugins. A failed connection pauses requests for 30 seconds. On any device, add `.bib` or CSL JSON paths under **Reference files in the vault** to search those files alongside saved works.
+On a computer, Orbit reads local Zotero over a read-only connection without extra plugins. If the connection fails, Orbit pauses for a moment before it tries again. On any device, add `.bib` or CSL JSON paths under **Reference files in the vault** to search those files alongside saved works.
 
 [Note checks](#note-checks-lint) flags missing, unused, inline, duplicate, outdated or retracted citations. You can convert handwritten footnotes to saved references. For PDF and Word exports, Orbit rewrites citations and their footnote entries with numbers; they remain among the note’s ordinary footnotes.
 
@@ -371,74 +424,97 @@ Private references have separate records. They never merge with shared works or 
 
 ## Templates (`template`)
 
-Starting recurring notes from scratch repeats the same headings, properties and setup tasks every week. Templates turn ordinary Markdown notes inside **Template folder** (falling back to Obsidian's or Templater's folder if blank) into reusable starters; 5 ready-made examples (meeting notes, design proposal, decision request, weekly report and a form log) can be installed directly when the folder is empty.
+Weekly reports, meeting notes and similar notes begin with the same headings, properties and tasks each time. A template supplies them. It is an ordinary Markdown note in the **Template folder**; if that setting is blank, Orbit uses the folder set in Obsidian or Templater. If the folder is empty, you can add 5 examples: meeting notes, a design proposal, a decision request, a weekly report and a log with a form.
 
-Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Built-in placeholders for title, date, time and relative dates (such as `{{date+7d}}`) fill themselves in, while each named blank prompts once—as text, lines, date, choice, person or yes/no—beside a live preview.
+### Use a template
 
-Start a checkbox line with `- [ ] {{task}}` to create linked tasks with dates and assignees in the same run, unticking any you do not need. Templates can also hold an interactive form and its table, with blanks filled before writing. Run **Save this note as a template…** to turn an existing note into a template without changing the original, then open **Advanced settings** in **Writing and export**. Under **Templates of folders**, add the folder and template paths. A new empty note opens the nearest matching template for preview and insertion. Orbit skips folders that Templater handles.
+Run **New note from a template…** or **Insert a template…**, or pick a template from the `/` menu. Orbit fills in the title, date, time and relative dates such as `{{date+7d}}`. A check marks the selected template. The preview shows the text without Markdown syntax. Orbit asks once for each named blank: a line of text, several lines, a date, a choice, a person or yes/no.
 
-### Templater syntax, safety and one-step undo
+A checkbox line that begins with `- [ ] {{task}}` creates a linked task with its date and assignee. Before creating the note, clear the tasks you do not need. A template can also contain a form and its table; their blanks are filled before anything is written.
 
-Orbit reads common Templater expressions (dates, titles, simple prompts and choices) as plain text and never runs embedded scripts, listing skipped parts in the preview. Private templates or nested includes cannot be copied into shared notes or team tasks, and outputs over 500,000 characters are refused whole rather than truncated.
+### Make your own
 
-Suppose Obsidian closes halfway through creating a note and its tasks from a template. Orbit records progress on this device so resuming finishes where it stopped without making duplicate tasks. One press of **Undo** (or `template.undo`) checks the note first. If later edits prevent a safe undo, it can keep the note and all tasks from that run. Otherwise it moves a new note to the trash or removes inserted text, attempts to undo the tasks, and reports what remains.
+Run **Save this note as a template…** to make a template from a note. The original does not change.
+
+To give a folder a template of its own, expand **Advanced settings** in **Writing and export** and add the folder and the template under **Templates of folders**. When you create an empty note there, Orbit opens the nearest matching template for preview and insertion. Folders that Templater handles are skipped.
+
+### Limits and undo
+
+Orbit reads common Templater expressions for dates, titles, simple prompts and choices. It never runs embedded scripts, and the preview lists the parts it skipped. A private template, or a private file it includes, cannot be copied into a shared note or a team task. If the result would exceed 500,000 characters, Orbit refuses it as a whole.
+
+If Obsidian closes while a note and its tasks are being created, Orbit continues later where it stopped, without creating a task twice. **Undo** checks the note first. It then moves a new note to the trash, or removes the inserted text, undoes the tasks and lists whatever remains. If later edits make this unsafe, the note and all tasks from that run may stay.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| List templates, inspect blanks or preview output, and offer to open the template dialog | `template.list`, `template.get`, `template.open` |
+| List templates, read their blanks, preview the result or offer to open the template dialog | `template.list`, `template.get`, `template.open` |
 | Create a note, insert into a note or save a template | `template.create-note`, `template.insert`, `template.create` |
 | Undo a template run (asks first) | `template.undo` |
 
-An agent can offer to open the template dialog; you choose whether it opens. Through `template.insert`, a caller can also place the inserted template after a named block instead of at the end of the note. Full details are in the [templates reference](../reference/template.md) and [Begin notes from a template](../guide/templates.md).
+An agent can offer to open the template dialog; you choose whether it opens. With `template.insert`, the text can go after a named block instead of the end of the note. See the [templates reference](../reference/template.md) and [Begin notes from a template](../guide/templates.md).
 
 ### Alone and on a phone
 
-In a personal workspace, leave the assignee blank for your own work, or name one of your local agents. All template dialogs and slash triggers work on desktop, tablet and phone.
+In a personal workspace, leave the assignee blank for your own work or name one of your agents on this device. The dialogs and the slash menu work on computers, tablets and phones.
 
 ## Properties (`property`)
 
-Notes stay easy to read when their opening properties stay small and uniform while Orbit keeps tasks, comments and history in its own records. This module maintains an ordered property scheme per workspace, keeps dates and authors up to date when automatic recording is on, and previews batch tidying across older notes before touching a single file.
+Properties stand at the top of a note. Orbit keeps them few and in a fixed order; tasks, comments and history stay in its own records. This module decides which properties a new note gets, can keep dates and authors up to date, and tidies older notes after showing you a preview.
 
 | Workspace | Default properties | Setting |
 | --- | --- | --- |
 | Team workspace | 7 fields: `added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer`, `Types` (or 4 fields, or none; agent notes require dates only) | **Properties of shared notes** |
 | Personal workspace | 4 fields: `added`, `updated`, optional `Agent`, `Types` (or none) | **Properties of notes** |
 
-Local note creation fills missing fields without overwriting values already present. With automatic recording enabled, Orbit waits for a pause of 1.5 seconds after a body edit before updating `updated` (and authors in a team, when **Auto-record note authors** is on). In a team, switching off **Auto-record note authors** stops both automatic author and date updates. Undoing back to the original text reverses Orbit's property edit cleanly. Excluded folders stay untouched.
+A note created on this device gets the fields it lacks; values that are already there stay. With automatic recording on, Orbit brings `updated` up to date after you have edited the text and stopped typing. In a team, it also adds you as an author while **Auto-record note authors** is on. Switching that setting off stops both the author and the date updates. If you undo your edit completely, Orbit's change to the properties is undone as well. Excluded folders stay untouched.
 
-### People fields, ownership and batch tidying
+### Authors, owners and reviewers
 
-In Obsidian's Properties panel (and in the note title bar while folded), authors, owner, reviewers and agents appear with their seals and names; changes save once when the picker closes. Only the current owner or a maintainer (or an author when nobody owns the note) can **Hand over** ownership to another registered human member. An agent can never become owner, and ownership handovers record in shared history rather than reversing through editor undo.
+In Obsidian's Properties panel, and in the note's title bar while the panel is folded, authors, owner, reviewers and agents appear with their pictures and names. Your changes are saved when you close the picker.
 
-Run **Tidy the properties of this note** on a single file, or choose **Tidy the properties of notes…** in Maintenance to scan a folder or the whole vault. Orbit groups identical changes under **Notes that change** and does not guess missing values. Under **What to remove**, you can review redundant tags and custom properties; Orbit pre-selects only tags already stated in the title, folder or another property and unused in body text, queries or bases. Malformed properties stop tidying on that note and report their line number. Up to 50 tidying runs stay on this device; **Undo property tidying…** restores prior properties while leaving notes edited or re-tidied since untouched and grouped by reason.
+**Hand over** passes ownership of a note to another registered member. Only the owner or a maintainer can do this or, if nobody owns the note, an author. An agent can never become the owner. The handover is recorded in the shared history, so the editor's undo does not reverse it.
+
+### Tidy older notes
+
+Run **Tidy the properties of this note** for one note, or choose **Tidy the properties of notes…** in Maintenance to scan a folder or the whole vault. **Notes that change** groups notes that would change in the same way. Orbit does not guess missing values. If the properties of a note contain a syntax error, that note is left alone and the line number is reported.
+
+Under **What to remove**, you can select redundant tags and custom properties. Orbit preselects only tags that are already stated in the title, folder or another property and are not used in body text, queries or bases.
+
+This device keeps the last 50 tidying runs. **Undo property tidying…** restores the earlier properties. Notes that were edited or tidied again since then stay as they are and are listed by reason.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Read note properties, preview tidying or inspect past runs | `property.get`, `property.list-changes`, `property.list-runs`, `property.get-run`, `property.open` |
-| Update fields, authors, reviewers or hand over ownership | `property.update`, `property.update-people`, `property.hand-over` |
-| Tidy one note, run or resume batch tidying, or undo a run | `property.tidy`, `property.tidy-all`, `property.continue-tidy`, `property.undo-tidy` |
+| Read properties, preview tidying or look at past runs | `property.get`, `property.list-changes`, `property.list-runs`, `property.get-run`, `property.open` |
+| Update fields, authors or reviewers, or hand over ownership | `property.update`, `property.update-people`, `property.hand-over` |
+| Tidy one note, run or resume a batch, or undo a run | `property.tidy`, `property.tidy-all`, `property.continue-tidy`, `property.undo-tidy` |
 
-Handing over ownership always asks first, and agents can appear as authors but never as reviewers. Full details are in the [properties reference](../reference/property.md) and [Keep properties tidy](../guide/properties.md).
+Handing over ownership always asks first. An agent can be an author but not a reviewer. See the [properties reference](../reference/property.md) and [Keep properties tidy](../guide/properties.md).
 
 ### Alone and on a phone
 
-In a personal workspace, team people pickers, reviewers and ownership handovers are hidden, and you can apply or resume batch tidying directly (in a team only a maintainer can). On a phone, a batch interrupted in the background pauses safely and continues when you press **Go on**.
+A personal workspace has no pickers for team members, no reviewers and no handover, and you can run or resume a batch yourself. In a team, only a maintainer can. If a phone interrupts a batch in the background, press **Go on** to continue it.
 
 ## Note checks (`lint`)
 
-A missing closing fence can turn the bottom half of a report into code, and a renamed heading can break links across several notes without warning. Note checks scan for these issues and offer targeted repairs, without changing a note behind your back.
+A missing closing fence can turn half a report into code, and a renamed heading can break links in several notes without any warning. Note checks finds such problems and offers repairs. It changes nothing until you choose one.
 
-Run **Check this note** for the open note, pick **Check for problems** on a folder menu (including subfolders), or run **Check the whole vault** from the command palette. Findings separate into **Broken** and **Suggestions**, with affected notes shown first; clicking a finding jumps straight to its line. When **Mark problems in notes** is on, broken passages show an underline once typing pauses so you can inspect the cause and pick a repair in place (suggestions remain in the list alone).
+Run **Check this note** for the open note, choose **Check for problems** in a folder's menu to include its subfolders, or run **Check the whole vault** from the command palette. The findings are divided into **Broken** and **Suggestions**, and notes with problems come first. Select a finding to jump to its line. With **Mark problems in notes** on, broken passages are also underlined in the text once you stop typing. Select one to see the cause and choose a repair. Suggestions appear only in the list.
 
-Built-in rules catch merge conflict markers and broken links or embeds, distinguishing future notes and suggesting up to 3 likely targets without losing your link label. They also flag unclosed code, formulas or comments, duplicate block IDs, uneven tables, skipped heading levels and pictures without descriptions. Other modules plug their own rules into the same list, including outdated embedded item titles and citation issues. Notes that still hold merge conflict markers are skipped by task scanning and automatic property writes until resolved.
+### What is checked
 
-### Repairs and quiet findings
+- Merge conflict markers. Until they are resolved, task scanning and automatic property updates skip the note.
+- Links and embeds that lead nowhere. Links to notes that do not exist yet are listed separately. Orbit suggests up to 3 likely targets and keeps your link text.
+- Unclosed code, formulas and comments, duplicate block IDs, tables with uneven rows, skipped heading levels and pictures without a description.
+- Findings from other modules, such as outdated titles of embedded items and problems with citations.
 
-Every repair runs only when you choose it and enters as one step of **Undo**; in **More**, you can apply the first available text repair to all visible findings of the same kind in this note. If a flagged passage is intentional, choose **Stop showing** to mute it on this device, or switch off individual rules under **Rules** (merge conflicts always stay checked) and bring muted items back anytime with **Show again**.
+### Repair a finding or stop showing it
+
+Each repair is one step of **Undo**. Under **More**, you can apply the first text repair offered to all visible findings of the same kind in this note.
+
+If a passage is meant to be that way, choose **Stop showing** to hide the finding on this device; **Show again** brings it back. Under **Rules** you can switch off individual rules, except the one for merge conflicts.
 
 ### What an agent can do
 
@@ -447,11 +523,11 @@ Every repair runs only when you choose it and enters as one step of **Undo**; in
 | Check a note, folder, vault or draft text and list repairs | `lint.check` |
 | Offer to open the note checks panel | `lint.open` |
 
-An agent can offer to open the note checks panel; you choose whether it opens. Full rule details are in the [note checks reference](../reference/lint.md) and [Check a note](../guide/check-note.md).
+An agent can offer to open the panel; you choose whether it opens. All rules are in the [note checks reference](../reference/lint.md), and [Check a note](../guide/check-note.md) shows the steps.
 
 ### Alone and on a phone
 
-Note checks behave the same in personal and team workspaces and across desktop, tablet and phone.
+Note checks work the same way in personal and team workspaces and on computers, tablets and phones.
 
 ## Export (`export`)
 
@@ -469,7 +545,7 @@ Run **Export this note** or choose **Export…** from the file menu. Switch form
 
 ### Choose a format
 
-For PDF, Orbit uses Obsidian’s styling and waits for math, embeds and images. Font controls keep Chinese, Japanese and Korean text selectable. Inspect pages side by side, enlarge a page, click its number to exclude it or enter page ranges. Check omissions below the preview and in the notice after saving.
+For PDF, Orbit uses Obsidian’s styling and waits until math, embeds and images are ready. The font settings keep Chinese, Japanese and Korean text selectable. In the preview you can look at pages side by side, enlarge a page, click its number to exclude it or enter page ranges. Whatever was left out is listed below the preview and in the notice after saving.
 
 Desktop PDF options include paper presets, custom sizes, a single long page, margins, headers and footers, heading bookmarks, properties, code wrapping and scaling for wide tables. **Extra CSS for PDF export** affects only the PDF. **Replace built-in PDF export** routes Obsidian’s PDF command to Orbit. Options and the last save folder stay on this device. **Export this note as last time** reuses the previous PDF settings for one note on desktop.
 
@@ -490,7 +566,7 @@ For Markdown, choose **For whom** (GitHub, another editor or email), then **Fold
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Interactive blocks become static results. Embedded items can show a title, status and date without buttons. PDF and Word render diagrams and heatmaps on white backgrounds; citations written as footnotes remain among the note’s ordinary footnotes. GitHub Markdown can retain Mermaid source. For other Markdown readers, Orbit can convert a Mermaid diagram to PNG if rendering succeeds. Clipboard text does not guarantee an image.
+Interactive blocks become static results. Embedded items can show a title, status and date without buttons. PDF and Word render diagrams and heatmaps on white backgrounds; citations written as footnotes remain among the note’s ordinary footnotes. GitHub Markdown can retain Mermaid source. For other Markdown readers, Orbit can convert a Mermaid diagram to PNG if rendering succeeds. **Copy as Markdown** yields text and may contain no image.
 
 Orbit removes unselected properties, hidden and margin comments, review lines, hidden markers, block IDs, queries, local addresses and card markers. It omits or replaces content from private or unverified targets. If a source already included fails a later check, export stops. On desktop, save a private copy in a private folder or outside the vault.
 
@@ -515,7 +591,7 @@ With Obsidian 1.16 or later and native printing, you can export one note at a ti
 
 ## Related pages
 
-- [Chapter 1: How Orbit is built](01-architecture-kernel-store.md): where `Orbit-Ob/` stores lasting file keys and records, and how `lifecycle` archives or deletes notes.
+- [Chapter 1: How Orbit is built](01-architecture-kernel-store.md): where file keys and records are stored, and how notes are archived or deleted.
 - [Chapter 2: Devices, history and access](02-sync-history-security.md): edit rules on shared notes, private folder boundaries and sync conflicts.
 - [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): tasks, decisions, statistics and GitHub publishing connected to notes and blocks.
 - [Chapter 5: Comments and messages](05-collaboration-comments-messages.md): margin threads, passage anchors and `@` mentions that follow your text.

@@ -15,8 +15,9 @@ import {
   ActionRow, Advanced, Button, fill, h, mount, Native, people, Picker, popover, screens, sentence, state, TextField, toast,
   type Language, type Life, type State, type Words,
 } from "../../ui/index.ts";
+import { dedupeRecipients, recipientKey } from "../../contracts/message-records.ts";
 import {
-  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey, teamParticipants,
+  defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, somebodies, teamParticipants,
   type RecipientChoice, type TeamChoice,
 } from "./recipients.ts";
 import { nameOfWords, pair, recipientWords, words, type NamingContext } from "./words.ts";
@@ -172,11 +173,7 @@ function teamAction<T extends CoSender>(
         takes: "several",
         most: reply ? limits.to : limits.coSenders,
         nobody: nameOfWords(reply ? words.noReplyNeeded : words.noInvites),
-        people: () => options.map(({ recipient }) => ({
-          value: recipient,
-          name: nameOf(recipient),
-          face: { kind: recipient.to },
-        })),
+        people: () => somebodies(options, nameOf),
         chosen: () => selected.peek(),
         nameOf,
         onApply: ({ add, remove }) => { selected.value = [...selected.peek().filter(one => !remove.includes(one)), ...add]; },
@@ -412,8 +409,9 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
         const idReads = identityNow.peek();
         const textCalled = textCalledAgents();
         const recipientCalled = callableRecipientAgents();
+        const recipients = currentRecipients();
         const allReaders = dedupeRecipients([
-          ...currentRecipients(), ...asked.peek(), ...invited.peek(),
+          ...recipients, ...asked.peek(), ...invited.peek(),
           ...textCalled.map(({ agent }) => ({ to: "agent" as const, person: agent.person, agent: agent.agent })),
         ], alone);
         if (noteEl) {
@@ -425,12 +423,18 @@ export const composeDialog = ({ context, identity: fallbackIdentity, members }: 
             nameOf: key => stay.nameOf(key),
           };
           const idx = lang === "zh" ? 0 : 1;
+          const starts = textCalled.length + recipientCalled.length > 0;
           if (!allReaders.length) {
             noteEl.textContent = words.noRecipientsSummary[idx];
+          } else if (allReaders.length === recipients.length) {
+            const muted = !starts && recipients.some(one => one.to === "agent");
+            noteEl.textContent = muted
+              ? fill(["{readers}{state}。", "{readers} {state}."], { readers: words.readsRecipients, state: words.noWake })[idx]
+              : words.readsRecipients[idx];
           } else {
             const sep = lang === "zh" ? "、" : ", ";
             const readersText = allReaders.map(one => readerLabel(one, naming)[idx]).join(sep);
-            const template = textCalled.length + recipientCalled.length > 0 ? words.readsLine : words.readsOnly;
+            const template = starts ? words.readsLine : words.readsOnly;
             noteEl.textContent = template[idx].replace("{readers}", readersText);
           }
         }

@@ -29,9 +29,9 @@ const now = async () => {
     const buttons = [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line^="places."]')];
     const current = buttons.filter(one => one.getAttribute("aria-current") === "page").map(one => one.dataset.line!.slice(7));
     const content = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
-    const { view } = (window as any).app.workspace.activeLeaf, tools = [...content.querySelectorAll<HTMLElement>('.orbit-page-tool[data-tool^="places."]')];
+    const { view } = (window as any).app.workspace.activeLeaf;
     const turns = Boolean(document.querySelector(".orbit-menu-section[data-places]"));
-    return { line: [...buttons.map(one => one.dataset.line!), ...tools.map(one => one.dataset.tool!)].map(one => one.split(".")[1]!), here: current[0] ?? (turns && buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
+    return { line: buttons.map(one => one.dataset.line!.split(".")[1]!), here: current[0] ?? (turns && buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
   });
   await hand.key("Escape", "Escape", 27);
   await hand.until("the menu closes", () => !document.querySelector(".orbit-menu"));
@@ -69,10 +69,12 @@ if (scenario === "real") {
     assert.equal(await hand.run(() => (document.querySelector(".workspace-ribbon.mod-left") as HTMLElement | null)?.offsetWidth ?? 0), 0);
     await hand.press("the bar", "Orbit");
     await hand.until("the menu stands", () => document.querySelectorAll(".orbit-menu-line").length >= 4);
+    assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-menu-line")?.dataset.line), "places.inbox.main");
     await hand.picture("bar");
     await hand.press("the place", "Board");
     await comes("board.main");
     const { line, here, stops } = await now();
+    assert.equal(line[0], "inbox");
     assert.deepEqual([line.includes("board"), line.includes("decision"), line.filter(one => one === "inbox").length, here, stops], [false, true, 1, "board.main", 1], "the page that is open has no line, and the inbox stands once");
     await hand.picture("board");
   });

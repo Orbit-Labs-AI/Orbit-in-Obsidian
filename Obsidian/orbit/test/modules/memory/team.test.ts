@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { desk as agentDesk } from "../../../src/contracts/agent.ts";
 import { beside, type Beside, type ContextPacket, type Reader } from "../../../src/contracts/context.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { checkForget, createEntry, endCopy, entries, forgetEntries, getEntry, lendEntries, listEntries, listFitting, mergeEntries, shareEntry, unshareEntry, type MemoryKey } from "../../../src/contracts/memory.ts";
 import type { Ask } from "../../../src/contracts/mention.ts";
 import { agentEntry, agree, contract, give, implement, Orbit, questions, type AgentEntry, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { sentOf } from "../../../src/shared/agent/question.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -50,9 +52,9 @@ const teamModules = [...around, ...modules.filter(one => one.of.id === "memory")
 const teamDesk = (world: World, person: string, extra: Module[] = []) =>
   desk({ world, device: new Team(world, [...teamModules, ...extra], person) });
 
-async function pair(t: TestContext) {
+async function pair(t: TestContext, extra: Module[] = []) {
   const world = new World(319), hub = new Hub(world);
-  const ada = await teamDesk(world, "ada"), bob = await teamDesk(world, "bob");
+  const ada = await teamDesk(world, "ada"), bob = await teamDesk(world, "bob", extra);
   t.after(async () => { await ada.close(); await bob.close(); });
   const meet = async () => {
     for (const { device } of [ada, bob, ada, bob]) { await world.finish(hub.meet(device, "git")); await world.run(); }
@@ -66,10 +68,22 @@ async function pair(t: TestContext) {
   return { ada, bob, hers, his, meet, world };
 }
 
-test("adding oneself as a subject never grants the right to forget a shared entry", { tags: ["memory.forget"] }, async t => {
-  const { ada, bob, hers, meet } = await pair(t);
+test("adding oneself as a subject cannot grant removal, and the forget preview names only a confirmed author", { tags: ["memory.forget"] }, async t => {
+  let confirmed = false;
+  const reads = { proof: proofStandIn(() => confirmed ? "proven" : "unknown") } as IdentityReads;
+  const of = contract({ id: "who-is-who", gives: [give(identityReads, { id: "who-is-who.reads", feature: "identity.me", data: {} })] });
+  const { ada, bob, hers, his, meet } = await pair(t, [{
+    of, load: async () => ({ default: implement(of, () => ({ gives: { "who-is-who.reads": reads } })) }),
+  }]);
+  const preview = async () => (await bob.call(checkForget, { entries: [hers, his] })).out;
+  const pending = await preview();
+  assert.deepEqual(pending.goes.map(row => row.entry), [his]);
+  assert.deepEqual(pending.stays, [{ entry: hers, text: "Print at North.", by: null }]);
+  confirmed = true;
+  const known = await preview();
+  assert.deepEqual(known.goes, pending.goes);
+  assert.deepEqual(known.stays, [{ entry: hers, text: "Print at North.", by: "ada" }]);
   const target = { entries: [hers] };
-  assert.deepEqual((await bob.call(checkForget, target)).out.stays.map(row => row.by), ["ada"]);
   await assert.rejects(bob.call(forgetEntries, target, { expect: bob.revision(hers), press: bob.orbit.press() }), refused("not-author"));
   await ada.call(forgetEntries, target, { expect: ada.revision(hers), press: ada.orbit.press() });
   await meet();

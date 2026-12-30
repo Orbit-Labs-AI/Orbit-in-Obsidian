@@ -256,8 +256,8 @@ describe("the page Identity and devices in a window, on real kernels with real s
 });
 
 const M = {
-  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
-  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
+  zh: { mine: "我和我的设备", show: "成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", unconfirmed: "未确认", joined: "加入了团队", unknownDevice: "来自尚未确认的设备，确认后计入", more: "更多", add: "添加名字", act: "添加", said: "自称“Lin”", compare: "核对设备", confirm: "确认所选设备", back: "返回身份与设备", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字" },
+  en: { mine: "Me and my devices", show: "Members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", unconfirmed: "Not confirmed", joined: "Joined the team", unknownDevice: "From a device nobody has confirmed; it counts once you confirm it", more: "More", add: "Add a name", act: "Add", said: "gives the name “Lin”", compare: "Check devices", confirm: "Confirm the selected devices", back: "Back to identity and devices", rename: "Rename", undo: "Undo", clash: "Two devices gave different names" },
 } as const;
 
 describe("the list of members in a team", { concurrency: 2 }, () => {
@@ -301,6 +301,32 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
     await page.clean();
   });
 
+  test("the verified role fits the member row and stays under the name on a phone", { tags: ["identity.members"] }, async t => {
+    const screen = await chrome.page(`${files.url}/test/ui/gallery/index.html?bare&lang=en`), page = new Page(screen, "en");
+    t.after(() => screen.close());
+    await page.until("the gallery", () => "orbit" in window);
+    await screen.run(async () => {
+      const load = (path: string) => import(path);
+      const { memberPage } = await load("/src/modules/identity/team/members/page.ts");
+      const orbit = (window as unknown as { orbit: import("../../ui/gallery/bench.ts").Bench }).orbit;
+      const members = [{ key: "ada", name: "Alexander Hoffmann-Lindqvist", me: true, stands: "confirmed" }, { key: "bob", name: "Bob", stands: "nobody" }];
+      const page = memberPage({ stay: { get: () => undefined } }, { list: () => members, note: () => null }, {
+        maintains: () => false, invite: () => undefined, role: (row: typeof members[number]) => row.me ? "administrator" : null,
+      });
+      orbit.stand("members", () => page.draw({ title: ["成员", "Members"] }), "width:100vw");
+    });
+    for (const width of [700, 390]) {
+      await screen.size(width, 800, width === 390);
+      await page.settled();
+      const facts = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#members .orbit-list-line")].map(row => {
+        const under = row.querySelector(".orbit-list-under > *"), name = row.querySelector(".orbit-list-words")!;
+        return { text: row.innerText, indent: under ? Math.round(under.getBoundingClientRect().left - name.getBoundingClientRect().left) : null };
+      }));
+      assert.match(facts[0]!.text, /Super administrator/);
+      assert.deepEqual(facts.map(row => row.indent), width === 700 ? [null, null] : [0, 0], JSON.stringify(facts));
+    }
+  });
+
   for (const language of ["zh", "en"] as const) test(`people stand in the middle, one fact each, and one act is filled (${language})`, { timeout: 40_000, tags: ["identity.members", "identity.avatar"] }, async t => {
     const page = await Page.open(t, language, "&team"), { screen } = page, w = M[language];
     await screen.run(async () => {
@@ -315,6 +341,19 @@ describe("the list of members in a team", { concurrency: 2 }, () => {
       const text = document.querySelector<HTMLElement>("#view")!.innerText;
       return text.includes(title) && text.includes(joined) && text.includes(note);
     }, w.unconfirmed, w.joined, w.unknownDevice);
+    const claim = await screen.run(joined => [...document.querySelectorAll<HTMLElement>("#view .orbit-setting-item")].find(row => row.innerText.includes(joined))!.querySelector<HTMLElement>(".orbit-setting-item-beside")!.innerText, w.joined);
+    assert.ok(claim.includes(w.said) && /\d{2}:\d{2}$/.test(claim) && !/[0-9a-z]{16}/.test(claim), claim);
+    await picture(page, "unconfirmed");
+    await screen.run((label: string) => { [...document.querySelectorAll<HTMLElement>("#view .orbit-page-actions button")].find(one => (one.getAttribute("aria-label") ?? one.textContent)!.includes(label))!.dataset["aim"] = ""; }, w.compare);
+    await screen.click(await screen.at("[data-aim]"));
+    await page.until("the act of comparing stands there before anything is ticked", (label: string) => {
+      const act = [...document.querySelectorAll<HTMLElement>("#view .orbit-page-main button")].find(one => one.innerText.trim().startsWith(label));
+      return act?.dataset["tone"] === "main" && act.getAttribute("aria-disabled") === "true";
+    }, w.confirm);
+    const air = await screen.run(() => document.querySelector("#view .orbit-page-main button[data-tone=main]")!.getBoundingClientRect().top - document.querySelector("#view .orbit-page-main .orbit-checkbox")!.getBoundingClientRect().bottom);
+    assert.equal(air, 16, "the act keeps its distance from the last device");
+    await picture(page, "compare");
+    await enter(page, w.back);
     await enter(page, w.show);
     await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 4);
     await page.settled();

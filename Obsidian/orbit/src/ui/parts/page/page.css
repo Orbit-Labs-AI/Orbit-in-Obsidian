@@ -25,11 +25,11 @@
   }
 
   .orbit-page-top {
+    --orbit-target: var(--orbit-bar);
     padding: 8px var(--orbit-page-side) 16px;
   }
 
   .orbit-page-bar {
-    --orbit-target: var(--orbit-bar);
     min-block-size: var(--orbit-control);
   }
 
@@ -80,21 +80,47 @@
   }
 
   .orbit-page-second {
-    --orbit-target: var(--orbit-bar);
     gap: 24px;
     min-block-size: var(--orbit-bar);
     margin-inline-end: -8px;
     white-space: nowrap;
   }
 
+  .orbit-page-bar:not([data-counts="below"]) > .orbit-page-second {
+    margin-block: 0;
+    margin-inline: auto 0;
+    padding-inline-start: 16px;
+  }
+
+  .orbit-page-second + .orbit-page-actions {
+    margin-inline-start: 0;
+  }
+
+  [data-counts="inline"] .orbit-page-actions:has(> .orbit-page-find:not(:focus-within, :hover, [data-stays]) input:placeholder-shown) {
+    --orbit-find-width: var(--orbit-target);
+  }
+
+  .orbit-page-bar[data-counts="below"] {
+    flex-wrap: wrap;
+  }
+
+  [data-counts="below"] > .orbit-page-title {
+    flex: 1;
+  }
+
+  [data-counts="below"] > .orbit-page-second {
+    order: 1;
+    flex-basis: 100%;
+  }
+
   /* A hidden search word is no child before the first count: the first count keeps the outset of the row. */
-  .orbit-page-top[data-fold="0"] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]),
-  .orbit-page-top[data-finding] .orbit-page-counts > .orbit-page-searched + .orbit-filter-chip:not([data-removable]) {
+  .orbit-page-top:is([data-fold="0"], [data-finding]) .orbit-page-searched + .orbit-filter-chip:not([data-removable]) {
+    max-inline-size: calc(100% + 8px);
     margin-inline-start: -8px;
   }
 
   .orbit-page-actions {
-    --orbit-page-search-width: 208px;
+    --orbit-find-width: 208px;
     gap: 4px;
     padding-inline-start: 16px;
     white-space: nowrap;
@@ -105,27 +131,13 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-page-guide {
-    display: inline-flex;
-  }
-
-  /* Where the head is folded the sign stands in More, as the tools do. */
-  .orbit-page-top:not([data-fold="0"]) .orbit-page-guide {
-    display: none;
-  }
-
-  /* Where a page is empty its one word leads to the guide; the head says nothing more. */
-  .orbit-page:has(.orbit-empty-state[data-guide-word]) .orbit-page-guide {
-    display: none;
-  }
-
   .orbit-page-top[data-fold="0"] .orbit-page-actions:has(> .orbit-page-find)::before {
     content: "";
-    inline-size: var(--orbit-page-search-width);
+    inline-size: var(--orbit-find-width);
   }
 
   .orbit-page-find {
-    inline-size: var(--orbit-page-search-width);
+    inline-size: var(--orbit-find-width);
     pointer-events: none;
   }
 
@@ -144,20 +156,8 @@
 
   .orbit-page-findbar .orbit-page-find {
     position: relative;
-    display: flex;
-    justify-content: flex-end;
-    inline-size: var(--orbit-target);
-    min-block-size: var(--orbit-control);
-    pointer-events: none;
-  }
-
-  .orbit-page-findbar[data-finding] .orbit-page-find {
     inline-size: 100%;
     pointer-events: auto;
-  }
-
-  .orbit-page-findbar .orbit-page-seek {
-    display: inline-flex;
   }
 
   .orbit-page-field .orbit-plain-field-input {
@@ -176,29 +176,38 @@
     pointer-events: none;
   }
 
-  .orbit-page-find[data-stays],
-  .orbit-page-find:focus-within,
+  .orbit-page-find:is([data-stays], :focus-within),
   .orbit-page-find:has(input:not(:placeholder-shown)) {
-    --orbit-page-find-room: 100%;
-    --orbit-page-find-hint: 1;
-    --orbit-page-find-line: var(--orbit-edge);
+    --orbit-find-room: 100%;
+    --orbit-find-hint: 1;
+    --orbit-find-line: var(--orbit-edge);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .orbit-page-field:hover {
-      --orbit-page-find-room: 100%;
-      --orbit-page-find-hint: 1;
-      --orbit-page-find-line: var(--orbit-edge);
+      --orbit-find-room: 100%;
+      --orbit-find-hint: 1;
+      --orbit-find-line: var(--orbit-edge);
     }
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-find > button {
+    position: absolute;
+    inset-inline-end: 0;
+    pointer-events: auto;
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-find:not([data-stays]) .orbit-page-field {
+    padding-inline-end: calc(var(--orbit-find-hint, 0) * var(--orbit-target));
   }
 
   .orbit-page-top:not([data-finding]) .orbit-page-field {
     flex: none;
-    inline-size: var(--orbit-page-find-room, var(--orbit-target));
+    inline-size: var(--orbit-find-room, var(--orbit-target));
   }
 
   .orbit-page-top:not([data-finding]) .orbit-page-field .orbit-field-frame-control:not(:focus-within) {
-    border-block-end-color: var(--orbit-page-find-line, transparent);
+    border-block-end-color: var(--orbit-find-line, transparent);
   }
 
   .orbit-page-top:not([data-finding]) .orbit-page-find:has(input:not(:placeholder-shown)):not(:focus-within) .orbit-field-frame-control {
@@ -207,8 +216,8 @@
     background: var(--orbit-chosen);
   }
 
-  .orbit-page-top:not([data-finding]) .orbit-page-field .orbit-plain-field-input::placeholder {
-    opacity: var(--orbit-page-find-hint, 0);
+  .orbit-page-top:not([data-finding]) .orbit-page-field input::placeholder {
+    opacity: var(--orbit-find-hint, 0);
   }
 
   /* How many wait stands behind the sign, and behind its word where that has room. */
@@ -220,22 +229,20 @@
     pointer-events: none;
   }
 
-  .orbit-page-top .orbit-page-tool[data-counted] > .orbit-unfolding-action {
+  .orbit-page-tool[data-counted] > .orbit-unfolding-action {
     padding-inline-end: calc(10px + var(--orbit-digits) * 1ch);
   }
 
-  .orbit-page-seek,
-  .orbit-page-find > .orbit-unfolding-action,
+  .orbit-page-top .orbit-page-seek,
+  .orbit-page:has(.orbit-empty-state[data-guide-word]) .orbit-page-guide,
+  .orbit-page-top:not([data-finding]) .orbit-page-find:not(:focus-within):has(input:placeholder-shown) > button,
   .orbit-page-more[data-folded],
-  .orbit-page-top[data-fold="0"] :is(.orbit-page-searched, .orbit-page-second[data-bare]),
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-find,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-tool,
-  .orbit-page-top[data-finding] .orbit-page-searched,
-  .orbit-page-top[data-finding] .orbit-page-second[data-bare],
+  .orbit-page-top:is([data-fold="0"], [data-finding]) :is(.orbit-page-searched, .orbit-page-second[data-bare]),
+  .orbit-page-top:not([data-fold="0"]) :is(.orbit-page-find, .orbit-page-guide),
+  .orbit-page-top:not([data-fold="0"], [data-fold="1"]) .orbit-page-tool,
   .orbit-page-top:is([data-turn="1"], [data-turn="2"]) .orbit-page-views .orbit-icon,
-  .orbit-page-top:is([data-turn="2"], [data-turn="3"], [data-turn="4"]) .orbit-page-counts > .orbit-filter-chip:not([data-on], [data-removable]),
-  .orbit-page-top[data-turn="4"] .orbit-page-views,
-  .orbit-page-top[data-turn="4"] .orbit-page-second:not(:has(.orbit-filter-chip:is([data-on], [data-removable]), .orbit-page-searched)) {
+  .orbit-page-top:not([data-turn="0"], [data-turn="1"]) .orbit-page-counts > .orbit-filter-chip:not([data-on], [data-removable]),
+  .orbit-page-top[data-turn="4"] :is(.orbit-page-views, .orbit-page-second:not(:has(.orbit-filter-chip:is([data-on], [data-removable]), .orbit-page-searched))) {
     display: none;
   }
 
@@ -314,6 +321,10 @@
 
   .orbit-page-main > :is(.orbit-alert-bar, .orbit-sentence-pattern) + .orbit-sentence-pattern[data-size="side"]:has(+ .orbit-action-row) {
     margin-block: 12px;
+  }
+
+  .orbit-page-main > .orbit-alert-bar + .orbit-alert-bar {
+    margin-block-start: 8px;
   }
 
   /* As wide as the line above, also where a scroll bar takes room beside it. */

@@ -4,7 +4,7 @@ English | [简体中文](cite.zh-CN.md)
 
 ## Cite while you write
 
-After the claim, type `[^` in the note body to open suggestions, then type part of a title or author; or run **Cite…**. Choose a source to insert both the footnote mark and its entry. Undo once to remove both. Repeated citations share one entry.
+After the claim, type `[^` in the note body to open suggestions, then type part of a title or author. Or run **Cite…** and type a title, author or identifier in the field beside the magnifier. Choose a source to insert both the footnote mark and its entry. Undo once to remove both. Repeated citations share one entry.
 
 When you paste a DOI, ISBN, PubMed or arXiv identifier or a BibTeX entry, choose **Cite this work** to replace it. Until you choose, the pasted text stays in the note.
 

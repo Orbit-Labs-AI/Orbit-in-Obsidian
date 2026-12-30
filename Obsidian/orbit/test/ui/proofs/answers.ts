@@ -21,6 +21,42 @@ const at = (screen: Screen) => screen.run(() => document.activeElement?.querySel
 const tops = (screen: Screen) => screen.run(() => [...document.querySelectorAll("#vote .orbit-answers-press")].map(one => Math.round(one.getBoundingClientRect().top)));
 
 export const answers: readonly Proof[] = [
+  { name: "a decision keeps its table, paragraphs and answers one step apart, with reasons under the option text", async run({ screen }) {
+    for (const width of [390, 1100]) {
+      await screen.size(width, 844, width === 390);
+      await screen.run(mobile => {
+        orbit.clear();
+        document.body.classList.toggle("is-mobile", mobile);
+        const { createElement: e } = orbit;
+        orbit.stand("decision", () => null);
+        orbit.openDialog(orbit.grounds.get("decision")!, orbit.lives.get("decision")!, {
+          key: "decision:paper", title: ["用哪种纸", "Which paper"], start: {},
+          draw: () => [
+            e("div", { class: "orbit-native" }, e("div", { class: "orbit-text", "data-shape": "long" },
+              e("div", { class: "orbit-shown markdown-rendered" },
+                e("ul", {}, e("li", {}, "Cover")),
+                e("p", { style: { "--orbit-field-gap": "2" } }, "Cost"),
+                e("table", {}, e("tbody", {}, e("tr", {}, e("td", {}, "22"))))))),
+            e("div", { class: "orbit-native", "data-orbit-part": "options" }),
+            e(orbit.Answers, { label: ["纸张", "Paper"], chosen: [], onPick: () => {}, answers: [
+              { id: "a", words: ["轻型纸", "Lightweight"], points: [{ side: "for", words: ["轻便", "Easy to carry"] }] },
+            ] }),
+          ],
+        });
+      }, width === 390);
+      await screen.rest(60);
+      const layout = await screen.run(() => {
+        const box = (name: string) => document.querySelector(".orbit-dialog-body " + name)!.getBoundingClientRect();
+        return {
+          list: box("p").top - box("ul").bottom, table: box("table").top - box("p").bottom,
+          indent: box("table").left - box("p").left, answer: box(".orbit-answers-press").top - box("table").bottom,
+          point: box(".orbit-answers-said").left - box(".orbit-answers-words").left,
+        };
+      });
+      assert.ok([layout.list, layout.table, layout.answer].every(gap => Math.abs(gap - 12) < 1) &&
+        Math.abs(layout.indent) < 1 && Math.abs(layout.point) < 1, JSON.stringify({ width, layout }));
+    }
+  } },
   { name: "one of several: one stop, arrows go from answer to answer and choose nothing, Space and a press choose, and each says count and names", async run({ screen }) {
     await stand(screen, { chosen: ["b"] });
     await screen.key("Tab");

@@ -28,9 +28,8 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
       const waiting = rows.filter(available), one = source ? waiting.find(row => row.source === source) : undefined;
       const shown = !source ? waiting : one ? waiting.filter(row => row.person === one.person) : [];
       const picked = shown.filter(row => mark(row.source).value), [first, ...also] = picked;
-      const target = first ?? one;
       const ownerOf = (row: DeviceRow) => row.person ? colleague(members, row.person, info.person, row.person === one?.person ? invitedBy : undefined) : null;
-      const owner = target && ownerOf(target);
+      const target = first ?? one, owner = target && ownerOf(target), whole = !target || !!owner && picked.every(row => ownerOf(row)?.person === owner.person);
       const confirm = async (from: From, whose?: string) => {
         if (!first) return;
         await stay.call(trustDevice, { key: first.source, seen: [], also: also.map(row => ({ key: row.source, seen: [] })), ...whose && { person: whose } }, { press: screen.pressed(from.event) });
@@ -43,8 +42,8 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
           return h(Checkbox, { key: row.source, label: deviceLabel(row.name), checked: mark(row.source),
             note: fill(who ? W.knows : W.code, { code: row.code!, who }) });
         }),
-        h(ActionRow, { key: "acts", label: W.compare }, !!target && !!owner && picked.every(row => ownerOf(row)?.person === owner.person) && h(Button, {
-          label: fill(W.named, { name: deviceLabel(owner.name || target.name) }), tone: "main", onPress: from => confirm(from, owner.person),
+        shown.length > 0 && h(ActionRow, { key: "acts", label: W.compare }, whole && h(Button, {
+          label: target ? fill(W.named, { name: deviceLabel(owner?.name || target.name) }) : W.chosen, tone: "main", onPress: from => confirm(from, owner?.person),
           ...!first && { blocked: W.none },
         }),
         !!first && h(Button, { label: W.mine, onPress: from => confirm(from) })),

@@ -1,9 +1,11 @@
 import type { IdentityReads, Member, Place } from "../../contracts/identity.ts";
 import { concernOf, type CoSender, type Message, type Recipient } from "../../contracts/message.ts";
+import { recipientKey } from "../../contracts/message-records.ts";
+import type { Somebody } from "../../contracts/ui.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { creditedAuthor } from "../../shared/record-credit.ts";
 import { asWritten, fill, type Language, type PickerOption, type Words } from "../../ui/index.ts";
-import { mineOf, recipientWords, words, type NamingContext } from "./words.ts";
+import { mineOf, nameOfWords, recipientWords, words, type NamingContext } from "./words.ts";
 
 export interface RecipientChoice {
   readonly id: string;
@@ -20,25 +22,6 @@ export interface SoloRecipientInput {
   readonly history?: readonly Message[] | undefined;
   readonly nameOf?: ((key: string) => string) | undefined;
   readonly language?: Language | undefined;
-}
-
-export function recipientKey(one: Recipient, alone: boolean): string {
-  if (one.to === "everyone") return "everyone";
-  if (one.to === "agents-of") return `agents-of:${alone ? "" : one.person}`;
-  if (one.to === "person") return `person:${alone ? "" : one.person}`;
-  return `agent:${alone ? "" : one.person}:${one.agent}`;
-}
-
-export function dedupeRecipients(list: readonly Recipient[], alone: boolean): Recipient[] {
-  const seen = new Set<string>();
-  const out: Recipient[] = [];
-  for (const one of list) {
-    const k = recipientKey(one, alone);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(one);
-  }
-  return out;
 }
 
 function agentDisplayName(
@@ -167,7 +150,7 @@ export function discoverTeamRecipients({
   seen.add("everyone");
 
   const departed = new Set<string>();
-  const address = new Map<string, string>();
+  const address = new Map<string, string>(), unconfirmed = new Set<string>();
   for (const member of members ?? []) {
     const ids = member.ids ?? [];
     if (member.left || member.stands === "disputed") {
@@ -178,6 +161,8 @@ export function discoverTeamRecipients({
       const person = member.me ? me : ids.find(id => id !== member.key) ?? member.key;
       address.set(member.key, person);
       for (const id of ids) address.set(id, person);
+    } else if (member.stands) {
+      for (const id of [member.key, ...ids]) unconfirmed.add(id);
     }
   }
   const people = new Map<string, { label: string; key: string }>();
@@ -196,7 +181,8 @@ export function discoverTeamRecipients({
     const id = recipientKey(recipient, false);
     if (seen.has(id)) return;
     seen.add(id);
-    const note = extra.on?.trim() ? fill(words.onDevice, { device: extra.on.trim() }) : undefined;
+    const note = unconfirmed.has(p) ? words.afterConfirmation
+      : extra.on?.trim() ? fill(words.onDevice, { device: extra.on.trim() }) : undefined;
     choices.push({
       id,
       recipient,
@@ -243,6 +229,7 @@ export function discoverTeamRecipients({
     choices.push({
       id, recipient,
       option: {
+        ...(unconfirmed.has(person) ? { note: words.afterConfirmation } : {}),
         id, label: person === me ? words.me : asWritten(name),
         person: { name, kind: person === me ? "me" : "person" },
         keywords: [person, key, label],
@@ -259,6 +246,12 @@ export function teamParticipants(choices: readonly RecipientChoice[], me: string
     one.recipient.to === "agent" || one.recipient.to === "person" && !mine.has(one.recipient.person));
   const people = senders.filter((one): one is TeamChoice<Extract<CoSender, { to: "person" }>> => one.recipient.to === "person");
   return { people, senders };
+}
+
+export function somebodies<T extends CoSender>(options: readonly TeamChoice<T>[], nameOf: (one: T) => string): readonly Somebody<T>[] {
+  return options.map(({ recipient, option: { note } }) => ({
+    value: recipient, name: nameOf(recipient), face: { kind: recipient.to }, ...(note ? { note: nameOfWords(note) } : {}),
+  }));
 }
 
 export function defaultRecipients(choices: readonly RecipientChoice[]): readonly Recipient[] {

@@ -1,4 +1,4 @@
-import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
 import {
   dimensions, entries, getEntry, holdsOn, keysOf, restsOn, subjectOf, type EntryShown, type listEntries, type listFitting, type listSubjects, type Memory, type MemoryKey, type Subject,
 } from "../../contracts/memory.ts";
@@ -44,12 +44,9 @@ function placeAfter(more: string): Place {
   throw new Refusal("invalid", { zh: "请从头再读一遍", en: "Read from the beginning again" });
 }
 
-export function entryReads(context: Context, check: CheckSources, publicSources: ReturnType<typeof teamEntries>["publicSources"]) {
-  let identity: IdentityReads | undefined;
-  context.defer(context.items(identityReads, ([first]) => {
-    identity = first?.code;
-    if (first && !first.code) void first.load().then(code => { if (!context.signal.aborted) identity = code; }, () => {});
-  }));
+export function entryReads(
+  context: Context, check: CheckSources, publicSources: ReturnType<typeof teamEntries>["publicSources"], identity: () => IdentityReads | undefined,
+) {
   const emptyDetails = { long: true, length: 0, digest: digest("") } as const;
   const visible = (eye: Look, row: Memory): Memory => {
     if (row.$.private) return eye.readPrivate() ? row : {
@@ -78,7 +75,7 @@ export function entryReads(context: Context, check: CheckSources, publicSources:
   const named = (look: Look, about: string): Shown => { const one = parse(about); return { about, in: one.in, name: nameOf(look, one) }; };
   const byline = ({ $: { made } }: Memory, look: Look): string | null => {
     if (!made.by) return null;
-    const [zh, en] = authorLabel(nameAuthor(made, { me: context.me, workspace: context.workspace.kind, device: context.device, identity, nameOf: id => look.nameOf(id) }));
+    const [zh, en] = authorLabel(nameAuthor(made, { me: context.me, workspace: context.workspace.kind, device: context.device, identity: identity(), nameOf: id => look.nameOf(id) }));
     return context.say({ zh, en }).slice(0, 80);
   };
   const show = (row: Memory, look: Look, day: Day, checked: Checked): EntryShown => ({

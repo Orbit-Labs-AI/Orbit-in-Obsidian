@@ -132,7 +132,7 @@ export async function join(stage: Stage): Promise<Team> {
   for (const who of ["yining", "qing"] as const) { await stage.as(who); await check(); }
   const { qing, yining, mu } = team as Team, tell = stage.say.bind(stage);
   await stage.call("guard.hand-over-maintainers", { add: [yining] });
-  for (const [name, members] of [[tell("上礁的人", "Reef crew"), [yining, mu]], [tell("写报告的人", "Report writers"), [qing, mu]], [tell("管照片的人", "Photo keepers"), [qing, yining]]] as const) await stage.call("identity.create-group", { name, members });
+  for (const [name, members] of [[tell("上礁组", "Field crew"), [yining, mu]], [tell("写作组", "Manuscript team"), [qing, mu]], [tell("图像组", "Photo keepers"), [qing, yining]]] as const) await stage.call("identity.create-group", { name, members });
   return { qing, yining, mu };
 }
 
@@ -160,27 +160,38 @@ export async function work(stage: Stage, team?: Team): Promise<Work> {
     [tell("查 10 月的潮汐表", "Look up the October tides"), "mu", "2026-10-09", "15:20"], [tell("准备 48 个样方框", "Prepare 48 quadrat frames"), "yining", "2026-10-10", "16:05"],
     [tell("测完 A1", "Survey A1"), "yining", "2026-10-11", "17:10"], [tell("测完 B2", "Survey B2"), "yining", "2026-10-12", "18:00"], [tell("测完 C3", "Survey C3"), "mu", "2026-10-13", "18:35"],
     [tell("录入 10 月的样方", "Enter the October counts"), "mu", "2026-10-15", "17:20"], [tell("整理 10 月的照片", "Sort the October photographs"), "qing", "2026-10-19", "11:40"],
-    [tell("大风后巡查 B2", "Check B2 after the gale"), "yining", "2026-10-28", "18:05"], [tell("整理大风后的 17 张照片", "Sort the 17 photographs of the gale"), "qing", "2026-10-30", "10:15"],
-    [tell("查 11 月的潮汐表", "Look up the November tides"), "mu", "2026-11-04", "09:30"], [tell("校准盐度探头", "Check the salinity probe"), "mu", "2026-11-09", "11:30"],
+    [tell("大风后巡查 B2", "Check B2 after gale"), "yining", "2026-10-28", "18:05"], [tell("整理大风后的 17 张照片", "Sort 17 gale photos"), "qing", "2026-10-30", "10:15"],
+    [tell("查 11 月的潮汐表", "Check Nov tides"), "mu", "2026-11-04", "09:30"], [tell("校准盐度探头", "Check the probe"), "mu", "2026-11-09", "11:30"],
     [tell("复测 A1", "Survey A1 again"), "yining", "2026-11-10", "17:25"], [tell("复测 B2", "Survey B2 again"), "yining", "2026-11-11", "18:10"], [tell("复测 C3", "Survey C3 again"), "mu", "2026-11-12", "18:40"],
-    [tell("录入 11 月的样方", "Enter the November counts"), "mu", "2026-11-13", "16:45"],
+    [tell("录入 11 月的样方", "Enter Nov counts"), "mu", "2026-11-13", "16:45"],
   ] as const) await finished(title, who, day, `${day}T${hour}:00`);
   await stage.at("2026-11-16T09:30:00");
-  if (team) await stage.as("yining");
   const files = [(await stage.call("document.ensure-key", { path: at.second })).file];
-  const [recount, found, counted, numbered] = await create({ title: tell("重数 B2 的 7 个样方", "Recount B2 quadrats"), project, ...by("yining"), due: "2026-11-19", priority: "high", files,
+  const [recount, found, counted, numbered] = await create({ title: tell("重数 B2 的 7 个样方", "Recount B2 quadrats"), project, ...by("yining"), due: "2026-11-19", files,
     description: tell("低潮线有 7 个样方出现成片空斑。用 11 月 11 日的照片再数一遍，和现场的两遍计数比较。相差超过 5% 的，请周沐再数。", "Seven quadrats on the low shore have large bare patches. Count them again from the photographs of 11 November and compare. If a count differs by more than 5%, Mu counts it again."),
-    subtasks: [{ title: tell("找出 10 月同一位置的照片", "Find the October photos") }, { title: tell("数完 11 月的 7 张照片", "Count the November photos") }, { title: tell("核对 7 个样方的编号", "Check the quadrat numbers") }] });
-  if (team) await stage.as("qing");
-  const water = await task({ title: tell("核对水温和盐度", "Check the water data"), project, ...by("mu"), due: "2026-11-24", estimate: 1 });
-  const chart = await task({ title: tell("画 8 月到 11 月的密度图", "Draw the density chart"), project, ...by("mu"), due: "2026-11-20", estimate: 1, prerequisites: [recount!] });
-  const methods = await task({ title: tell("写“方法”一节", "Write up the methods"), project, ...by("qing"), due: "2026-11-23", estimate: 1 });
+    subtasks: [{ title: tell("找出 10 月照片", "Find Oct photos") }, { title: tell("数 11 月照片", "Count Nov photos") }, { title: tell("核对样方编号", "Check plot IDs") }] });
+  const branches = [
+    { title: tell("画密度图", "Plot density"), due: "2026-11-20", who: "mu" },
+    { title: tell("核对水温和盐度", "Check water data"), due: "2026-11-24", who: "mu" },
+    { title: tell("写方法", "Write methods"), due: "2026-11-23", who: "qing" },
+  ] as const;
+  const checks: string[] = [];
+  for (const { title } of branches) checks.push(await task({ title, project, estimate: 1 }));
+  // The graph breaks ties between parallel branches by record key, which differs between the two vaults.
+  checks.sort();
+  for (const [index, { title, due, who }] of branches.entries()) {
+    const tasks = [checks[index]!];
+    await stage.call("task.update", { tasks, set: { title, due } });
+    if (team) await stage.call("task.assign", { tasks, add: [{ to: "person", person: team[who] }] });
+  }
+  const chart = checks[0]!, water = checks[1]!, methods = checks[2]!;
+  await stage.call("task.update", { tasks: [chart], set: { prerequisites: { add: [recount!] } } });
   const goal = await task({ title: tell("交秋季报告", "Submit the report"), project, ...by("qing"), due: "2026-11-27", priority: "high", prerequisites: [chart, water, methods] });
   const me = await stage.hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
   const merge = await task({ title: tell("合并两轮的样方表", "Merge both tables"), project, assignees: [{ to: "agent", person: me, agent: "alphaino" }], due: "2026-11-18" });
-  await task({ title: tell("订冬季补测的船", "Book the winter boat"), ...by("qing"), due: "2026-11-25" });
-  const battery = await task({ title: tell("换 C3 水位计的电池", "Fix the C3 tide gauge"), ...by("yining"), due: "2026-11-26" });
-  await task({ title: tell("申请明年的采样许可", "Apply for a 2027 permit"), ...by("qing"), status: "backlog", due: null });
+  await task({ title: tell("订冬季补测的船", "Book the boat"), ...by("qing"), due: "2026-11-17" });
+  const battery = await task({ title: tell("修 C3 水位计", "Fix C3 gauge"), ...by("qing"), due: "2026-11-26" });
+  await task({ title: tell("申请采样许可", "Get a permit"), ...by("qing"), status: "backlog", due: null });
   await stage.at("2026-11-17T10:15:00");
   await stage.call("task.update", { tasks: [recount, counted, water, battery], status: "in-progress" });
   await finish(found!);
@@ -196,7 +207,7 @@ export async function talk(stage: Stage): Promise<{ readonly recount: string; re
   const { say } = stage, tell = say.bind(stage), at = paths(stage.language), cut = passages(stage.language);
   await stage.as("yining");
   await stage.at("2026-11-17T16:20:00");
-  const { thread: recount } = await stage.call("comment.create", { on: { passages: [await stage.passage(at.report, cut.low)] }, text: tell("7 个有空斑的样方，我明天用照片再数一遍。数完再定这个数。", "I’ll count the seven quadrats with bare patches again from the photographs tomorrow. Let’s settle this figure after that.") });
+  const { thread: recount } = await stage.call("comment.create", { on: { passages: [await stage.passage(at.report, cut.low)] }, text: tell("明天我用照片再数一遍这 7 个样方。", "I’ll recount the seven from the photos tomorrow.") });
   await stage.as("mu");
   await stage.at("2026-11-17T18:40:00");
   const { thread: share } = await stage.call("comment.create", { on: { passages: [await stage.passage(at.report, cut.error)] }, text: tell("187 到 180 是 3.7%，写成“没有明显变化”更清楚。", "187 to 180 is 3.7%. “No clear change” would be easier to read.") });
@@ -228,7 +239,7 @@ export async function question(stage: Stage, team: Team): Promise<string> {
     await stage.as(who);
     await stage.at(moment);
     const { wording, options, revision } = await seen();
-    await stage.call("decision.vote", { decision, wording, options: [options[0].id] }, revision);
+    await stage.call("decision.vote", { decision, wording, options: [options[who === "yining" ? 0 : 1].id] }, revision);
   }
   await stage.as("qing");
   await stage.at(TODAY);
@@ -255,7 +266,7 @@ export async function settled(stage: Stage): Promise<string> {
   return decision;
 }
 
-export const asks = (language: Language) => words(language)("B2 的贻贝为什么少了这么多？", "Why did B2 lose so many mussels?");
+export const asks = (language: Language) => words(language)("B2 的贻贝为什么少了？", "B2: why the drop?");
 export function answer(language: Language): string {
   const say = words(language), at = paths(language), link = (path: string) => "[[" + path.replace(/\.md$/, "") + "|" + path.split("/").at(-1)!.replace(/\.md$/, "") + "]]";
   return say(
@@ -264,13 +275,13 @@ export function answer(language: Language): string {
 - 28 日上礁时，低潮线的贻贝成片剥落，足丝还留在石头上。见 ${link(at.gale)}
 - 11 月 11 日，低潮线的 10 个样方有 7 个出现空斑。荔枝螺每平方米 4 个，10 月是 5 个，不像是被吃掉的。见 ${link(at.second)}
 
-**还不能写成定论。**10 月 13 日到 11 月 10 日之间没有数过样方，只有 28 日拍的 17 张照片。报告里可以写“与大风后的剥落相符”。`,
+**还不能写成定论。**10 月 13 日到 11 月 10 日之间没有数过样方，只有 28 日拍的 17 张照片。\n\n**建议写进报告：**B2 低潮线每平方米的贻贝从 588 个降到 308 个，高潮位从 236 个降到 228 个。这个差别与大风后在低潮线看到的剥落相符。`,
     `**Most likely the gale of 26–27 October.**
 
 - On the 28th the low-shore mussels had come off in sheets. See ${link(at.gale)}
 - On 11 November seven of ten quadrats there had bare patches. Whelks: 4 per m², after 5 in October, so hardly eaten. See ${link(at.second)}
 
-**Not proven yet.** Nothing was counted between 13 October and 10 November, only photographed on the 28th.`);
+**Not proven yet.** No counts between 13 October and 10 November. We have only the 17 photographs from the 28th.\n\n**For the report:** At B2, mussel density fell from 588 to 308 per m² on the low shore and from 236 to 228 on the upper shore. The contrast fits the loss we saw after the gale.`);
 }
 
 function soloNotes(language: Language, extra: Files = {}): Files {

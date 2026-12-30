@@ -5,6 +5,68 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const finger: readonly Proof[] = [
+  { name: "attached notes wrap as whole names and a single long name has a readable tip", tags: ["alphaino.attach"], async run({ screen }) {
+    for (const width of [410, 700]) {
+      await screen.size(width, 360);
+      const title = await screen.run(() => {
+        orbit.clear();
+        orbit.speak("en");
+        const notes = ["Autumn report 2026", "2026-10-28 Gale damage", "2026-11-11 Second round", "Field observations: " + "the long western breakwater and the far side of the tidal marsh ".repeat(3)];
+        orbit.stand("notes", () => orbit.h(orbit.ActionRow, { label: ["附件", "Attachments"] }, notes.map(name =>
+          orbit.sentence(["{file}{status}{take}", "{file}{status}{take}"], {
+            status: null,
+            file: orbit.sentence(["关于{what}", "About {what}"], { what: orbit.h(orbit.Button, { label: [name, name], onPress: () => {} }) }, "side"),
+            take: orbit.h(orbit.UnfoldingAction, { icon: "x", words: "icon", label: ["移除", "Remove"], onPress: () => {} }),
+          }, "side"))), "width:100vw;box-sizing:border-box;padding:16px");
+        document.querySelector("#notes")!.classList.add("orbit-thread-foot");
+        return notes.at(-1)!;
+      });
+      await screen.rest(100);
+      const rows = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#notes .orbit-action-row > .orbit-sentence-pattern")].map(item => {
+        const name = item.querySelector<HTMLElement>(".orbit-button-words")!, btn = item.querySelector(".orbit-unfolding-action")!.getBoundingClientRect();
+        const about = item.querySelector(".orbit-sentence-pattern")!.firstChild!, range = document.createRange();
+        range.selectNodeContents(about);
+        const word = range.getBoundingClientRect(), label = name.getBoundingClientRect();
+        return { together: word.bottom > label.top && word.top < label.bottom && label.height < 30 && label.right <= btn.left && btn.right <= item.parentElement!.getBoundingClientRect().right + 0.5,
+          top: Math.round(btn.top), right: Math.round(btn.right), cut: name.clientWidth < name.scrollWidth && getComputedStyle(name).textOverflow === "ellipsis" };
+      }));
+      assert.deepEqual(rows.map(row => row.together), [true, true, true, true], JSON.stringify(rows));
+      assert.deepEqual(rows.map(row => row.cut), [false, false, false, true]);
+      assert.equal(rows[0]!.top === rows[1]!.top, width === 700);
+      await screen.move(await screen.at("#notes .orbit-button-words", 3));
+      await screen.rest(550);
+      assert.equal(await screen.run(() => document.querySelector('.orbit-layer[data-kind="hint"]')?.textContent), title);
+    }
+  } },
+  { name: "a note or file attached to a question has its own reachable remove action on touch and desktop", tags: ["alphaino.attach"], async run({ screen }) {
+    for (const width of [390, 768, 1100]) {
+      const touch = width < 1000;
+      await screen.size(width, 800, touch);
+      await screen.run(() => {
+        orbit.clear();
+        const attached = orbit.state(true);
+        orbit.stand("attachment", () => attached.value && orbit.h(orbit.ActionRow, { label: ["附件", "Attachments"] },
+          orbit.sentence(["{chip}{take}", "{chip}{take}"], {
+            chip: orbit.h(orbit.Chip, { label: ["Guide.pdf", "Guide.pdf"] }),
+            take: orbit.h(orbit.UnfoldingAction, { icon: "x", words: "icon", label: ["移除 Guide.pdf", "Remove Guide.pdf"], onPress: () => { attached.value = false; } }),
+          }, "side")));
+        document.querySelector("#attachment")!.classList.add("orbit-thread-foot");
+      });
+      const selector = "#attachment .orbit-unfolding-action";
+      const [w, h, beside] = await screen.run(selector => {
+        const action = document.querySelector(selector)!.getBoundingClientRect();
+        const value = document.querySelector("#attachment .orbit-chip")!.getBoundingClientRect();
+        return [action.width, action.height, action.left >= value.right && action.top < value.bottom && action.bottom > value.top] as const;
+      }, selector);
+      assert.ok(w >= (touch ? 44 : 24) && h >= (touch ? 44 : 24) && beside, `${width}: ${w} by ${h}, beside: ${beside}`);
+      const at = await screen.at(selector);
+      if (touch) {
+        await screen.touch("touchStart", at);
+        await screen.touch("touchEnd");
+      } else await screen.click(at);
+      assert.equal(await screen.run(() => !!document.querySelector("#attachment .orbit-chip")), false);
+    }
+  } },
   { name: "a long press opens just the menu without selecting the row's words", async run({ screen }) {
     for (const width of [360, 820, 540]) {
       await screen.size(width, 900, true);

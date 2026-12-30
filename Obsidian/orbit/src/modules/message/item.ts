@@ -5,19 +5,19 @@ import { registerChanged, registeredFiles, type FileKey, type FileRegister } fro
 import { identityChanged, identityReads, openIdentity, type IdentityReads, type Member } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, withdraw, withdrawMessage,
   type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay, stampText } from "../../shared/day.ts";
-import { h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { EmptyState, h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { acknowledgementCounts, confirmCounts, invitedSenders, messageProof, replyPeople, replyWaitCounts } from "./proof.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { discoverTeamRecipients, teamParticipants } from "./recipients.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  mayWithdrawBy, messageConcern, mineOf, myWaits, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -217,14 +217,14 @@ function requestReplies(deps: ItemDeps, stay: Stay, row: Message, pending: reado
   const selected = state<string[]>([]);
   openDialog(ui.here, ui.host.life, {
     key: `${askPeople.id}:${row.message}`, title: words.askReply, width: "small", start: {},
-    draw: () => h(Picker, {
+    draw: () => options.length ? h(Picker, {
       label: words.pickReplies, note: words.askHint, kind: "people", workspace: "team",
       searchable: true, multiple: true, options, selected,
-    }),
-    save: {
+    }) : h(EmptyState, { reason: words.nobodyToAsk }),
+    ...options.length > 0 && { save: {
       label: words.askReply,
       run: async () => { await stay.call(askPeople, { message: row.message, people: selected.peek() }); },
-    },
+    } },
   });
 }
 
@@ -249,7 +249,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait, message: Message) => replyWaitCounts(message, wait, idReads, stay.workspace.kind);
         const confirmedFor = (sender: CoSender): boolean => {
           const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(key, coSenderKey(sender)));
-          return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, sender));
+          return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, sender, row.$.made));
         };
         const concern = messageConcern(row, meBy, mine, stay, alone, waitCounts, { identity: idReads, workspace: stay.workspace.kind });
         if (concern === null) {
@@ -304,18 +304,18 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords([words.waitingAgentsLine[0].replace("{n}", String(activeAgents.length)), words.waitingAgentsLine[1].replace("{n}", String(activeAgents.length))]) });
         }
         const pendingCo = !alone && !row.$.made.old
-          ? (row.coSenders ?? []).find(one => one.to === "person" && mine(one.person, row.$.made) && !confirmedFor(one))
+          ? invitedSenders(row, idReads).find(one => one.to === "person" && mine(one.person, row.$.made) && !confirmedFor(one))
           : undefined;
         if (pendingCo) {
           lines.push({ words: nameOfWords(words.coSenderPending) });
         }
-        const rawMyWait = !alone ? stay.get(replyWaits, waitOf(key, stay.me)) : undefined;
-        const myWait = rawMyWait && replyWaitCounts(row, rawMyWait, idReads, stay.workspace.kind) ? rawMyWait : undefined;
+        const myWait = alone ? undefined : myWaits(row, stay.me, stay, idReads).find(wait =>
+          wait.status === "waiting" && replyWaitCounts(row, wait, idReads, stay.workspace.kind));
         if (myWait?.status === "waiting") {
           lines.push({ words: nameOfWords(words.askingYouToReply) });
         }
         const pendingPeople = !alone
-          ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting" && replyWaitCounts(row, w, idReads, stay.workspace.kind)).map(w => w.person)
+          ? replyPeople(row, stay.all(replyWaits), idReads, stay.workspace.kind).filter(w => w.status === "waiting").map(w => w.person)
           : [];
         if (pendingPeople.length > 0) {
           const names = pendingPeople.map(p => stay.nameOf(p));
@@ -450,9 +450,9 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         if (of === "from" && stay.workspace.kind === "team" && row.coSenders?.length) {
           const base = senderWords(row, ctx);
           const idReads = identity();
-          const confirmed = row.coSenders.filter((one: CoSender) => {
+          const confirmed = invitedSenders(row, idReads).filter((one: CoSender) => {
             const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
-            return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one));
+            return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one, row.$.made));
           });
           if (confirmed.length) {
             const names = confirmed.map((one: CoSender) => one.to === "agent" ? `${stay.nameOf(one.person)}/${one.agent}` : stay.nameOf(one.person));

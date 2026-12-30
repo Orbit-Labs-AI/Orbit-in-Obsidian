@@ -1,4 +1,5 @@
 import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient, type ReplyWait } from "../../contracts/message.ts";
+import { addressKeys, dedupeRecipients } from "../../contracts/message-records.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -29,11 +30,13 @@ export const words = {
   invite: ["邀请共同发送", "Invite co-senders"],
   askHint: ["选中的成员可以阅读这条消息，你可以查看谁还没回复。", "People you ask can read the message. You can see whose reply is still pending."],
   inviteHint: ["受邀者可以阅读这条消息，亲自确认后才会列为发送者。", "Invitees can read this message. They appear as senders only after they confirm."],
+  afterConfirmation: ["设备尚未确认，确认后就能收到。", "No confirmed device yet. It reaches them once you confirm one."],
   noReplyNeeded: ["无需回复", "No reply needed"],
   noInvites: ["不邀请共同发送者", "No co-senders"],
   askedNames: ["请 {who} 回复", "Ask {who} to reply"],
   invitedNames: ["邀请 {who} 共同发送", "Invite {who} to co-send"],
   pickReplies: ["请谁回复", "Who should reply?"],
+  nobodyToAsk: ["没有其他成员可以请。", "There is nobody else to ask."],
   waitingOnPeople: ["等待回复：{who}", "Waiting for reply: {who}"],
   askingYouToReply: ["正在等待你的回复", "Waiting for your reply"],
   markReplied: ["标为已回复", "Mark replied"],
@@ -57,7 +60,8 @@ export const words = {
   from: ["来自", "From"],
   senderOnly: ["{who}{proof}", "{who}{proof}"],
   senderTo: ["{who}{proof} → {to}", "{who}{proof} → {to}"],
-  toOnly: ["给 {to}{proof}", "To {to}{proof}"],
+  toOnly: ["给{to}{proof}", "To {to}{proof}"],
+  toSelf: ["给我{proof}", "To me{proof}"],
   when: ["时间", "Time"],
   today: ["今天", "Today"],
   yesterday: ["昨天", "Yesterday"],
@@ -111,7 +115,9 @@ export const words = {
   readsLine: ["读者：{readers}", "Readers: {readers}"],
   readsOnly: ["读者：{readers} · 不启动 Agent", "Readers: {readers} · Starts no agent"],
   noRecipientsSummary: ["还没有选择收件人 · 不启动 Agent", "No recipients chosen yet · Starts no agent"],
-  daysAdvancedHolds: ["消息在消息板上显示的天数。", "How many days this message stays on the board."],
+  noWake: ["不启动 Agent", "Starts no agent"],
+  readsRecipients: ["只有收件人能读到。", "Only the recipients can read it."],
+  daysAdvancedHolds: ["在消息板上显示的天数", "Days on the message board"],
   daysField: ["显示天数", "Days on the board"],
   daysNote: ["到期后离开消息板，但不会删除；有权限的读者仍可通过搜索和链接找到。", "Leaving the board does not delete it; authorised readers can still find it by search and links."],
   daysInvalid: ["请输入 1 到 90 之间的整数。", "Enter a whole number from 1 to 90."],
@@ -140,7 +146,16 @@ export interface NamingContext {
 
 export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
   if (workspace === "solo") return () => true;
-  return (person, written) => person === me || identity?.who(person, { device: written.device, old: written.old }) === me;
+  return (person, written) => person === me || identity?.who(person, written) === me;
+}
+
+export function myWaits(
+  row: Pick<Message, "message" | "$">, person: string, look: Pick<Eye, "get">, identity?: IdentityReads,
+): readonly ReplyWait[] {
+  return addressKeys(person, identity?.listed?.(row.$.made)).flatMap(id => {
+    const wait = look.get(replyWaits, waitOf(row.message, id));
+    return wait && (id === person || identity?.listed?.(wait.$.made)?.get(id) === person) ? [wait] : [];
+  });
 }
 
 export function messageConcern(
@@ -160,8 +175,7 @@ export function messageConcern(
   const base = owned ? concernOf(row, by, mine) : recipientConcern(row, by, mine);
   if (base !== null) return base;
   if (!alone && !by.agent) {
-    const wait = look.get(replyWaits, waitOf(row.message, by.person));
-    if (wait !== undefined && (!waitCounts || waitCounts(wait, row as Message))) return "to-me";
+    if (myWaits(row, by.person, look, proofCtx?.identity).some(wait => !waitCounts || waitCounts(wait, row as Message))) return "to-me";
   }
   return null;
 }
@@ -271,7 +285,8 @@ export function recipientWords(one: Recipient, made: Message["$"]["made"], ctx: 
 }
 
 export function recipientsWords(row: Pick<Message, "to" | "asWritten" | "$">, ctx: NamingContext): Words {
-  const parts: Words[] = row.to.map(one => recipientWords(one, row.$.made, ctx));
+  const recipients = dedupeRecipients(row.to, false, ctx.identity?.listed?.(row.$.made));
+  const parts: Words[] = recipients.map(one => recipientWords(one, row.$.made, ctx));
   const raw = row.asWritten?.to?.map(one => one.trim()).filter(Boolean) ?? [];
   if (raw.length) {
     const joinedZh = raw.join("、");

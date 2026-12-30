@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
+  collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { AnyCollection, By, KeyOf, Of, Rec, Revision, Stamp, Watch, Words } from "../kernel/index.ts";
 import { recordAccess, recordRule, recordRules, type Known } from "./access-records.ts";
@@ -8,7 +8,7 @@ import { ensureFile, fileKey } from "./document.ts";
 import { decisions } from "./decision.ts";
 import { kinds } from "./component.ts";
 import type { IncomingHoldInfo, Moving, OutgoingBatch, SentChange } from "./guard.ts";
-import { known } from "./identity.ts";
+import { known, type IdentityReads } from "./identity.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
@@ -16,6 +16,7 @@ import { createTask, tasks } from "./task.ts";
 export { placeRules, touches, touching, type Deed, type PlaceRule, type Touch, type Touches } from "./access-touches.ts";
 
 export interface Actor extends By {
+  readonly listed?: IdentityReads["listed"];
   readonly device: NonNullable<Stamp["device"]>;
   readonly maintains: boolean;
   readonly solo: boolean;
@@ -143,6 +144,17 @@ export interface AccessReads {
   watch(changed: () => void): () => void;
 }
 export const accessReads = point<Record<string, never>, AccessReads>({ id: "access.reads", feature: "access.check", eager: true, name: { zh: "编辑权限", en: "Rights to edit" } });
+
+/** A destination known only at write time, such as a numbered name after a collision. */
+export function checkCreation(context: Watch, path: string, by: By) {
+  if (!context.isOn(accessModule)) return;
+  let access: AccessReads | undefined;
+  const stop = context.items(accessReads, items => { access = items.find(item => item.module === accessModule.id)?.code; });
+  stop();
+  if (!access) throw new Refusal("not-ready", refusals["not-ready"]);
+  const answer = access.may({ does: "create", path }, by);
+  if (!answer.yes) throw new Refusal(answer.code, answer.says, answer);
+}
 
 const deeds = {
   edit: { zh: "修改", en: "Edit" }, create: { zh: "新建", en: "Create" }, move: { zh: "移动或改名", en: "Move or rename" }, copy: { zh: "复制", en: "Copy" },
@@ -383,9 +395,14 @@ export const approveIncoming = operation({
   },
 });
 
+export interface IncomingCheck {
+  readonly against: readonly IncomingHoldInfo[];
+  /** Whose rules count isn't proven on this device yet, so these can't be judged. That never counts as allowed. */
+  readonly pending: readonly string[];
+}
 export interface Going {
   send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;
-  receive?(files: readonly Moving[], signal: AbortSignal): Promise<readonly IncomingHoldInfo[]>;
+  receive?(files: readonly Moving[], signal: AbortSignal): Promise<IncomingCheck>;
   attest?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
   incomingInfo?(path: string): IncomingHoldInfo | null;
   watch(changed: () => void): () => void;

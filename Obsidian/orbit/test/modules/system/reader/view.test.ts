@@ -327,7 +327,9 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
           state: "running",
         };
 
-        const handle = h.mountGuideSurfaceForTest(orbit.host, {
+        const handle = h.mountGuideSurfaceForTest({ ...orbit.host, guide: {
+          find: (features: readonly string[]) => features.includes("system.guide-reader") ? { page: "guide", section: "intro" } : null, open: async () => {},
+        } }, {
           workspace: { kind: "solo", name: "Personal" },
           language: "en",
           modules: [taskModOff, boardModOn],
@@ -343,6 +345,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
 
         await waitFor(() => handle.root.innerText.includes("Start here"), "guide home");
         const homeText = handle.root.innerText;
+        const selfHelp = Boolean(handle.root.querySelector(".orbit-page-guide"));
         const homeOverflow360 = handle.root.scrollWidth > handle.root.clientWidth + 1;
         const rowParts = (title: string) => {
           const row = [...handle.root.querySelectorAll<HTMLElement>(".orbit-list-line")]
@@ -420,7 +423,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
 
         return {
           homeText,
-          homeOverflow360,
+          homeOverflow360, selfHelp,
           startParts,
           topParts,
           tasksTitle,
@@ -440,6 +443,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
       });
 
       assert.equal(result.homeOverflow360, false, "Guide home fits 360px without horizontal overflow");
+      assert.equal(result.selfHelp, false, "Guide does not offer a link to its own instructions");
       assert.deepEqual(result.startParts, ["Start with Orbit", "How do I install it, and what do I try first?"], "a grouped row shows the title first and its question below");
       assert.deepEqual(result.topParts, ["Keep track of tasks", "How do I write down what has to be done, and see what comes next?"], "a Start here row shows the title first and its question below");
       assert.doesNotMatch(result.homeText, /colleague|teammate|Share tasks|team space/i, "no team words on solo home");

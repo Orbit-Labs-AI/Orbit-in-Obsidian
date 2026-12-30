@@ -33,6 +33,7 @@ import {
   Page,
   s,
   state,
+  withSurfacePlace,
   type Child,
   type From,
   type Life,
@@ -487,7 +488,7 @@ export function drawGuideView(
     readonly register?: ((controller: GuideController | null) => void) | undefined;
   } = {},
 ) {
-  return mount(screen, stay, () => h(GuideSurface, {
+  return mount(screen, stay, () => withSurfacePlace({ kind: "view", features: [] }, h(GuideSurface, {
     view: {
       screen,
       stay,
@@ -495,5 +496,5 @@ export function drawGuideView(
       initial: options.initial ?? (screen.input as GuideOpenInput | undefined),
       register: options.register,
     },
-  }));
+  })));
 }

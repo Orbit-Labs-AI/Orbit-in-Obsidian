@@ -130,7 +130,7 @@
   }
 
   .orbit-answers-points {
-    grid-column: var(--orbit-from) / -1;
+    grid-column: 1 / -1;
     display: grid;
     margin-block-start: 2px;
     color: var(--orbit-soft);
@@ -139,8 +139,8 @@
 
   .orbit-answers-point {
     display: grid;
-    grid-template-columns: 1.125em minmax(0, 1fr);
-    column-gap: 6px;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 10px;
     overflow-wrap: anywhere;
   }
 

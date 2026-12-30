@@ -172,7 +172,7 @@
 | `changed-by-person` | [`comment.update`](comment.zh-CN.md) | 有人改过这条评论的文字，Agent 不能再改 |
 | `changed-since-seen` | [`layout.delete-team-layout`](layout.zh-CN.md) | 该团队布局方案已变化，与预期删除的内容不一致。 |
 | `character` | [`document.create`](document.zh-CN.md) | 标题里不能有 \ / : * ? " < > \|，它们在部分设备上无法用于文件名。 |
-| `checkbox-line` | [`task.from-selection`](task.zh-CN.md) | 这一行是普通复选框，请用“把复选框变成任务”。 |
+| `checkbox-line` | [`task.from-selection`](task.zh-CN.md) | 这是普通复选框。请在看板的列表中展开“笔记中的复选框”，给这一行安排日期。 |
 | `circle` | [`decision.update`](decision.zh-CN.md) | 决策不能取代自己 |
 | `circle` | [`task.create`](task.zh-CN.md) | 这样任务会等待自己 |
 | `circle` | [`task.move`](task.zh-CN.md) | 这样任务会等待自己 |

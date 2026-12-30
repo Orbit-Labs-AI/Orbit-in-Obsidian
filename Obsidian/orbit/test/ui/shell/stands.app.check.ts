@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { boardMain } from "../../../src/contracts/board.ts";
+import { sideView } from "../../../src/contracts/detail.ts";
 import { viewType } from "../../../src/ui/host.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
@@ -39,21 +40,33 @@ const shows = async (type: string) => {
   await settle();
 };
 
-const snapshot = (type: string) => hand.run(type => {
+const snapshot = (type: string) => hand.run(async type => {
   const { workspace } = (window as any).app, leaf = workspace.activeLeaf;
   if (leaf.view.getViewType() !== type) throw new Error("Expected " + type + ", saw " + leaf.view.getViewType());
   const page: HTMLElement = leaf.view.contentEl.querySelector(".orbit-view-page") ?? leaf.view.contentEl;
   const fields = Array.from(page.querySelectorAll<HTMLInputElement>(".orbit-page-top input, .orbit-page-top select"), el => el.type === "checkbox" ? el.checked : el.value);
   const chosen = Array.from(page.querySelectorAll<HTMLElement>(".orbit-page-top :is([role=radio],[role=tab],[aria-pressed])"), el => el.getAttribute("aria-checked") ?? el.getAttribute("aria-selected") ?? el.getAttribute("aria-pressed"));
-  const rows = Array.from(page.querySelectorAll<HTMLElement>("[role=row][data-id], [role=listitem][data-id]"), el => el.dataset.id);
-  return { fields, chosen, rows };
+  const drawn = () => Array.from(page.querySelectorAll<HTMLElement>("[role=row][data-id], [role=listitem][data-id]"), el => el.dataset.id);
+  // A list draws only what is in sight, and the windows differ in height: what it holds is read by scrolling through it once.
+  const held = Array.from(page.querySelectorAll<HTMLElement>("[role=treegrid][aria-rowcount]"), el => Number(el.getAttribute("aria-rowcount")) - 1).reduce((all, count) => all + count, 0);
+  const rows = new Set(drawn()), scroller = page.querySelector<HTMLElement>(".orbit-page-body");
+  if (scroller && page.querySelectorAll("[role=treegrid] [role=row][aria-rowindex][data-id]").length < held) {
+    const was = scroller.scrollTop;
+    for (let top = 0; top < scroller.scrollHeight; top += scroller.clientHeight / 2 || 1e9) {
+      scroller.scrollTop = top;
+      await new Promise(done => setTimeout(done, 80));
+      for (const id of drawn()) rows.add(id);
+    }
+    scroller.scrollTop = was;
+  }
+  return { fields, chosen, held, rows: [...rows] };
 }, type);
 type Picture = Awaited<ReturnType<typeof snapshot>>;
 const same = async (type: string, expected: Picture, step: string) => {
   console.log(type + ": checking " + step);
   await shows(type);
   const got = await snapshot(type);
-  for (const key of ["fields", "chosen", "rows"] as const) assert.deepEqual(got[key], expected[key], type + ": " + key + " changed after " + step + ": " + JSON.stringify({ expected: expected[key], got: got[key] }));
+  for (const key of ["fields", "chosen", "held", "rows"] as const) assert.deepEqual(got[key], expected[key], type + ": " + key + " changed after " + step + ": " + JSON.stringify({ expected: expected[key], got: got[key] }));
 };
 
 const tryControls = async (type: string) => {
@@ -101,10 +114,11 @@ const roundTrip = async (type: string, expected: Picture) => {
     return !!leaf && leaf.view.contentEl.ownerDocument.readyState === "complete";
   }, type);
   await same(type, expected, "moving out");
-  await hand.run(home => {
+  await hand.run(async home => {
     const { workspace } = (window as any).app, leaf = workspace.activeLeaf;
     const main = workspace.getLeafById(home).parent;
     main.insertChild(main.children.length, leaf);
+    await workspace.revealLeaf(leaf);
     workspace.setActiveLeaf(leaf, { focus: true });
   }, home);
   await hand.until(type + " returns to the main window", () => (window as any).app.workspace.activeLeaf.view.contentEl.ownerDocument === document);
@@ -175,7 +189,7 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
     if (type === viewType(boardMain.id) && expected.fields.includes("Map")) {
       await hand.run(() => {
         const page: HTMLElement = (window as any).app.workspace.activeLeaf.view.contentEl;
-        const clear = page.querySelector<HTMLButtonElement>(".orbit-page-find .orbit-plain-field-clear button");
+        const clear = page.querySelector<HTMLButtonElement>(".orbit-page-find button");
         if (!clear) throw new Error("The Board search has no clear button");
         clear.click();
       });
@@ -199,6 +213,8 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
   await session.relaunch({ enableOrbit: true });
   await ready();
   for (const [type, expected] of kept) { await activate(type); await same(type, expected, "restarting"); }
+  // An item opens in Details while somebody can see that view, and its window may lie free or covered: without it the decision has one place, the dialog.
+  await hand.run(type => { for (const leaf of (window as any).app.workspace.getLeavesOfType(type)) leaf.detach(); }, viewType(sideView.id));
   await decision(item);
   await hand.until("the unfinished sentence comes back in the decision", draft, reason, unfinished);
   await hand.picture("decision-draft");

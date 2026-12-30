@@ -15,6 +15,12 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 ### Changed
 
+- The main action of a page is always the filled button at the right. On a page without a view switcher, filter counts appear on the line of its title just before the tools when space allows.
+- The Orbit menu and the menu of a page title begin with Inbox, Board, Calendar and AlphainO.
+- In the file list, only folders with an icon you chose stand in the head of a pane. The others appear when you point at it or focus it; on touch screens they are in its menu.
+- Search shows each note once with its passages below it. One line says how many notes were searched and how.
+- The message board shows at most two lines of each message and keeps recipients on one line. Write a message names its readers only when more people than the recipients can read it.
+- Statistics draw a single measured day as a point and mark today as still being counted.
 - Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
@@ -26,16 +32,44 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
 - The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
+- **Who can edit** names the folder or note in its title and shows each rule in a row of its own. Agent settings say once which changes go ahead, which ask you first and what only people can do.
+- Somebody you haven’t confirmed appears with the name they gave, or as an unconfirmed device, and with your local time. The button that confirms devices is there from the start and says what is missing.
+- While a received change waits for your decision, its own action is the main one and **Sync now** becomes an icon.
+- Setting up a team workspace keeps the Git address on one line. While Orbit asks who uses a device, no notice repeats the question.
+- When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead.
+- When adding a memory, use **Add details** to set a start or end date. The dates stay out of the way until you set them.
+- The template picker marks the selected template with a check, aligns blank counts on the right and previews text without Markdown syntax.
+- In a page or dialog search, the same button clears the words first and closes the field when it is empty, just like Escape.
+- **Why this file section?** and the messages shown when dragging files use the current pane name.
 
 ### Fixed
 
+- On phones and tablets, you can take the current note or a file back out of a question to AlphainO.
+- Windows whose content arrives late, such as Write a message and Create team space, move up instead of ending at the lower edge.
+- Names in lists use the free space beside them. In the inbox and in Activity, a long name gives way so that what is asked or what happened stays readable.
+- After a restart, only one search icon stands above the left sidebar.
+- On phones, the number of comments on a whole note stands beside its title.
+- Pickers begin with a choice you can make. A notice about two versions of a file goes when their comparison opens.
+- When you move a tab into its own window, any dialog open in that tab moves with it and keeps the text you typed.
+- Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window. Closing a second window no longer causes errors from pending timers.
+- When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
+- The citation dialog keeps its search label for screen readers without repeating it above the field.
+- The Guide no longer offers a help button that leads back to itself.
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
+- On the Sync page, **Set up Git sync** now appears as the main button below the explanation, aligned with its first word.
+- In a decision, tables share the left edge and spacing of the surrounding paragraphs. The points for and against each option line up with the option text.
+- The focus ring around the first control in a dialog is no longer cut off at the top.
+- In History, the snapshot name field fills the space beside **Save snapshot**, and the button lines up with the text.
+- Narrow dialogs give the title all the space up to the first tool before wrapping.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
+- When a team enforces edit rules, changes that arrive just after startup wait until Orbit can verify the rules. Sync shows the count, and the inbox explains what to do after ten minutes.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 #### Tasks, projects and lists
 
+- In lists of facts, a name stays beside the first line of its value when the value takes several lines.
+- Selecting a plain checkbox now points you to its date action on the board instead of a command that wasn’t in the palette.
 - Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
@@ -62,15 +96,20 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
 - When a teammate joins under a name already on the team list and confirms a co-sender invitation, both the writer and the invitee now see the confirmation.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
+- A press in the list behind @ takes the person or agent it was aimed at, also while more results arrive.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+- **Like** and **Dislike** no longer stand under every comment. Point at a comment, or hold it on a touch screen, to react; a reaction that somebody has given stands beside the name and the time.
+- **Ask for a reply** on a message now says so when there is nobody else to ask, instead of showing an empty list.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
 
 #### Notes, writing and export
 
+- After you delete a saved search, **Undo** in the notice now restores its name and filters.
+- Searching selected text that contains a note link no longer reports an unmatched bracket.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
@@ -103,6 +142,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
+- When you forget memories or erase records in a team, the preview omits the name if Orbit cannot confirm who wrote a shared entry or comment that will stay.
 - A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.

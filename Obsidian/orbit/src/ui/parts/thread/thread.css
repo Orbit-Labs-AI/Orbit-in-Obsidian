@@ -191,6 +191,7 @@
 
   .orbit-thread-head-tools,
   .orbit-thread-entry-actions,
+  .orbit-thread-notes,
   .orbit-thread-reactions {
     display: flex;
     flex-wrap: wrap;
@@ -277,6 +278,11 @@
     justify-content: flex-end;
     min-inline-size: var(--orbit-target);
     gap: 4px;
+  }
+
+  /* Only steps, which one presses, need the room of the acts above them; words begin right below the name. */
+  .orbit-thread-entry:not(:has(> .orbit-thread-steps)) .orbit-thread-entry-actions {
+    margin-block: calc((1lh - var(--orbit-target)) / 2);
   }
 
   .orbit-thread-entry-quiet {
@@ -370,6 +376,7 @@
   .orbit-thread-reaction {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     min-inline-size: var(--orbit-target);
     min-block-size: var(--orbit-target);
@@ -381,8 +388,14 @@
     cursor: pointer;
   }
 
-  .orbit-thread-reaction:first-child {
+  .orbit-thread-notes > .orbit-thread-reactions {
     margin-inline-start: -8px;
+  }
+
+  .orbit-thread-entry-head > .orbit-thread-reactions {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 4px;
   }
 
   .orbit-thread-reaction[data-mine] {

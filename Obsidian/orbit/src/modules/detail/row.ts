@@ -185,6 +185,6 @@ export function buildFactRow(
     if (at?.classList.contains("orbit-property-list")) at.setAttribute("role", "row");
     if (el.parentElement) host.measure(el.parentElement, life);
   } });
-  const row = properties.length > 0 ? h(PropertyList, { key: "facts-row", label: factsLabel, along: "row", properties, ...(end && { end }) }) : null;
+  const row = properties.length > 0 || end ? h(PropertyList, { key: "facts-row", label: factsLabel, along: "row", properties, ...(end && { end }) }) : null;
   return { child: [measure, row, ...notes], attached: new Set(attachedLines.keys()) };
 }
