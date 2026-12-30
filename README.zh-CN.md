@@ -1,9 +1,6 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-o-icon-night.svg">
-    <img src="docs/assets/readme/orbit-o-icon.svg" alt="Orbit" width="80" height="80">
-  </picture>&emsp;
+  <img src="docs/assets/readme/orbit-o.svg" alt="Orbit" width="80" height="80">&emsp;
   <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
   <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
 </p>

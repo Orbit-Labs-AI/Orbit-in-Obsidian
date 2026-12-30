@@ -17,7 +17,7 @@ export default implement(searchModule, async context => {
     forgetWords: change => attachments.forget(change),
     ocrGate: attachments.gate,
   });
-  const mobile = isMobile(context);
+  const mobile = isMobile(context), draw = page(context);
   const changed = () => context.emit(searchMoved, keep.status().notes);
   const items = new SearchItems(context, {
     sendItems: message => keep.sendItems(message),
@@ -39,7 +39,7 @@ export default implement(searchModule, async context => {
       "search.main": async (screen, stay) => {
         items.open(screen.signal, stay);
         await keep.open(screen.signal);
-        if (!screen.signal.aborted) return page(screen, stay);
+        if (!screen.signal.aborted) return draw(screen, stay);
       },
     },
     operations: {

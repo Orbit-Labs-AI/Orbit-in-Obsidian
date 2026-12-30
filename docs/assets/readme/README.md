@@ -51,7 +51,7 @@ The diagrams are 1200 px wide. Each SVG has four versions, ending in -en-light.s
 
 Orbit, AlphainO and Obsidian appear side by side above the title. The title and description are page text, so they follow the page colours and wrap on narrow screens.
 
-- Orbit Labs supplied the 2026-10-31 app icon kit in Orbit Brand. The front pages and guides use orbit-o-icon.svg for light mode and orbit-o-icon-night.svg for dark mode, with the original background, spacing and colours intact.
+- The gold O in `orbit-o.svg` comes from the Orbit Labs wordmark in the 2026-10-31 Orbit Brand kit (`orbit-labs-wordmark-night.svg`). The front pages and guides use the same transparent O on light and dark backgrounds, with its original shape and champagne gradient.
 - Alphainfix, a founding member of Orbit, created the red panda Meimei for [AlphainO](https://github.com/Alphainfix/AlphainO). The mark alphaino-mark.svg comes from alphaino-panda-color in the icon source of AlphainO. Written consent for public redistribution remains on the release checklist.
 - The artwork in obsidian-logo-gradient.svg comes from [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg). Only line endings were normalised. The mark stands on its own and links to [Obsidian](https://obsidian.md/) as the [brand guidelines](https://obsidian.md/brand) ask. Orbit Labs develops Orbit independently of Obsidian, and Obsidian does not endorse it.
 

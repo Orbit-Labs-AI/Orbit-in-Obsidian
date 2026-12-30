@@ -50,7 +50,7 @@ const play = implement(search, context => {
         return { shown: "here", exact: true };
       },
     },
-    gives: { "search.main": page },
+    gives: { "search.main": page(context) },
   };
 });
 
