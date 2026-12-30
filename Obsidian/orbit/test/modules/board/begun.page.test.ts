@@ -180,6 +180,10 @@ ${expandedText}`)
       await press(screen, "Show the note", ".orbit-page-body")
       await until(screen, "note revealed", () => board.revealedNotes.includes("notes/broken.md"))
 
+      await until(screen, "Loop A notice on page", () => [...document.querySelectorAll(".orbit-toast-card")].some(el => (el.textContent ?? "").includes("Loop A is changed")))
+      await press(screen, "Close", ".orbit-toast-card")
+      await until(screen, "Loop A notice closed", () => ![...document.querySelectorAll(".orbit-toast-card")].some(el => (el.textContent ?? "").includes("Loop A is changed")))
+
       await press(screen, "Update Orbit", ".orbit-page-body")
       await until(screen, "update message shown", () => document.body.innerText.includes("Update Orbit to the latest version"))
 
