@@ -141,7 +141,6 @@ function conflictRun(options: {
         noteShown: note,
         noteSha256: bytes.sha,
         noteBytes: bytes.size,
-        blame: [{ line: MINI_WORDS, author: "bob" }],
         sync: synced(),
         conflict: side === "here" ? hereAfterConflict : miniAfterConflict,
       }),
@@ -149,6 +148,7 @@ function conflictRun(options: {
   };
   const here = makeReport(plan, "here", looks("here"));
   const mini = makeReport(plan, "mini", looks("mini"));
+  mini.shared = { revision: "b".repeat(40), blame: { [TARGET_NOTE]: [{ line: MINI_WORDS, author: "bob" }] } };
   if (options.unproven) {
     here.unproven = options.unproven;
     mini.unproven = options.unproven;
@@ -166,6 +166,23 @@ test("same-sentence resolution: passes when both Macs show both wordings in .orb
   assert.equal(checks.get("convergence"), "passed");
   assert.equal(checks.get("settled"), "passed");
   assert.equal(checks.get("sync-honesty"), "passed");
+});
+
+test("same-sentence resolution: the chooser owns the final line even when choosing the other person's words", () => {
+  const run = conflictRun({
+    afterNotes: { here: withSentence(HERE_WORDS), mini: withSentence(HERE_WORDS) },
+    after: { here: { total: 0 }, mini: { total: 0, choice: { chosen: "first", wording: HERE_WORDS, dialogClosed: true, afterTotal: 0 } } },
+  });
+  const line = { line: HERE_WORDS, author: "bob" };
+  run.mini.shared = { revision: "b".repeat(40), blame: { [TARGET_NOTE]: [line] } };
+  const check = () => judge(plan, [run.here, run.mini], makePair());
+  const selected = check();
+  assert.equal(selected.word, "passed", selected.reason);
+  assert.match(selected.checks!.find(c => c.name === "authorship")!.reason, /bob.*chose/);
+  line.author = "maint";
+  const wrong = check();
+  assert.equal(wrong.word, "failed");
+  assert.match(wrong.reason, /maint instead of bob/);
 });
 
 test("same-sentence resolution: fails conflict-shown when one half holds both wordings or the dialog never showed them", () => {

@@ -166,8 +166,15 @@ function isChecks(value: unknown): value is ReportChecks {
   );
 }
 
+function isSharedNotes(value: unknown): boolean {
+  const { revision, blame, error } = fields(value);
+  if (error !== undefined) return isNonEmpty(error);
+  return isText(revision) && typeof blame === "object" && blame !== null && !Array.isArray(blame) &&
+    Object.values(blame).every(lines => Array.isArray(lines) && lines.every(isBlameLine));
+}
+
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, adapters, looks, checks, unproven, shots } = fields(value);
+  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, adapters, looks, shared, checks, unproven, shots } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
     (personId !== undefined && !isNonEmpty(personId)) ||
@@ -176,6 +183,7 @@ function isReport(value: unknown): value is Report {
     !isBool(ownApp) ||
     (adapter !== undefined && (!isText(adapter) || !ADAPTERS.has(adapter))) ||
     (adapters !== undefined && (!Array.isArray(adapters) || !adapters.every(entry => isText(entry) && ADAPTERS.has(entry)))) ||
+    (shared !== undefined && !isSharedNotes(shared)) ||
     !isChecks(checks) ||
     (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap))) ||
     (shots !== undefined && !isTexts(shots))
