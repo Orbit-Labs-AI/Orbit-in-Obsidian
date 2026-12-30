@@ -6,7 +6,13 @@ Your notes stay in the vault until you send them. Before the first send, Orbit s
 
 After this chapter you can ask beside a note, check what leaves this device and to whom, read what an answer cites, take back what it changed, and see what it remembered and what it cost.
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-en.png" alt="Four windows of AlphainO for one person. Top left: who receives what you ask, with the model, its prices, the address and the monthly limit, and the button “Agree”. Top right: the search for “severe weather” finds notes by meaning that don’t contain these words. Bottom left: the answer to why B2 lost so many mussels; it names the gale of 26–27 October, links two field logs and says what is not proven yet. Bottom right: the memory with short facts about the survey, its equipment and methods." width="100%"><br>
+  <em>AlphainO answers from your notes and names its sources; before anything is sent, you see where it goes and what it may cost.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
@@ -285,7 +291,13 @@ Clearing device logs (`logs.clear-incidents`, `logs.clear-runs`) is person-only.
 
 ## Tools (`tool`)
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-en.png" alt="Three windows. Left: the settings of AlphainO with the account in use, “My key” at Anthropic, the length of answers, instructions for every answer and a monthly cost limit of 25 US dollars. Top right: the programs Claude Code and Codex, set up and waiting for their first call, and the agent programs on this computer. Bottom right: the log of today with the runs of AlphainO, finished or stopped, and their times." width="100%"><br>
+  <em>You choose the account and the monthly limit, connect other programs, and see in the log what ran.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 Tools connects declared Orbit operations to AlphainO and desktop external programs (Claude Code, Codex, Pi and scripts), keeping edits grouped, visible and reversible. Meet it in change lists below answers, confirmation cards (**Allow** / **Don’t**), and **Agents** settings under **When agents ask me first** and **Other programs**.
 

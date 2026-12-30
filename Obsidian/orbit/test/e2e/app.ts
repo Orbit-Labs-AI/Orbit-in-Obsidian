@@ -634,7 +634,9 @@ export class OrbitAppSession {
       if (instance?.ready) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          await Promise.race([instance.ready, new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
+          // A start may begin anew, on data of an earlier version for example, and has a new promise then: the last one counts.
+          const settled = async () => { for (let ready: unknown; ready !== instance.ready;) await (ready = instance.ready); };
+          await Promise.race([settled(), new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
         } finally {
           clearTimeout(timer);
         }
