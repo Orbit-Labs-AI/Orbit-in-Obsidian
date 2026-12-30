@@ -6,6 +6,7 @@ import {
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { livePrivacy, type Guard } from "../../contracts/guard.ts";
 import { entries, getEntry, holdsOn, type MemoryKey } from "../../contracts/memory.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
@@ -38,6 +39,7 @@ const denied = () => new Refusal("not-allowed", "Not allowed");
 interface Privacy {
   classifiers(): readonly Item<Record<never, never>, PrivacyClassifier>[];
   scope(path: string): Visibility;
+  guard(): Promise<Guard | undefined>;
 }
 
 export function classifier(context: Context, classifiers: Privacy["classifiers"], holds?: <T>(now: () => T, was: T) => void) {
@@ -96,7 +98,7 @@ export async function pack(...given: Given): Promise<ContextPacket> {
 }
 
 type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes | undefined, beside?: readonly Item<unknown, Beside>[]];
-async function compose(checks: Checks, busy: { spent: number }, ...[context, as, ask, limit, { classifiers, scope }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
+async function compose(checks: Checks, busy: { spent: number }, ...[context, as, ask, limit, { classifiers, scope, guard }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -193,7 +195,11 @@ async function compose(checks: Checks, busy: { spent: number }, ...[context, as,
     const [mark] = await marks([key]);
     if (mark == null) throw new Refusal("missing", "Not found");
     if (path && context.workspace.kind === "team") {
-      const live = scope(path);
+      let live = scope(path);
+      if (live === "unknown") {
+        await livePrivacy(await guard(), path, as.signal);
+        live = scope(path);
+      }
       holds(() => scope(path), live);
       if (live === "unknown" || mark !== (live === "private")) throw denied();
     }
