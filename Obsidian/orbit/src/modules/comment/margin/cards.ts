@@ -87,7 +87,7 @@ export function cardOf(
       name: who ? fill(words.card, { who, text: first }) : asWritten(first),
       ...row.state === "resolved-unseen" && { tone: "warn" },
     },
-    brief: { by: who, mark, at: last.at ?? undefined, text: first, facts },
+    brief: { by: who, mark, at: row.first?.at ?? undefined, text: first, facts },
     draw: () => options.draw({ on: row.on, thread: talk.thread }),
   };
 }

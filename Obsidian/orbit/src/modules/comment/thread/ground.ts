@@ -200,16 +200,33 @@ export function createCommentEnv(
     } : identityNow.value;
     const proof = proofOf([made, ...(stamps ?? [])], privateRow);
     if (proofNeedsSign(proof)) {
-      const neutral = nameAuthor(null, {
+      const neutralIdentity: AuthorIdentity = {
+        byline: wrote => ({
+          you: false,
+          name: "",
+          person: null,
+          agent: wrote.by?.agent ? { name: "", model: wrote.by.agent.model ?? null, mine: false } : null,
+          sure: "open",
+        }),
+      };
+      const neutral = nameAuthor(made, {
         me: stay.me,
         workspace: stay.workspace.kind,
         device,
-        identity: reads,
+        identity: neutralIdentity,
         nameOf: id => stay.nameOf(id),
       });
       const displayName = say(neutral.name);
       const labelWords = authorLabel(neutral);
-      return { author: { kind: "person", name: displayName }, label: say(labelWords), words: labelWords, you: false, proof };
+      const author: ThreadAuthor = neutral.kind === "agent"
+        ? {
+          kind: "agent",
+          name: displayName,
+          ...(neutral.model ? { model: displayModel(neutral.model, models.value) } : {}),
+          ...(neutral.behalf ? { behalf: say(neutral.behalf) } : {}),
+        }
+        : { kind: "person", name: displayName };
+      return { author, label: say(labelWords), words: labelWords, you: false, proof };
     }
     const named = nameAuthor(made, {
       me: stay.me,
