@@ -48,7 +48,7 @@
   ```
 
 - 提交卫生与共享检出目录。用明确的路径清单提交聚焦修改（`git add -- <paths>` 或 `git commit -- <paths>`）。可能有多个会话共用同一检出目录或切换分支：提交前先看 `git status`，切换分支前提交或妥善保留自己的工作，不要提交或丢弃别人工作树的修改。不要 rebase、reset、强制推送或 amend 已推送的提交；保留合并提交。多部分议题用 `Refs #N` 关联，不要过早关闭父议题。主题分支合入后删除。
-- 拉取请求与审阅。面向 `next` 提交聚焦的拉取请求，行为修改附带测试，正文写明真实运行的验证命令和结果。必需的标签与审阅流程见 [CONTRIBUTING.md](CONTRIBUTING.zh-CN.md)（每个非草稿拉取请求都会运行 `Verify` 检查；需要完整检查时先加 `state: ready`，再加 `ci: cross-platform`）。按旧版发布策略，纯治理文件修改不能单独构成一次发布；`AGENTS.md` 这类共享文件可以随正式版一起改，但不能单独作为发布。
+- 拉取请求与审阅。面向 `next` 提交聚焦的拉取请求，行为修改附带测试，正文写明真实运行的验证命令和结果。必需的标签与审阅流程见 [CONTRIBUTING.md](CONTRIBUTING.zh-CN.md)（除非仓库变量 `PULL_REQUEST_CHECKS` 设为 `off`，否则非草稿拉取请求会自动运行 `Verify` 检查；需要完整检查时先加 `state: ready`，再加 `ci: cross-platform`）。按旧版发布策略，纯治理文件修改不能单独构成一次发布；`AGENTS.md` 这类共享文件可以随正式版一起改，但不能单独作为发布。
 - 受保护修改必须针对确切提交头审阅。任何可能丢失、覆盖或泄露用户数据，修改存储、迁移、删除或撤销，涉及同步、权限、受保护文件或隐私，向设备外发送数据，产生费用或改变费用上限，或修改共享内核契约的修改，都需要修复前会失败的针对性测试、未参与编写的独立审阅者（另一个人；Agent 编写的代码则由另一个模型家族）对确切提交头进行审阅，并针对该提交头给出批准。一揽子批准不能放行之后的修改。
 - 版本号、标签与发布。统一插件的版本号只在 `Obsidian/orbit/manifest.json` 中维护。当前接受的格式为 `0.1.<N>` 和 `0.1.<N>-dev.<M>`（`Obsidian/orbit/scripts/release.ts` 中的 `orbitVersion`）；未经 `@yhyfhgs` 针对确切版本号书面批准，不提高中间或首位数字。统一标签采用 `orbit-v<version>`（`-dev.` 标签打在 `next` 第一父提交历史上，正式标签打在 `main` 上具有两个父提交的合并提交上）。标签核验和打包由 `scripts/release-draft.mjs` 与手动触发的 `.github/workflows/draft-release.yml` 处理，完整规则见 [docs/releases.md](docs/releases.zh-CN.md)。不移动、删除或重建已发布标签。社区目录构建省略遥测（不开 `--usage`）并遵循目录命名规则。仓库转为公开之前必须关闭 AlphainO 来源与 MIT 授权门槛：见[公开前发布门槛](GOVERNANCE.zh-CN.md#公开前发布门槛)。
 
