@@ -16,6 +16,36 @@ export const pages: readonly Proof[] = [
     assert.deepEqual(list, columns);
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > .orbit-button")].map(button => button.dataset.tone)), ["main", "main"]);
   } },
+  { name: "at 1100 px a count on the title line is next to the magnifier, not its empty search area", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      const { createElement: e, Page, FilterChip, state } = orbit;
+      const active = state(false), query = state("");
+      orbit.stand("references", () => e(Page, {
+        title: ["文献", "References"], counts: e(FilterChip, { label: ["待核实", "Not confirmed"], on: active, count: 2 }),
+        find: { label: ["标题、作者或编号", "Title, author or identifier"], value: query },
+        tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
+        act: { label: ["添加文献", "Add reference"], icon: "plus", onPress: () => {} },
+      }), "width:1100px;height:300px");
+    });
+    await screen.rest();
+    const measure = () => screen.run(async () => {
+      const field = document.querySelector<HTMLElement>(".orbit-page-field")!;
+      await Promise.all(field.getAnimations().map(one => one.finished));
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const title = box(".orbit-page-title"), count = box(".orbit-page-counts > .orbit-filter-chip"), search = field.getBoundingClientRect();
+      return { onLine: count.top < title.bottom && title.top < count.bottom, gap: search.left - count.right, width: search.width, tool: box(".orbit-page-tool").left, words: field.querySelector("input")!.value };
+    });
+    const rest = await measure();
+    assert.ok(rest.onLine && rest.gap >= 0 && rest.gap < 24, JSON.stringify(rest));
+    await screen.click(await screen.at(".orbit-page-field"));
+    await screen.type("quay");
+    await screen.rest();
+    const writing = await measure();
+    assert.ok(writing.onLine && writing.gap >= 0 && writing.gap < 24 && writing.width > 180, JSON.stringify(writing));
+    assert.equal(writing.words, "quay");
+    assert.equal(writing.tool, rest.tool);
+  } },
   { name: "counts without views fit before the signs, move below only when needed and return on widening", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, FilterChip, state } = orbit, active = state(false);

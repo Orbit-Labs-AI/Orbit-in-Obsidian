@@ -86,7 +86,7 @@
     white-space: nowrap;
   }
 
-  .orbit-page-bar:not([data-below]) > .orbit-page-second {
+  .orbit-page-bar:not([data-counts="below"]) > .orbit-page-second {
     margin-block: 0;
     margin-inline: auto 0;
     padding-inline-start: 16px;
@@ -96,21 +96,26 @@
     margin-inline-start: 0;
   }
 
-  .orbit-page-bar[data-below] {
+  [data-counts="inline"] .orbit-page-actions:has(> .orbit-page-find:not(:focus-within, :hover, [data-stays]) input:placeholder-shown) {
+    --orbit-find-width: var(--orbit-target);
+  }
+
+  .orbit-page-bar[data-counts="below"] {
     flex-wrap: wrap;
   }
 
-  [data-below] > .orbit-page-title {
+  [data-counts="below"] > .orbit-page-title {
     flex: 1;
   }
 
-  [data-below] > .orbit-page-second {
+  [data-counts="below"] > .orbit-page-second {
     order: 1;
     flex-basis: 100%;
   }
 
   /* A hidden search word is no child before the first count: the first count keeps the outset of the row. */
   .orbit-page-top:is([data-fold="0"], [data-finding]) .orbit-page-searched + .orbit-filter-chip:not([data-removable]) {
+    max-inline-size: calc(100% + 8px);
     margin-inline-start: -8px;
   }
 

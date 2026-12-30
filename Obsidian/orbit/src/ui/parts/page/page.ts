@@ -212,11 +212,12 @@ export const Page = component({
     measured = now;
     measuredSize = size;
     const first = phone ? FOLDS.tools : 0, countsOnly = second.current?.parentElement === line;
-    line.removeAttribute("data-below");
+    line.removeAttribute("data-counts");
     if (countsOnly) {
+      // Fit the full field before bringing the counts up to the resting magnifier.
       at.dataset.turn = "0";
       at.dataset.fold = String(first);
-      line.toggleAttribute("data-below", cut() || line.scrollWidth > line.clientWidth + 1);
+      line.dataset.counts = cut() || line.scrollWidth > line.clientWidth + 1 ? "below" : "inline";
     }
     narrow(at, bar, "fold", first, FOLDS.seek, () => !cut());
     narrow(at, second, "turn", phone && !countsOnly ? TURNS.views : 0, TURNS.views, () => true);

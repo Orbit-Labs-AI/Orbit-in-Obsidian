@@ -15,7 +15,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 ### Changed
 
-- The main action of a page is always the filled button at the right. Counts that filter a page stand beside its title where they fit.
+- The main action of a page is always the filled button at the right. On a page without a view switcher, filter counts appear on the line of its title just before the tools when space allows.
 - The Orbit menu and the menu of a page title begin with Inbox, Board, Calendar and AlphainO.
 - In the file list, only folders with an icon you chose stand in the head of a pane. The others appear when you point at it or focus it; on touch screens they are in its menu.
 - Search shows each note once with its passages below it. One line says how many notes were searched and how.
