@@ -67,6 +67,26 @@ export const charts: readonly Proof[] = [
     assert.equal(await width(), 300);
     assert.equal(await screen.run(() => document.querySelectorAll("#resize-trend section :is(button, table, [tabindex])").length), 0);
   } },
+  { name: "an unfinished day stays an open point, not a fall to zero from the only completed day", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("running", () => orbit.h(orbit.TrendChart, {
+        title: ["字数", "Words"], unit: ["字", "words"],
+        points: Array.from({ length: 30 }, (_, index) => index === 29
+          ? { key: "today", label: ["今天（统计中）", "Today so far"] as const, running: true }
+          : { key: String(index), label: [String(index), String(index)] as const }),
+        series: [{ id: "w", name: ["字数", "Words"], values: [...Array(28).fill(null), 210, 0] }],
+      }), "width:720px");
+    });
+    await screen.rest(100);
+    const marks = await screen.run(() => {
+      const svg = document.querySelector("#running .orbit-trend-chart-svg")!;
+      const trace = svg.querySelector('path[stroke-width="2"][fill="none"]');
+      return { falling: trace?.getAttribute("d")?.includes("L") ?? false,
+        open: svg.querySelectorAll('path[fill="var(--orbit-ground)"][stroke]').length,
+        solid: svg.querySelectorAll('g[opacity] > path:not([fill="none"]):not([fill="var(--orbit-ground)"])').length };
+    });
+    assert.deepEqual(marks, { falling: false, open: 1, solid: 1 });
+  } },
   { name: "trend chart shows starting point on focus, guards IME and Alt keys, marks selected, formats fractions/percent/hours, and toggles table", async run({ screen }) {
     await screen.run(() => {
       const picked: string[] = [];

@@ -132,7 +132,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       if (!all || !answer || !holds(widget, all) || !holds(widget, answer)) return null;
       const metric = metricOf(widget), options = known(widget.choice ?? []).map(id => ({ id, label: nameOf(metrics.value.get(id)!) }));
       return {
-        period: all, shown: answer, year: current(year.value.value) ?? null, day, choose, openFolder, metric, define: id => metrics.value.get(id),
+        period: all, today: now.value as Day, shown: answer, year: current(year.value.value) ?? null, day, choose, openFolder, metric, define: id => metrics.value.get(id),
         choice: options.length > 0 && h(EditableWord, { name: words.metric, value: nameOf(metric), change: { options, value: pickOf(widget) } }),
       };
     };
