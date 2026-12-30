@@ -26,25 +26,37 @@ await walk(session, hand, "logs", ready, [["opened by command it is calm; a reco
   await hand.until("day picker opens", () => !!document.querySelector(".orbit-popover"));
   await hand.key("Escape", "Escape", 27);
   await hand.until("day picker closes", () => !document.querySelector(".orbit-popover"));
-  await hand.press("state view", say("状态", "State"));
+  await command("logs.open-state");
   await shows(say("没有什么停着", "Nothing stands still"));
   await hand.picture("calm");
-  await hand.run(async () => {
+  const path = "log/stranger/joined.00000000000000000000.jsonl", raw = "unreadable harbour journal";
+  await hand.run(async (path, raw) => {
     const { host, orbit } = (window as any).app.plugins.plugins.orbit.running;
-    await host.disk.write("log/stranger-1.jsonl", "this is no record of Orbit\n");
+    await host.disk.write(path, raw + "\n");
     await orbit.caughtUp();
-  });
-  await hand.until("the store has looked at the file", async () => {
+  }, path, raw);
+  await hand.until("the store has isolated the damaged log", async path => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    return (await orbit.health()).aside.length > 0;
+    return (await orbit.health()).aside.some((row: any) => row.path === path && row.why === "altered");
+  }, path);
+  const blocked = await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    return (await orbit.me.call(orbit.named("logs.state"), { module: "store", bucket: "blocked" })).out.items;
   });
-  await command("logs.open");
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].action.target, "store.diagnostics");
+  assert.ok(!JSON.stringify(blocked).includes(raw));
+  await hand.run(() => { const { workspace } = (window as any).app; for (const leaf of workspace.getLeavesOfType("orbit-logs.page")) leaf.detach(); });
+  await command("logs.open-state");
   await shows(say("无法继续", "Blocked"));
   await shows(say("存储与记录", "Store and records"));
   await hand.picture("blocked");
   const seeWhy = say("查看原因", "See why");
   assert.equal(await hand.run((view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].filter(one => one.getClientRects().length && one.innerText.trim() === words).length, view, seeWhy), 1);
-  await hand.run((view, words) => { [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && one.innerText.trim() === words)!.click(); }, view, seeWhy);
-  await shows(say("存储与记录", "Store and records"), ".modal, .orbit-dialog");
+  await hand.press("see why the record was isolated", seeWhy);
+  const dialog = ".modal, .orbit-dialog";
+  await shows(say("存储与记录", "Store and records"), dialog);
+  await shows(say("不完整或校验不一致", "is incomplete or failed verification"), dialog);
+  assert.ok(!await hand.run(raw => document.body.innerText.includes(raw), raw));
   await hand.picture("reason");
 }]]);
