@@ -6,23 +6,45 @@ export type Win = Window & typeof globalThis;
 export type End = () => void;
 
 type Movable = {
+  readonly parentNode?: ParentNode | null;
   readonly ownerDocument?: { readonly defaultView?: unknown } | null;
   onWindowMigrated?(run: () => void): End | void;
 };
 
 const windowOf = (element: Movable) => element.ownerDocument?.defaultView as Win | null | undefined;
 
-/** Adoption can precede or skip Obsidian's callback. The hook wakes subscribers; only the element decides which window owns them. */
+/** Moving a whole leaf can skip the root's migration hook. Watch only the links to its ancestors, not edits inside the view. */
+function watchWindow(element: Movable, wake: () => void): End {
+  let observer: MutationObserver | undefined;
+  const follow = () => {
+    observer?.disconnect();
+    const win = windowOf(element);
+    if (!element.parentNode || !win?.MutationObserver) return;
+    const path = new Set<Node>();
+    observer = new win.MutationObserver(records => {
+      for (const record of records) for (const node of record.removedNodes) if (path.has(node)) return moved();
+    });
+    for (let node = element as Node; node.parentNode; node = node.parentNode) {
+      path.add(node);
+      observer.observe(node.parentNode, { childList: true });
+    }
+  };
+  const moved = () => { follow(); wake(); };
+  const release = element.onWindowMigrated?.(moved);
+  follow();
+  return () => { observer?.disconnect(); release?.(); };
+}
+
 export class ElementWindow extends Signal<Win> {
   readonly #element: Movable;
 
   constructor(element: Movable) {
     const win = windowOf(element);
     if (!win) throw new Error("Expected an element in a window");
-    let release: End | void;
+    let release: End | undefined;
     super(win, {
-      watched() { release = element.onWindowMigrated?.(() => this.peek()); },
-      unwatched() { release?.(); },
+      watched() { release = watchWindow(element, () => this.peek()); },
+      unwatched() { release?.(); release = undefined; },
     });
     this.#element = element;
   }
