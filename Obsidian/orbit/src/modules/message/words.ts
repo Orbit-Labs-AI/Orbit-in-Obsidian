@@ -29,7 +29,7 @@ export const words = {
   invite: ["邀请共同发送", "Invite co-senders"],
   askHint: ["选中的成员可以阅读这条消息，你可以查看谁还没回复。", "People you ask can read the message. You can see whose reply is still pending."],
   inviteHint: ["受邀者可以阅读这条消息，亲自确认后才会列为发送者。", "Invitees can read this message. They appear as senders only after they confirm."],
-  confirmFirst: ["设备尚未确认，确认后才能邀请。", "No confirmed device yet. Confirm one before you invite them."],
+  confirmFirst: ["设备尚未确认。请先确认设备，或发给所有人。", "No confirmed device yet. Confirm it first, or write to everyone."],
   noReplyNeeded: ["无需回复", "No reply needed"],
   noInvites: ["不邀请共同发送者", "No co-senders"],
   askedNames: ["请 {who} 回复", "Ask {who} to reply"],

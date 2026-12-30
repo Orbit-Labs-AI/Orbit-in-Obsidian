@@ -11,8 +11,6 @@ export interface RecipientChoice {
   readonly recipient: Recipient;
   readonly option: PickerOption;
   readonly place?: Place | undefined;
-  /** No device of theirs is confirmed yet. An invitation under the listed key would never count for the person who joins later. */
-  readonly unconfirmed?: true;
 }
 
 export type TeamChoice<T extends CoSender = CoSender> = RecipientChoice & { readonly recipient: T };
@@ -170,6 +168,7 @@ export function discoverTeamRecipients({
   seen.add("everyone");
 
   const departed = new Set<string>();
+  // What names somebody by the key of the list never counts for the person who is confirmed under it later, so it isn't offered before.
   const address = new Map<string, string>(), unconfirmed = new Set<string>();
   for (const member of members ?? []) {
     const ids = member.ids ?? [];
@@ -206,9 +205,9 @@ export function discoverTeamRecipients({
       id,
       recipient,
       ...(extra.place ? { place: extra.place } : {}),
-      ...(unconfirmed.has(p) ? { unconfirmed: true } : {}),
       option: {
         id,
+        ...(unconfirmed.has(p) ? { refused: words.confirmFirst } : {}),
         label: asWritten(displayName.trim() || a),
         ...(note ? { note } : {}),
         person: { name: displayName.trim() || a, kind: "agent", ...(extra.status ? { status: extra.status } : {}) },
@@ -248,8 +247,8 @@ export function discoverTeamRecipients({
     const name = counts.get(label)! > 1 ? `${label} · ${key.startsWith("gh-") ? "@" + key.slice(3) : key}` : label;
     choices.push({
       id, recipient,
-      ...(unconfirmed.has(person) ? { unconfirmed: true } : {}),
       option: {
+        ...(unconfirmed.has(person) ? { refused: words.confirmFirst } : {}),
         id, label: person === me ? words.me : asWritten(name),
         person: { name, kind: person === me ? "me" : "person" },
         keywords: [person, key, label],
@@ -268,11 +267,10 @@ export function teamParticipants(choices: readonly RecipientChoice[], me: string
   return { people, senders };
 }
 
-/** Whom the picker of co-senders shows, by the name that NAMEOF gives. Who can't be invited yet stands there with the reason. */
-export function invitees<T extends CoSender>(options: readonly TeamChoice<T>[], nameOf: (one: T) => string): readonly Somebody<T>[] {
-  return options.map(({ recipient, unconfirmed }) => ({
-    value: recipient, name: nameOf(recipient), face: { kind: recipient.to },
-    ...(unconfirmed ? { refused: nameOfWords(words.confirmFirst) } : {}),
+/** Whom one can ask for a reply or invite, by the name that NAMEOF gives. Who can't be chosen yet stands there with the reason. */
+export function somebodies<T extends CoSender>(options: readonly TeamChoice<T>[], nameOf: (one: T) => string): readonly Somebody<T>[] {
+  return options.map(({ recipient, option: { refused } }) => ({
+    value: recipient, name: nameOf(recipient), face: { kind: recipient.to }, ...(refused ? { refused: nameOfWords(refused) } : {}),
   }));
 }
 

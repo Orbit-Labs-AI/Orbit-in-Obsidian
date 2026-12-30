@@ -16,7 +16,7 @@ import {
   type Language, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import {
-  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, invitees, recipientKey, teamParticipants,
+  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey, somebodies, teamParticipants,
   type RecipientChoice, type TeamChoice,
 } from "./recipients.ts";
 import { nameOfWords, pair, recipientWords, words, type NamingContext } from "./words.ts";
@@ -172,11 +172,7 @@ function teamAction<T extends CoSender>(
         takes: "several",
         most: reply ? limits.to : limits.coSenders,
         nobody: nameOfWords(reply ? words.noReplyNeeded : words.noInvites),
-        people: () => reply ? options.map(({ recipient }) => ({
-          value: recipient,
-          name: nameOf(recipient),
-          face: { kind: recipient.to },
-        })) : invitees(options, nameOf),
+        people: () => somebodies(options, nameOf),
         chosen: () => selected.peek(),
         nameOf,
         onApply: ({ add, remove }) => { selected.value = [...selected.peek().filter(one => !remove.includes(one)), ...add]; },
