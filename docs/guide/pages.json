@@ -2936,6 +2936,7 @@
     {
       "id": "done",
       "group": "see",
+      "walked": "b12d93c03523",
       "en": "See what was done",
       "zh": "回看做过的事",
       "question": {
