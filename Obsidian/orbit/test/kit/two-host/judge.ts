@@ -1,4 +1,4 @@
-import { journeys } from "./journeys.ts";
+import { journeys, type JourneyDefinition } from "./journeys.ts";
 import type {
   AdapterName, BallotSummary, BlameLine, Capability, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictDialogEvidence, ConflictLook, DayAction, JourneyId, Look, NamedCheck, Plan, RecordSummary, Report, ReportChecks, ReviewSummary, Side, SyncSnapshot, UnprovenGap, VaultFileEntry, Verdict, VisibleComment, WordingPlace
 } from "./types.ts";
@@ -166,8 +166,15 @@ function isChecks(value: unknown): value is ReportChecks {
   );
 }
 
+function isSharedNotes(value: unknown): boolean {
+  const { revision, blame, error } = fields(value);
+  if (error !== undefined) return isNonEmpty(error);
+  return isText(revision) && typeof blame === "object" && blame !== null && !Array.isArray(blame) &&
+    Object.values(blame).every(lines => Array.isArray(lines) && lines.every(isBlameLine));
+}
+
 function isReport(value: unknown): value is Report {
-  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, adapters, looks, checks, unproven, shots } = fields(value);
+  const { run, pair, journey, side, seed, person, personId, machine, ownApp, adapter, adapters, looks, shared, checks, unproven, shots } = fields(value);
   if (
     ![run, pair, seed, person, machine].every(isText) ||
     (personId !== undefined && !isNonEmpty(personId)) ||
@@ -176,6 +183,7 @@ function isReport(value: unknown): value is Report {
     !isBool(ownApp) ||
     (adapter !== undefined && (!isText(adapter) || !ADAPTERS.has(adapter))) ||
     (adapters !== undefined && (!Array.isArray(adapters) || !adapters.every(entry => isText(entry) && ADAPTERS.has(entry)))) ||
+    (shared !== undefined && !isSharedNotes(shared)) ||
     !isChecks(checks) ||
     (unproven !== undefined && (!Array.isArray(unproven) || !unproven.every(isUnprovenGap))) ||
     (shots !== undefined && !isTexts(shots))
@@ -272,6 +280,37 @@ function syncHonestyCheck(plan: Plan, reports: Record<Side, Report>): NamedCheck
   return { name: "sync-honesty", word: "passed", reason: "neither app claimed synced while changes were only local" };
 }
 
+function sharedNotesCheck(reports: Record<Side, Report>, spec: JourneyDefinition): NamedCheck | null {
+  const shared = reports.mini.shared;
+  if (!shared) return null;
+  const name = "shared-notes";
+  if ("error" in shared) return { name, word: "failed", reason: `cannot read the shared branch: ${shared.error}` };
+  const files = Object.entries(shared.blame);
+  if (!files.length) return { name, word: "failed", reason: "git blame reported no shared notes" };
+  let gap: string | undefined;
+  for (const [path, blame] of files) {
+    const source = `git blame ${shared.revision} -- ${path}`;
+    for (const side of sides) {
+      const report = reports[side];
+      const final = report.looks[spec.moments[side].at(-1)!]!;
+      const text = spec.id === "day-of-work" ? final.notes?.[path] : path === spec.note ? final.note : undefined;
+      if (text === undefined) return { name, word: "failed", reason: `${source}: no final file on ${side}` };
+      const lines = text.split("\n");
+      if (lines.at(-1) === "") lines.pop();
+      const mismatch = blame.findIndex((entry, index) => entry.line !== lines[index]);
+      if (mismatch < 0 && lines.length === blame.length) continue;
+      const incoming = report.unproven?.find(entry => entry.capability === "incoming-notes");
+      if (!incoming) {
+        const line = (mismatch < 0 ? blame.length : mismatch) + 1;
+        return { name, word: "failed", reason: `${source}: different from the final file on ${side} at line ${line}` };
+      }
+      gap = incoming.reason;
+    }
+  }
+  return gap ? { name, word: "unproven", reason: gap }
+    : { name, word: "passed", reason: `all shared note lines at ${shared.revision} match both final files in order` };
+}
+
 function carrierCapabilitiesCheck(reports: Record<Side, Report>, spec: { capabilities?: readonly Capability[] }): NamedCheck | null {
   const needed = spec.capabilities ? new Set(spec.capabilities) : null;
   const reasons: string[] = [];
@@ -330,8 +369,9 @@ export function judge(plan: Plan, reports: readonly unknown[], pair: unknown, op
 
   const honesty = syncHonestyCheck(plan, pairReports);
   const evaluated = spec.check(plan, pairReports);
+  const shared = sharedNotesCheck(pairReports, spec);
   const capabilities = carrierCapabilitiesCheck(pairReports, spec);
-  const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(capabilities ? [capabilities] : [])];
+  const checks: NamedCheck[] = [honesty, ...evaluated.checks, ...(shared ? [shared] : []), ...(capabilities ? [capabilities] : [])];
   const placesField = evaluated.places ? { places: evaluated.places } : {};
 
   const firstFailed = checks.find(check => check.word === "failed");

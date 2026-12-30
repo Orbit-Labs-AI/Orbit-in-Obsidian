@@ -1064,8 +1064,7 @@ export const Schedule = component({
     }));
   };
 
-  const renderCellEntry = (entry: ScheduleEntry, day: Day, lang: Language, today: Day, detailed: boolean, solo: boolean) => {
-    const isDragged = dragging.value?.id === entry.item.id;
+  const entryLabel = (entry: ScheduleEntry, lang: Language, today: Day) => {
     const spokenParts = [
       entry.item.title,
       entry.overdue ? ui.say("overdueTitle") : "",
@@ -1073,37 +1072,45 @@ export const Schedule = component({
       entry.conflict ? inLanguage(entry.conflict, lang) : "",
       entry.item.locked ? inLanguage(entry.item.locked, lang) : "",
     ].filter(Boolean).join(" · ");
+    return createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts);
+  };
 
-    return createElement("button", {
-      ...ui.at("chip", {
-        done: entry.done,
-        overdue: entry.overdue,
-        conflict: Boolean(entry.conflict),
-        locked: Boolean(entry.item.locked),
-        dragged: isDragged,
-        detailed,
-      }),
-      key: `${day}-${entry.item.id}`,
-      type: "button",
-      "data-schedule-item": entry.item.id,
-      "data-schedule-tip": "",
-      onClick: (event: MouseEvent) => {
-        event.stopPropagation();
-        ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
-      },
-      onAuxClick: (event: MouseEvent) => {
-        if (event.button === 1) {
-          event.stopPropagation();
-          ui.props.peek().onOpen?.(entry.item, event, true);
-        }
-      },
-      onContextMenu: (event: MouseEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
-      },
+  const entryButton = (entry: ScheduleEntry, detailed: boolean, bar?: WeekSpanBar) => ({
+    ...ui.at(bar ? "span-bar" : "chip", {
+      done: entry.done,
+      overdue: entry.overdue,
+      conflict: Boolean(entry.conflict),
+      locked: Boolean(entry.item.locked),
+      dragged: dragging.value?.id === entry.item.id,
+      detailed,
+      ...bar && { contStart: bar.continuesBefore, contEnd: bar.continuesAfter },
+    }),
+    type: "button" as const,
+    "data-schedule-item": entry.item.id,
+    "data-schedule-tip": "",
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
     },
-    createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts),
+    onAuxClick: (event: MouseEvent) => {
+      if (event.button === 1) {
+        event.stopPropagation();
+        ui.props.peek().onOpen?.(entry.item, event, true);
+      }
+    },
+    onContextMenu: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+    },
+  });
+
+  const renderCellEntry = (entry: ScheduleEntry, day: Day, lang: Language, today: Day, detailed: boolean, solo: boolean) => {
+    return createElement("button", {
+      ...entryButton(entry, detailed),
+      key: `${day}-${entry.item.id}`,
+    },
+    entryLabel(entry, lang, today),
     createElement("span", { ...ui.at("chip-head"), "aria-hidden": "true" },
       createElement("span", ui.at("chip-sign"), entrySign(entry)),
       createElement("span", ui.at("chip-title"), entry.item.title)),
@@ -1125,56 +1132,20 @@ export const Schedule = component({
     solo: boolean,
   ) => {
     const { entry } = bar;
-    const isDragged = dragging.value?.id === entry.item.id;
     const ownerEl = detailed ? renderOwner(entry.item, solo) : null;
     const hasMeta = detailed && Boolean(entry.item.under || ownerEl);
-    const spokenParts = [
-      entry.item.title,
-      entry.overdue ? ui.say("overdueTitle") : "",
-      formatItemSpan(entry, lang, today),
-      entry.conflict ? inLanguage(entry.conflict, lang) : "",
-      entry.item.locked ? inLanguage(entry.item.locked, lang) : "",
-    ].filter(Boolean).join(" · ");
-
     return createElement("button", {
-      ...ui.at("span-bar", {
-        done: entry.done,
-        overdue: entry.overdue,
-        conflict: Boolean(entry.conflict),
-        locked: Boolean(entry.item.locked),
-        dragged: isDragged,
-        detailed,
-        contStart: bar.continuesBefore,
-        contEnd: bar.continuesAfter,
-      }),
+      ...entryButton(entry, detailed, bar),
       key: `span-${wi}-${entry.item.id}`,
-      type: "button",
       style: {
         gridColumn: `${bar.startCol + 1} / span ${bar.spanCols}`,
         gridRow: `${bar.lane + 2}`,
       },
-      "data-schedule-item": entry.item.id,
-      "data-schedule-tip": "",
       "data-span-day": week[bar.startCol]!,
       "data-span-cols": String(bar.spanCols),
       "data-span-lane": String(bar.lane),
-      onClick: (event: MouseEvent) => {
-        event.stopPropagation();
-        ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey);
-      },
-      onAuxClick: (event: MouseEvent) => {
-        if (event.button === 1) {
-          event.stopPropagation();
-          ui.props.peek().onOpen?.(entry.item, event, true);
-        }
-      },
-      onContextMenu: (event: MouseEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
-      },
     },
-    createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts),
+    entryLabel(entry, lang, today),
     createElement("span", { ...ui.at("span-sign"), "aria-hidden": "true" }, entrySign(entry)),
     createElement("span", { ...ui.at("span-title"), "aria-hidden": "true" }, entry.item.title),
     entry.conflict && createElement("span", { ...ui.at("chip-warn"), "aria-hidden": "true" }, createElement(Icon, { name: "circle-alert" })),

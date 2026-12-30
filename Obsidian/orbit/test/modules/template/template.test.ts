@@ -27,6 +27,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 class TemplateDevice extends Device {
   readonly pages = new MemoryPages();
   readonly trashed: string[] = [];
+  scans = 0;
   hostConfig: TemplateHost = {
     folders: ["Templates"],
     dayFormat: "YYYY-MM-DD",
@@ -58,7 +59,7 @@ class TemplateDevice extends Device {
   override setup(): Setup {
     const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false });
     const store: Files = {
-      all: () => [...this.pages.files.keys()].map(info),
+      all: () => { this.scans++; return [...this.pages.files.keys()].map(info); },
       get: path => (this.pages.files.has(path) ? info(path) : undefined),
       read: async path => this.pages.files.get(path)!,
       bytes: async path => new TextEncoder().encode(this.pages.files.get(path)!),
@@ -197,6 +198,30 @@ test("template.list, template.get, template.create and template.folder discover,
   assert.equal(switched.out.templates.length, 0);
 
   await dev.close();
+});
+
+test("exact template paths and includes need no vault scan; ambiguous names never pick a match", {
+  tags: ["template.choose", "template.templater"],
+}, async t => {
+  const dev = await openTemplatesEnv({
+    "Templates/Meeting.md": "<% tp.file.include('[[Header]]') %> / <% tp.file.include('[[Footer]]') %>",
+    "Templates/Header.md": "Header in folder",
+    "Templates/Nested/Header.md": "Nested",
+    "Footer.md": "Direct",
+    "Templates/Footer.md": "Footer in folder",
+    "Templates/A/Brief.md": "First",
+    "Templates/B/Brief.md": "Second",
+    "Templates/Ambiguous.md": "<% tp.file.include('[[Brief]]') %>",
+  });
+  t.after(() => dev.close());
+  const preview = (template: string) => dev.world.finish(dev.orbit.me.call(getTemplate, { template, answers: {} }));
+  const before = dev.scans;
+  assert.equal((await preview("Meeting")).out.text?.trim(), "Header in folder / Direct");
+  assert.equal(dev.scans, before);
+  await assert.rejects(() => preview("Brief"), { code: "several" });
+  const { out } = await preview("Ambiguous");
+  assert.doesNotMatch(out.text!, /First|Second/);
+  assert.equal(out.left.length, 1);
 });
 
 test("an undecided template cannot create a note, task or run", { tags: ["template.note"] }, async t => {

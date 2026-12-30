@@ -4,7 +4,7 @@ import type { Group } from "../../src/ui/entries.ts";
 import { state } from "../../src/ui/component.ts";
 import { folding, foldingAt, headings } from "../../src/ui/folds.ts";
 import type { Host } from "../../src/ui/host.ts";
-import { outline, pathOf, standing, type Folds, type Line, type Shape } from "../../src/ui/outline.ts";
+import { groupKey, outline, pathOf, standing, type Folds, type Line, type Shape } from "../../src/ui/outline.ts";
 import { ugly, type Task } from "./gallery/ugly.ts";
 
 type Row = { readonly id: string; readonly parent?: string; readonly project?: string; readonly done?: true };
@@ -12,6 +12,17 @@ const shape = (rows: readonly Row[], more: Partial<Shape<Row>> = {}): Shape<Row>
 const open: Folds = new Map();
 const drawn = (lines: readonly Line<Row>[]) => lines.map(line => `${"  ".repeat(line.depth)}${line.kind === "group" ? `# ${line.group!.id} ${line.count}/${line.done}` : line.kind === "rest" ? `+${line.count}` : line.row!.id}${line.apart ? " (apart)" : ""}`);
 const groups: readonly Group[] = [{ id: "b", name: ["乙", "B"] }, { id: "a", name: ["甲", "A"] }, { id: "none", name: ["空", "None"] }];
+
+test("when all populated headings start folded, show the first group the reader has not closed", () => {
+  const rows = [{ id: "1", project: "a" }, { id: "2", project: "b" }];
+  const page = shape(rows, { group: row => row.project!, groups: groups.map(one => ({ ...one, folded: one.id !== "none" })) });
+  const closed = new Map<string, boolean>();
+  assert.deepEqual(drawn(outline(page, closed)), ["# b 1/0", "2", "# a 1/0"]);
+  closed.set(groupKey("b"), false);
+  assert.deepEqual(drawn(outline(page, closed)), ["# b 1/0", "# a 1/0", "1"]);
+  closed.set(groupKey("a"), false);
+  assert.deepEqual(drawn(outline(page, closed)), ["# b 1/0", "# a 1/0"]);
+});
 
 test("rows stand below their headings in the order of the headings, parts below their whole whatever project they name", () => {
   const rows: Row[] = [{ id: "1", project: "a" }, { id: "2", project: "b" }, { id: "3", project: "b", parent: "1" }, { id: "4", project: "gone" }, { id: "5" }];

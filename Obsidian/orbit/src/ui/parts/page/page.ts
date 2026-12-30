@@ -1,15 +1,16 @@
 import { createElement, createRef, type RefObject } from "preact";
-import { component, type State } from "../../component.ts";
+import { component, state, type State } from "../../component.ts";
 import type { GuideHelp } from "../../guide-help.ts";
 import { hint } from "../../hint.ts";
 import { roomOf, watchRoom } from "../../layers.ts";
 import type { End, Win } from "../../life.ts";
-import type { From } from "../../press.ts";
+import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { Button } from "../button/button.ts";
 import { FilterChip } from "../filter-chip/filter-chip.ts";
+import { choiceMenu, MAX_MENU_CHOICES } from "../menu/choices.ts";
 import type { Line } from "../menu/lines.ts";
 import { menu, type Lines } from "../menu/menu.ts";
 import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
@@ -259,15 +260,19 @@ export const Page = component({
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
   let seen: readonly Line[] = [], guideHere: ReturnType<GuideHelp["find"]> = null;
-  const offered = menu(() => {
-    /** Where something waits stands among the tools, and beside other choices the page that is open needs no line to itself. */
+  const destinationsList = (): readonly Line[] => {
     const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
     return turns.length ? [...turns, ...places.filter(({ current, section }) => !current || section !== "open").map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
-  });
+  };
+  const offered = menu(destinationsList), picking = state<Opens | null>(null);
   const destinations = Object.assign((from: From) => {
-    const { turns } = ui.props.peek();
-    if (typeof turns === "function") seen = turns();
-    return offered(from);
+    const { turns, title } = ui.props.peek();
+    seen = typeof turns === "function" ? turns() : turns ?? [];
+    const show = seen.length > MAX_MENU_CHOICES ? choiceMenu(title, destinationsList(), line => line) : offered;
+    const layer = show(from);
+    if (layer && show !== offered) picking.value = show;
+    layer?.life.own(() => { seen = []; picking.value = null; });
+    return layer;
   }, offered);
   let acted: readonly Line[] = [];
   const choices = menu(() => {
@@ -298,7 +303,7 @@ export const Page = component({
         createElement("div", { ...ui.at("bar"), ref: bar },
           back && createElement(UnfoldingAction, { icon: "arrow-left", label: back.label, onPress: () => back.onPress() }),
           createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
-          typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
+          typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: picking.value ?? destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),
           find && createElement("div", { ...ui.at("find", { stays: find.stays }), onKeyDown: byKey, onFocusOut: left }, findParts(find, close)),

@@ -69,16 +69,17 @@ export const PropertyList = component({
     if (along === "row") {
       return createElement("div", { ...ui.at(undefined, { along }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
-        createElement("div", ui.at("lines"), properties.map(property => {
+        createElement("div", ui.at("row"), properties.map((property, index) => {
           const { id, name, icon, action } = property, own = property.change === undefined ? undefined : property, shown = property.change === undefined ? property.draw : null, quiet = property.change === undefined ? property.quiet : undefined;
           const sign = own ? (own.sign ?? (icon ? createElement(Icon, { name: icon }) : undefined)) : undefined;
-          return createElement("span", { ...ui.at("line"), key: id, "data-orbit-property": id },
+          const line = createElement("span", { ...ui.at("line"), key: id, "data-orbit-property": id },
             own ? createElement(EditableWord, { name, change: own.change, value: own.value, missing: own.missing, sign, tone: own.tone, locked: own.locked, wrong: own.wrong, changing: own.changing, changed: own.changed })
               : createElement("span", ui.at("part", { quiet: quiet ?? !icon }),
                 icon && createElement(Icon, { name: icon }),
                 Array.isArray(shown) && !isWords(shown) ? shown : drawCell(ui.say, shown)),
             action && createElement(UnfoldingAction, { icon: action.icon, label: action.label, words: "icon", onPress: action.onPress, tone: action.tone, pressed: action.pressed, blocked: action.blocked }));
-        }), end));
+          return end && index === properties.length - 1 ? createElement("span", { ...ui.at("tail"), key: id }, line, end) : line;
+        }), !properties.length && end));
     }
     return createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),

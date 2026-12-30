@@ -2,92 +2,73 @@
 
 English | [简体中文](GOVERNANCE.zh-CN.md)
 
-This page defines decision authority, pull request and design-proposal review, maintainer responsibilities, version rules, and the gates required before Orbit in Obsidian becomes a public open-source project.
+Maintainers review and merge contributions. The project owner, `@yhyfhgs`, decides unresolved disputes, appoints or retires maintainers, and has final authority over governance, repository visibility, and major or minor version changes.
 
 ## Roles
 
-| Role | Authority and responsibilities |
+| Role | Responsibilities |
 | --- | --- |
-| Contributor | Opens issues or pull requests, improves code or documentation, and reports verification honestly. |
-| Reviewer | Reads a pull request for correctness, architecture boundaries, privacy, security, migration safety, and English–Chinese parity; may be a contributor who is not a maintainer. |
-| Repository maintainer | Holds GitHub write access, triages issues and labels, reviews pull requests, keeps the zones in [MAINTAINERS.md](MAINTAINERS.md) healthy, and enforces release and branch rules. The current roster in [MAINTAINERS.md](MAINTAINERS.md) lists `@yhyfhgs` as the only active repository maintainer. |
-| Project owner | `@yhyfhgs` (listed in `.github/CODEOWNERS`) holds final authority over governance, repository visibility, appointing or retiring maintainers, and minor or major version changes. |
+| Contributor | Open issues or pull requests, improve code or documentation, and report what you verified and what you did not. |
+| Reviewer | Check behavior, architecture, migration safety, security, privacy, and agreement between English and Chinese. You need not be a maintainer. |
+| Repository maintainer | Use GitHub write access to triage issues, manage labels, review pull requests, maintain [assigned areas](MAINTAINERS.md), and enforce branch and release rules. |
 
-A repository maintainer on GitHub is distinct from a maintainer inside a team workspace (`guard.maintainers`), who administers one shared vault's rules and protected paths. Holding one role grants neither the other role nor access to private vault data.
+[CODEOWNERS](.github/CODEOWNERS) names `@yhyfhgs`, currently the sole repository maintainer. A [team workspace maintainer](docs/maintainers.md) manages rules and protected paths in one vault. Neither role grants the other or access to private vault data.
 
 ## Pull requests and design proposals
 
-All active unified-plugin work targets the `next` branch in `Obsidian/orbit/`. Historical branches `orbit-collab` and `orbit-personal` are maintained only for legacy release history and are not targets for new unified features.
+Follow [Contributing](CONTRIBUTING.md) for issues, tests, bilingual documentation, and review. For changes to kernel contracts, module boundaries, record formats, migration, sync, permissions, or external agent interfaces, propose the design in a GitHub issue or a draft pull request against `next`. There is no separate RFC directory.
 
-1. Open an issue first for defects that affect data, permissions, migration, or public contracts, and link it from the pull request with `Refs #` syntax. Small self-contained fixes and documentation corrections may go straight to a pull request.
-2. Target `next` with a focused branch and a title in the form `type(scope): summary` (ASCII, at most 120 characters), checked by `scripts/repo-check.mjs`. Use the conventions in [CONTRIBUTING.md](CONTRIBUTING.md).
-3. Ship tests beside behavior changes, update `features.ts`, contract declarations, and `docs/guide/pages.json` together, and ship English documentation with complete Simplified Chinese in the same commit. Record member-visible behavior changes under `## Unreleased` in the bilingual changelogs.
-4. Confirm the `Verify` check passes. Labels such as `state: ready` and `ci: cross-platform` follow the rules in [CONTRIBUTING.md](CONTRIBUTING.md). A skipped check is reported as skipped, and a failing check is never treated as a pass.
-5. Keep commits without force-pushing after review begins. Maintainers merge with a merge commit; topic branches are deleted after merge.
+Include:
 
-The project keeps no separate RFC directory. A design proposal for a kernel contract, cross-module boundary, record format, migration rule, sync transport, permission model, or external agent interface is written as a GitHub issue or a draft pull request against `next`. The proposal states:
+- an example of the problem and what the user should see instead;
+- the affected operations and contracts in `Obsidian/orbit/src/contracts/` and why existing extension points cannot handle the change;
+- how older records in `Orbit-Ob/log/` will be read, migrated, or rolled back, and what happens if two devices disagree;
+- effects on privacy, permissions, outbound requests, and spending on desktop and mobile;
+- updates to the module reference, `docs/wiki/`, `docs/guide/`, and `Obsidian/orbit/skills/`.
 
-- the problem and user-visible behavior, with a concrete example or failure case;
-- the contracts and operations affected (declared in `Obsidian/orbit/src/contracts/`) and why existing contribution points cannot carry the change;
-- record compatibility, migration, rollback, and two-device conflict behavior, including older records in `Orbit-Ob/log/`;
-- privacy, permission, outbound-network, and spending effects, with platform differences for desktop and mobile;
-- required updates to module reference pages, `docs/wiki/`, `docs/guide/`, and skills under `Obsidian/orbit/skills/`.
-
-The maintainers of the affected zones and the project owner record the decision and its conditions in that issue or pull request before the implementation merges. Disagreements are settled on concrete behavior, examples, and tests; if consensus fails, the affected zone maintainers summarize the options and `@yhyfhgs` decides.
+Before implementation merges, the maintainers responsible for those areas and the owner record the decision and conditions in the proposal. Resolve differences with examples and tests. If disagreement remains, the maintainers summarize the options for the owner to decide.
 
 ## Protected and high-risk changes
 
-A change is protected when it can lose, overwrite, expose, or erase user data; alter storage or migration formats, deletion, or undo; change synchronization, identity, rights, protected files, or privacy rules; send data off the device; spend money or change spending limits; or modify shared kernel contracts. Protected changes require:
+Treat a change as protected if it can lose, overwrite, expose, or erase user data; change storage, migration, deletion, undo, sync, identity, permissions, protected files, or privacy; send data off the device; incur costs or change spending limits; or alter a shared kernel contract.
 
-1. targeted tests that fail before the fix and pass after it, covering the failure case and a second-device or offline case where relevant;
-2. an independent reviewer who did not author the change — a different person, or a different model family for agent-written code — who checks the exact head commit;
-3. head-specific approval for that diff. An earlier blanket approval, or approval of a different commit, never clears a protected change to data, rights, synchronization, privacy, or spending;
-4. explicit maintainer sign-off, plus a real walkthrough when the risk concerns installation, takeover, or cross-device delivery.
-
-Protected approvals apply only to the commit reviewed. Later changes to a protected diff require a fresh look at the new head.
+1. Show a targeted test failing before the fix and passing afterward. Include a second device or an offline case where relevant.
+2. Have someone who did not write the change review the exact head commit. Use a different person, or a different model family for agent-written code.
+3. Record approval for that commit and obtain explicit maintainer sign-off. Blanket approval does not count. If the head changes, review and approve the new head.
+4. For installation, migration from an earlier plugin, or cross-device delivery risks, also walk through the actual workflow.
 
 ## Agent-assisted work and accountability
 
-Agents may draft code, tests, and documentation, but they do not hold authority in the project:
+Agents can draft code, tests, and documentation. [The contributor remains responsible](CONTRIBUTING.md#agent-assisted-changes) for the change, attribution, and verification. Agents have no decision-making authority.
 
-- Commits changed with an AI tool carry the trailer required by [CONTRIBUTING.md](CONTRIBUTING.md):
-
-  ```text
-  Assisted-by: <agent>:<model>
-  ```
-
-- The human contributor who opens the pull request is responsible for every line, license, check result, and claim in it.
-- An agent may not approve its own pull request, publish a release, apply remote branch rulesets, or weaken a check to obtain a green result.
-- Product rules enforce the same boundary inside Orbit: granting model-sending consent (`model.create-consent`), starting record import (`transfer.start`), and casting final review verdicts are restricted to people (`review.people-decide`).
+Within Orbit, only people may consent to sending data to a model (`model.create-consent`), start a record import (`transfer.start`), or give a final review verdict (`review.people-decide`).
 
 ## Becoming a maintainer and stepping down
 
-`@yhyfhgs` appoints repository maintainers. An existing maintainer may nominate a contributor, and `@yhyfhgs` approves the appointment in a pull request that updates [MAINTAINERS.md](MAINTAINERS.md) (and `.github/CODEOWNERS` where ownership changes). Nominees demonstrate:
+A maintainer may nominate a contributor. The owner approves appointments in a pull request updating the [roster](MAINTAINERS.md) and, if ownership changes, `.github/CODEOWNERS`. Nominees must have shown that they can:
 
-1. focused pull requests with tests and bilingual documentation that landed without leaving unresolved review gaps;
-2. careful reviews that catch data-safety, privacy, or boundary problems and state what was and was not run;
-3. reliable handover and scope discipline, including clean commits with explicit pathspecs.
+- get focused changes merged with tests, bilingual documentation, and all review questions resolved;
+- catch data, privacy, and architecture risks in reviews and say which checks they ran or skipped;
+- hand work over reliably and commit only the intended paths.
 
-Maintainers may step down at any time by notifying `@yhyfhgs` and opening a pull request to update the roster. After 6 months of inactivity without notice, a maintainer may be moved to emeritus status after a private check-in, and may return later through the same appointment process. Anyone named in a conduct or conflict dispute recuses themselves under [.github/CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md).
+To step down, notify the owner and open a roster pull request. After 6 months of inactivity without notice, a maintainer may move to emeritus status following a private check-in. The same appointment process applies on return. Anyone involved in a conduct or conflict dispute must recuse themselves under the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Versions and releases
 
-`Obsidian/orbit/manifest.json` holds the single plugin version. Version strings accepted by `orbitVersion` in `Obsidian/orbit/scripts/release.ts` are `0.1.<N>` or `0.1.<N>-dev.<M>`. Routine stable releases raise only the last number by 1; raising the middle or first number requires explicit written approval from `@yhyfhgs` on the release pull request for the exact version.
-
-Tags use the prefix `orbit-v`: development pre-releases such as `orbit-v<version>` are tagged on first-parent history of `next` and marked as GitHub pre-releases; stable tags point to two-parent merge commits on `main`, and `main` is merged back into `next` after publication. Packaging and tag verification run through `scripts/release-draft.mjs` and the manually dispatched `.github/workflows/draft-release.yml`. Tags are never moved, deleted, or recreated. Full procedures are in [docs/releases.md](docs/releases.md).
+Follow the [release procedure](docs/releases.md). A major or minor version change requires the owner's written approval of the exact version on the release pull request.
 
 ## Pre-public release gates
 
-Every gate below must be closed and evidenced on the release pull request before repository visibility changes from `PRIVATE` or before any submission to the Obsidian community directory. Status below was checked on 2026-12-30.
+Before making the repository public or applying to the Obsidian community directory, document each check on the release pull request. The snapshot below is from 2026-12-30, commit `40f9dc1148`. Repeat checks on the actual release commit.
 
-1. Adapted-code MIT consent and ledger check. Pull request #23 is closed unmerged. Issue comment `8173720791` on pull request #23, posted by `@Alphainfix` on 2026-12-29, grants MIT rights for three named source files (zotero-bridge.js, edit-review.js, and kept-selection.js) and states they contain no Beaver or third-party code, with the footer "Written by Antigravity on behalf of @Alphainfix". Two adapted files (`kept-passage.ts` and `rewrite.ts`) are listed in the ledger [docs/provenance.md](docs/provenance.md), which has been part of the repository since pull request #504. The project owner confirmed the list of origins on 2026-12-30. `npm run check:public` reads this ledger by default and passed with it on trunk commit `a4c9700c58e` that day. Repeat the check on the release commit; nothing else is open here.
-2. Public readiness command. `npm run check:public` returned `ok: true` on trunk commit `a4c9700c58e` when run on 2026-12-30: provenance ledger, reference and lockfile checks over `Obsidian/orbit`, `scripts`, and `Obsidian/installer`, distribution checks (community bundle omits telemetry modules, settings, and receiver markers; `--usage` bundle emits them), and local ruleset validation all passed. Repeat this on the exact public-release commit and archive its JSON output.
-3. Usage data. The project owner decided on 2026-12-30 that `telemetry.send` stays off by default and that nothing is sent until a person turns it on. The receiver is still open: `receiver` in `Obsidian/orbit/scripts/build.ts` is `http://127.0.0.1:8411` (loopback), and the official `draft-release.yml` runs `npm run build` without `--usage`, so tagged packages built by that workflow contain no sender. Before a public package offers usage data, replace the loopback address with a verified HTTPS receiver and keep [Privacy](docs/privacy.md) in step; the build for the community directory never contains a sender.
-4. Community directory display name. `PRODUCT_NAME` in `Obsidian/orbit/src/kernel/brand.ts` is `Orbit in Obsidian`. As stated in [docs/releases.md](docs/releases.md), the Obsidian community directory does not accept a listed plugin name containing "Obsidian". Choose and approve the directory listing name, keep it in the single brand source, and verify the community build with `--usage` off before applying to the directory. Direct GitHub distribution may keep the product name.
-5. Remote branch rulesets and genuine hosted CI. Remote branch rulesets are not applied while the repository is private. Preview them with `node scripts/rulesets.mjs`; only after the repository becomes public does a repository administrator run `node scripts/rulesets.mjs --apply` to require merge commits, block branch deletion and force pushes, and require `Verify` on `next`. On 2026-12-30, all 60 most recent GitHub Actions workflow runs inspected were `skipped` because hosted CI was paused. Required CI and cross-platform jobs must run and pass on the exact release commit before public beta.
-6. Internal-path and credential hygiene. Pull request #87, formerly named as a source of override comments, was merged on 2026-12-28. A source scan of `Obsidian/orbit/src` on 2026-12-30 found 0 hard-coded `/Users/` paths, and `scripts/repo-check.mjs` scans tracked changes for credentials. Before publication, re-run secret and internal-machine-path scans across the active tree and review historical commit exposure rather than relying on a closed pull request number.
-7. Explicit visibility approval. Repository visibility is `PRIVATE`. Only `@yhyfhgs` may authorize changing it, after items 1 to 6 above are verified in writing on the release pull request.
+1. Confirm MIT permission for each adapted file against the [provenance ledger](docs/provenance.md). Pull request #23 closed unmerged. In [comment 8173720791](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/23#issuecomment-8173720791) on 2026-12-29, `@Alphainfix` granted permission for zotero-bridge.js, edit-review.js, and kept-selection.js and stated they contained no Beaver or other third-party code. The comment is signed “Written by Antigravity on behalf of @Alphainfix”. The ledger added in #504 lists the adaptations `kept-passage.ts` and `rewrite.ts`. The owner confirmed the list on 2026-12-30. Still open: whether a comment signed this way is enough or `@Alphainfix` should confirm it in person. Decide that before the repository becomes public.
+2. Archive the JSON from `npm run check:public -- --json`. The check passed on the snapshot. It covers the ledger, forbidden references, lockfile licenses, both distribution builds, and local branch rulesets. See [release checks](docs/releases.md#release-checks).
+3. Keep usage reporting off until the person opts in (owner decision, 2026-12-30). The receiver in `Obsidian/orbit/scripts/build.ts` is still `http://127.0.0.1:8411`. Before offering reporting in a public direct build, verify an HTTPS receiver and update [Privacy](docs/privacy.md). The [draft workflow](.github/workflows/draft-release.yml) builds without `--usage`. Community builds must never contain the sender.
+4. Approve a directory name without “Obsidian” before applying. Keep it in the single brand constant `PRODUCT_NAME` in `Obsidian/orbit/src/kernel/brand.ts` and verify the community build without `--usage`. Direct GitHub distribution may keep the current name, Orbit in Obsidian.
+5. Preview branch rules with `node scripts/rulesets.mjs`. Hosted `Verify` runs were skipped at the 13:24 UTC+8 check. Before public beta, require passing hosted CI and cross-platform jobs on the exact release commit. Only after the repository becomes public may an administrator run `node scripts/rulesets.mjs --apply` to require merge commits, prevent branch deletion and force pushes, and require `Verify` on `next`.
+6. Scan the active tree for secrets and local machine paths and review exposure in Git history. The snapshot had no hard-coded `/Users/` paths under `Obsidian/orbit/src`. Neither the merge of #87 on 2026-12-28 nor the credential checks on tracked changes in `scripts/repo-check.mjs` replace this review.
+7. The repository was `PRIVATE` at the time of the check. Only `@yhyfhgs` may authorize a visibility change, after reviewing written evidence for items 1 through 6.
 
 ## Changing governance
 
-Open a pull request with the rationale, impact on contributors and maintainers, and matching edits to `GOVERNANCE.md` and `GOVERNANCE.zh-CN.md`. Substantive changes to authority, release gates, or maintainer tenure require approval from `@yhyfhgs`.
+Explain the rationale and effects on contributors and maintainers in a pull request updating `GOVERNANCE.md` and `GOVERNANCE.zh-CN.md` together. Substantive changes to authority, release gates, or maintainer tenure require the owner's approval.

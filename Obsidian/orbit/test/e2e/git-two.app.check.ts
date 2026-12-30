@@ -1,23 +1,15 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { openOrbitApp, type OrbitAppSession } from "./app.ts";
-import { pastFirstPage } from "./hand.ts";
+import type { OrbitAppSession } from "./app.ts";
+import { call, git, twoDevices, waitFor, write } from "./git-devices.ts";
 
-const run = promisify(execFile), began = Date.now();
-const env = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
-const git = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env, timeout: 15_000 })).stdout.trim();
+const began = Date.now();
 const said = (words: string) => console.log(`${((Date.now() - began) / 1000).toFixed(1)} s  ${words}`);
 
-const call = (app: OrbitAppSession, operation: string, input: object): Promise<any> => app.host.eval(async (operation: string, input: object) => {
-  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  return JSON.parse(JSON.stringify((await orbit.me.call(orbit.named(operation), input)).out ?? null));
-}, operation, input);
+const apps: OrbitAppSession[] = [], until = waitFor(apps);
 
-async function reads(app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
+async function reads(server: string, app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
   const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit-Ob/log")).slice(5);
   assert.ok(file.startsWith("Orbit-Ob/log/"));
   await until(app.name + " confirms the received record", async () => (await call(app, "sync.status", { file })).file.at === "elsewhere");
@@ -46,15 +38,6 @@ async function sync(app: OrbitAppSession) {
   return until(app.name + " completes a round", async () => (await call(app, "sync.now", {})).phase === "settled");
 }
 
-async function write(app: OrbitAppSession, path: string, text: string | null) {
-  await app.host.eval(async (path: string, text: string | null) => {
-    const { vault } = (window as any).app, file = vault.getFileByPath(path);
-    if (text === null) await vault.delete(file);
-    else if (file) await vault.modify(file, text);
-    else await vault.create(path, text);
-  }, path, text);
-}
-
 async function read(app: OrbitAppSession, name: string, expected: string) {
   return until(app.name + " sees " + name + ": " + expected, async () => app.host.eval(async (path: string, text: string) => {
     const { vault } = (window as any).app, file = vault.getFileByPath(path);
@@ -62,7 +45,7 @@ async function read(app: OrbitAppSession, name: string, expected: string) {
   }, name, expected));
 }
 
-async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
+async function notes(ann: OrbitAppSession, ben: OrbitAppSession, tmp: string, server: string) {
   const path = "Page.md";
   await sync(ben);
   await read(ben, path, "from Ann\n");
@@ -157,38 +140,8 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
   said("after reconnecting, both versions survived in the conflict, the edit won over deletion and the other note arrived");
 }
 
-async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
-  for (const end = Date.now() + 8_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) {
-    const found = await look();
-    if (found) return found;
-  }
-  throw new Error("never: " + what + "; " + JSON.stringify(await Promise.all(apps.map(app => call(app, "sync.status", {})))));
-}
-
-const tmp = await mkdtemp(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-two-")), server = join(tmp, "server.git"), seed = join(tmp, "seed");
-const apps: OrbitAppSession[] = [];
-try {
-  await git(tmp, "init", "-q", "--bare", "-b", "main", server);
-  await mkdir(seed);
-  await git(seed, "init", "-q", "-b", "main");
-  for (const [key, value] of [["user.name", "Seed"], ["user.email", "seed@example.invalid"], ["core.autocrlf", "false"]]) await git(seed, "config", key!, value!);
-  await writeFile(join(seed, "Plan.md"), "# Plan\n\nWe go on Friday.\n");
-  await git(seed, "add", "-A");
-  await git(seed, "commit", "-qm", "first");
-  await git(seed, "push", "-q", server, "main");
-  const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
-    const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
-    apps.push(app);
-    const road = join(tmp, name + ".git");
-    await symlink(server, road, "junction");
-    await git(app.vault, "init", "-q", "-b", "main");
-    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
-    await git(app.vault, "fetch", "-q", "origin");
-    await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
-    await app.launch({ enableOrbit: true });
-    await pastFirstPage(app).catch(error => { throw new Error(name + " doesn't stand: " + app.host.consoleErrors.join("\n").slice(0, 1_500), { cause: error }); });
-    return app;
-  })) as [OrbitAppSession, OrbitAppSession];
+await twoDevices({ "Plan.md": "# Plan\n\nWe go on Friday.\n" }, true, async (ann, ben, tmp, server) => {
+  apps.push(ann, ben);
   said("two isolated Obsidians stand");
   assert.equal((await call(ann, "sync.status", {})).phase, "not-set-up");
   for (const app of [ann, ben]) {
@@ -210,21 +163,17 @@ try {
   });
   said(place + " record files are elsewhere, without a command");
   await call(ben, "sync.now", {});
-  await reads(ben, thread, comment, "Friday or Saturday?");
+  await reads(server, ben, thread, comment, "Friday or Saturday?");
   said("Ben reads what Ann wrote");
   const reply = await call(ben, "comment.reply", { thread, text: "Saturday it is." });
   await until("the answer has left", async () => (await call(ben, "sync.now", {})).phase === "settled");
   await call(ann, "sync.now", {});
-  await reads(ann, thread, reply.comment, "Saturday it is.");
+  await reads(server, ann, thread, reply.comment, "Saturday it is.");
   said("Ann reads the answer");
   await writeFile(join(ann.vault, "Page.md"), "from Ann\n");
   await until("the page is elsewhere", async () => (await call(ann, "sync.status", { file: "Page.md" }).catch(() => null))?.file?.at === "elsewhere");
-  await notes(ann, ben);
+  await notes(ann, ben, tmp, server);
   assert.equal((await git(server, "ls-tree", "-r", "--name-only", "main")).split("\n").some(name => name.startsWith(".obsidian") || name.includes("private")), false);
   for (const app of [ann, ben]) assert.deepEqual(app.host.consoleErrors.filter((one: string) => /orbit/i.test(one)), []);
   said("done");
-} finally {
-  const ends = await Promise.allSettled(apps.map(app => app.close()));
-  for (const end of ends) if (end.status === "rejected") console.error(end.reason);
-  await rm(tmp, { recursive: true, force: true });
-}
+});

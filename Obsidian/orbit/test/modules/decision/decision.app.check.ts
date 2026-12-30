@@ -138,10 +138,17 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await into(composer);
   await hand.type(reason);
   const decision = row.key;
-  const extra = say("再生纸", "Recycled paper"), renamed = say("再生书纸", "Recycled book paper");
+  const lead = say("用再生纸。", "Use recycled paper.");
+  const extra = lead + say("先试印。\n\n| 纸张 | 克重 |\n| --- | --- |\n| 再生纸 | 100 |\n\n- 先核对颜色", "Print a proof first.\n\n| Paper | Weight |\n| --- | --- |\n| Recycled | 100 |\n\n- Check the colours");
+  const renamed = say("再生书纸", "Recycled book paper");
   await call("decision.update", { decision, options: { add: [{ words: extra }] } });
   await hand.until("a new option clears the choice", (s, c) => document.querySelectorAll(s).length === 4 && !document.querySelector(c), choice, composer);
   await hand.picture("arrived");
+  const rich = await hand.run(selector => {
+    const option = document.querySelectorAll(selector)[2]!;
+    return { line: option.querySelector(".orbit-answers-words")?.textContent?.trim(), cell: option.querySelector("td:last-child")?.textContent?.trim(), item: option.querySelector("li")?.textContent?.trim() };
+  }, choice);
+  assert.deepEqual(rich, { line: lead, cell: "100", item: say("先核对颜色", "Check the colours") });
   await pick(1);
   const id = (await call("decision.get", { decision })).options.find((one: { words: string }) => one.words === extra).id;
   await call("decision.update", { decision, options: { words: [{ id, words: renamed }] } });

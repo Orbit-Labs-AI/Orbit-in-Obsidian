@@ -67,11 +67,11 @@ export function createLocalDoor(): LocalDoor {
           const requestController = new AbortController();
           const onClose = () => requestController.abort();
           const onOuterAbort = () => requestController.abort();
-          req.once("close", onClose);
+          res.once("close", onClose);
           signal.addEventListener("abort", onOuterAbort, { once: true });
 
           const cleanup = () => {
-            req.off("close", onClose);
+            res.off("close", onClose);
             signal.removeEventListener("abort", onOuterAbort);
           };
 
@@ -103,6 +103,7 @@ export function createLocalDoor(): LocalDoor {
           });
 
           req.on("error", () => {
+            requestController.abort();
             cleanup();
             if (!res.writableEnded) res.destroy();
           });

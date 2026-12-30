@@ -49,7 +49,7 @@ await it.all(async () => {
     await it.call("task.create", { title: AFTER });
     await it.call("task.create", { title: TRASH });
     await it.openTask(TRASH);
-    await it.press("More");
+    await it.press("All actions");
     await wait(400);
     await it.press("Delete", "body");
     await wait(500);

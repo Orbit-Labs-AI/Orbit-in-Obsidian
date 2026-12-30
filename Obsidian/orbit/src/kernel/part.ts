@@ -1,5 +1,6 @@
 import type { Collection, Contract, Module, Operation } from "./declare.ts";
-import type { Doing, Guard, Home, Living } from "./gate.ts";
+import type { Doing } from "./doing.ts";
+import type { Guard, Home, Living } from "./gate.ts";
 import type { Context, Handlers, Speaker } from "./orbit.ts";
 import { Refusal, type Words } from "./store/schema.ts";
 import type { Work } from "./work.ts";

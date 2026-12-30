@@ -22,6 +22,14 @@ const ready = () => hand.until("the library and citation commands are ready", ()
 const command = (id: string) => hand.run(id => (window as any).app.commands.executeCommandById("orbit:cite." + id), id);
 const closed = () => hand.until("the dialog closed", () => !document.querySelector(".orbit-dialog"));
 const library = ".workspace-leaf-content[data-type='orbit-cite.references'] .orbit-page";
+const emptyLookup = async (selector: string) => {
+  await hand.press("look up without a title", "Look a work up");
+  await hand.picture(selector.startsWith(library) ? "empty-library" : "empty-picker");
+  assert.ok(await hand.run(selector => {
+    const input = document.querySelector<HTMLInputElement>(selector + " input");
+    return input === document.activeElement && input?.placeholder === "Enter a title or identifier" && input.value === "";
+  }, selector), "empty lookup focuses the visible search field and shows the accepted input");
+};
 const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
 const field = ".orbit-dialog .orbit-writing-field [contenteditable]";
 const replace = async (text: string) => {
@@ -92,6 +100,7 @@ const layout = async (zh: boolean) => {
 await walk(session, hand, "cite", ready, [
   ["keep a reference, filter the desktop library and correct the selected title", async () => {
     await command("open");
+    await emptyLookup(library + " .orbit-page-find");
     await hand.press("add to the library", "Add reference");
     const unset = await saveTitle("", original);
     await layout(false);
@@ -123,6 +132,7 @@ await walk(session, hand, "cite", ready, [
     await open("Private/Diary.md");
     await command("open-cite");
     await hand.until("the private note offers its reference", row, ".orbit-dialog", secret);
+    await emptyLookup(".orbit-dialog");
     await hand.picture("private-picker");
     await hand.reach("close the private picker", () => document.querySelector(".orbit-dialog-controls > button"));
     await closed();

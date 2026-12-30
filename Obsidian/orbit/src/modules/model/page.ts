@@ -28,7 +28,7 @@ const connect = (provider?: string): Press => ({ opens: connecting, input: provi
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
 const retype = (account: string): Press => ({ opens: newKey, input: { account }, name: { zh: "更换密钥", en: "Enter another key" }, icon: "key-round" });
 const check = (account: string): Press => ({ by: checkAccount, input: { account }, name: { zh: "重新检查", en: "Check again" }, icon: "refresh-cw" });
-const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改上限", en: "Change the limit" } });
+const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改限额", en: "Change limit" } });
 const openPi = (name: Words): Press => ({ by: openSettings, input: { page: "agents", setting: programPaths.id }, name });
 const usePi = openPi({ zh: "使用 Pi 订阅", en: "Use a Pi subscription" });
 const checkPi = openPi({ zh: "打开 Pi 设置", en: "Open Pi settings" });
@@ -146,10 +146,10 @@ function modelRows({ now: { choice, terms, blocked, signIn }, payers, models, us
       act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } },
     });
   }
-  if (usage.lines.length) row("model.spent", { zh: "本月用量", en: "Use of this month" }, {
+  if (usage.lines.length) row("model.spent", spending.name, {
     zh: "Orbit 按公开价格估算的费用，只包括这台设备。实际费用以服务商的账单为准。",
     en: "What this device has spent, as Orbit estimates it from published prices. The bill of the provider is what counts.",
-  }, { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "Use of this month" } } });
+  }, { words: money(usage.cost), act: { opens: spending, input: {}, name: spending.name } });
   return rows;
 }
 
