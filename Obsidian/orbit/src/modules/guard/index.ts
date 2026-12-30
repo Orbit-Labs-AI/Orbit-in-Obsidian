@@ -3,7 +3,9 @@ import {
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
 import { goingRule, localRights, type Going } from "../../contracts/access.ts";
-import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
+import { approvedBuilds, foundTeamStops, installPreflightHost, protectedRules, teamFoundHost } from "../../contracts/guard-team.ts";
+import { invite } from "../../contracts/identity-team.ts";
+import { clipboard } from "../../contracts/services.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { archiveFolder, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
@@ -334,7 +336,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
-      ...teamUi,
+      ...teamUi(context),
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
       "guard.places": team.place,
@@ -385,6 +387,23 @@ export default implement(guardModule, (context, caller) => {
       keepErases: maintainersPart.keepErases,
       ...signing.operations,
       sortPrivateNow: sorting,
+      foundTeamStatus: ({ folder = "" }, eye) => context.use(teamFoundHost).look(folder, eye.signal),
+      foundTeam: { run: async (wish, turn) => {
+        if (turn.via !== "window" || turn.by.agent || turn.by.person !== context.me) {
+          throw new Refusal("person-only", {
+            zh: "只有本人在窗口中亲自确认，才能建立团队空间。",
+            en: "Only the person pressing in the window can set up a team workspace.",
+          });
+        }
+        const why = await context.use(teamFoundHost, turn).found(wish, turn.signal);
+        if (why) throw new Refusal(why, foundTeamStops[why]);
+        return {};
+      } },
+      copyInvite: { run: async (_input, turn) => {
+        const { out } = await turn.call(invite, {}, { signal: turn.signal });
+        if (!turn.by.agent) await context.use(clipboard, turn).write({ text: out.address });
+        return { address: out.address };
+      } },
       ...team.operations,
       ...guardOldTakeHandlers,
       runInstallPreflight: ({ mode = "install", teamVaultOverride = false }) =>

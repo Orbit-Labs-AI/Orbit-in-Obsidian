@@ -8,6 +8,38 @@ import type { Tell } from "./messages.ts";
 
 export const teamMarker = "team.json";
 const marked = new RegExp("^" + teamMarker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
+const MAX_TEAM_NAME = 80;
+
+export function cleanTeamName(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const stripped = value
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (stripped.length <= MAX_TEAM_NAME) return stripped;
+  let out = "";
+  for (const ch of stripped) {
+    if (out.length + ch.length > MAX_TEAM_NAME) break;
+    out += ch;
+  }
+  return out.trim();
+}
+
+export function formatTeamMarker(name?: string): string {
+  const cleaned = cleanTeamName(name);
+  return cleaned ? JSON.stringify({ schema: 1, name: cleaned }) + "\n" : '{"schema":1}\n';
+}
+
+export function readTeamMarkerName(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
+    return cleanTeamName((parsed as { name?: unknown }).name);
+  } catch {
+    return "";
+  }
+}
 
 type VaultFiles = Pick<DataAdapter, "stat" | "list" | "read">;
 const grouped = /^(?:store\.json|catalog\.json|team|records|log|state|reports)$/;
@@ -21,20 +53,59 @@ const signs = (config: string) => [
   [config + "/plugins/orbit-sync", syncState],
 ] as const;
 
-function sharedSync(text: string): boolean {
-  const state: unknown = JSON.parse(text);
-  if (!state || typeof state !== "object" || Array.isArray(state)) return true;
-  if ("maintainers" in state) return state.maintainers !== null;
-  return "appliedHead" in state && !!state.appliedHead;
+export function sharedSync(text: string): boolean {
+  try {
+    const state: unknown = JSON.parse(text);
+    if (!state || typeof state !== "object" || Array.isArray(state)) return true;
+    if ("maintainers" in state) return state.maintainers !== null;
+    return "appliedHead" in state && !!state.appliedHead;
+  } catch {
+    return true;
+  }
+}
+
+export function matchTeamSign(path: string, configDir = ".obsidian"): "team" | "sync-state" | false {
+  const clean = path.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!clean) return false;
+  const lower = clean.toLowerCase();
+  for (const root of [orbitRoot, legacyOrbitRoot]) {
+    if (lower === root.toLowerCase() + "/" + teamMarker) return "team";
+  }
+  const configs = configDir === ".obsidian" ? [".obsidian"] : [configDir, ".obsidian"];
+  for (const cfg of configs) {
+    for (const [folder, sign] of signs(cfg)) {
+      const prefix = folder.toLowerCase() + "/";
+      if (!lower.startsWith(prefix)) continue;
+      const entry = clean.slice(folder.length + 1).split("/", 1)[0]!;
+      if (!entry || entry.startsWith(".") || !sign.test(entry)) continue;
+      if (sign === syncState && entry.toLowerCase() !== "data.json") return "sync-state";
+      return "team";
+    }
+  }
+  return false;
 }
 
 export async function workspace(adapter: VaultFiles, configDir: string, name: string): Promise<Setup["workspace"]> {
   const team = { kind: "team", name } as const;
+  const namedTeam = async (markerPath: string): Promise<Setup["workspace"]> => {
+    try {
+      const raw = await adapter.read(markerPath);
+      const custom = readTeamMarkerName(raw);
+      return custom ? { kind: "team", name: custom } : team;
+    } catch {
+      return team;
+    }
+  };
   try {
     const roots = (await adapter.list("")).folders;
     for (const root of [orbitRoot, legacyOrbitRoot]) for (const spelling of new Set([...roots.filter(dir => dir.toLowerCase() === root.toLowerCase()), root])) {
-      if (await adapter.stat(spelling + "/" + teamMarker)) return team;
-      if (await adapter.stat(spelling) && (await adapter.list(spelling)).files.some(file => file.slice(spelling.length + 1).toLowerCase() === teamMarker)) return team;
+      const exact = spelling + "/" + teamMarker;
+      const exactStat = await adapter.stat(exact);
+      if (exactStat) return exactStat.type === "file" ? await namedTeam(exact) : team;
+      if (await adapter.stat(spelling)) {
+        const match = (await adapter.list(spelling)).files.find(file => file.slice(spelling.length + 1).toLowerCase() === teamMarker);
+        if (match) return await namedTeam(match);
+      }
     }
     for (const [expected, sign] of signs(configDir)) {
       const [root, ...rest] = expected.split("/");
@@ -63,12 +134,12 @@ export async function workspace(adapter: VaultFiles, configDir: string, name: st
   return { kind: "solo", name };
 }
 
-export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mkdir">, tell: Tell): Promise<boolean> {
+export async function markTeam(adapter: Pick<DataAdapter, "stat" | "write" | "mkdir">, tell: Tell, name?: string): Promise<boolean> {
   const path = orbitRoot + "/" + teamMarker;
   try {
     if (await adapter.stat(path)) return false;
     if (!await adapter.stat(orbitRoot)) await adapter.mkdir(orbitRoot);
-    await adapter.write(path, '{"schema":1}\n');
+    await adapter.write(path, formatTeamMarker(name));
     return true;
   } catch {
     tell({
