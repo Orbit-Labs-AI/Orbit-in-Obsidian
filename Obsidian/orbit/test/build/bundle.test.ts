@@ -123,6 +123,7 @@ test("bundling the shared matcher carries verbatim third-party licence notices",
     "manifest.json": pluginManifest,
     "THIRD_PARTY_NOTICES.txt": readFileSync(new URL("../../THIRD_PARTY_NOTICES.txt", import.meta.url), "utf8"),
     "src/main.ts": 'export { createMatchIndex } from "./shared/match/index.ts";',
+    "src/shared/memo.ts": readFileSync(new URL("../memo.ts", matchDir), "utf8"),
     ...matchFiles,
   });
   const files = await buildPlugin(root);

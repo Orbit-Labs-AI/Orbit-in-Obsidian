@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { orbitSkillNames } from "../../scripts/guide-pack.ts";
 import { modules } from "../../src/modules/index.ts";
+import { drivers, type DriverData } from "../../src/contracts/agent.ts";
 import { taskModule } from "../../src/contracts/task.ts";
+import { isSideEffectFreeRead } from "../../src/contracts/tool.ts";
 
 type Language = "en" | "zh";
 
@@ -49,6 +51,29 @@ for (const of of wiredContracts) {
       declaredIds.set(setting.id, of.id);
     }
   }
+}
+
+const operations = new Map(wiredContracts.flatMap(of => Object.values(of.operations ?? {}).map(op => [op.id, op] as const)));
+const driverCalls = new Set(wiredContracts.flatMap(of => (of.gives ?? []).flatMap(gift =>
+  gift.to === drivers && "data" in gift ? [(gift.data as DriverData).sends] : [])));
+
+function checkCalls(body: string): string[] {
+  const faults: string[] = [];
+  for (const [, id, example] of body.matchAll(/`([a-z][a-z0-9-]*\.[a-z][a-z0-9-]*)`(?: `(\{[^`]*\})`)?/g)) {
+    const op = operations.get(id!);
+    if (!op) faults.push(`${id}: not an operation`);
+    else if (op.agent === "never" || driverCalls.has(op) || op.does === "write" && op.silent
+      || op.does === "read" && !isSideEffectFreeRead(op)
+      || op.does !== "read" && /^(tool|ops)\./.test(op.id)) faults.push(`${id}: not callable by an agent`);
+    else if (!example) faults.push(`${id}: missing input example`);
+    else {
+      const input = JSON.parse(example);
+      const result = op.input.check(input);
+      if (!result.ok) faults.push(`${id}: ${JSON.stringify(result.mistakes)}`);
+      if (id === "docmodel.patch" && (input.dryRun || "key" in input)) faults.push(`${id}: Orbit supplies the preview and retry key`);
+    }
+  }
+  return faults;
 }
 
 const blockPattern = /<!-- with: (\S+) -->\n([\s\S]*?)<!-- end -->\n/g;
@@ -132,6 +157,9 @@ function findFaults(en: string, zh: string, expectedName?: string): string[] {
           const owner = declaredIds.get(dotted!);
           if (!owner) faults.push(`${language}: no declared operation/command/setting ${dotted}`);
           else if (!allowed.includes(owner)) faults.push(`${language}: ${dotted} stands outside "with: ${owner}"`);
+          else if (operations.get(dotted!)?.when?.workspace === "team" && !allowed.includes("team")) {
+            faults.push(`${language}: ${dotted} stands outside "with: team"`);
+          }
         }
       }
       for (const [, module] of slice.matchAll(notePattern)) {
@@ -192,6 +220,7 @@ for (const name of orbitSkillNames) {
     const en = readFileSync(join(skillsDir, `${name}.md`), "utf8");
     const zh = readFileSync(join(skillsDir, `${name}.zh-CN.md`), "utf8");
     assert.deepEqual(findFaults(en, zh, name), []);
+    for (const text of [en, zh]) assert.deepEqual(checkCalls(parse(text).body), []);
     assert.ok(en.endsWith("\n") && zh.endsWith("\n"), `${name} must end with a newline`);
   });
 }
@@ -237,6 +266,12 @@ test("served() toggles required and optional modules cleanly in both languages",
   }
 });
 
+test("skill examples reject silent changes, invalid fields and caller-controlled patch previews", () => {
+  assert.match(checkCalls('`agent.stop-part` `{"part":"part:1"}`').join(), /not callable/);
+  assert.match(checkCalls('`task.update` `{"tasks":["task:1"],"set":{"status":"in-progress"}}`').join(), /status/);
+  assert.match(checkCalls('`docmodel.patch` `{"file":"Plan.md","edits":[],"dryRun":true}`').join(), /preview/);
+});
+
 test("work-on-task matches live task contract field names", () => {
   const en = readFileSync(join(skillsDir, "work-on-task.md"), "utf8");
   const getTaskFields = Object.keys(taskModule.operations.getTask.output.fields);
@@ -265,6 +300,7 @@ for (const [label, patch, expected] of [
   ["misspelled module", (en: string) => en.replace("`task.update`", "`tasx.update`"), /no declared operation/],
   ["misspelled operation", (en: string) => en.replace("`task.get-description`", "`task.get-descripton`"), /no declared operation/],
   ["operation outside its module", (en: string) => en + "\nCheck `decision.list`.\n", /decision\.list stands outside/],
+  ["team operation outside a team", (en: string) => en + "\nCheck `task.set-permission`.\n", /task\.set-permission stands outside "with: team"/],
   ["note outside its module", (en: string) => en + "\n<!-- note: decision -->\n", /note of decision stands outside/],
   ["thread word outside with: comment", (en: string) => en.replace("Read the notes in", "Read the thread and the notes in"), /threads are named outside/],
   ["unclosed with block", (en: string) => en + "\n<!-- with: comment -->\nExtra.\n", /unmatched or malformed/],

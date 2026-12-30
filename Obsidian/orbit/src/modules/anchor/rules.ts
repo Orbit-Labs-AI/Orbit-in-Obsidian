@@ -3,7 +3,7 @@ import type {
   Evidence as StoredEvidence, FileKey, OldPassage, PassageNow, PassageRow,
   Place, SeenRow, Selection, Span, Standing, Step as StoredStep, Target, Version,
 } from "../../contracts/anchor.ts";
-import type { Act, Moment } from "../../kernel/index.ts";
+import type { Moment } from "../../kernel/index.ts";
 import { find, follow, nameOf as shortNameOf, placeOf, spanOf, spotOf } from "../../shared/markdown/place.ts";
 import type { Place as MdPlace, Spot as MdSpot } from "../../shared/markdown/place.ts";
 import { FileText } from "../../shared/markdown/text.ts";
@@ -125,33 +125,6 @@ export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept
     value ? { is: "evidence" as const, evidence: readEvidence(value) } : { is: "original" as const },
   ),
 });
-
-export interface ChoiceHistoryEntry {
-  readonly act: string;
-  readonly op: string;
-  readonly by: string;
-  readonly device: string;
-  readonly at: Moment;
-  readonly original: boolean;
-  readonly text: string;
-}
-
-export function choiceHistoryOf(row: PassageRow, acts: readonly Act[]): readonly ChoiceHistoryEntry[] {
-  const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
-  const entries: ChoiceHistoryEntry[] = [];
-  for (const act of acts) {
-    const change = act.do.find(one => one.in === "anchor.passages" && one.id === row.key);
-    if (!change) continue;
-    const push = (val: StoredEvidence | null | undefined, original: boolean) =>
-      entries.push({ act: act.act, op: act.op, by: act.by.person, device: act.device, at: act.at, original, text: sliceSafe(val?.words ?? first, 0, 400) });
-    if (change.made) push(change.set.read as StoredEvidence | null | undefined, true);
-    if (Object.hasOwn(change.set, "chosen")) {
-      const chosenVal = change.set.chosen as StoredEvidence | null | undefined;
-      push(chosenVal, !chosenVal);
-    }
-  }
-  return entries;
-}
 
 export interface Now { readonly file: FileKey; readonly version: Version; readonly tree: MarkdownTree; }
 

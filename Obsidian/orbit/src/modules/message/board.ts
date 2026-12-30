@@ -13,7 +13,8 @@ import {
   AlertBar, asWritten, EmptyState, fill, FilterChip, find, h, list, mount, Page, ProofMark, screens, sentence, state, Time, toast,
   type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
-import { messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
   bodyStart, dayBucket, dayBucketName, mayWithdrawBy, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,

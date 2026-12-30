@@ -487,6 +487,10 @@
     vertical-align: -0.125em;
     margin-inline-end: 0.25em;
   }
+  .is-mobile .orbit-note-mark-badge-icon svg {
+    max-inline-size: 1lh;
+    max-block-size: 1lh;
+  }
   .orbit-note-mark-badge::after {
     content: attr(data-orbit-text);
   }
