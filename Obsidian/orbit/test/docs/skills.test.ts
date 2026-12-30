@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { orbitSkillNames } from "../../scripts/guide-pack.ts";
 import { modules } from "../../src/modules/index.ts";
 import { taskModule } from "../../src/contracts/task.ts";
 
@@ -27,16 +28,6 @@ const expectedBundledFiles = [
   "obsidian-markdown/references/CALLOUTS.md",
   "obsidian-markdown/references/EMBEDS.md",
   "obsidian-markdown/references/PROPERTIES.md",
-] as const;
-const expectedSkills = [
-  "orbit",
-  "answer-call",
-  "work-on-task",
-  "write-note",
-  "discuss",
-  "look-after-vault",
-  "work-with-agents",
-  "remember",
 ] as const;
 
 const registryModules = new Set<string>(
@@ -177,9 +168,9 @@ function listFiles(dir: string, prefix = ""): string[] {
 
 test("the skills directory contains exactly the expected bilingual pairs", () => {
   const actual = readdirSync(skillsDir).sort();
-  const expected = [...expectedSkills.flatMap(name => [`${name}.md`, `${name}.zh-CN.md`]), "obsidian-skills"].sort();
+  const expected = [...orbitSkillNames.flatMap(name => [`${name}.md`, `${name}.zh-CN.md`]), "obsidian-skills"].sort();
   assert.deepEqual(actual, expected);
-  for (const name of expectedSkills) {
+  for (const name of orbitSkillNames) {
     assert.ok(existsSync(join(skillsDir, `${name}.md`)));
     assert.ok(existsSync(join(skillsDir, `${name}.zh-CN.md`)));
   }
@@ -196,7 +187,7 @@ test("bundled MIT Obsidian format skills keep their exact nine files and license
   }
 });
 
-for (const name of expectedSkills) {
+for (const name of orbitSkillNames) {
   test(`${name}: EN and ZH match, reference only live IDs, and stay within scope`, () => {
     const en = readFileSync(join(skillsDir, `${name}.md`), "utf8");
     const zh = readFileSync(join(skillsDir, `${name}.zh-CN.md`), "utf8");
@@ -206,7 +197,7 @@ for (const name of expectedSkills) {
 }
 
 test("served() toggles required and optional modules cleanly in both languages", () => {
-  for (const name of expectedSkills) {
+  for (const name of orbitSkillNames) {
     const en = readFileSync(join(skillsDir, `${name}.md`), "utf8");
     const zh = readFileSync(join(skillsDir, `${name}.zh-CN.md`), "utf8");
     const { needs, body } = parse(en);

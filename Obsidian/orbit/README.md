@@ -83,7 +83,7 @@ Open a task, choose **Add** and **Repeat**, and check the next three dates befor
 
 ## Skills and outside access
 
-`skills/` holds the eight bundled skills as English and Simplified Chinese pairs, plus `skills/obsidian-skills/` from `obsidianmd/obsidian-skills` under MIT with its license file. `src/platform/skills.ts` holds the same texts as string literals; when a skill file changes, update them there in the same change. Connected programs reach Orbit over MCP on `127.0.0.1` through three tools: `help`, `read`, and `change`. `agent.mjs` sends a request from the command line on a computer, and accepts a ticket to look up an outcome instead of sending it again.
+`skills/` holds the eight bundled skills as English and Simplified Chinese pairs, plus `skills/obsidian-skills/` from `obsidianmd/obsidian-skills` under MIT with its license file. Edit the Markdown files in place. The next build packs them into `main.js` alongside the guide. Connected programs reach Orbit over MCP on `127.0.0.1` through three tools: `help`, `read`, and `change`. `agent.mjs` sends a request from the command line on a computer, and accepts a ticket to look up an outcome instead of sending it again.
 
 ## Third-party notices
 
