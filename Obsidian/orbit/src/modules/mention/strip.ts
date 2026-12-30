@@ -226,7 +226,10 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     if (not) {
       const isNew = !payers.value.length;
       if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
-      return h(ActionRow, { key, label, end: [leave, h(Button, { label: isNew ? words.connect : words.setUp, tone: leads ? "main" : "quiet", onPress: setUp })] }, sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"));
+      return [
+        sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, own ? "text" : "side"),
+        h(ActionRow, { key, label }, h(Button, { label: isNew ? words.connect : words.setUp, tone: leads || own ? "main" : "quiet", onPress: setUp }), leave),
+      ];
     }
     const mark = h(PersonMark, { name: name[host.language.value === "zh" ? 0 : 1], kind: "agent" });
     if (!runs || !says) return h(ActionRow, { key, label, end: [leave, asks(words.looking)] }, mark, sentence(words.looking, {}, "side"));
