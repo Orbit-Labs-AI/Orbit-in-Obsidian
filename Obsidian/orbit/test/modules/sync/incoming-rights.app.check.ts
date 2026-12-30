@@ -73,20 +73,22 @@ const memberPush = async (rel: string, text: string, label: string) => {
   await git(cloneDir, "push", "-q", "origin", "main");
 };
 const pressOnRow = async (rowText: string, btnWords: string) => {
+  const finder = (rowText: string, btnWords: string) => {
+    const active = document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body;
+    const buttons = [...active.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]") && (one.innerText.replace(/\s+/g, " ").trim() === btnWords || one.getAttribute("aria-label") === btnWords));
+    for (const btn of buttons) {
+      let box: HTMLElement | null = btn.parentElement;
+      for (let depth = 0; box && depth < 8; depth += 1, box = box.parentElement) if (box !== active && box.innerText.includes(rowText) && box.innerText.length < 1500) return btn;
+    }
+    return buttons.length === 1 ? buttons[0]! : null;
+  };
   for (let attempt = 0; attempt < 4; attempt += 1) {
     await openSyncPage();
     await hand.until("the row offers " + btnWords, (rowText: string, btnWords: string) => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(one => one.getClientRects().length > 0 && one.innerText.includes(rowText));
-      return rows.some(row => [...row.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && (one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords)));
+      const active = document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body;
+      return [...active.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && (one.innerText.replace(/\s+/g, " ").trim() === btnWords || one.getAttribute("aria-label") === btnWords));
     }, rowText, btnWords).catch(() => {});
-    await hand.reach(`${rowText} ${btnWords}`, (rowText: string, btnWords: string) => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(one => one.getClientRects().length > 0 && one.innerText.includes(rowText));
-      for (const row of rows) {
-        const inside = [...row.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length > 0 && (one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords));
-        if (inside) return inside;
-      }
-      return null;
-    }, rowText, btnWords).catch(() => {});
+    await hand.reach(`${rowText} ${btnWords}`, finder, rowText, btnWords).catch(() => {});
     await sleep(300);
     const stale = (await activeText()).includes("文件刚刚有变化");
     if (!stale) return;
@@ -159,16 +161,16 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok(row.actions.includes("send") && row.actions.includes("take"), "maintainer can take back or keep: " + JSON.stringify(row));
     console.log("held row info: " + JSON.stringify(row.incoming) + " says: " + JSON.stringify(row.says));
 
-    await openSyncPage();
-    for (const end = Date.now() + 8_000; Date.now() < end; await sleep(200)) {
-      if ((await activeText()).includes("Finance/Budget.md") && (await activeText()).includes("退回修改")) break;
+    const shown = () => hand.run(() => [document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "", document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content")?.innerText ?? ""].join("\n"));
+    let compared = false;
+    for (let attempt = 0; attempt < 3 && !compared; attempt += 1) {
+      await pressOnRow("Finance/Budget.md", "对比");
+      for (const end = Date.now() + 4_000; Date.now() < end; await sleep(200)) {
+        const t = await shown();
+        if (t.includes("Member unauthorized change one") && t.includes("Original budget kept safe")) { compared = true; break; }
+      }
     }
-    await pressOnRow("Finance/Budget.md", "对比");
-    for (const end = Date.now() + 8_000; Date.now() < end; await sleep(200)) {
-      const t = await activeText();
-      if (t.includes("Member unauthorized change one") && t.includes("Original budget kept safe")) break;
-    }
-    const pageText = await activeText();
+    const pageText = await shown();
     assert.ok(pageText.includes("Member unauthorized change one") && pageText.includes("Original budget kept safe"), "comparison shows both versions in words: " + pageText.slice(0, 500));
     assert.ok(pageText.includes("未知作者") || pageText.includes("Unknown author"), "author shown as unknown rather than guessed from email: " + pageText.slice(0, 500));
     assert.ok(pageText.includes("退回修改") && pageText.includes("采用到达版本"), "two answers offered in Chinese");
@@ -211,16 +213,7 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok(row, "second unauthorized change held");
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), ORIGINAL, "disk unchanged before Keep it");
 
-    await openSyncPage();
-    await hand.until("the row offers Compare", (rowText: string, btn: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].some(row => row.getClientRects().length > 0 && row.innerText.includes(rowText) && [...row.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === btn)), "Finance/Budget.md", "对比").catch(() => {});
-    await hand.reach("Finance/Budget.md Compare", (rowText: string, btn: string) => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(row => row.getClientRects().length > 0 && row.innerText.includes(rowText));
-      for (const row of rows) {
-        const inside = [...row.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length > 0 && one.innerText.trim() === btn);
-        if (inside) return inside;
-      }
-      return null;
-    }, "Finance/Budget.md", "对比").catch(() => {});
+    await pressOnRow("Finance/Budget.md", "对比");
     await hand.picture("03-before-keep");
     for (let attempt = 0; attempt < 3; attempt += 1) {
       await pressOnRow("Finance/Budget.md", "采用到达版本");
