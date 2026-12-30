@@ -1,3 +1,4 @@
+import { piModelOf } from "../../contracts/crew.ts";
 import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
@@ -34,10 +35,12 @@ const paragraphs = ({ zh, en }: Words): Child => { const other = en.split("\n");
 
 /** What only an account is missing for may be chosen: the page then asks for the account. */
 const lacksAccount = (blocked: Blocked) => /^(no-account|which-account|account-|accounts-)/.test(blocked.why);
-/** First what can answer, then the models of a provider at which he has an account, then those that need one, and last what can't be chosen. */
-const rank = ({ blocked, provider }: Option, mine: ReadonlySet<string>) => !blocked ? 0 : !lacksAccount(blocked) ? 3 : mine.has(provider) ? 1 : 2;
-const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words => !dearest.read && !dearest.written ? { zh: "价格未知", en: "price unknown" }
-  : { zh: `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元`, en: `about $${price.read} to read and $${price.written} to write a million tokens` };
+const isPlan = (one: Pick<Option, "model" | "inPlan">): boolean => !!one.inPlan || !!piModelOf(one.model);
+/** First what can answer (with Pi sign-ins ahead of API accounts), then the models of a provider at which he has an account, then those that need one, and last what can't be chosen. */
+const rank = (one: Option, mine: ReadonlySet<string>) => !one.blocked ? (isPlan(one) ? 0 : 1) : !lacksAccount(one.blocked) ? 4 : mine.has(one.provider) ? 2 : 3;
+const priceOf = (one: Pick<Option, "model" | "inPlan" | "price" | "dearest">): Words => isPlan(one) ? { zh: "包含在订阅中", en: "Included in your plan" }
+  : !one.dearest.read && !one.dearest.written ? { zh: "价格未知", en: "price unknown" }
+  : { zh: `每 100 万个 Token，读约 ${one.price.read} 美元，写约 ${one.price.written} 美元`, en: `about $${one.price.read} to read and $${one.price.written} to write a million tokens` };
 
 type Approvals = (look: Look) => readonly Rec<typeof consents>[];
 const purposeOf = (screen: Screen) => (screen.input as { work?: Work } | null)?.work ?? "answers";
@@ -55,7 +58,7 @@ const PickModel = component({
   let begun = false;
   const loaded = state(false);
   /** Who chooses for the first time finds the usual model of his own account marked. */
-  const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 2) pick(first); };
+  const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 3) pick(first); };
   ui.life.own(stay.answer(listModels, { work }, ({ models, blocked }) => { loaded.value = true; listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(listAccounts, {}, answer => { accounts.value = answer.accounts; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(status, { work }, ({ choice }) => {
@@ -72,8 +75,10 @@ const PickModel = component({
     await goOn(work);
   });
   const optionOf = (one: Option): PickerOption => {
-    const { model, name, providerName, blocked } = one, refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
-    return { id: model, label: asWritten(name), group: asWritten(providerName), keywords: [model, providerName], ...(refused ? { refused } : { note: pair(priceOf(one)) }) };
+    const { model, name, providerName, blocked } = one, plan = isPlan(one), refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
+    const group: readonly [string, string] = plan ? (providerName === "Pi" ? ["Pi 订阅", "Pi subscription"] : [`${providerName} · Pi 订阅`, `${providerName} · Pi subscription`]) : asWritten(providerName);
+    const keywords = plan ? [model, providerName, "pi", "订阅", "subscription", "plan"] : [model, providerName];
+    return { id: model, label: asWritten(name), group, keywords, ...(refused ? { refused } : { note: pair(priceOf(one)) }) };
   };
   const spec = {
     label: ["模型", "Model"], options: () => all.value.map(optionOf), kind: "models", workspace: "personal", wakeableOnly: false, multiple: false, selectedIds: () => picked.value ? [picked.value] : [],
@@ -94,10 +99,15 @@ const PickModel = component({
     one && one.levels.length > 1 && h(Disclosure, { label: ["思考档位", "Thinking level"], place: "model.level", folds: [{
       id: "level", says: [`思考档位：${levelName(level.value).zh}`, `Thinking level: ${levelName(level.value).en}`], draw: () => [
         h(Segmented, { label: ["思考档位", "Thinking level"], value: level, options: one.levels.map(id => ({ id, label: pair(levelName(id)) })) }),
-        h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
+        h(SettingIntro, { text: isPlan(one)
+          ? ["思考越多，回答越慢，占用订阅额度越多。", "More thinking makes answers slower and uses more of your plan."]
+          : ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
       ],
     }] }),
-    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label)) }),
+    one && isPlan(one) && h(SettingIntro, { text: one.providerName === "Pi"
+      ? ["由你在 Pi 中的登录承担，不计入每月费用上限。", "Covered by your sign-in in Pi. It doesn't count towards the monthly limit."]
+      : [`由你在 Pi 中登录的 ${one.providerName} 订阅承担，不计入每月费用上限。`, `Covered by the ${one.providerName} subscription you have signed in to in Pi. It doesn't count towards the monthly limit.`] }),
+    one && !isPlan(one) && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label)) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
@@ -143,9 +153,18 @@ const ReadTerms = component({
     screen.close();
   });
   return () => {
-    const { terms, blocked } = now.value ?? {}, said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
+    const { terms, blocked, signIn } = now.value ?? {}, said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
     if (!now.value) return said || h(LoadingState, { kind: "line" });
-    if (!terms) return h(AlertBar, { tone: "warn", text: pair(blocked!.says) });
+    if (!terms) {
+      if (signIn) return h(SettingSheet, { act: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }) },
+        paragraphs(signIn.notice),
+        h(SettingIntro, { text: [
+          `由你在 Pi 中登录的 ${signIn.label} 订阅承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“Agent 程序”中断开 Pi。`,
+          `Covered by the ${signIn.label} subscription you have signed in to in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs in Settings → Agents.`,
+        ] }),
+        said);
+      return h(AlertBar, { tone: "warn", text: pair(blocked!.says) });
+    }
     const open = blocked?.why === "consent", ready = plan.value?.notice === terms.notice;
     return h(SettingSheet, { act: open
       ? h(Button, { label: ["同意发送", "Agree"], tone: "main", blocked: ready ? undefined : ["正在准备…", "Getting ready…"], onPress: ({ event }) => agree(terms, event) })

@@ -1,5 +1,5 @@
 import type { PickedItem, StripNow, TriggerCode } from "../../contracts/editor.ts";
-import { OWN_MODEL } from "../../contracts/crew.ts";
+import { OWN_MODEL, piModelOf } from "../../contracts/crew.ts";
 import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -77,15 +77,17 @@ const choiceWords = {
   pending: ["{agent} · {model} · {account}", "{agent} · {model} · {account}"],
   cost: ["思考得越多，回答越慢，费用越高。", "More thinking makes answers slower and costs more."],
 } as const;
+const modelLabel = (model: string, name: string): Words => piModelOf(model) ? [`${name} · 订阅`, `${name} · plan`] : asWritten(name);
+
 function payerOf({ account }: Runs, models: readonly Model[], payers: readonly Payer[]): Words {
   const payer = payers.find(one => one.account === account);
   if (!payer) return fill(words.account, { account });
-  const { provider } = payer, name = models.find(one => one.provider === provider)?.providerName ?? provider;
+  const { provider } = payer, name = models.find(one => one.provider === provider)?.providerName ?? (provider.startsWith("pi-") ? payer.label : provider);
   return payers.filter(one => one.provider === provider).length > 1 ? fill(words.oneAccount, { provider: name, label: payer.label }) : fill(words.onlyAccount, { provider: name });
 }
 
 export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => ({
-  model: asWritten(models.find(({ model }) => model === runs.model)?.name ?? runs.model),
+  model: modelLabel(runs.model, models.find(({ model }) => model === runs.model)?.name ?? runs.model),
   account: payerOf(runs, models, payers),
   level: runs.thinking === null ? null : thinking(runs.thinking),
   to: asWritten(runs.destination),
@@ -143,7 +145,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Child =>
       !editable || !choices().length ? null : wordFor(
         words.model, wish.model, on,
-        choices().filter(one => !match()?.program || one.model !== OWN_MODEL).map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })),
+        choices().filter(one => !match()?.program || one.model !== OWN_MODEL).map(({ model, name, blocked }) => ({ id: model, label: modelLabel(model, name), ...blocked ? { blocked } : {} })),
         id => pick({ model: id, thinking: null }),
       );
     const set = (next: Partial<Choice>): void => { for (const { id } of picks) change?.(id, JSON.stringify({ ...choice, ...next })); };
@@ -186,8 +188,8 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         remoteLevel,
       );
     }
-    const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model)?.name;
-    const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
+    const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model);
+    const on = says?.model ?? (named ? modelLabel(named.model, named.name) : words.itsOwn);
     if (own && !(not && lacks(reading) && !match()?.program && !payers.value.length)) {
       const drawPopover = () => {
         const nowName = nameOf(agents.value, agent);
@@ -195,8 +197,8 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         const nowRuns = nowReading && "model" in nowReading ? nowReading : null;
         const nowNot = nowReading && "cannot" in nowReading ? whyNot(nowReading.cannot, nowReading) : null;
         const nowSays = nowRuns && describe(nowRuns);
-        const nowNamed = choices().find(one => one.model === choice.wish.model)?.name;
-        const nowOn = nowSays?.model ?? (nowNamed ? asWritten(nowNamed) : words.itsOwn);
+        const nowNamed = choices().find(one => one.model === choice.wish.model);
+        const nowOn = nowSays?.model ?? (nowNamed ? modelLabel(nowNamed.model, nowNamed.name) : words.itsOwn);
         const nowModel = modelWord(editable, choice.wish, nowOn, wish) ?? nowOn;
         if (!nowRuns || !nowSays) {
           const account: Words = nowNot ? [nowNot.zh, nowNot.en] : words.looking;
@@ -224,7 +226,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
       });
     }
     if (not) {
-      const isNew = !payers.value.length;
+      const isNew = !payers.value.length && !piModelOf(choice.wish.model);
       if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
       return [
         sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, own ? "text" : "side"),
