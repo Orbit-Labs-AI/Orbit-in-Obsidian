@@ -24,6 +24,9 @@ English | [简体中文](README.zh-CN.md)
 
 [Install](#install) · [Tutorials](docs/wiki/tutorials.md) · [Documentation](#documentation) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Help](SUPPORT.md)
 
+> [!IMPORTANT]
+> Using the old Personal plugins? [Remove them safely](docs/remove-personal.md) or [migrate your records first](docs/update.md#moving-from-earlier-multi-plugin-setups). Keep `Orbit/` until you have a verified backup.
+
 Orbit in Obsidian is one plugin for a single person or a whole team. You go on writing Markdown notes in Obsidian, and beside them you get what working together needs: comments on exact passages, tasks and a board, reviews and decisions, and AlphainO, an agent that answers from your notes and names its sources. People and agents work in the same note with the same operations. What an agent changes is recorded and can be undone, and the final approval and the vote belong to people alone. Your notes stay ordinary Markdown files that can be read without Orbit.
 
 > [!NOTE]

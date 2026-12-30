@@ -24,6 +24,9 @@
 
 [安装](#安装) · [教程](docs/wiki/tutorials.zh-CN.md) · [文档](#文档) · [更新日志](CHANGELOG.zh-CN.md) · [路线图](ROADMAP.zh-CN.md) · [求助](SUPPORT.zh-CN.md)
 
+> [!IMPORTANT]
+> 还在用旧个人版插件？ 请先看[安全卸载指南](docs/remove-personal.zh-CN.md)，或[先迁移原有记录](docs/update.zh-CN.md#从旧版多插件迁移)。确认备份可用前，请保留 `Orbit/`。
+
 Orbit in Obsidian 是一个 Obsidian 插件，一个人能用，一个团队也能用。你照常写 Markdown 笔记，它在笔记旁边补上协作需要的东西：针对原文的评论、任务和看板、审阅和决策，还有 Agent AlphainO，它根据你的笔记回答问题，并注明出处。人和 Agent 在同一篇笔记里工作，用的是同一套操作；Agent 改了什么都有记录，可以撤销，最后的通过和投票只能由人来做。笔记始终是普通的 Markdown 文件，没有 Orbit 也能读。
 
 > [!NOTE]

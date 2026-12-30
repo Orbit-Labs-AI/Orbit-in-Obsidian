@@ -11,6 +11,8 @@ Look under “Settings → Community plugins” to see what the vault has now:
 > [!CAUTION]
 > It is not proven yet that this development build takes over an existing vault without a loss. Work in a test vault or on a complete copy of your vault, and leave the vault with your real notes as it is.
 
+Only removing the old Personal plugins? See [Remove the old Personal plugins without losing your notes](remove-personal.md).
+
 ## Before you begin
 
 Pause sync and quit Obsidian on every device that uses the vault. Copy the whole vault, including `.obsidian/`, to a place that isn't synced, and keep the installer of the version you have now. The copy lacks what Orbit keeps on each device outside the vault, such as drafts, keys and [private work in a shared vault](privacy.md#what-is-stored-where). Save a draft that you still need as a note.
