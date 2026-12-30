@@ -273,6 +273,18 @@ ${expandedText}`)
     })
   })
 
+  test("a second line keeps urgency instead of repeating the state sign when only one fact fits", async () => {
+    await open({ data: "order", lang: "zh", view: { layout: "list", group: "project", fields: ["priority", "status", "due"] } }, async (screen, keys) => {
+      await screen.run(() => board.change("send", { due: null, priority: "urgent" }))
+      for (const width of [390, 280]) {
+        await screen.size(width, 800, true)
+        await screen.rest(100)
+        const under = await screen.run(key => document.querySelector(`.orbit-list-line[data-id="${key}"] .orbit-list-under`)!.textContent!, keys.get("send")!)
+        ok(under.includes("紧急"), under)
+      }
+    })
+  })
+
   test("in-place & narrow: default list row has at most two facts, at 360px the row is what a finger presses and its menu holds the changes, card edits work, and narrow columns show one column with tabs", { timeout: 55_000, tags: ["board.in-place", "board.narrow", "board.menu"] }, async () => {
     // 1. Narrow 360x740 touch: list facts below title, at most 2 default facts, the row of >= 44px takes the press, its menu changes the facts; columns shows 1 column + tabs
     await open({ data: "solo", view: { layout: "list" }, size: [360, 740, true] }, async (screen, keys) => {

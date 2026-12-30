@@ -29,7 +29,13 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   const begin = stem(line, { fold: phone && kind === "row" ? undefined : doing.fold, picks: how.picks, chosen, sign: how.sign });
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), groupCount(line, say)), doing.heading(line));
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
-  const drawn = facts.map((fact, index) => index < below && fact.beside?.(row) ? null : fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
+  const told = facts.slice(0, below).flatMap(fact => {
+    const place = fact.below?.(row);
+    if (place === "omit") return [];
+    const words = fact.draw(row);
+    return isNothing(words) ? [] : [{ fact, words, spare: place === "spare" }];
+  });
+  const after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
   const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
   /** The first acts are signs, the others wait behind one more. Under a finger a held row opens them, and only a row that opens nothing shows the sign for them. */
   const shows = Boolean(how.actions) && !(finger && how.opens), direct = !shows ? [] : actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
@@ -40,17 +46,20 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
   const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
   if (!slim) {
-    const lost = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [shown({ fact, words: drawn[place] })]);
     return [
       name(true),
-      facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
+      facts.slice(below).map(fact => {
+        const words = fact.draw(row);
+        return factCell(at, fact, isNothing(words) ? null : drawCell(say, words));
+      }),
       acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
-      lost.length > 0 && cell("under", lost),
+      told.length > 0 && cell("under", told.map(one => shown(one))),
     ];
   }
   /** One line stands below the name: what ends a row elsewhere, such as a day, comes first and whole, then the quiet words. */
-  const told = facts.flatMap((fact, place) => isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
-  const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  const end = told.findLast(({ fact }) => fact.end), rest = told.filter(one => one !== end);
+  const first = quiet.length ? undefined : rest.findLast(one => !one.spare) ?? rest.at(-1);
+  const second = [...quiet, first && shown(first), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
   /** A day alone needs no line of its own: it ends the first one. What is longer, such as who wrote and when, would take the words of the name. */
   const under = end && (second.length || end.fact.width > DAY_PX) ? [shown(end, true), ...second] : second;
   return [name(!under.length), !under.length && end && cell("end", shown(end, true)), under.length > 0 && cell("under", under), acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
