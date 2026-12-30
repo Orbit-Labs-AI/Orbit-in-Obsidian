@@ -112,6 +112,7 @@ export const words = {
   readsLine: ["读者：{readers}", "Readers: {readers}"],
   readsOnly: ["读者：{readers} · 不启动 Agent", "Readers: {readers} · Starts no agent"],
   noRecipientsSummary: ["还没有选择收件人 · 不启动 Agent", "No recipients chosen yet · Starts no agent"],
+  noWake: ["不启动 Agent", "Starts no agent"],
   readsRecipients: ["只有收件人能读到。", "Only the recipients can read it."],
   daysAdvancedHolds: ["在消息板上显示的天数", "Days on the message board"],
   daysField: ["显示天数", "Days on the board"],
