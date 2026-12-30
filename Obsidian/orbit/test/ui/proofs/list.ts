@@ -37,6 +37,35 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "the request or event stays whole when a long actor or title gives way", async run({ screen }) {
+    for (const [width, touch] of [[1100, false], [390, true], [280, false]] as const) {
+      await screen.size(width, 660, touch);
+      await screen.run((width: number) => {
+        orbit.clear();
+        orbit.speak("en");
+        orbit.stand("events", () => orbit.list<string>({
+          label: ["动态", "Activity"], empty: ["空", "Empty"], place: "events", rows: ["ask", "event", "solo"], id: id => id,
+          name: () => "Survey methods of the Chongming Dongtan wetlands for the next edition of the handbook".repeat(3),
+          after: id => {
+            const who = orbit.asWritten("AlphainO Shorebird Handbook Proofreader"), what = orbit.asWritten("New task");
+            return id === "ask" ? orbit.sentence(["{who} 请你审阅", "{who} asks for your review"], { who }, "side")
+              : id === "event" ? orbit.sentence(["{who}：{what}", "{who}: {what}"], { who, what }, "side")
+              : orbit.sentence(["{what}", "{what}"], { what }, "side");
+          },
+          facts: [{ id: "time", name: ["时间", "Time"], width: 104, end: true, draw: () => "Just now" }],
+        }), "width:" + (width - 48) + "px");
+      }, width);
+      await screen.rest(60);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#events .orbit-list-line")].map(row => {
+        const after = row.querySelector<HTMLElement>(".orbit-list-after")!, sentence = after.firstElementChild!;
+        const range = document.createRange();
+        range.selectNodeContents(row.dataset.id === "ask" ? sentence.lastChild! : sentence.lastElementChild!);
+        const box = range.getBoundingClientRect(), frame = after.getBoundingClientRect();
+        return box.right <= frame.right + 1 && box.left >= frame.left - 1 && box.width > 40 && box.height <= 22 && frame.right <= row.getBoundingClientRect().right + 1;
+      }));
+      assert.deepEqual(seen, [true, true, true], "at " + width);
+    }
+  } },
   { name: "only drawn signs and facts take space and a name reaches the first fact in its row", async run({ screen }) {
     await screen.run(() => {
       const rows = orbit.state(["bare", "signed"]);

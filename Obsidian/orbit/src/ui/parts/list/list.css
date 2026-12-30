@@ -207,12 +207,23 @@
     overflow-y: visible;
   }
 
+  .orbit-list-name > .orbit-list-after:has(> .orbit-sentence-pattern) {
+    flex: none;
+    max-inline-size: calc(100% - 8em);
+  }
+
+  .orbit-list-after > .orbit-sentence-pattern,
   .orbit-list :is(.orbit-list-fact, .orbit-list-cell) .orbit-sentence-pattern:has(.orbit-time) {
     display: flex;
     align-items: center;
     white-space: pre;
   }
 
+  .orbit-list-after > .orbit-sentence-pattern > :first-child {
+    flex-shrink: 99999;
+  }
+
+  .orbit-list-after > .orbit-sentence-pattern > *,
   .orbit-list .orbit-sentence-pattern:has(.orbit-time) > :first-child {
     overflow: hidden;
     text-overflow: ellipsis;
