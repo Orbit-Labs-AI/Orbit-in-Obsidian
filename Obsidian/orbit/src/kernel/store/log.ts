@@ -849,6 +849,11 @@ export class Log {
       if (raw === undefined || !marks.some(mark => raw.includes(mark))) continue;
       const result = await rewriteLog(raw.replaceAll("\r\n", "\n"), keep, text => this.#hash(text), reseal);
       if (result === "unchanged") continue;
+      if (result === "signed" && this.#host.carrier?.kind === "git") {
+        const file = this.files.get(oldName);
+        if (file && !this.unread.has(oldName) && file.length === bytes(raw) && this.#arrived(oldName, file)
+          && !(await this.decode(oldName, raw)).warning) continue;
+      }
       const newName = typeof result === "string" ? undefined : this.#replacementName(oldName, await this.#hash(result.text));
       if (typeof result === "string" || !newName) throw new Refusal("failed", `${oldName} holds open tabs that cannot be removed safely`);
       const mine = (await this.decode(oldName, raw)).acts.every(act => this.owns(act));

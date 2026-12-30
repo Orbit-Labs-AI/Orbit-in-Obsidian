@@ -37,13 +37,20 @@ const deviceName = "Studio laptop";
 const tabDetails = /Salary review|未发布预算|Care plan|Studio laptop|layout\.(?:save-tab-handoff|tab-handoff)/;
 
 async function start(t: TestContext, device: Device, options: {
-  team?: string; carrier?: "git" | "obsidian-sync"; paths?: string[]; doomed?: boolean;
+  team?: string; carrier?: "git" | "obsidian-sync"; hub?: Hub; paths?: string[]; doomed?: boolean;
 } = {}) {
   const { world } = device, { team, carrier = "obsidian-sync", paths = [], doomed = false } = options;
   const opened: string[] = [];
   const orbit = await world.finish(Orbit.open({
     ...device.host(),
-    carrier: { kind: carrier, most: 5_000_000, nudge() {}, carries: () => ({ yes: true }), arrived: () => "yes" },
+    carrier: {
+      kind: carrier, most: 5_000_000, nudge() {}, carries: () => ({ yes: true }),
+      arrived({ path, bytes, sum }) {
+        if (carrier !== "git") return "yes";
+        const raw = options.hub?.files.get(path);
+        return raw !== undefined && Buffer.byteLength(raw) === bytes && createHash("sha256").update(raw).digest("hex").slice(0, 20) === sum ? "yes" : "not-yet";
+      },
+    },
     privacy: { tell() {} },
   }, modules, {
     workspace: { kind: team ? "team" : "solo", name: "Desk" }, person: team ?? device.person,
@@ -307,19 +314,43 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
     for (const act of kept) assert.ok(await world.finish(orbit.store.log.proven(act.act)), act.act);
   });
 
-  it("a group signed by another key is never stripped: Git refuses to send instead", async t => {
-    const world = new World(129), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
-    const first = await start(t, laptop);
-    await mixedHistory(world, first.orbit);
-    await world.finish(first.orbit.close());
-    const later = new Device(world, modules, "me", keyed("k2"));
-    later.disk = laptop.disk; later.local = laptop.local;
-    await start(t, later, { carrier: "git" });
-    const before = log(later);
-    await assert.rejects(world.finish(hub.meet(later, "git")), Refusal);
-    assert.equal(log(later), before);
-    assert.doesNotMatch(carried(hub), tabDetails);
+  it("Git sends an unrelated edit without touching a colleague's signed mixed log already upstream", async t => {
+    const world = new World(139), hub = new Hub(world);
+    const carol = new Device(world, modules, "carol", keyed("k1")), ann = new Device(world, modules, "ann", keyed("k2"));
+    const writer = await start(t, carol, { team: "carol" });
+    await mixedHistory(world, writer.orbit);
+    await world.finish(hub.meet(carol, "sync"));
+    const original = new Map(hub.files);
+    assert.match(carried(hub), tabDetails);
+    await world.finish(hub.meet(ann, "git"));
+    const { orbit } = await start(t, ann, { team: "ann", carrier: "git", hub });
+    await world.finish(orbit.me.call(writeMark, { target: "Minutes.md" }, { press: orbit.press() }));
+    await world.finish(hub.meet(ann, "git"));
+    for (const [path, raw] of original) {
+      assert.equal(ann.disk.peek(path), raw);
+      assert.equal(hub.files.get(path), raw);
+    }
+    const added = [...hub.files].filter(([path]) => !original.has(path)).map(([, raw]) => raw).join("\n");
+    assert.match(added, /Minutes\.md/);
+    assert.doesNotMatch(added, tabDetails);
   });
+
+  for (const carrier of ["git", "obsidian-sync"] as const) {
+    it(`Git refuses a first upload of a group signed by another key even when using ${carrier}`, async t => {
+      const world = new World(129), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
+      const first = await start(t, laptop);
+      await mixedHistory(world, first.orbit);
+      await world.finish(first.orbit.close());
+      const later = new Device(world, modules, "me", keyed("k2"));
+      later.disk = laptop.disk; later.local = laptop.local;
+      await start(t, later, { carrier, hub });
+      const before = log(later);
+      await assert.rejects(world.finish(hub.meet(later, "git")), Refusal);
+      assert.equal(log(later), before);
+      assert.doesNotMatch(carried(hub), tabDetails);
+    });
+  }
+
   it("a forged group that claims this device's key is never signed by it", async t => {
     const world = new World(138), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
     const { orbit } = await start(t, laptop, { carrier: "git" });

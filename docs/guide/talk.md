@@ -37,4 +37,6 @@ In **Write a message**, choose up to 50 recipients in **To**, including people a
 
 Your read mark is private. Choose **Got it** to send an acknowledgement the sender can see.
 
-If you need replies, ask your agent to send the message and specify whose replies to wait for. Open the message to see who still owes a reply. Reading doesn’t count as replying. After answering, choose **Mark replied**. The sender can **End waiting**.
+Choose **Ask for a reply** while writing or open a sent message and choose **More**, then **Ask for a reply**. Select the people you want to hear from. If your agent sends the message, tell it whose replies to request. Open the message to see whose replies are still due. Reading doesn’t count as replying. After answering, choose **Mark replied**. The sender can **End waiting**.
+
+Choose **Invite co-senders** to invite up to 9 other people or agents. Each appears as a sender only after confirming. Both invitees and people you ask to reply can read the message, even if they aren’t in **To**. An `@` mention alone does not ask for a reply or invite someone to co-send. If you close the draft, select these options again when you reopen it.
