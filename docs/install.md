@@ -80,12 +80,25 @@ To see whether everything works, open the command palette with `Cmd+P` on macOS 
 
 ## Install on iPhone and iPad
 
-Nobody has tried this version on a real iPhone or iPad yet. Install it in a personal test vault on a computer first, and then choose one of two ways to bring it over.
+Nobody has tried this version on a real iPhone or iPad yet. Install Orbit in a personal test vault on a computer first. Then copy the plugin by hand, or let Obsidian Sync carry it if your plan allows files of this size. A team space cannot be used this way, because it needs Git.
 
-- Obsidian Sync: connect the vault on the computer to a separate remote vault for testing, and connect a new local vault on the iPhone or iPad to the same remote. In “Settings → Sync”, turn on “Installed community plugins”, “Active community plugin list” and, for the records of Orbit, “Sync all other types” on both devices. Wait until the sync is finished. This way is for personal vaults; a team space needs Git.
-- iCloud Drive: create `Orbit Test` in iCloud Drive with Obsidian on the iPhone or iPad. On a Mac, copy the plugin folder in Finder to `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`; `Cmd+Shift+.` shows hidden folders. Wait until all three files have arrived.
+### Copy the plugin by hand
 
-Then open the vault on the device, allow community plugins under “Settings → Community plugins”, refresh the list, and switch on Orbit in Obsidian.
+1. In Obsidian on the iPhone or iPad, create `Orbit Test` and store it in iCloud.
+2. On a Mac with the same iCloud account, open `iCloud Drive/Obsidian/Orbit Test/` in Finder and press `Cmd+Shift+.` to show hidden folders. Copy the folder `.obsidian/plugins/orbit/` from the vault on the computer to the same place there.
+3. Wait until `main.js`, `manifest.json` and `styles.css` have arrived on the device.
+
+### Let Obsidian Sync carry the plugin
+
+`main.js` has almost 9 MB. The Standard plan of Obsidian Sync leaves out files above 5 MB, so the plugin never arrives with it; the Plus plan carries files up to 200 MB ([Obsidian's list of plans](https://help.obsidian.md/sync/plans)).
+
+1. Connect the vault on the computer to a separate remote vault for testing, and connect a new local vault on the iPhone or iPad to the same remote.
+2. In “Settings → Sync” on both devices, turn on “Active community plugin list”, “Installed community plugins” and “Sync all other types”. The last one carries the tasks and comments of Orbit; it works with every plan, so turn it on too if you have copied the plugin by hand and Obsidian Sync carries the notes.
+3. Wait until the sync is finished.
+
+### Switch it on
+
+Open the vault on the device, allow community plugins under “Settings → Community plugins”, refresh the list, and switch on Orbit in Obsidian.
 
 ## Afterwards
 
