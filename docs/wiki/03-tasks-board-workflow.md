@@ -204,11 +204,11 @@ Choose an outcome, add a reason if useful and press **Decide**. You can include 
 
 **Correct the wording** keeps existing votes. **Ask anew** changes the question and starts a fresh vote, keeping old ballots in the history. On the **Day to look again**, you can keep the decision, decide again or replace it.
 
-The team list shows **Draft**, **To decide**, **Voting**, **Counting**, **Tie**, **Waiting for the owner**, **Decided**, **Carried out** or **Replaced**. Each device calculates the status and outcome from the records it has. If records are missing, the list shows **Waiting for complete records**.
+In a team workspace, open decisions appear under **Voting**. Other groups include **Draft**, **Counting**, **Tie**, **Waiting for the owner**, **Decided**, **Replaced** and **Carried out**. Each device calculates the status and outcome from the records it has. If records are missing, the list shows **Waiting for complete records**. In either workspace, decisions due for review within three days or already overdue appear under **Look again**.
 
 ### Alone
 
-In a personal workspace, select a list and choose **Turn into a decision** to use the preceding line as the question. You decide without a vote. The states are **To decide**, **Decided** and **Replaced**. A private proposal from you or your agent appears only when it is your turn to decide.
+In a personal workspace, select a list and choose **Turn into a decision** to use the preceding line as the question. You decide without a vote. Open decisions appear under **To decide**. The other states are **Decided** and **Replaced**. A private proposal from you or your agent appears only when it is your turn to decide.
 
 ### What an agent can do
 
