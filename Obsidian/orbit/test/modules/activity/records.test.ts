@@ -5,8 +5,10 @@ import { createTask } from "../../../src/contracts/task.ts";
 import { runs } from "../../../src/contracts/transfer.ts";
 import { collection, contract, event, implement, json, key, maybe, moment, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { World } from "../../kit/world/world.ts";
-import { DAY, desk, told } from "./fixture.ts";
+import { forged, SignedSeat } from "../identity/signed-seats.ts";
+import { activity, comment, DAY, desk, told } from "./fixture.ts";
 
 const name = { zh: "旧", en: "Old" }, feature = "transfer.import-records";
 const plans = collection({ id: "transfer.plans", feature, oldRights: {}, key: { key: key("plan") }, shownAs: "title", fields: { title: text(100) } });
@@ -45,4 +47,17 @@ test("what the old version knew stands at its own time, and the page can say fro
   const first = await list({ each: true, limit: 2 }), rest = await list({ each: true, limit: 2, before: first.next! });
   assert.deepEqual([first.lines, rest.lines, rest.next].flat().map(one => one && one.line), [...lines.map(one => one.line), null]);
   assert.deepEqual(told((await agent(listActivity, { search: "only made" })).lines), ["- | New plan | Only made"]);
+});
+
+test("in a team a record from the old version keeps its author under a signed import, and names nobody without one", { timeout: 45_000, tags: ["activity.partial-history"] }, async t => {
+  const world = new SigningWorld(4134), ann = await SignedSeat.at(world, "Ann", [comment, activity, transfer]);
+  t.after(() => ann.close());
+  const at = "2025-04-01T00:00:00.000Z", by = { person: "gh-dan" }, old = { by, at, made: { by, at } };
+  await ann.call(take, { key: "plan:true", old: { values: { title: "Brought over" }, ...old } });
+  await ann.call(note, { began: new Date(world.now).toISOString() });
+  await ann.receive(forged(ann, "forgedimport", take.id, {
+    in: plans.id, id: "plan:forged", made: true, seen: [], set: { title: "Never brought over" }, old: { from: "plans/forged", place: "Plans.md", sum: "0".repeat(20), ...old },
+  }));
+  const { lines } = await ann.call(listActivity, { each: true, git: false });
+  assert.deepEqual(lines.map(one => [one.title, one.by?.person ?? null, one.from]).sort(), [["Brought over", "gh-dan", "others"], ["Never brought over", null, "others"]]);
 });

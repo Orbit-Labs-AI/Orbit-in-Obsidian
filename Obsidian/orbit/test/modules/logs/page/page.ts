@@ -163,6 +163,7 @@ export async function start() {
     problems: () => orbit.problems.map(one => String(one.error)),
     undone(id: string) { const one = days.get(today)!.find(row => row.id === id)!; days.set(today, days.get(today)!.map(row => row === one ? { ...one, canUndo: false } : row)); },
     many(count: number) { days.set(today, Array.from({ length: count }, (_, n) => row("m" + n, { at: at(today, "00:00"), title: said("条目 " + n, "Entry " + n) }))); },
+    unproven() { days.set(today, [row("u1", { at: at(today, "00:01"), kind: "incoming", by: null, title: said("改名：航道图", "Renamed: Channel map") })]); },
     miss(why: string) { missing = [{ source: "sync.log", why }]; },
     async breakMap() { frail = true; await orbit.me.call(poke, {}).then(() => {}, () => {}); await rest(); },
     async wait(count: number) { waiting = count; await show({ tab: "state" }); },

@@ -217,6 +217,18 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.clean();
   });
 
+  test("in a team an act that nobody has proven says so where the name stands, and is found by these words", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
+    const page = await Page.open(t, "en", "&team"), { screen } = page;
+    await screen.run(async () => { logs.unproven(); await logs.show(); });
+    await page.shows("Renamed: Channel map");
+    assert.match((await page.rows()).join("\n"), /Channel map.*Somebody not known yet/s);
+    await page.picture("log-unproven");
+    await screen.click(await screen.at("#view input[type=search], #view .orbit-page-find input"));
+    await screen.type("not known");
+    await page.shows("Renamed: Channel map");
+    await page.clean();
+  });
+
   test("a long day comes in parts, and what could not be read is said", { timeout: 40_000, tags: ["logs.acts"] }, async t => {
     const page = await Page.open(t), { screen } = page;
     await screen.run(async () => { logs.many(130); logs.miss("The sync log is locked."); await logs.show(); });
