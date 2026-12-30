@@ -153,6 +153,76 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
   assert.equal(await s.there("Plan.md"), "pending");
 });
 
+test("a spurious saved checkout never hides the incoming decision after restart", { tags: ["sync.skipped-files"] }, async t => {
+  const path = "Finance/Budget.md", s = await shared(t, { [path]: "maintainer" });
+  const { guard } = asked((file, way) => way === "coming" && file.path === path ? "incoming-rights" : undefined);
+  const a = await s.add("Ann", { guard }), b = await s.add("Bob");
+  await a.now();
+  await b.write(path, "member");
+  await b.now();
+  await a.now();
+  assert.equal(a.carrier.place(path)?.why, "incoming-rights");
+  await a.stop();
+  const position = join(a.device, (await readdir(a.device)).find(name => name.startsWith("position-"))!);
+  const saved = JSON.parse(await readFile(position, "utf8"));
+  saved.checkouts = [[path, await a.git("rev-parse", "HEAD:" + path)]];
+  await writeFile(position, JSON.stringify(saved));
+  const again = await s.open("Ann", { guard });
+  await again.now();
+  assert.equal(again.carrier.place(path)?.why, "incoming-rights");
+  assert.equal(await s.there(path), "member");
+  assert.equal(await again.read(path), "maintainer");
+});
+
+for (const changed of ["attestation", "note", "remote", "incoming version"] as const) {
+  test("take back an incoming edit when the " + changed + " changes before push", { tags: ["sync.skipped-files"] }, async t => {
+    const path = "Finance/Budget.md", record = "Orbit-Ob/log/ann/receipt.jsonl";
+    const s = await shared(t, { [path]: "maintainer" }), b = await s.add("Bob");
+    const { guard } = asked((file, way) => way === "coming" && file.path === path ? "incoming-rights" : undefined);
+    let pending = false, interrupted = false;
+    const a = await s.add("Ann", {
+      guard: {
+        ...guard,
+        async attestOutgoing(batch) {
+          if (!batch.files.some(file => file.path === path) || interrupted) return null;
+          await a.write(record, "receipt");
+          pending = true;
+          return { device: "ann" };
+        },
+      },
+      async passed(step) {
+        if (!pending || step !== "built") return;
+        pending = false;
+        interrupted = true;
+        if (changed === "attestation") a.carrier.touched(record);
+        if (changed === "note") {
+          await a.write(path, "later edit");
+          a.carrier.touched(path);
+        }
+        if (changed === "remote" || changed === "incoming version") {
+          await b.write(changed === "remote" ? "Unrelated.md" : path, "new tip");
+          await b.now();
+        }
+      },
+    });
+    await a.now();
+    await b.write(path, "member");
+    await b.now();
+    await a.now();
+    assert.equal(a.carrier.place(path)?.why, "incoming-rights");
+    const offered = a.carrier.choices(path)!;
+    const accepted = await a.carrier.choose(path, offered.version, "send", t.signal);
+    assert.ok(interrupted);
+    await a.now();
+    const revised = changed === "note" || changed === "incoming version";
+    assert.equal(accepted, !revised);
+    assert.equal(a.carrier.place(path)?.why, revised ? "incoming-rights" : null);
+    assert.equal(await a.read(path), changed === "note" ? "later edit" : "maintainer");
+    assert.equal(await s.there(path), changed === "incoming version" ? "new tip" : changed === "note" ? "member" : "maintainer");
+    if (changed === "remote") assert.equal(await s.there("Unrelated.md"), "new tip");
+  });
+}
+
 test("a script can remove a file first published by this copy; log losses still need approval", { tags: ["sync.skipped-files"] }, async t => {
   const s = await shared(t), record = "Orbit-Ob/log/a/later.jsonl";
   const { seen, guard } = asked(({ path, gone }) => path === record && gone ? "unexpected" : undefined);

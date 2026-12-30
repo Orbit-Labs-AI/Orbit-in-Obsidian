@@ -732,6 +732,11 @@ export class Exchange {
     }
   }
 
+  #takingBack(path: string) {
+    const pick = this.#picks.get(path);
+    return pick?.why === "incoming-rights" && pick.action === "send" && pick.version === this.#version(path);
+  }
+
   #way(path: string) {
     const here = this.#is.folder.files.get(path)?.oid ?? null, there = this.#there.get(path) ?? null;
     const base = this.#apart.has(path) ? this.#apart.get(path)! : there;
@@ -776,14 +781,14 @@ export class Exchange {
     let changed = !!copy.previousHead;
     for (const [path, expected] of versions) {
       if (folder.blocked.has(path) || this.#touched.has(path)) continue;
-      if (expected !== (folder.files.get(path)?.oid ?? null) || expected === (this.#there.get(path) ?? null)) {
+      if (expected !== (folder.files.get(path)?.oid ?? null) || expected === (this.#there.get(path) ?? null) || expected === this.#apart.get(path)) {
         versions.delete(path);
         changed = true;
       }
     }
     for (const head of [copy.previousHead, this.apart ? copy.head : undefined]) {
       if (!head) continue;
-      const paths = this.#list("out");
+      const paths = this.#list("out").filter(path => !this.#takingBack(path));
       const base = paths.length && await repo.mergeBase(head, this.#tip, signal);
       if (!base || base === this.#tip) continue;
       const specs = paths.flatMap(path => [{ oid: head, path }, { oid: base, path }]);
@@ -950,11 +955,7 @@ export class Exchange {
         if (wait) this.held.set(path, wait);
       }
     }
-    const isTakingBack = (path: string) => {
-      const pick = this.#picks.get(path);
-      return pick?.why === "incoming-rights" && pick.action === "send" && pick.version === this.#version(path);
-    };
-    const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out" && !isTakingBack(path)) : [];
+    const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out" && !this.#takingBack(path)) : [];
     const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
     const roots = new Map<string, number>();
     if (way === "going") for (const path of list) {
@@ -999,7 +1000,7 @@ export class Exchange {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
       const root = path.slice(0, path.indexOf("/"));
-      const takingBack = way === "going" && isTakingBack(path);
+      const takingBack = way === "going" && this.#takingBack(path);
       const base = this.#apart.has(path) ? this.#apart.get(path)! : there ?? null;
       const revertsToBase = takingBack && (here ?? null) === base;
       const incomingData = way === "coming" ? proofs.get(path) : undefined;
@@ -1225,6 +1226,9 @@ export class Exchange {
         return this.#send(signal);
       }
       if (first && copy.head) return this.#send(signal);
+    }
+    for (const [path, pick] of this.#picks) {
+      if (!pick.applied && !this.held.has(path) && this.#takingBack(path)) return false;
     }
     return true;
   }
