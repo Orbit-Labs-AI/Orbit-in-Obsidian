@@ -135,10 +135,10 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       return current && reason(stay, line, current);
     };
     /** Who did what stands behind the name. Alone his own hand goes without saying. */
-    const says = ({ line, parts }: Row): Words => {
+    const says = ({ line, parts }: Row) => {
       const what = parts && line.item && line.first ? fill(words.times, { says: pair(line.says), n: line.times, from: clock(line.first) }) : pair(line.says), by = !team && line.by && !line.by.agent && line.from !== "mine" ? null : who(line);
-      const did = by ? fill(newsReason(line) ? ["{what} · {who}", "{what} · {who}"] : words.did, { who: by, what }) : what;
-      return line.private ? fill(words.hidden, { says: did }) : did;
+      const event = line.private ? fill(words.hidden, { says: what }) : what;
+      return by ? sentence(words.did, { who: by, what: event }, "side") : sentence(["{what}", "{what}"], { what: event }, "side");
     };
     const facts: readonly Fact<Row>[] = [
       { id: "where", name: words.where, width: 200, draw: ({ line }) => line.under && asWritten(line.under) },

@@ -191,6 +191,7 @@
 
   .orbit-thread-head-tools,
   .orbit-thread-entry-actions,
+  .orbit-thread-notes,
   .orbit-thread-reactions {
     display: flex;
     flex-wrap: wrap;
@@ -370,6 +371,7 @@
   .orbit-thread-reaction {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     min-inline-size: var(--orbit-target);
     min-block-size: var(--orbit-target);
@@ -381,8 +383,14 @@
     cursor: pointer;
   }
 
-  .orbit-thread-reaction:first-child {
+  .orbit-thread-notes > .orbit-thread-reactions {
     margin-inline-start: -8px;
+  }
+
+  .orbit-thread-entry-head > .orbit-thread-reactions {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 4px;
   }
 
   .orbit-thread-reaction[data-mine] {

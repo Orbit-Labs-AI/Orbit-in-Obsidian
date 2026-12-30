@@ -115,6 +115,15 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.doesNotMatch(await screen.run(() => document.querySelector(".orbit-disclosure")!.textContent!), /Git/);
   }));
 
+  test("the front keeps the start date in the trend caption, not in the toolbar", { timeout: 40_000, tags: ["metrics.partial-results"] }, () => stand({ front: true, vault: "half" }, async page => {
+    const labels = await page.screen.run(() => [
+      document.querySelector(".orbit-page-title")?.textContent ?? "",
+      document.querySelector(".orbit-trend-chart-title")?.textContent ?? "",
+    ]);
+    assert.match(labels[1]!, /写作从 .*开始统计。.*日均/);
+    assert.doesNotMatch(labels[0]!, /写作从/);
+  }));
+
   test("the front exports the period directly, asks for the squares only for a year, and follows the selected number", { timeout: 40_000, tags: ["metrics.statistics", "metrics.heatmap", "metrics.daily"] }, () => stand({ front: true, lang: "en" }, async page => {
     const { screen } = page;
     await screen.run(() => {

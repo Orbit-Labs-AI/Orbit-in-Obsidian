@@ -152,7 +152,7 @@ test("a team review asks real members with the day and the rule, reaches Bob's i
   assert.ok(entry, "Bob finds the review in his inbox");
   assert.equal(entry.title, "Plan");
   assert.equal(entry.due, due);
-  assert.match(entry.line ?? "", /Tue 12 Jan/);
+  assert.equal(entry.line, "Due Tue 12 Jan.", "the row names Ann and the question by itself; its excerpt adds only the day");
 
   const replaced = await world.finish(orbit.me.call(updateReview, { path: note, people: { remove: [carol], add: [dan] } }, { press: orbit.press() }));
   assert.equal(replaced.out.state, "waiting");

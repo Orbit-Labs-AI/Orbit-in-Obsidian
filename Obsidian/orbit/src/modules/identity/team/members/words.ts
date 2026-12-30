@@ -25,7 +25,7 @@ export const W = {
   who: ["用户名", "Username"],
   stands: ["情况", "Status"],
   you: ["你", "You"],
-  role: ["角色", "Role"],
+  withRole: ["{status}（{role}）", "{status} ({role})"],
   administrator: ["超级管理员", "Super administrator"],
   maintains: ["维护者", "Maintainer"],
   unchecked: ["还没核对他的设备", "Device not checked yet"],

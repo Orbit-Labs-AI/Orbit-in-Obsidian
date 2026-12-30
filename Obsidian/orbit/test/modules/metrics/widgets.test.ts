@@ -24,6 +24,27 @@ function rows(id: string, input = seen) {
   return widget.rows(input);
 }
 
+test("the running day keeps its count but does not halve the only completed day's average", { tags: ["metrics.trend"] }, () => {
+  const trend = alone(null).find(one => one.id === "trend")!;
+  const period: Answer = { ...answer, figures: [{ metric: seen.metric.id, value: 210, before: null, agents: null, days: [210, 0] }] };
+  const chart = trend.draw({ ...seen, period, shown: period, today: day });
+  assert.ok(chart && typeof chart === "object" && "props" in chart);
+  assert.deepEqual(chart.props.series[0].values, [210, 0]);
+  assert.match(chart.props.title[1], /210 words/);
+  assert.doesNotMatch(chart.props.title[1], /105 words/);
+  assert.deepEqual(chart.props.points.map((p: { running?: boolean }) => !!p.running), [false, true]);
+  assert.deepEqual(chart.props.points[1].short, ["今天（统计中）", "Today so far"]);
+  const days: NonNullable<Answer["days"]> = ["2026-12-27", "2026-12-28", day];
+  const caption = (values: (number | null)[]) => {
+    const data = { ...period, from: days[0]!, days, figures: [{ ...period.figures[0]!, days: values }] };
+    const plot = trend.draw({ ...seen, period: data, shown: data, today: day });
+    assert.ok(plot && typeof plot === "object" && "props" in plot);
+    return plot.props.title;
+  };
+  assert.match(caption([180, 0, 30])[1], /^Daily average over 2 completed days: 90 words/);
+  assert.deepEqual(caption([null, null, 210]), ["今天截至目前：210 字", "Today so far: 210 words"]);
+});
+
 test("the trend averages only days with data and keeps measured zeroes in the selected week", { tags: ["metrics.trend"] }, () => {
   const trend = alone(null).find(one => one.id === "trend")!;
   const days: NonNullable<Answer["days"]> = ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28", day];

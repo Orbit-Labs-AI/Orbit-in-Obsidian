@@ -24,7 +24,7 @@ const sentBack = stands({ state: "sent-back", reason: "Add the way back, and say
 const changed = stands({ state: "changed", approved: true, approvedVersion: "v0", currentVersion: "v2", answered: "v0", changedProperties: ["title"], onlyProperties: true, can: ["approve"], waiting: false });
 
 /** The line above a note, drawn by the code that draws it in Obsidian with the styles it has there, in a pane as wide as asked. */
-async function draw(out: ReviewCheckOutput, width: number): Promise<Drawn> {
+async function draw(out: ReviewCheckOutput, width: number, asker = "AlphainO"): Promise<Drawn> {
   const load = (p: string): Promise<any> => import(p);
   const { attachReviewLine } = await load("/src/modules/review/line.ts");
   const orbit = (window as any).orbit;
@@ -39,7 +39,7 @@ async function draw(out: ReviewCheckOutput, width: number): Promise<Drawn> {
   let setup: any;
   const ui: any = { stay: () => stay, noteTop: (line: any) => { setup = line; return () => {}; }, pressed: () => undefined, notes: { text: async () => null } };
   const reads: any = { versions: { affected: () => true }, register: async () => undefined, remarks: () => [] };
-  const names: any = { of: () => ({ zh: "AlphainO", en: "AlphainO" }) };
+  const names: any = { of: () => ({ zh: asker, en: asker }) };
   attachReviewLine(context, ui, reads, names);
   const Stand = orbit.component({ id: "bench-line", name: ["台", "Stand"], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, (own: any) => {
     const line = setup(orbit.state("Notes/Plan.md"), own.ground, own.life);
@@ -74,6 +74,27 @@ before(async () => {
 after(async () => { await screen?.close().catch(() => {}); await chrome?.close().catch(() => {}); files?.close(); });
 
 describe("the line above a note under review", () => {
+  test("a long requester yields to the request before the note switches to its phone layout", { tags: ["review.line"] }, async () => {
+    await screen.size(1140, 800);
+    const asker = "AlphainO Shorebird Handbook Proofreader", note = "Cover paper and all three winter plumage captions need a final check.";
+    for (const width of [700, 768]) {
+      const line = await screen.run(draw, stands({ note }), width, asker);
+      assert.equal(line.narrow, false);
+      assert.match(line.text, /Waiting for you/);
+      assert.ok(line.text.includes(note));
+      assert.ok(await screen.run(() => {
+        const item = document.querySelector<HTMLElement>("#line .orbit-item-link")!;
+        return item.getBoundingClientRect().width > 240;
+      }));
+    }
+    await screen.move(await screen.at("#line .orbit-tooltip"));
+    await screen.rest(520);
+    assert.match(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")?.textContent ?? ""), /Shorebird Handbook Proofreader asks you to review/);
+    await screen.run(() => { document.querySelector<HTMLElement>("#line")!.style.width = "1100px"; });
+    await screen.rest(90);
+    assert.match(await screen.run(() => document.querySelector<HTMLElement>("#line")!.innerText), /Shorebird Handbook Proofreader asks you to review/);
+  });
+
   test("keeps its acts inside the pane at every width, whatever the line says beside them", { tags: ["review.line"] }, async () => {
     await screen.size(1140, 800);
     for (const [name, out] of [["asked", asked], ["sent back", sentBack], ["changed", changed]] as const) {
