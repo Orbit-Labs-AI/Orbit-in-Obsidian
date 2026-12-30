@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 const path = "Paper.md", original = "Which paper?\n- Smooth\n- Rough\n\nKeep the signed copy.\n";
-const shots = process.env.ORBIT_APP_PICTURES ?? process.argv[2];
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({ name: "decision-notes", deadlineMs: 80_000, seedFiles: { [path]: original } });
 const hand = new Hand((name, input) => session.host.cdp!.send(name, input), shots && join(shots, "decision-notes-"));
 const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running);
