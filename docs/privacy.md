@@ -8,7 +8,7 @@ Orbit has no account and no server of its own. Your notes, and what Orbit record
 | --- | --- | --- | --- |
 | Notes, attachments and shared records | Your other devices and, in a team, its members, through Obsidian Sync or your Git remote | Since you set up sync or backup | Turn it off under **Sync and backup** |
 | Your question and the passages that are read to answer it | The model service you chose, or your own model server | After you have agreed for this account, model and price | Press **Stop sending** |
-| The address of a link | The website behind it | Since you allowed link cards to go online | Turn off **Fetch link cards online** |
+| The address of a link | The website behind it | Since you allowed link cards to go online, or when you press a card to load it | Turn off **Fetch link cards online** |
 | The number or title of a work that you look up or check | Crossref, DataCite, Europe PMC or Open Library | Since you turned on **Online reference lookup** | Turn it off again |
 | Issues, comments and notes that you publish | GitHub | Since you connected an account | Disconnect the account |
 | What a connected program asks for | That program and the model it uses | Since you connected it | Disconnect the program |
