@@ -1,6 +1,6 @@
 import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
 import { change, plans, staysBecause, undoSteps, type Plan, type Step } from "../../contracts/tool.ts";
-import { Refusal, undo, type Context, type Json, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+import { Refusal, undo, type Act, type Context, type Json, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import type { PlanKey, Plans } from "./plans.ts";
 
 type StayReason = keyof typeof staysBecause;
@@ -25,6 +25,14 @@ function mapRefusal(error: unknown): StayReason {
   return "failed";
 }
 
+function fullyReversed(original: Act, reversal: Act): boolean {
+  const restored = new Map(reversal.do.map(change => [change.in + "/" + change.id, change.set]));
+  return original.do.every(change => {
+    const fields = restored.get(change.in + "/" + change.id);
+    return fields && (fields.$gone === true || Object.keys(change.set).every(key => Object.hasOwn(fields, key)));
+  });
+}
+
 async function undoLinks(context: Context, steps: readonly Step[], signal: AbortSignal) {
   const links = new Map<string, string>();
   const acts = steps.flatMap(step => step.act && step.operation !== patchNote.id ? [step.act] : []);
@@ -32,16 +40,21 @@ async function undoLinks(context: Context, steps: readonly Step[], signal: Abort
   const originals = await context.past({ acts, most: acts.length });
   const until = originals.acts.at(-1)?.act.at;
   if (!until) return links;
+  const history = new Map(originals.acts.map(({ act }) => [act.act, act]));
   const records = [...new Set(originals.acts.flatMap(({ act }) => act.do.map(change => change.id)))];
   let before: string | undefined;
   do {
     signal.throwIfAborted();
     const page = await context.past({ records, until, most: 100, ...before && { before } });
     for (const { act } of page.acts) {
-      if (act.undoes) links.set(act.undoes, act.act);
+      if (act.undoes) history.set(act.act, act);
     }
     before = page.next ?? undefined;
   } while (before);
+  for (const act of history.values()) {
+    const prior = act.undoes && history.get(act.undoes);
+    if (prior && fullyReversed(prior, act)) links.set(prior.act, act.act);
+  }
   return links;
 }
 
