@@ -6,34 +6,43 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 
 ## Enter the vault
 
-Clone the team’s Git repository on your computer and open the folder in Obsidian. When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically without changing your theme. On the first start on your device a window opens once. Its title names the vault, and **Start** closes it. If Orbit asks who is using this device, choose **Somebody new**, check your name and press **Join the team**; after that, have your device confirmed as below. For installing Orbit and how first start behaves, see [The first window](start.md#the-first-window).
+1. Clone the team’s Git repository on your computer and open the folder in Obsidian. Orbit recognizes the team records and opens the vault as a team workspace. Your theme stays as it is.
+2. A window opens once on the first start. Its title names the vault, and **Start** closes it.
+3. If Orbit asks who is using this device, choose **Somebody new**, check your name and press **Join the team**.
+4. Have your device confirmed, as described below.
+
+For installing Orbit, see [Start with Orbit](start.md#install-orbit).
 
 ## Have your device confirmed
 
-For renaming this device, trusting your own devices, and removing a lost one, see [Your name and your devices](settings.md#your-name-and-your-devices). Each device keeps its list of confirmed and removed devices outside the vault and signs a record inside it. Until a device is confirmed, writing goes on as usual and what you wrote stays, while requests to agents wait.
+Until a device is confirmed, you can write as usual and everything you write stays, but requests to agents wait. Each device keeps its own list of confirmed and removed devices outside the vault. For renaming this device, trusting your own devices and removing a lost one, see [Your name and your devices](settings.md#your-name-and-your-devices).
 
 Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the prompt in the status bar on a computer. A phone has no status bar, so open **Identity and devices** from Orbit's settings or the menu under an Orbit page title (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
 
 1. Check the comparison code shown on both devices under **My devices**.
-2. On a waiting device that belongs to you, press **It’s mine**. When **Confirm as their device** is offered for another person’s device, press it; otherwise press **Not mine**. A device can ask agents on another device only after both sides confirm each other. To remove a waiting device, open **More** on its row in **Identity and devices** and choose **Remove**. To change whether confirmed devices may ask a local agent, see [Decide what agents may do](agents.md#see-your-agents).
+2. On a waiting device that belongs to you, press **It’s mine**. For another person’s device, press **Confirm as their device** when it is offered; otherwise press **Not mine**. To remove a waiting device, open **More** on its row and choose **Remove**.
 
-If this device was removed elsewhere, or if a restored backup leaves the records saved by this device older than those already sent, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced settings** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
+A device can ask agents on another device only after both sides confirm each other. To change whether confirmed devices may ask a local agent, see [Decide what agents may do](agents.md#see-your-agents).
 
-Choosing an earlier name on a new key links past bylines only. It does not restore access, private records or drafts. Ask a teammate to compare the new device code before trusting this device again.
+If this device was removed elsewhere, or if a restored backup leaves its records older than those already sent, its agents show **Paused for other devices** and accept no requests. Press **Confirm this device** to end the pause. Removed devices stay removed, and an agent that was switched off stays off until you allow it again.
+
+Under **Removed**, Orbit lists the confirmed devices that still let a removed device in; they stop once they have synced. A device that has not confirmed this one doesn’t stop by itself, so remove the lost device there too.
+
+To give this device a new code, choose **Start this device anew** under **Advanced settings**, press **Start anew…** and then **Start anew**. What you wrote and your device list stay, but the other devices must confirm it again. If you choose an earlier name, only your past bylines are linked to it. Access, private records and drafts are not restored. Ask a teammate to compare the new code before trusting this device again.
 
 Comments, messages and tasks carry the signature of the device that wrote them. A small shield beside one means that Orbit could not confirm which device that was; in an open thread it also says **Unproven**. The words are kept, but they don't count as that member's own. If a teammate wrote on a device that you haven't confirmed yet, open the entry, press **Show the device**, compare the codes and press **Confirm as their device**: the shield goes. If nobody knows the device, ask before you act on what it says.
 
 ## What the others see of you
 
-To create a board note, use the button beside the board link on a teammate’s card. Orbit saves the note in the vault root and shows its path. Open the note from the notice to see the board link and up to 50 open shared tasks. Private tasks stay out of the note. The list is a snapshot; follow the link for the current board.
-
-In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. Retrying the same send on another device does not duplicate the question. Team chats travel through Git, so shared text can remain in Git history.
-
-The model receives only the question and earlier exchanges from this chat. **New private chat** keeps notes, attachments and personal instructions separate. Private chats and attachments stay on this device; earlier private chats, model choices, source records and drafts are never copied into a team chat. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on this device, but not add it to the team chat.
+The others see your name beside your tasks and comments. That is why the first steps in the guide begin with it. The step after it opens the sync page, where you see whether your changes reach the others.
 
 Other confirmed devices see this device's name (changed with **Rename**), its comparison code, and the agents under **Agents here** that accept requests. Once another confirmed device allows an agent, that agent appears under **Agents on your other devices**.
 
-The first steps above the guide therefore begin with your own name. The others see it beside your tasks and comments. The step after it opens the sync page, where you see whether your changes reach the others.
+To see what somebody is working on, use the button beside the board link on a teammate’s card. Orbit creates a note in the vault root with the board link and up to 50 open shared tasks, and shows its path. Private tasks stay out. The list is a snapshot; follow the link for the current board.
+
+In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. The model receives only the question and earlier exchanges from this chat. Team chats travel through Git, so shared text can remain in Git history.
+
+To use notes, attachments and personal instructions, choose **New private chat**. Private chats and attachments stay on this device, and nothing from them is copied into a team chat. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on this device, but not add it to the team chat.
 
 For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights. There is one exception: in a team, when Orbit started this device anew because another copy of the vault used its key, or because the key was lost, the question at the top says **Yes, confirm** instead. That answer also makes the rules you set on this device before apply again, and **Take it back** undoes both.
 

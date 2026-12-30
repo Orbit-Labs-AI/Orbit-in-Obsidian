@@ -320,6 +320,19 @@ export const table: readonly Proof[] = [
     await screen.rest(30);
     assert.deepEqual(await screen.run(names), ["标题", "列c", "列b", "列a"]);
   } },
+  { name: "without a page margin the selection gutter stays inside the table and does not add a scroll", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      orbit.stand("selected", (ground, life) => orbit.stock.find(part => part.declaration.id === "table")!.examples[2]!.draw(ground, life));
+    });
+    await screen.rest(100);
+    const bounds = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!;
+      const frame = document.querySelector("#selected")!.getBoundingClientRect();
+      return { left: view.getBoundingClientRect().left - frame.left, extra: view.scrollWidth - view.clientWidth };
+    });
+    assert.deepEqual(bounds, { left: 0, extra: 0 });
+  } },
   { name: "the board table leaves the fold and selection in the margin and keeps title, status, person and day visible on a tablet", async run({ screen }) {
     const show = (width: number) => {
       orbit.clear();

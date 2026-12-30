@@ -461,7 +461,6 @@ Reports a file or folder’s section, kind, pane and visibility. Explains which 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1000)` | Yes | Path inside the vault; empty means its top |
-| `show` | `boolean` | No | Show the reason in the window |
 
 #### Answer
 
@@ -752,6 +751,28 @@ Opens the Section History and snapshots dialog.
 #### Input
 
 No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `opened` | `boolean` | Yes | — |
+
+### Why this file section? (`split.open-reason`)
+
+Opens a window that explains which assignment, rule, property, folder or default puts a file or folder in its section.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `split.inspect-path` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | Yes | Path inside the vault; empty means its top |
 
 #### Answer
 

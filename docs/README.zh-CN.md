@@ -71,7 +71,7 @@ updated: 2026-12-30
 | [看清任务之间的先后](guide/plan.zh-CN.md) | 先要做什么，全部什么时候能完成？ |
 | [按日期安排](guide/calendar.zh-CN.md) | 哪一天有什么事，怎样改到另一天？ |
 | [笔记里的任务](guide/note-tasks.zh-CN.md) | 怎样把笔记里的一行变成任务，并让两边保持一致？ |
-| [把一个项目放在一起](guide/projects.zh-CN.md) | 怎样把同一个目标的笔记、文件夹和任务归到一起？ |
+| [管理项目](guide/projects.zh-CN.md) | 怎样把同一个目标的笔记、文件夹和任务归到一起？ |
 | [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |
 | [让事情自动进行](guide/automate.zh-CN.md) | 怎样设置自动进行的步骤或规则，怎样停下来？ |
 
@@ -129,7 +129,7 @@ updated: 2026-12-30
 
 | 页面 | 用来做什么 |
 | --- | --- |
-| [贡献指南](../CONTRIBUTING.zh-CN.md)、[检查与持续集成](contributing-checks.zh-CN.md) | 准备源码、提交 Pull Request，以及会检查哪些内容 |
+| [贡献指南](../CONTRIBUTING.zh-CN.md)、[检查与持续集成](contributing-checks.zh-CN.md) | 准备源码、提交拉取请求，以及会检查哪些内容 |
 | [架构](architecture.zh-CN.md)、[内核编写指南](../Obsidian/orbit/src/kernel/README.md) | 分层和允许的引用方向，以及怎样声明记录和操作 |
 | [AGENTS](../AGENTS.zh-CN.md)、[Orbit 的技能](../Obsidian/orbit/skills/orbit.zh-CN.md) | 编码 Agent 在这个代码仓库里要守的规则，以及 Agent 怎样读写笔记仓库 |
 | [更新日志](../CHANGELOG.zh-CN.md)、[发布指南](releases.zh-CN.md)、[路线图](../ROADMAP.zh-CN.md) | 改了什么、一个版本怎样做出来、接下来做什么 |

@@ -4,7 +4,7 @@ import type { App, TAbstractFile } from "obsidian";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { lifecycleModule, openPreview } from "../../../src/contracts/lifecycle.ts";
 import {
-  dialogMoveTo, inspectPath, openFolderPicker, splitChangedSignal, splitHost, splitModule, updatePane, updateRules,
+  dialogMoveTo, inspectPath, openFolderPicker, openReason, splitChangedSignal, splitHost, splitModule, updatePane, updateRules,
   type ExplorerItem, type ListHears, type ListPlace, type PaneId,
 } from "../../../src/contracts/split.ts";
 import {
@@ -186,7 +186,7 @@ it("Why this file section? reads the selected file or folder, names its active r
   const offers: Offers = { orbit, note: "Desk/two.md", dialogs: [], open: async () => {} };
   const lines = (at: string, about: Json) => linesOf(offers, allWays, at, about, async (way, input) => {
     const go = goes(offers, way, input);
-    assert.equal(way.data.invokes.id, inspectPath.id);
+    assert.equal(way.data.invokes.id, openReason.id);
     assert.ok(typeof go === "function");
     await go(orbit.press());
   });

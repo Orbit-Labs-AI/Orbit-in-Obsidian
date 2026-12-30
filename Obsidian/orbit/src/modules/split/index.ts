@@ -510,12 +510,18 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         return {};
       },
 
-      inspectPath({ path, show }, eye) {
+      openReason({ path }, eye) {
+        if (!ui) return { opened: false };
         const info = engine.inspect(eye, path), reason = engine.formatReason(info);
-        if (show && ui) openDialog(ui.here, ui.host.life, {
-          key: `split.inspect-path:${info.path}`, title: pair(whySection), start: {}, width: "small",
+        openDialog(ui.here, ui.host.life, {
+          key: `split.open-reason:${info.path}`, title: pair(whySection), start: {}, width: "small",
           draw: () => h(SettingItemRow, { name: asWritten(info.path), notes: [pair(reason)] }),
         });
+        return { opened: true };
+      },
+
+      inspectPath({ path }, eye) {
+        const info = engine.inspect(eye, path);
         return {
           path: info.path,
           exists: info.exists,
@@ -524,7 +530,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           pane: info.pane,
           visible: info.visible,
           hiddenBy: info.hiddenBy,
-          summary: context.say(reason),
+          summary: context.say(engine.formatReason(info)),
         };
       },
 

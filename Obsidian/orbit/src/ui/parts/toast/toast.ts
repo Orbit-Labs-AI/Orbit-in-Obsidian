@@ -52,8 +52,9 @@ export const Toast = component({
       const note = shelf.current.peek();
       if (note && !isCovered(ground)) stood.add(note);
       /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
-      const tone = note && saying(note).tone, banner = !!note && tone !== "ink" && !stood.has(note);
-      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && !arrived(note.spec), arrives: !!note && tone === "ink" && arrived(note.spec) });
+      const tone = note && saying(note).tone, answer = !!note && !arrived(note.spec);
+      const banner = !!note && (answer || tone !== "ink") && !stood.has(note);
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || answer, arrives: tone === "ink" && !answer });
       const watched = [...fronts, ...feet];
       for (const notice of ground.win.peek().document.querySelectorAll(".notice")) if (notice.parentElement) watched.push(notice.parentElement);
       changes.watch(watched);
