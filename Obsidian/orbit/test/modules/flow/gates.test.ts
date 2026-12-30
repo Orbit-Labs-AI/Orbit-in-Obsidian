@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, matchSeats, evaluateGate, approveStep, bindTemplate, disableRule, grantException, recordNotice, saveTemplate, sendBackStep, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
+import { flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates, gateStateOf, evaluateGate, approveStep, bindTemplate, disableRule, grantException, recordNotice, saveTemplate, sendBackStep, setRule, templateKeyOf, type FlowStep, type GateFacts } from "../../../src/contracts/flow.ts";
+import { matchSeats } from "../../../src/contracts/review.ts";
 import { archiveProject, connectProject, createProject, projects, setPeople, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import { publishNote } from "../../../src/contracts/forge-publish.ts";
 import type { FileKey } from "../../../src/contracts/document.ts";
