@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.

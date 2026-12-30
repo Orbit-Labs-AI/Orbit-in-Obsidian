@@ -223,7 +223,9 @@ In **Filter and sort**, **Go on from the finds** extends results by one or two s
 
 The local index updates as files change. It covers notes, aliases, visible items and PDF, Word, Canvas and text attachments. On a computer, preloading starts 30 seconds after startup. On mobile, Orbit reads on demand and frees memory after 2 minutes. Use the count at the bottom for **What was searched**. **Build the index again** under **Search index** refreshes the cache without editing notes.
 
-For pictures and PDF pages without text, macOS uses Apple Vision. Windows uses Windows OCR with matching language packs and, for WebP or HEIC, the required codecs. Recognition runs on the computer. Linux, phones and tablets match these files by name only and report what they cannot read.
+Before typing, choose **What can I find in attachments?** to check what this device reads. Orbit matches words or filenames, not visual similarity.
+
+For PNG, JPEG, WebP, HEIC and BMP images and PDF pages without text, macOS uses Apple Vision. Windows uses Windows OCR with matching language packs and, for WebP or HEIC, the required codecs. Recognition runs on the computer. Linux, phones and tablets match these files by name only and report what they cannot read.
 
 Word, name and pinyin search need no model. On supported computers, meaning search defaults to local EmbeddingGemma 2 after you approve the download. Once installed, it needs neither an account nor a network connection.
 
