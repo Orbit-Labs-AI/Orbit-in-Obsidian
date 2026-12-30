@@ -227,6 +227,18 @@ const steps: [string, () => Promise<void>][] = [
         && /读过之后改过|Changed since/.test(txt)
         && /已经不在了|No longer there/.test(txt);
     });
+    const edges = await hand.run(() => {
+      const link = document.querySelector<HTMLElement>(".orbit-walk-below .orbit-item-link")!;
+      const title = link.querySelector(".orbit-item-link-title")!.getBoundingClientRect();
+      const icon = link.querySelector(".orbit-icon")!.getBoundingClientRect();
+      const status = link.closest(".orbit-sentence-pattern-place")!.nextElementSibling!;
+      const words = document.createRange();
+      words.selectNodeContents(status);
+      const box = words.getBoundingClientRect();
+      return { inset: Math.round(box.left - title.left), below: box.top >= title.bottom, offset: Math.round((icon.top + icon.bottom - title.top - title.bottom) / 2) };
+    });
+    assert.equal(edges.inset, 0);
+    assert.ok(edges.below && Math.abs(edges.offset) <= 1, JSON.stringify(edges));
     await hand.picture("2-unfolded");
 
     await hand.run(() => {

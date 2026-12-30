@@ -11,7 +11,12 @@ async function open(hand: Touch) {
     const { app } = window as any;
     await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Forms.md"));
   });
-  await hand.command("comment.open-new");
+  await hand.tap(".workspace-leaf.mod-active .markdown-source-view .cm-line");
+  await hand.key("Home", "Home", 36);
+  await hand.key("End", "End", 35, 8);
+  const comment = ".orbit-selection-action button";
+  await hand.target("Comment fits beside the selection", comment);
+  await hand.tap(comment);
   await hand.until("the composer on Forms", selector => document.querySelector(selector), field);
 }
 

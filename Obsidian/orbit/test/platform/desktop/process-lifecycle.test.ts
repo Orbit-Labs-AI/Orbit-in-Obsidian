@@ -1,6 +1,5 @@
 import { ok, strictEqual } from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { setFlagsFromString } from "node:v8";
@@ -31,22 +30,18 @@ test("a llama-server orphaned by SIGKILL of its Obsidian is reaped on next start
   const source = join(home, "server.c");
   await writeFile(source, "#include <unistd.h>" + String.fromCharCode(10) + "int main(void){ for(;;) pause(); return 0; }" + String.fromCharCode(10));
   execFileSync("cc", [source, "-o", exe]);
-  const { buildFor } = await import("../../../src/platform/desktop/llama-builds.ts");
-  const build = buildFor(process.platform, process.arch)!;
-  const cacheBuild = join(home, ".cache", "orbit", "embeddinggemma-2", createHash("sha256").update(vault).digest("hex"), "llama.cpp", build.sha256);
-  await mkdir(cacheBuild, { recursive: true });
-  await writeFile(join(cacheBuild, "llama-server"), await readFile(exe), { mode: 0o700 });
-  await writeFile(join(cacheBuild, ".orbit-checked"), build.sha256);
 
   const script = join(home, "fake-obsidian.mjs"), recordFile = join(home, "started.txt");
   const moduleUrl = new URL("../../../src/platform/desktop/processes.ts", import.meta.url).href;
   await writeFile(script, [
     "import { writeFileSync } from 'node:fs';",
+    "import { mock } from 'node:test';",
     "import { execFileSync } from 'node:child_process';",
     "const { createDesktopProcesses } = await import(" + JSON.stringify(moduleUrl) + ");",
     "const vault = process.argv[2], record = process.argv[3];",
     "const life = new AbortController();",
     "const controller = createDesktopProcesses({ signal: life.signal, vault });",
+    "mock.method(controller.programs, 'folders', async () => [process.argv[4]]);",
     "const handle = controller.service.open(controller.programs.serve('/tmp/model.gguf', 0, 'k'.repeat(64)), life.signal);",
     "void (async () => { for await (const c of handle.out) void c; })();",
     "const timer = setInterval(() => {",
@@ -57,7 +52,7 @@ test("a llama-server orphaned by SIGKILL of its Obsidian is reaped on next start
     "setInterval(() => {}, 10000);",
   ].join(String.fromCharCode(10)));
 
-  obsidian = spawn(process.execPath, [script, vault, recordFile], { stdio: "ignore", env: { ...process.env, HOME: home } });
+  obsidian = spawn(process.execPath, [script, vault, recordFile, bin], { stdio: "ignore", env: { ...process.env, HOME: home } });
   const obsidianPid = obsidian.pid!;
   t.after(() => { try { process.kill(obsidianPid, "SIGKILL"); } catch {} });
   for (let i = 0; i < 200; i++) {

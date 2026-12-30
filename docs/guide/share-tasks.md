@@ -6,7 +6,7 @@ This page describes only what a team workspace adds to [Keep track of tasks](tas
 
 ## Give a task to somebody, or give it back
 
-Open a task and change **Assignee** in the top sentence to pick one or more team members or agents. Adding or removing someone records the change without waking an agent, and an agent can remove only itself. If you can’t change assignments, your own row offers **Hand back** to return your assignment.
+Open a task. In the sentence at the top, press **nobody assigned** or the current assignee’s name. Choose one or more members or agents, then press **Done**. Adding or removing someone records the change without waking an agent, and an agent can remove only itself. If you can’t change assignments, your own row offers **Hand back** to return your assignment.
 
 ## Hand in, accept, send back
 
@@ -28,7 +28,7 @@ Linking removes the reminder of the mention. If you detach the mention in the ta
 
 In a team, the board shows **Assignee** instead of **Agent**. Press `a` on a focused task row to change the assignee. In **List**, **Table**, and **Columns**, you can filter by **Assignee** and group by **Assignee**, **Acceptor**, or **Asked by**. Use **Mine to accept** to focus on tasks waiting for your acceptance.
 
-When saving a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save view as…** in **More**.
+If the board opens on **Today**, press the title and choose **All tasks**. Open **More**, choose **Save view…** and enter a name. Check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save view as…** in **More**.
 
 ## Know who may change a task
 

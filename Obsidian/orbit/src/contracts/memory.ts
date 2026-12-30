@@ -429,8 +429,8 @@ export const memoryItem = on.item({
   name: { zh: "记忆", en: "Memory" }, icon: "brain", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     text: on.field(f.text, { name: { zh: "记住什么", en: "What to remember" }, in: "title", write: (one, text) => set(one, { text: text ?? "" }) }),
-    since: on.field(f.since, { name: { zh: "从哪天起", en: "Since" }, in: "sentence", empty: { zh: "不知道哪天", en: "an unknown day" }, write: (one, since) => set(one, { since }) }),
-    until: on.field(f.until, { name: { zh: "到哪天为止", en: "Until" }, in: "sentence", empty: { zh: "没有结束的日子", en: "no last day" }, write: (one, until) => set(one, { until }) }),
+    since: on.field(f.since, { name: { zh: "从哪天起", en: "Since" }, in: "sentence", write: (one, since) => set(one, { since }) }),
+    until: on.field(f.until, { name: { zh: "到哪天为止", en: "Until" }, in: "sentence", write: (one, until) => set(one, { until }) }),
     about: on.field(f.about, { name: { zh: "归类", en: "About" }, in: "facts", write: (one, about) => set(one, { about: about ?? {} }) }),
     always: on.field(f.always, { name: { zh: "一定带上", en: "Always goes along" }, in: "facts", shown: "set", write: (one, always) => set(one, { always: always ?? false }) }),
     lent: on.field(f.lent, { name: { zh: "可用于共享的回答", en: "Used where others read" }, in: "facts", for: "team", write: ({ key, revision }, lent) => act(lendEntries, { entries: [key], lent: lent ?? false }, [revision]) }),
@@ -442,11 +442,13 @@ export const memoryItem = on.item({
     replaces: on.field(f.replaces, { name: { zh: "之前的情况", en: "Before that" }, in: "rows" }),
   },
   sentences: [
-    { has: ["until"], words: { zh: "从{since}起，到{until}为止。", en: "Starts on {since}, ends on {until}." } },
-    { words: { zh: "从{since}起，{until}。", en: "Holds from {since}, with {until}." } },
+    { has: ["since", "until"], words: { zh: "从{since}起，到{until}为止。", en: "Starts on {since}, ends on {until}." } },
+    { has: ["since"], words: { zh: "从{since}起。", en: "Starts on {since}." } },
+    { has: ["until"], words: { zh: "到{until}为止。", en: "Ends on {until}." } },
+    { words: { zh: "", en: "" } },
   ],
   parts: {
-    details: on.part({ name: { zh: "说明", en: "Details" }, place: "centre", order: 100, as: "text", empty: { zh: "一句话说不完的写在这里", en: "What doesn't fit into one sentence" } }),
+    details: on.part({ name: { zh: "说明", en: "Details" }, place: "centre", order: 100, as: "text", empty: { zh: "补充说明（可选）", en: "Details (optional)" } }),
     sources: on.part({ name: { zh: "来源", en: "Source" }, place: "centre", order: 110, as: "own", empty: { zh: "本人写下的", en: "Written down by the person himself" } }),
     replaces: on.part({ name: { zh: "之前的情况", en: "Before that" }, place: "folded", order: 120, as: "rows" }),
     made: on.part({ name: { zh: "由它总结出来的", en: "Made from it" }, place: "folded", order: 130, as: "rows" }),

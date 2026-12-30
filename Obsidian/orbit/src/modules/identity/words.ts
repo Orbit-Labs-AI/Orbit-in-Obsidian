@@ -122,14 +122,14 @@ export const W = {
     "This device stops letting it in at once; your other devices that trust this one stop it after syncing. What it wrote stays. This cannot be undone; if you get it back, start it anew there.",
   ],
   removeConfirm: ["移除设备", "Remove device"],
-  stopTrusting: ["在此设备停止信任", "Stop trusting on this device"],
-  stopTrustingTitle: ["在此设备停止信任“{name}”？", "Stop trusting {name} on this device?"],
+  stopTrusting: ["在这台设备上停止信任", "Stop trusting on this device"],
+  stopTrustingTitle: ["在这台设备上停止信任“{name}”？", "Stop trusting {name} on this device?"],
   stopTrustingSays: [
     "这台设备会立即停止接受它；仅影响当前这台设备，不会影响其他设备。它写过的内容保留。移除后不能撤销。",
     "This device stops letting it in at once. This applies only on this device and does not stop it for anyone else. What it wrote stays. This cannot be undone.",
   ],
-  stopTrustingConfirm: ["在此设备停止信任", "Stop trusting on this device"],
-  stoppedTrustingToast: ["已在此设备停止信任“{name}”。", "Stopped trusting {name} on this device."],
+  stopTrustingConfirm: ["在这台设备上停止信任", "Stop trusting on this device"],
+  stoppedTrustingToast: ["已在这台设备上停止信任“{name}”。", "Stopped trusting {name} on this device."],
   revokeTeam: ["在全团队撤销", "Revoke across team"],
   revokeTeamTitle: ["在全团队撤销“{name}”？", "Revoke {name} across the team?"],
   revokeTeamSays: [

@@ -148,7 +148,7 @@ export function proofIdentity(me: string, proof: (wrote: Wrote) => RecordProof):
   return {
     of,
     load: async () => ({ default: implement(of, () => ({ gives: { "identity.reads": {
-      author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof,
+      author: (input: Wrote) => input.by?.person ?? null, byline, who: (person: string) => person, mine: () => [me], localAgents: () => [], proof,
     } as unknown as IdentityReads } })) }),
   };
 }

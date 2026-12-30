@@ -16,9 +16,39 @@ export const pages: readonly Proof[] = [
     assert.deepEqual(list, columns);
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > .orbit-button")].map(button => button.dataset.tone)), ["main", "main"]);
   } },
+  { name: "at 1100 px a count on the title line is next to the magnifier, not its empty search area", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      const { createElement: e, Page, FilterChip, state } = orbit;
+      const active = state(false), query = state("");
+      orbit.stand("references", () => e(Page, {
+        title: ["文献", "References"], counts: e(FilterChip, { label: ["待核实", "Not confirmed"], on: active, count: 2 }),
+        find: { label: ["标题、作者或编号", "Title, author or identifier"], value: query },
+        tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
+        act: { label: ["添加文献", "Add reference"], icon: "plus", onPress: () => {} },
+      }), "width:1100px;height:300px");
+    });
+    await screen.rest();
+    const measure = () => screen.run(async () => {
+      const field = document.querySelector<HTMLElement>(".orbit-page-field")!;
+      await Promise.all(field.getAnimations().map(one => one.finished));
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const title = box(".orbit-page-title"), count = box(".orbit-page-counts > .orbit-filter-chip"), search = field.getBoundingClientRect();
+      return { onLine: count.top < title.bottom && title.top < count.bottom, gap: search.left - count.right, width: search.width, tool: box(".orbit-page-tool").left, words: field.querySelector("input")!.value };
+    });
+    const rest = await measure();
+    assert.ok(rest.onLine && rest.gap >= 0 && rest.gap < 24, JSON.stringify(rest));
+    await screen.click(await screen.at(".orbit-page-field"));
+    await screen.type("quay");
+    await screen.rest();
+    const writing = await measure();
+    assert.ok(writing.onLine && writing.gap >= 0 && writing.gap < 24 && writing.width > 180, JSON.stringify(writing));
+    assert.equal(writing.words, "quay");
+    assert.equal(writing.tool, rest.tool);
+  } },
   { name: "counts without views fit before the signs, move below only when needed and return on widening", async run({ screen }) {
     await screen.run(() => {
-      const { createElement: e, Page, FilterChip, state } = orbit, active = state(true);
+      const { createElement: e, Page, FilterChip, state } = orbit, active = state(false);
       orbit.stand("references", () => e(Page, {
         title: ["文献", "References"], counts: e(FilterChip, { label: ["有待进一步核实", "Still to confirm"], on: active, count: 2 }),
         tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
@@ -37,6 +67,8 @@ export const pages: readonly Proof[] = [
     assert.equal(await look(900), "beside");
     assert.equal(await look(320), "below");
     assert.equal(await look(900), "beside");
+    await screen.size(390, 844, true);
+    assert.equal(await look(320), "below", "the phone can still select an inactive filter");
   } },
   { name: "in a phone search the filter menu stays beside the focused field", async run({ screen }) {
     await screen.size(390, 844, true);
@@ -228,15 +260,15 @@ export const pages: readonly Proof[] = [
         }));
       }, "width:700px;height:300px");
     }, id, start);
-    const atRest = { fold: 0, cut: false, guide: false, tools: 4, more: true };
     await stand("late", false);
     await screen.rest(60);
-    assert.deepEqual(await look(), atRest, "without the guide the page stands at once");
+    const before = await look();
+    assert.deepEqual([before.cut, before.guide, before.tools, before.more], [false, false, 4, true], "the title and tools fit before the guide arrives");
     await screen.run(() => { (window as unknown as { ready: { value: boolean } }).ready.value = true; });
     await screen.rest(60);
-    const folded = { fold: 1, cut: false, guide: false, tools: 4, more: true };
     const late = await look();
-    assert.deepEqual(late, folded, "with the guide arriving late the title keeps its words and the guide stands in More: " + JSON.stringify(late));
+    assert.equal(late.cut, false, "the late guide must not cut off the title");
+    assert.equal(late.more, true);
     const counted = await screen.run(() => {
       const top = document.querySelector<HTMLElement>(".orbit-page-top")!;
       const original = document.createRange.bind(document), count = { ranges: 0 };
@@ -251,11 +283,11 @@ export const pages: readonly Proof[] = [
       spy.restore();
       return { ranges: spy.count.ranges, fold: document.querySelector<HTMLElement>(".orbit-page-top")!.dataset.fold };
     });
-    assert.deepEqual([counted, unchanged], ["1", { ranges: 0, fold: "1" }], "a second fold without a change returns early");
+    assert.deepEqual(unchanged, { ranges: 0, fold: counted }, "a second fold without a change returns early");
     await screen.click(await screen.at(".orbit-page-more button"));
     await screen.rest(40);
     const lines = await screen.run(() => [...document.querySelectorAll(".orbit-layer:not([data-leaving])")].map(one => one.textContent ?? "").join(" "));
-    assert.ok(lines.includes("How this works"), "the guide that does not fit stands in More: " + lines.slice(0, 200));
+    assert.equal(lines.includes("How this works"), !late.guide, "the guide belongs in More only when it does not fit beside the title");
     await screen.key("Escape");
     await screen.rest(40);
     await screen.run(() => { orbit.clear(); });

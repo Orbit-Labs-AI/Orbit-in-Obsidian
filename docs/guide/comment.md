@@ -15,7 +15,7 @@ To select a whole paragraph, list item, table, formula, picture or section, run 
 - Click or tap a block to frame it. On a phone, tap the block name above the note for **Outer block**, **Inner block** or **Add the next block**. On wider screens these controls sit beside the name.
 - Use Up or Down to switch blocks, Left to select the enclosing list or section and Right to select a block inside. Hold Shift with Up or Down to extend the selection. Enter opens the comment box; Escape exits.
 
-To add a passage from the same note, press **Add another passage**, select the words and press **It's this one**. In a thread, look below the reply box (on a phone, open **More**), then choose **Add it to this thread** or **Start another thread**. To remove one passage from a draft with several, press **Take this passage out**.
+To add a passage from the same note, press **Add another passage**, select the words and press **It's this one**. In an existing thread, find **Add another passage** under **More** below the reply box. After selecting the words, choose **Add it to this thread** or **Start another thread**. To remove one passage from a draft with several, press **Take this passage out**.
 
 If Orbit can’t locate your selection, select it again in the editor or press **Comment on the whole note**. Comments on private notes cover the whole note. In a personal workspace they stay with your private notes. In a shared workspace private comments stay on this device only.
 

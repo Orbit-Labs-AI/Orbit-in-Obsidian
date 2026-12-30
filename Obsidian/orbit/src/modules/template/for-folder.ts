@@ -43,8 +43,8 @@ export function startFolderTemplates(context: Context): void {
 
     for (const entry of change.files) {
       if (entry.is !== "created") continue;
-      if (entry.origin.is !== "typed") continue;
       if (!entry.path.endsWith(".md")) continue;
+      if (entry.origin.is !== "typed" && !(entry.origin.is === "other" && host.takeLocalCreation?.(entry.path))) continue;
       const info = store.get(entry.path);
       if (!info || info.folder || info.bytes > 4) continue;
       const dir = normalizeVaultPath(folderOf(entry.path));

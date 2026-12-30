@@ -40,8 +40,8 @@ const asks: Record<Exclude<Kind, "due">, readonly [alone: Words, by: Words, at?:
   review: [["等你审阅", "Waits for your review"], ["{who} 请你审阅", "{who} asks for your review"]],
   revise: [["等你修改", "Waits for your changes"], ["{who} 请你修改", "{who} asks for changes"]],
   decide: [["等你决定", "Waits for your decision"], ["{who} 请你决定", "{who} asks you to decide"]],
-  mention: [["提到了你", "Mentions you"], ["{who} 提到了你", "{who} mentions you"], ["{who} 提到了你，{where}", "{who} mentions you in {where}"]],
-  answer: [["等你回复", "Waits for your reply"], ["{who} 等你回复", "{who} waits for your reply"], ["{who} 等你回复，{where}", "{who} waits for your reply in {where}"]],
+  mention: [["提到了你", "Mentions you"], ["{who} 提到了你", "{who} mentions you"], ["{who} 提到了你{where}", "{who} mentions you{where}"]],
+  answer: [["等你回复", "Waits for your reply"], ["{who} 等你回复", "{who} waits for your reply"], ["{who} 等你回复{where}", "{who} waits for your reply{where}"]],
   message: [["消息", "A message"], ["{who} 的消息", "A message from {who}"]],
   assigned: [["交给你的任务", "Given to you"], ["{who} 交给你的任务", "{who} gave it to you"]],
   update: [["有更新", "Something new"], ["{who} 更新了它", "{who} changed it"]],
@@ -261,7 +261,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       if (one.kind === "decide" && one.line) return asWritten(one.line);
       const who = whoOf(one), [alone, by, at] = asks[one.kind];
       if (!who) return sentence(alone, {}, "side");
-      return at && one.where ? sentence(at, { who, where: asWritten(one.where) }, "side") : sentence(by, { who }, "side");
+      return at && one.where ? sentence(at, { who, where: fill(["，{place}", " in {place}"], { place: one.where }) }, "side") : sentence(by, { who }, "side");
     };
     const facts: readonly Fact<Listed>[] = [
       { id: "where", name: words.where, width: 200, draw: one => one.kind !== "due" && !(one.from && asks[one.kind][2]) && one.where && asWritten(one.where) },

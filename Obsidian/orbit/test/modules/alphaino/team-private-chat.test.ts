@@ -200,7 +200,7 @@ test("team shared destinations stay refused once the run has read something priv
       } else if (kind === "message") {
         await lab.soon(lab.orbit.part("message").start());
         const { message } = (await lab.soon(me.call(createMessage, {
-          to: [{ to: "everyone" }], title: "Team update", text: "Please check harbour schedule",
+          to: [{ to: "agent", person: "ada", agent: BUILT_IN }], title: "Team update", text: "Please check harbour schedule",
         }))).out;
         req = lab.request({ key: message, words: "Please check harbour schedule", about: [about(message)] });
         msgPacket = {
@@ -211,7 +211,7 @@ test("team shared destinations stay refused once the run has read something priv
           hasPrivate: false,
           omitted: [],
           sources: [{
-            id: "S1", address: message, kind: "note", revision: "1", seen: null, changed: false,
+            id: "S1", address: message, kind: "message", revision: "1", seen: null, changed: false,
             private: false, why: "here", title: "Team update", text: "Please check harbour schedule", chars: 29,
           }],
         };

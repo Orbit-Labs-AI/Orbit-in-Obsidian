@@ -19,7 +19,7 @@ export const features = [
     id: "context.pack",
     zh: "组装本地请求上下文包",
     en: "Pack context for one local request",
-    what: "Reads notes, passages, tables, visible comments and threads with the words they stand on, tasks and projects as the caller and gives each source a citation for one local Ask. A private chat can cite the current memories chosen for that question. Replies never name a hidden parent.",
+    what: "Reads notes, passages, tables, the addressed message, visible comments and threads with the words they stand on, tasks and projects as the caller and gives each source a citation for one local Ask. A private chat can cite the current memories chosen for that question. Replies never name a hidden parent.",
     platforms: "all",
   },
   {

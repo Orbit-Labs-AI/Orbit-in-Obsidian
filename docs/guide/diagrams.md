@@ -54,4 +54,4 @@ Choose **Copy image** or **Save image**. On a computer, point at the diagram in 
 
 ## When nothing is drawn
 
-An error replaces the diagram, not your source text. Heatmap errors include a line and column, such as `L3:1: ...`. To locate errors in every block, including folder maps, scripts and agents can run **Check diagram syntax** on a note or snippet.
+If the diagram stays blank, press **Redraw** under **Writing and export**, **Advanced settings**, **Diagrams**. An error replaces the diagram, not your source text. For a heatmap, the message shows the line number and highlights the part to fix. To locate errors in every block, including folder maps, scripts and agents can run **Check diagram syntax** on a note or snippet.

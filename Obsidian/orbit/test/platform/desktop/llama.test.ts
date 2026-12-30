@@ -50,6 +50,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
     await writeFile(join(home, "llama-server"), Buffer.from([127, 69, 76, 70]), { mode: 0o700 });
   }
   const life = new AbortController(), started: Started[] = [], healthKeys: (string | undefined)[] = [];
+  const bound = Promise.withResolvers<void>();
   const net = createFakeNet({
     signal: life.signal,
     handler: async ({ url }) => {
@@ -103,6 +104,7 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
         await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
         const port = (server!.address() as AddressInfo).port;
         record.port = port;
+        bound.resolve();
         if (listenGate) await listenGate;
         if (signal.aborted) return over();
         if (!neverListen) {
@@ -123,15 +125,11 @@ async function computer(t: TestContext, { dies = false, open = false, fails = fa
   const use = (pressed = false) => desktopEmbeddings(vault, processes.service, net, programs, build, { revision: "1".repeat(40), file: "embeddinggemma-2-Q8_0.gguf", bytes: weights.length, sha256: sha, licence: "apache-2.0" }).for({
     module: "model", by: { person: "me" }, signal: life.signal, pressed, operation: "model.manage-local", takePress: () => true,
   });
-  return { dir, healthKeys, home, life, net, processes, programs, started, use, vault };
-}
-
-/** On the test's clock: lets what waits for a moment go by until the work is done. */
-async function settle<T>(t: TestContext, work: Promise<T>) {
-  let done = false;
-  void work.then(() => { done = true; }, () => { done = true; });
-  for (let turn = 0; turn < 200 && !done; turn++) { t.mock.timers.tick(200); await new Promise(setImmediate); }
-  return work;
+  const waitForPort = async (work: Promise<unknown>) => {
+    await Promise.race([bound.promise, work]);
+    ok(started[0]?.port, "the child bound its port before the request finished");
+  };
+  return { dir, healthKeys, home, life, net, processes, programs, started, use, vault, waitForPort };
 }
 
 test("one llama-server on a free port with a key of its own serves every batch, and ends when idle, when the model is removed and when Orbit unloads", desktop, async t => {
@@ -145,11 +143,11 @@ test("one llama-server on a free port with a key of its own serves every batch, 
   const { dir, processes, started, use } = await computer(t), asking = { signal: new AbortController().signal, leaves: () => true };
   const here = use();
   equal((await here.inspect()).supported, true);
-  const first = await settle(t, here.embed(sha, ["one", "two", "three", "four", "five"], asking));
+  const first = await here.embed(sha, ["one", "two", "three", "four", "five"], asking);
   equal(first.length, 5);
   deepEqual([...first[0]!.slice(0, 3)], [0.001, 0.002, 0.003]);
   deepEqual([...first[4]!.slice(0, 3)], [0.005, 0.01, 0.015]);
-  await settle(t, here.embed(sha, ["six", "seven"], asking));
+  await here.embed(sha, ["six", "seven"], asking);
   equal(started.length, 1);
   deepEqual(started[0]!.batches.map(({ input }) => input), [["one", "two", "three", "four"], ["five"], ["six", "seven"]]);
   ok(started[0]!.batches.every(({ format }) => format === "float"));
@@ -164,11 +162,11 @@ test("one llama-server on a free port with a key of its own serves every batch, 
   t.mock.timers.tick(1);
   await new Promise(setImmediate);
   equal(started[0]!.ended, true);
-  await settle(t, here.embed(sha, ["eight"], asking));
+  await here.embed(sha, ["eight"], asking);
   equal(started.length, 2);
 
   const other = use(true);
-  await settle(t, other.embed(sha, ["nine"], asking));
+  await other.embed(sha, ["nine"], asking);
   equal(started.length, 3);
   ok(started[2]!.port !== started[1]!.port && started[2]!.key !== started[1]!.key);
   deepEqual([started[1]!.ended, started[2]!.ended], [false, false]);
@@ -210,13 +208,9 @@ test("a server that takes no key is refused before anything is sent, and one tha
 });
 
 test("a search stopped while the server is starting does not hold up the removal of the model", desktop, async t => {
-  const { dir, started, use } = await computer(t, { silent: true }), stop = new AbortController(), here = use(true);
+  const { dir, started, use, waitForPort } = await computer(t, { silent: true }), stop = new AbortController(), here = use(true);
   const pending = here.embed(sha, ["one"], { signal: stop.signal, leaves: () => true });
-  let early: unknown;
-  void pending.catch(error => { early = error; });
-  for (let turn = 0; turn < 2_000 && !started[0]?.port && early === undefined; turn++) await new Promise(setImmediate);
-  equal(early, undefined);
-  ok(started[0]!.port > 0);
+  await waitForPort(pending);
   stop.abort();
   await rejects(pending);
   await here.remove(sha);
@@ -286,38 +280,33 @@ test("a redirect of the program to another address is refused and leaves nothing
 });
 
 test("the key is sent to nobody before the child names its port in its own output, and no port is guessed before", desktop, async t => {
-  const gate = Promise.withResolvers<void>(), { started, use } = await computer(t, { listenGate: gate.promise }), here = use();
+  const gate = Promise.withResolvers<void>(), { started, use, waitForPort } = await computer(t, { listenGate: gate.promise }), here = use();
   const asking = { signal: new AbortController().signal, leaves: () => true };
   const work = here.embed(sha, ["one"], asking);
   let done = false;
   void work.then(() => { done = true; }, () => { done = true; });
-  await new Promise<void>(resolve => {
-    const check = () => started[0]?.port ? resolve() : setTimeout(check, 2);
-    check();
-  });
+  await waitForPort(work);
   await new Promise(setImmediate);
-  ok(started[0]!.port > 0);
   deepEqual([started[0]!.requests, done], [0, false]);
   gate.resolve();
   equal((await work).length, 1);
   ok(started[0]!.requests > 0);
 });
 
-test("/health is asked without the key and a child that never prints the b13805 localhost line is stopped at the startup timeout", desktop, async t => {
+test("/health is asked without the key and a child that never prints the b13805 localhost line is stopped at the startup timeout", { ...desktop, timeout: 15_000 }, async t => {
   const first = await computer(t), here = first.use(), asking = { signal: new AbortController().signal, leaves: () => true };
   await here.embed(sha, ["one"], asking);
   ok(first.healthKeys.length > 0);
   ok(first.healthKeys.every(key => key === undefined), "no Authorization header on /health");
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { started, use } = await computer(t, { neverListen: true }), stuck = use();
+  const { started, use, waitForPort } = await computer(t, { neverListen: true }), stuck = use();
   const work = stuck.embed(sha, ["one"], asking);
-  void work.catch(() => undefined);
-  let failed = false;
-  void work.catch(() => { failed = true; });
-  for (let turn = 0; turn < 400 && !failed; turn++) { t.mock.timers.tick(1000); await new Promise(setImmediate); }
-  ok(failed, "startup gave up instead of hanging forever");
-  for (let turn = 0; turn < 20 && !started[0]?.ended; turn++) { t.mock.timers.tick(1000); await new Promise(setImmediate); }
+  await waitForPort(work);
+  t.mock.timers.tick(60_000 - 1);
+  equal(started[0]!.ended, false);
+  t.mock.timers.tick(1);
+  await rejects(work, { code: "local-unavailable" });
   equal(started[0]!.ended, true);
 });
 

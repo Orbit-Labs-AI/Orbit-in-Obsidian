@@ -14,7 +14,10 @@ const save: Words = ["保存搜索", "Save search"];
 const forget: Words = ["从最近的搜索中移除", "Remove from recent searches"];
 const forgetAll: Words = ["清除最近的搜索", "Clear recent searches"];
 
-export function history(surface: Surface<Screen, Stay>, apply: (next: Question) => void, alert: (error: unknown) => void) {
+export function history(
+  surface: Surface<Screen, Stay>, apply: (next: Question) => void, alert: (error: unknown) => void,
+  deletedRevision: (search: Saved["search"]) => Saved["$"]["revision"] | undefined,
+) {
   const { screen, stay, ground, life } = surface;
   const saved = surface.live<Saved>(savedSearches, { where: (row: Saved) => row.$.private });
   const recent = surface.live<Recent>(recentSearches);
@@ -39,12 +42,12 @@ export function history(surface: Surface<Screen, Stay>, apply: (next: Question) 
       return;
     }
     const { act } = await stay.call(deleteSearch, { search: row.search }, { expect });
-    const gone = stay.deleted(savedSearches, row.search);
+    const revision = deletedRevision(row.search);
     toast(ground, {
       key: row.search, text: ["已删除搜索", "Search deleted"],
-      action: act && gone ? {
+      action: act && revision ? {
         label: ["撤销", "Undo"],
-        onPress: async from => { await stay.call(undo, { act }, { expect: gone.$.revision, press: screen.pressed(from.event) }); },
+        onPress: async from => { await stay.call(undo, { act }, { expect: revision, press: screen.pressed(from.event) }); },
       } : undefined,
     });
   };
