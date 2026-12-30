@@ -31,6 +31,65 @@ const open = () => {
   });
 };
 export const sheets: readonly Proof[] = [
+  { name: "phone sheet: the compact title gives up its line when Reply would leave less than three lines to read", async run({ screen }) {
+    await size(screen, 390, 844, "phone");
+    await screen.run(() => {
+      orbit.wear("orbit-dark", "20");
+      orbit.stand("reply", () => null);
+      orbit.openDialog(orbit.grounds.get("reply")!, orbit.lives.get("reply")!, {
+        key: "sheet:reply", title: ["核对春季候鸟调查的潮汐记录".repeat(5), "Spring tide observations ".repeat(5)], start: {},
+        draw: () => orbit.h(orbit.Thread, {
+          label: ["评论", "Comments"],
+          entries: Array.from({ length: 8 }, (_, i) => ({
+            id: String(i), author: { name: "Alexandra", kind: "person" as const }, at: "",
+            body: { key: String(i), draw(el) { el.style.whiteSpace = "pre"; el.textContent = "第一行\n第二行\n最后一行"; } },
+          })),
+          composer: { key: "reply", mount(el) {
+            const input = el.ownerDocument.createElement("textarea");
+            input.style.height = "100px";
+            el.append(input);
+          } },
+          footer: orbit.h(orbit.Button, { label: ["解决", "Resolve"], onPress() {} }),
+        }),
+      });
+    });
+    await screen.rest(120);
+    await screen.run(() => {
+      const page = document.querySelector<HTMLElement>(".orbit-dialog-body:not([inert])")!;
+      page.scrollTop = 0;
+    });
+    await screen.rest(60);
+    await screen.run(() => {
+      document.querySelector<HTMLTextAreaElement>(".orbit-thread-composer textarea")!.focus({ preventScroll: true });
+      document.documentElement.style.setProperty("--keyboard-height", "336px");
+      window.dispatchEvent(new Event("keyboardDidShow"));
+    });
+    await screen.rest(120);
+    const check = () => screen.run(() => {
+      const line = document.querySelector(".orbit-dialog-controls")!.getBoundingClientRect();
+      const page = document.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+      const reply = document.querySelector(".orbit-thread-composer")!.getBoundingClientRect();
+      const body = [...document.querySelectorAll(".orbit-thread-entry-body")].at(-1)!;
+      const range = document.createRange();
+      range.selectNodeContents(body.firstElementChild!);
+      const lines = [...range.getClientRects()].filter(r => r.width > 0);
+      return {
+        held: line.top >= 0 && line.bottom <= page.getBoundingClientRect().top + 1,
+        visible: lines.filter(r => body.contains(document.elementFromPoint(r.left + 2, r.top + r.height / 2))).length,
+        gap: reply.top - body.getBoundingClientRect().bottom,
+      };
+    });
+    const full = await check();
+    assert.ok(full.held && full.visible === 3 && full.gap >= 0 && full.gap < 28, JSON.stringify(full));
+    await screen.run(() => {
+      const input = document.querySelector<HTMLTextAreaElement>(".orbit-thread-composer textarea")!;
+      const page = document.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+      input.style.height = page.clientHeight - 60 + "px";
+    });
+    await screen.rest(150);
+    const shallow = await check();
+    assert.ok(!shallow.held && shallow.visible === 3, JSON.stringify(shallow));
+  } },
   { name: "phone sheet: a short dialog is as high as what it holds, gets higher with what comes later and never lower; one to write in has the whole page", async run({ screen }) {
     await size(screen, 390, 844, "phone");
     await screen.run(() => {
