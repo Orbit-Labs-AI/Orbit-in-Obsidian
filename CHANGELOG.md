@@ -33,7 +33,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 ### Fixed
 
-- Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window.
+- Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window. Closing a second window no longer causes errors from pending timers.
 - When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
 - The citation dialog keeps its search label for screen readers without repeating it above the field.
 - The Guide no longer offers a help button that leads back to itself.
