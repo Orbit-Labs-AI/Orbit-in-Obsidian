@@ -1640,3 +1640,26 @@ test("a key reads the whole text only for a trigger that looks at it, and then o
   assert.equal(await typed([looks("one"), looks("two")]), none + 1, "all triggers together read it once");
   assert.deepEqual(seen.slice(-4), ["a", "a", "a", "a"]);
 });
+
+test("composer keeps the writing field and send foot inside its frame and places the strip below the frame", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock();
+  const root = new FakeDomElement("div", "en");
+  const composer = new HeadlessComposer(
+    makeHost(),
+    root as unknown as HTMLElement,
+    { label: "Message", draft: ["msg", "frame"], send: async () => ({ done: true }) },
+    { triggers: [makeMentionTrigger()], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock },
+  );
+  composer.load();
+  await composer.ready;
+  const el = composer.el as unknown as FakeDomElement;
+  const frame = el.children.find(child => child.classes.has("orbit-composer-frame"));
+  const strip = el.children.find(child => child.classes.has("orbit-composer-strip"));
+  assert.ok(frame, "composer must have an .orbit-composer-frame child");
+  assert.ok(strip, "composer must have an .orbit-composer-strip child");
+  assert.equal(frame.classes.has("orbit-composer-frame"), true);
+  assert.ok(frame.findByClass("orbit-composer-foot"), "send foot must stand inside .orbit-composer-frame");
+  assert.equal(frame.findByClass("orbit-composer-strip"), undefined, "strip must stand outside .orbit-composer-frame");
+  assert.ok(el.children.indexOf(frame) < el.children.indexOf(strip), "strip must stand below .orbit-composer-frame");
+  composer.unload();
+});

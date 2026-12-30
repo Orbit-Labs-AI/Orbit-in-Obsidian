@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 const source = "Book.md";
 const original = "\ufeff# Book\r\n\r\n- [ ] Check the map\r\n\t- [ ] 核对图例\r\n\r\nKeep this.\r\n\r\n| Animal | Count |\r\n| --- | --- |\r\n| Wren | 3 |\r\n\r\n```text\r\n- [ ] Example only\r\n```\r\n";
 const session = await openOrbitApp({ name: "task-notes", deadlineMs: 58_000, seedFiles: { [source]: original } });
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const { shots } = appCheckArgs();
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "tasks-"));
 const ready = () => hand.until("Orbit starts", () => (window as any).app?.plugins?.plugins?.orbit?.running);
 const call = (id: string, input: unknown) => hand.run(async (id: string, input: unknown) => {

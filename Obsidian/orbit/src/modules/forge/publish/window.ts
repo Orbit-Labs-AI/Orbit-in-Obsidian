@@ -214,9 +214,14 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         if (step) return banner(step, "ink");
         if (error) return banner(error);
         if (stop) {
-          const reason = pair(stopText[stop]);
-          return banner(stops.length === 1 ? reason : fill(["{why}（另有 {n} 项限制）", "{why} (+{n} more)"], { why: reason, n: stops.length - 1 }),
-            "warn", stop === "signed-out" || stop === "read-only" ? [{ label: words.connect, onPress: () => stay.call(openGitHub, {}) }] : []);
+          return stops.map(id => {
+            const reason = pair(stopText[id]);
+            const connect = id === "signed-out" || id === "read-only";
+            return h(ActionRow, {
+              key: id, label: reason,
+              ...(connect && { end: h(Button, { label: words.connect, onPress: () => stay.call(openGitHub, {}) }) }),
+            }, sentence(reason, {}, "side"));
+          });
         }
         if (sameAs) return banner(fill(words.sameAsPrompt, { repo, n: sameAs.number }), "ink", [
           { label: words.sameAsUpdate, onPress: () => choose(String(sameAs.number)) },
