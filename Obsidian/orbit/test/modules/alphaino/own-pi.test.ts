@@ -286,7 +286,7 @@ test("end-to-end with real model and auth modules: choose Pi model, answer via P
   const baseSetup = at.device.setup;
   at.device.setup = () => {
     const s = baseSetup.call(at.device);
-    return { ...s, services: [...s.services!, offer(surroundings, { form: "desktop", online: true, theme: "light", language: "en", watch: () => () => {} })] };
+    return { ...s, services: [...s.services!, offer(surroundings, { form: "computer", online: true, theme: "light", language: "en", watch: () => () => {} })] };
   };
   at.device.modules = [...at.device.modules.filter(({ of }) => of.id !== "standindoor"), realAuth, realModel];
   await at.again();
