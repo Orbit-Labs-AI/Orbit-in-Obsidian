@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { limits, type FindInput } from "../../../src/contracts/search.ts";
+import { find, limits, type FindInput } from "../../../src/contracts/search.ts";
 import type { FromIndex, NamedFile, SheetOf, ToIndex, Wanted } from "../../../src/shared/search/types.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import { placesOf } from "../../../src/workers/index/excerpt.ts";
@@ -37,11 +37,13 @@ function vault(engine: Engine = real, step = 0) {
   });
   post({ do: "hold", room: 8_000_000, ahead: false });
   const settle = async () => { for (let turn = 0; turn < 4; turn++) { await world.run(); await new Promise(resolve => setImmediate(resolve)); await world.run(); } };
+  const metas = (texts: Record<string, string>) => Object.keys(texts).map((path, i) => file(path, i + 1));
+  const files = (list: NamedFile[]) => { for (let i = 0; i < list.length; i += 500) post({ do: "files", files: list.slice(i, i + 500), gone: [] }); };
   const notes = (texts: Record<string, string>) => {
-    const files = Object.keys(texts).map((path, i) => file(path, i + 1));
-    for (let i = 0; i < files.length; i += 500) post({ do: "files", files: files.slice(i, i + 500), gone: [] });
-    for (const meta of files) post({ do: "text", ...meta, text: texts[meta.path]! });
-    return files;
+    const all = metas(texts);
+    files(all);
+    for (const meta of all) post({ do: "text", ...meta, text: texts[meta.path]! });
+    return all;
   };
   const ask = (words: string, n: number, input: Partial<FindInput> = {}) => {
     post({ do: "ask", ask: n, set: null, today: "2026-12-29", limits, input: { words, ...input }, sense: vectorOf(words) } satisfies ToIndex);
@@ -52,7 +54,7 @@ function vault(engine: Engine = real, step = 0) {
     await settle();
     return answers(n).at(-1)?.answer.found ?? [];
   };
-  return { world, disk, events, passages, post, settle, notes, ask, answers, found };
+  return { world, disk, events, passages, post, settle, metas, files, notes, ask, answers, found };
 }
 
 test("a question finds the note two links away only when it asks for steps, and says how it was reached", async () => {
@@ -162,4 +164,65 @@ test("ten thousand notes with two steps end within the time a person waits", asy
   assert.ok(found.length > 1, "the walk reached notes that share no word with the question");
   assert.ok(found.slice(1).every(one => one.reached && one.matches === 0));
   inTime(ms, 800, "ten thousand notes with two steps");
+});
+
+test("a walk goes on from notes whose text the host reads only after the question", async () => {
+  const texts: Record<string, string> = { "A.md": "sediment core from the delta\n[[B]]", "B.md": "The middle note\n[[C]]", "C.md": "The far note" };
+  const v = vault();
+  const all = v.metas(texts);
+  v.files(all);
+  await v.settle();
+  v.ask("sediment", 1, { hops: 2 });
+  await v.settle();
+  const sent = new Set<string>();
+  for (let round = 0; round < 8 && !v.answers(1).some(one => one.last); round++) {
+    for (const event of v.events) if (event.is === "wants") for (const path of event.paths) {
+      if (sent.has(path)) continue;
+      sent.add(path);
+      const meta = all.find(one => one.path === path)!;
+      v.post({ do: "text", ...meta, text: texts[path] ?? "filler" });
+    }
+    await v.settle();
+  }
+  const last = v.answers(1).at(-1);
+  assert.ok(last?.last, "the search ends");
+  assert.deepEqual(last.answer.found.map(({ file }) => file), ["A.md", "B.md", "C.md"]);
+});
+
+test("a walk reaches at most thirty notes from one hub that links fifty", async () => {
+  const texts: Record<string, string> = { "Hub.md": "sediment core\n" + Array.from({ length: 50 }, (_, i) => `[[N${i}]]`).join(" ") };
+  for (let i = 0; i < 50; i++) texts[`N${i}.md`] = `plain note ${i}`;
+  const v = vault(quick);
+  v.notes(texts);
+  await v.settle();
+  const found = await v.found("sediment", 1, { hops: 1 });
+  const reached = found.filter(one => one.reached !== null);
+  assert.equal(reached.length, 30, `reached ${reached.length} notes`);
+});
+
+test("a reached note says how it was reached within the 200 characters of the contract", async () => {
+  const long = "L".repeat(240);
+  const texts: Record<string, string> = { [`${long}.md`]: "sediment core\n[[B]]", "B.md": "The far note" };
+  const v = vault(quick);
+  v.notes(texts);
+  await v.settle();
+  v.ask("sediment", 1, { hops: 1 });
+  await v.settle();
+  const last = v.answers(1).at(-1);
+  assert.ok(last?.last, "the search ends");
+  assert.equal(last.answer.found[1]?.file, "B.md");
+  assert.doesNotThrow(() => find.output.check(last.answer, "search.find"));
+});
+
+test("a full limit of direct finds and the notes a walk reached together fit the answer", async () => {
+  const texts: Record<string, string> = {};
+  for (let i = 0; i < 200; i++) texts[`M${i}.md`] = "sediment core [[Z]]";
+  texts["Z.md"] = "plain note";
+  const v = vault(quick);
+  v.notes(texts);
+  await v.settle();
+  const found = await v.found("sediment", 1, { hops: 1, limit: 200 });
+  const last = v.answers(1).at(-1)!;
+  assert.equal(found.length, 201, `found ${found.length}`);
+  assert.doesNotThrow(() => find.output.check(last.answer, "search.find"));
 });
