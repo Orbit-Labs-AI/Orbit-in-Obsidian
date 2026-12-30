@@ -1,4 +1,5 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
+// What an agent gets to read of notes, and that only their owner can add a private one, in the real Obsidian: node test/modules/context/context.app.check.ts [en|zh] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { asks, type Handle } from "../../../src/contracts/ask.ts";

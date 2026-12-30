@@ -150,7 +150,7 @@ const summary = (out: any) => ({
   all: out.all, looked: out.looked, left: out.left, complete: out.complete,
 });
 
-test("in a team, person and agent hops 0/1/2 give identical visible results and counts with and without hidden notes, closed folders, ignored files and private comments", async t => {
+test("in a team, person and agent hops 0/1/2 give identical visible results and counts with and without hidden notes, closed folders, ignored files and private comments", { tags: ["search.hops"] }, async t => {
   const full = await teamSetup(true);
   const bare = await teamSetup(false);
   t.after(async () => { await full.close(); await bare.close(); });
@@ -192,7 +192,7 @@ test("in a team, person and agent hops 0/1/2 give identical visible results and 
   assert.deepEqual([...full.device.indexed].filter(p => forbiddenPaths.includes(p)), [], "worker never read hidden files");
 });
 
-test("in a team, a link target that becomes private disappears from hops for both person and agent", async t => {
+test("in a team, a link target that becomes private disappears from hops for both person and agent", { tags: ["search.hops"] }, async t => {
   const v = await teamSetup(false);
   t.after(v.close);
   const { world, orbit } = v, disk = v.device.kit.files;
