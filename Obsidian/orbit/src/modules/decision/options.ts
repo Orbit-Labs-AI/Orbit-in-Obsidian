@@ -3,7 +3,7 @@ import {
 } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
+import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec, type Revision } from "../../kernel/index.ts";
 import {
   AlertBar, Answers, asWritten, counted, h, mount, Native, pair, lastPress, state, toast, UnfoldingAction,
   keepWords, WritingField, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
@@ -65,7 +65,11 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     });
     const key = proposalKey(item, stay.me), available = surface.live<Rec<typeof proposals>>(proposals, { where: (draft: Rec<typeof proposals>) => draft.key === key });
     const prepared = state<Rec<typeof proposals> | undefined>(undefined);
-    let offered: string | undefined;
+    let offered: string | undefined, reviewed: Revision | undefined;
+    const showProposal = (draft: Rec<typeof proposals>) => {
+      reviewed = draft.$.revision;
+      prepared.value = draft;
+    };
     const clear = () => {
       if (ownWords.peek() === prepared.peek()?.answer.words) ownWords.value = "";
       choice.value = [];
@@ -84,7 +88,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       if (!answer) return;
       offered = incoming.$.revision;
       if (choice.peek().length || editing) return;
-      prepared.value = incoming;
+      showProposal(incoming);
       if (answer.words) ownWords.value = answer.words;
       choice.value = answer.words ? [now?.state === "tie" ? OWN + answer.words : OTHER] : answer.outcome!;
       follows.fill(answer.apply, incoming.answer.checks);
@@ -158,7 +162,6 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const settle = (): Child => h(Native, { key: `settle:${wording}`, mount: (element: HTMLElement, active: Life) => {
         const pressed = lastPress(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
         const review = row.$.revision;
-        let version = source ? source.$.revision : available.peek()[0]?.$.revision;
         const begin = (base: { text: string; revision: string }) => {
           if (active.ended) return;
           const box = context.use(fields)(active).composer(element, {
@@ -169,20 +172,22 @@ export const options = (context: Context, people: People, receipts: ProposalRead
               clear();
             },
             send: async (reason, { action }) => {
+              if (active.ended) return refused(pair(decisionRefusals.changed));
               const event = pressed(), answer = latest.given(), apply = follows.input();
               if (!answer) return refused(words.own);
               try {
                 const input = { decision: item, wording, ...answer, reason, ...apply && { apply } };
                 if (action === propose.id) {
-                  if (stay.get(proposals, key)?.$.revision !== version) return refused(pair(decisionRefusals.changed));
+                  const version = reviewed;
+                  if (!deciding || stay.get(proposals, key)?.$.revision !== version) return refused(pair(decisionRefusals.changed));
                   const { act } = await send({ by: propose, input: { ...input, review }, expect: version ? [review, version] : [review] }, event);
                   const saved = stay.get(proposals, key);
                   if (!saved || saved.$.last.act !== act || !receipts.suggestion(row, now, stay, saved)) return refused(pair(decisionRefusals.changed));
-                  prepared.value = saved;
-                  version = saved.$.revision;
+                  showProposal(saved);
                   toast(ground, { key: `${item}:done`, text: words.saved });
-                  return { done: true, base: { text: reason, revision: version } };
+                  return { done: true, base: { text: reason, revision: saved.$.revision } };
                 }
+                if (action !== "send") return refused(pair(decisionRefusals.changed));
                 const current = latest.row, draft = prepared.peek();
                 const { act } = await send({ by: conclude, input: { ...input, ...team && { review: current.$.revision }, ...draft && { preparedBy: { agent: draft.answer.by.agent }, preparedVersion: digest(draft.$.revision) }, ...!current.again && again.peek() && { again: again.peek() as Day } }, expect: [current.$.revision] }, event);
                 if (act) done(act, latest.carries ? words.carried : apply ? words.done : words.decided);

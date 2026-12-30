@@ -84,7 +84,7 @@ export class Writing {
   mine = false;
   sending: string | undefined;
   sendingQuestion: SendingQuestion | undefined;
-  failed: string | undefined;
+  failed: { readonly action: string; readonly message: string } | undefined;
   question: Question | undefined;
   slowSend: { readonly back: () => void } | undefined;
   unheard: readonly UnheardEntry[] = [];

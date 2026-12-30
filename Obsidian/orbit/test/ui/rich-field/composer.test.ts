@@ -508,6 +508,35 @@ test("Try again after a private save fails must retry that action, not Decide", 
   assert.deepEqual(actions, ["decision.propose", "decision.propose"]);
 });
 
+test("an interrupted reason never guesses an action; editing retires a failed private retry and Decide is explicit", { tags: ["editor.composer"] }, async t => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), actions: string[] = [];
+  const draft = ["decision", "interrupted"] as const, base = { text: "", revision: "shown" };
+  store.seed({ key: draft, base, text: "Private reason", at: new Date(clock.now()).toISOString(), sending: "interrupted", question: "none" });
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft, base,
+    more: [{ id: "decision.propose", label: "Save privately" }],
+    send: async (_text, { action }) => {
+      actions.push(action);
+      return action === "decision.propose" ? { failed: "Changed" } : { done: true };
+    },
+  }, { triggers: [], writings: new Writings(store, clock), merge: standInMergeThree, clock });
+  composer.load();
+  t.after(() => composer.unload());
+  await composer.ready;
+  assert.equal(composer.headlessField.text, "Private reason");
+  assert.ok(!composer.root.findButton("Try again"));
+  composer.root.findButton("Save privately")!.click();
+  await clock.flushMicrotasks();
+  const retry = composer.root.findButton("Try again")!;
+  composer.headlessField.append(" revised");
+  retry.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose"]);
+  composer.root.findButton("Decide")!.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(actions, ["decision.propose", "send"]);
+});
+
 test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const key = ["comment", "commit"] as const;
