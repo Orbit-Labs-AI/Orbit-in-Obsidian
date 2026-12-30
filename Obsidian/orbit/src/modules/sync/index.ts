@@ -96,7 +96,7 @@ export default implement(syncModule, async context => {
       async openSync(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(syncPage);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "sync.open", text: ["Agent 想打开同步页", "Your agent wants to show you the state of sync"], action: { label: ["打开", "Open"], onPress: open }, lasting: true });
+        toast(ui.here, { key: "sync.open", text: ["Agent 想打开同步页", "Your agent wants to show you the state of sync"], action: { label: ["打开", "Open"], onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
       keepBranch: { async run({ head }, turn) { return { accepted: await carrier().keepBranch(head, turn.signal) }; } },

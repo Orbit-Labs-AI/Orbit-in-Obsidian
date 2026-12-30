@@ -31,6 +31,7 @@ export default implement(gitModule, context => {
           text: ["Agent 想打开 Git 备份页", "Your agent wants to show you Git backups"],
           action: { label: ["打开", "Open"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" };
       },

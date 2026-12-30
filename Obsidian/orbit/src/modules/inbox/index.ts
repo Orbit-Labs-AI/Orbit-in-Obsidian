@@ -71,7 +71,7 @@ export default implement(inboxModule, context => {
       async openInbox(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(inboxView);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "inbox.open", text: ["Agent 想给你看看收件箱", "Your agent wants to show you the inbox"], action: { label: ["打开收件箱", "Open the inbox"], onPress: open }, lasting: true });
+        toast(ui.here, { key: "inbox.open", text: ["Agent 想给你看看收件箱", "Your agent wants to show you the inbox"], action: { label: ["打开收件箱", "Open the inbox"], onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
     },

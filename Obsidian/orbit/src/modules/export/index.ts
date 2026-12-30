@@ -93,7 +93,7 @@ export default implement(exportModule, async context => {
         if (!loaded) await loadOptions();
         if (module.pdf.unloaded) return { shown: "here" };
         const open = () => quick ? module.quick(files[0]!) : module.open(files, format ?? undefined, chosen.length === 1 ? chosen[0] : undefined);
-        if (by.agent) { toast(ui.here, { key: "export.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true }); return { shown: "offered" }; }
+        if (by.agent) { toast(ui.here, { key: "export.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true, arrives: true }); return { shown: "offered" }; }
         void open();
         return { shown: "here" };
       },

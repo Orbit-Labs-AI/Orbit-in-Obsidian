@@ -31,7 +31,7 @@ export function door(context: Context, closed: (path: string) => boolean): Pick<
         return { shown: "here" };
       }
       toast(ui.here, {
-        key: "search.offer", text: ["Agent 想给你看搜索结果。", "Your agent has a search to show you."],
+        key: "search.offer", arrives: true, text: ["Agent 想给你看搜索结果。", "Your agent has a search to show you."],
         action: { label: ["查看", "Show"], onPress: () => showSearch(ui, { ...input, words: input.words ?? "" }) },
       });
       return { shown: "offered" };
@@ -40,7 +40,7 @@ export function door(context: Context, closed: (path: string) => boolean): Pick<
       const open = () => showPlace(context, input, closed);
       if (!by.agent) return { shown: "here", exact: await open() };
       toast(context.use(screens).here, {
-        key: "search.offer", text: ["Agent 想给你看找到的位置。", "Your agent found a passage to show you."],
+        key: "search.offer", arrives: true, text: ["Agent 想给你看找到的位置。", "Your agent found a passage to show you."],
         action: { label: ["打开", "Open"], onPress: open },
       });
       return { shown: "offered", exact: false };

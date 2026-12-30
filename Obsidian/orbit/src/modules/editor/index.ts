@@ -341,7 +341,7 @@ export default implement(editorModule, context => {
             else { closed = true; draftRefreshers.delete(refresh); }
           };
           if (by.agent) {
-            toast(ui.here, { key: "editor.open-drafts", text: draftWords.offered, action: { label: draftWords.open, onPress: open }, lasting: true });
+            toast(ui.here, { key: "editor.open-drafts", text: draftWords.offered, action: { label: draftWords.open, onPress: open }, lasting: true, arrives: true });
             return { shown: "offered" as const };
           }
           open();
