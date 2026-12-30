@@ -1,5 +1,5 @@
 import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient, type ReplyWait } from "../../contracts/message.ts";
-import { recipientKeys } from "../../contracts/message-records.ts";
+import { addressKeys, dedupeRecipients } from "../../contracts/message-records.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -30,7 +30,7 @@ export const words = {
   invite: ["邀请共同发送", "Invite co-senders"],
   askHint: ["选中的成员可以阅读这条消息，你可以查看谁还没回复。", "People you ask can read the message. You can see whose reply is still pending."],
   inviteHint: ["受邀者可以阅读这条消息，亲自确认后才会列为发送者。", "Invitees can read this message. They appear as senders only after they confirm."],
-  confirmFirst: ["设备尚未确认。请先确认设备，或发给所有人。", "No confirmed device yet. Confirm it first, or write to everyone."],
+  afterConfirmation: ["设备尚未确认，确认后就能收到。", "No confirmed device yet. It reaches them once you confirm one."],
   noReplyNeeded: ["无需回复", "No reply needed"],
   noInvites: ["不邀请共同发送者", "No co-senders"],
   askedNames: ["请 {who} 回复", "Ask {who} to reply"],
@@ -148,7 +148,7 @@ export function mineOf(workspace: "solo" | "team", me: string, identity?: Identi
 export function myWaits(
   row: Pick<Message, "message" | "$">, person: string, look: Pick<Eye, "get">, identity?: IdentityReads,
 ): readonly ReplyWait[] {
-  return recipientKeys(person, identity?.listed?.(row.$.made)).flatMap(id => {
+  return addressKeys(person, identity?.listed?.(row.$.made)).flatMap(id => {
     const wait = look.get(replyWaits, waitOf(row.message, id));
     return wait && (id === person || identity?.listed?.(wait.$.made)?.get(id) === person) ? [wait] : [];
   });
@@ -281,7 +281,8 @@ export function recipientWords(one: Recipient, made: Message["$"]["made"], ctx: 
 }
 
 export function recipientsWords(row: Pick<Message, "to" | "asWritten" | "$">, ctx: NamingContext): Words {
-  const parts: Words[] = row.to.map(one => recipientWords(one, row.$.made, ctx));
+  const recipients = dedupeRecipients(row.to, false, ctx.identity?.listed?.(row.$.made));
+  const parts: Words[] = recipients.map(one => recipientWords(one, row.$.made, ctx));
   const raw = row.asWritten?.to?.map(one => one.trim()).filter(Boolean) ?? [];
   if (raw.length) {
     const joinedZh = raw.join("、");

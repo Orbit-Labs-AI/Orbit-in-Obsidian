@@ -8,7 +8,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { By, Context, Eye, Key } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
-import { confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { confirmCounts, invitedSenders, messageProof, replyWaitCounts } from "./proof.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { bodyStart, clip, messageConcern, mineOf, myWaits, noteTitle } from "./words.ts";
 
@@ -69,7 +69,7 @@ export function waitsInInbox(
     if (myWaits(row, by.person, look, identity).some(wait =>
       wait.status === "waiting" && replyWaitCounts(row, wait, identity, workspace))) return true;
   }
-  return (row.coSenders ?? []).some(one => {
+  return invitedSenders(row, identity).some(one => {
     const matches = by.agent
       ? one.to === "agent" && mine(one.person, row.$.made) && one.agent === by.agent.id
       : one.to === "person" && mine(one.person, row.$.made);

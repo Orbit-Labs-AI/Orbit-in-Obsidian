@@ -15,8 +15,9 @@ import {
   ActionRow, Advanced, Button, fill, h, mount, Native, people, Picker, popover, screens, sentence, state, TextField, toast,
   type Language, type Life, type State, type Words,
 } from "../../ui/index.ts";
+import { dedupeRecipients, recipientKey } from "../../contracts/message-records.ts";
 import {
-  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey, somebodies, teamParticipants,
+  defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, somebodies, teamParticipants,
   type RecipientChoice, type TeamChoice,
 } from "./recipients.ts";
 import { nameOfWords, pair, recipientWords, words, type NamingContext } from "./words.ts";

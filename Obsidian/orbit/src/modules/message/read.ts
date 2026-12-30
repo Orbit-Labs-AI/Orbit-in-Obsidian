@@ -10,7 +10,8 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { dedupeRecipients } from "../../contracts/message-records.ts";
+import { acknowledgementCounts, confirmCounts, invitedSenders, messageProof, replyPeople, replyWaitCounts } from "./proof.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
@@ -33,7 +34,7 @@ function toLine(row: Message, read: boolean, identity: IdentityReads | undefined
     length: row.said.text.length,
     from: row.automatic ? null : author ? { person: author.person, agent: author.agent?.id ?? null } : null,
     automatic: row.automatic,
-    to: row.to,
+    to: dedupeRecipients(row.to, false, identity?.listed?.(row.$.made)),
     about: itemsOf(row).slice(0, limits.about),
     at: writtenAt(row.$.made),
     until: Number.isFinite(until) ? new Date(until).toISOString() : null,
@@ -230,7 +231,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine, waitCounts, proofCtx));
       const coSenders = alone
         ? []
-        : (row.coSenders ?? []).map(sender => {
+        : invitedSenders(row, idReads).map(sender => {
           const confirmRow = eye.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(sender)));
           return { sender, confirmed: Boolean(confirmRow && confirmCounts(idReads, context.workspace.kind, confirmRow, sender, row.$.made)) };
         });
@@ -241,13 +242,8 @@ export function readOps({ context, register, identity }: ReadDeps) {
         }
         gotIt.sort((a, b) => a.at.localeCompare(b.at) || a.person.localeCompare(b.person));
       }
-      const waitingPeople: { readonly person: typeof gotIt[number]["person"]; readonly status: "waiting" | "replied" | "ended" }[] = [];
-      if (!alone) {
-        for (const wait of eye.all(replyWaits)) {
-          if (wait.message === row.message && waitCounts(wait, row)) waitingPeople.push({ person: wait.person, status: wait.status });
-        }
-        waitingPeople.sort((a, b) => a.person.localeCompare(b.person));
-      }
+      const waitingPeople = alone ? [] : replyPeople(row, eye.all(replyWaits), idReads, context.workspace.kind)
+        .map(({ person, status }) => ({ person, status })).sort((a, b) => a.person.localeCompare(b.person));
       const waitingAgents: { readonly request: import("../../contracts/agent.ts").RequestRow["request"]; readonly state: string }[] = [];
       for (const req of eye.all(requests)) {
         if (req.on.includes(row.message)) waitingAgents.push({ request: req.request, state: req.state });

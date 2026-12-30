@@ -10,7 +10,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx } from "../../kernel/index.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
 import { replyWaitCounts } from "./proof.ts";
-import { dedupeRecipients, recipientKey } from "./recipients.ts";
+import { dedupeRecipients, recipientKey } from "../../contracts/message-records.ts";
 import { deriveTitle, mayWithdrawBy, messageConcern, mineOf, myWaits } from "./words.ts";
 
 export interface WriteDeps {
@@ -453,7 +453,9 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         const waitKey = waitOf(row.message, target);
         tx.change(replyWaits, waitKey, { status: nextStatus, endedBy: tx.by.person, at });
       }
-      return { message: row.message, ended: targets.sort() };
+      const listed = identity()?.listed?.(row.$.made);
+      const ended = dedupeRecipients(targets.map(person => ({ to: "person" as const, person })), false, listed);
+      return { message: row.message, ended: ended.map(one => one.person).sort() };
     },
 
     setDraft(tx: Tx, input: Of<typeof setDraft.input>) {

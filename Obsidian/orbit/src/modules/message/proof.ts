@@ -1,4 +1,5 @@
 import type { IdentityReads, RecordProof } from "../../contracts/identity.ts";
+import { dedupeRecipients, type Message, type ReplyWait } from "../../contracts/message-records.ts";
 import { isCreditedTo, proofOf, type CreditContext } from "../../shared/record-credit.ts";
 import type { ProofStamp } from "../../shared/record-proof.ts";
 
@@ -6,6 +7,9 @@ export type StampedRow = { readonly $: { readonly made: ProofStamp; readonly las
 
 export const messageProof = (row: StampedRow | null | undefined, context: CreditContext): RecordProof | undefined =>
   row ? proofOf([row.$.made, row.$.last], context) : undefined;
+
+export const invitedSenders = (row: Message, identity?: IdentityReads) =>
+  dedupeRecipients(row.coSenders ?? [], false, identity?.listed?.(row.$.made));
 
 export const confirmCounts = (
   identity: IdentityReads | undefined,
@@ -56,3 +60,13 @@ export const replyWaitCounts = (
   }
   return true;
 };
+
+export function replyPeople(message: Message, waits: Iterable<ReplyWait>, identity: IdentityReads | undefined, workspace: "solo" | "team") {
+  const people = new Map<string, ReplyWait>();
+  for (const wait of waits) {
+    if (wait.message !== message.message || !replyWaitCounts(message, wait, identity, workspace)) continue;
+    const id = identity?.listed?.(wait.$.made)?.get(wait.person) ?? wait.person;
+    if (!people.has(id) || wait.status === "waiting") people.set(id, wait);
+  }
+  return [...people.values()];
+}

@@ -12,7 +12,7 @@ import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay, stampText } from "../../shared/day.ts";
 import { h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { acknowledgementCounts, confirmCounts, invitedSenders, messageProof, replyPeople, replyWaitCounts } from "./proof.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { discoverTeamRecipients, teamParticipants } from "./recipients.ts";
 import { waitsInInbox } from "./waiting.ts";
@@ -304,7 +304,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords([words.waitingAgentsLine[0].replace("{n}", String(activeAgents.length)), words.waitingAgentsLine[1].replace("{n}", String(activeAgents.length))]) });
         }
         const pendingCo = !alone && !row.$.made.old
-          ? (row.coSenders ?? []).find(one => one.to === "person" && mine(one.person, row.$.made) && !confirmedFor(one))
+          ? invitedSenders(row, idReads).find(one => one.to === "person" && mine(one.person, row.$.made) && !confirmedFor(one))
           : undefined;
         if (pendingCo) {
           lines.push({ words: nameOfWords(words.coSenderPending) });
@@ -315,7 +315,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           lines.push({ words: nameOfWords(words.askingYouToReply) });
         }
         const pendingPeople = !alone
-          ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting" && replyWaitCounts(row, w, idReads, stay.workspace.kind)).map(w => w.person)
+          ? replyPeople(row, stay.all(replyWaits), idReads, stay.workspace.kind).filter(w => w.status === "waiting").map(w => w.person)
           : [];
         if (pendingPeople.length > 0) {
           const names = pendingPeople.map(p => stay.nameOf(p));
@@ -450,7 +450,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         if (of === "from" && stay.workspace.kind === "team" && row.coSenders?.length) {
           const base = senderWords(row, ctx);
           const idReads = identity();
-          const confirmed = row.coSenders.filter((one: CoSender) => {
+          const confirmed = invitedSenders(row, idReads).filter((one: CoSender) => {
             const confirm = stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)));
             return Boolean(confirm && confirmCounts(idReads, stay.workspace.kind, confirm, one, row.$.made));
           });
