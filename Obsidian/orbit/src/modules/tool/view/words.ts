@@ -74,10 +74,10 @@ const KNOWN_AGENTS: Readonly<Record<string, Words>> = {
 };
 
 /** What nobody can take back afterwards. */
-const FOR_GOOD: ReadonlySet<Reason> = new Set<Reason>(["deletes", "leaves", "irreversible"]);
+const FOR_GOOD: ReadonlySet<Reason> = new Set<Reason>(["deletes", "leaves", "irreversible", "writes"]);
 
 const REASON_ORDER: readonly Reason[] = [
-  "deletes", "leaves", "irreversible", "private", "rights", "limits", "link", "kind",
+  "deletes", "leaves", "irreversible", "writes", "private", "rights", "limits", "link", "kind",
 ];
 
 export const agentLabel = (id: string): Words => KNOWN_AGENTS[id] ?? [id, id];

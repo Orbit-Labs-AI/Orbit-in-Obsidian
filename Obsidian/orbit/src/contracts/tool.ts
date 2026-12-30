@@ -66,6 +66,7 @@ export const asksBecause = {
   limits: { zh: "会改变 Agent 可以做什么或花多少钱", en: "It changes what the agent can do or spend" },
   link: { zh: "这项修改来自外部链接", en: "An external link requests this change" },
   irreversible: { zh: "这项修改不能完整撤销", en: "This change cannot be undone in full" },
+  writes: { zh: "会在这个仓库里写入一个文件，Orbit 不能撤销", en: "It writes a file into this vault, which Orbit can’t take back" },
 } as const satisfies Record<string, Name>;
 export type Reason = keyof typeof asksBecause;
 

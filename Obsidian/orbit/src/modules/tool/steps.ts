@@ -215,7 +215,7 @@ export class Changes implements Steps {
   #reasons(work: Work, { operation, preview, reversible }: Pick<Prepared, "operation" | "reversible"> & { preview?: Preview }): Reason[] {
     const { run, origin, conversation } = work.proposal, required: Reason[] = [];
     if (operation.agent === "asks") required.push("kind");
-    if (operation.does === "reach" && operation !== patchNote) required.push("leaves");
+    if (operation.does === "reach" && operation !== patchNote) required.push(operation.intoVault ? "writes" : "leaves");
     else if (!reversible) required.push(preview?.destroys ? "deletes" : "irreversible");
     if (this.#context.workspace.kind === "team" && !preview?.private && (work.privateRead || this.#context.use(agentEntry).drew(run))) required.push("private");
     return reasonsFor(this.#context.own, { agent: run.by.agent!.id, operation: operation.id, origin, conversation }, required);

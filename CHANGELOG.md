@@ -37,7 +37,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - Somebody you haven’t confirmed appears with the name they gave, or as an unconfirmed device, and with your local time. The button that confirms devices is there from the start and says what is missing.
 - While a received change waits for your decision, its own action is the main one and **Sync now** becomes an icon.
 - Setting up a team workspace keeps the Git address on one line. While Orbit asks who uses a device, no notice repeats the question.
-- When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead.
+- When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead. For an export of references or a canvas it says that a file is written into this vault, not that something leaves Orbit.
 - When adding a memory, use **Add details** to set a start or end date. The dates stay out of the way until you set them.
 - The template picker marks the selected template with a check, aligns blank counts on the right and previews text without Markdown syntax.
 - In a page or dialog search, the same button clears the words first and closes the field when it is empty, just like Escape.
