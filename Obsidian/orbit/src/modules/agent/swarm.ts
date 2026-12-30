@@ -29,6 +29,13 @@ export function endsOf(rows: readonly SwarmPartRow[], session: string, why: Why 
   return pending ? [{ part: pending.part, state: "stopped" }] : [];
 }
 
+export function resumeRefusal(root: { readonly state: string; readonly until: string } | undefined, now: number): Why | null {
+  if (!root) return "changed";
+  if (root.state === "stopped") return "changed";
+  if (Date.parse(root.until) <= now) return "expired";
+  return null;
+}
+
 export function rowsOf(look: Pick<Eye, "get">, root: RequestKey): SwarmPartRow[] {
   const rows: SwarmPartRow[] = [];
   for (let slot = 0; slot < crewLimits.maxParts; slot++) {
@@ -45,6 +52,7 @@ interface Job extends Part {
   readonly input: Start;
   readonly shared: boolean;
   readonly worker: PartWorker;
+  readonly place: Place;
   readonly stop: AbortController;
   running: boolean;
   late: boolean;
@@ -101,15 +109,33 @@ export class Swarm {
         await this.#save({ part: row.part, run: runOf(row.part), state: "failed", why: "interrupted" });
       } else if (row.state === "waiting") {
         workers ??= await crew();
-        const worker = workers.get(row.agent);
-        if (!worker || !row.prompt.trim() || !this.#context.get(requests, row.root)) {
-          await this.#save({ part: row.part, run: runOf(row.part), state: "stopped" });
+        const worker = workers.get(row.agent), root = this.#context.get(requests, row.root);
+        const input = { root: row.root, parent: row.parent, agent: row.agent, title: row.title, prompt: row.prompt, ...row.model != null && { model: row.model }, ...row.thinking != null && { thinking: row.thinking } };
+        let stop = new AbortController();
+        let reason: Why | null = null, allowed = !!worker && !!row.prompt.trim() && !!root;
+        if (!allowed) reason = null;
+        else {
+          const refusal = resumeRefusal(root, this.#context.now());
+          if (refusal) reason = refusal;
+          else {
+            try {
+              const place: Place = row.place === "own-chat" || row.place == null ? row.place as Place : row.place as Key;
+              if (!worker!.permits(input, { shared: await this.#sharedAt(row.agent, row.part, place, stop.signal) })) reason = "changed";
+            } catch (error) {
+              if (!(error instanceof Refusal)) throw error;
+              reason = isWhy(error.code) ? error.code : "changed";
+            }
+          }
+        }
+        if (!allowed || reason) {
+          stop.abort();
+          await this.#save(reason ? { part: row.part, run: runOf(row.part), state: "stopped", why: reason } : { part: row.part, run: runOf(row.part), state: "stopped" });
         } else {
-          const stop = new AbortController();
           jobs.set(row.part, {
-            part: row.part, request: row.request, depth: row.depth, root: row.root, session: row.session, worker, stop, running: false, late: false,
-            shared: await this.#sharedAt(row.agent, row.part, row.place ?? undefined, stop.signal),
-            input: { root: row.root, parent: row.parent, agent: row.agent, title: row.title, prompt: row.prompt, ...row.model != null && { model: row.model }, ...row.thinking != null && { thinking: row.thinking } },
+            part: row.part, request: row.request, depth: row.depth, root: row.root, session: row.session, worker: worker!, stop, running: false, late: false,
+            place: row.place === "own-chat" || row.place == null ? row.place as Place : row.place as Key,
+            shared: await this.#sharedAt(row.agent, row.part, row.place === "own-chat" || row.place == null ? row.place as Place : row.place as Key, stop.signal),
+            input,
           });
         }
       }
@@ -184,8 +210,10 @@ export class Swarm {
     try {
       await progress(input.title);
       signal.throwIfAborted();
-      const live = this.#lives.get(root), place: PartPlace = { shared: job.shared };
-      if (!worker.permits(input, place)) throw crewCannot("not-trusted");
+      const rootRow = this.#context.get(requests, root), refusal = resumeRefusal(rootRow, this.#context.now());
+      if (refusal) throw new Refusal(refusal, reasons[refusal]);
+      const place: PartPlace = { shared: await this.#sharedAt(input.agent, part, job.place, signal) };
+      if (!worker.permits(input, place)) throw new Refusal("changed", reasons.changed);
       const result = await worker.work({ ...input, root, request, run, depth, place, signal, progress, ...this.#branch(root, request) });
       await updates;
       if (!result.text.trim() || result.text.length > 200_000) throw crewCannot("unbounded");
@@ -207,6 +235,17 @@ export class Swarm {
       this.#context.work.once(`end-parts:${root}`, "now", async () => {
         for (const update of updates) await this.#save(update);
         for (const job of this.#jobs.values()) if (retired.includes(job.root)) { job.stop.abort(); this.#jobs.delete(job.part); }
+      });
+    });
+  }
+
+  erased(tx: Tx, roots: readonly RequestKey[]): void {
+    for (const job of [...this.#jobs.values()]) if (roots.includes(job.root)) { job.stop.abort(); this.#jobs.delete(job.part); }
+    const rows = rowsOf(tx, roots[0]!).filter(row => roots.includes(row.root) && running(row));
+    if (!rows.length) return;
+    tx.onSaved(() => {
+      this.#context.work.once(`erased-parts:${roots.join(",")}`, "now", async () => {
+        for (const row of rows) await this.#save({ part: row.part, run: runOf(row.part), state: "stopped" });
       });
     });
   }
@@ -255,7 +294,7 @@ export class Swarm {
       }, { key: keyOf(root, rows.length) });
       tx.onSaved(() => {
         if (this.#lives.get(root) !== live || live.signal.aborted) return;
-        this.#jobs.set(part, { part, request, depth, root, session: this.#session, worker, input, shared: live.shared, running: false, late: false, stop: new AbortController() });
+        this.#jobs.set(part, { part, request, depth, root, session: this.#session, worker, place: live.place, shared: live.shared, input, running: false, late: false, stop: new AbortController() });
         this.#next();
       });
       return { part, request, depth };

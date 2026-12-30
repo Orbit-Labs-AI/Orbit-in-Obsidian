@@ -282,7 +282,7 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
     const jobs = parts.value.filter(part => part.root === request).sort((a, b) => a.$.made.n - b.$.made.n);
     const progress = jobs.length ? partRows(jobs, totalCost(jobs), part => act(request, press => stay.call(stopPart, { part }, { press }))) : null;
-    if (row.answer === on && on.startsWith("comment:")) return answer?.state === "placed" ? [...below(request), progress] : [];
+    if (row.answer === on && on.startsWith("comment:")) return answer?.state === "placed" ? below(request) : [];
     if (!done && !missed && is === "answered" && ["placed", "undone"].includes(answer?.state ?? "placed")) return progress ? [progress] : [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));

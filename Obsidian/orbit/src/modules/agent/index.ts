@@ -222,7 +222,7 @@ export default implement(agentModule, async context => {
             removed++;
           }
         }
-        if (forgotten.length) answers.forget(forgotten);
+        if (forgotten.length) { answers.forget(forgotten); runs.swarm.erased(tx, forgotten); }
         return { removed };
       },
     },

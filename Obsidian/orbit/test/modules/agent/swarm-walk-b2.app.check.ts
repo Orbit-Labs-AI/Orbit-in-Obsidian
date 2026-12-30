@@ -44,6 +44,8 @@ try {
       const mineAfter = (await c.partsRows()).filter(r => r.agent === "claude" || r.agent === "codex");
       const rootAfter = (await c.requestRows()).find(r => r.request === mineAfter[0]?.root);
 
+      await c.hand.run(() => (window as any).app.commands.executeCommandById("orbit:comment.open-list"));
+      await new Promise(done => setTimeout(done, 800));
       await c.openThreadWith("B2MARK");
       await c.hand.picture("b2-1-after-restart-before-unfold");
       await c.unfoldSwarm();

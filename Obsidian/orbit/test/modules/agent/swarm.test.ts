@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { atOnce, crewRefusals, listParts, startPart, stopPart, swarmDialog, swarmParts, updatePart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
 import { collaborationPages } from "../../../src/modules/config/collaboration-pages.ts";
 import { partRows } from "../../../src/modules/agent/swarm-view.ts";
-import { endsOf } from "../../../src/modules/agent/swarm.ts";
+import { endsOf, resumeRefusal } from "../../../src/modules/agent/swarm.ts";
 import { digest, Refusal } from "../../../src/kernel/index.ts";
 import { Bench, reply } from "./bench.ts";
 
@@ -121,4 +121,12 @@ test("a root interrupted by the app leaving closes its working parts as interrup
     { part: "part:c", run: `run:${digest("part:c")}`, state: "failed", why: "interrupted" },
   ]);
   assert.deepEqual(endsOf(rows, "now", null), [{ part: "part:a", state: "stopped" }]);
+});
+
+test("a waiting part does not resume for a stopped, erased or expired request", { tags: ["agent.swarm"] }, () => {
+  const until = "2026-12-30T10:00:00.000Z", now = Date.parse("2026-12-30T09:00:00.000Z");
+  assert.equal(resumeRefusal({ state: "failed", until }, now), null);
+  assert.equal(resumeRefusal({ state: "stopped", until }, now), "changed");
+  assert.equal(resumeRefusal(undefined, now), "changed");
+  assert.equal(resumeRefusal({ state: "failed", until: "2026-12-30T08:00:00.000Z" }, now), "expired");
 });

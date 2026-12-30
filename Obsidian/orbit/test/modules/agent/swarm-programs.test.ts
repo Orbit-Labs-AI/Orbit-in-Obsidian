@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { BUILT_IN, requests, requestsBy } from "../../../src/contracts/agent.ts";
+import { BUILT_IN, purgeRequests, requests, requestsBy } from "../../../src/contracts/agent.ts";
 import { createQuestion } from "../../../src/contracts/alphaino.ts";
 import { answering, answers } from "../../../src/contracts/answer.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
-import { atOnce, connectProgram, listParts, listPrograms, maxMinutes, programPaths, scanPrograms, startPart, stopPart, swarmParts, type Assignment, type ProgramKind } from "../../../src/contracts/crew.ts";
+import { atOnce, connectProgram, disconnectProgram, listParts, listPrograms, maxMinutes, programPaths, scanPrograms, startPart, stopPart, swarmParts, type Assignment, type ProgramKind } from "../../../src/contracts/crew.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
@@ -61,7 +61,7 @@ async function reopen(at: Lab): Promise<void> {
 
 const versions: Readonly<Record<ProgramKind, string>> = { claude: "2.1.358 (Claude Code)", codex: "codex-cli 0.180.0", agy: "1.6.5", pi: "1.12.0" };
 const enc = new TextEncoder(), dec = new TextDecoder();
-async function scripted(t: TestContext): Promise<{ at: Lab; seen: Seen[]; acts(act: string, answer?: string): void }> {
+async function scripted(t: TestContext): Promise<{ at: Lab; seen: Seen[]; setComputer(flag: boolean): void; acts(act: string, answer?: string): void }> {
   const fake = createFakeProcesses({ signal: new AbortController().signal, maxConcurrent: 4 });
   const seen: Seen[] = [];
   let act = "", answer = "Seven buoys.";
@@ -102,7 +102,8 @@ async function scripted(t: TestContext): Promise<{ at: Lab; seen: Seen[]; acts(a
   const notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
   const at = new Lab({ notes, more: [...parts, toolPart] }), setup = at.device.setup;
-  at.device.setup = () => { const base = setup.call(at.device); return { ...base, services: [...base.services!, offer(processes, fake.service)] }; };
+  let onComputer = true;
+  at.device.setup = () => { const base = setup.call(at.device); return { ...base, services: [...base.services!, ...onComputer ? [offer(processes, fake.service)] : []] }; };
   await at.open();
   withPlans(at);
   t.after(async () => { await at.device.close(); await fake.dispose(); });
@@ -110,7 +111,7 @@ async function scripted(t: TestContext): Promise<{ at: Lab; seen: Seen[]; acts(a
   await at.soon(at.orbit.me.call(scanPrograms, {}, press(at)));
   const { out } = await at.soon(at.orbit.me.call(listPrograms, {}));
   for (const kind of ["claude", "codex"] as const) await at.soon(at.orbit.me.call(connectProgram, { kind, notice: out.programs.find(one => one.kind === kind)!.notice.id }, press(at)));
-  return { at, seen, acts(next: string, text = "Seven buoys.") { act = next; answer = text; } };
+  return { at, seen, setComputer(flag: boolean) { onComputer = flag; }, acts(next: string, text = "Seven buoys.") { act = next; answer = text; } };
 }
 
 test("a root hands two parts to Claude Code and Codex: each gets its brief alone, and their answers and costs are joined", { tags: ["agent.swarm", "agent.programs"] }, async t => {
@@ -340,4 +341,63 @@ test("a waiting part that goes on after a restart answers with its question", { 
   await until(at, "the waiting part answered", () => rowsOf(at, root).some(row => row.agent === "codex" && row.state === "answered"), 8_000);
   assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why, row.result]), [["claude", "failed", "interrupted", null], ["codex", "answered", null, "Seven buoys."]]);
   assert.equal(seen.find(one => one.kind === "codex")!.input, RINGS);
+});
+
+test("after a restart a waiting part does not begin when its program is no longer connected, and says why", { tags: ["agent.swarm", "agent.programs"] }, async t => {
+  const { at, seen, acts } = await scripted(t);
+  acts("hangs");
+  await at.soon(at.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 1 } }, press(at)));
+  let turns = 0;
+  at.door.play = sent => {
+    if (++turns === 1) { sent.bytes(piece([call("one", BUOYS, "claude"), call("two", RINGS, "codex")])); return sent.end(); }
+    sent.say("First done.");
+    sent.end();
+  };
+  const first = await askRoot(at, "Count the buoys and the rings", "disconnected"), root = first.ask.request;
+  await until(at, "one part at work and one waiting", () => { const rows = rowsOf(at, root); return seen.length === 1 && rows.length === 2 && rows.some(row => row.state === "working") && rows.some(row => row.state === "waiting"); });
+  await at.soon(at.orbit.me.call(disconnectProgram, { kind: "codex" }));
+  await reopen(at);
+  await until(at, "the waiting part closed", () => rowsOf(at, root).some(row => row.agent === "codex" && row.state === "stopped"), 5_000);
+  assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why]), [["claude", "failed", "interrupted"], ["codex", "stopped", "changed"]]);
+  assert.equal(seen.filter(one => one.kind === "codex").length, 0);
+});
+
+test("erasing a request ends its waiting parts and starts none of them", { tags: ["agent.swarm", "agent.programs"] }, async t => {
+  const { at, seen, acts } = await scripted(t);
+  acts("hangs");
+  await at.soon(at.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 1 } }, press(at)));
+  let turns = 0;
+  at.door.play = sent => {
+    if (++turns === 1) { sent.bytes(piece([call("one", BUOYS, "claude"), call("two", RINGS, "codex")])); return sent.end(); }
+    sent.say("First done.");
+    sent.end();
+  };
+  const first = await askRoot(at, "Count the buoys and the rings", "purged"), root = first.ask.request;
+  await until(at, "one part at work and one waiting", () => { const rows = rowsOf(at, root); return seen.length === 1 && rows.length === 2 && rows.some(row => row.state === "working") && rows.some(row => row.state === "waiting"); });
+  await at.soon(at.orbit.me.call(purgeRequests, { requests: [root] }, { press: at.orbit.press(), expect: at.orbit.me.get(requests, root)!.$.revision }));
+  await until(at, "parts closed", () => rowsOf(at, root).length === 2 && rowsOf(at, root).every(row => !["waiting", "working", "publishing"].includes(row.state)), 5_000);
+  await at.pass(100);
+  assert.equal(at.orbit.me.get(requests, root), undefined);
+  assert.ok(rowsOf(at, root).every(row => row.state === "stopped"));
+  assert.equal(seen.filter(one => one.kind === "codex").length, 0);
+});
+
+test("a window without this device's process service (a read-only second window) does not begin a resumed part", { tags: ["agent.swarm", "agent.programs"] }, async t => {
+  const { at, seen, setComputer, acts } = await scripted(t);
+  acts("hangs");
+  await at.soon(at.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 1 } }, press(at)));
+  let turns = 0;
+  at.door.play = sent => {
+    if (++turns === 1) { sent.bytes(piece([call("one", BUOYS, "claude"), call("two", RINGS, "codex")])); return sent.end(); }
+    sent.say("First done.");
+    sent.end();
+  };
+  const first = await askRoot(at, "Count the buoys and the rings", "second-window"), root = first.ask.request;
+  await until(at, "one part at work and one waiting", () => { const rows = rowsOf(at, root); return seen.length === 1 && rows.length === 2 && rows.some(row => row.state === "working") && rows.some(row => row.state === "waiting"); });
+  acts("", "Seven buoys.");
+  setComputer(false);
+  await reopen(at);
+  await until(at, "the waiting part closed", () => rowsOf(at, root).some(row => row.agent === "codex" && row.state === "stopped"), 5_000);
+  assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why]), [["claude", "failed", "interrupted"], ["codex", "stopped", null]]);
+  assert.equal(seen.filter(one => one.kind === "codex").length, 0, "a window without the process service starts no program");
 });
