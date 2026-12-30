@@ -282,14 +282,21 @@ export function openWaitingOperation(
       const ui = context.use(screens);
       const show = () => {
         if (controller.toggle()) return;
-        const stay = ui.stay(context.signal);
-        openDialog(ui.here, ui.host.life, {
+        const ground = ui.here;
+        let drawList: (() => Child) | undefined;
+        openDialog(ground, ui.host.life, {
           key: "review.panes.list",
           title: WORDS.title,
           width: "medium",
           start: {},
           surface: "review.open-list",
-          draw: form => drawReviewPaneList(context, reads, names, stay, ui, form.layer.life, ui.here, { firstPane: true })(),
+          draw: ({ layer }) => {
+            if (!drawList) {
+              const stay = ui.stay(AbortSignal.any([context.signal, layer.life.signal]));
+              drawList = drawReviewPaneList(context, reads, names, stay, ui, layer.life, ground);
+            }
+            return drawList();
+          },
         });
       };
       if (eye.by.agent) {
