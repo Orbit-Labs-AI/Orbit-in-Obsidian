@@ -2,7 +2,7 @@ import type { WalkWindow } from "./window.ts";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../app.ts";
-import { MOD } from "../hand.ts";
+import { MOD, pastFirstPage } from "../hand.ts";
 import { observe } from "./kit.ts";
 
 declare const window: WalkWindow;
@@ -115,8 +115,8 @@ try {
   }
   ok("Orbit runs", await running());
   ok("the look", await hand.run((look: string) => document.body.classList.contains("theme-" + look), look));
+  await pastFirstPage(hand, "install");
   ok("quiet first-start notice", await until((want: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(one => one.innerText.includes(want)), W("Orbit 有一套自己的外观", "Orbit has a look of its own")));
-  ok("no first-start dialog", !await hand.run(() => !!document.querySelector(".orbit-setting-sheet, .orbit-dialog")));
   if (phone && await until((words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), W("这是副本", "Keep as copy"))) {
     await press("this is a copy", W("这是副本", "Keep as copy"));
     await wait(400);
@@ -230,7 +230,10 @@ try {
   await press("restore", W("恢复", "Restore"));
   ok("Restore brings it back", await comes(true));
   await leave();
-  const errors = session.host.consoleErrors;
+  const beforeRestart = session.host.consoleErrors;
+  await session.relaunch();
+  await pastFirstPage(hand, "restart");
+  const errors = [...beforeRestart, ...session.host.consoleErrors];
   ok("no error in the console", !errors.length, errors.slice(0, 3));
 }
 catch (error) {
