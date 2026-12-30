@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { requests, stopRequest } from "../../../src/contracts/agent.ts";
-import { below, commentOf, createComment } from "../../../src/contracts/comment.ts";
+import { below, commentOf, comments, createComment, deleteComment, threads } from "../../../src/contracts/comment.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
 import { allow, send } from "../../../src/contracts/delivery.ts";
 import { updateAgent } from "../../../src/contracts/identity.ts";
 import { dailyRemote } from "../../../src/contracts/crew.ts";
-import { Refusal, settingsParts, updateSettings, type Line } from "../../../src/kernel/index.ts";
+import { runSteps, toolModule, undoSteps } from "../../../src/contracts/tool.ts";
+import { questions, Refusal, settingsParts, updateSettings, type Line } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { remoteWords } from "../../../src/modules/mention/question.ts";
 import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { createHarness, NOTE_BODY } from "../comment/wired.ts";
 import { agent, Mac, note, pair, text } from "./pair.ts";
 
 async function progress(t: TestContext, mac: Mac, language: "en" | "zh" = "en", key = "sending") {
@@ -127,6 +131,32 @@ test("a broken signature is counted in Advanced, never attributed to the author 
   assert.equal((await bob.state(request)).state, "unheard");
 });
 
+test("a local agent can delete its own comment without a question and the person can undo the deletion", { tags: ["agent.rules", "tool.changes", "comment.delete"] }, async t => {
+  const h = await createHarness({ extra: modules.filter(({ of }) => of === toolModule) });
+  t.after(() => h.dispose());
+  const path = "Notes/Harbour.md";
+  h.services.files.put(path, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  const { world, device: { orbit } } = h, { me } = orbit;
+  await world.finish(orbit.part(toolModule.id).start());
+  const { out: { file } } = await world.finish(me.call(ensureFile, { path }));
+  const local = orbit.as({ person: me.me, agent: { id: agent } }, "agent");
+  const { out: { comment, thread } } = await world.finish(local.call(createComment, {
+    on: { item: file }, text: "Tide table",
+  }, { key: "post-comment" }));
+  const expect = [me.get(comments, comment)!.$.revision, me.get(threads, thread)!.$.revision];
+  const { out } = await world.finish(local.call(runSteps, {
+    steps: [{ operation: deleteComment.id, input: { comment }, expect }],
+  }, { key: "remove-comment" }));
+  assert.equal(out.state, "done");
+  assert.equal([...me.all(questions)].length, 0);
+  assert.ok(!me.get(comments, comment));
+  const restored = await world.finish(me.call(undoSteps, { plan: out.plan }, { press: orbit.press() }));
+  assert.equal(restored.out.back, 1);
+  assert.equal(me.get(comments, comment)?.comment, comment);
+});
+
 test("agent permissions distinguish local tool changes from remote replies and decisions only people can make", { tags: ["agent.rules"] }, async t => {
   const { alice } = await pair(t);
   const stay = alice.orbit.stay(alice.orbit.me, alice.orbit.me.signal);
@@ -137,8 +167,8 @@ test("agent permissions distinguish local tool changes from remote replies and d
   await alice.rest();
   const local = lines.find(line => line.kind === "row" && line.id === "agent.only-answers");
   assert.ok(local?.kind === "row");
-  assert.match(local.what.en, /tools.*reversible.*ask.*delet.*undone.*device.*shared.*private/i);
-  assert.match(local.what.zh, /工具.*可撤销.*删除.*无法撤销.*设备.*私密.*共享.*确认/);
+  assert.match(local.what.en, /tools.*changes that can be undone.*including deletions.*ask.*can’t be undone.*device.*shared.*private/i);
+  assert.match(local.what.zh, /工具.*可撤销.*包括可以恢复的删除.*无法撤销.*设备.*私密.*共享.*确认/);
   assert.match(local.what.en, /votes, approvals and conclusions.*people/i);
   assert.match(local.what.zh, /投票、批准和结论.*人/);
   const notice = lines.find(line => line.kind === "row" && line.what.en.includes("AlphainO"));
