@@ -473,7 +473,11 @@ export class Stage {
     await this.hand.run((width: number) => { (window as any).app.workspace.rightSplit.setSize(width); }, sidebar);
     await this.hand.until("the line with the model", (chat: string) => document.querySelector<HTMLElement>(chat)?.innerText.includes("Claude"), chat);
     await this.still();
-    await this.hand.clickOn(chat + " .cm-content");
+    return this.followUp(words);
+  }
+
+  async followUp(words: string): Promise<Asking> {
+    await this.hand.clickOn(CHAT + " .cm-content");
     await this.hand.type(words);
     await this.still();
     await this.hand.key("Enter", "Enter", 13);
