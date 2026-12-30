@@ -1,7 +1,7 @@
 import { openSettings } from "../../contracts/config.ts";
 import { policyChanged, privateFolder } from "../../contracts/guard.ts";
 import {
-  approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, handOverDialog, handOverMaintainers, heldConfigChanged,
+  approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInvite, earlierTeamNotice, handOverDialog, handOverMaintainers, heldConfigChanged,
   pinSignersOp, pluginBuildDialog, protectedPathsDialog, protectionLimits, type ApprovedBuild,
   signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
@@ -69,6 +69,8 @@ const teamLines = (names: PersonNames): Lines => (stay, show) => {
             lines.push({ kind: "state", id: "begin", tone: "warn", name: oneStep,
               act: { opens: beginTeamDialog, name: confirmStart } });
           }
+        } else if (s.earlierMaintainers?.length) {
+          lines.push({ kind: "todo", id: "earlier-team", says: earlierTeamNotice(s.earlierMaintainers) });
         } else if (!s.verified && !s.diverged) {
           const says = s.waitingForRoster === "team"
             ? { en: "Waiting for the team’s maintainer list to sync to this device.", zh: "正在等待团队的维护者名单同步到这台设备。" }
