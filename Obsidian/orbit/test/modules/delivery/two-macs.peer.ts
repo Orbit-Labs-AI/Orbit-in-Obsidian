@@ -885,7 +885,7 @@ async function readNotices(): Promise<string[]> {
 }
 
 function findSourcesNotice(notices: readonly string[], dialogText: string): string | null {
-  const pattern = /(?:sources?.{0,50}(?:not|couldn['’]t|could not|unable|failed)|Orbit-Ob\/private|Update Orbit \.gitignore rules|private folder|无法(?:保存|记录).{0,16}(?:来源|依据)|未能(?:保留|记录).{0,16}(?:来源|依据))/i;
+  const pattern = /(?:Could not keep the sources|sources?.{0,50}(?:not|couldn['’]t|could not|unable|failed)|Orbit-Ob\/private|Update Orbit \.gitignore rules|private folder|未能记下回答的依据|无法(?:保存|记录).{0,16}(?:来源|依据)|未能(?:保留|记录).{0,16}(?:来源|依据))/i;
   for (const text of notices) if (pattern.test(text)) return text;
   for (const line of dialogText.split(/\r?\n/)) if (pattern.test(line)) return line.trim();
   return null;
