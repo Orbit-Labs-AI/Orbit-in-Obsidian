@@ -247,7 +247,7 @@ test("an unidentified note hides counts and writing, leads to the former device 
   const visits: string[] = [];
   const device = (source: string, former: boolean): DeviceRow => ({
     source, former, name: source, form: "computer", code: "123456", is: "waiting", whose: null, person: former ? "me" : "lin",
-    stoppedBy: [], knowsMe: false, removedMe: false, removedBefore: false, elsewhere: [], lastSeen: null,
+    stoppedBy: [], knowsMe: false, removedMe: false, removedBefore: false, remembered: former, elsewhere: [], lastSeen: null,
   });
   let setWaiting!: (waiting: boolean) => void;
   const of = contract({ id: "identity", operations: { listDevices, openIdentity }, signals: [identityChanged] });

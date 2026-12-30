@@ -548,7 +548,7 @@ export const patterns: readonly Proof[] = [
     tags: ["comment.side-view"],
     async run({ screen }) {
       await screen.run(() => {
-        orbit.settings.language.value = "zh";
+        orbit.speak("zh");
         orbit.stand("proof-thread", () => orbit.h(orbit.Page, { title: ["春季预算", "Spring budget"] }, [
           orbit.h(orbit.ProofMark, { mode: "line", proof: { state: "unproven", why: "unsigned", device: "d", deviceName: null, signer: null, person: null } }),
           orbit.h(orbit.Native, { mount(el) { el.hidden = true; el.parentElement!.classList.add("orbit-comment-drawer"); } }),
