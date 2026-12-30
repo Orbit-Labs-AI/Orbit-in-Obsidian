@@ -174,10 +174,10 @@ export default implement(guardModule, (context, caller) => {
   let founding = !!maintainersPart.snapshot().founders?.length;
   let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context, founding);
   let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
-  const current = () => {
+  const current = (notified = false) => {
     const team = context.newest(settings), local = context.newest(deviceSettings), prot = context.newest(protectedRules);
     const resolving = !!maintainersPart.snapshot().founders?.length;
-    if (team !== teamStamp || local !== localStamp || prot !== protStamp || founding !== resolving) {
+    if (notified || team !== teamStamp || local !== localStamp || prot !== protStamp || founding !== resolving) {
       founding = resolving;
       rules = policy(context, founding);
       teamStamp = team;
@@ -206,7 +206,7 @@ export default implement(guardModule, (context, caller) => {
   }));
   context.defer(() => stopAccess());
   const refresh = () => {
-    const updated = current();
+    const updated = current(true);
     if (JSON.stringify(updated) === JSON.stringify(announced)) return;
     announced = updated;
     changed();

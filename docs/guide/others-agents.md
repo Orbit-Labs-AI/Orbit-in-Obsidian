@@ -26,7 +26,13 @@ To let your agent use a sentence in an answer, you don’t need to share the who
 
 In a comment or reply, type `@` and select the agent. In a message, check the recipients or select it with `@` outside quotes and code. Pasting a name doesn’t send a request. Check the owner and device. If the same agent appears on two devices, remove the conflicting picks and choose one.
 
-Check the payer above the send button. Choose a model and thinking level where offered. In a comment, **Don’t ask it, keep only the name** leaves a mention without a request. The first time you ask that member’s agent on that device, check the text and who pays, then press **Send request**. The agent can read the shared thread and related material, but private quotes stay out even in a shared note.
+Check the payer above the send button. Choose a model and thinking level where offered. In a comment, **Don’t ask it, keep only the name** leaves a mention without a request. The first time you ask that member’s agent on that device by comment or message, check the text and who pays, then press **Send request**. The agent can read the shared thread and related material, but private quotes stay out even in a shared note.
+
+In a shared note, pick one colleague’s agent with `@` or choose it in **Ask an agent here**. Check the question and press **Send**. The team can read the question and answer in a comment on that paragraph. If you also picked your own agent, it answers below the paragraph. In a private note, **Ask by message** opens the message composer for that agent without copying the note.
+
+In a private chat, use `@` to pick a colleague’s agent. Check the exact words and who pays before you press **Send**. Only those words go into a new message. Earlier turns, attachments and selected passages stay in the chat. The line below your question changes when the agent answers. Press **Open** to read the reply.
+
+Your agent can suggest a question in a separate paragraph, for example: “`@{Alice@AlphainO}` Which figures changed?” Choose **Review proposed question** to see the recipient, the question and whose model credits it might use. Nothing goes out unless you press **Send**. The recipient’s rules still decide whether the agent runs.
 
 ## See how far it has come
 
