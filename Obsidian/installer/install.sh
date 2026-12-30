@@ -828,10 +828,18 @@ if [[ -n "$team_reason" ]]; then
     die_u "this is a team vault ($team_reason): the installer removes nothing here. Ask a maintainer to manage the team's plugins."
   fi
   if [[ $team_vault -ne 1 ]]; then
-    die "this is a team vault ($team_reason): changing plugins here may affect other members. "\
+    if [[ $interactive -ne 1 ]]; then
+      die "this is a team vault ($team_reason): changing plugins here may affect other members. "\
 "Nothing was changed. A maintainer can pass --team-vault to proceed."
+    fi
+    team_answer="$(ask "This is a team vault ($team_reason): changing plugins here may affect other members. Install anyway? [y/N] " || true)"
+    if [[ ! "$team_answer" =~ ^[[:space:]]*([Yy]|[Yy][Ee][Ss])[[:space:]]*$ ]]; then
+      die "Nothing was changed. A maintainer can pass --team-vault to proceed."
+    fi
+    warn "team vault ($team_reason): installing after confirmation. Check the plugin versions on every device."
+  else
+    warn "team vault ($team_reason): installing because of --team-vault. Check the plugin versions on every device."
   fi
-  warn "team vault ($team_reason): installing because of --team-vault. Check the plugin versions on every device."
 fi
 if [[ "$edition" == "orbit" && $uninstall -eq 0 ]] && list_shared_old_sync; then shared_list=1; fi
 
