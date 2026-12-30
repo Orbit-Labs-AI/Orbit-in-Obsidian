@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { buildWorkers, packWorker } from "../../../scripts/build.ts";
@@ -9,7 +10,7 @@ import { Hand, installWith, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const providers = new StandInProviders();
 const server = await providers.serve();
 

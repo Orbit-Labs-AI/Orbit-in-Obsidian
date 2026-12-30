@@ -660,3 +660,32 @@ test("Windows backslash paths and encoded local URIs behind a scheme word are re
   const prose = assertIdempotent("Scale app:name% to 50% and keep file:main.ts.", undefined, "prose with percent signs");
   strictEqual(prose.text, "Scale app:name% to 50% and keep file:main.ts.");
 });
+
+test("a resolved anchor destination or web label never hides leaks in its outer token", { tags: ["export.redact"] }, () => {
+  const ways: Ways = {
+    embed: ref => ref.note === "PartFile" ? "file:" : null,
+    link: ref => ref.heading ? "#myheading" : null,
+    inside: () => ways,
+  };
+  const res = outgo("[see ![[PartFile]]///Users/alice/secret.txt](#MyHeading)", ways);
+  assertValid(res, "spliced local uri under heading link");
+  ok(!/file:|Users|alice|secret/i.test(res.text), res.text);
+  ok(res.text.includes("#myheading"), res.text);
+  const wrap = outgo("[![[good-pic.png]] [<!-- -->[Private/Secret]]](https://example.com)", {
+    along: ref => ref.target === "good-pic.png" ? "note.assets/good-pic.png" : null,
+    link: () => null,
+  });
+  assertValid(wrap, "web link wrapping exported picture");
+  ok(!/Private/.test(wrap.text), wrap.text);
+  ok(wrap.text.includes("https://example.com"), wrap.text);
+});
+
+test("a settled primary link definition still claims its label so a duplicate private definition cannot break references", { tags: ["export.redact"] }, () => {
+  const res = outgo("[see][pic]\n\n[pic]: good-pic.png\n%%x%%\n[pic]: Private/Secret.md", {
+    along: ref => ref.target === "good-pic.png" ? "note.assets/good-pic.png" : null,
+  });
+  assertValid(res, "duplicate private definition");
+  ok(res.text.includes("[see][pic]"), res.text);
+  ok(!res.text.includes("Private/Secret"), res.text);
+  ok(res.text.includes("[pic]: note.assets/good-pic.png"), res.text);
+});
