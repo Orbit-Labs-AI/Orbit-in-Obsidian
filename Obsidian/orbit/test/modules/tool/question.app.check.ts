@@ -165,7 +165,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
 
     await startRun("r1", "walk-r1", [
       { operation: "task.create", input: { title: "Ask the harbour office about the fee" } },
-      { operation: "task.create", input: { title: "Check the tide table of 2027" } },
+      { operation: "task.create", input: { title: "Check the tide table of 2027", due: "2027-05-01" } },
       {
         operation: "docmodel.patch",
         input: {
@@ -271,14 +271,34 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
       const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
       const labels = boxes.map(b => b.closest("label")?.innerText.trim() ?? "");
       const diffText = dialog.querySelector<HTMLElement>(".orbit-diff")?.innerText ?? "";
-      return { labels, diffText, hasDeclaredField: dialog.innerText.includes("What is to be done") };
+      return {
+        labels,
+        diffText,
+        repeatsTitle: dialog.innerText.includes("What is to be done"),
+        hasDueField: dialog.innerText.includes("2027-05-01"),
+      };
     });
     assert.equal(details.labels.length, 3);
     assert.ok(details.labels.every(l => l.length > 0), `every checkbox has a screen-reader label: ${JSON.stringify(details.labels)}`);
-    assert.equal(details.hasDeclaredField, true, "declared field label from task.create schema is shown");
+    assert.equal(details.repeatsTitle, false, "verbatim title from task.create is not repeated below its sentence");
+    assert.equal(details.hasDueField, true, "other declared fields from task.create remain shown");
     assert.ok(details.diffText.includes("by how much is open"), `diff shows incoming words: ${details.diffText}`);
     await checkDialogOverflow("unfolded-1100-en-light");
     await hand.picture("3-unfolded-1100-en-light");
+    await setView(1100, 800, "zh", false);
+    await hand.until("zh unfolded", () => document.querySelector(".orbit-dialog-title")?.textContent?.includes("AlphainO想要"));
+    const zhUnfolded = await hand.run(() => {
+      const text = document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "";
+      return { repeatsTitle: text.includes("要做什么"), hasDue: text.includes("2027-05-01") };
+    });
+    assert.equal(zhUnfolded.repeatsTitle, false, "Chinese dialog does not repeat verbatim title");
+    assert.equal(zhUnfolded.hasDue, true, "Chinese dialog keeps other declared fields");
+    await checkDialogOverflow("unfolded-1100-zh-light");
+    await hand.picture("unfolded-1100x800-zh-light");
+    await setView(390, 844, "zh", true);
+    await checkDialogOverflow("unfolded-390-zh-dark");
+    await hand.picture("unfolded-390x844-zh-dark");
+    await setView(1100, 800, "en", false);
 
     await hand.reach("untick step 2", () => document.querySelectorAll<HTMLElement>('.orbit-dialog .orbit-checkbox-row')[1]);
     await hand.until("chosen synced to [1,3]", () => {

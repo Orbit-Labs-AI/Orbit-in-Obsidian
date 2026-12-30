@@ -681,8 +681,12 @@ export class GitCarrier implements Carrier, Transport {
     const old = this.#opened;
     this.#opened = undefined;
     if (!old) return;
-    try { await old.exchange.leave(); }
-    finally { try { await old.release(); } finally { await old.repo.dispose(); } }
+    try { this.#apply(true); }
+    catch (failure) { this.#show(this.#says(this.#run ? failure : new Trouble("unguarded"))); }
+    finally {
+      try { await old.exchange.leave(); }
+      finally { try { await old.release(); } finally { await old.repo.dispose(); } }
+    }
   }
 
   #says(error: unknown): CarrierState {
