@@ -90,14 +90,10 @@ export function taskProof(look: Pick<Look, "wrote">, row: Task, context: ProofCo
   return recordProof(taskStamps(look, row), { workspace: context.workspace, private: false, identity: proofChecker(context.identity) });
 }
 
-export const ownDeviceWrite = (wrote: Pick<Wrote, "by" | "device" | "old">, device: string, person: string): boolean =>
-  !wrote.old && wrote.device === device && (wrote.by?.person === person || wrote.by?.person === "me");
-
 const recordStamp = (wrote: Wrote): boolean => wrote.act !== undefined || wrote.key !== undefined || wrote.old !== undefined;
 
-function keepsProof(wrote: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, device: string, person: string, secret?: boolean): boolean {
+function keepsProof(wrote: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, secret?: boolean): boolean {
   if (workspace === "solo" || secret) return true;
-  if (ownDeviceWrite(wrote, device, person)) return true;
   const proof = stampProof(wrote, { workspace, identity, private: secret });
   return proof.state === "proven" || (Boolean(wrote.old) && proof.why === "old");
 }
@@ -113,13 +109,12 @@ export function proofWho(
   if (workspace === "solo" || options.private || typeof identity?.proof !== "function") return base;
   return (id, wrote, role) => {
     if (!recordStamp(wrote)) return base(id, wrote, role);
-    return keepsProof(wrote, workspace, identity, device, me, options.private) ? base(id, wrote, role) : null;
+    return keepsProof(wrote, workspace, identity, options.private) ? base(id, wrote, role) : null;
   };
 }
 
-export function isMakerStamp(made: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, device: string, person: string, secret?: boolean): boolean {
+export function isMakerStamp(made: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, secret?: boolean): boolean {
   if (workspace === "solo" || secret) return true;
   if (typeof identity?.proof !== "function") return true;
-  if (ownDeviceWrite(made, device, person)) return true;
   return stampProof(made, { workspace, identity, private: secret }).state === "proven";
 }

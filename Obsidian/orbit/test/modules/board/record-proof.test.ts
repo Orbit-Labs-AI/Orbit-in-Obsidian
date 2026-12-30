@@ -3,6 +3,8 @@ import { after, before, describe, test, type TestContext } from "node:test";
 import type { BoardView } from "../../../src/contracts/board.ts";
 import type { TaskKey } from "../../../src/contracts/task.ts";
 import { proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
+import { isMakerStamp, proofWho } from "../../../src/modules/board/proof.ts";
+import type { Wrote } from "../../../src/shared/held.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -117,12 +119,26 @@ test("an unproven foreign author is not resolved in board rows, while a proven o
   ok(shown.items.some(item => item.askedBy !== null));
 });
 
-test("a saved view made by an unproven foreign name is neither changed nor deleted, while a proven or own-device one is", () => {
+test("a saved view made by an unproven name is neither changed nor deleted, while a proven one is, even from the same device", () => {
   const made = (device: string) => ({ view: "board-view:1", name: "Mine", shared: false, $: { revision: "r", private: false, made: { act: "a", n: 1, by: { person: "alice" }, device }, last: { act: "a", n: 1, by: { person: "alice" }, device } } });
   const by = { person: "alice" };
   const view = made("phone") as never;
   strictEqual(mayChange(view, by, { workspace: "team", me: "alice", device: "mac", identity: { proof: proofStandIn("unproven") } }), false);
   strictEqual(mayChange(view, by, { workspace: "team", me: "alice", device: "mac", identity: { proof: proofStandIn("proven") } }), true);
   const own = made("mac") as never;
-  strictEqual(mayChange(own, by, { workspace: "team", me: "alice", device: "mac", identity: { proof: proofStandIn("unproven") } }), true);
+  strictEqual(mayChange(own, by, { workspace: "team", me: "alice", device: "mac", identity: { proof: proofStandIn("unproven") } }), false);
+  strictEqual(mayChange(own, by, { workspace: "team", me: "alice", device: "mac", identity: { proof: proofStandIn("proven") } }), true);
+});
+
+test("proofWho and isMakerStamp credit no unproven or mismatched stamp on my own device and person", () => {
+  const spoof: Wrote = { act: "a.spoof", device: "mac", by: { person: "alice" } };
+  const unproven = { proof: proofStandIn("unproven") };
+  const mismatch = { proof: proofStandIn({ state: "unproven", why: "mismatch" }) };
+  const proven = { proof: proofStandIn("proven") };
+  strictEqual(isMakerStamp(spoof, "team", unproven), false);
+  strictEqual(isMakerStamp(spoof, "team", mismatch), false);
+  strictEqual(isMakerStamp(spoof, "team", proven), true);
+  strictEqual(proofWho("team", "alice", "mac", unproven)("alice", spoof), null);
+  strictEqual(proofWho("team", "alice", "mac", mismatch)("alice", spoof), null);
+  strictEqual(proofWho("team", "alice", "mac", proven)("alice", spoof), "alice");
 });

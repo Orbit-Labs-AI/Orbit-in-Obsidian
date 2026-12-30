@@ -73,7 +73,7 @@ const isMaker = (row: SavedView, by: By, { workspace, me, device, identity }: Vi
   if (workspace === "solo") return by.person === me;
   const made = row.$.made;
   if (!made.by || by.person !== identities(workspace, me, device, { old: true })(made.by.person, made)) return false;
-  return isMakerStamp(made, workspace, identity, device, by.person, Boolean(row.$.private));
+  return isMakerStamp(made, workspace, identity, Boolean(row.$.private));
 }
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
