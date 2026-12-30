@@ -241,7 +241,7 @@ export class Swarm {
 
   erased(tx: Tx, roots: readonly RequestKey[]): void {
     for (const job of [...this.#jobs.values()]) if (roots.includes(job.root)) { job.stop.abort(); this.#jobs.delete(job.part); }
-    const rows = rowsOf(tx, roots[0]!).filter(row => roots.includes(row.root) && running(row));
+    const rows = roots.flatMap(root => rowsOf(tx, root)).filter(row => roots.includes(row.root) && running(row));
     if (!rows.length) return;
     tx.onSaved(() => {
       this.#context.work.once(`erased-parts:${roots.join(",")}`, "now", async () => {

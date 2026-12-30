@@ -6,10 +6,12 @@ import { BUILT_IN, purgeRequests, requests, requestsBy } from "../../../src/cont
 import { createQuestion } from "../../../src/contracts/alphaino.ts";
 import { answering, answers } from "../../../src/contracts/answer.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
-import { atOnce, connectProgram, disconnectProgram, listParts, listPrograms, maxMinutes, programPaths, scanPrograms, startPart, stopPart, swarmParts, type Assignment, type ProgramKind } from "../../../src/contracts/crew.ts";
+import { atOnce, connectProgram, disconnectProgram, listParts, listPrograms, maxMinutes, programPaths, scanPrograms, startPart, stopPart, swarmParts, updatePart, type Assignment, type ProgramKind, type SwarmPartRow } from "../../../src/contracts/crew.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
-import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { digest, offer, Orbit, updateSettings, type Context, type Module, type Of, type Tx } from "../../../src/kernel/index.ts";
+import { Swarm } from "../../../src/modules/agent/swarm.ts";
+type UpdateInput = Of<typeof updatePart.input>;
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { piece } from "../alphaino/door.ts";
@@ -400,4 +402,37 @@ test("a window without this device's process service (a read-only second window)
   await until(at, "the waiting part closed", () => rowsOf(at, root).some(row => row.agent === "codex" && row.state === "stopped"), 5_000);
   assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why]), [["claude", "failed", "interrupted"], ["codex", "stopped", null]]);
   assert.equal(seen.filter(one => one.kind === "codex").length, 0, "a window without the process service starts no program");
+});
+
+test("a batch purgeRequests of two roots stops and clears the prompts of parts under every root", { tags: ["agent.swarm", "agent.programs"] }, async () => {
+  const rootA = "request:root-a" as const, rootB = "request:root-b" as const;
+  const rows = new Map<string, SwarmPartRow>(), saved: UpdateInput[] = [];
+  for (const [root, slot] of [[rootA, 0], [rootA, 1], [rootB, 0], [rootB, 1]] as const) {
+    const part = `part:${digest(JSON.stringify([root, slot]))}` as SwarmPartRow["part"];
+    rows.set(part, { part, root, parent: root, request: `request:sub-${root}-${slot}`, run: null, depth: 1, agent: "codex", title: "T", prompt: "Keep this brief", state: slot === 0 ? "working" : "waiting", activity: "", why: null, cost: null, result: null, session: "s1", startedAt: "2026-12-30T00:00:00.000Z", endedAt: null, model: null, thinking: null, place: null, name: null } as unknown as SwarmPartRow);
+  }
+  const context = {
+    work: {
+      once: (_key: string, _lane: string, run: () => unknown) => { void run(); },
+      run: async (_options: unknown, run: (caller: { call(operation: unknown, input: UpdateInput): Promise<unknown> }) => unknown) => run({
+        call: async (_operation: unknown, input: UpdateInput) => {
+          saved.push(input);
+          const row = rows.get(input.part)!;
+          rows.set(input.part, { ...row, state: input.state ?? row.state, prompt: input.state ? "" : row.prompt });
+        },
+      }),
+    },
+  } as unknown as Context;
+  const swarm = new Swarm(context, "s1");
+  const tx = {
+    get: (_of: unknown, key: string) => rows.get(key),
+    onSaved: (run: () => void) => { run(); },
+  } as unknown as Tx;
+  swarm.erased(tx, [rootA, rootB]);
+  await new Promise(done => setImmediate(done));
+  assert.equal(saved.length, 4);
+  for (const row of rows.values()) {
+    assert.equal(row.state, "stopped", `row of ${row.root} is stopped`);
+    assert.equal(row.prompt, "", `row of ${row.root} loses its prompt`);
+  }
 });
