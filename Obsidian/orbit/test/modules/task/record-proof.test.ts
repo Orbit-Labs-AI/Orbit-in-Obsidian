@@ -2,6 +2,10 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { identityReads, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
 import { listChanges } from "../../../src/contracts/detail.ts";
+import { listBoard } from "../../../src/contracts/board.ts";
+import { listWaiting } from "../../../src/contracts/inbox.ts";
+import { listReminders } from "../../../src/contracts/calendar.ts";
+import { localDay, addDays } from "../../../src/shared/day.ts";
 import { createTask, deleteTask, getTask, listDeleted, listTasks, nameOfAssignee, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -54,20 +58,28 @@ async function pair() {
 const proofFor = (rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined }) => ({ proof: proofStandIn(wrote => rule.answer(wrote)) });
 
 test("a listed assignee can submit once confirmed by the assigner; both names count once", { tags: ["task.permission", "task.acceptance"] }, async t => {
-  const { writer, phone, key } = await listedPair(t);
+  const { writer, phone, key } = await listedPair(t, true);
+  const day = localDay(writer.clock.now());
   const make = async (people: string[]) => (await writer.press(createTask, {
-    title: "Proofread", editing: "asker", assignees: people.map(person => ({ to: "person" as const, person })),
+    title: "Proofread", due: addDays(day, 1), editing: "asker", assignees: people.map(person => ({ to: "person" as const, person })),
   })).tasks[0] as TaskKey;
   const task = await make([key]), both = await make([key, phone.person]);
   const names = async (task: TaskKey) => (await phone.orbit.me.call(getTask, { task })).out.assignees.rows.map(a => a.person);
   await phone.copy(writer);
+  const mine = async () => (await phone.orbit.me.call(listBoard, { of: "task", start: "mine" })).out.rows.some(row => row.kind === "item" && row.id === task);
   deepStrictEqual(await names(task), [key]);
+  strictEqual(await mine(), false);
   const submit = () => phone.press(submitTask, { tasks: [task], report: "Checked" });
   await rejects(submit, { code: "not-allowed" });
   await writer.trust(phone, key);
   await phone.copy(writer);
   deepStrictEqual(await names(task), [phone.person]);
   deepStrictEqual(await names(both), [phone.person]);
+  strictEqual(await mine(), true);
+  const filtered = await phone.orbit.me.call(listBoard, { of: "task", start: "all", view: { filters: { assignees: [phone.person] } } });
+  ok(filtered.out.rows.some(row => row.kind === "item" && row.id === task));
+  ok((await phone.orbit.me.call(listReminders, { day })).out.reminders.some(r => r.item === task));
+  ok((await phone.orbit.me.call(listWaiting, {})).out.entries.some(e => e.item === task));
   await submit();
   await writer.copy(phone);
   strictEqual((await writer.orbit.me.call(getTask, { task })).out.said?.words, "Checked");

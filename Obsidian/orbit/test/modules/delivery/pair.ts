@@ -48,6 +48,7 @@ export class Mac {
   provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
   messages = false;
+  boards = false;
   passages = false;
   /** Whether its log is signed as on a real device; whom a message counts for hangs on it. */
   signs = false;
@@ -80,6 +81,7 @@ export class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
+      ...this.boards ? modules.filter(({ of }) => of.id === "board" || of.id === "calendar") : [],
       ...this.messages ? modules.filter(({ of }) => messageParts.includes(of.id)).map(part => this.passages && part.of === anchorStand.of ? anchorStand : part) : this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         ...this.passages && { anchors: () => engine },
@@ -142,10 +144,11 @@ export class Mac {
   }
 }
 
-export async function listedPair(t: TestContext) {
+export async function listedPair(t: TestContext, boards = false) {
   const writer = new Mac("Writer", 41), phone = new Mac("Phone", 42);
   for (const mac of [writer, phone]) {
     mac.messages = mac.signs = true;
+    mac.boards = boards;
     await mac.open();
     t.after(() => mac.orbit.close());
   }
