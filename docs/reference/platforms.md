@@ -33,7 +33,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`embed`](embed.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
 | [`export`](export.md) | 17 | 7 | 10 | 0 |
-| [`flow`](flow.md) | 2 | 2 | 0 | 0 |
+| [`flow`](flow.md) | 6 | 6 | 0 | 0 |
 | [`forge`](forge.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1065 | 879 | 186 | 0 |
+| Total | 1069 | 883 | 186 | 0 |
 
 ## Differences by module
 

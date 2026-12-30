@@ -42,7 +42,8 @@
 | [`embed`](embed.zh-CN.md) | 嵌入条目 | 让任务、决策和讨论直接出现在正文里，标题和状态随时更新。 | [`detail`](detail.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 可开关 | 9 全平台，2 有差异 |
 | `events` | 事件流 | 按每台设备的顺序告知已经发生的事，读者可以从上次的位置继续。 | [`runtime`](runtime.zh-CN.md) | — | 2 全平台 |
 | [`export`](export.zh-CN.md) | 导出 | 把笔记变成好看的 PDF、Word 和 Markdown，会变化的部分固定为导出时的样子。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 7 全平台，10 有差异 |
-| [`flow`](flow.zh-CN.md) | 自动化 | 某件事发生时，自动请你的 Agent 处理。 | [`agent`](agent.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 2 全平台 |
+| [`flow`](flow.zh-CN.md) | 流程与自动化 | 带批准关口的流程模板、紧急豁免与声明式规则，以及发生某件事时自动请你的 Agent 处理。 | [`agent`](agent.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 6 全平台 |
+| [`flow-gate`](flow-gate.zh-CN.md) | 项目关口守卫 | 即使流程界面被停用，也让已绑定模板的项目守住任务完成、项目结束和笔记发布。 | — | 始终启用 | — |
 | [`forge`](forge.zh-CN.md) | GitHub | 查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。 | [`auth`](auth.zh-CN.md)、[`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 34 全平台，4 有差异 |
 | [`genui`](genui.zh-CN.md) | 交互块 | 笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。 | [`component`](component.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 9 全平台 |
 | [`git`](git.zh-CN.md) | Git | 用 Git 同步或单独备份，查看保存的版本与工作树。 | [`guard`](guard.zh-CN.md)、`host`、[`sync`](sync.zh-CN.md) | 可开关 | 27 有差异 |

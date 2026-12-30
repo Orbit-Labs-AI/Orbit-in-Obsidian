@@ -33,7 +33,7 @@
 | [`embed`](embed.zh-CN.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
 | [`export`](export.zh-CN.md) | 17 | 7 | 10 | 0 |
-| [`flow`](flow.zh-CN.md) | 2 | 2 | 0 | 0 |
+| [`flow`](flow.zh-CN.md) | 6 | 6 | 0 | 0 |
 | [`forge`](forge.zh-CN.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.zh-CN.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.zh-CN.md) | 27 | 0 | 27 | 0 |
@@ -71,7 +71,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
-| 合计 | 1065 | 879 | 186 | 0 |
+| 合计 | 1069 | 883 | 186 | 0 |
 
 ## 各模块平台差异
 
