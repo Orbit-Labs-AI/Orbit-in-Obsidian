@@ -235,8 +235,10 @@ test("push attestations fail when replayed onto a different base or blob OID, wh
     work: { breathe: async () => {}, run: async () => {} },
   } as unknown as Context;
 
+  let isProven = true;
   const fakeHere = {
     enforced: () => true,
+    isProven: () => isProven,
     maintains: (person: string) => person === "alice",
     maintained: (stamp: { by?: { person: string; agent?: unknown } }) => !!stamp.by && !stamp.by.agent && stamp.by.person === "alice",
     maintainersList: () => ["alice"],
@@ -273,21 +275,26 @@ test("push attestations fail when replayed onto a different base or blob OID, wh
     },
   });
 
-  const exactAllowed = await inspector.receive([makeMoving({})], signal);
-  assert.equal(exactAllowed.length, 0);
+  isProven = false;
+  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: ["Finance/Budget.md"] });
+  assert.equal(inspector.mayResume(), false);
+  isProven = true;
+  assert.deepEqual([inspector.mayResume(), inspector.mayResume()], [true, false]);
 
-  const wrongBase = await inspector.receive([makeMoving({ parent: "different-parent" })], signal);
+  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: [] });
+
+  const { against: wrongBase } = await inspector.receive([makeMoving({ parent: "different-parent" })], signal);
   assert.equal(wrongBase.length, 1);
   assert.equal(wrongBase[0]!.author, null);
 
-  const wrongBlob = await inspector.receive([makeMoving({ commitAfter: "tampered-blob" })], signal);
+  const { against: wrongBlob } = await inspector.receive([makeMoving({ commitAfter: "tampered-blob" })], signal);
   assert.equal(wrongBlob.length, 1);
   assert.equal(wrongBlob[0]!.author, null);
 
-  const sshAllowed = await inspector.receive([makeMoving({ parent: "other-parent", sshAuthor: "carol" })], signal);
+  const { against: sshAllowed } = await inspector.receive([makeMoving({ parent: "other-parent", sshAuthor: "carol" })], signal);
   assert.equal(sshAllowed.length, 0);
 
-  const sshDeniedBackdated = await inspector.receive([makeMoving({
+  const { against: sshDeniedBackdated } = await inspector.receive([makeMoving({
     parent: "other-parent",
     at: Date.parse("1999-01-01T00:00:00Z"),
     sshAuthor: "bob",

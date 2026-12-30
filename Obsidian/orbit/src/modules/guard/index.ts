@@ -315,7 +315,7 @@ export default implement(guardModule, (context, caller) => {
       rows.push(item);
       held.set(path, item.why);
       counts.set(why, (counts.get(why) ?? 0) + 1);
-      if (prior?.why !== why && why !== "private" && why !== "excluded" && why !== "restore") added.push(item);
+      if (prior?.why !== why && why !== "private" && why !== "excluded" && why !== "restore" && why !== "rights-pending") added.push(item);
     };
     const covered = logs && await preserved(context, logs, signal);
     const reverse = direction === "coming" ? reviews.get("going") : undefined;
@@ -353,9 +353,12 @@ export default implement(guardModule, (context, caller) => {
       const shared = files.filter(file => !held.has(file.path));
       for (const { path } of going ? await going.send(shared, signal) : shared) hold(path, "rights");
     }
-    if (direction === "coming" && expectsAccess && rules.team && going?.receive) {
+    if (direction === "coming" && expectsAccess && rules.team) {
       const shared = files.filter(file => !held.has(file.path));
-      for (const { path } of await going.receive(shared, signal)) hold(path, "incoming-rights");
+      const { against, pending } = await going?.receive?.(shared, signal)
+        ?? { against: [], pending: shared.flatMap(({ path, incoming }) => incoming ? [path] : []) };
+      for (const path of pending) hold(path, "rights-pending");
+      for (const { path } of against) hold(path, "incoming-rights");
     }
     for (const file of files) moves.consider(file, direction, held.get(file.path));
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)

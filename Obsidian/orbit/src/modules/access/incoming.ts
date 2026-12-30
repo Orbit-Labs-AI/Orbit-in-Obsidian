@@ -1,6 +1,6 @@
 import {
   enforceRules, incomingApprovals, localRights, noteCrossings, places, pushAttestations, refusals,
-  type Place, type PlaceMay, type Touch, type Why,
+  type IncomingCheck, type Place, type PlaceMay, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey } from "../../contracts/document.ts";
 import type { IncomingHoldInfo, Moving } from "../../contracts/guard.ts";
@@ -280,8 +280,12 @@ function components(pairs: ReadonlyMap<string, string>, paths: Iterable<string>)
   return groups;
 }
 
+const nothing: IncomingCheck = { against: [], pending: [] };
+
 export interface IncomingInspector {
-  receive(files: readonly Moving[], signal: AbortSignal): Promise<readonly IncomingHoldInfo[]>;
+  receive(files: readonly Moving[], signal: AbortSignal): Promise<IncomingCheck>;
+  /** True once, when what the last check waited for is proven. */
+  mayResume(): boolean;
   info(path: string): IncomingHoldInfo | null;
   clearCache(): void;
 }
@@ -293,7 +297,14 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
   const active = new Map<string, IncomingHoldInfo>();
   const notedCrossings = new Set<string>();
 
+  let isWaiting = false;
+
   const clearCache = () => { cache.clear(); };
+  const mayResume = () => {
+    if (!isWaiting || !here.isProven()) return false;
+    isWaiting = false;
+    return true;
+  };
 
   const isMaintainerNow = (person: string) =>
     person === context.me ? localRights(context, { person }).maintains || here.maintains(person) : here.maintains(person);
@@ -348,12 +359,17 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     return false;
   }
 
-  async function receive(files: readonly Moving[], signal: AbortSignal): Promise<readonly IncomingHoldInfo[]> {
+  async function receive(files: readonly Moving[], signal: AbortSignal): Promise<IncomingCheck> {
     signal.throwIfAborted();
     active.clear();
-    if (context.workspace.kind !== "team" || !here.enforced()) return [];
+    isWaiting = false;
+    if (context.workspace.kind !== "team" || !here.enforced()) return nothing;
     const incomingFiles = files.filter(file => !!file.incoming && !RESERVED.test(file.path));
-    if (!incomingFiles.length) return [];
+    if (!incomingFiles.length) return nothing;
+    if (!here.isProven()) {
+      isWaiting = true;
+      return { against: [], pending: incomingFiles.map(({ path }) => path) };
+    }
 
     const byPath = new Map(incomingFiles.map(file => [file.path, file]));
     const pairs = paired(incomingFiles, new Map());
@@ -417,7 +433,7 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     signal.throwIfAborted();
     const combined = together(pairs, refused);
     const heldRows = [...combined.values()].filter(row => names.has(row.path));
-    if (!heldRows.length) return [];
+    if (!heldRows.length) return nothing;
 
     const groupMap = components(pairs, heldRows.map(row => row.path));
     const heldByPath = new Map(heldRows.map(row => [row.path, row]));
@@ -481,11 +497,12 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
       void context.work.run({ lane: "soon", keys: ["access:crossings"], from: context.own }, turn =>
         turn.call(noteCrossings, { rows: newCrossings.slice(0, 200) })).catch(() => {});
     }
-    return results;
+    return { against: results, pending: [] };
   }
 
   return {
     receive,
+    mayResume,
     info: path => active.get(path) ?? null,
     clearCache,
   };

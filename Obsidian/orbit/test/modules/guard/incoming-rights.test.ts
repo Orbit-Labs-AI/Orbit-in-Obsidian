@@ -11,13 +11,14 @@ import {
 import { guardGit } from "../../../src/contracts/guard-team.ts";
 import { trustDevice } from "../../../src/contracts/identity.ts";
 import {
-  gitCarries, syncChoose, syncCompareHeld, syncHeld, transport,
+  gitCarries, syncChoose, syncCompareHeld, syncHeld, syncStatus, transport,
 } from "../../../src/contracts/sync.ts";
 import {
   files, offer, Orbit, Refusal, updateSettings,
   type FileInfo, type Files, type Module, type Of, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { said } from "../../../src/modules/sync/said.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { GitCarrier } from "../../../src/platform/desktop/git-carrier/index.ts";
 import { device, hash, random } from "../../../src/platform/host/device.ts";
@@ -148,6 +149,8 @@ interface Seat {
   remove(path: string): Promise<void>;
   sync(): Promise<void>;
   onNextBuild(work: () => Promise<void>): void;
+  /** Starts again on the same disk. What is named in `late`, a module or the `roster` read from Git, is there only once its promise is kept. */
+  restart(late?: Readonly<Record<string, Promise<void>>>): Promise<void>;
   press<I, O>(operation: Operation<I, O, never>, input: NoInfer<I>, options?: Options): Promise<O>;
   git(...args: string[]): Promise<string>;
   close(): Promise<void>;
@@ -214,7 +217,7 @@ async function openTeamWorld(
       },
     };
     let beforePush: (() => Promise<void>) | undefined;
-    const carrier = new GitCarrier({
+    const newCarrier = () => new GitCarrier({
       passed(step) {
         if (step !== "built") return;
         const work = beforePush;
@@ -229,9 +232,8 @@ async function openTeamWorld(
     const diskFiles = createDiskFiles(root);
     await diskFiles.refresh();
     const kept = createMemoryKeptVersions(() => time.now());
-    const life = new AbortController();
     const textOf = (bytes: Uint8Array) => Buffer.from(bytes).toString();
-    const host: Host = {
+    const hostWith = (carrier: GitCarrier): Host => ({
       local,
       disk,
       device: dev,
@@ -244,13 +246,13 @@ async function openTeamWorld(
       form: "computer",
       hash,
       random,
-    };
+    });
 
     const workspace = options.solo
       ? { kind: "solo" as const, name: "Solo" }
       : { kind: "team" as const, name: "Team" };
 
-    const firstOrbit = await Orbit.open(kernel(host), TEAM_MODULES, {
+    const firstOrbit = await Orbit.open(kernel(hostWith(newCarrier())), TEAM_MODULES, {
       workspace,
       person,
       language: () => "en",
@@ -267,76 +269,92 @@ async function openTeamWorld(
     await firstOrbit.store.log.settle();
     await firstOrbit.close();
 
-    const carrierRun = carrier.start({
-      brought(list) {
-        void diskFiles.refresh();
-        for (const { path } of list) {
-          if (path.startsWith("Orbit-Ob/")) notifyLog?.(path.slice("Orbit-Ob/".length));
-        }
-      },
-      async join(batch, _, turn) {
-        return Promise.all(batch.map(async ({ path, base, ours, theirs }) => {
-          if (ours.bytes && theirs.bytes) {
-            const combined = merge(path.endsWith(".canvas") ? "canvas" : "note", {
-              base: base && textOf(base),
-              ours: textOf(ours.bytes),
-              theirs: textOf(theirs.bytes),
-            });
-            if (!combined.clashes.length) {
-              const bytes = Buffer.from(combined.text);
-              if (await turn?.land(path, bytes)) return { path, bytes, records: [] };
-            }
+    async function begin(late: Readonly<Record<string, Promise<void>>> = {}) {
+      const life = new AbortController();
+      const carrier = newCarrier(), { team } = carrier;
+      const replay = team.replayMaintainers.bind(team);
+      team.replayMaintainers = async signal => { await late["roster"]; return replay(signal); };
+      const carrierRun = carrier.start({
+        brought(list) {
+          void diskFiles.refresh();
+          for (const { path } of list) {
+            if (path.startsWith("Orbit-Ob/")) notifyLog?.(path.slice("Orbit-Ob/".length));
           }
-          return { path, hold: "clash" as const };
-        }));
-      },
-      proven() {},
-      state() {},
-    }, life.signal);
+        },
+        async join(batch, _, turn) {
+          return Promise.all(batch.map(async ({ path, base, ours, theirs }) => {
+            if (ours.bytes && theirs.bytes) {
+              const combined = merge(path.endsWith(".canvas") ? "canvas" : "note", {
+                base: base && textOf(base),
+                ours: textOf(ours.bytes),
+                theirs: textOf(theirs.bytes),
+              });
+              if (!combined.clashes.length) {
+                const bytes = Buffer.from(combined.text);
+                if (await turn?.land(path, bytes)) return { path, bytes, records: [] };
+              }
+            }
+            return { path, hold: "clash" as const };
+          }));
+        },
+        proven() {},
+        state() {},
+      }, life.signal);
 
-    const orbit = await Orbit.open(kernel(host), TEAM_MODULES, {
-      workspace,
-      person,
-      language: () => "en",
-      environment: { device: "computer", carrier: "git" },
-      services: [
-        ...deviceServices(dev, { name, form: "computer", called: name }),
-        offer(files, diskFiles.service),
-        offer(keptVersions, kept),
-        offer(transport, carrier),
-        ...(!options.solo ? [offer(guardGit, carrier.team)] : []),
-      ],
-    });
-    await orbit.settled;
-    const stopRole = attachRole(orbit, life.signal);
-    for (const id of ["identity", "sync", "guard", "document", "access"]) {
-      await orbit.part(id).start();
+      const orbit = await Orbit.open(kernel(hostWith(carrier)), TEAM_MODULES.map(one => ({ ...one, load: async () => { await late[one.of.id]; return one.load(); } })), {
+        workspace,
+        person,
+        language: () => "en",
+        environment: { device: "computer", carrier: "git" },
+        services: [
+          ...deviceServices(dev, { name, form: "computer", called: name }),
+          offer(files, diskFiles.service),
+          offer(keptVersions, kept),
+          offer(transport, carrier),
+          ...(!options.solo ? [offer(guardGit, team)] : []),
+        ],
+      });
+      await orbit.settled;
+      const stopRole = attachRole(orbit, life.signal);
+      for (const id of ["identity", "sync", "guard", "document", "access"]) if (!late[id]) await orbit.part(id).start();
+      await orbit.still();
+      return { orbit, carrier, async close() {
+        stopRole();
+        await orbit.close();
+        life.abort();
+        await carrierRun;
+      } };
     }
-    await orbit.still();
 
-    let closed = false;
+    let live = await begin(), closed = false;
     const seat: Seat = {
       name,
       person,
       root,
       key: dev.key!,
-      orbit,
-      carrier,
+      get orbit() { return live.orbit; },
+      get carrier() { return live.carrier; },
       diskFiles,
       async write(path, text) {
         await mkdir(dirname(join(root, path)), { recursive: true });
         await writeFile(join(root, path), text, "utf8");
         await diskFiles.refresh();
-        carrier.touched(path);
+        live.carrier.touched(path);
       },
       read: path => readFile(join(root, path), "utf8").catch(() => null),
       async remove(path) {
         await rm(join(root, path), { force: true });
         await diskFiles.refresh();
-        carrier.touched(path, { deleted: true });
+        live.carrier.touched(path, { deleted: true });
       },
       onNextBuild(work) { beforePush = work; },
+      async restart(late) {
+        await live.close();
+        await diskFiles.refresh();
+        live = await begin(late);
+      },
       async sync() {
+        const { orbit, carrier } = live;
         await orbit.still();
         await orbit.store.log.settle();
         await carrier.now(AbortSignal.timeout(15_000));
@@ -345,6 +363,7 @@ async function openTeamWorld(
         await orbit.still();
       },
       async press(operation, input, opts = {}) {
+        const { orbit } = live;
         const res = await orbit.me.call(operation, input, { press: orbit.press(), ...opts });
         await orbit.still();
         await orbit.store.log.settle();
@@ -354,10 +373,7 @@ async function openTeamWorld(
       async close() {
         if (closed) return;
         closed = true;
-        stopRole();
-        await orbit.close();
-        life.abort();
-        await carrierRun;
+        await live.close();
       },
     };
     seats.push(seat);
@@ -773,3 +789,34 @@ test("with rules switched off or in a solo workspace, arriving edits are never h
   assert.equal(await me.read("Notes/Diary.md"), "Solo after\n");
   assert.equal(me.carrier.place("Notes/Diary.md")?.at, "elsewhere");
 });
+
+for (const [whose, proof] of [["the owner's", "identity"], ["a member's", "roster"]] as const) {
+  test("after " + whose + " device restarts, arriving edits wait for the " + proof + " proof before the rules decide", {
+    tags: ["access.enforce", "sync.skipped-files"],
+  }, async t => {
+    const locked = "Finance/Budget.md", open = "Open/Note.md";
+    const { world, alice, carol } = await setupTeam(t, { [locked]: "Original budget\n", [open]: "Original note\n" });
+    await world.warmFolders(alice, "Finance");
+    await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+    await alice.sync();
+    const seat = proof === "identity" ? alice : carol;
+    await seat.sync();
+    await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+      await writeFile(join(dir, locked), "Tampered budget\n", "utf8");
+      await writeFile(join(dir, open), "Better note\n", "utf8");
+    });
+
+    const proven = Promise.withResolvers<void>();
+    await seat.restart({ [proof]: proven.promise });
+    await seat.carrier.now(AbortSignal.timeout(15_000));
+    assert.deepEqual([await seat.read(locked), await seat.read(open)], ["Original budget\n", "Original note\n"]);
+    assert.deepEqual([locked, open].map(path => seat.carrier.place(path)?.why), ["rights-pending", "rights-pending"]);
+    const { out: status } = await seat.orbit.me.call(syncStatus, {});
+    assert.deepEqual([status.held, status.asks, said(status).mark], [2, 0, "waiting"]);
+
+    proven.resolve();
+    for (const end = Date.now() + 10_000; Date.now() < end && await seat.read(open) !== "Better note\n";) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual([await seat.read(locked), await seat.read(open)], ["Original budget\n", "Better note\n"]);
+    assert.equal(seat.carrier.place(locked)?.why, "incoming-rights");
+  });
+}
