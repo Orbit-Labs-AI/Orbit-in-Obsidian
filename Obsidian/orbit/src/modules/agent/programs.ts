@@ -219,7 +219,7 @@ export class Programs {
         : standing({ kind, status, connected, signIn, version }, usable && !connected && !!row?.agreed),
       act: !usable ? "check" : connected ? null : "choose",
       executable: now?.executable ?? null, why: now?.why ?? null, checkedAt: now?.checkedAt ?? null,
-      models: !usable ? [] : plan ? now!.models : [{ model: OWN_MODEL, name: OWN_MODEL, levels: [...levels.length ? levels : now!.models[0]?.levels ?? []], blocked: null }, ...now!.models],
+      models: !usable ? [] : plan ? now!.models : [{ model: OWN_MODEL, name: programKinds[kind].en, levels: [...levels.length ? levels : now!.models[0]?.levels ?? []], blocked: null }, ...now!.models],
     };
   }
   list(seen: Seen): readonly ProgramSummary[] { return this.canRunHere ? offered.map(kind => this.about(kind, seen)) : []; }

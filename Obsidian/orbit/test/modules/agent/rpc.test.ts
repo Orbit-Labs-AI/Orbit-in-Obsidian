@@ -432,7 +432,7 @@ test("Pi names companies for the three known plans, keeps general words for unkn
   assert.match(slot0.notice.says.en, /the provider of the model that Pi uses/);
   assert.doesNotMatch(slot0.notice.says.en, /OpenAI|GitHub|Google/);
   assert.deepEqual(slot0.models.map(one => [one.model, one.name]), [
-    ["default", "default"],
+    ["default", "Pi"],
     ["openai-codex/pro", "pro"],
     ["anthropic/claude-opus-5-6", "claude-opus-5-6"],
     ["local/small", "small"],

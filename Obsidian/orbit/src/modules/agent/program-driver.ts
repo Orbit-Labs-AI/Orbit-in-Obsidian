@@ -10,7 +10,7 @@ import { converse, report, whyRefused } from "./converse.ts";
 import type { Harness, Launch, Question } from "./harness.ts";
 import { piAccount } from "./pi-profile.ts";
 import type { Programs } from "./programs.ts";
-import type { Starts } from "./starts.ts";
+import { Starts } from "./starts.ts";
 
 const MOST_READ = 60_000;
 const ANSWERING = { zh: "正在回答", en: "Answering" } as const;
@@ -18,6 +18,35 @@ const ANSWERING_WITH = { zh: "正在使用 {model} 回答", en: "Answering with 
 const ownModel = (program: ProgramSummary): string | undefined => program.models.find(one => one.model === OWN_MODEL)?.model ?? program.models[0]?.model;
 
 export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
+
+/** Retries a start refused with off until the device has granted the program's path, since a resumed part can ask before the grant is known. */
+class RetryingStarts extends Starts {
+  readonly #base: Starts;
+  readonly #context: Context;
+  readonly #signal: AbortSignal;
+  readonly #doorRefused: () => boolean;
+  constructor(base: Starts, context: Context, signal: AbortSignal, doorRefused: () => boolean) {
+    super();
+    this.#base = base;
+    this.#context = context;
+    this.#signal = signal;
+    this.#doorRefused = doorRefused;
+  }
+  override set(run: RunKey, start: () => Promise<void>): void {
+    this.#base.set(run, async () => {
+      for (let tries = 0; ; tries++) {
+        try { await start(); return; }
+        catch (error) {
+          if (!(error instanceof Refusal) || error.code !== "off" || tries >= 20 || this.#signal.aborted || this.#doorRefused()) throw error;
+          await new Promise<void>(resolve => { this.#context.work.after(50, `open:${run}`, () => resolve()); });
+        }
+      }
+    });
+  }
+  override forget(run: RunKey): void { this.#base.forget(run); }
+  override isRunning(run: RunKey): boolean { return this.#base.isRunning(run); }
+  override begin(run: RunKey): Promise<void> { return this.#base.begin(run); }
+}
 
 /** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
 export class ProgramDriver implements Driver {
@@ -107,10 +136,13 @@ export class ProgramDriver implements Driver {
     const first = await ready();
     if ("why" in first) return first.why;
     const launch: Launch = { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking };
+    let opened: ReturnType<Programs["door"]> | undefined, doorRefused = false;
+    const door = (life: AbortSignal) => opened ??= known.door(this.#kind, as, life).catch((error: unknown) => { doorRefused = true; throw error; });
     const heard = await converse(this.#context, {
-      handoff, launch, harness, starts, may, question, say: text => { draft?.say(text); },
+      handoff, launch, harness, may, question, say: text => { draft?.say(text); },
+      starts: new RetryingStarts(starts, this.#context, signal, () => doorRefused),
       stands: () => this.#stands(launch, terms),
-      door: life => known.door(this.#kind, as, life),
+      door,
       offers: models => this.#note(run, models),
     });
     if (heard.kind === "failed") return heard.why;
@@ -150,7 +182,8 @@ export class ProgramDriver implements Driver {
     const launch: Launch = { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking };
     const heard = await converse(this.#context, {
       handoff: { request: part.request, run: part.run, signal: part.signal, used: cost => { void part.progress(activity, cost); } },
-      launch, harness, starts,
+      launch, harness,
+      starts: new RetryingStarts(starts, this.#context, part.signal, () => false),
       may: me => me.may(askProgram, { request: part.request, run: part.run }).yes,
       stands: () => this.#stands(launch, terms),
       question: async () => ({ text: part.prompt }),
