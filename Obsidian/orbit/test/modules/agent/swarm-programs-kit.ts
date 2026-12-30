@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,6 +225,17 @@ export async function setupSwarmCase(caseName: string) {
     }), title);
   };
 
+  const endOwned = (pid: number) => {
+    if (!isAlive(pid)) return;
+    const seen = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    const command = (seen.stdout ?? "").trim();
+    if (seen.status !== 0 || !command.includes(dir)) {
+      console.log("left process " + pid + " not started by this run: " + (command.slice(0, 160) || "not visible"));
+      return;
+    }
+    try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+  };
+
   const calmDown = async () => {
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -241,7 +253,7 @@ export async function setupSwarmCase(caseName: string) {
       }
     }).catch(() => {});
     await new Promise(done => setTimeout(done, 800));
-    for (const sub of ["a", "b"] as const) for (const pid of pidsIn(sub)) if (isAlive(pid)) { try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } }
+    for (const sub of ["a", "b"] as const) for (const pid of pidsIn(sub)) endOwned(pid);
   };
 
   let failed = 0;
@@ -271,10 +283,7 @@ export async function setupSwarmCase(caseName: string) {
 
   const cleanup = async () => {
     stopModel = true;
-    for (const pid of [...allKnownPids, ...pidsIn("a"), ...pidsIn("b")]) {
-      if (!isAlive(pid)) continue;
-      try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
-    }
+    for (const pid of [...allKnownPids, ...pidsIn("a"), ...pidsIn("b")]) endOwned(pid);
     await session.close().catch(() => {});
     await server.close().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
