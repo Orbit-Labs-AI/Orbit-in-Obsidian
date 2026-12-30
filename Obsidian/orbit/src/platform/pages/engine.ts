@@ -72,7 +72,7 @@ interface TornWrite {
 }
 
 interface Leaving {
-  readonly base: string;
+  base: string;
   readonly turn: object | undefined;
   text: string;
 }
@@ -613,9 +613,11 @@ export class PagesEngine {
         }
       }
       if (outcome.is === "written") {
-        page.base = this.#adapter.panesOf(page.path).length ? write : undefined;
+        const open = this.#adapter.panesOf(page.path);
+        page.base = open.length ? write : undefined;
         page.joined = false;
-        for (const item of panes) item.markSaved?.(write, target);
+        for (const words of page.leaving) if (words.turn === own) words.base = target;
+        for (const item of open) if (written.has(item.pane)) item.markSaved?.(write, target);
         this.#rest.markSaved(page.path, target);
       }
       if (outcome.is === "ended") {

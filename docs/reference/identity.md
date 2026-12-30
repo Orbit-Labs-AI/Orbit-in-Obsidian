@@ -717,7 +717,7 @@ No output.
 
 ### I didn’t write that (`identity.unlink-records`)
 
-What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust.
+What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust. Only for a former key of this device itself does taking back withdraw the trust as well.
 
 | Property | Value |
 | --- | --- |

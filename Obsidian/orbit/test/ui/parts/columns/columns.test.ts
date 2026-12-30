@@ -33,6 +33,27 @@ test("columns refuse a fact, a lane or part name and a saved width that are not 
   assert.deepEqual(take(board({ widths: state<Widths>({ todo: Number.NaN }) })), { said: ["columns.widths.todo: width must be a number above zero, got NaN"], laid: false });
 });
 
+test("each part is classified once for both the band counts and the visible cards", t => {
+  const env = domHost();
+  t.after(env.dispose);
+  const root = env.win.document.body.appendChild(env.win.document.createElement("div"));
+  const rows: readonly Task[] = [
+    { id: "a", title: "候鸟", state: "todo", project: "guide" },
+    { id: "b", title: "环志", state: "todo", project: "rings" },
+  ];
+  const classified: string[] = [];
+  const mounted = mount(env.host, root, () => columns<Task>({
+    ...entries("columns-bands", rows),
+    lanes: [{ id: "todo", name: ["待处理", "Planned"] }], lane: task => task.state,
+    bands: [{ id: "guide", name: ["手册", "Guide"] }, { id: "rings", name: ["环志", "Rings"], folded: true }],
+    band: task => { classified.push(task.id); return task.project; },
+  }));
+  t.after(() => mounted.end());
+  assert.deepEqual([...root.querySelectorAll(".orbit-columns-band-head .orbit-columns-count")].map(el => el.textContent), ["1", "1"]);
+  assert.deepEqual([...root.querySelectorAll(".orbit-columns-band [data-id]")].map(el => el.getAttribute("data-id")), ["a"]);
+  assert.deepEqual(classified.sort(), ["a", "b"]);
+});
+
 test("on a phone a card with facts leaves its path to the detail, and a card without facts keeps it in the one line below its title", t => {
   const env = domHost();
   t.after(env.dispose);
