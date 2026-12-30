@@ -9,9 +9,11 @@ import { documentModule, getFile, registeredFiles, type FileKey } from "../../co
 import { livePrivacy, type Guard } from "../../contracts/guard.ts";
 import { entries, getEntry, holdsOn, type MemoryKey } from "../../contracts/memory.ts";
 import { asked } from "../../contracts/mention.ts";
+import { getMessage, messageModule, messages, type MessageKey } from "../../contracts/message.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Call, type Context, type Done, type Item, type Key, type Operation, type Options } from "../../kernel/index.ts";
+import { askingIn } from "../../shared/agent/question.ts";
 import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
@@ -299,6 +301,20 @@ async function compose(checks: Checks, busy: { spent: number }, ...[context, as,
     for (const file of out.files) around.push(related(file, "around"));
   }
 
+  async function message({ address, seen, why }: Picked, key: MessageKey) {
+    if (!context.isOn(messageModule)) throw denied();
+    const row = as.get(messages, key);
+    holds(() => as.get(messages, key)?.$.revision, row?.$.revision);
+    const { out } = await call(getMessage, { message: key });
+    if (!row || row.$.open.length || row.$.made.old || row.asWritten || out.message.automatic || !out.message.from || out.message.from.agent) throw denied();
+    const hidden = row.$.private || await classify(key);
+    if (hidden && !own) throw denied();
+    packet.add({
+      address, why, seen, kind: "message", title: out.message.title, private: hidden,
+      revision: digest(row.$.revision), changed: different(seen, row.$.revision),
+    }, [out.text]);
+  }
+
   async function thread(pick: Picked, row: Discussion) {
     const { address, seen, why } = pick;
     if (row.key !== address && done.has(row.key)) return;
@@ -476,6 +492,9 @@ async function compose(checks: Checks, busy: { spent: number }, ...[context, as,
       } else if (address.startsWith("project:")) {
         kind = "project";
         await project(pick, address as ProjectKey);
+      } else if (address.startsWith("message:") && address === askingIn(ask)) {
+        kind = "message";
+        await message(pick, address as MessageKey);
       } else if (address.startsWith("comment:") || address.startsWith("thread:")) {
         kind = "thread";
         const { out } = await call(readDiscussion, { on: address as Key<"thread" | "comment"> });

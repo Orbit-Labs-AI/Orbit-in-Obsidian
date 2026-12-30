@@ -6,7 +6,7 @@ If a paragraph disappeared yesterday, you can take it from yesterday's version a
 
 ## Open the edit history
 
-Open the note and run **Show the history of this note** from the command palette, or choose it from the file menu. Pick a version by time. If you see only recent changes, press **Load more versions**. Select a filter above the list to remove it. If there are no matches, choose **Clear filters** to see the full list.
+Open the note and run **Show the history of this note** from the command palette, or choose it from the file menu. Use the time on the right to pick a version. If you see only recent changes, press **Load more versions**. Select a filter above the list to remove it. If there are no matches, choose **Clear filters** to see the full list.
 
 If a version has comments, expand the comments and choose **Open thread** to read the thread beside the words it was about.
 
@@ -14,9 +14,9 @@ The list groups edits by the same writer on the same day. Expand a group to see 
 
 ## Compare, and take something back
 
-Choose **With previous** to see what changed in the selected version. If the history opens in a narrow right sidebar, drag its left edge to the left. Once the pane is wide enough, **Highlight in the note** locates the first change in the current note.
+Choose **vs previous** to see what changed in the selected version. If the history opens in a narrow right sidebar, drag its left edge to the left. Once the pane is wide enough, **Highlight in the note** locates the first change in the current note.
 
-To recover one passage, choose **With note now**. Next to the passage, choose the button that keeps the earlier wording. In a wide pane, open **More** and choose **Diff layout**. Choose **Inline** for one column or **Split** to compare side by side.
+To recover one passage, choose **vs current**. Next to the passage, choose the button that keeps the earlier wording. In a wide pane, open **More** and choose **Diff layout**. Choose **Inline** for one column or **Split** to compare side by side.
 
 Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, choose **Refresh** from **More** and compare again before restoring.
 
