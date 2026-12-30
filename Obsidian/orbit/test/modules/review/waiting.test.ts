@@ -472,20 +472,20 @@ test("alone no Inbox entry names a person and Approve needs review.seen, else th
   assert.ok(reviseRows[0]!.line?.includes("Add summary") && !reviseRows[0]!.line.includes("pat"));
 });
 
-test("the Inbox excerpt of an ask ends with the sentence of whoever asked, and only while the ask stands", { tags: ["review.reminders"] }, async t => {
+test("the Inbox excerpt contains only the words of whoever asked, and only while the ask stands", { tags: ["review.reminders"] }, async t => {
   const path = "Notes/Plan.md", body = "# Plan\nFirst draft of the rollout.\n";
   const h = await harness(t, { workspace: "solo", persons: ["pat"], seedFiles: { [path]: body } }), { a, world } = h;
   const submitted = (await h.callAgent(a, submitReview, { path, note: "The first draft is ready." })).out;
 
   const asked = (await h.inboxRows(a))[0]!;
   assert.equal(asked.kind, "review");
-  assert.ok(asked.line?.endsWith("The first draft is ready."), "the excerpt of the ask ends with the sentence of the agent: " + asked.line);
+  assert.equal(asked.line, "The first draft is ready.");
 
   await h.callPerson(a, sendBackReview, { review: submitted.review, version: versionOf(body), reason: "Add the way back" });
   await h.callAgent(a, reviseReview, { review: submitted.review, note: "The way back is in." });
   const again = (await h.inboxRows(a))[0]!;
   assert.equal(again.kind, "review");
-  assert.ok(again.line?.endsWith("The way back is in."), "the excerpt of the next ask ends with the sentence of the revision: " + again.line);
+  assert.equal(again.line, "The way back is in.");
 
   await h.callPerson(a, approveReview, { review: submitted.review, version: versionOf(body) });
   a.vault.edit(path, body + "Typed after the approval.\n", { is: "typed" });

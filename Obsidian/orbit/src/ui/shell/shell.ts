@@ -482,7 +482,7 @@ export class Shell extends Component {
         const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
         return {
           id: `places.${what.id}`, label: pair(what.name), icon: what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && !this.#inboxInRibbon.value && { count: this.#waiting.value },
-          section: side ? "change" : "open", order,
+          section: "open", order,
           onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
         };
       });

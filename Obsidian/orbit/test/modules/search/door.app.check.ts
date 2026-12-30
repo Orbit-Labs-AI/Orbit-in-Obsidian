@@ -1,6 +1,8 @@
 // Search door in the real Obsidian: node test/modules/search/door.app.check.ts [desktop|phone] [folder for pictures]
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Touch } from "../../e2e/touch.ts";
 import { Hand, MOD, walk } from "../../e2e/hand.ts";
@@ -26,6 +28,16 @@ const setting = (on: boolean) => hand.run(async on => {
 const left = (type: string) => {
   const workspace = (window as any).app.workspace;
   return workspace.getLeavesOfType(type).filter((leaf: any) => leaf.getRoot() === workspace.leftSplit).length === 1;
+};
+const magnifiers = async () => {
+  await hand.until("our magnifier", () => (window as any).app.workspace.getLeavesOfType("orbit-search.main").length > 0);
+  return hand.run(async () => {
+    const { workspace, plugins } = (window as any).app;
+    await plugins.plugins.orbit.running.orbit.still();
+    await new Promise(requestAnimationFrame);
+    const count = (type: string) => workspace.getLeavesOfType(type).filter((leaf: any) => leaf.getRoot() === workspace.leftSplit).length;
+    return { orbit: count("orbit-search.main"), native: count("search") };
+  });
 };
 const words = (field: string, wanted: string) => document.querySelector<HTMLInputElement>(field)?.value === wanted;
 const call = <T>(name: string, args: object) => hand.run(async (name, args) => {
@@ -69,8 +81,25 @@ if (phone) {
 }
 
 await walk(session, hand, "Search entry", () => hand.until("kernel", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), [
+  ["only Orbit owns the left magnifier on first use, restart and restoring a native layout", async () => {
+    const fresh = await magnifiers();
+    await hand.run(async () => { await (window as any).app.workspace.saveLayout(); });
+    await session.relaunch();
+    const restarted = await magnifiers();
+    await setting(false);
+    await hand.until("original search tab", left, "search");
+    const layout = await hand.run(() => JSON.stringify((window as any).app.workspace.getLayout()));
+    await setting(true);
+    await hand.until("Orbit again", left, "orbit-search.main");
+    await session.quit();
+    await writeFile(join(session.vault, ".obsidian", "workspace.json"), layout);
+    await session.launch();
+    const restored = await magnifiers();
+    console.log("Left search tabs", { fresh, restarted, restored });
+    const onlyOrbit = { orbit: 1, native: 0 };
+    assert.deepEqual({ fresh, restarted, restored }, { fresh: onlyOrbit, restarted: onlyOrbit, restored: onlyOrbit });
+  }],
   ["the left magnifier changes hands and returns without a duplicate", async () => {
-    await hand.until("our magnifier", left, "orbit-search.main");
     await setting(false);
     await hand.until("original search tab", left, "search");
     assert.equal(await hand.run(left, "orbit-search.main"), false);
@@ -120,6 +149,7 @@ await walk(session, hand, "Search entry", () => hand.until("kernel", () => !!(wi
     await hand.until("native query", () => (window as any).app.workspace.getLeavesOfType("search").some((leaf: any) => leaf.getViewState().state?.query === "morning tide"));
     assert.ok(await command("search.open"));
     await hand.until("left search", left, "orbit-search.main");
+    await hand.until("leaving Obsidian search removes its extra tab", () => !(window as any).app.workspace.getLeavesOfType("search").length);
     await hand.key("F", "KeyF", 70, MOD | 8);
     await hand.until("Mod+Shift+F still opens Obsidian", () => !!document.activeElement?.closest('[data-type="search"]'));
     assert.ok(await command("search.open"));

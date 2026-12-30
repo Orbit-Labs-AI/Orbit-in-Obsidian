@@ -56,8 +56,8 @@ export function inlineFact(at: Doing["at"], say: Say, fact: Fact<Row>, cell: Cel
     drawCell(say, cell));
 }
 
-export function factCell(at: Doing["at"], fact: Fact<Row>, content: Child | string | number) {
-  return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, content);
+export function factCell(at: Doing["at"], fact: Fact<Row>, content: Child | string | number, column?: number) {
+  return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id, hidden: column !== undefined && content === null, style: column ? { gridColumn: String(column) } : undefined }, content);
 }
 
 export function entryAction({ icon, label, onPress, tone, pressed, blocked }: ToolbarAction, key?: string) {

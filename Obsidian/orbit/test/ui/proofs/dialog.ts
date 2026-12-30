@@ -28,6 +28,22 @@ const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const dialog: readonly Proof[] = [
+  { name: "the first control in a scrolling dialog leaves room for its focus ring", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("focus", () => null);
+      orbit.openDialog(orbit.grounds.get("focus")!, orbit.lives.get("focus")!, {
+        key: "rights:focus", title: ["权限", "Access"], start: {},
+        draw: () => [orbit.h(orbit.Button, { label: ["允许", "Allow"], onPress() {} }), orbit.createElement("div", { style: { height: "900px" } })],
+      });
+    });
+    await screen.rest(80);
+    const room = await screen.run(() => {
+      const body = document.querySelector<HTMLElement>(".orbit-dialog-body")!, button = body.querySelector("button")!;
+      button.focus();
+      return button.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    });
+    assert.ok(room >= 4, `only ${room}px above the focused button`);
+  } },
   { name: "a rich dialog title shows the accent underline only while focus is inside it", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e } = orbit;
@@ -833,7 +849,7 @@ export const dialog: readonly Proof[] = [
                 under.className = "orbit-composer-under";
                 const readers = doc.createElement("p");
                 readers.className = "orbit";
-                readers.textContent = "读者：AlphainO";
+                readers.textContent = "只有收件人能读到。";
                 const ask = doc.createElement("div");
                 ask.dataset.slot = "ask";
                 under.append(readers, ask);
@@ -843,7 +859,7 @@ export const dialog: readonly Proof[] = [
                   sentence(["还没有连接模型账号。", "No model account is connected yet."], {}, "side"),
                   e(ActionRow, { label: ["操作", "Actions"] },
                     e(Button, { label: ["连接模型账号", "Connect a model account"], onPress: () => {} }),
-                    e(Button, { label: ["这次不请求，只保留名字", "Don’t ask it, keep only the name"], onPress: () => {} }),
+                    e(Button, { label: ["不请它回答", "Don’t ask for an answer"], onPress: () => {} }),
                   ),
                 ]);
                 sub.own(() => { askMounted.end(); composer.remove(); });

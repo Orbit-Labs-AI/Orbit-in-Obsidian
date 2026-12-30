@@ -41,7 +41,7 @@ export interface CommentPart {
   acts?(one: Comment): readonly ThreadEntryAction[];
   body?(one: Comment): ThreadBody | null;
   reactions?(one: Comment): readonly ThreadReaction[];
-  notes?(one: Comment, reactions: readonly ThreadReaction[]): readonly CommentNote[];
+  notes?(one: Comment): readonly CommentNote[];
   beneath?(one: Comment): Child;
 }
 

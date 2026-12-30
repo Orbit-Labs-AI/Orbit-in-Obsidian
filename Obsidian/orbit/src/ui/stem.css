@@ -81,7 +81,7 @@
     --orbit-pick: 24px;
   }
 
-  .orbit-stems[data-signs] {
+  .orbit-stems[data-signs]:has(.orbit-stem-sign:not(:empty)) {
     --orbit-sign: 24px;
   }
 

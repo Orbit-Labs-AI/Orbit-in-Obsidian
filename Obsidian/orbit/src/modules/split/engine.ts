@@ -6,7 +6,6 @@ import {
   type PaneConfig, type PathInspection, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { fileSection } from "../../contracts/split-moves.ts";
 import { key, shape, type Context, type Files, type Look, type Name, type Tx } from "../../kernel/index.ts";
 import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { Classifier } from "./classifier.ts";
@@ -23,6 +22,8 @@ const defaultState = shape(deviceState.fields).empty;
 const defaultRules = shape(deviceRules.fields).empty;
 const defaultVault = shape(vaultRules.fields).empty;
 const historyKey = key("edit");
+
+type InspectedPath = PathInspection & { readonly paneName: Name };
 
 export class SplitEngine {
   readonly context: Context;
@@ -140,7 +141,7 @@ export class SplitEngine {
     return parseShowList([...vRules.hiddenExceptions, ...settingExceptions, ...dRules.hiddenExceptions]);
   }
 
-  inspect(look: Look, rawPath: string): PathInspection {
+  inspect(look: Look, rawPath: string): InspectedPath {
     this.syncClassifier(look);
     const path = rawPath.replace(/^\/+|\/+$/g, "");
     const info = this.files?.get(path);
@@ -159,6 +160,7 @@ export class SplitEngine {
       kind,
       kindReason,
       pane,
+      paneName: resolved.visible.find(one => one.id === pane)!.name,
       visible: vis.visible,
       hiddenBy: vis.hiddenBy,
     };
@@ -238,34 +240,34 @@ export class SplitEngine {
     return validateGlobRules(patterns);
   }
 
-  formatReason({ section, sectionReason: r }: PathInspection): Name {
-    const { en, zh } = fileSection.options[section];
+  formatReason({ paneName, sectionReason: r }: InspectedPath): Name {
+    const { en, zh } = paneName;
     switch (r.by) {
       case "store-root": return {
-        en: `The “${r.root}” records folder belongs to the ${en}.`,
-        zh: `记录文件夹“${r.root}”及其内容归入${zh}。`,
+        en: `The “${r.root}” records folder belongs to “${en}”.`,
+        zh: `记录文件夹“${r.root}”及其内容归入“${zh}”。`,
       };
       case "property": return {
-        en: `The “${r.key}” property is set to “${r.value}”, placing this note in the ${en}.`,
-        zh: `笔记的“${r.key}”属性为“${r.value}”，因此归入${zh}。`,
+        en: `The “${r.key}” property is set to “${r.value}”, placing this note in “${en}”.`,
+        zh: `笔记的“${r.key}”属性为“${r.value}”，因此归入“${zh}”。`,
       };
       case "place": return r.scope === "device"
-        ? { en: `This item was assigned to the ${en} on this device.`, zh: `本机设置指定此项归入${zh}。` }
-        : { en: `This item was assigned to the ${en} for the whole vault.`, zh: `仓库设置指定此项归入${zh}。` };
+        ? { en: `This item was assigned to “${en}” on this device.`, zh: `本机设置指定此项归入“${zh}”。` }
+        : { en: `This item was assigned to “${en}” for the whole vault.`, zh: `仓库设置指定此项归入“${zh}”。` };
       case "glob": return r.scope === "device"
-        ? { en: `The rule “${r.pattern}” on this device puts this item in the ${en}.`, zh: `此项符合本机规则“${r.pattern}”，因此归入${zh}。` }
-        : { en: `The vault rule “${r.pattern}” puts this item in the ${en}.`, zh: `此项符合仓库规则“${r.pattern}”，因此归入${zh}。` };
+        ? { en: `The rule “${r.pattern}” on this device puts this item in “${en}”.`, zh: `此项符合本机规则“${r.pattern}”，因此归入“${zh}”。` }
+        : { en: `The vault rule “${r.pattern}” puts this item in “${en}”.`, zh: `此项符合仓库规则“${r.pattern}”，因此归入“${zh}”。` };
       case "hidden-default": return {
-        en: `This item or a containing folder starts with a dot, so the default for hidden items applies: the ${en}.`,
-        zh: `此项或上级文件夹的名称以点开头，按隐藏项目的默认设置归入${zh}。`,
+        en: `This item or a containing folder starts with a dot, so the default for hidden items applies: “${en}”.`,
+        zh: `此项或上级文件夹的名称以点开头，按隐藏项目的默认设置归入“${zh}”。`,
       };
       case "parent": return {
-        en: `This item inherits the ${en} from the folder “${r.parentPath}”.`,
-        zh: `此项继承了文件夹“${r.parentPath}”的分区，归入${zh}。`,
+        en: `This item inherits its place in “${en}” from the folder “${r.parentPath}”.`,
+        zh: `此项继承了文件夹“${r.parentPath}”的分区，归入“${zh}”。`,
       };
       case "default": return {
-        en: `No section was assigned or inherited, so this item uses the default ${en}.`,
-        zh: `没有指定或继承的分区，此项默认归入${zh}。`,
+        en: `No section was assigned or inherited, so this item uses the default “${en}”.`,
+        zh: `没有指定或继承的分区，此项默认归入“${zh}”。`,
       };
     }
   }
