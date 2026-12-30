@@ -211,7 +211,7 @@ step("one deep branching fixture: two projects, a linked note, three task levels
   await stand.fit("desk", 1280, 800)
   await stand.light()
   await hand.run(async (path: string, text: string) => {
-    const { vault } = window as any
+    const { vault } = (window as any).app
     if (!vault.getAbstractFileByPath("Notes")) await vault.createFolder("Notes")
     await vault.create(path, text)
   }, specPath, `# Spec\n\n${say("野外识别手册的规范说明。", "The specification for the field guide.")}\n`)
