@@ -1,10 +1,13 @@
+// Activity in the real Obsidian: node test/modules/activity/activity.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
-const shots = process.argv[2], language = process.argv[3] ?? "en", say = (zh: string, en: string) => language === "zh" ? zh : en;
+export const appParts = ["en", "zh"] as const;
+const { part: language, shots } = appCheckArgs(appParts), say = (zh: string, en: string) => language === "zh" ? zh : en;
 const words = {
   label: say("订购标签", "Order the labels"), print: say("把书送去印刷", "Send the book to the printer"), fee: say("第二张表里的费用还是去年的。", "The fees in the second table are last year’s."),
   question: say("封面用哪一版？", "Which cover do we take?"), map: say("画港口的地图", "Draw the map of the harbour"), project: say("港口指南", "Harbour guide"),
