@@ -153,6 +153,7 @@ In a personal workspace you see your own tasks and your agents’ tasks, without
 | Purpose | Operations |
 | --- | --- |
 | Open the board or visit a specific view | `board.open` |
+| Create a note from a team member’s card with a board link and up to 50 open shared tasks | `board.create-member-note` |
 | Read a view or list saved views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
 | Move or reorder a card | `board.move-card` |

@@ -153,6 +153,7 @@ flowchart TD
 | 要做的事 | 操作 |
 | --- | --- |
 | 打开看板或临时查看某个视图 | `board.open` |
+| 从团队成员名片新建笔记，包含看板链接和最多 50 项未完成的共享任务 | `board.create-member-note` |
 | 读取视图内容或列出已保存的视图 | `board.list`、`board.list-views` |
 | 保存、修改或删除视图 | `board.create-view`、`board.update-view`、`board.delete-view` |
 | 移动卡片或调整顺序 | `board.move-card` |

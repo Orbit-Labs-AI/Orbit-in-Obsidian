@@ -78,6 +78,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - On a computer, you can now add, check, edit and remove your own model servers in **Model and accounts** without connecting a hosted account.
 - In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
 - From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
+- In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
