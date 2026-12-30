@@ -10,7 +10,7 @@ Select the magnifier on the left (in the left drawer on a phone). If it opens Ob
 
 Type `ferry fare` for both words or `"ferry fare"` for the exact phrase. Results update as you type. Orbit searches note names, headings, paragraphs and table rows, plus non-private tasks, comments, projects and decisions you may read. Items marked private are left out of this search view.
 
-Try another name for the note, pinyin or Chinese initials. A small typo can still match a name. To search from a note, select words and choose **Search selected text** in the editor menu.
+Try another name for the note, pinyin or Chinese initials. A small typo can still match a name. To search from a note, select words and choose **Search selected text** in the editor menu. Orbit treats brackets and other search operators in the selection as text. Type operators directly in the search box to use them as filters.
 
 ## Narrow and order the results
 
@@ -46,7 +46,7 @@ On phones and tablets, search covers only the names of attachments; to search in
 
 ## Open the place
 
-Choose a passage to open it in context or go to the matching PDF page. Choose **Open in a new tab** from a file result’s menu to keep the current tab. If the note has changed, Orbit opens it without highlighting. Search again for the current wording.
+Choose a passage to open it in context or go to the matching PDF page. To keep the current tab, point to a file result and choose **Open in a new tab**. On a phone, press and hold the result to see its actions. If the note has changed, Orbit opens it without highlighting. Search again for the current wording.
 
 Move between results with **Next page** and **Previous page**. Under **More**, choose **Copy result links** or **Search in Obsidian** to run the same query there. When Orbit controls the magnifier, the extra Obsidian search tab closes as soon as you switch to another tab in that sidebar.
 

@@ -1450,11 +1450,12 @@
           "says": "Archive doesn't change the state; Delete asks first."
         }
       ],
-      "walked": "a9fef3178"
+      "walked": "b12d93c03523"
     },
     {
       "id": "board",
       "group": "work",
+      "walked": "b12d93c03523",
       "en": "Arrange the board",
       "zh": "安排看板的显示方式",
       "question": {
@@ -1546,6 +1547,7 @@
     {
       "id": "plan",
       "group": "work",
+      "walked": "58881d5131e9",
       "en": "See what holds up what",
       "zh": "看清任务之间的先后",
       "question": {
@@ -1719,6 +1721,7 @@
     {
       "id": "note-tasks",
       "group": "work",
+      "walked": "d53425213565",
       "en": "Tasks in your notes",
       "zh": "笔记里的任务",
       "question": {
@@ -1866,6 +1869,7 @@
     {
       "id": "decide",
       "group": "work",
+      "walked": "58881d5131e9",
       "en": "Settle a question",
       "zh": "做决定",
       "question": {
@@ -2658,6 +2662,7 @@
     {
       "id": "find",
       "group": "see",
+      "walked": "f1fb902887b0",
       "en": "Find something again",
       "zh": "找回以前写的内容",
       "question": {
@@ -2771,6 +2776,7 @@
     {
       "id": "waiting",
       "group": "see",
+      "walked": "58881d5131e9",
       "en": "See what waits for you",
       "zh": "查看等你处理的事",
       "question": {
@@ -2939,6 +2945,7 @@
     {
       "id": "done",
       "group": "see",
+      "walked": "b12d93c03523",
       "en": "See what was done",
       "zh": "回看做过的事",
       "question": {

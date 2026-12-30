@@ -69,6 +69,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 #### Tasks, projects and lists
 
 - In lists of facts, a name stays beside the first line of its value when the value takes several lines.
+- Selecting a plain checkbox now points you to its date action on the board instead of a command that wasn’t in the palette.
 - Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
@@ -107,6 +108,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Notes, writing and export
 
+- After you delete a saved search, **Undo** in the notice now restores its name and filters.
+- Searching selected text that contains a note link no longer reports an unmatched bracket.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.

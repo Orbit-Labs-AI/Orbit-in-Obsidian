@@ -5,6 +5,17 @@ import { showPlace } from "./place.ts";
 
 type Asked = Of<typeof openSearch.input>;
 
+function selectionWords(text: string): string {
+  if (!/[\[\]()"\\/:]|(?:^|\s)-|\bOR\b/.test(text)) return text.slice(0, limits.words);
+  let quoted = '"';
+  for (const char of text) {
+    const next = char === '"' || char === "\\" ? "\\" + char : char;
+    if (quoted.length + next.length >= limits.words) break;
+    quoted += next;
+  }
+  return quoted + '"';
+}
+
 export async function showSearch(ui: Screens, { with: which, ...ask }: Asked) {
   if (ask.words === undefined) {
     const picked = ui.notes.picked();
@@ -12,7 +23,7 @@ export async function showSearch(ui: Screens, { with: which, ...ask }: Asked) {
       const selected = picked.spans.map(({ from, to }) => picked.text.slice(from, to)).join(" ").trim();
       if (selected) {
         if (ask.path === picked.path) delete ask.path;
-        ask.words = selected.slice(0, limits.words);
+        ask.words = which === "obsidian" ? selected.slice(0, limits.words) : selectionWords(selected);
       }
     }
   }
