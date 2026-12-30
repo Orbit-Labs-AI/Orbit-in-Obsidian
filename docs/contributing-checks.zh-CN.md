@@ -65,13 +65,13 @@ test("folder names match across case and accent encodings", () => {
 
 ## 持续集成
 
-推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、设置、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups`、`test_mode` 和 `windows_checks`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
+推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、设置、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups` 和 `test_mode`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
 
-向 `next` 提交非草稿拉取请求、重新打开请求、推送新提交或标记为可审阅时，Linux 上会启动 `Fast checks`。检查计划按需选择测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`），涉及平台差异的改动还会触发 Windows 检查。所有选中的任务都成功，`Verify` 才能通过。同一拉取请求开始新一轮检查时，会取消上一轮。
+向 `next` 提交非草稿拉取请求、重新打开请求、推送新提交或标记为可审阅时，Linux 上会启动 `Fast checks`。检查计划按需选择测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）。即使只改了文档，也会运行读取这些文档的测试。所有选中的任务都成功，`Verify` 才能通过。同一拉取请求开始新一轮检查时，会取消上一轮。
 
 维护者可以将仓库变量 `PULL_REQUEST_CHECKS` 设为 `off`，暂停自动检查。不设置该变量时，自动检查默认开启。草稿、只修改标题或正文、添加无关标签都不会触发检查。跳过检查不代表 `Verify` 通过。
 
-即使暂停了自动检查，也可以为非草稿拉取请求手动请求 Windows 和 macOS 检查。先加 `state: ready` 标签，再加 `ci: cross-platform`。只有添加第二个标签时才会启动这轮检查。保留标签不会让后续提交重复触发检查；如需检查新版本，请移除第二个标签后再加一次。
+Windows 和 macOS 检查只由标签触发，暂停自动检查时也能手动启动。在非草稿拉取请求上先加 `state: ready` 标签，再加 `ci: cross-platform`。只有添加第二个标签时才会启动这轮检查。保留标签不会让后续提交重复触发检查；如需检查新版本，请移除第二个标签后再加一次。
 
 推送 `ci/package` 会构建插件，将产物保留 7 天，并调用 `.github/workflows/windows-app.yml`。安装程序在 Windows 和 Linux 上运行。Windows 还会运行受平台影响的 Obsidian 用例，按实测耗时分成 8 组。`ci/package-all` 在 Ubuntu 和 Windows 上分别用 13 组跑完所有用例。`ci/package-try` 只在 Windows 上运行：先启动安装程序和第 4/8、5/8、8/8 组，再按 3/8、6/8、1/8 的顺序检查预算，只有剩余预算能容纳该组的预留时间才会启动它。总预算为 68 个计费分钟。
 安装程序任务运行 `Obsidian/orbit/test/e2e/installer-app.mjs`：它用 `Obsidian/installer/package-release.mjs` 为暂存的插件打包，解压 `orbit-installer.zip`，并在 Windows（`install.ps1` 与 `Install-Orbit.cmd`）和 Linux（`install.sh`，包括没有终端的情况）上对合成库运行安装程序。它覆盖：首次安装到路径含空格和中文的空库、同一压缩包再次安装、在旧版本上更新且保留设置和其他插件、仍启用旧插件的库、损坏的压缩包、中途失败后的回滚，以及 `curl` 不可用且发布地址不可达时的安装。

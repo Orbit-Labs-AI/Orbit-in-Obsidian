@@ -229,6 +229,20 @@ export function verify(ref, io = {}) {
     execNpm("test", "--", "--changed", "--base", base);
     if (job.registryTests) execNpm("test", "--", "test/registry/");
   };
+  const checkSelected = (base, job) => {
+    const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
+    const split = hostedTestGroups(affected);
+    if (phase === "fast" && split.length) return split;
+    if (split.length) {
+      for (const name of split) {
+        const args = packageGroupArgs(name, affected);
+        if (args) execNpm(...args);
+      }
+    } else if (job.scripts || affected.length) {
+      runAffected(base, job);
+    }
+    return [];
+  };
   const push = env.GITHUB_EVENT_NAME === "push";
   const baseline = push && /^0{40}$/.test(ref);
   const changes = () => {
@@ -312,7 +326,7 @@ export function verify(ref, io = {}) {
         runShard(partitionLegacyTests(job.tests), Number(legacy[1]) - 1);
         return;
       }
-      pool = job.scripts ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
+      pool = job.readers ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
     } else {
       pool = readPackageTests();
       if (!pool.length) throw new Error("No package tests discovered in Obsidian/orbit");
@@ -348,18 +362,9 @@ export function verify(ref, io = {}) {
 
   if (phase === "changed") {
     const job = plan(files, changed, read);
-    if (job.scripts) {
+    if (job.readers) {
       if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
-      const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
-      const split = hostedTestGroups(affected, false);
-      if (split.length) {
-        for (const name of split) {
-          const args = packageGroupArgs(name, affected);
-          if (args) execNpm(...args);
-        }
-      } else {
-        runAffected(base, job);
-      }
+      checkSelected(base, job);
     }
     return;
   }
@@ -443,22 +448,15 @@ export function verify(ref, io = {}) {
       execNpm("run", "check:craft");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
+    }
+    if (job.readers) {
       if (hostedRound) {
         log(`Full Linux round in ${LINUX_PARTS.length} parts`);
       } else if (!job.fullTests) {
-        const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
-        const split = hostedTestGroups(affected, false);
-        if (phase === "fast" && split.length) {
-          testGroups = split;
+        testGroups = checkSelected(base, job);
+        if (testGroups.length) {
           testMode = "changed";
-          log(`Affected package tests split across parallel groups: ${split.join(", ")}`);
-        } else if (split.length) {
-          for (const name of split) {
-            const args = packageGroupArgs(name, affected);
-            if (args) execNpm(...args);
-          }
-        } else {
-          runAffected(base, job);
+          log(`Affected package tests split across parallel groups: ${testGroups.join(", ")}`);
         }
       } else if (phase === "fast") {
         testGroups = hostedTestGroups([], true);
@@ -484,7 +482,6 @@ export function verify(ref, io = {}) {
   if (phase === "fast") {
     writeOutput("test_groups", JSON.stringify(testGroups));
     writeOutput("test_mode", testMode);
-    writeOutput("windows_checks", !push && job.windowsChecks ? "true" : "false");
   }
 }
 
