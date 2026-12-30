@@ -422,6 +422,47 @@ test("partsOf offers Edit only to the author and leaves Copy available in a clos
   }
 });
 
+test("a second device revises my comment while the dialog is open, and every earlier wording remains readable", { tags: ["comment.edit"] }, async t => {
+  const dom = domHost();
+  const identity: CommentIdentity = { author: stamp => stamp.by?.person ?? null, proof: proofStandIn("proven") };
+  const { one, two, world, meet } = await start(["gh-ann", "gh-ann"], { moduleOptions: { identity } });
+  t.after(async () => { await one.device.close(); await two.device.close(); dom.dispose(); });
+  const { thread, comment } = (await one.call(createComment, { on: { item: NOTE_KEY }, text: "Quay 0" })).out;
+  await meet();
+  let editor: ComposerOptions | undefined;
+  const view = mountView(world, dom, one.device, { on: NOTE_KEY, thread }, {
+    identity, fields: makeFakeFields(options => { if (options.draft[2] === "edit") editor = options; }),
+  });
+  t.after(view.dispose);
+  const click = async (label: string) => {
+    const control = [...dom.win.document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find(el => el.textContent?.trim() === label);
+    assert.ok(control, label);
+    control.click();
+    await settle(world, dom);
+  };
+  await settle(world, dom);
+  const entry = view.root.querySelector<HTMLElement>("[data-entry]")!;
+  entry.focus();
+  entry.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+  await settle(world, dom);
+  await click("Edit");
+  assert.ok(editor);
+  const original = editor;
+  for (let i = 1; i <= 7; i++) await two.call(updateComment, { comment, text: "Quay " + i }, { expect: two.comment(comment)!.$.revision });
+  await meet();
+  await settle(world, dom);
+  assert.ok(original === editor);
+  const result = await world.finish(original.send("My berth", { base: original.base, key: "my-berth", picks: [], lapsed: [], action: "send", question: "none" }));
+  assert.equal("changed" in result && result.changed.text, "Quay 7");
+  assert.equal(one.comment(comment)!.said.text, "Quay 7");
+  original.onCancel!();
+  await settle(world, dom);
+  await click("Edited");
+  await click("Show earlier versions");
+  const text = entry.textContent!;
+  for (let i = 0; i <= 7; i++) assert.equal(text.split("Quay " + i).length, 2, "Quay " + i + " appears once");
+});
+
 test("Make a task opens only a blank page with the first words and a link; stale or private text cannot leave the discussion", { tags: ["comment.copy", "comment.jump"] }, async () => {
   const dom = domHost(), world = new World(33);
   const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], "me");
