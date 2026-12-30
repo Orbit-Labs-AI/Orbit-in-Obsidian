@@ -12,7 +12,7 @@ With **Mark problems in notes** on under **Writing and export**, press an underl
 
 ## Repair it, or leave it
 
-Read the proposed repair before you choose it. On an unclosed block the buttons say Close before the next paragraph and Close at the end. If ordinary text follows the code after a blank line, choose Close before the next paragraph rather than Close at the end. The message after a repair offers **Undo**.
+Read the proposed repair before you choose it. If a code block runs into ordinary text after a blank line, choose **Close before the next paragraph**. **Close at the end** is then under **More**. If there’s no paragraph break, only **Close at the end** is offered. The message after a repair offers **Undo**.
 
 **More** beside a finding lists other repairs for it. If the same rule found at least two places in this note and their first repair edits the text directly, **More** also offers **Fix all {n} of this kind**. It applies the first repair to all of them in one step, even where another would fit better. When in doubt, go through them one by one. The result message offers **Undo**.
 
@@ -20,4 +20,4 @@ Choose **Stop showing** to silence that rule for those exact words on this devic
 
 ## Check a folder or the whole vault
 
-Open a note’s or folder’s menu and choose **Check for problems**; a folder check includes its subfolders. To check all the notes Orbit can read in the vault, choose **Check the whole vault** in the command palette. Excluded folders, archived and hidden notes, and notes you cannot read are skipped. Results list **Notes with findings**; open one to see its findings. You can **Stop** a check or **Check again** after making changes.
+Open a note’s or folder’s menu and choose **Check for problems** (under **Orbit** if the menu groups actions); a folder check includes its subfolders. To check all the notes Orbit can read in the vault, choose **Check the whole vault** in the command palette. Excluded folders, archived and hidden notes, and notes you cannot read are skipped. Results list **Notes with findings**; open one to see its findings. You can **Stop** a check or **Check again** after making changes.

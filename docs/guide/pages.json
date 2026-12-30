@@ -1171,7 +1171,8 @@
             "lint.vault"
           ]
         }
-      ]
+      ],
+      "walked": "6cf9d5208d11"
     },
     {
       "id": "properties",
