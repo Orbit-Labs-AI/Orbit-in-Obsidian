@@ -67,6 +67,8 @@ const checks: readonly Check[] = [
     ["contract:tool.plan"]],
   ["test/modules/transfer/takeover.app.check.ts", null,
     ["contract:transfer.move", "openDialog:src/modules/transfer/dialog.ts#layer"]],
+  ["test/modules/message/team.app.check.ts", null,
+    ["contract:notify.followed", "openDialog:src/modules/message/item.ts#requestReplies"]],
   ["test/modules/identity/recovery.app.check.ts", null,
     ["openDialog:src/main.ts#openPrompt"]],
   ["test/modules/config/tab.test.ts", "firstStart closes its dialog and does not invoke finishStart after stay.signal aborts (ui-78)",

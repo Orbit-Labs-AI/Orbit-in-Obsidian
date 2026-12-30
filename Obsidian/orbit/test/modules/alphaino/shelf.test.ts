@@ -451,7 +451,10 @@ test("pictures come in by button, drop and paste, survive a kill, and blind mode
   // Blind model warning before Send
   modelSig.value = "local/text-only";
   await wait(40);
-  assert.match(box.textContent!, /Plain Text can’t see pictures, so this one is not sent/, "blind model warns before Send");
+  for (const file of alongHandle.now.peek().files) {
+    const label = [...box.querySelectorAll(".orbit-chip")].find(chip => chip.textContent?.includes(file.title));
+    assert.match(label?.closest(".orbit-sentence-pattern")?.textContent ?? "", /Not sent because Plain Text can’t read images\./, file.title);
+  }
   assert.equal(alongHandle.sendable.peek().files.length, 0, "blind model excludes pictures from sendable files");
   assert.equal(alongHandle.now.peek().files.length, 3, "pictures stay kept if user switches back to a vision model");
 
@@ -521,7 +524,11 @@ test("scan, locked, too large and unreadable files each say so before Send and a
   await wait(40);
 
   assert.match(box.textContent!, /scan/i, "scan PDF says so before Send");
-  assert.match(box.textContent!, /locked with a password/i, "locked PDF says so before Send");
+  const item = (name: string) => [...box.querySelectorAll(".orbit-chip")].find(chip => chip.textContent?.includes(name))?.closest(".orbit-sentence-pattern")?.textContent ?? "";
+  assert.match(item("locked.pdf"), /locked with a password/i);
+  assert.match(item("scan.pdf"), /scan and will not be sent/i);
+  assert.match(item("huge.png"), /too large/i);
+  assert.doesNotMatch(item("locked.pdf"), /too large|scan and will not be sent/i);
   assert.match(box.textContent!, /too large/i, "too large file says so before Send");
   assert.match(box.textContent!, /can’t be read yet/i, "without reader/privateFiles, readable PDF says it cannot be read yet");
   assert.equal(alongHandle.sendable.peek().files.length, 0, "none of the rejected or unread files are sent");

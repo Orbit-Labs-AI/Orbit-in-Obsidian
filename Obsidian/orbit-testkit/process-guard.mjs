@@ -48,7 +48,6 @@ export function memoryLimitMb(env = process.env) {
   return Number.isFinite(wanted) && wanted > 0 ? wanted : DEFAULT_MEMORY_LIMIT_MB;
 }
 
-/** With `stillMs` it also ends a process in which no case has begun or ended for so long: one that a case blocks, or that something keeps alive. */
 export function guardProcess({ file = process.argv[1] ?? "this process", limitMb = memoryLimitMb(), everyMs = WATCH_EVERY_MS, stillMs = null } = {}) {
   const shared = new SharedArrayBuffer(8 + NAME_BYTES);
   const [length, moves] = [new Int32Array(shared, 0, 1), new Int32Array(shared, 4, 1)];

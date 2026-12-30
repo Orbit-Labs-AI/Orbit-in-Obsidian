@@ -20,7 +20,7 @@ import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.t
 import { mount, state, type Line, type Live, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
-import { A, C, reactionButton, side, TEAM, TEXTS } from "./side-stand.ts";
+import { A, C, reactionButton, reactionSign, side, TEAM, TEXTS } from "./side-stand.ts";
 
 const located = (from: number, to: number): Shown => ({
   standing: { is: "here", proven: true, words: "same", at: { words: "same" } },
@@ -568,6 +568,7 @@ test("a touch menu in an open margin card keeps a solo edit through a new reply"
   await h.settle();
   const edit = [...card.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === "Edit");
   assert.ok(edit, "long press offers Edit");
+  assert.deepEqual([...card.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.textContent?.trim()).filter(name => name?.endsWith("ike")), ["Like", "Dislike"], "a finger finds both reactions there");
   edit.click();
   await h.settle();
   const box = h.write.here.find(one => one.options.draft[2] === "edit")!;
@@ -581,11 +582,11 @@ test("a touch menu in an open margin card keeps a solo edit through a new reply"
   assert.ok(h.dom.win.document.activeElement === box.area);
   box.options.onCancel!();
   await h.settle();
-  const vote = reactionButton(entry, "Dislike");
-  vote.click();
+  reactionButton(entry, "Dislike").click();
   await h.settle();
-  assert.equal(vote.getAttribute("aria-pressed"), "true");
-  assert.doesNotMatch(vote.textContent!, /\d/);
+  const vote = reactionSign(entry, "Dislike");
+  assert.equal(vote?.getAttribute("aria-pressed"), "true");
+  assert.doesNotMatch(vote!.textContent!, /\d/);
   assert.equal(entry.querySelector('[aria-label="Who reacted"]'), null);
 });
 

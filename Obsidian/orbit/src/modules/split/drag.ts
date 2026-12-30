@@ -108,14 +108,13 @@ export async function performMove(ui: Screens, actor: Stay, input: Of<typeof mov
   }
 }
 
-interface DropDecision {
-  readonly kind: "refuse" | "archive" | "section" | "move" | "outside";
+type DropDecision = {
   readonly answer: DropAnswer;
   readonly paths?: readonly string[];
   readonly target?: string;
   readonly section?: FileSection;
   readonly same?: boolean;
-}
+} & ({ readonly kind: "section"; readonly paneName: Words } | { readonly kind: "refuse" | "archive" | "move" | "outside" });
 
 const refuse = (says: Words, same = false): DropDecision => ({
   kind: "refuse",
@@ -168,23 +167,17 @@ function decideDrop(engine: SplitEngine, actor: Stay, paneId: PaneId, place: Lis
   if (!paths.length) return null;
   engine.syncClassifier(engine.context);
   const section = pane.section;
+  const toSection = (): DropDecision => ({
+    kind: "section", paths, section, paneName: pane.name,
+    answer: { takes: true, says: { zh: `移到“${pane.name.zh}”`, en: `Move to “${pane.name.en}”` } },
+  });
   const cross = paths.some(path => engine.classifier.sectionOf(path, engine.files?.get(path)?.folder) !== section);
 
   if (target === null) {
     if (!cross) return refuse({ zh: "请放到文件夹上。", en: "Drop onto a folder." });
     const may = actor.may(switchSection, { paths, section });
     if (!may.yes && may.code !== "unchanged") return refuse(may.says);
-    return {
-      kind: "section",
-      paths,
-      section,
-      answer: {
-        takes: true,
-        says: section === "agent"
-          ? { zh: "移到 Agent 分区", en: "Move to Agent section" }
-          : { zh: "移到人工分区", en: "Move to Human section" },
-      },
-    };
+    return toSection();
   }
 
   if (paths.some(path => engine.files?.get(path)?.folder && inside(folded(target), folded(path)))) {
@@ -219,19 +212,7 @@ function decideDrop(engine: SplitEngine, actor: Stay, paneId: PaneId, place: Lis
     if (!may.yes && may.code !== "unchanged") return refuse(may.says);
   }
 
-  if (!toMove.length && cross) {
-    return {
-      kind: "section",
-      paths,
-      section,
-      answer: {
-        takes: true,
-        says: section === "agent"
-          ? { zh: "移到 Agent 分区", en: "Move to Agent section" }
-          : { zh: "移到人工分区", en: "Move to Human section" },
-      },
-    };
-  }
+  if (!toMove.length && cross) return toSection();
 
   return {
     kind: "move",
@@ -282,13 +263,13 @@ export function dragHandlers(engine: SplitEngine, ui: Screens, person: () => Sta
       }
       if (decision.kind === "section") {
         const count = decision.paths!.length;
-        const label = decision.section === "agent" ? ["Agent 分区", "Agent section"] : ["人工分区", "Human section"];
+        const label = decision.paneName;
         void actor.call(switchSection, { paths: decision.paths!, section: decision.section! }).then(() => {
           toast(ui.here, {
             key: "split-move",
             text: [
-              `已将 ${count} 项切换到${label[0]}`,
-              `Moved ${count} ${count === 1 ? "item" : "items"} to ${label[1]}`,
+              `已将 ${count} 项切换到“${label.zh}”`,
+              `Moved ${count} ${count === 1 ? "item" : "items"} to “${label.en}”`,
             ],
             action: { label: ["撤销", "Undo"], onPress: () => actor.call(undoLast, {}) },
           });

@@ -448,7 +448,9 @@ describe("saved board views in Chrome on the real kernel", () => {
     await screen.type("鸟")
     await until(screen, "active search with no room for a separate magnifier", () => document.querySelector('.orbit-page-top[data-fold="4"]') && document.querySelector(".orbit-page-searched")?.textContent?.includes("鸟"))
     await screen.click(await screen.at(".orbit-page-find > button"))
-    await until(screen, "the visible query has focus instead of the clipped title", () => document.activeElement?.matches(".orbit-page-searched > button") && !document.querySelector("[data-finding]"))
+    await until(screen, "clearing leaves focus in the field", () => document.activeElement?.matches(".orbit-page-find input") && !document.querySelector(".orbit-page-searched"))
+    await screen.click(await screen.at(".orbit-page-find > button"))
+    await until(screen, "the title recovers focus when no magnifier fits", () => document.activeElement?.matches(".orbit-page-title button") && !document.querySelector("[data-finding]"))
   }))
 })
 

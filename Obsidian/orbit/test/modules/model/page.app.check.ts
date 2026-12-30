@@ -151,6 +151,35 @@ const flow: [string, () => Promise<void>][] = [
       await pane.key("Escape", "Escape", 27);
     }
   }],
+  ["a menu opens inside the settings window at its usual and at its smallest size, and Escape closes it alone", async () => {
+    const level = () => pane.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => /Thinking level|思考档位/.test(one.innerText));
+      const lines = [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")];
+      const outside = [row?.querySelector("button"), ...lines].flatMap(one => {
+        const box = one?.getBoundingClientRect();
+        return !box || box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight ? [] : [one!.textContent!.trim()];
+      });
+      return { page: Boolean(row), lines: lines.length, outside };
+    });
+    const resize = (size: "usual" | "smallest") => hand.run((title, size) => {
+      const { BrowserWindow } = (window as any).require("@electron/remote");
+      const settings = BrowserWindow.getAllWindows().find((one: any) => one.getTitle().startsWith(title));
+      const usual = (window as any).usualSettingsSize ??= settings.getSize();
+      settings.setSize(...(size === "usual" ? usual : settings.getMinimumSize()));
+      return settings.getSize() as [number, number];
+    }, t("设置", "Settings"), size);
+    for (const size of ["smallest", "usual"] as const) {
+      const [width] = await resize(size);
+      await pane.until("the settings window has its " + size + " size", width => innerWidth === width, width);
+      await press("the level", t("中", "Medium"));
+      await pane.until("the menu is open", () => document.querySelector(".orbit-menu-line"));
+      await pane.picture("level-" + size);
+      assert.deepEqual(await level(), { page: true, lines: 4, outside: [] }, "the menu at the " + size + " size");
+      await pane.key("Escape", "Escape", 27);
+      await pane.until("the menu is closed", () => !document.querySelector(".orbit-menu-line"));
+      assert.equal((await level()).page, true, "Escape left the page");
+    }
+  }],
   ["another level, by the control beside its explanation", async () => {
     const hasRadio = await pane.run(words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"]')].some(one => one.innerText.trim() === words), t("高", "High"));
     if (hasRadio) await press("another level", t("高", "High"));

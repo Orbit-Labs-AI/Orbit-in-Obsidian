@@ -876,7 +876,7 @@ export const dialog: readonly Proof[] = [
                 under.className = "orbit-composer-under";
                 const readers = doc.createElement("p");
                 readers.className = "orbit";
-                readers.textContent = "读者：AlphainO";
+                readers.textContent = "只有收件人能读到。";
                 const ask = doc.createElement("div");
                 ask.dataset.slot = "ask";
                 under.append(readers, ask);
@@ -886,7 +886,7 @@ export const dialog: readonly Proof[] = [
                   sentence(["还没有连接模型账号。", "No model account is connected yet."], {}, "side"),
                   e(ActionRow, { label: ["操作", "Actions"] },
                     e(Button, { label: ["连接模型账号", "Connect a model account"], onPress: () => {} }),
-                    e(Button, { label: ["这次不请求，只保留名字", "Don’t ask it, keep only the name"], onPress: () => {} }),
+                    e(Button, { label: ["不请它回答", "Don’t ask for an answer"], onPress: () => {} }),
                   ),
                 ]);
                 sub.own(() => { askMounted.end(); composer.remove(); });

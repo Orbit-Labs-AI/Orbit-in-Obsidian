@@ -8,7 +8,7 @@ import { lockWords, matchesWhen, targetScopeOf, toWords, writeSentence, type Set
 
 const words = {
   find: ["查找", "Find"],
-  hint: ["搜索设置，或描述遇到的问题", "Search settings, or describe the problem"],
+  hint: ["搜索设置，或描述遇到的问题", "Search settings or describe a problem"],
   none: ["没有匹配的设置。请换一个关键词，或描述遇到的问题。", "No matching settings. Try another word, or describe the problem."],
   former: ["以前的设置：{name}", "A former setting: {name}"],
   feature: ["功能", "Feature"],
