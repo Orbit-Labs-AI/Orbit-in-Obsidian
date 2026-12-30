@@ -35,6 +35,14 @@ test("the task page of dev.20 with one task is read as dev.23 reads it", () => {
   assert.deepEqual([task!.id, task!.assignees, boxes, task!.kind], [theirs.id, theirs.assignees, [], "note"]);
 });
 
+test("orbit_cycle, orbit_parent_id, orbit_related_note and orbit_decision are read as dev.23 reads them", () => {
+  const path = "Collaboration/records/tasks/" + uuid(20) + ".md";
+  const text = `---\nOwner: "@Maya"\norbit_kind: task\norbit_id: ${uuid(20)}\norbit_cycle: weekly\norbit_parent_id: ${uuid(21)}\norbit_related_note: Docs/Plan.md\norbit_decision: ${uuid(22)}\n---\n# Print\n\n- [ ] Print the map ^orbit-${uuid(20)}\n`;
+  const [theirs] = scanMarkdown(path, text, parseYaml), { tasks: [task], boxes, remarks } = readNote(path, text, "team");
+  for (const name of ["cycle", "parentId", "note", "decisionId"] as const) assert.deepEqual(task![name], theirs.values[name], name);
+  assert.deepEqual([boxes, remarks], [[], []]);
+});
+
 test("a note that is a task as a whole keeps its ID in both editions", () => {
   const text = "---\norbit_kind: document-task\norbit_status: in-review\norbit_priority: high\norbit_assignees: maya\n---\n@linwei\n\nBody.\n- [ ] step\n";
   const [theirs] = scanMarkdown(note, text, parseYaml, [{ login: "linwei", name: "Lin Wei" }]), { tasks: [team], boxes } = readNote(note, text, "team");

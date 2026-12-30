@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
-const shots = process.env.ORBIT_APP_PICTURES ?? process.argv[2];
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({
   name: "identity-day",
   deadlineMs: 150_000,
@@ -15,7 +16,7 @@ const MOD = process.platform === "darwin" ? 4 : 2;
 const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
 
 async function peerFiles(name: string, form: "tablet" | "phone", language: "zh" | "en"): Promise<readonly (readonly [string, string])[]> {
-  const seat = await Seat.at(name, { form, language });
+  const seat = await Seat.at(name, { form, language, signedLog: true });
   const files = [...seat.disk.data.entries()];
   await seat.orbit.close();
   return files;

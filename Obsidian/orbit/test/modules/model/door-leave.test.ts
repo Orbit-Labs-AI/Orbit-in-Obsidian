@@ -80,7 +80,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
   return { here, world, web, vault, providers, got, press, ask, settle, until, begin, begun, rows, account, terms, openOpts };
 }
 
-const DELAYS = [0, 0.99, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8];
+const DELAYS = [0, 0.99, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8, 12];
 
 test("quitting via leaving charges nothing for an unsent question and keeps sent reservations across every moment", { tags: ["model.cost-limit", "model.usage"] }, async t => {
   for (const mode of ["stop", "leaving+close", "stop+leaving+close"] as const) {
@@ -121,18 +121,20 @@ test("quitting via leaving charges nothing for an unsent question and keeps sent
 
 test("direct close and switching the model module off refund unsent reservations before the sending mark and keep sent ones", { tags: ["model.cost-limit", "model.usage"] }, async t => {
   for (const mode of ["close", "stop+close", "model-off"] as const) {
-    const preMarkCutoff = mode === "model-off" ? 0.99 : 2.5;
     let sawSweptPreMark = 0, sawSent = 0;
     for (const delay of DELAYS) {
       const it = await open(t, { month: 1 }), ac = new AbortController(), a = await it.begun("request:first", ac.signal);
       const { world, here } = it;
       a.send();
       if (delay) await world.run(world.now + delay);
+      // How long a write takes is drawn at random, so what stands reserved decides, not the clock. Switching off takes
+      // time itself, and the question goes on meanwhile: there only one whose key is still being read (1 ms) is surely early.
+      const preMark = mode === "model-off" ? delay < 1 : it.rows().length === 0;
       if (mode.startsWith("stop")) ac.abort();
       if (mode === "model-off") {
         for (const on of [false, true]) await it.press(switchModule, { module: "model", for: "device", on });
         await it.settle();
-        if (it.providers.answers.length === 0 && delay <= preMarkCutoff) {
+        if (it.providers.answers.length === 0 && preMark) {
           strictEqual((await it.ask()).terms?.month.used, 0, `model-off delay=${delay}: re-enabled module must free unsent reservation immediately`);
         }
       }
@@ -143,7 +145,7 @@ test("direct close and switching the model module off refund unsent reservations
       if (sent > 0) {
         sawSent++;
         strictEqual(used, 983_517, `${mode} delay=${delay}: sent request must stay reserved`);
-      } else if (delay <= preMarkCutoff) {
+      } else if (preMark) {
         strictEqual(used, 0, `${mode} delay=${delay}: pre-mark unsent reservation must be refunded`);
         if (rows.length > 0) {
           sawSweptPreMark++;

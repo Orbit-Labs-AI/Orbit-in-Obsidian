@@ -89,17 +89,18 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
       let more: string | null = after ?? null;
       do {
         const page = await eye.past({ records: [comment], most: most - wordings.length, ...more && { before: more } });
-        for (const { act } of page.acts) {
+        for (const { act, stamp } of page.acts) {
           if (act.op === resolveConflict.id && !act.undoes) continue;
           const change = act.do.find(one => one.in === comments.id && one.id === comment && Object.hasOwn(one.set, "said"));
           if (!change) continue;
           const value = said.check(change.set.said);
           if (!value.ok) continue;
           const { old } = change;
-          const stamp: Stamp = old
-            ? { act: act.act, n: act.n, device: null, old, ...(old.by && { by: old.by }), ...(old.at && { at: old.at }) }
-            : act;
-          wordings.push({ by: writerOf(stamp, tools), at: stamp.at ?? null, text: value.value.text });
+          const { by, at, ...brought } = stamp;
+          const told: Stamp = old
+            ? { ...brought, device: null, old: { ...old, ...(by && { broughtBy: by }) }, ...(old.by && { by: old.by }), ...(old.at && { at: old.at }) }
+            : stamp;
+          wordings.push({ by: writerOf(told, tools, { private: row.$.private }), at: told.at ?? null, text: value.value.text });
         }
         more = page.next;
       } while (more && wordings.length < most);

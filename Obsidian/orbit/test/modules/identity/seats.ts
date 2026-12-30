@@ -2,7 +2,7 @@ import { identityModule, identityReads, listDevices } from "../../../src/contrac
 import type { Card, DeviceRow, IdentityReads, Signed } from "../../../src/contracts/identity.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
 import type { offer, Operation } from "../../../src/kernel/index.ts";
-import { device as thisDeviceOf, person as personOf, random as hexRandom, type HostRenewal, type ThisDevice } from "../../../src/platform/host/device.ts";
+import { device as thisDeviceOf, logKeys, person as personOf, random as hexRandom, type HostRenewal, type ThisDevice } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
@@ -13,6 +13,7 @@ export interface SeatOptions {
   readonly team?: boolean;
   readonly form?: Card["form"];
   readonly unsigned?: boolean;
+  readonly signedLog?: boolean;
   readonly language?: "zh" | "en";
   readonly called?: string;
   readonly services?: readonly ReturnType<typeof offer>[];
@@ -23,6 +24,7 @@ export class Seat {
   readonly name: string;
   readonly form: Card["form"];
   readonly unsigned: boolean;
+  readonly signedLog: boolean;
   language: "zh" | "en";
   readonly called: string;
   readonly services: readonly ReturnType<typeof offer>[];
@@ -42,6 +44,7 @@ export class Seat {
     this.name = name;
     this.form = options.form ?? "computer";
     this.unsigned = !!options.unsigned;
+    this.signedLog = !!options.signedLog;
     this.language = options.language ?? "en";
     this.called = options.called ?? "";
     this.services = options.services ?? [];
@@ -83,6 +86,7 @@ export class Seat {
     this.host = await this.#makeHost();
     this.person = (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
+    const keys = !this.unsigned && this.signedLog ? logKeys(host, this.person) : undefined;
     const module = { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") };
     this.orbit = await Orbit.open(
       {
@@ -90,6 +94,7 @@ export class Seat {
         local: this.local,
         clock: this.clock,
         device: options.renewOnCopy ? host : { id: host.id, ...(host.key === null && { key: null }) },
+        ...(keys && { keys }),
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },

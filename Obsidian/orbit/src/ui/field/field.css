@@ -1,4 +1,14 @@
 @layer orbit.parts {
+  .orbit-field-frame-trouble:has(> .orbit-field-frame-problem:empty):not(:has(> .orbit-button)),
+  .orbit-text-field-problem:empty {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .orbit-field-frame[data-framed] > .orbit-field-frame-control {
     border-block-end: 1px solid var(--orbit-edge);
     transition: border-color var(--orbit-quick);

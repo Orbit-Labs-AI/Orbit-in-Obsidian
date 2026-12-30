@@ -1,10 +1,12 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 
 const session = await openOrbitApp({ name: "guard-settings", deadlineMs: 155_000, seedFiles: { "Collaboration/team/marker.json": "{}" } });
-const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.argv[2] && join(process.argv[2], "guard-"));
+const { shots } = appCheckArgs();
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "guard-"));
 const stored = (value: string | null) => hand.until("the selected value is saved", expected => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   return orbit.me.setting(orbit.part("guard").of.settings.find((one: any) => one.id === "guard.private-folder")) === expected;
@@ -85,6 +87,7 @@ try {
       await hand.picture(language + (dark ? "-dark" : "-light"));
     }
     await hand.type("../Wrong");
+    await hand.key("Enter", "Enter", 13);
     await hand.until("invalid folder refused", word => document.body.innerText.includes(word), zh ? "请只填一个文件夹名" : "Enter a single folder name");
     await stored("");
     assert.equal(await hand.run(() => (document.activeElement as HTMLInputElement).value), "../Wrong");

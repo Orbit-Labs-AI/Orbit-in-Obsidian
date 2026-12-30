@@ -1,10 +1,11 @@
 import { oldMoves, oldOutcomes } from "./old.ts";
 import { digest, files, filesChanged, implement, Refusal, type Act, type Eye, type Rec, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
-  archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
+  archiveDialog, archiveFolder, archiveNote, archiveOf, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
   outcomes, oldMoveWriter, oldOutcomeWriter, restoreDialog, retryMove, type Away, type Confirmation,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type PathRule, type References } from "../../contracts/reference.ts";
@@ -18,7 +19,7 @@ import { changed, checkTeamRules, planAction, type PlanDeps } from "./plan.ts";
 import { approvedFiles } from "./members.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
-import { approvedReturn, bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
+import { approvedReturn, bringBackOnUndo, canBringBack, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
 
@@ -64,8 +65,9 @@ export default implement(lifecycleModule, async context => {
       returnOrigins.set(pathKey(move.to), move.origin);
     }
   });
-  let startup: "new" | "waiting" | "ready" = "new";
-  const check: Check = { context, register, sources: () => sources, ready: () => startup === "ready", listIssues: lists.listIssues };
+  let startup: "new" | "waiting" | "ready" = "new", identity: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+  const check: Check = { context, register, sources: () => sources, ready: () => startup === "ready", listIssues: lists.listIssues, get identity() { return identity; } };
   const planDeps: PlanDeps = {
     context,
     register,
@@ -168,13 +170,17 @@ export default implement(lifecycleModule, async context => {
       "lifecycle.finds": async (screen, stay) => (await import("./finds-dialog.ts")).showFinds(screen, stay),
       "lifecycle.history": async (screen, stay) => (await import("./history-dialog.ts")).showMoves(screen, stay),
       "lifecycle.care": drawCare,
+      "lifecycle.menu-fit": (action, path, look) => {
+        const bringBack = canBringBack(path, archiveOf(context.setting(archiveFolder)), look.all(moves), ticket => look.get(outcomes, ticket));
+        return action === "restore" ? bringBack : !bringBack;
+      },
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
       importMoves: oldMoveWriter.take, importSoloMoves: oldMoveWriter.take,
       importOutcomes: oldOutcomeWriter.take, importSoloOutcomes: oldOutcomeWriter.take,
       listFinds: (input, eye) => report(check, input, eye),
-      listMoves: historyPage,
+      listMoves: (input, eye) => historyPage(input, eye, { workspace: context.workspace.kind, identity }),
       retryMove: (tx, input) => retry(context, tx, input),
       settle: settleItems(check),
       impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,

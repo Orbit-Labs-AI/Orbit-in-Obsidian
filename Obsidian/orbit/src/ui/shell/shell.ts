@@ -14,6 +14,8 @@ import { obsidianHost } from "../obsidian.ts";
 import { sessionHost } from "./session-host.ts";
 import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
+import { GUIDE_WORD } from "../parts/page/guide.ts";
+import type { From } from "../press.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
 import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
@@ -499,8 +501,10 @@ export class Shell extends Component {
 
   #dialog(declared: Declared, input: unknown) {
     const { what } = declared, given = state(pair(what.name)), heading = state<(() => Child) | null>(null), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
+    const guide = host.guide, link = guide && what.feature ? guide.find([what.feature]) : null;
     const layer = openDialog(here, host.life, {
       key: input === undefined ? what.id : `${what.id}:${JSON.stringify(input)}`, width: (what.data as DialogData).size, start: {},
+      ...link && guide ? { tools: () => [{ id: "guide", icon: "circle-help", label: GUIDE_WORD, onPress: (from: From) => { layer?.close("done"); return guide.open({ page: link.page, section: link.section }, from.event); } }] } : {},
       get title() { return title.value; }, heading: () => heading.value?.(),
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
         signal: ending.signal, input, title: words => { given.value = [words, words]; }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done"),

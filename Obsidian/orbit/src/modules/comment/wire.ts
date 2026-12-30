@@ -3,7 +3,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence, type Span } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentSideView, commentWindowDialog, discussionPrivacy, mostPassages, openNew, openOnBlock, openThread, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { transferGuard } from "../../contracts/guard.ts";
+import { askingAgain, livePrivacy, transferGuard } from "../../contracts/guard.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
@@ -98,13 +98,17 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const identity = (): CommentIdentity | undefined => {
     void identityTick.value;
     const id = identityPoint.now;
-    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
+    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine(), ...(id.proof ? { proof: wrote => id.proof!(wrote) } : {}) } : undefined;
   };
-  const privacy: PrivacyCheck = (target, eye, change) => isRegisterReady() ? currentPrivacy(target, change, eye) : waitRegister().then(() => currentPrivacy(target, change, eye));
+  const readPrivacy: PrivacyCheck = (target, eye, change) => isRegisterReady() ? currentPrivacy(target, change, eye) : waitRegister().then(() => currentPrivacy(target, change, eye));
 
-  const keyFor = async (path: string, ui: Screens, eye: Look): Promise<FileKey> => {
+  const keyFor = async (path: string, ui: Screens, eye: Look & { readonly signal?: AbortSignal }): Promise<FileKey> => {
     const reg = await waitRegister();
-    if (!reg || reg.privacy(path, eye) === "unknown") throw new Refusal("private", discussionPrivacy(eye.by.agent || eye.by.person !== context.me ? undefined : path));
+    if (!reg) throw new Refusal("private", discussionPrivacy(eye.by.agent || eye.by.person !== context.me ? undefined : path));
+    if (reg.privacy(path, eye) === "unknown") {
+      await livePrivacy(guard.now, path, eye.signal);
+      if (reg.privacy(path, eye) === "unknown") throw new Refusal("private", askingAgain(discussionPrivacy(eye.by.agent || eye.by.person !== context.me ? undefined : path)));
+    }
     const existing = reg.keyOf(path, eye);
     if (existing) return existing;
     if (eye.by.agent) throw new Refusal("needs-key", openNew.refuses["needs-key"]);
@@ -119,6 +123,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     const info = register.now.about(on as FileKey, eye);
     if (info.is === "unknown" || !info.path) return null;
     return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys, scope: info.is === "here" ? register.now.privacy(info.path, eye) : "unknown" };
+  };
+
+  const storedPath = (target: Key, eye: Look): string | undefined => {
+    if (!target.startsWith("file:")) return undefined;
+    return about(target, eye)?.path ?? eye.get(registeredFiles, target as FileKey)?.path;
   };
 
   const same = (one: Key, other: Key, eye: Look = context): boolean => {
@@ -358,11 +367,16 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   })();
 
   const mayComment: PrivacyCheck = async (target, eye, change) => {
-    const scope = await privacy(target, eye, change);
-    if (scope === "unknown" && !eye.by.agent && eye.by.person === context.me && target.startsWith("file:")) throw new Refusal("private", discussionPrivacy(about(target, eye)?.path));
+    let scope = await readPrivacy(target, eye, change);
+    if (scope === "unknown" && target.startsWith("file:")) {
+      const path = storedPath(target, eye);
+      if (path !== undefined) await livePrivacy(guard.now, path, eye.signal);
+      scope = await readPrivacy(target, eye, change);
+      if (scope === "unknown") throw new Refusal("private", askingAgain(discussionPrivacy(!eye.by.agent && eye.by.person === context.me ? path : undefined)));
+    }
     return scope;
   };
-  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), registerNow: () => register.now, async nameOf(on, eye) { await waitRegister(); return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, readPrivacy, registerReady: register.ready, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), registerNow: () => register.now, async nameOf(on, eye) { await waitRegister(); return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

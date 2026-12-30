@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { comments, createComment, deleteComment, deleteThread, listWordings, replyTo, updateComment } from "../../../src/contracts/comment.ts";
-import { undo } from "../../../src/kernel/index.ts";
+import { commentModule, comments, createComment, deleteComment, deleteThread, listWordings, replyTo, updateComment } from "../../../src/contracts/comment.ts";
+import { undo, type Change } from "../../../src/kernel/index.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
+import { forged, join, SignedSeat, sync } from "../identity/signed-seats.ts";
 import { AGENT, NOTE_A, PRIVATE_NOTE, refused, start } from "./peers.ts";
 
 test("an edit replaces exactly the wording I saw, not later replies; history survives restart and disappears on deletion", { tags: ["comment.edit"] }, async () => {
@@ -45,6 +48,28 @@ test("only the exact agent may revise its reply, and only until its owner revise
   const result = (await two.call(listWordings, { comment })).out;
   assert.equal(result.wordings[0]?.text, "Owner's edit");
   assert.deepEqual(result.wordings.map(row => row.text), ["Owner's edit", "Better answer", "First answer"]);
+});
+
+test("an earlier wording names whoever has proven it, on his own computer too, and nobody where nobody has", { tags: ["comment.edit"] }, async t => {
+  const world = new SigningWorld(4132), kit = [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }];
+  const ann = await SignedSeat.at(world, "Ann", kit), bob = await SignedSeat.at(world, "Bob", kit);
+  t.after(async () => { await ann.close(); await bob.close(); });
+  await join(ann, bob);
+  const { comment } = await bob.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  await bob.call(updateComment, { comment, text: "Second" }, { expect: bob.me.get(comments, comment)!.$.revision });
+  await sync(ann, bob);
+  const wordings = async (seat: SignedSeat) => (await seat.call(listWordings, { comment })).wordings.map(({ by, text }) => [text, by?.person, by?.name]);
+  const real = [["Second", bob.person, "Bob"], ["First", bob.person, "Bob"]];
+  assert.deepEqual(await wordings(ann), real);
+  assert.deepEqual(await wordings(bob), real);
+  const old = { from: "team/orbit-comments", place: "Thread.json", sum: "0".repeat(20), by: { person: "gh-dan" }, at: "2026-01-02T03:04:05.000Z" };
+  const change = (text: string, more: Partial<Change> = {}): Change => ({ in: comments.id, id: comment, seen: [ann.me.get(comments, comment)!.$.last.act], set: { said: { text, names: [] } }, ...more });
+  await world.finish(ann.device.orbit.store.commit({ op: "comment.import", via: "window", by: { person: ann.person }, do: [change("Brought over", { old })] }));
+  world.now += 60_000;
+  await ann.receive(forged(bob, "forgedchange", updateComment.id, change("Never said")), forged(bob, "forgedimport", "comment.import", change("Never brought over", { old })));
+  const all = await wordings(ann), nobody = [null, "尚未识别的人"];
+  assert.deepEqual(all.slice(2), [["Brought over", null, "dan"], ...real]);
+  assert.deepEqual(all.slice(0, 2).sort(), [["Never brought over", ...nobody], ["Never said", ...nobody]]);
 });
 
 test("a private wording stays private; a hidden thread offers neither edits nor earlier text", { tags: ["comment.edit"] }, async () => {

@@ -428,7 +428,7 @@ Note checks behave the same in personal and team workspaces and across desktop, 
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault.</em>
+  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault; for PDF, a line below the preview names what it leaves out.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -436,7 +436,7 @@ When a note needs to reach people outside Obsidian, export turns one note, a sel
 
 Run **Export this note** (or open export from the ribbon or file menu) to switch between PDF, Word and Markdown in one window. Direct commands also open **Export this note to Word**, **Export this note to Markdown**, **Export this note as last time** and **Copy as Markdown**.
 
-For PDF, Orbit renders the note with Obsidian's live styling, waits for math, embeds and images, preserves selectable Chinese, Japanese and Korean text with font controls, and previews whole pages side by side. Click a page to inspect it at reading size, click a page number to leave that page out, or type page ranges. Layout controls cover paper presets, custom sizes or one long page, margins, headers and footers, heading bookmarks, optional properties, wrapped code, wide-table shrinking and **Extra CSS for PDF export** (affecting exported PDFs alone). **Replace built-in PDF export** routes Obsidian's own PDF command to Orbit and remembers your dialog options and last save folder on this device.
+For PDF, Orbit renders the note with Obsidian's live styling, waits for math, embeds and images, preserves selectable Chinese, Japanese and Korean text with font controls, and previews whole pages side by side. Below the preview, a line names what the PDF leaves out, and the notice after saving repeats it. Click a page to inspect it at reading size, click a page number to leave that page out, or type page ranges. Layout controls cover paper presets, custom sizes or one long page, margins, headers and footers, heading bookmarks, optional properties, wrapped code, wide-table shrinking and **Extra CSS for PDF export** (affecting exported PDFs alone). **Replace built-in PDF export** routes Obsidian's own PDF command to Orbit and remembers your dialog options and last save folder on this device.
 
 For Word, Orbit writes portable `.docx` files and reports any differences before saving. For Markdown, choose **For whom** (GitHub or another editor or mail), save as a **Folder** or **ZIP archive**, pick which **Properties** to keep (none by default), and review **Source**, **Going along** and **Stays in the vault** before saving. To publish a note straight to a GitHub pull request or issue, see [Chapter 3](03-tasks-board-workflow.md#github-forge) and [Put a note on GitHub](../guide/publish.md).
 
@@ -449,7 +449,7 @@ For Word, Orbit writes portable `.docx` files and reports any differences before
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
     <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for Word, the differences stand under Options.</em>
+  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for PDF, a line below the preview names what it leaves out; for Word, the differences stand under Options.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

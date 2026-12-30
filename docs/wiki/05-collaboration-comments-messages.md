@@ -67,7 +67,7 @@ sequenceDiagram
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere.
+A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere. In a team, a small shield beside a comment or a message means that Orbit could not confirm the device that wrote it; [Identity](02-sync-history-security.md#identity-identity) says what follows from that.
 
 Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The sidebar lists every thread of the note in the order of the text. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
 
@@ -144,7 +144,7 @@ In a team the list offers members, their agents, groups, notes, items, skills an
 
 Picking an agent and sending the words is one step for your own agent: press **Comment**, **Reply**, **Send** or **Save and ask**. In a note the agent's name waits in the text; **Ask** or Mod+Enter asks about the paragraph as it stands, and **Ask an agent here** opens a small box for a paragraph or a selection. The answer comes below the paragraph, in its place or as a comment. If the paragraph is gone by then, a box in the note keeps the answer until it is put away.
 
-The line above the button, **Who is asked when you send**, lists the agent, model, thinking level, account, destination and who will be told. **Model** and **Thinking level** can be changed for one request; **Model default** resets them. **Don’t ask it, keep only the name** leaves the name in the text without a request. Before another member's agent or a tool outside Orbit gets anything, Orbit asks once per device and agent, for exactly the words, agent and passage shown. Nothing leaves until you press **Send request**, and changed terms are shown again.
+The line above the button, **Who is asked when you send**, lists the agent, model, thinking level, account, destination and who will be told. **Model** and **Thinking level** can be changed for one request, in the note's ask box above **Ask** or above the send button; **Model default** resets them. **Don’t ask it, keep only the name** leaves the name in the text without a request. Before another member's agent or a tool outside Orbit gets anything, Orbit asks once per device and agent, for exactly the words, agent and passage shown. Nothing leaves until you press **Send request**, and changed terms are shown again.
 
 | What you did | What happens |
 | --- | --- |
@@ -215,6 +215,8 @@ The Inbox lists in the right sidebar everything that waits for you in one place,
 ### What waits
 
 It holds none of those matters itself: tasks, decisions, reviews, mentions, threads and messages tell it what waits. The list has **Waiting**, **Progress** and **Put away**. **Waiting** orders by due date first, then by how long an entry has waited; each row says who asks for what and until when, and a small dot marks what is unread. It carries tasks to accept and tasks due within three days or overdue, decisions to settle, notes to review or revise, mentions and broadcasts, threads, messages, and tasks given to you. **Progress** shows assignment updates, completed tasks and decision outcomes without adding waiting work. **Put away** holds what was snoozed or moved aside, with its count beside the name.
+
+The ribbon badge, the **Waiting** tab, the board’s waiting-count button and the page title menu show the same number: every entry in **Waiting**. Put-away, snoozed, finished and unseen entries count nowhere.
 
 Reading is not doing. Opening a row marks it read, except a mention from a note, whose preview never marks it read. An entry leaves **Waiting** only when its matter is done on any device. A new reply, another submission, an edited title or due date, or a day that has passed begins a new round, and the entry comes back unread even after it was put away.
 

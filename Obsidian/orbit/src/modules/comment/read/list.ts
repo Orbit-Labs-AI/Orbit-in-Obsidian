@@ -125,7 +125,7 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
   const remark = (row: Comment | undefined) => row
     ? {
       comment: row.comment,
-      by: writerOf(row.$.made, tools),
+      by: writerOf(row.$.made, tools, { stamps: [row.$.last], private: row.$.private }),
       at: row.$.made.at ?? null,
       start: commentPreviewText(row, say),
     }

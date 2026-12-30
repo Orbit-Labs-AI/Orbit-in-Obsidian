@@ -5,7 +5,9 @@ import { deleteDraft, DRAFTS_KEPT, drafts, editorModule, setDraft } from "../../
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { identityReads, openIdentity, type IdentityReads, type RecordProof, type Wrote } from "../../../src/contracts/identity.ts";
+import { needsUnprovenSign, proofStandIn } from "../../../src/shared/record-proof.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { clearItemDrafts, draftId, FieldDrafts } from "../../../src/modules/detail/drafts.ts";
@@ -24,6 +26,15 @@ import { Device as TeamDevice } from "../task/fixture.ts";
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ];
+function proofIdentity(me: string, proof: (wrote: Wrote) => RecordProof = proofStandIn("proven")): Module {
+  const of = contract({ id: "identity", name: { zh: "身份", en: "Identity" }, points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })], operations: { openIdentity } });
+  const byline: IdentityReads["byline"] = ({ by }) => {
+    const person = by?.person ?? null, you = person === me && !by?.agent;
+    return { you, name: "", person, agent: by?.agent ? { name: "", model: null, mine: person === me } : null, sure: "known" };
+  };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads }, operations: { openIdentity: (() => {}) as never } })) }) };
+}
+const withProof = (person: string): readonly Module[] => [...modules, proofIdentity(person)];
 type Told = Parameters<DeskPorts["tell"]>[0];
 async function begin(device: Device) {
   const { world } = device, orbit: Orbit = await device.open(), end = new AbortController();
@@ -48,7 +59,7 @@ type Here = Awaited<ReturnType<typeof begin>>;
 const alone = () => begin(new Device(new World(5), modules, "ada"));
 const team = (person = "ada") => begin(new TeamDevice(new World(5), modules, person));
 async function pair() {
-  const world = new World(14), hub = new Hub(world), a = await begin(new TeamDevice(world, modules, "ada")), b = await begin(new TeamDevice(world, modules, "bob"));
+  const world = new World(14), hub = new Hub(world), a = await begin(new TeamDevice(world, withProof("ada"), "ada")), b = await begin(new TeamDevice(world, withProof("bob"), "bob"));
   const meet = async () => { for (let turn = 0; turn < 2; turn++) for (const { device } of [a, b]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
   return { world, a, b, meet };
 }
@@ -837,10 +848,34 @@ test("Undo that takes back only a part says so, from the message and from the ke
   }
 });
 
-test("the word for the state offers only states; Delete stands in All actions alone, apart from the rest", async () => {
+test("the word for the state offers only states; Delete stands in More alone, apart from the rest", async () => {
   const one = await alone(), [key] = await one.make({ title: "One" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page), of = (lines: readonly { readonly id: string; readonly section?: string }[]) => lines.filter(line => line.id === "detail.delete").map(line => line.section);
   deepStrictEqual([of(view.states() as never), of(view.rare() as never)], [[], ["danger"]]);
   ok(view.states().length > 2);
+});
+
+test("a detail page without identity proof does not mark an unsigned team record proven", async () => {
+  const { make, open } = await team(), [key] = await make({ title: "Unsigned" }) as [TaskKey];
+  const page = await open(key!);
+  strictEqual(page.proof(null)?.state === "proven", false);
+});
+
+test("an own private task carries no sign in another item's list, while an unsigned shared one does", async () => {
+  const unsigned = { proof: proofStandIn({ state: "unproven", why: "unsigned" }) }, { make, open } = await begin(new TeamDevice(new World(5), modules, "ada", { privacy: { tell() {} } }));
+  const [parent, shared] = await make({ title: "Parent", subtasks: [{ title: "Shared step" }] }) as [TaskKey, TaskKey], [secret] = await make({ title: "Only for me", private: true }) as [TaskKey];
+  const page = await open(parent);
+  deepStrictEqual([secret, shared].map(key => needsUnprovenSign(page.proofOfItem(key, unsigned)!)), [false, true]);
+});
+
+test("a detail view names the author of words from dev.23, and nobody where the import is forged", async () => {
+  const stamp = { act: "a.1", n: 1, by: { person: "gh-bob" }, at: "2026-09-01T10:00:00Z", device: null, old: { from: "dev23", place: "old.md" } };
+  const reading = async (why: "old" | "unsigned") => {
+    const one = await begin(new TeamDevice(new World(5), [...modules, proofIdentity("ada", wrote => proofStandIn(wrote.old ? { state: "unproven", why } : "proven")(wrote))], "ada")), [key] = await one.make({ title: "Team" }) as [TaskKey];
+    const view = viewOf(one, await one.open(key));
+    return view.wrote(stamp)[1]!.startsWith("unknown, ");
+  };
+  strictEqual(await reading("old"), false);
+  strictEqual(await reading("unsigned"), true);
 });
 
 test("unknown writers and times say unknown in a team and never mention others alone", async () => {

@@ -1,6 +1,7 @@
 import { command, contract, implement, operation, shape } from "../../../src/kernel/index.ts";
 import { cardModule } from "../../../src/contracts/card.ts";
 import { config } from "../../../src/contracts/config.ts";
+import { exportModule } from "../../../src/contracts/export.ts";
 import { gitParts } from "../../../src/contracts/git-backup.ts";
 import { syncModule } from "../../../src/contracts/sync.ts";
 import { telemetryModule } from "../../../src/contracts/telemetry.ts";
@@ -13,7 +14,10 @@ export const withWays = [...modules, signs(6)];
 
 const renew = operation({ id: "renew.cards", feature: "renew.cards", name: { zh: "更新链接卡片", en: "Renew the link cards" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
 const renewer = contract({ id: "renew", name: { zh: "更新", en: "Renewal" }, what: renew.what, operations: { renew }, gives: [command(renew, { needs: "note" })] });
-export const current = [...modules, holds(register, "export", "Export"), holds(register, "split", "Files"), holds(register, "activity", "Activity"),
+const ping = operation({ id: "memory.ping", feature: "memory.ping", name: { zh: "测试", en: "Test" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+const protectedOne = contract({ id: "memory", name: { zh: "记忆", en: "Memory" }, what: { zh: "测试", en: "Test" }, operations: { ping }, gives: [command(ping)] });
+export const current = [...modules, holds(register, "export", "Export", exportModule.settings ?? []), holds(register, "split", "Files"), holds(register, "activity", "Activity"),
   ...teamModules,
   { of: renewer, load: async () => ({ default: implement(renewer, () => ({ operations: { renew: () => {} } })) }) },
+  { of: protectedOne, load: async () => ({ default: implement(protectedOne, () => ({ operations: { ping: () => {} } })) }) },
 ];

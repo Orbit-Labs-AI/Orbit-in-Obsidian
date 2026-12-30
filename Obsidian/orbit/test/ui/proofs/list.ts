@@ -634,4 +634,196 @@ export const list: readonly Proof[] = [
     assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
     assert.deepEqual(state.filled, { dots: false, cellText: "Due tomorrow" }, JSON.stringify(state));
   } },
+  { name: "under a finger from 600 px on a row is one line of 44 px with its facts and date at the right edge, no box and no signs, and a held row opens every act", async run({ screen }) {
+    await screen.size(768, 1024, true);
+    await screen.run(() => {
+      orbit.clear();
+      const { state, createElement } = orbit, chosen = state<ReadonlySet<string>>(new Set());
+      const actions = () => [
+        { id: "open", icon: "external-link", label: ["打开", "Open"] as const, onPress: () => {} },
+        { id: "move", icon: "arrow-right", label: ["移到…", "Move to…"] as const, onPress: () => {} },
+        { id: "done", icon: "check", label: ["完成", "Done"] as const, onPress: () => {} },
+        { id: "choose", icon: "check-check", label: ["选择多项", "Choose several"] as const, onPress: () => { chosen.value = new Set(["a"]); } },
+      ];
+      orbit.stand("tablet-rows", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "tablet-rows", rows: ["a", "b"], id: row => row, name: row => row === "a" ? "核对十二月的盐度表" : "重画潮汐图",
+        sign: () => createElement(orbit.StateMark, { state: "todo", words: "none" }),
+        facts: [
+          { id: "status", name: ["状态", "Status"] as const, width: 150, beside: true, draw: () => ["待处理", "To do"] as const },
+          { id: "due", name: ["截止日期", "Due"] as const, width: 136, end: true, draw: () => ["1月4日周一", "Mon 4 Jan"] as const },
+        ],
+        actions, chosen, onOpen: () => {},
+      }), "width:720px");
+      Object.assign(window, { held: { chosen } });
+    });
+    await screen.rest(80);
+    const look = () => [...document.querySelectorAll<HTMLElement>("#tablet-rows .orbit-list-line")].map(row => {
+      const box = row.getBoundingClientRect(), name = row.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect();
+      const facts = [...row.querySelectorAll<HTMLElement>(".orbit-list-cell")].map(one => one.getBoundingClientRect());
+      const middle = box.top + box.height / 2;
+      return {
+        high: Math.round(box.height),
+        signs: [...row.querySelectorAll<HTMLElement>(".orbit-list-actions button")].filter(one => one.checkVisibility()).length,
+        boxes: [...row.querySelectorAll<HTMLElement>(".orbit-stem-pick")].filter(one => one.checkVisibility()).length,
+        line: facts.length === 2 && facts.every(one => Math.abs(one.top + one.height / 2 - middle) < 8) && Math.abs(name.top + name.height / 2 - middle) < 8,
+        edge: facts.length ? Math.round(Math.max(...facts.map(one => one.right)) - box.right) : null,
+        said: row.textContent?.includes("待处理") && row.textContent?.includes("1月4日周一"),
+      };
+    });
+    const rest = await screen.run(look);
+    assert.deepEqual(rest.map(({ high: _, ...row }) => row), Array(2).fill({ signs: 0, boxes: 0, line: true, edge: 0, said: true }));
+    assert.ok(rest.every(({ high }) => high === 44), JSON.stringify(rest));
+    await screen.run(() => { document.querySelector<HTMLElement>('#tablet-rows [data-id="a"] .orbit-list-words')!.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" })); });
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind=popover] button")].map(one => one.textContent?.trim())), ["打开", "移到…", "完成", "选择多项"]);
+    await screen.click(await screen.at(".orbit-layer[data-kind=popover] button", 3));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => [...((window as unknown as { held: { chosen: { value: ReadonlySet<string> } } }).held.chosen.value)]), ["a"]);
+    assert.ok(await screen.run(() => [...document.querySelectorAll<HTMLElement>("#tablet-rows .orbit-stem-pick")].filter(one => one.checkVisibility()).length) > 0, "the boxes come with the first choice");
+  } },
+  { name: "at 768 px a pointer still sees the acts of a row when it points at it, and the box comes with it", async run({ screen }) {
+    await screen.size(768, 1024, false);
+    await screen.run(() => {
+      orbit.clear();
+      const chosen = orbit.state<ReadonlySet<string>>(new Set());
+      orbit.stand("pointer-row", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "pointer-row", rows: ["a", "b"], id: row => row, name: row => row,
+        facts: [{ id: "due", name: ["截止日期", "Due"] as const, width: 120, end: true, draw: () => "1月4日" }],
+        actions: () => [{ id: "open", icon: "external-link", label: ["打开", "Open"] as const, onPress: () => {} }, { id: "move", icon: "arrow-right", label: ["移到…", "Move to…"] as const, onPress: () => {} }],
+        chosen, onOpen: () => {},
+      }), "width:720px");
+    });
+    await screen.rest(80);
+    const visibility = (id: string) => screen.run((id: string) => {
+      const stand = document.querySelector<HTMLElement>("#pointer-row"), row = stand?.querySelector<HTMLElement>(`[data-id="${id}"]`);
+      if (!stand || !row) return { missing: (stand ?? document.body).innerHTML.slice(0, 500) };
+      const acts = row.querySelector<HTMLElement>(".orbit-list-actions"), box = row.querySelector<HTMLElement>(".orbit-stem-pick");
+      return { acts: acts ? getComputedStyle(acts).visibility : "none", box: box ? getComputedStyle(box).opacity : "none" };
+    }, id);
+    assert.deepEqual(await visibility("a"), { acts: "hidden", box: "0" });
+    await screen.move(await screen.at('#pointer-row [data-id="a"] .orbit-list-words'));
+    await screen.rest(250);
+    assert.deepEqual(await visibility("a"), { acts: "visible", box: "1" });
+  } },
+  { name: "on a phone the first heading of a group stands as close to its rows as the others", async run({ screen }) {
+    await screen.size(390, 800, true);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.stand("group-gap", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "group-gap", rows: ["a", "b"], id: row => row, name: row => row, facts: [],
+        group: row => row === "a" ? "one" : "two", groups: [{ id: "one", name: ["第一组", "First"] as const }, { id: "two", name: ["第二组", "Second"] as const }],
+      }), "width:358px");
+    });
+    await screen.rest(60);
+    const gaps = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#group-gap .orbit-list-line[data-kind=group]")].map(heading => {
+      const range = document.createRange(), words = heading.querySelector<HTMLElement>(".orbit-list-heading")!, next = heading.nextElementSibling as HTMLElement | null;
+      range.selectNodeContents(words);
+      return Math.round(next!.getBoundingClientRect().top - range.getBoundingClientRect().bottom);
+    }));
+    assert.equal(gaps.length, 2);
+    assert.ok(Math.abs(gaps[0]! - gaps[1]!) <= 1, JSON.stringify(gaps));
+  } },
+  { name: "in a narrow list the name gives way with an ellipsis while a state and a date stay whole", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.stand("narrow-name", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "narrow-name", rows: ["a"], id: row => row,
+        name: () => "定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位",
+        after: () => orbit.createElement(orbit.StateMark, { state: "in-progress", words: "shown" }),
+        facts: [{ id: "under", name: ["信息", "Facts"] as const, width: 168, end: true, draw: () => "1月2日周六截止" }],
+        onOpen: () => {},
+      }), "width:520px");
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const row = document.querySelector<HTMLElement>("#narrow-name .orbit-list-line")!;
+      const name = row.querySelector<HTMLElement>(".orbit-list-words")!, after = row.querySelector<HTMLElement>(".orbit-list-after")!, fact = row.querySelector<HTMLElement>(".orbit-list-cell")!;
+      return {
+        nameCut: name.scrollWidth > name.clientWidth + 1,
+        afterWhole: after.scrollWidth <= after.clientWidth + 1 && Math.round(after.getBoundingClientRect().width) > 40,
+        afterText: after.textContent?.trim(),
+        factWhole: fact.scrollWidth <= fact.clientWidth + 1,
+      };
+    });
+    assert.deepEqual(seen, { nameCut: true, afterWhole: true, afterText: "进行中", factWhole: true });
+  } },
+  { name: "in a narrow list with actions a long end moves below the name, and a day still ends the first line", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    await screen.run(() => {
+      orbit.clear();
+      type Row = { readonly id: string; readonly name: string; readonly end: string };
+      const rows: readonly Row[] = [
+        { id: "en", name: "Please check the budget before Friday", end: "Alexander Hoffmann, 25 minutes ago" },
+        { id: "zh", name: "请在周五前核对预算", end: "尚未认识的人，刚刚" },
+      ];
+      const act = (id: string) => ({ id, icon: "trash-2", label: ["删除", "Delete"] as const, onPress: () => {} });
+      const draw = (place: string, width: number, given: readonly Row[]) => orbit.stand(place, () => orbit.list<Row>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place, rows: given, id: row => row.id, name: row => row.name,
+        facts: [{ id: "when", name: ["时间", "When"] as const, width, end: true, draw: row => row.end }],
+        actions: () => [act("a"), act("b")], onOpen: () => {},
+      }), "width:245px");
+      draw("narrow-end-a", 184, rows);
+      draw("narrow-end-b", 104, [{ id: "day", name: "重画潮汐图", end: "1月4日周一" }]);
+    });
+    await screen.rest(80);
+    const seen = await screen.run(() => {
+      const parts = (place: string) => [...document.querySelectorAll<HTMLElement>(`#${place} .orbit-list-line`)].map(row => {
+        const line = row.getBoundingClientRect(), words = row.querySelector<HTMLElement>(".orbit-list-words")!.getBoundingClientRect();
+        const under = row.querySelector<HTMLElement>(".orbit-list-under"), end = row.querySelector<HTMLElement>(".orbit-list-fact[data-end]")!, box = end.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(end.lastChild!);
+        const text = [...range.getClientRects()].filter(one => one.width > 0 && one.height > 0);
+        return {
+          id: row.dataset.id!, row: Math.round(line.width * 10) / 10, high: Math.round(line.height * 10) / 10, edge: Math.round(line.right),
+          name: [Math.round(words.left), Math.round(words.top), Math.round(words.right), Math.round(words.bottom)] as const,
+          end: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)] as const,
+          lines: new Set(text.map(one => Math.round(one.top))).size, under: under !== null,
+        };
+      });
+      return { a: parts("narrow-end-a"), b: parts("narrow-end-b") };
+    });
+    assert.equal(seen.a.length, 2, JSON.stringify(seen));
+    for (const row of seen.a) {
+      assert.ok(row.under && row.name[2] - row.name[0] > row.row / 2, `the name of ${row.id} has ${row.name[2] - row.name[0]} of ${row.row}: ${JSON.stringify(seen)}`);
+      assert.ok(row.name[1] < row.end[1] && row.name[3] <= row.end[1] + 1, `the end of ${row.id} does not stand below the name: ${JSON.stringify(seen)}`);
+      assert.ok(Math.abs(row.end[0] - row.name[0]) <= 1, `the end of ${row.id} does not begin below the first letter: ${JSON.stringify(seen)}`);
+    }
+    const day = seen.b[0]!;
+    assert.ok(!day.under && day.lines === 1, `the day leaves its first line: ${JSON.stringify(seen)}`);
+    assert.ok(Math.abs(day.end[2] - day.edge) <= 1, `the day ends at ${day.end[2]}, the row at ${day.edge}: ${JSON.stringify(seen)}`);
+    assert.ok(Math.abs((day.end[1] + day.end[3]) / 2 - (day.name[1] + day.name[3]) / 2) <= 2, `the day stands on the name's line: ${JSON.stringify(seen)}`);
+  } },
+  { name: "a name stays whole before its path is cut, and in a narrow row a name and a name that waits keep six letters", async run({ screen }) {
+    for (const width of [960, 520] as const) {
+      await screen.size(1100, 800, false);
+      await screen.run((width: number) => {
+        const { createElement } = orbit, steps = [
+          { id: "p", name: ["长江口海岸候鸟手册", "Spring bird guide"] as const },
+          { id: "1", name: ["交付《长江口海岸候鸟手册》第一版给印厂", "Hand the first edition of the guide to the printer"] as const },
+          { id: "2", name: ["定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位", "Finish chapter three: 28 species pages, checked one by one"] as const },
+        ];
+        orbit.clear();
+        orbit.stand("path-name", () => orbit.list<string>({
+          label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-name", rows: ["a", "w"], id: row => row,
+          name: row => row === "a" ? "写勺嘴鹬的图注" : "定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位",
+          after: row => row === "a" ? createElement(orbit.StateMark, { state: "in-progress", words: "shown" }) : createElement(orbit.StateMark, { state: "waiting", label: ["等“定稿第三章：鸻鹬类 28 个物种页，逐页核对冬羽照片的日期、地点和潮位”完成", "Waits for chapter three to be finished"] }),
+          belongs: () => createElement(orbit.Path, { steps }),
+          facts: [{ id: "due", name: ["截止日期", "Due"] as const, width: 168, end: true, draw: () => "1月2日周六截止" }],
+          onOpen: () => {},
+        }), `width:${width}px`);
+      }, width);
+      await screen.rest(80);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#path-name .orbit-list-line")].map(row => {
+        const name = row.querySelector<HTMLElement>(".orbit-list-words")!, after = row.querySelector<HTMLElement>(".orbit-list-after")!, belongs = row.querySelector<HTMLElement>(".orbit-list-belongs")!;
+        const size = parseFloat(getComputedStyle(name).fontSize);
+        return { id: row.dataset.id!, nameEm: Math.round(name.getBoundingClientRect().width / size * 100) / 100, nameWhole: name.scrollWidth <= name.clientWidth + 1, afterWhole: after.scrollWidth <= after.clientWidth + 1, pathCut: belongs.scrollWidth > belongs.clientWidth + 1 };
+      }));
+      const named = seen.find(row => row.id === "a")!, waits = seen.find(row => row.id === "w")!;
+      assert.ok(named.nameEm >= 6, `at ${width} px the name has ${named.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(waits.nameEm >= 6, `at ${width} px the waiting row's name has ${waits.nameEm}em: ${JSON.stringify(seen)}`);
+      assert.ok(named.afterWhole, `at ${width} px the state is cut: ${JSON.stringify(named)}`);
+      if (width === 960) assert.deepEqual({ nameWhole: named.nameWhole, pathCut: named.pathCut }, { nameWhole: true, pathCut: true }, JSON.stringify(named));
+    }
+  } },
 ];

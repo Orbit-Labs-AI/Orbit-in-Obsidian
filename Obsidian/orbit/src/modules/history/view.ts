@@ -601,7 +601,6 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
             const parts: string[] = [];
             if (row.hasNew) parts.push(say(WORDS.newBadge));
             if (row.folded.length) parts.push(say(fill(["另 {n} 版", "{n} more"], { n: String(row.folded.length) })));
-            if (row.marks.length) parts.push(String(row.marks.length));
             return parts.length ? parts.join(" · ") : null;
           },
           facts: [{ id: "at", name: WORDS.timeCol, width: 48, end: true, draw: row => asWritten(clockOf(row.primary.at)) }],

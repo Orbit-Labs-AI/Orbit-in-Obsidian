@@ -23,8 +23,8 @@ export interface Collection<K extends string = string, N extends string = string
   readonly quiet?: readonly (keyof F & string)[];
   /** Fields whose words hold by who says them: the same value written again is said anew, by its new author. */
   readonly signed?: readonly (keyof F & string)[];
-  /** In a team an act that changes this collection counts only when a device confirmed for its author truly signed it. */
-  readonly proven?: true;
+  /** In a team an act that changes this collection (or any of the listed fields) counts only when a device confirmed for its author truly signed it. */
+  readonly proven?: true | readonly (keyof F & string)[];
   /** In a team only a truly signed act counts here. `member`: whoever wrote it, and what it may is judged where the record is used. */
   readonly teamRight?: "roster" | "maintainer" | "setting" | "member";
   readonly authorOnly?: readonly ("$gone" | keyof F & string)[];
@@ -41,6 +41,9 @@ export function collection<const K extends string, const N extends string, const
   if (spec.lends !== undefined && spec.fields[spec.lends]?.json.type !== "boolean") throw new TypeError("lends must name a boolean field");
   if (spec.fromShared && [spec.fromShared.perRun, spec.fromShared.perDay].some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
     throw new TypeError("private creations need positive per-run and per-day limits");
+  }
+  if (Array.isArray(spec.proven) && (!spec.proven.length || spec.proven.some(field => !Object.hasOwn(spec.fields, field)))) {
+    throw new TypeError("proven fields must belong to the collection");
   }
   for (const field of spec.oldStates ?? []) {
     if (!spec.oldRights || Object.hasOwn(spec.oldRights, field) || !Object.hasOwn(spec.countsFor ?? {}, field) || !Object.hasOwn(spec.fields, field)) {
@@ -115,7 +118,7 @@ export interface PastAsk {
 export interface Past {
   past(ask: PastAsk): Promise<{
     readonly acts: readonly {
-      readonly act: Act; readonly fresh: boolean;
+      readonly act: Act; readonly fresh: boolean; readonly stamp: Stamp;
       readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
     }[];
     readonly next: string | null;

@@ -1,6 +1,6 @@
 import { deepStrictEqual, notStrictEqual, ok, strictEqual } from "node:assert/strict"
 import { performance } from "node:perf_hooks"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { boardModule } from "../../../src/contracts/board.ts"
 import { conclude, createDecision, getDecision } from "../../../src/contracts/decision.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
@@ -8,12 +8,14 @@ import { ensureFile, type FileKey } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject, updateProject } from "../../../src/contracts/project.ts"
 import { createTask, deleteTask, tasks as taskRecords, TieSources, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
-import { type Module, type Orbit } from "../../../src/kernel/index.ts"
+import { identityChanged } from "../../../src/contracts/identity.ts"
+import { contract, implement, type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { BoardCache } from "../../../src/modules/board/cache.ts"
 import { modules as allModules } from "../../../src/modules/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { VaultDevice } from "../document/harness.ts"
 import { anchor, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { Tasks } from "../../../src/modules/board/tasks.ts"
 import { boardOn } from "./stand.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -22,8 +24,8 @@ const beside: readonly Module[] = [
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ]
 
-async function setup(Kind: typeof Alone | typeof VaultDevice = Alone, withDecision = false) {
-  const world = new World(17), list = withDecision ? allModules : [projectMod, anchor, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
+async function setup(Kind: typeof Alone | typeof VaultDevice = Alone, withDecision = false, more: readonly Module[] = []) {
+  const world = new World(17), list = withDecision ? allModules : [projectMod, anchor, taskMod, ...beside, boardMod, ...more], device = new Kind(world, list, "ada")
   const orbit: Orbit = await device.open()
   if (withDecision) await world.finish(orbit.part("decision").start())
   await world.finish(orbit.part("board").start())
@@ -308,6 +310,43 @@ test("work-34: shared cache respects wrapped stay.live for stalled loads and inj
     notStrictEqual(extraBoard.tasks.value, warm.tasks)
     for (const stop of stops2) stop(); end2.abort(); await world.run()
   } finally {
+    cache.dispose()
+    await device.close()
+  }
+})
+
+test("boards opened before and after an identity change share the cache: one changed task moves on, and the next identity change reaches both", async () => {
+  let tell = () => {}
+  const of = contract({ id: "identity-news" })
+  const news: Module = { of, load: async () => ({ default: implement(of, context => { tell = () => context.emit(identityChanged, null); return {} }) }) }
+  const { world, device, orbit, cache } = await setup(Alone, false, [news]), next = mock.method(Tasks.prototype, "next")
+  try {
+    await world.finish(orbit.part("identity-news").start())
+    const [key] = (await world.finish(orbit.me.call(createTask, { title: "First" }))).out.tasks as [TaskKey]
+    const early = await openOnce(orbit, world, cache)
+    tell()
+    await world.run()
+    const late = await openOnce(orbit, world, cache)
+    strictEqual(early.board.tasks.value, late.board.tasks.value)
+
+    next.mock.resetCalls()
+    await world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "Renamed" } }))
+    await world.run()
+    strictEqual(early.board.tasks.value, late.board.tasks.value)
+    strictEqual(late.board.tasks.value!.byKey.get(key)!.title, "Renamed")
+    strictEqual(next.mock.callCount(), 1)
+
+    const known = late.board.tasks.value
+    next.mock.resetCalls()
+    tell()
+    await world.run()
+    notStrictEqual(early.board.tasks.value, known)
+    notStrictEqual(late.board.tasks.value, known)
+    strictEqual(next.mock.callCount(), 0)
+    await early.close()
+    await late.close()
+  } finally {
+    next.mock.restore()
     cache.dispose()
     await device.close()
   }

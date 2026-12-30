@@ -291,3 +291,23 @@ No input.
   }
 }
 ```
+
+### Read the calendar again (`calendar.ring`)
+
+Reads the calendar of this device again when identity arrives or changes.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `calendar.reminders` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `at` | `date-time` | Yes | When it is read again |
+
+#### Answer
+
+No output.

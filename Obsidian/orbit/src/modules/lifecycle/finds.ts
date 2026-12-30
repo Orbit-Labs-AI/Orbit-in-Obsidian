@@ -3,10 +3,12 @@ import {
   archiveDays, archiveFolder, archiveOf, finds, inArchive, kept, limits, listFinds, listMoves, moves, noteLinks, outcomes, states,
   type Find, type Listed, type Loose, type MoveState,
 } from "../../contracts/lifecycle.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
 import {
   digest, files, type AnyCollection, type Context, type Eye, type Item, type Look, type Of, type Rec, type Revision,
 } from "../../kernel/index.ts";
+import { creditedAuthor, type CreditContext } from "../../shared/record-credit.ts";
 
 type Result = Of<typeof listFinds.output>;
 export type Issue = Result["files"][number];
@@ -20,6 +22,7 @@ export interface Check {
   sources(): readonly Source[];
   ready(): boolean;
   listIssues?(eye: Eye): Promise<readonly Issue[]>;
+  readonly identity?: IdentityReads | undefined;
 }
 
 type LostFile = { lost: Lost; source: Rec<typeof registeredFiles> };
@@ -159,20 +162,21 @@ export function stampFor(items: readonly Candidate[], mine: boolean) {
 
 export const stopped = (state: MoveState) => state === "blocked" || state === "changed" || state === "not-returned";
 
-function* history(look: Look): Iterable<Listed> {
+function* history(look: Look, credit: Pick<CreditContext, "workspace" | "identity">): Iterable<Listed> {
   for (const row of [...look.all(moves), ...look.deletedOf(moves)]) {
     const { ticket, path, folder, action, taken, $: { made } } = row, result = look.get(outcomes, ticket);
+    const author = creditedAuthor(made, row.$.last, { ...credit, private: row.$.private });
     yield {
       ticket, path, folder, action, records: taken.length,
       destination: result?.destination ?? row.destination, state: result?.state ?? "pending",
-      at: made.at ?? null, person: made.by?.person ?? null, agent: made.by?.agent?.id ?? null, device: made.device,
+      at: made.at ?? null, person: author?.person ?? null, agent: author?.agent ?? null, device: made.device,
     };
   }
 }
 
-export function historyPage(input: Of<typeof listMoves.input>, eye: Eye) {
+export function historyPage(input: Of<typeof listMoves.input>, eye: Eye, credit: Pick<CreditContext, "workspace" | "identity">) {
   const search = input.search?.trim().toLowerCase();
-  const rows = [...history(eye)].filter(row =>
+  const rows = [...history(eye, credit)].filter(row =>
     (!input.state || (input.state === "open" ? row.state !== "applied" && row.state !== "returned" : row.state === "applied"))
     && (!input.since || row.at && row.at >= input.since)
     && (!input.device || input.device === row.device)
@@ -181,12 +185,11 @@ export function historyPage(input: Of<typeof listMoves.input>, eye: Eye) {
   return { rows: rows.slice(0, input.limit ?? limits.page), all: rows.length };
 }
 
-export function operationsToCheck(context: Context, eye: Look) {
-  const issues: Issue[] = [];
-  const days = context.setting(archiveDays);
-  const destinations = new Map<string, string>();
+export function operationsToCheck(check: Pick<Check, "context" | "identity">, eye: Look) {
+  const { context } = check, issues: Issue[] = [], days = context.setting(archiveDays), destinations = new Map<string, string>();
+  const credit = { workspace: context.workspace.kind, identity: check.identity };
   let next = Infinity;
-  for (const row of history(eye)) {
+  for (const row of history(eye, credit)) {
     const { ticket, state, path, destination, at } = row;
     if (stopped(state)) {
       if (row.person === eye.by.person) issues.push({ of: "stopped", path, ticket, why: states.options[state] });
@@ -227,7 +230,7 @@ function checkFiles(check: Check, eye: Eye, issues: Issue[], destinations: Map<s
 export async function report(check: Check, { of, limit = limits.page }: Of<typeof listFinds.input>, eye: Eye): Promise<Result> {
   const ready = check.ready();
   const scanned = ready ? scanCandidates(check, eye, await providers(check), of && of !== "loose" ? 0 : limit) : { total: 0, matches: [] };
-  const { issues, destinations } = ready ? operationsToCheck(check.context, eye) : { issues: [] as Issue[], destinations: new Map<string, string>() };
+  const { issues, destinations } = ready ? operationsToCheck(check, eye) : { issues: [] as Issue[], destinations: new Map<string, string>() };
   const waits = !ready ? { en: "Orbit is still starting. Check again in a moment.", zh: "Orbit 正在启动，请稍后再检查。" }
     : !of || of === "unused" || of === "twice" ? checkFiles(check, eye, issues, destinations) : null;
   if (ready && check.listIssues && (!of || of === "list")) issues.push(...await check.listIssues(eye));

@@ -540,7 +540,7 @@ export class Gate {
           return targets.some(([name, id]) => wanted(id) && sees(name, id, personal));
         });
         await this.#openRules(page.acts.flatMap(one => one.act.do));
-        const acts = page.acts.flatMap(({ act, fresh }) => {
+        const acts = page.acts.flatMap(({ act, fresh, stamp }) => {
           if (!personal && this.#store.privateEvent(act)) return [];
           const changes = act.do.filter(change => sees(change.in, change.id, personal));
           if (!changes.some(change => wanted(change.id))) return [];
@@ -548,7 +548,7 @@ export class Gate {
           const shown = changes.length === act.do.length && !act.undoes ? act
             : { v, act: act.act, n, at, by, device, via, op, do: changes, ...act.undoes && { undoes: act.undoes } };
           return [{
-            act: shown, fresh, happened: changes.flatMap(change => (this.#events.get(change.in) ?? [])
+            act: shown, fresh, stamp, happened: changes.flatMap(change => (this.#events.get(change.in) ?? [])
               .filter(({ home, event }) => home.on && matches(event, change)).map(({ event }) => ({ event, change }))),
           }];
         });
@@ -1396,7 +1396,11 @@ export class Gate {
     const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
     const deviceOnly = operation === agree ? questions.id : changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
-    const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
+    const target = operation === stopWaiting ? input as { of: string; key: string } : undefined;
+    const targetCollection = target && this.#find(target.of);
+    const targetPrivate = !!target && (this.#store.privateRecord(target.key) ||
+      !!targetCollection && (this.#store.lookUp.get(targetCollection, target.key)?.$.private === true || this.#store.lookUp.deleted(targetCollection, target.key)?.$.private === true));
+    const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause) || targetPrivate;
     const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(proposal && { proposal: true as const }),
       ...(teamApproval && { teamApproval: true }), ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),

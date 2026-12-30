@@ -1,21 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { announced, calendarModule, listReminders } from "../../../src/contracts/calendar.ts";
 import { commentModule, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { identityChanged, identityReads, type IdentityReads, type RecordProof, type Wrote } from "../../../src/contracts/identity.ts";
+import { createMessage, messageModule } from "../../../src/contracts/message.ts";
 import { boardPanels, clock, countForBoard, countPanels, countWaiting, inboxModule, kinds, limits, listWaiting, marks, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting, type Found, type Listed } from "../../../src/contracts/inbox.ts";
 import { MentionProblems, mentionView, readOnOpen } from "../../../src/modules/inbox/mentions.ts";
-import { createLeavingFlush, markShownRead, readCachedSnapshot } from "../../../src/modules/inbox/entries.ts";
+import { createLeavingFlush, markShownRead, readCachedSnapshot, theClock } from "../../../src/modules/inbox/entries.ts";
 import { createTask, finishSeen, finishTask, moveTask, setPermission, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, Refusal, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { Device as Alone, World } from "../../kit/world/world.ts";
+import { ActiveWorld, Device as Alone, World } from "../../kit/world/world.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
 
 const HOUR = 3_600_000;
-const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null }) }) };
+const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null, identity: { author: wrote => wrote.by?.person ?? null, proof: proofStandIn("proven") } }) }) };
 const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+const messaging: Module = { of: messageModule, load: () => import("../../../src/modules/message/index.ts") };
 const modules = [...taskModules, comment, inbox];
+const teamModules = [...modules, messaging];
 const note: Key = "file:k7m2q9xd4p";
 
 function desk(device: Alone, world: World) {
@@ -99,20 +105,24 @@ test("an entry that was put off comes back by itself when its hour has come, unr
   assert.equal((await me(listWaiting, { of: "away" })).entries.length, 0);
 });
 
-test("a task that is due within three days stands in the list, but the number counts only what calls for an act", async () => {
+test("a task that is due within three days stands in the list and counts in the one waiting number", async () => {
   const { world, me, orbit } = await alone();
   const during = async <T>(work: PromiseLike<T>) => { let out: T | undefined; work.then(value => { out = value; }); await world.run(world.now + 1000); return out!; };
   const list = async () => (await during(orbit.me.call(listWaiting, {}))).out.entries;
+  const badge = async () => (await during(orbit.me.call(countWaiting, {}))).out.count;
   await me(createTask, { title: "Later", due: "2027-01-20" });
   await me(createTask, { title: "Soon", due: "2026-12-31" });
   const [one] = await list();
-  assert.deepEqual([one!.title, (await during(orbit.me.call(countWaiting, {}))).out.count], ["Soon", 0]);
+  assert.deepEqual([one!.title, await badge()], ["Soon", 1]);
   await during(orbit.me.call(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { away: true } }));
   assert.deepEqual(titles(await list()), []);
+  assert.equal(await badge(), 0);
   await world.run(new Date(2027, 0, 1, 1).getTime());
   assert.deepEqual(titles(await list()), ["due Soon"], "being overdue is a new round");
+  assert.equal(await badge(), 1);
   await world.run(new Date(2027, 0, 17, 1).getTime());
   assert.deepEqual(titles(await list()), ["due Soon", "due Later"]);
+  assert.equal(await badge(), 2);
 });
 
 test("what an agent has read is kept apart from what the person has read, and reading writes nothing", async () => {
@@ -563,4 +573,96 @@ test("WaitingSource.resolve marks off-inbox entries without polluting list/count
     () => me(updateEntries, { entries: [{ entry: "board/never-existed", round: "r1" }], set: { away: true } }),
     only("changed"),
   );
+});
+
+function changingSeat(me: string, proof: (wrote: Wrote) => RecordProof, when: () => Promise<unknown> = async () => {}) {
+  const of = contract({ id: "identity", name: { zh: "身份", en: "Identity" }, points: [identityReads], signals: [identityChanged], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })] });
+  let changed: (() => void) | undefined;
+  const byline: IdentityReads["byline"] = ({ by }) => {
+    const person = by?.person ?? null, you = person === me && !by?.agent;
+    return { you, name: "", person, agent: by?.agent ? { name: "", model: null, mine: person === me } : null, sure: "known" };
+  };
+  const module: Module = {
+    of,
+    load: async () => {
+      await when();
+      return { default: implement(of, context => {
+        changed = () => context.emit(identityChanged, null);
+        return { gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], who: (id: string) => id, places: () => [], proof } as unknown as IdentityReads } };
+      }) };
+    },
+  };
+  return { module, changed: () => changed?.() };
+}
+
+const settled = async (world: World) => { for (let i = 0; i < 150; i++) await world.run(world.now + 1); };
+
+test("in a team, identity that arrives late makes watched inbox answers ask again and brings the task, thread and message", { tags: ["inbox.open"] }, async () => {
+  const world = new ActiveWorld(51), hub = new Hub(world);
+  let release!: () => void;
+  const gate = new Promise<void>(done => { release = done; });
+  const seat = changingSeat("gh-alice", proofStandIn("proven"), () => gate);
+  const devices = [new InTeam(world, [...teamModules, seat.module], "gh-alice"), new InTeam(world, teamModules, "gh-bob")];
+  for (const device of devices) await device.open();
+  const [alice, bob] = devices.map(device => desk(device, world));
+  const { thread } = await bob!.me(createComment, { on: { item: note }, text: "@alice look", names: [{ from: 0, to: 6, target: { to: "person", person: "gh-alice" } }] });
+  await bob!.me(replyTo, { thread, text: "Done" });
+  await bob!.me(createTask, { title: "Check the proofs", due: null, assignees: [{ to: "person", person: "gh-alice" }] });
+  await bob!.me(createMessage, { to: [{ to: "person", person: "gh-alice" }], title: "A note", text: "Please look" });
+  for (const device of [devices[1]!, devices[0]!]) await world.finish(hub.meet(device, "git"));
+  await settled(world);
+  const listed: string[][] = [], counted: number[] = [];
+  const stopList = alice!.orbit.me.answer(listWaiting, {}, ({ entries }) => listed.push(titles(entries).sort()));
+  const stopCount = alice!.orbit.me.answer(countWaiting, {}, ({ count }) => counted.push(count));
+  await settled(world);
+  assert.deepEqual(listed.at(-1), ["answer Done", "message A note"].sort());
+  assert.equal(counted.at(-1), 2);
+  release();
+  await settled(world);
+  assert.deepEqual(listed.at(-1), ["assigned Check the proofs", "answer Done", "message A note"].sort());
+  assert.equal(counted.at(-1), 3);
+  stopList();
+  stopCount();
+});
+
+test("in a team, an identityChanged signal makes a watched inbox read again once a proof turns proven", { tags: ["inbox.open"] }, async () => {
+  const world = new ActiveWorld(52), hub = new Hub(world);
+  let trusted = false;
+  const seat = changingSeat("gh-alice", wrote => proofStandIn(trusted ? "proven" : "unknown")(wrote));
+  const devices = [new InTeam(world, [...teamModules, seat.module], "gh-alice"), new InTeam(world, teamModules, "gh-bob")];
+  for (const device of devices) await device.open();
+  const [alice, bob] = devices.map(device => desk(device, world));
+  await bob!.me(createTask, { title: "Print the map", due: null, assignees: [{ to: "person", person: "gh-alice" }] });
+  for (const device of [devices[1]!, devices[0]!]) await world.finish(hub.meet(device, "git"));
+  await settled(world);
+  const listed: string[][] = [];
+  const stop = alice!.orbit.me.answer(listWaiting, {}, ({ entries }) => listed.push(titles(entries)));
+  await settled(world);
+  assert.deepEqual(listed.at(-1), []);
+  trusted = true;
+  seat.changed();
+  await settled(world);
+  assert.deepEqual(listed.at(-1), ["assigned Print the map"]);
+  stop();
+});
+
+test("alone, no inbox or calendar record is written when identity arrives or changes", { tags: ["inbox.open"] }, async () => {
+  const calendar: Module = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
+  const world = new ActiveWorld(53);
+  let trusted = false, release!: () => void;
+  const gate = new Promise<void>(done => { release = done; });
+  const seat = changingSeat("me", wrote => proofStandIn(trusted ? "proven" : "unknown")(wrote), () => gate);
+  const device = new Alone(world, [...modules, calendar, seat.module]);
+  await device.open();
+  const { me, orbit } = desk(device, world);
+  await me(listWaiting, {});
+  await me(listReminders, {});
+  release();
+  await settled(world);
+  trusted = true;
+  seat.changed();
+  await settled(world);
+  assert.equal(orbit.me.get(clock, theClock), undefined);
+  assert.equal([...orbit.me.all(announced)].length, 0);
+  assert.deepEqual(orbit.problems, []);
 });

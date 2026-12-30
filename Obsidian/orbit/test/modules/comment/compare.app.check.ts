@@ -1,6 +1,6 @@
 import { walk } from "../../e2e/hand.ts";
 import { sideWalk, VIEW } from "./side-walk.ts";
-import { pressCommentAction } from "./surfaces.ts";
+import { pressCommentAction, pressThreadBack } from "./surfaces.ts";
 
 const FEES = "Notes/Fees.md";
 const BODY = [
@@ -36,7 +36,7 @@ const change = async (old: string, now: string) => {
   await hand.run(async () => { await (window as any).app.workspace.getLeavesOfType("markdown")[0].view.save(); });
 };
 const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
-const back = async () => { await pressed("the way back", "All threads"); await shows("the list", "Is 40 right?"); };
+const back = async () => { await pressThreadBack(session, VIEW); await shows("the list", "Is 40 right?"); };
 /** What the comparison marks in the words of then and in those of now, as far as a person sees it. */
 const marked = (side: "before" | "after") => hand.run((view, side) => [...document.querySelectorAll<HTMLElement>(view + " .orbit-diff-line[data-side='" + side + "'] .orbit-diff-mark")].filter(one => {
   const { left, top, width, height } = one.getClientRects()[0]!;
@@ -144,8 +144,14 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   ["and on a phone", async () => {
     await mobile("phone");
     await note(FEES);
+    await until("the note stands open on the phone", path => {
+      const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0];
+      return leaf?.view?.file?.path === path && leaf.view.contentEl.getClientRects().length > 0;
+    }, FEES);
+    await until("the note shows the comment mark on the last paragraph", () => [...document.querySelectorAll<HTMLElement>('[data-orbit-mark-owner="comment.marks"]')].some(one => one.innerText.includes("last paragraph")));
+    await change("stays.", "remains.");
     await command("comment.open-list");
-    await row("Which b?");
+    await row("Why the last?");
     await pressed("what it was", "Same words, but the paragraph around them changed");
     await until("the comparison", view => document.querySelector(view + " .orbit-diff-line"), VIEW);
     await hand.picture("10-phone");

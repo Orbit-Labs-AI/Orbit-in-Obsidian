@@ -11,11 +11,11 @@ const quiet = ({ of }: Event, change: Change): boolean => !change.made && Object
 
 /** What the acts of the log say, by the events that their modules have declared. */
 export const actsSource = (things: Things, device: string): HappenedSource => {
-  const lineOf = async (look: Eye, { act, fresh }: { readonly act: Act; readonly fresh: boolean }, change: Change, event: Event, at: number): Promise<Happened> => {
+  const lineOf = async (look: Eye, { act, by, fresh }: { readonly act: Act; readonly by: Happened["by"]; readonly fresh: boolean }, change: Change, event: Event, at: number): Promise<Happened> => {
     const seen = seeing(look), now = seen.get(event.of, change.id), row = now ?? await look.asOf(event.of, change.id as never, event.is === "deleted" ? change.seen.at(-1) ?? act.act : act.act) as typeof now;
-    const by = things.by(act.by), here = act.device === device;
+    const here = by !== null && act.device === device;
     return {
-      ...things.thing(seen, event.of, change.id, row, !now), line: `${act.act}/${String(at).padStart(5, "0")}`, at: act.at, by, from: here ? "here" : things.isMine(by.person) ? "mine" : "others",
+      ...things.thing(seen, event.of, change.id, row, !now), line: `${act.act}/${String(at).padStart(5, "0")}`, at: act.at, by, from: here ? "here" : by && things.isMine(by.person) ? "mine" : "others",
       event: event.id, says: event.name, times: 1, first: null, concerns: things.concerns(seen, event.of, row, by), fresh: fresh && !(here && !by.agent),
     };
   };
@@ -28,11 +28,11 @@ export const actsSource = (things: Things, device: string): HappenedSource => {
         const past = await look.past({ most: STEP, ...place && { before: place }, ...until && { until }, ...of && { records: of }, ...visit && { arrived: visit.arrived } });
         since = past.since;
         for (const one of past.acts) {
-          const { act } = one, told = new Map<Change, Event[]>();
+          const { act } = one, by = things.by(one.stamp), told = new Map<Change, Event[]>();
           for (const { event, change } of one.happened) if (!change.old && things.tells(event) && !quiet(event, change)) told.set(change, [...told.get(change) ?? [], event]);
           // Whoever looked while there was nothing yet has seen nothing of all this.
           const fresh = one.fresh || visit?.arrived === "";
-          for (const [change, fits] of [...told].reverse()) lines.push(await lineOf(look, { act, fresh }, change, best(fits), act.do.indexOf(change)));
+          for (const [change, fits] of [...told].reverse()) lines.push(await lineOf(look, { act, by, fresh }, change, best(fits), act.do.indexOf(change)));
         }
         place = past.next;
         if (!place || lines.length >= most) break;

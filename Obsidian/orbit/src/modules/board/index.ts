@@ -2,7 +2,7 @@ import { watchPoint } from "../../shared/points.ts"
 import { oldViews } from "./old.ts"
 import { boardLink, boardMain, boardModule, kinds, listBoard, looks, oldViewWriter, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
-import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { syncModule, syncNow, type CarrierState } from "../../contracts/sync.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
 import { files, implement, Refusal, type Eye, type Json, type Of, type Speaker } from "../../kernel/index.ts"
@@ -31,6 +31,7 @@ export default implement(boardModule, context => {
   const ties = new TieSources(context)
   const cache = new BoardCache(context, ties, context.me)
   context.defer(() => cache.dispose())
+  context.hear(identityChanged, () => { cache.bumpRights() })
   let identityNow: IdentityReads | undefined
   watchPoint(context, identityReads, code => { identityNow = code })
   let kindsNow = new Map<string, KindEntry>()

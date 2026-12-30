@@ -60,8 +60,22 @@ function lift(stack: HTMLElement, ground: Ground, room: Box, bars: readonly Elem
   stack.style.marginInline = `${px(room.left)} ${px(right)}`;
 }
 
+/** Room at the bottom of every page as high as a standing notice reaches up from there. */
+function reserveRoom(stack: HTMLElement, card: HTMLElement | null, shown: boolean, view: number) {
+  const root = stack.ownerDocument.documentElement;
+  const box = card && shown && stack.dataset.corner?.startsWith("below") ? card.getBoundingClientRect() : null;
+  const high = box?.height ? Math.max(0, Math.round(view - box.top)) : 0;
+  if (high > 0) root.style.setProperty("--orbit-toast-room", px(high));
+  else root.style.removeProperty("--orbit-toast-room");
+}
+
+/** Orbit's first window and an Obsidian notice that asks a question stand alone; what arrives by itself waits for them. */
+const held = (view: Document) =>
+  !!view.querySelector(".orbit-dialog .orbit-setting-sheet")
+  || [...view.querySelectorAll<HTMLElement>(".notice")].some(notice => !notice.hidden && !!notice.querySelector("button, [role='button']"));
+
 /** Whoever insists may lie over a dialog, where nothing can be pressed; everybody else waits for ground beside it. */
-export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists }: { readonly banner: boolean; readonly insists: boolean }) {
+export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, arrives = false }: { readonly banner: boolean; readonly insists: boolean; readonly arrives?: boolean }) {
   const win = ground.win.peek(), { elements, presses, bars, main } = ground.host.front(win), whole = roomOf(win);
   const narrow = whole.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name)), room = areaOf(stack, ground, whole, main, narrow), feet = bottomFeet(ground, room);
   const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
@@ -71,6 +85,11 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists }
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];
   delete stack.dataset.fallback;
+  if (!card || arrives && held(win.document)) {
+    delete stack.dataset.asks;
+    reserveRoom(stack, card, false, win.innerHeight);
+    return { fits: false, fronts, feet };
+  }
   lift(stack, ground, room, bars, feet);
   /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
   const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
@@ -94,10 +113,12 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists }
       stack.dataset.corner = pick;
       stack.dataset.fallback = "";
       delete stack.dataset.asks;
+      reserveRoom(stack, card, true, win.innerHeight);
       return { fits: true, fronts, feet };
     }
   }
   if (!fits) stack.dataset.corner = CORNERS[0];
   delete stack.dataset.asks;
+  reserveRoom(stack, card, fits, win.innerHeight);
   return { fits, fronts, feet };
 }

@@ -44,7 +44,12 @@
   }
 
   .orbit-text-field[data-size="title"] > .orbit-text-field-problem {
-    min-block-size: 0;
     font-weight: 400;
+  }
+
+  @media (hover: none) {
+    .orbit-text-field[data-size="title"] > .orbit-text-field-input {
+      min-block-size: var(--orbit-target);
+    }
   }
 }

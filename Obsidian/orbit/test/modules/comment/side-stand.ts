@@ -7,6 +7,7 @@ import { privateFolder } from "../../../src/contracts/guard.ts";
 import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { contract, give, implement, updateSettings, views, type Draw, type Json, type Module, type Operation, type Screen, type Stay } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { anchorStand } from "./anchor-stand.ts";
@@ -17,10 +18,11 @@ export const TEXTS = { [A]: "# Harbour\n\nThe fee is 40 crowns.\n", [B]: "# Tide
 
 const harbour = { kind: "team", name: "Harbour Team" } as const;
 const whoIsWho = contract({ id: "who-is-who", gives: [give(identityReads, { id: "who-is-who.reads", feature: "identity.me", data: {} })] });
-const reads: Pick<IdentityReads, "byline" | "mine" | "localAgents" | "places" | "author"> = {
+const reads: Pick<IdentityReads, "byline" | "mine" | "localAgents" | "places" | "author" | "proof"> = {
   byline: ({ by }) => ({ you: by?.person === "me", name: by?.person === "lin" ? "Lin Qiao" : "Me", person: by?.person ?? null, agent: null, sure: "known" }),
   author: ({ by }) => by?.person ?? null,
   mine: () => ["me"], localAgents: () => [], places: () => [],
+  proof: proofStandIn("proven"),
 };
 /** A team of two, in which this person knows Lin. */
 export const TEAM: HarnessOptions = {
@@ -83,8 +85,23 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
       row: (thread: ThreadKey) => el.querySelector<HTMLElement>(`[data-id="${thread}"]`)!,
       entries: () => all("[data-entry]").map(entry => entry.dataset["entry"] as CommentKey),
       seen: (now: boolean) => { watched.get(el)?.(now); },
+      async openFoot() {
+        const foot = el.querySelector<HTMLElement>(".orbit-thread-foot-extra")!;
+        const button = [...foot.querySelectorAll<HTMLElement>("button")].find(one => ["More", "更多", "More actions", "更多操作"].includes(one.textContent?.trim() ?? "") || (one.getAttribute("aria-label") ?? "").startsWith("More") || (one.getAttribute("aria-label") ?? "").startsWith("更多"));
+        assert.ok(button, "foot More button exists");
+        button.click();
+        await settle();
+      },
+      async back() {
+        await this.openFoot();
+        const item = [...el.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => ["All threads", "全部讨论"].includes(one.textContent?.trim() ?? ""));
+        assert.ok(item, "All threads stands in the foot menu");
+        item.click();
+        await settle();
+      },
       async press(label: string) {
-        const button = all("button, [role='button'], a").find(one => [one.textContent?.trim(), one.getAttribute("aria-label")].includes(label));
+        const menuItems = [...el.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const button = [...all("button, [role='button'], a"), ...menuItems].find(one => [one.textContent?.trim(), one.getAttribute("aria-label")].includes(label));
         assert.ok(button, `no "${label}" in: ${el.textContent}`);
         button.click();
         await settle();

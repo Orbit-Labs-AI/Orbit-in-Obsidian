@@ -22,7 +22,7 @@ export class Trash {
   constructor(work: Work, look: TrashLook, all: Iterable<Task> = look.deletedOf(tasks)) {
     this.#look = look;
     this.rows = [...all].filter(row => work.deleted(look, row.key));
-    this.#may = (row, action) => rights(work.context, look, look.by, row, action === "restore").may(action)
+    this.#may = (row, action) => rights(work.context, look, look.by, row, action === "restore", work.identity).may(action)
       && (action !== "restore" || (look.may?.(restoreTask, { tasks: [row.key] }).yes ?? true));
     const deleted = new Map(this.rows.map(row => [row.key, row]));
     this.#deleted = deleted;

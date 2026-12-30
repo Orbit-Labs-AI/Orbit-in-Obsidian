@@ -11,6 +11,8 @@ import {
 } from "../../../ui/index.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
+import { creditsProof, proofOf as proofOfStamps, threadProofs } from "../proof.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { words as shared } from "../window/words.ts";
@@ -70,9 +72,12 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
       on: () => { const key = open.peek()?.key; return key ? [key] : null; },
       people: () => {
         const identity = resolveIdentity(around.identity), found = new Map<string, PickerOption>();
-        for (const { $: { made } } of stay.all(comments)) {
+        for (const row of stay.all(comments)) {
+          const made = row.$.made;
           const by = identity?.byline?.(made);
-          if (by?.person && !by.you && !made.by?.agent && !found.has(by.person)) found.set(by.person, { id: by.person, label: env.whoOf(made).words });
+          const proof = proofOfStamps([made, row.$.last], { workspace: stay.workspace.kind, private: row.$.private, identity });
+          if (!creditsProof(proof)) continue;
+          if (by?.person && !by.you && !made.by?.agent && !found.has(by.person)) found.set(by.person, { id: by.person, label: env.whoOf(made, [row.$.last], row.$.private).words });
         }
         return [...found.values()];
       },
@@ -157,7 +162,16 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     const replies = surface.live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" && row.parts[2] === "reply" && row.parts[1] === stay.me && row.preview.trim() !== "" });
     const drafted = derived(() => new Set(replies.value.map(({ parts }) => parts[3] as ThreadKey)));
     const alone: TalkNeed["alone"] = by => stay.workspace.kind === "solo" && by.person === stay.me && !by.agent;
-    const shown = derived(() => { const need = { places: passages.places.value, drafted: drafted.value, alone, previewOf: env.previewOf }; return rows.value.map(row => talkOf(row, need)); });
+    const shown = derived(() => {
+      const list = rows.value, source = resolveIdentity(around.identity);
+      const proofs = threadProofs<ThreadKey>(
+        list.map(row => ({ thread: row.thread, row: stay.get(threads, row.thread) })),
+        [...stay.all(comments)],
+        { workspace: stay.workspace.kind, identity: source },
+      );
+      const need = { places: passages.places.value, drafted: drafted.value, alone, previewOf: env.previewOf, proofOf: (row: ThreadRow): RecordProof => proofs.get(row.thread)! };
+      return list.map(row => talkOf(row, need));
+    });
     const common = { onOpen: ({ row }: TalkOf) => openThread(row.thread, row.on), actions: ({ row }: TalkOf) => actions(row) }, group = ({ row }: TalkOf) => row.on;
     const isResolved = ({ row }: TalkOf) => row.state === "resolved";
 

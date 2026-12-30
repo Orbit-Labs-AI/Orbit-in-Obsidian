@@ -1,35 +1,12 @@
 [
   {
-    "page": "board/causes",
+    "page": "board/columns",
     "size": "1100x800",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "board/causes",
-    "size": "390x844",
     "owner": "work",
     "metric": "actions",
-    "count": 6,
-    "limit": 5
+    "count": 9,
+    "limit": 8,
+    "why": "lead-20 #26629: three \"+\" are the same act (Add), one for each column, alongside the head controls and unified \"?\" guide sign"
   },
   {
     "page": "board/columns",
@@ -37,71 +14,8 @@
     "owner": "work",
     "metric": "columns",
     "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "dialog/comment",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "dialog/comment",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "accent",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/comment",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "actions",
-    "count": 8,
-    "limit": 6
-  },
-  {
-    "page": "dialog/comment",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "dialog/comment",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "accent",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "390x844",
-    "owner": "content",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "dialog/task",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "dialog/task",
-    "size": "390x844",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
+    "limit": 1,
+    "why": "2026-12-29 17:07: \"挺好的\" — user saw and approved the lanes of a board (lanes of a board are the board)"
   },
   {
     "page": "gallery/bar-chart#2",
@@ -286,22 +200,6 @@
     "metric": "lineKinds",
     "count": 5,
     "limit": 4
-  },
-  {
-    "page": "gallery/dependency-graph#2",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/dependency-graph#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/diagram#0",

@@ -276,6 +276,7 @@ function stampOf(seat: TeamSeat, at: string, act = "act.1"): Stamp {
     n: 1,
     at,
     device: seat.host.id,
+    ...(seat.host.key ? { key: seat.host.key } : undefined),
     by: { person: seat.person },
   };
 }

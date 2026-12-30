@@ -14,7 +14,7 @@ export const words = {
   dialogTitle: ["Agent 想做的修改", "What an agent wants to change"],
   allow: ["允许", "Allow"],
   dont: ["不同意", "Don’t"],
-  more: ["更多选项", "More options"],
+  more: ["更多", "More"],
   actions: ["决定这些修改", "Decide about these changes"],
   stop: ["停止", "Stop"],
   workingFallback: ["正在准备修改…", "Preparing changes…"],
@@ -320,6 +320,96 @@ function formatFieldValue(
 }
 
 const SKIP_WITH_DIFF = new Set(["edits", "dryRun", "file", "key", "since"]);
+const UNSAFE_VERBATIM = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800"'“”„‘’«»「」『』]|[^\S ]|(?:^| )\p{M}|^ | $| {2,}/u;
+const WILD_NAME = "\u0000";
+
+function unwrapFieldType(type: Type<unknown> | undefined): Type<unknown> | undefined {
+  let cur = type;
+  while (cur?.of && !cur.fields && !cur.either) cur = cur.of;
+  return cur;
+}
+
+function isPlainStringField(type: Type<unknown> | undefined): boolean {
+  const inner = unwrapFieldType(type);
+  return !!inner?.json
+    && inner.json.type === "string"
+    && !inner.options
+    && !inner.json.enum
+    && !inner.keys
+    && !inner.prefix
+    && !inner.json.format
+    && !inner.privateFile;
+}
+
+function matchesTemplate(text: string, pattern: string): boolean {
+  const parts = pattern.split(WILD_NAME);
+  if (parts.length === 1) return text === parts[0];
+  const first = parts[0]!;
+  const last = parts[parts.length - 1]!;
+  if (!text.startsWith(first) || !text.endsWith(last) || text.length < first.length + last.length) return false;
+  let pos = first.length;
+  const end = text.length - last.length;
+  for (let i = 1; i < parts.length - 1; i += 1) {
+    const seg = parts[i]!;
+    const at = text.indexOf(seg, pos);
+    if (at < 0 || at + seg.length > end) return false;
+    pos = at + seg.length;
+  }
+  return true;
+}
+
+function isVerbatimInSays(
+  step: Step,
+  op: AnyOperation | undefined,
+  record: Record<string, unknown>,
+  key: string,
+  val: unknown,
+  fieldType: Type<unknown> | undefined,
+  nameOf?: (key: Key) => string,
+): boolean {
+  if (!op || !("saysField" in op) || typeof op.saysField !== "string" || key !== op.saysField) return false;
+  if (!("says" in op) || typeof op.says !== "function") return false;
+  if (typeof val !== "string" || val.length === 0 || UNSAFE_VERBATIM.test(val)) return false;
+  if (!isPlainStringField(fieldType)) return false;
+  if (findRecordKey(val)) return false;
+  if (nameOf && nameOf(val as Key) !== val) return false;
+  if (step.says.zh.includes(WILD_NAME) || step.says.en.includes(WILD_NAME)) return false;
+
+  try {
+    let seq = 0;
+    let probe = "ORBITPROBE0";
+    const serialized = JSON.stringify(record) ?? "";
+    while (step.says.zh.includes(probe) || step.says.en.includes(probe) || serialized.includes(probe)) {
+      probe = `ORBITPROBE${++seq}`;
+    }
+    const probedRecord = { ...record, [key]: probe };
+    const identity = (id: string) => id;
+    const wild = (id: string) => (id === probe ? probe : WILD_NAME);
+
+    for (const lang of ["zh", "en"] as const) {
+      const renderedId = op.says(record, lang, identity);
+      const probedId = op.says(probedRecord, lang, identity);
+      if (typeof renderedId !== "string" || typeof probedId !== "string") return false;
+      const at = probedId.indexOf(probe);
+      if (at < 0 || probedId.indexOf(probe, at + 1) >= 0) return false;
+      if (probedId.slice(0, at) + val + probedId.slice(at + probe.length) !== renderedId) return false;
+
+      const shown = step.says[lang];
+      if (!shown.includes(val)) return false;
+      const wildProbed = op.says(probedRecord, lang, wild);
+      if (typeof wildProbed !== "string") return false;
+      const wAt = wildProbed.indexOf(probe);
+      if (wAt < 0 || wildProbed.indexOf(probe, wAt + 1) >= 0) return false;
+      const pattern = wildProbed.slice(0, wAt) + val + wildProbed.slice(wAt + probe.length);
+      const lineCount = pattern.split("\n").length;
+      const head = lineCount === 1 ? shown.split("\n")[0]! : shown.split("\n").slice(0, lineCount).join("\n");
+      if (!matchesTemplate(head, pattern) && !matchesTemplate(shown, pattern)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface StepField {
   readonly id: string;
@@ -341,6 +431,7 @@ export function fieldsOfStep(
     if (val === undefined) continue;
     if (step.texts && SKIP_WITH_DIFF.has(key)) continue;
     const fieldType = declared[key];
+    if (isVerbatimInSays(step, op, record, key, val, fieldType, nameOf)) continue;
     const label: Words = fieldType?.says ? both(fieldType.says) : [key, key];
     rows.push({ id: key, label, value: formatFieldValue(val, fieldType, nameOf) });
   }

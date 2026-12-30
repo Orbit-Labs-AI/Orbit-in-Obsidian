@@ -109,7 +109,7 @@ A team workspace in Orbit in Obsidian runs in the same plugin (`orbit`) that one
 
 ## How a team space works
 
-Orbit recognizes the workspace kind from files in the vault; there is no package switch to buy or install. A personal vault that gains team records opens in team mode, and the **Workspace** row under **General** settings shows the result. A new team can't be founded inside Orbit yet: the records of a team have to be in the vault already, as in a clone of a team's repository or a vault from an earlier Team version. Inside a team workspace there are two member roles — **Maintainer** and **Member** — plus a single designated **Super administrator** for handover of maintainer authority (see below). These vault roles are separate from GitHub repository access: Orbit cannot grant or revoke GitHub permissions for you.
+Orbit recognizes the workspace kind from files in the vault; there is no package switch to buy or install. A personal vault that gains team records opens in team mode, and the **Workspace** row under **General** settings shows the result. A new team begins in that row, too: press **Set up a team workspace** on a computer, as [Set up a team space](guide/lead-start.md#start-team-setup) describes. A clone of a team's repository and a vault from an earlier Team version open as team spaces by themselves. Inside a team workspace there are two member roles — **Maintainer** and **Member** — plus a single designated **Super administrator** for handover of maintainer authority (see below). These vault roles are separate from GitHub repository access: Orbit cannot grant or revoke GitHub permissions for you.
 
 A team workspace syncs with Git on a computer and a shared Git remote. Follow [Set up a team space](guide/lead-start.md) and these invariants:
 
@@ -138,7 +138,7 @@ Signed maintainer keys. Orbit trusts maintainer signing keys from the team's own
 1. Give Git access first. A person needs access to the remote repository (on GitHub or your Git host) before Orbit can sync their work. Orbit membership does not open a repository.
 2. Clone and install. Clone with full history, set Git identity, and install only unified Orbit. If old Orbit plugins are still enabled, Orbit stays asleep until you complete [Switch Orbit plugins](guide/earlier.md).
 3. Open identity and devices. Run **Open identity and devices** from the command palette (or open **Identity and devices** in Orbit settings on a phone). Check **My name** and the comparison code under **My devices**.
-4. Mutual confirmation. On an already-confirmed device, press **Confirm as their device** only after comparing codes with the person. On a person's own second device they press **It’s mine** after comparing the two codes. Writing continues before confirmation, but requests to agents wait.
+4. Mutual confirmation. On an already-confirmed device, press **Confirm as their device** only after comparing codes with the person. On a person's own second device they press **It’s mine** after comparing the two codes. Writing continues before confirmation, but requests to agents wait, and a small shield marks the comments, messages and tasks from that device as **Unproven**.
 5. Allow agent requests per agent. Under **Agents here**, press **Allow requests** on an agent row to let confirmed devices ask it, and **Stop answering** to pause it. Both sides must confirm each other and the target agent must allow requests before cross-device agent calls run.
 
 ## Shared work, team chats, and agent calls

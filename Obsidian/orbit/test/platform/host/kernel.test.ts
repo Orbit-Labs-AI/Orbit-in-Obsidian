@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -13,6 +13,7 @@ import { deviceServices, kernel, type Host } from "../../../src/platform/host/ke
 import { device, hash, person, random, type HostRenewal } from "../../../src/platform/host/device.ts";
 import { offline, projection } from "../../../src/platform/host/storage.ts";
 import { memoryProfile } from "./profile.ts";
+import { logRoot } from "../../../src/shared/orbit-root.ts";
 import { Time } from "../../kernel/store/disk.ts";
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -220,6 +221,103 @@ test("a copied profile sees an unfamiliar writer, renews its key and reopens und
   await reopened.close();
 });
 
+async function member(t: TestContext, folder: Awaited<ReturnType<typeof vault>>, kind: "team" | "solo" = "team", from?: Host) {
+  const host = await folder.computerHost(), renewals: HostRenewal[] = [];
+  if (from) await host.local.write(await from.local.read(["device"]));
+  const own = await device(host.local, async (_, why) => { renewals.push(why); });
+  const mine = { ...host, device: own, person: { id: "ann", name: "Ann" } }, logs = join(folder.root, logRoot, own.id);
+  const open = async () => {
+    const orbit = await Orbit.open(kernel(mine), modules, { ...new Device(new World(), modules, "ann").setup(), workspace: { kind, name: "" } });
+    await orbit.settled;
+    await orbit.store.load(tasks);
+    return orbit;
+  };
+  let orbit = await open();
+  t.after(() => orbit.close());
+  return {
+    host: mine, renewals, logs,
+    get orbit() { return orbit; },
+    async restart() { await orbit.close(); orbit = await open(); },
+    write: async (title: string) => (await orbit.me.call(createTask, { title })).out.id,
+    row: (id: string) => orbit.me.get(tasks, id),
+    texts: async () => Promise.all((await readdir(logs)).filter(name => name.endsWith(".jsonl")).map(async name => ({ name, text: await readFile(join(logs, name), "utf8") }))),
+    async receive(text: string, name?: string) {
+      const file = name ?? "joined." + (await hash(text)).slice(0, 20) + ".jsonl";
+      await mkdir(logs, { recursive: true });
+      await writeFile(join(logs, file), text);
+      await orbit.store.look("log/" + own.id + "/" + file);
+      await orbit.still();
+    },
+  };
+}
+
+async function foreignGroup(text: string, title: string, seal: (lines: string) => Promise<{ seal: string; sig?: string }>) {
+  const act = JSON.parse(text.split("\n")[0]!), id = "task:" + title.replaceAll(" ", "-"), writer = (await hash(title)).slice(0, 12);
+  const [made] = act.do;
+  const lines = JSON.stringify({ ...act, act: writer + ".1", n: 1, after: undefined, req: undefined, sum: undefined, out: undefined, do: [{ ...made, id, set: { ...made.set, title } }] }) + "\n";
+  return { id, text: lines + JSON.stringify({ of: 1, sum: (await hash(lines)).slice(0, 20), ...await seal(lines) }) + "\n" };
+}
+
+for (const [how, sealOf] of [
+  ["unsigned", async () => ({ seal: "" })],
+  ["signed with another key", async (lines: string) => { const other = await device(memoryProfile()("other")); return { seal: other.key!, sig: (await other.sign("log", lines)).signature }; }],
+  ["with a broken signature of this device", async (lines: string, own: Host["device"]) => ({ seal: own.key!, sig: (await own.sign("log", lines + " ")).signature })],
+] as const) test("a team act " + how + " that names this device is read as unproven and never renews the device", { tags: ["store.device-id", "identity.trust"] }, async t => {
+  const ann = await member(t, await vault(t)), { key } = ann.host.device;
+  const first = await ann.write("before");
+  const forged = await foreignGroup((await ann.texts())[0]!.text, "forged words", lines => sealOf(lines, ann.host.device));
+  await ann.receive(forged.text);
+  for (const start of ["at once", "after a restart"]) {
+    assert.deepEqual(ann.renewals, [], start);
+    assert.equal(ann.row(forged.id)?.title, "forged words", start);
+    assert.notEqual(ann.row(forged.id)!.$.made.key, key, start);
+    const next = await ann.write("written " + start);
+    assert.equal(ann.row(next)!.$.made.key, key, start);
+    assert.equal(ann.row(first)!.$.made.key, key, start);
+    await ann.restart();
+  }
+  assert.deepEqual(ann.renewals, []);
+});
+
+for (const kind of ["team", "solo"] as const) test("a true copy of this device in a " + kind + " workspace still renews it", { tags: ["store.device-id"] }, async t => {
+  const folder = await vault(t), first = await member(t, folder, kind);
+  await first.write("written by the original");
+  const copy = await member(t, folder, kind, first.host);
+  assert.equal(copy.host.device.id === first.host.device.id, false);
+  assert.deepEqual(copy.renewals, ["copied"]);
+});
+
+test("an unsigned stranger in a device's folder still counts as a copy while one works alone", { tags: ["store.device-id"] }, async t => {
+  const ann = await member(t, await vault(t), "solo");
+  await ann.write("before");
+  await ann.receive((await foreignGroup((await ann.texts())[0]!.text, "stranger", async () => ({ seal: "" }))).text);
+  assert.deepEqual(ann.renewals, ["copied"]);
+});
+
+test("this device's own signed groups come back from the history under another name without renewing it", { tags: ["store.device-id", "store.erase-shared"] }, async t => {
+  const ann = await member(t, await vault(t));
+  const id = await ann.write("first words"), [old] = await ann.texts();
+  const markers = async () => (await ann.host.local.keys("")).filter(key => key.includes("kernel/origin."));
+  assert.ok((await markers()).length > 0);
+  await ann.write("later words");
+  await ann.receive(old!.text);
+  assert.deepEqual(ann.renewals, [], "its marker is still there");
+  await ann.restart();
+  await ann.restart();
+  assert.deepEqual(await markers(), [], "the markers have gone into the saved state");
+  await ann.receive(old!.text + (await ann.texts()).find(one => one.name !== old!.name && !one.name.startsWith("joined."))!.text);
+  assert.deepEqual(ann.renewals, [], "the saved state knows its own writers");
+  ann.orbit.store.log.rights = { allows: () => true, maintains: () => true, vouches: (key, _, person) => key === ann.host.device.key && person === "ann" };
+  await ann.orbit.store.erase({ scope: "shared", by: { person: "ann" }, targets: [{ in: tasks.id, id }], revisions: new Map([[tasks.id + "/" + id, ann.row(id)!.$.revision]]) });
+  const rewritten = await ann.texts(), left = rewritten.filter(one => one.text.includes("first words"));
+  assert.ok(rewritten.some(one => one.text.includes('"redacted"')), "the erase has written its own copy");
+  await Promise.all(left.map(one => rm(join(ann.logs, one.name))));
+  await ann.restart();
+  await ann.receive(old!.text, old!.name);
+  await ann.restart();
+  assert.deepEqual(ann.renewals, [], "an erased group is still its own");
+});
+
 test("a repeated request cannot recreate a deleted task after a fresh disk-only start", async t => {
   const { computerHost } = await vault(t);
   async function open() {
@@ -359,4 +457,12 @@ test("this device's own unreadable file stays marked in log.unread during a scan
   assert.equal(orbit.store.log.files.has(ownPath!), true);
   assert.equal(orbit.store.log.unread.has(ownPath!), true);
   await orbit.close();
+});
+
+test("a host that only takes whole writes rejects flush asynchronously so .catch handles it", async t => {
+  const { computerHost } = await vault(t);
+  const k = kernel(await computerHost());
+  const outcome = (run: Promise<void>) => run.then(() => "resolved", (error: unknown) => error instanceof Error && /only accepts whole writes/.test(error.message) ? "rejected" : "wrong error");
+  assert.equal(await outcome(k.local.flush("kernel")), "rejected");
+  assert.equal(await outcome(k.local.rename("a", "b")), "rejected");
 });

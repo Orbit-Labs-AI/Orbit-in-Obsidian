@@ -11,7 +11,7 @@ import {
 } from "./message-records.ts";
 import { kinds } from "./component.ts";
 import { decisions } from "./decision.ts";
-import { act, detailModule, itemKind, items } from "./detail.ts";
+import { act, detailModule, itemKind, items, parts } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { inboxModule, marks, waiting } from "./inbox.ts";
@@ -113,6 +113,7 @@ export const createMessage = operation({
   writes: [writes(messages, { create: true }), writes(replyWaits, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "nobody", "too-many", "too-many-senders", "not-here", "no-item", "private", "taken", "team-only"),
   says: ({ title, text }, language) => language === "zh" ? `写消息：“${start(title || text)}”` : `Write a message: "${start(title || text)}"`,
+  saysField: "title",
   replaces: ["team/orbit-notify/operation/notify.notice"],
   example: { input: { title: "Anchors checked", text: "All 214 links in the harbour guide lead somewhere again.", notes: ["Docs/Harbour guide.md"] } },
 });
@@ -130,6 +131,7 @@ export const createFromOrbit = operation({
   writes: [writes(messages, { create: true })], with: [ensureFile],
   refuses: refuses("empty", "private", "no-item", "orbit-only"),
   says: ({ title, text }, language) => language === "zh" ? `Orbit 发布：“${start(title || text)}”` : `Orbit posts: "${start(title || text)}"`,
+  saysField: "title",
 });
 
 export const withdrawMessage = operation({
@@ -341,6 +343,7 @@ export const messageModule = contract({
     newMessage,
     give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
+    give(parts, { id: "message.proof", feature: "message.board", data: { on: ["message"], name: { zh: "来源", en: "Source" }, place: "centre", order: 90, as: "own" } }),
     sightRule(replyWaits, ({ before, other }, by) => {
       const parent = other(messages, before.message)?.before;
       return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);

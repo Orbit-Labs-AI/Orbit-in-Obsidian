@@ -1,7 +1,8 @@
 import {
-  collection, command, contract, day, dialog, files, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
+  collection, command, contract, day, dialog, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { SignStatusData } from "./layout.ts";
 import type { Act, Mark } from "./detail.ts";
 import { projects } from "./project.ts";
 import { storedRepeat } from "./repeat.ts";
@@ -123,13 +124,20 @@ export const reminded = signal<Reminded>({ id: "calendar.reminded", feature: "ca
 
 export const announced = collection({
   id: "calendar.announced", feature: "calendar.reminders", name: { zh: "本机已通知的日期", en: "Day announced on this device" }, place: "device",
-  key: { speaker: key("speaker") }, fields: { day: maybe(day()) },
+  key: { speaker: key("speaker") }, fields: { day: maybe(day()), rang: maybe(moment()) },
 });
 export const announce = operation({
   id: "calendar.announce", feature: "calendar.reminders", does: "write", agent: "never", silent: true,
   name: { zh: "记录今天已通知", en: "Remember today's notification" },
   what: { zh: "避免在同一台设备上重复发送当天的通知。", en: "Prevents a second notification on this device today." },
   input: shape({}), output: shape({ first: flag() }), writes: [writes(announced, { create: true, fields: ["day"] })],
+});
+export const ring = operation({
+  id: "calendar.ring", feature: "calendar.reminders", does: "write", agent: "never", silent: true,
+  name: { zh: "重新读取日历", en: "Read the calendar again" },
+  what: { zh: "身份到来或变化时，在这台设备上重新读取日历。", en: "Reads the calendar of this device again when identity arrives or changes." },
+  input: shape({ at: moment({ zh: "重新读取的时间", en: "When it is read again" }) }),
+  writes: [writes(announced, { create: true, fields: ["rang"] })],
 });
 
 export const remind = setting({
@@ -148,9 +156,12 @@ export const openReminders = operation({
   input: shape({}), output: shape({ shown: one(shown) }), example: { input: {}, output: { shown: "here" } },
 });
 const myReminders = command(openReminders, { icon: "bell", replaces: ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] });
+const reminderStatusData: SignStatusData = {
+  id: "calendar.reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", opens: myReminders, sign: true,
+};
 export const reminderStatus = give(statusItems, {
   id: "calendar.reminders", feature: "calendar.dialog", when: { device: "computer" },
-  data: { id: "calendar.reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", opens: myReminders },
+  data: reminderStatusData,
 });
 
 // The page
@@ -235,7 +246,7 @@ const exportCommand = command(exportCalendar, { icon: "download" });
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
   uses: [files, saveAs, surroundings], reads: [projects],
-  operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders }, collections: [announced, readReminders], points: [dated],
+  operations: { announce, exportCalendar, listDated, listReminders, markRead, openCalendar, openReminders, ring }, collections: [announced, readReminders], points: [dated],
   alarms: true, signals: [reminded], settings: [holidays, remind],
   gives: [exportCommand, exportDialog, calendarLink, calendarMain, calendarCommand, myReminders, reminderStatus],
   skill: {

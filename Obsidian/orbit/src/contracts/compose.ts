@@ -92,6 +92,7 @@ export const takeOut = operation({
   says: ({ file: old, title }, language, nameOf) => language === "zh"
     ? `从“${nameIn(nameOf, old)}”取出${title ? `“${title}”` : "几个块"}，成为新笔记`
     : `Make a new note${title ? ` "${title}"` : ""} of blocks from "${nameIn(nameOf, old)}"`,
+  saysField: "title",
   refuses,
   example: { input: { ...sampleBlocks, title: "Sediment cores" } },
 });
@@ -283,10 +284,16 @@ export const leaveSetting = setting({
 
 const openAs = one({ move: { zh: "移到另一篇笔记", en: "Move to another note" }, split: { zh: "拆分笔记", en: "Split the note" }, join: { zh: "合并笔记", en: "Join notes" }, show: { zh: "在另一篇笔记里显示", en: "Show in another note" } });
 export const openCompose = operation({
-  id: "compose.open", feature: "compose.choose", does: "read", agent: "may",
+  id: "compose.open", feature: "compose.choose", does: "read", agent: "may", opens: "page",
   name: { zh: "重组笔记", en: "Rearrange notes" },
   what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Choose a destination or notes to split or join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),
+  refuses: {
+    "no-note": noNote, changed: refuses.changed,
+    empty: { zh: "请先选中内容，或把光标放进那一段。", en: "Select text first, or put the cursor in the paragraph." },
+    "one-block": { zh: "一次只能显示一段，请只选一段。", en: "Only one paragraph can be shown at a time. Select just one." },
+    "no-headings": { zh: "这篇笔记没有小标题，无法拆分。", en: "This note has no headings to split at." },
+  },
 });
 const icon = { move: "corner-up-right", split: "scissors", join: "combine", show: "copy-plus" } as const;
 export const composeDialog = dialog({ id: "compose.window", feature: "compose.choose", name: { zh: "重组笔记", en: "Rearrange notes" }, icon: "scissors", size: "medium", input: openCompose.input });
@@ -313,7 +320,7 @@ export const composeModule = contract({
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
-    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split }),
+    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split, menuGroup: 2, menuOrder: 30 }),
     command(openCompose, { id: "compose.split-note", ...split, needs: "note" }),
     composeDialog,
   ],

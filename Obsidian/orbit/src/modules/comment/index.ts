@@ -51,6 +51,7 @@ export interface CommentOptions {
   readonly draw?: Draw;
   readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly readPrivacy?: PrivacyCheck;
   readonly registerReady?: Promise<void>;
   readonly currentPrivacy?: CurrentPrivacy;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
@@ -98,6 +99,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     const content = destinations(items, options.privacy, options.currentPrivacy);
     const { check, checkUndo, onThread, verify } = content;
     const visibility = destinations(items, options.privacy, options.currentPrivacy, "visibility");
+    const readPrivacy = options.readPrivacy ?? options.privacy;
     const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
       let current: readonly Item<Data, Code>[] = [];
       context.defer(context.items(point, items => { current = items; }));
@@ -112,12 +114,19 @@ export function createCommentModule(options: CommentOptions = {}) {
       return { peek, load };
     };
     const fileRegisterPoint = watchPoint(fileRegister);
+    const identityPoint = watchPoint(identityReads);
+    const proofIdentity = () => {
+      const given = resolveIdentity(options.identity);
+      if (given?.proof) return given;
+      const point = identityPoint.peek();
+      return point?.proof ? point : undefined;
+    };
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
       same,
       get identityOption() { return resolveIdentity(options.identity); },
-      identity: watchPoint(identityReads).load,
+      identity: identityPoint.load,
       register: options.register ?? fileRegisterPoint.load,
       anchors: options.anchors ?? watchPoint(anchorsPoint).load,
       item: items.ask,
@@ -382,7 +391,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       sameAuthor: (event, caller) => settleOwnWords(context, caller, event.record, creditOf(caller.by)),
     },
     gives: {
-      "comment.found": foundComments(context, options.privacy, options.registerReady),
+      "comment.found": foundComments(context, readPrivacy, options.registerReady),
       "comment.follow-move": moving.follow,
       ...commentRules(context, creditOf, items, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
@@ -391,19 +400,19 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.draft-place": commentDraftPlace({
         context,
         currentPrivacy: options.currentPrivacy,
-        privacy: options.privacy,
+        privacy: readPrivacy,
         register: readEnv.register,
         registerNow: () => options.registerNow?.() ?? fileRegisterPoint.peek(),
         items, chosen: options.chosen,
       }),
       "comment.erase-dependents": createCommentEraseDependents(context, readEnv.identity),
-      "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
+      "comment.reference": commentReferences(context, { creditOf, privacy: readPrivacy, currentPrivacy: options.currentPrivacy }),
       "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
-      "comment.task-copy": readableTasks(context, options.privacy),
+      "comment.task-copy": readableTasks(context, readPrivacy),
       "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
-        isItem(on) ? itemScope(await items.ask(on, eye)) : await options.privacy?.(on, eye) ?? "unknown"),
+        isItem(on) ? itemScope(await items.ask(on, eye)) : await readPrivacy?.(on, eye) ?? "unknown", proofIdentity),
       "comment.side"(screen, stay) {
         if (!options.side) throw new Refusal("off", windowUnavailable);
         return options.side(screen, stay);

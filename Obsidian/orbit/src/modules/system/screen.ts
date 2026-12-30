@@ -1,6 +1,7 @@
 import { copyReport, diagnosticFields, type DiagnosticRow } from "../../contracts/system.ts";
 import type { Name, Screen, Stay } from "../../kernel/index.ts";
-import { Button, h, list, mount, PlainField, sentence, SettingSheet, state, type Life, type Words } from "../../ui/index.ts";
+import { Button, h, list, mount, sentence, SettingSheet, state, type Life, type Words } from "../../ui/index.ts";
+import { findBar } from "../../ui/parts/page/find.ts";
 import type { DeviceLog } from "./log.ts";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -53,15 +54,16 @@ function describe(row: DiagnosticRow, stay: Stay, id: number) {
 }
 
 export function showLog(screen: Screen, stay: Stay, log: DeviceLog) {
-  mount(screen, stay, ({ life }) => {
+  mount(screen, stay, ({ life, ground }) => {
     const search = state(""), report = copy(screen, stay, life), entries = state<ReturnType<typeof describe>[]>([]);
+    const find = findBar({ label: ["搜索本机日志", "Search the device log"], value: search, life, ground });
     life.own(log.watch(() => { entries.value = log.recent().map((row, i) => describe(row, stay, i)); }));
     return () => {
       const query = search.value.trim().toLowerCase();
       return [
         entries.value.length > 0 && h(SettingSheet, { act: report() },
           sentence(["复制全部近期记录，不含笔记内容和个人信息。", "Copies all recent entries without note text or personal details."], {}, "side")),
-        h(PlainField, { label: ["搜索本机日志", "Search the device log"], icon: "search", kind: "words", first: true, clearable: true, value: search }),
+        find.node(),
         list({
           label: ["本机日志", "Device log"], place: "system.log", rows: entries.value.filter(item => item.search.includes(query)),
           id: item => item.id, name: item => item.name, more: item => item.more, facts: [],

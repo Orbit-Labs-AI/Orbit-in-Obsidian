@@ -123,6 +123,7 @@ export const updateProperties = operation({
   input: shape({ path: notePath, added: maybe(day()), updated: maybe(day()), agents: maybe(listChange(agentName)), types: maybe(list(pageType, 12)), dryRun }),
   refuses: refusals,
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的属性` : `Change the properties of "${path}"`,
+  saysField: "path",
   example: { input: { path: "Projects/Delta.md", types: ["Plan"] } },
 });
 export const updatePeople = operation({
@@ -132,6 +133,7 @@ export const updatePeople = operation({
   input: shape({ path: notePath, authors: maybe(listChange(person)), reviewers: maybe(listChange(person)) }),
   refuses: { ...peopleRefusals, "not-yours": { zh: "这篇笔记没有所有者，不能把自己加为作者并获得转交权限", en: "You cannot give yourself the right to hand over an unowned note by adding yourself as an author" } },
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的作者或审阅人` : `Change the authors or reviewers of "${path}"`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/document.author", "team/orbit-identity/operation/document.authors", "team/orbit-identity/operation/document.reviewers"],
 });
 export const handOver = operation({
@@ -141,6 +143,7 @@ export const handOver = operation({
   input: shape({ path: notePath, to: person, from: orNull(person, { zh: "读到的所有者；null 表示没有。读不懂时不要写 null，会被拒绝并说明 unclear", en: "The owner as it was read; null for nobody. One who can't be read isn't nobody: refused as `unclear`" }) }),
   refuses: { ...peopleRefusals, "not-yours": { zh: "只有所有者或维护者可以转交这篇笔记", en: "Only the owner of this note or a maintainer can hand it over" } },
   says: ({ path, to }, language, nameOf) => language === "zh" ? `把“${path}”转交给 ${nameOf(to)}` : `Hand "${path}" over to ${nameOf(to)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/document.owner"],
 });
 
@@ -168,6 +171,7 @@ export const creditNote = operation({
   what: { zh: "本人停笔后由 Orbit 自己调用：按他刚写下的内容更新作者和日期；改动已撤回时恢复原样。没有这样的改动就什么都不写。", en: "Called by Orbit itself once the person has stopped writing: brings author and date up to what he has just typed, or back when he took it back. Without such an edit it writes nothing." },
   input: shape({ path: notePath }), refuses: refusals,
   says: ({ path }, language) => language === "zh" ? `记下“${path}”的作者和日期` : `Record author and date of "${path}"`,
+  saysField: "path",
 });
 
 const noteChange = shape({
@@ -318,6 +322,7 @@ export const tidyNote = operation({
     "not-yours": { zh: "整理会改变笔记的转交权限，请让维护者亲自整理。", en: "Tidying would change who can hand over the note. Ask a maintainer to tidy it in person." },
   },
   says: ({ path, ...more }, language) => (language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`) + removing(more, language),
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
 });
 const ofMany = { does: "reach", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
@@ -352,7 +357,7 @@ export const takeOver = operation({
 const openOptions = shape({ history: maybe(flag({ zh: "从最近一次整理开始", en: "Start with the most recent run" })) });
 export const tidySettingsName = { zh: "整理笔记属性…", en: "Tidy the properties of notes…" };
 export const openTidy = operation({
-  id: "property.open", feature: "property.normalize-all", does: "read", agent: "may",
+  id: "property.open", feature: "property.normalize-all", does: "read", agent: "may", opens: "page",
   name: { zh: "撤销笔记属性整理…", en: "Undo property tidying…" }, what: { zh: "打开整理窗口。将 history 设为 true 可查看之前的整理并选择撤销。", en: "Opens the tidying window. Set history to true to review past runs and choose one to undo." },
   input: openOptions,
 });

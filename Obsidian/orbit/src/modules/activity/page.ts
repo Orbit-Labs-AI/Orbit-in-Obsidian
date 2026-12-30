@@ -59,7 +59,8 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       if (!one || one.code) identity.value = one?.code;
       else void one.load().then(code => { if (!life.ended) identity.value = code; }, error => { problem.value = why(words.undone, error); });
     }));
-    stay.on(identityChanged, () => { redraw(); });
+    /** Whom a line names hangs on whose devices are known, and that is no act for which the list would be asked anew. */
+    stay.on(identityChanged, () => { redraw(); askAgain(); });
 
     // What is asked, and what has been read of it
 
@@ -116,11 +117,12 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       return day === today ? words.today : day === localDay(now - 86_400_000) ? words.yesterday : format(`${day}T12:00:00`, { month: "long", day: "numeric", weekday: "long", ...day.slice(0, 4) !== today.slice(0, 4) && { year: "numeric" } });
     };
     const nameOf = (by: Listed["by"]): Words => {
-      if (!by) return words.unknown;
-      if (by.person.startsWith(GIT)) return asWritten(by.person.slice(GIT.length));
-      return authorLabel(nameAuthor({ person: by.person, agent: by.agent }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: identity.value, nameOf: id => stay.nameOf(id) }));
+      if (by?.person.startsWith(GIT)) return asWritten(by.person.slice(GIT.length));
+      return authorLabel(nameAuthor(by, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity: identity.value, nameOf: id => stay.nameOf(id) }));
     };
-    const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;
+    /** In a team a line of somebody that names nobody is one whose author nobody has proven. */
+    const unproven = ({ by, from }: Listed): boolean => team && !by && from === "others";
+    const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : unproven(line) ? nameOf(null) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;
     const placeOf = (place: string | null): Words => { const name = place && (place.includes(":") ? stay.nameOf(place) : place); return name && name !== place || name && !name.includes(":") ? asWritten(name) : words.nowhere; };
     const name = ({ line, parts }: Row): string => { const title = line.title || words.untitled[zh() ? 0 : 1]; return line.item || line.path && !parts || !parts ? title : fill(words.many, { title, more: line.times - 1 })[zh() ? 0 : 1]; };
     /** Who did what stands behind the name. Alone his own hand goes without saying. */
@@ -188,7 +190,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const actions = ({ line }: Row): readonly ToolbarAction[] => {
       const by = who(line), { place } = line;
       return [
-        ...by ? [{ id: "only-who", icon: "user", label: line.from !== "mine" && line.by?.person === stay.me && !line.by.agent ? words.onlyMine : fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
+        ...by && !unproven(line) ? [{ id: "only-who", icon: "user", label: line.from !== "mine" && line.by?.person === stay.me && !line.by.agent ? words.onlyMine : fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
         { id: "only-what", icon: "shapes", label: fill(words.onlyWhat, { what: pair(line.says) }), onPress: () => change({ what: [line.event] }) },
         ...place ? [{ id: "only-where", icon: "folder", label: fill(words.onlyWhere, { where: placeOf(place) }), onPress: () => change({ where: place }) }] : [],
       ];

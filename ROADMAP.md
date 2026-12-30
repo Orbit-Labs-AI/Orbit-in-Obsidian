@@ -7,49 +7,45 @@ updated: 2026-12-30
 
 English | [简体中文](ROADMAP.zh-CN.md)
 
-This roadmap describes what stands between the current unified development build and a public beta and 1.0. It sets order and exit conditions rather than promised dates, and it states only capabilities and checks that can be traced to code, tests, or recorded decisions. Active issue tracking runs in the [GitHub development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1).
+This page says what comes after `0.1.0-dev.24`, in order, and what has to be true before a step counts as done. It promises no dates. The work is tracked in the [development milestone](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) on GitHub.
 
-One version constraint applies throughout: `orbitVersion` in `Obsidian/orbit/scripts/release.ts` currently accepts only `0.1.<N>` and `0.1.<N>-dev.<M>`. "Public beta" and "1.0" below name maturity stages; publishing tags named `0.1.0-beta.1` or `1.0.0` requires changing that validator and the release policy first with the maintainer's approval.
+"Public beta" and "1.0" are names of stages. The version check in `Obsidian/orbit/scripts/release.ts` accepts only `0.1.<N>` and `0.1.<N>-dev.<M>`, so a tag such as `1.0.0` first needs a change of that check and the maintainer's approval.
 
-## Now: unified dev.24 integration
+## Now: trying out 0.1.0-dev.24
 
-`0.1.0-dev.24` replaces the 10 Team plugins and 8 Personal plugins with one plugin, `orbit`, on a small kernel. The plugin manifest requires Obsidian `1.15.0` or newer, and `src/modules/*/features.ts` declares 63 feature catalogs while `src/modules/index.ts` currently wires 57 module contracts into the runtime. Finishing this stage means closing the gaps between declarations, wiring, and observed behavior:
+`0.1.0-dev.24` brings the Team and the Personal edition together in one plugin. The [release notes](docs/release-notes/0.1.0-dev.24.md) say what it does and what it can't do yet. Four things are open before the public beta:
 
-1. Land and reconcile module migrations. Bring remaining in-flight module branches onto `next`, reconcile the 63 feature catalogs with the contracts wired in `src/modules/index.ts`, and regenerate `docs/reference/` from declarations. Exit evidence is passing `npm run check:registry`, `npm run check:docs`, and `npm run check:boundaries` on `next`, not the existence of branches.
-2. Prove takeover without data loss. Close the open migration and concurrency defects tracked in [#127](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/127) (damaged or out-of-order legacy records hiding or reopening items), [#120](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/120) (edits made while another device moves a note), and [#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25) (transport and backup independence). Rehearse takeover from the 10-plugin dev.23 suite and the 8-plugin Personal 0.0.12 layout on synthetic copies, verifying settings, drafts, comments, reviews, task dates, and renamed-note links. See [Update and migrate](docs/update.md).
-3. Prove the four sync and backup combinations on two machines. Verify local-only, Obsidian Sync, Git sync (`sync.git`), and Obsidian Sync with Git live backup (`git.backup`) on two real machines with separate identities and synthetic vaults. Private paths stay out of team Git, and private work in a shared vault stays on the originating device. See [Privacy](docs/privacy.md).
-4. Finish first-entry interactive onboarding polish. The module coachmark engine, its 14 surface catalogs, the `system.module-guides` setting, and the `system.start-module-guide` and `system.reset-module-guides` operations are already on `next`; finish the lean-card design pass and verify in both languages and on narrow screens that cards never block dialogs or break dialog-count tests.
-5. Settle where usage data goes before any package offers it. Sending stays off by default (`telemetry.send`), as the owner decided on 2026-12-30. The receiver is still open: the source names the loopback address `http://127.0.0.1:8411`, and the release workflow builds without `--usage`. Choose a verified HTTPS address, keep [Privacy](docs/privacy.md) in step, and verify that community builds contain no sender.
-6. Produce and verify the release candidate package. Select a commit on `next`, record passing release checks and head-specific reviews for protected changes, build and inspect `orbit-installer.zip` and `SHA256SUMS` per [Releases](docs/releases.md), and mark pre-release status honestly in [Release notes](docs/release-notes/0.1.0-dev.24.md#verification-status).
-
-This stage is complete only when a checksum-verified package installs cleanly on macOS and Windows into synthetic vaults, earlier dev.23 and Personal records migrate on disposable copies with reviewed results, AlphainO answers an in-place `@` request with a human-granted model consent, and hosted CI actually runs rather than skipping.
+1. Take over vaults from `0.1.0-dev.23` and Personal `0.0.12`. Old decisions with their votes and the signing keys a device trusted are not taken over, and the switch of a whole team is not proven. This step is done when copies of vaults of both kinds have switched without losing a setting, draft, comment, review, task date or link, and a person has compared them. See [Update and migrate](docs/update.md).
+2. Use it on real devices. Nobody has tried this version on a physical iPhone, iPad or Windows computer. This step is done when one person has gone through the first steps, a task, a comment, a sync and an export on each of them.
+3. Use it with real accounts. The automated checks never call the account of a model provider. This step is done when AlphainO has answered with an API key of each provider we name and with each subscription that Pi offers.
+4. Settle where usage data goes. No package contains a sender today. Before one does, it needs a receiver that can be reached over HTTPS, and sending stays off until a person turns it on. See [Privacy](docs/privacy.md).
 
 ## Next: public beta
 
-Public beta starts after the repository becomes public and external users can install and reproduce the documented setup safely.
+The public beta begins when the repository is public and people outside the project can install Orbit safely by following the documentation.
 
-1. Close every public-release gate. Complete all seven items under [Pre-public release gates](GOVERNANCE.md#pre-public-release-gates): committed and passing adapted-file provenance ledger with archived MIT consent, passing `npm run check:public` on the release commit, an owner-approved telemetry policy and reachable receiver (if direct builds include it), a community-directory-compliant listing name decision, applied remote branch rulesets with green non-skipped CI, clean path and credential scans, and explicit visibility approval from `@yhyfhgs`.
-2. Desktop public beta on macOS and Windows, with Linux evidence stated plainly. Verify release packages on clean macOS and Windows machines and hosted Windows workflows. Publish the exact tested matrix in [Support](SUPPORT.md#platform-status), including Linux checks that have or have not run; never count an installer launcher as platform proof.
-3. Mobile public beta scope. Verify iPhone and iPad behavior on physical devices using the owner's device checklist, stating which features run locally, which use Obsidian Sync, and which hand off to a computer. Semantic vectors, local model servers, Git child processes, and multi-note PDF export stay desktop-only in the beta unless real device evidence changes that matrix. Android remains paused until the owner resumes it.
-4. Model profiles and sign-in expansion. Today AlphainO's direct accounts use API keys (`auth.accounts` accepts only `api-key`) or a model server of your own, while Pi subscriptions connect external `@Pi` profiles on a computer. Evaluate additional Pi Durable profile and sign-in integrations only where provider terms permit them, keeping account choice and model-sending consent human-only and per profile.
-5. Cross-device agent requests and team chats at scale. Extend two-machine proof to offline delivery, sleep and wake, revoked devices, multi-agent swarms across machines, and shared team chats that never publish private context retroactively. Track open delivery and context issues such as [#43](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/43) and [#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44) to verified closure.
-6. Measured performance and resource reporting. Measure cold start, idle CPU, memory footprint, and bundle size against Team `0.1.0-dev.23` on named hardware and publish the measured ratios and budgets (#31). Faster and lighter targets are directions; only measured results appear in release notes.
-7. Community readiness. Keep a listing-ready build without telemetry code and with the approved directory display name ready, and run public issue and pull request triage under [GOVERNANCE.md](GOVERNANCE.md) and [SUPPORT.md](SUPPORT.md).
+1. Close the seven [gates before publication](GOVERNANCE.md#pre-public-release-gates), from the origin of adapted code to the owner's written approval.
+2. Install the release package on clean computers with macOS and Windows and state in [Support](SUPPORT.md#platform-status) exactly what was tried. For Linux, state which checks ran and which did not.
+3. Confirm on physical devices what an iPhone and an iPad do themselves, what they receive through Obsidian Sync and what stays on a computer. [What works where](docs/reference/platforms.md) lists this for every function. Android stays paused until the owner resumes it.
+4. Offer AlphainO more ways to sign in. Today it takes API keys, a model server of your own and, on a computer, a subscription in Pi. Others follow only where a provider's terms allow them, and a person always chooses the account and agrees to sending.
+5. Prove requests between devices and shared team chats in daily use: with devices that are offline, asleep or removed, and with several agents on several computers. Nothing private may reach a shared chat, not even later.
+6. Measure start-up, processor load at rest, memory and size against `0.1.0-dev.23` on named hardware, and publish the numbers.
+7. Prepare the build for Obsidian's community directory, without a sender for usage data and under a name the directory accepts. Then handle public issues and pull requests as [Governance](GOVERNANCE.md) and [Support](SUPPORT.md) describe.
 
 ## Later: 1.0
 
-A 1.0 release is the point at which local and team data formats and public agent interfaces carry a stability commitment.
+From 1.0 on, the formats of the stored data and the interfaces for other agents stay compatible.
 
-1. Stable data and migration contract. Freeze documented record schemas in `Orbit-Ob/`, document one-way upgrade and downgrade behavior, and publish a written policy for which historical versions migrate automatically and which require an intermediate release.
-2. Complete core workflows without experimental gaps. Close remaining high-risk functional issues across tasks, boards and dependency graphs, passage comments and anchors, human-only review and decisions, rich text and interactive blocks, diagrams, citations, cards, and PDF, Word, and Markdown export; resolve known narrow-pane and geometry defects tracked under [#41](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/41).
-3. Verified platform matrix on physical devices. macOS and Windows verified on release packages; iPhone and iPad verified on the owner's physical devices with the ten-step acceptance list recorded; mobile limitations stated per feature rather than discovered by users.
-4. Stable external agent interfaces. Keep the three MCP-facing tools (`help`, `read`, and `change`), the desktop CLI entry `obsidian orbit:request`, and the bilingual skills in `Obsidian/orbit/skills/` versioned with documented deprecation rules and permission codes.
-5. Release version change with approval. Change `orbitVersion`, release-policy tests, and documentation together to admit the approved 1.0 version string (for example `1.0.0`), only with `@yhyfhgs`'s explicit written version approval. Tag the stable merge commit on `main` and publish bilingual release notes.
+1. Freeze the documented records in `Orbit-Ob/`, describe how to update and how to go back, and say which earlier versions are taken over directly and which need a step in between.
+2. Close the remaining serious defects in tasks, board, comments, review, decisions, writing, search, citations and export, and in every view at every supported size.
+3. Verify the release package on macOS and Windows and on the owner's own iPhone and iPad, and say for each function where it has limits.
+4. Give versions to the three tools for other agents (`help`, `read` and `change`), to the entry `obsidian orbit:request` on a computer and to the skills in `Obsidian/orbit/skills/`, with rules for retiring an older form.
+5. Change the version check, its tests and the documentation together once `@yhyfhgs` has approved the version in writing. Then tag the merge commit on `main` and publish the release notes in both languages.
 
 ## Not planned
 
-- Maintaining separate Team and Personal packages, per-plugin installers, or concurrent dual-edition writers in one vault.
-- Supporting Obsidian older than `1.15.0`, or auto-migrating earliest legacy stores such as `Orbit/store-v1.json` and `.orbit-personal-v1` (rejected by preflight in favor of manual backup and intermediate steps).
-- Active Android development or emulator testing while the owner's pause remains in force.
-- Letting agents cast final review verdicts, grant model-sending consent, or confirm mass deletions on behalf of a person.
-- Copying the architecture of the closed `0.2.0` experiment; legacy docs and code serve only as migration and behavior reference.
+- Separate packages or installers for teams and single persons, and old and new plugins writing in one vault at the same time.
+- Obsidian older than `1.15.0`, and the automatic takeover of the earliest stores `Orbit/store-v1.json` and `.orbit-personal-v1`. Orbit stops there and asks for a backup and a step in between.
+- Work on Android while the owner's pause lasts.
+- Agents that give the final verdict of a review, agree to sending content to a model or confirm the deletion of many files in place of a person.
+- The architecture of the ended `0.2.0` experiment. Its code and documents serve only as a reference for takeover and behavior.

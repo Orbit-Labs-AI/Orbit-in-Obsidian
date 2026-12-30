@@ -6,7 +6,7 @@ import { inboxModule } from "../../../../src/contracts/inbox.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import { createTask, moveTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
-import { files, offer, Orbit, views, type Disk, type Draw, type FileInfo, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
+import { contract, files, give, implement, offer, Orbit, views, type Disk, type Draw, type FileInfo, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
 import { retry } from "../../../../src/ui/shell/absence.ts"
 import type { Host } from "../../../../src/ui/index.ts"
@@ -16,7 +16,8 @@ import ugly from "../../../ui/gallery/ugly.json" with { type: "json" }
 import { standIn } from "../../detail/page/fields.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
-import { named } from "../../identity/named.ts"
+import { identityReads, type IdentityReads, type ProofState, type RecordProof, type Wrote } from "../../../../src/contracts/identity.ts"
+import { proofStandIn, type ProofStandInAnswer } from "../../../../src/shared/record-proof.ts"
 import { fill } from "./fill.ts"
 import { guests, lines, stays } from "./guests.ts"
 
@@ -68,6 +69,15 @@ const order: Data = {
   ],
 }
 
+function proofIdentity(names: ReadonlyMap<string, string>, me: string, proof: (wrote: Wrote) => RecordProof, when: () => Promise<unknown> = async () => {}): Module {
+  const of = contract({ id: "identity", name: { zh: "身份", en: "Identity" }, points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })] });
+  const byline: IdentityReads["byline"] = ({ by }) => {
+    const person = by?.person ?? null, you = person === me && !by?.agent;
+    return { you, name: person === me ? "" : names.get(person ?? "") ?? "", person, agent: by?.agent ? { name: names.get(by.agent.id) ?? "", model: null, mine: person === me } : null, sure: "known" };
+  };
+  return { of, load: async () => { await when(); return { default: implement(of, () => ({ gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }; } };
+}
+
 export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.has("team"), me = team ? "林澈" : "me"
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16")
@@ -90,7 +100,7 @@ export async function start() {
       due[1].run()
     }
   }
-  let orbit!: Orbit
+  let orbit!: Orbit, proofFn: (wrote: Wrote) => RecordProof = proofStandIn("proven")
   const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = [], revealedNotes: string[] = []
   let shown: AbortController | undefined, pressCount = 0, stalled = asked.has("stall"), extraRows: readonly Task[] = [], rowPatch: ((row: Task) => Task) | null = null
   let extraLines: (at: string, about?: Json) => readonly unknown[] = () => []
@@ -132,7 +142,7 @@ export async function start() {
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : kind === "order" ? order : (kind === "solo" ? solo : ugly) as unknown as Data
   const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
   const notes = asked.getAll("note")
-  orbit = await Orbit.open(kernel(), [...modules, ...notes.length ? [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }] : [], named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("guests") ? guests : []], {
+  orbit = await Orbit.open(kernel(), [...modules, ...notes.length ? [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }] : [], proofIdentity(names, me, wrote => proofFn(wrote)), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       ...notes.length ? [vault(notes)] : [],
@@ -169,6 +179,8 @@ export async function start() {
     changeView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(updateView, input as never),
     deleteView: (view: string) => orbit.me.call(deleteView, { view } as never, { expect: [orbit.me.get(savedViews, view as never)!.$.revision] }),
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, rank: row.rank, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
+    setProof: (answer: ProofStandInAnswer | Readonly<Record<string, ProofStandInAnswer>> | ((wrote: Wrote) => ProofStandInAnswer | undefined), fallback: ProofState = "proven") => { proofFn = proofStandIn(answer, fallback); },
+    acts: (key: TaskKey) => { const row = orbit.me.get(tasks, key); return row ? [row.$.made.act, row.$.last.act] : []; },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     file: (path: string) => orbit.me.call(ensureFile, { path }).then(done => done.out.file),
     call: (name: string, input: object) => orbit.me.call(orbit.named(name)!, input as never).then(done => (done as { out: unknown }).out),

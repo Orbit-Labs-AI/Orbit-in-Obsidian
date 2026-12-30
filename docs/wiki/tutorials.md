@@ -177,7 +177,7 @@ At the end of this walkthrough, you have checked a report note for broken markup
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
     <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for Word, the differences stand under Options.</em>
+  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for PDF, a line below the preview names what it leaves out; for Word, the differences stand under Options.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -192,7 +192,7 @@ At the end of this walkthrough, you have checked a report note for broken markup
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault.</em>
+  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault; for PDF, a line below the preview names what it leaves out.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -219,10 +219,10 @@ For page ranges, custom headers, Markdown bundles and batch folder export, see [
 
 ## 5. A small team space with review and a decision
 
-At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository, and Orbit has to recognize its vault as a team space already: a new team can't be founded inside Orbit yet, as [Set up a team space](../guide/lead-start.md) explains. Team spaces require Git; disconnect Obsidian Sync from this vault first.
+At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository. Team spaces require Git; disconnect Obsidian Sync from this vault first.
 
-1. On the maintainer's computer, open the Git-backed team vault in Obsidian, go to Orbit settings under **General**, and check the **Workspace** row; then open **Sync and backup** and turn on **Git sync**.
-   You should see Orbit recognize the vault as a team workspace automatically and report **Synced** once the first Git pass completes.
+1. On the first person's computer, open the vault in Obsidian, go to Orbit settings under **General**, and press **Set up a team workspace** in the **Workspace** row. Enter the team's name and your own, read what the others will see, and confirm; [Set up a team space](../guide/lead-start.md#start-team-setup) explains each step. Then open **Sync and backup** and check that **Git sync** is on.
+   You should see the **Workspace** row name a team space, and **Synced** once the first Git pass completes.
 2. Under **Sync and backup**, check **Additional private folder** if your team keeps another local-only folder beyond `private/` and `Orbit-Ob/private/`.
    You should see in its description that folders of that name stay private at any depth, along with the built-in private folders and files that Git ignores.
 3. Run **Open identity and devices** from the command palette, switch to **Members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).

@@ -1,14 +1,15 @@
 import { watchPoint } from "../../shared/points.ts";
 import { copyLinkMenu, history, tabs, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole } from "../../contracts/detail.ts";
 import type { ComposerHandle } from "../../contracts/editor.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, openIdentity, type IdentityReads, type KeyText, type RecordProof } from "../../contracts/identity.ts";
+import { Refusal } from "../../kernel/index.ts";
 import type { Day, Key, Name, Open, Revision, Stamp } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, Pair, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type Fold, type From, type Half, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import type { DraftTarget, SavedDraft } from "./drafts.ts";
@@ -230,12 +231,33 @@ export class PageView extends View {
     });
   }
   authorName(input: AuthorInput): Words { return authorLabel(this.#author(input)); }
+  proof(): RecordProof | null {
+    void this.#identityTick.value;
+    return this.page.proof(this.#identity.value);
+  }
+  proofOfItem(key: Key): RecordProof | null {
+    void this.#identityTick.value;
+    return this.page.proofOfItem(key, this.#identity.value);
+  }
+  proofOfStamp(stamp: Stamp | null | undefined): RecordProof {
+    void this.#identityTick.value;
+    return this.page.proofOfStamp(stamp, this.#identity.value);
+  }
+  credits(stamp: Stamp | null | undefined): boolean {
+    void this.#identityTick.value;
+    return this.page.credits(stamp, this.#identity.value);
+  }
+  inspectDevice(key: KeyText): void {
+    void Promise.resolve(this.page.stay.call(openIdentity, { source: key })).catch(error => {
+      if (!(error instanceof Refusal)) this.screen.ui.host.report(error);
+    });
+  }
 
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
     const when = at ? momentOf(at) : null;
-    if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
+    if (!by || !this.credits(stamp)) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
     const named = this.#author(stamp);
     if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
     const who = authorLabel(named);
@@ -266,7 +288,7 @@ export class PageView extends View {
       const { path, field, long, here, other } = rival, name = pair(rival.name), title = fill(words.versionsTitle, { name: inside(name) ?? name }), ready = !long || here.text !== undefined && other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
       const first = this.version(rival, here), second = this.version(rival, other);
       const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (settles ?? (!page.data.fields[field]?.write || page.may(field))), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
-      const half = (side: "here" | "other", said: Words, stamp: Words): Half => {
+      const half = (side: "here" | "other", said: Words, stamp: Words, wrote: Stamp | null): Half => {
         const slot = `${key}:${side}`, text = long ? (side === "here" ? here.text : other.text) : undefined, open = this.#whole.value.has(slot), cut = Boolean(text !== undefined && this.#folded(text));
         const body: Child = long
           ? [
@@ -282,12 +304,12 @@ export class PageView extends View {
             ]
           : sentence(said, {});
         return {
-          head: sentence(fill(side === "here" ? words.shownHere : words.otherOne, { when: stamp }), {}, "side"), body,
+          head: [sentence(fill(side === "here" ? words.shownHere : words.otherOne, { when: stamp }), {}, "side"), h(ProofMark, { key: "proof", proof: this.proofOfStamp(wrote), mode: "badge", onInspect: (one: KeyText) => this.inspectDevice(one) })], body,
           act: free && h(Button, { key: "keep", label: words.keep, onPress: settle(side === "here" ? "this" : "other") }),
         };
       };
       return h(AlertBar, { key, tone: "warn", text: title,
-        body: h(Pair, { label: title, first: half("here", first, this.wrote(here.wrote)), second: half("other", second, this.wrote(other.wrote)) }) });
+        body: h(Pair, { label: title, first: half("here", first, this.wrote(here.wrote), here.wrote), second: half("other", second, this.wrote(other.wrote), other.wrote) }) });
     });
   }
 
@@ -468,7 +490,12 @@ export class PageView extends View {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions, ...(moves && { moves }),
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under, { listed: true }) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
-      after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
+      after: row => {
+        const state = row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null
+        const key = row.item?.key ?? row.to, proof = key ? this.proofOfItem(key) : null
+        const sign = proof && needsUnprovenSign(proof) ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null
+        return sign ? [state, sign] : state
+      },
       onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to ? this.go(row.to, beside) : row.path && this.screen.ui.notes?.show(row.path, undefined, beside ? { fresh: true } : undefined),
     };
     this.#lists.set(name, found);
@@ -628,7 +655,7 @@ export class PageView extends View {
     groups.sort((a, b) => a.order - b.order);
     const hasPrivacy = this.workspace === "team" && Boolean(shown?.private || shown?.privateCopy);
     const hasFacts = n + advanced.length > 0 || hasPrivacy;
-    const inlineAdd = this.isPhone() || (groups.length + (hasFacts ? 1 : 0)) <= 1;
+    const inlineAdd = !this.isPhone() && (groups.length + (hasFacts ? 1 : 0)) <= 1;
     const all: Fold[] = groups.map(group => {
       const addable = this.#addableFor(group);
       const end = !inlineAdd && addable.length > 0 ? () => this.#tabAdd(addable, `end:${group.id}`, true) : undefined;
@@ -706,7 +733,7 @@ export class PageView extends View {
     const kept = now.open.find((one): one is Extract<Open, { readonly is: "deleted-unseen" }> => one.is === "deleted-unseen");
     if (!kept) return null;
     const del = now.steps.find(step => step.id === "delete");
-    const who = authorLabel(this.#author(kept.wrote)), at = writtenAt(kept.wrote);
+    const who = this.credits(kept.wrote) ? authorLabel(this.#author(kept.wrote)) : words.unknownOrigin, at = writtenAt(kept.wrote);
     return h(KeptAfterDelete, {
       key: `deleted-unseen:${kept.wrote.act}`,
       who,
@@ -737,12 +764,14 @@ export class PageView extends View {
     const adding = now.fate === "here" ? this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false)) : undefined;
     const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line), extraProps, this.settled(facts).row, adding);
     const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
+    const proof = this.proof(), proofLine = proof && h(ProofMark, { key: "proof", proof, mode: "line", onInspect: (one: KeyText) => this.inspectDevice(one) });
     const folds = this.folds(attached), typing = main && this.#typing.value === main.name;
     const steps = page.question.value || editing || typing ? {} : this.steps(folds.length > 0);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
       factsRow,
+      proofLine,
       now.fate === "deleted" ? this.gone(now) : unattached.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),

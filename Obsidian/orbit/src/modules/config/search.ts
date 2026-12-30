@@ -116,7 +116,7 @@ const Results = component({
         const loc = partLevelOf(hit.of);
         if (!loc) return null;
         const [zh, en] = toWords(loc.page.name);
-        const where: Words = loc.advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en];
+        const where: Words = loc.advanced ? [`${zh} › 高级设置`, `${en} › Advanced settings`] : [zh, en];
         const name = toWords(hit.of.data.name ?? { zh: hit.of.id, en: hit.of.id });
         const available = matchesWhen(hit.of.data.when, around.env());
         const on = hit.of.data.when?.device ?? "computer";
@@ -145,7 +145,7 @@ const Results = component({
     for (const hit of hits) if (hit.kind === "setting") { const { page, advanced } = levelOf(hit.of), key = `${page.id}${advanced ? ".advanced" : ""}`; groups.set(key, [...groups.get(key) ?? [], hit.of]); }
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
-      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
+      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级设置`, `${en} › Advanced settings`] : [zh, en], onOpen: go(page.id, advanced, all[0]!.id) },
         ...all.map((of): Child => {
           if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
           const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);

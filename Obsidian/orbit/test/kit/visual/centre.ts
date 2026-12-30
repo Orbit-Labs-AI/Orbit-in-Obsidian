@@ -51,6 +51,7 @@ export interface BaselineEntry {
   readonly metric: CentreMetric;
   readonly count: number;
   readonly limit: number;
+  readonly why?: string;
 }
 
 export interface MeasuredSurface {
@@ -61,6 +62,7 @@ export interface MeasuredSurface {
 }
 
 export interface BaselineCheckResult {
+  readonly unreasoned: readonly BaselineEntry[];
   readonly regressions: readonly {
     readonly page: string;
     readonly size: string;
@@ -119,8 +121,10 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
   /** Settings pages and Identity hold title, intro, section headings, explained rows, state banners and Advanced together (look-bar.md, Settings; #24797). */
   const isSettingsSurface = detectedKind === "page"
     && (options.page === "settings" || options.page === "identity" || Boolean(options.page?.startsWith("settings/")));
+  const isThingDialog = detectedKind === "dialog" && (options.page === "dialog/task" || options.page === "dialog/decision" || options.page === "dialog/comment");
   const limits: CentreLimits = detectedKind === "dialog"
-    ? { levels: 1, bars: 2, actions: 6, lineKinds: 4, columns: 1, accent: 1 }
+    // A dialog of one thing (task, decision, comment) holds title, facts, text, tabs and acts: 5 kinds by the user's order of 16:22 (#25314); every other dialog keeps 4.
+    ? { levels: 1, bars: 2, actions: 6, lineKinds: isThingDialog ? 5 : 4, columns: 1, accent: 1 }
     : { levels: 2, bars: 2, actions: wide ? 8 : 5, lineKinds: isSettingsSurface ? 6 : 4, columns: options.openedBeside && wide ? 2 : 1, accent: 2 };
 
   const styleCache = new Map<Element, CSSStyleDeclaration>();
@@ -1116,7 +1120,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     const bg = parseRgba(cs.backgroundColor);
     const filled = bg[3] > 0.3 && rgbDist(blend(bg, rootGround), rootGround) >= 60;
     const bucket = colorBucketOf(parseRgba(cs.color)), color = kind === "controls" && (filled || bucket === "accent") ? "ink" : bucket;
-    const effectiveWeight = filled && kind === "controls" ? "regular" : weight;
+    const effectiveWeight = kind === "controls" && (filled || isThingDialog) ? "regular" : weight;
     const words = wordsOf(el);
     if (!words || words.startsWith("<")) return;
     lineAtoms.push({ box, size, weight: effectiveWeight, color, kind, filled, words, col: colIndexOf(box) });
@@ -1143,7 +1147,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     for (const child of el.children) {
       const box = visibleBox(child);
       if (!box) continue;
-      if (isSvgOrDescendant(child)) continue;
+      if (isSvgOrDescendant(child) || child.classList.contains("orbit-export-sheet")) continue;
       const tag = child.tagName.toUpperCase();
       const role = child.getAttribute("role");
 
@@ -1427,7 +1431,8 @@ export function checkBaseline(
     }
   }
 
-  return { regressions, improvements };
+  const unreasoned = baseline.filter(entry => !entry.page.startsWith("gallery/") && !(typeof entry.why === "string" && entry.why.trim().length > 0));
+  return { regressions, improvements, unreasoned };
 }
 
 export function buildBaselineEntries(measured: readonly MeasuredSurface[]): BaselineEntry[] {
@@ -1471,6 +1476,9 @@ export function formatBaselineDiff(diff: BaselineCheckResult): string {
   for (const imp of diff.improvements) {
     const note = imp.count <= imp.limit ? "now passes; remove from baseline" : "lower baseline from " + String(imp.baseline) + " to " + String(imp.count);
     lines.push("IMPROVED [" + imp.owner + "] " + imp.page + " (" + imp.size + ") " + imp.metric + ": " + String(imp.count) + " (limit " + String(imp.limit) + ", baseline " + String(imp.baseline) + ") — " + note);
+  }
+  for (const u of diff.unreasoned) {
+    lines.push("UNREASONED [" + u.owner + "] " + u.page + " (" + u.size + ") " + u.metric + ": app baseline entry has no why (user's word, day and time)");
   }
   return lines.join("\n");
 }

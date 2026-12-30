@@ -179,6 +179,7 @@ export const restoreVersion = operation({
     const name = path.startsWith("file:") ? nameOf(path) : path;
     return language === "zh" ? `把“${name}”${passage ? "的一段" : ""}恢复为旧版本` : `Bring back ${passage ? "a passage" : "an earlier version"} of "${name}"`;
   },
+  saysField: "path",
 });
 
 export const looks = collection({
@@ -232,7 +233,7 @@ export const historyModule = contract({
   operations: { getAuthors, getVersion, getVersions, keepLook, listVersions, openHistory, restoreVersion },
   points: [versionMarks],
   gives: [
-    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history" }),
+    way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history", menuGroup: 1, menuOrder: 10 }),
     historyView,
     give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),

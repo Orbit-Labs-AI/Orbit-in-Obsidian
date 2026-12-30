@@ -98,7 +98,7 @@ export function filed(tx: Tx, { register, file, review, note, private: isPrivate
   return { file: known, rows };
 }
 /** The first record of a note has the key that every device finds. A key is given once: where Undo has taken that record away, it stays away with its answers, and the next one gets a key of its own. */
-export const createReview = (tx: Tx, file: FileKey, values: Pick<Review, "requests" | "decisions"> & Partial<Pick<Review, "asked" | "due" | "enough">>, isPrivate = false): ReviewKey => {
+export const createReview = (tx: Tx, file: FileKey, values: Pick<Review, "requests" | "decisions"> & Partial<Pick<Review, "asked" | "due" | "enough" | "seats" | "rule">>, isPrivate = false): ReviewKey => {
   const key = reviewKeyOf(file), fresh = tx.fate(reviews, key) === "deleted" || tx.get(reviews, key) !== undefined;
   return tx.create(reviews, { file, asked: [], ...values }, { ...!fresh && { key }, ...isPrivate && { private: true } });
 };

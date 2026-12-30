@@ -90,7 +90,8 @@ const EditSlip = component({
   }
   const byWhom = (): Words => {
     const stamp = board.changedStamp(item.key, field), by = authorOf(stamp)
-    const named = stamp && by ? board.author(stamp) : null
+    const credited = board.credits(stamp, item.row.$.private)
+    const named = stamp && by && credited ? board.author(stamp) : null
     const who = named && !named.you ? authorLabel(named) : null
     return who ? fill(words.whoChanged, { who, now: said(now.value) }) : fill(words.changed, { now: said(now.value) })
   }

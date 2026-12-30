@@ -23,13 +23,47 @@
 
   .orbit-dependency-graph-ends {
     display: grid;
+    align-items: baseline;
     padding-block-end: 8px;
     color: var(--orbit-soft);
   }
 
-  .orbit-dependency-graph-ends > span {
+  .orbit-dependency-graph-goal-head {
+    justify-self: start;
+    display: inline-flex;
+    align-items: baseline;
     font-size: inherit;
     white-space: nowrap;
+  }
+
+  /* The columns are measured in the letters of the plane below: the smaller type belongs to the words, not to their grid. */
+  .orbit-dependency-graph-ends > .orbit-dependency-graph-goal-head {
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-ends .orbit-dependency-graph-now,
+  .orbit-dependency-graph-ends .orbit-dependency-graph-leads,
+  .orbit-dependency-graph-ends .orbit-dependency-graph-change {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 24px;
+    padding-block: 0;
+  }
+
+  .orbit-dependency-graph-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75em;
+    row-gap: 0.25em;
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-rows > .orbit-dependency-graph-meta {
+    padding-block-end: 12px;
+    color: inherit;
+    font-size: 1em;
   }
 
   /* The caption over the first column marks what can be done now, as the lead in the head did. */
@@ -75,7 +109,7 @@
     cursor: pointer;
   }
 
-  .orbit-dependency-graph :is(.orbit-dependency-graph-change, .orbit-dependency-graph-fact, .orbit-dependency-graph-word-name, .orbit-dependency-graph-word-name > .orbit-dependency-graph-together) > .orbit-icon {
+  .orbit-dependency-graph :is(.orbit-dependency-graph-change, .orbit-dependency-graph-fact, .orbit-dependency-graph-word-name, .orbit-dependency-graph-word-name > .orbit-dependency-graph-together, .orbit-dependency-graph-word-count > .orbit-dependency-graph-together) > .orbit-icon {
     display: inline-block;
     vertical-align: -0.1875em;
   }
@@ -208,11 +242,24 @@
     stroke: none;
   }
 
-  .orbit-dependency-graph-hit {
+  .orbit-dependency-graph-hit,
+  .orbit-dependency-graph-hover {
+    fill: none;
     stroke: transparent;
-    stroke-width: 24px;
     pointer-events: stroke;
+  }
+
+  .orbit-dependency-graph-hit {
+    stroke-width: 24px;
     cursor: pointer;
+  }
+
+  .orbit-dependency-graph-hover {
+    stroke-width: 10px;
+  }
+
+  .orbit-dependency-graph-line[data-pointed] > .orbit-dependency-graph-way {
+    stroke-width: 2.75px;
   }
 
   .orbit-dependency-graph-place {
@@ -222,6 +269,7 @@
 
   .orbit-dependency-graph-word {
     align-self: start;
+    min-inline-size: 0;
     display: grid;
     place-items: center;
     min-block-size: calc(var(--orbit-port) * 2);
@@ -232,8 +280,40 @@
     cursor: pointer;
   }
 
-  .orbit-dependency-graph-word-name > .orbit-dependency-graph-together > .orbit-icon {
+  .orbit-dependency-graph-word-name {
+    display: block;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-dependency-graph-word-count {
+    display: block;
+  }
+
+  .orbit-dependency-graph-word-count > .orbit-icon,
+  .orbit-dependency-graph-word-name > .orbit-dependency-graph-together > .orbit-icon,
+  .orbit-dependency-graph-word-count > .orbit-dependency-graph-together > .orbit-icon {
     margin-inline: -0.1875em -0.25em;
+  }
+
+  .orbit-dependency-graph-word-count > .orbit-icon:first-child {
+    margin-inline: 0 0.25em;
+  }
+
+  .orbit-dependency-graph-word-names {
+    display: block;
+    max-inline-size: 100%;
+    margin-block-start: 0.125em;
+  }
+
+  .orbit-dependency-graph-word-clip {
+    display: -webkit-box;
+    max-inline-size: 100%;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .orbit-dependency-graph-item:focus-visible {
@@ -431,6 +511,18 @@
 
     .orbit-dependency-graph-change {
       padding-block: calc((44px - 1.35em) / 2);
+    }
+
+    .orbit-dependency-graph-ends {
+      align-items: center;
+      min-block-size: var(--orbit-target);
+    }
+
+    .orbit-dependency-graph-ends .orbit-dependency-graph-now,
+    .orbit-dependency-graph-ends .orbit-dependency-graph-leads,
+    .orbit-dependency-graph-ends .orbit-dependency-graph-change {
+      min-block-size: var(--orbit-target);
+      align-items: center;
     }
 
     .orbit-dependency-graph-explains .orbit-dependency-graph-name {

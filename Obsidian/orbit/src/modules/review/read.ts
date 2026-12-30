@@ -1,9 +1,11 @@
 import { compareDecisions, evaluateReview, freeProperties, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
 import { localRights } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
-import { Reviewers, type Roster } from "./team.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { Reviewers, type ReviewExtras, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
 import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, refuse, reviewsOf, visibleNote, type Seen } from "./state.ts";
@@ -34,14 +36,17 @@ export class Reviews {
   readonly #context: Context;
   readonly register: () => Promise<FileRegister | undefined>;
   readonly reviewers: Reviewers;
-  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster) {
-    this.reviewers = new Reviewers(context, members);
+  #identity: IdentityReads | undefined;
+  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster, extras: ReviewExtras = {}) {
+    this.reviewers = new Reviewers(context, members, extras);
     this.#context = context;
     this.register = register;
     this.versions = new Versions(() => this.vault, () => context.has(noteLinks) ? context.use(noteLinks) : undefined);
+    context.defer(watchPoint(context, identityReads, code => { this.#identity = code; }).dispose);
   }
   get vault(): Files { return this.#context.use(files); }
   get solo(): boolean { return this.#context.workspace.kind === "solo"; }
+  get identity(): IdentityReads | undefined { return this.#identity; }
 
   async suggested(path: string, look: Look = this.#context): Promise<readonly string[]> {
     if (this.solo) return [];
@@ -79,7 +84,8 @@ export class Reviews {
     const now = matches.size ? this.of(eye, register, rows, version, holds) : strict;
     const publishable = async () => {
       if (!note || note.unchecked.length || now.state !== "approved" || !now.approvedVersion) return false;
-      const required = now.enough === "every" && !this.solo ? now.people.filter(one => one.is === "approved").map(one => one.decision!.version) : [now.approvedVersion];
+      const required = now.seats.length ? now.seats.flatMap(seat => seat.filled.map(person => now.people.find(one => one.person === person)?.decision?.version))
+        : now.enough === "every" && !this.solo ? now.people.filter(one => one.is === "approved").map(one => one.decision!.version) : [now.approvedVersion];
       for (const key of new Set(required)) if (!key || !stillApproved(await kept(key), note, free)) return false;
       return true;
     };
@@ -100,14 +106,14 @@ export class Reviews {
     if (this.solo || rows.length < 2) return rows[0];
     return rows.find(row => {
       const { held, evaluation } = this.standing(look, [row], null);
-      return as === "reviewer" ? evaluation.state !== "withdrawn" && held.asked.includes(look.by.person) : askerOf(held)?.by === look.by.person;
+      return as === "reviewer" ? evaluation.state !== "withdrawn" && evaluation.people.some(one => one.person === look.by.person && one.is !== "left") : askerOf(held)?.by === look.by.person;
     });
   }
 
   remarks(look: Look, register: FileRegister | undefined, file: FileKey, round: number, held?: Held): readonly Remark[] {
     const { requests } = held ?? this.standing(look, reviewsOf(look, register, file), null).held;
     const began = requests.filter(one => one.round === round && one.kind !== "give-back").map(one => one.at).toSorted()[0];
-    return began ? remarksOn(look, register, file, began) : [];
+    return began ? remarksOn(look, register, file, began, { workspace: this.#context.workspace.kind, identity: this.#identity }) : [];
   }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean): ReviewNow {
@@ -166,8 +172,8 @@ export class Reviews {
 
 export const summaryOf = ({ id, round, kind, version, versionAt, reason, by, at }: ReviewEvaluation["others"][number]) => ({ id, round, kind, version, versionAt, reason, by, at });
 /** The part of an answer that a list, the page and publishing have in common. */
-export const standingOf = ({ askedBy, people, turn, enough, due, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "can" | "seen">) => ({
-  askedBy, turn, enough, due, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at || null, reason: decision?.reason ?? "", version: decision?.version || null })),
+export const standingOf = ({ askedBy, people, turn, enough, due, rule, seats, can, seen }: Pick<ReviewNow, "askedBy" | "people" | "turn" | "enough" | "due" | "rule" | "seats" | "can" | "seen">) => ({
+  askedBy, turn, enough, due, rule, seats, can, ...seen !== undefined && { seen }, people: people.map(({ person, is, decision }) => ({ person, is, at: decision?.at || null, reason: decision?.reason ?? "", version: decision?.version || null })),
 });
 export const rowOf = (now: ReviewNow): ReviewRow => ({
   review: now.review, file: now.file, path: now.path, title: now.title, fileState: now.fileState, state: now.state, round: now.round, version: now.version, approvedVersion: now.approvedVersion,

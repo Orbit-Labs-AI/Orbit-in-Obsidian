@@ -2,6 +2,7 @@ import {
   collapseMargin, commentModule, comments, marginWidth, openList, openNew, showInMargin, showResolved, threads,
   type Comment, type NotePassage, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts } from "../../../contracts/editor.ts";
 import { updateSettings, type Key, type Rec, type Setting, type Stay } from "../../../kernel/index.ts";
@@ -9,7 +10,9 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
+import { attachProof, isCreditedTo, threadProofs } from "../proof.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
+import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
 import { both, type Around, type CommentEnv } from "../thread/ground.ts";
@@ -94,7 +97,13 @@ export class Margins {
       if (!mine.size) { noteComments.value = []; return; }
       return stay.live(comments, { where: (row: Comment) => row.thread !== null && mine.has(row.thread) }, list => { noteComments.value = list; });
     });
-    const reactions = derived(() => reactionsByThread(noteComments.value, stay.me));
+    const proofSource = () => resolveIdentity(around.identity);
+    const proofContext = (privateRow?: boolean) => ({ workspace: stay.workspace.kind, private: privateRow, identity: proofSource() });
+    const provenReaction = (row: Comment, person: string): boolean => {
+      const stamp = stay.wrote(comments, row.comment, "reactions", person);
+      return Boolean(stamp && isCreditedTo(stamp, { person }, proofContext(row.$.private)));
+    };
+    const reactions = derived(() => reactionsByThread(noteComments.value, stay.me, provenReaction));
 
     const spotOf = ({ row }: TalkOf) => { const all = row.passages.flatMap(({ anchor }) => places.value.get(anchor)?.shown.span?.from ?? []); return all.length ? Math.min(...all) : null; };
     const isLost = (talk: TalkOf) => talk.row.passages.length > 0 && spotOf(talk) === null;
@@ -127,16 +136,30 @@ export class Margins {
     const beginsAt = state<number | null>(null);
     const cards = derived((): readonly MarginCard[] => {
       const next = begun.value, reacted = reactions.value;
-      const located = rows.value.filter(talk => !isLost(talk))
-        .map(talk => cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
+      const located = rows.value.filter(talk => !isLost(talk));
+      const proofs = threadProofs<ThreadKey>(
+        located.map(talk => ({ thread: talk.thread, row: stay.get(threads, talk.thread) })),
+        noteComments.value,
+        { workspace: stay.workspace.kind, identity: proofSource() },
+      );
+      const drawn = located
+        .map(talk => cardOf({ ...talk, proof: proofs.get(talk.thread)! }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole, now: ground.clock.now() }))
         .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],
-        ...located,
+        ...drawn,
       ];
     });
     const openCount = derived(() => rows.value.filter(({ row }) => row.state !== "resolved").length);
-    const lost = derived(() => rows.value.filter(talk => isLost(talk) && !isLooking(talk)));
+    const lost = derived(() => {
+      const missing = rows.value.filter(talk => isLost(talk) && !isLooking(talk));
+      const proofs = threadProofs<ThreadKey>(
+        missing.map(talk => ({ thread: talk.thread, row: stay.get(threads, talk.thread) })),
+        noteComments.value,
+        { workspace: stay.workspace.kind, identity: proofSource() },
+      );
+      return attachProof(missing, (thread: ThreadKey) => proofs.get(thread)!);
+    });
     const toggleResolved = () => stay.call(updateSettings, { set: { [showResolved.id]: !resolvedToo.peek() }, for: "device" });
     const head = (): Child => marginHead({
       openCount: openCount.value,

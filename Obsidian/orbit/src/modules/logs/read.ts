@@ -1,17 +1,23 @@
-import { commentModule, comments } from "../../contracts/comment.ts";
+import { commentModule, comments, threads } from "../../contracts/comment.ts";
 import { decisionModule, decisions } from "../../contracts/decision.ts";
 import { documentModule, registeredFiles } from "../../contracts/document.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { entries, memoryModule } from "../../contracts/memory.ts";
 import { projectModule, projects } from "../../contracts/project.ts";
 import { taskModule, tasks } from "../../contracts/task.ts";
 import {
   getRun, incidentDays, incidentKinds, listEntries, logLimits, runOutcomes, runs, runSources,
-  type LogEntry, type Past, type RunSource, type RunTrace,
+  type LogEntry, type RunSource, type RunTrace,
 } from "../../contracts/logs.ts";
-import { Refusal, undo, type Context, type Day, type Eye, type Item, type Key, type Moment, type Of } from "../../kernel/index.ts";
+import { Refusal, undo, type Act, type Context, type Day, type Eye, type Item, type Key, type Moment, type Of, type Past, type Words } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { fileOfPlace } from "../../shared/passage/rules.ts";
+import { creditedPerson } from "../../shared/record-credit.ts";
+import { shortLine } from "../../shared/whole-text.ts";
 import { clip } from "./sanitize.ts";
+
+const otherAction: Words = { zh: "其他操作", en: "Another action" };
+const noteTitle = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 type Filter = Of<typeof listEntries.input>;
 type Page = Of<typeof listEntries.output>;
@@ -27,6 +33,34 @@ export function journal(context: Context) {
   let enrichers: readonly Item<unknown, RunSource>[] = [];
   context.defer(() => ready.resolve());
   context.defer(context.items(runSources, items => { enrichers = items; ready.resolve(); }));
+  let identities: Item<unknown, IdentityReads> | undefined;
+  context.defer(context.items(identityReads, items => { identities = items[0]; }));
+  let declared = new Map<string, Words>();
+  context.defer(context.modules(all => { declared = new Map(all.flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one.name] as const))); }));
+
+  function itemTitle(eye: Eye, change: { readonly in: string; readonly id: string }): string | null {
+    const { id } = change;
+    if (id.startsWith("file:")) {
+      if (!context.isOn(documentModule)) return null;
+      const file = eye.get(registeredFiles, id as Key<"file">);
+      return file && !file.gone ? shortLine(noteTitle(file.path), logLimits.title) || null : null;
+    }
+    if (change.in === comments.id && context.isOn(commentModule)) {
+      const row = eye.get(comments, id as Key<"comment">), thread = row?.thread ? eye.get(threads, row.thread) : undefined, on = thread?.on;
+      return typeof on === "string" ? itemTitle(eye, { in: "", id: on }) : null;
+    }
+    const name = eye.nameOf(id);
+    return name && name !== id ? shortLine(name, logLimits.title) || null : null;
+  }
+
+  function titled(eye: Eye, act: Act, base: Words, item: Key | null): Words {
+    const changes = [...new Map(act.do.map(change => [change.id, change] as const)).values()];
+    for (const change of [...changes.filter(one => one.id === item), ...changes.filter(one => one.id !== item)]) {
+      const name = itemTitle(eye, change);
+      if (name) return { zh: `${base.zh} · ${name}`, en: `${base.en} · ${name}` };
+    }
+    return base;
+  }
 
   const today = () => new Date(context.now()).toISOString().slice(0, 10) as Day;
   function accessible(eye: Eye, at: string): boolean {
@@ -99,18 +133,22 @@ export function journal(context: Context) {
     if (filter.kind !== "failed") {
       if (!eye.past) missing.push({ source: "history", why: context.say({ zh: "工作空间历史记录不可用", en: "Workspace history is unavailable" }) });
       else {
+        let identity: IdentityReads | undefined;
+        try { if (context.workspace.kind === "team") identity = identities?.code ?? await identities?.load(); }
+        catch { missing.push({ source: "identity", why: context.say({ zh: "暂时无法核对这些改动由谁作出", en: "Who made these changes can’t be checked right now" }) }); }
         let before: string | null = filter.before ?? day + "Z", count = 0;
         while (before && count <= limit) {
           eye.signal.throwIfAborted();
           const part: Awaited<ReturnType<Past["past"]>> = await eye.past({ until: day, before, most: 100, ...(item && { records: [item] }) });
-          for (const { act, happened } of part.acts) {
-            const owner = act.by.person === context.me;
+          for (const { act, stamp: wrote, happened } of part.acts) {
+            const person = creditedPerson(wrote, { workspace: context.workspace.kind, private: context.isPrivateAct(act.act), identity }), owner = person === context.me;
             const kind = owner && act.by.agent ? "agent" : owner && act.device === context.device ? "mine" : "incoming";
-            const op = clip(act.op, logLimits.op);
+            const op = clip(act.op, logLimits.op), key = item ?? (act.do[0]?.id as Key | undefined) ?? null;
+            const said = happened[0]?.event.name ?? declared.get(act.op) ?? otherAction;
             const line: LogEntry = {
-              id: "act:" + act.act, at: act.at as Moment, kind, source: "act", by: { person: act.by.person, agent: act.by.agent?.id ?? null },
-              op, where: op.split(".")[0]!, title: happened[0]?.event.name ?? { zh: op, en: op }, reason: null,
-              item: item ?? (act.do[0]?.id as Key | undefined) ?? null, act: act.act, canUndo: owner && !act.undoes && eye.may(undo).yes,
+              id: "act:" + act.act, at: act.at as Moment, kind, source: "act", by: person === null ? null : { person, agent: act.by.agent?.id ?? null },
+              op, where: op.split(".")[0]!, title: titled(eye, act, said, key), reason: null,
+              item: key, act: act.act, canUndo: owner && !act.undoes && eye.may(undo).yes,
               run: null, private: !!act.solo,
             };
             if (matches(line, filter)) { found.push(line); count++; days.add(day); }

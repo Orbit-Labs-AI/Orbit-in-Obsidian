@@ -1,5 +1,5 @@
 // M1 audit: restored original assertion that passes: text-kept.test.mjs:122 (back.text/back.conflicts deepEqual). text-numbers.test.mjs:101 is only a return; lists() stays as the added conservation check (review #22100).
-// Red restorations are filed as core-170..core-175; #22035 triage: core-170 and core-172..175 are by-design per library/core/design/merge.md, core-171 stays open S3 for dev.25. Comments below cite legacy file:line and failure.
+// Red restorations are filed as core-170..core-175; #22035 triage: core-170 and core-172..175 are by-design per library/core/design/merge.md; core-171 is fixed. Comments below cite legacy file:line and failure.
 type Revision = [line: number, before: string | RegExp, after: string]
 
 const revisions: Record<string, Revision[]> = {
@@ -17,10 +17,6 @@ const revisions: Record<string, Revision[]> = {
     [258, "a shared addition does not hide a deletion against a rewrite or a competing replacement", "a shared addition and the new line beside it both remain available"],
     [263, "asks(base, shared, [...shared, extra]);", "const first = merge(text(base), text(shared), text([...shared, extra]));"],
     [264, "asks(base, [...shared, extra], shared);", "const second = merge(text(base), text([...shared, extra]), text(shared)); assert.equal(first.published, second.published); for (const line of [...shared, extra]) assert.ok(available(first).includes(line));"],
-    // Restored text-merge.test.mjs:275-276 fail (core-171): reversed replaced fixture with theirs deleting the line ours edited -> 0 conflicts, keeps "- 找供应商要最低报价".
-    [268, "two versions of one line never both stay without a question", "the other edit is in the result or a question"],
-    [275, "asks(note(old, before), note(left, after), note(right, after))", "merge(text(note(old, before)), text(note(left, after)), text(note(right, after)))"],
-    [276, "record.theirs.includes(right)", "available(record).includes(right)"],
 
     // Restored text-merge.test.mjs:334 fails: canonical addition order places later before news (README.md "Concurrent additions ... same order").
     [334, ", news, later));", ", later, news));"],

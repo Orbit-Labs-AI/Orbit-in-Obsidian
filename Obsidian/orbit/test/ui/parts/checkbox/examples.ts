@@ -57,7 +57,6 @@ export const examples: readonly Example[] = [
     draw: () => createElement(Checkbox, {
       label: ["我已确认将永久移除旧版插件的本地缓存", "I confirm removing legacy plugin local caches permanently"],
       checked: consent,
-      reserve: true,
       problem: consent.value ? undefined : ["请先勾选确认后再继续删除。", "Tick this confirmation before continuing."],
     }),
   },

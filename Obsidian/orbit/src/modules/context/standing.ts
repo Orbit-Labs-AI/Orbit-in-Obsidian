@@ -2,7 +2,9 @@ import { passages, type AnchorKey, type Anchors } from "../../contracts/anchor.t
 import { commentModule, comments, threads, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import type { SourceCheck, SourceStanding } from "../../contracts/context.ts";
 import { getBlocks, type NoteMoments } from "../../contracts/docmodel.ts";
+import type { IdentityReads } from "../../contracts/identity.ts";
 import { documentModule, getFile, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { livePrivacy, type Guard } from "../../contracts/guard.ts";
 import { entries, getEntry, memoryModule, type MemoryKey } from "../../contracts/memory.ts";
 import { getProject, projectModule, projects, type ProjectKey } from "../../contracts/project.ts";
 import { getTask, taskModule, tasks, type TaskKey } from "../../contracts/task.ts";
@@ -18,6 +20,8 @@ export interface StandingDeps {
   register(): Promise<FileRegister | undefined>;
   moments(): Promise<NoteMoments | undefined>;
   anchors(): Promise<Anchors | undefined>;
+  guard(): Promise<Guard | undefined>;
+  identity?(): IdentityReads | undefined;
 }
 
 type OpenedNote =
@@ -46,7 +50,11 @@ export async function checkStanding(
       const row = eye.get(registeredFiles, file);
       if (!row) return { is: "done", standing: missing(eye.fate(registeredFiles, file)) };
       const reg = await deps.register();
-      const about = reg?.about(file, eye);
+      let about = reg?.about(file, eye);
+      if (context.workspace.kind === "team" && about?.is === "unknown" && reg?.privacy(row.path, eye) === "unknown") {
+        await livePrivacy(await deps.guard(), row.path, eye.signal);
+        about = reg?.about(file, eye);
+      }
       const path = (about && about.is !== "unknown" && about.path) || row.path;
       const hidden = row.$.private
         || (about && about.is !== "unknown" && Boolean(about.private))
@@ -162,7 +170,7 @@ export async function checkStanding(
 
   async function checkDiscussion(address: Key<"thread" | "comment">, revision: string): Promise<SourceStanding> {
     if (!context.isOn(commentModule)) return { title: null, state: "not-allowed" };
-    const [row] = discussions(context, eye, address);
+    const [row] = discussions(context, eye, address, deps.identity?.());
     if (!row) {
       return missing(address.startsWith("thread:")
         ? eye.fate(threads, address as ThreadKey)

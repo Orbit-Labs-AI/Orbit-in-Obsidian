@@ -142,7 +142,7 @@ export class Runs {
 
   async terms(request: NewRequest, signal: AbortSignal, permit?: Permit): Promise<Terms> {
     const agent = request.ask.to.agent, item = this.#only(agent), driver = await item.load();
-    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: agent }, signal, item, permit, request.ask)));
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: agent }, signal, item, permit, request.ask), Boolean(permit)));
     keepsWish(request, terms);
     return terms;
   }

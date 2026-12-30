@@ -47,7 +47,7 @@ export async function decodeLog(
   name: string,
   raw: string,
   hash: Host["hash"],
-  accept?: (act: Act, seal: Seal, previous: string, group: string, damaged: boolean) => Promise<string | undefined> | string | undefined,
+  accept?: (act: Act, seal: Seal, previous: string, group: string, damaged: boolean, groupHash?: string) => Promise<string | undefined> | string | undefined,
 ): Promise<Content> {
   const shortHash = async (text: string) => (await hash(text)).slice(0, 20);
   const text = raw.replaceAll("\r\n", "\n"), sum = logChecksum(name);
@@ -61,12 +61,13 @@ export async function decodeLog(
     const begin = i - seal.of;
     if (begin < start) continue;
     const group = lines.slice(begin, i).join("\n") + "\n";
-    if (await shortHash(group) !== seal.sum) continue;
+    const groupHash = await hash(group);
+    if (groupHash.slice(0, 20) !== seal.sum) continue;
     for (let j = start; j < begin; j++) broken.add(j + 1);
     for (let j = begin; j < i; j++) {
       const entry = decoded[j]!;
       if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-      const checked = accept?.(entry, seal, foreign, group, damaged);
+      const checked = accept?.(entry, seal, foreign, group, damaged, groupHash);
       const denied = typeof checked === "object" && checked !== null ? await checked : checked;
       if (denied) { foreign = denied; continue; }
       acts.push(entry);
@@ -143,10 +144,20 @@ export class Log {
   readonly captured = new Set<string>();
 
   readonly signers = new WeakMap<Act, string>();
+  readonly groupSums = new WeakMap<Act, string>();
+  readonly #internedKeys = new Map<string, string>();
+  readonly #verifiedSeals = new Map<string, boolean>();
   readonly justWritten = new WeakSet<Act>();
   checkWriter?: (act: Act) => boolean;
-  /** Ranks copies of one act that share an ID: an admitted copy never loses to a refused one. */
-  admit?: (act: Act) => boolean;
+  /** Ranks copies of one act that share an ID: an admitted or proven copy never loses to an unproven or refused one. */
+  admit?: (act: Act) => boolean | number;
+  taken?: (id: ActId) => boolean;
+  #internKey(key: string): string {
+    const kept = this.#internedKeys.get(key);
+    if (kept !== undefined) return kept;
+    if (this.#internedKeys.size < 2000) this.#internedKeys.set(key, key);
+    return key;
+  }
   syncSettingOff?: () => boolean;
   readonly #view: (act: Act, mine: boolean) => Act | undefined;
   constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
@@ -160,6 +171,14 @@ export class Log {
   }
 
   owns(act: Act): boolean { return this.origins.has(act.act); }
+
+  /** Whether another installation with this device's identity wrote this act. In a team anybody can put a file into the shared folder, so there only this device's own key shows it. */
+  #fromCopy(name: string, act: Act): boolean {
+    if (act.device !== this.#device || this.owns(act)) return false;
+    if (this.#writer(name) === this.personal || !this.checkWriter) return true;
+    const key = this.#host.keys?.id;
+    return key !== undefined && this.signers.get(act) === key;
+  }
 
   async retire(sums: readonly string[]): Promise<void> {
     for (const sum of sums) {
@@ -188,6 +207,10 @@ export class Log {
       }
       const limit = Math.min(LIMIT, this.#carried(writer) ? this.#host.carrier?.most ?? LIMIT : LIMIT);
       writer.name ||= this.#host.random(12);
+      for (let turn = 0; turn < 32 && this.taken?.(writer.name + "." + (writer.stored + 1)); turn++) {
+        writer.name = this.#host.random(12);
+        writer.stored = 0;
+      }
       const from = writer.stored + 1, batch: Act[] = [], raw: string[] = [];
       let size = 0, staged = "";
       try {
@@ -246,7 +269,8 @@ export class Log {
         holds.add(writer.name, from, to);
         for (const act of batch) {
           this.justWritten.add(act);
-          if (keys) this.signers.set(act, keys.id);
+          if (keys) this.signers.set(act, this.#internKey(keys.id));
+          else if (writer === this.shared) this.groupSums.set(act, sum);
         }
         this.origins.add(writer.name, from, to);
         this.captured.add(sum);
@@ -317,13 +341,34 @@ export class Log {
   async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed, every?: true): Promise<Content> {
     const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
     const checks = new Map<Seal, Promise<boolean>>(), pending: Promise<void>[] = [];
-    const content = await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
+    const content = await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged, groupHash) => {
       const keys = this.#host.keys;
-      if (learn && writer === this.shared && keys && seal.sig && (every || this.checkWriter?.(entry))) {
-        const proof = { ...seal, sig: seal.sig };
-        const valid = (keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + group, proof) : keys.check(PURPOSE + group, proof, entry)).catch(() => false);
-        if (keys.authentic) checks.set(seal, valid);
-        pending.push(valid.then(ok => { if (ok) this.signers.set(entry, seal.seal); }));
+      if (learn && writer === this.shared) {
+        if (keys && seal.sig && (every || this.checkWriter?.(entry))) {
+          const sealKey = keys.authentic && groupHash ? `${seal.seal}|${seal.sig}|${groupHash}` : undefined;
+          const cached = sealKey !== undefined ? this.#verifiedSeals.get(sealKey) : undefined;
+          if (cached !== undefined) {
+            if (cached) this.signers.set(entry, this.#internKey(seal.seal));
+          } else {
+            const proof = { ...seal, sig: seal.sig };
+            let valid = keys.authentic ? checks.get(seal) : undefined;
+            if (!valid) {
+              valid = (keys.authentic ? keys.authentic(PURPOSE + group, proof) : keys.check(PURPOSE + group, proof, entry)).catch(() => false);
+              if (keys.authentic) {
+                checks.set(seal, valid);
+                if (sealKey !== undefined) {
+                  void valid.then(ok => {
+                    if (this.#verifiedSeals.size >= 100_000) this.#verifiedSeals.clear();
+                    this.#verifiedSeals.set(sealKey, ok);
+                  });
+                }
+              }
+            }
+            pending.push(valid.then(ok => { if (ok) this.signers.set(entry, this.#internKey(seal.seal)); }));
+          }
+        } else if (!seal.sig && seal.sum) {
+          this.groupSums.set(entry, seal.sum);
+        }
       }
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       const finish = (): undefined => {
@@ -406,7 +451,7 @@ export class Log {
         const name = some[k]!;
         if (changed && content === "missing file") { if (this.files.delete(name)) this.changed.add(name); this.unread.delete(name); continue; }
         if (this.#host.device?.renew && !this.copied && name.startsWith(`${this.#writer(name).folder}/${this.#device}/`) && typeof content !== "string"
-          && content.acts.some(a => a.device === this.#device && !this.owns(a))) {
+          && content.acts.some(act => this.#fromCopy(name, act))) {
           this.copied = true;
           await this.#host.device.renew("copied");
         }
@@ -468,9 +513,44 @@ export class Log {
 
   async find(id: ActId): Promise<Act | undefined> { return (await this.findAll(new Set([id]))).get(id); }
 
-  async findAll(ids: ReadonlySet<ActId>, prefer?: (act: Act) => boolean): Promise<Map<ActId, Act>> {
-    const found = new Map<ActId, Act>(), rank = new Map<ActId, boolean>(), partial = new Set<ActId>(), admit = prefer ?? this.admit;
-    const need = (id: ActId) => !found.has(id) || partial.has(id) || (admit !== undefined && !rank.get(id));
+  async ownUnsignedGroups(person: string): Promise<readonly string[]> {
+    const sums = new Set<string>();
+    for (const name of [...this.files.keys()]) {
+      if (!name.startsWith(`${this.shared.folder}/`)) continue;
+      const fileDevice = NAME.exec(name)?.[1];
+      if (!fileDevice) continue;
+      let raw: string | undefined;
+      try { raw = await this.#host.disk.read(name); } catch { continue; }
+      if (raw === undefined) continue;
+      const bySeal = new Map<Seal, Act[]>();
+      await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal) => {
+        if (seal.sig || !seal.sum) return undefined;
+        let list = bySeal.get(seal);
+        if (!list) bySeal.set(seal, list = []);
+        list.push(entry);
+        return undefined;
+      });
+      for (const [seal, groupActs] of bySeal) {
+        if (!groupActs.length || !seal.sum) continue;
+        const owned = groupActs.every(act => {
+          if (act.by.person !== person && act.by.person !== "me") return false;
+          if (act.device !== fileDevice) return false;
+          return this.owns(act);
+        });
+        if (owned) sums.add(seal.sum);
+      }
+    }
+    return [...sums].sort();
+  }
+
+  async findAll(ids: ReadonlySet<ActId>, prefer?: (act: Act) => boolean | number): Promise<Map<ActId, Act>> {
+    const score = (act: Act): number => {
+      if (!admit) return 1;
+      const value = admit(act);
+      return typeof value === "number" ? value : value ? 1 : 0;
+    };
+    const found = new Map<ActId, Act>(), rank = new Map<ActId, number>(), partial = new Set<ActId>(), admit = prefer ?? this.admit;
+    const need = (id: ActId) => !found.has(id) || partial.has(id) || (admit !== undefined && (rank.get(id) ?? 0) < 3);
     for (const [name, file] of [...this.files]) {
       if (![...ids].some(need)) break;
       if (![...ids].some(id => need(id) && file.holds.has(id))) continue;
@@ -478,8 +558,8 @@ export class Log {
       if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
         const seen = this.#view(act, this.#writer(name) === this.personal);
         if (!seen) continue;
-        const prev = found.get(act.act), ok = admit ? admit(seen) : true, prevOk = rank.get(act.act) ?? false;
-        if (!prev || ok && !prevOk || ok === prevOk && seen.do.length > prev.do.length) { found.set(act.act, seen); rank.set(act.act, ok); }
+        const prev = found.get(act.act), ok = score(seen), prevOk = rank.get(act.act) ?? -1;
+        if (!prev || ok > prevOk || ok === prevOk && seen.do.length > prev.do.length) { found.set(act.act, seen); rank.set(act.act, ok); }
         if (seen.do.length < act.do.length) { if (!prev || prev.do.length < act.do.length) partial.add(act.act); }
         else partial.delete(act.act);
       }

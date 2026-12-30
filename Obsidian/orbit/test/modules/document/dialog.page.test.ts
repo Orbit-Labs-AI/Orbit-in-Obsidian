@@ -24,10 +24,23 @@ test("new note previews an existing folder, flags reserved names and offers auth
       };
       await until(lang === "en" ? "Folder" : "文件夹");
       assert.equal(await page.run(() => !!document.querySelector(".orbit-dialog-title input[type=text]")), true, "a new note gets its name where the title of the dialog stands");
+      const act = await page.run(() => {
+        const button = document.querySelector<HTMLElement>('.orbit-dialog button[data-tone="main"]')!, body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        const here = button.getBoundingClientRect(), home = body.getBoundingClientRect();
+        return { left: here.left, middle: (home.left + home.right) / 2 };
+      });
+      assert.ok(act.left < act.middle, lang + ": the main act stands at the left, got left=" + act.left + " over middle=" + act.middle);
       await page.click(await page.at(".orbit-dialog input[type=text]"));
-      await page.type("CON");
-      await until("Windows");
-      await page.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input[type=text]")!.select());
+      const select = () => page.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog input[type=text]")!.select());
+      for (const [how, press] of [["Create", async () => page.click(await page.at('.orbit-dialog button[data-tone="main"]'))], ["Enter", () => page.key("Enter")]] as const) {
+        await select();
+        await page.type("CON");
+        await press();
+        await until("Windows");
+        await page.rest(150);
+        assert.equal(await page.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.split("Windows").length - 1), 1, how + " at once after a reserved name: refused, and the reason stands once");
+      }
+      await select();
       await page.type(lang === "en" ? "Plan" : "计划");
       await until(lang === "en" ? "Harbour/Plan.md" : "港口/计划.md");
       await until(lang === "en" ? "Harbour" : "港口");

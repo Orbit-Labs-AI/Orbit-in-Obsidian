@@ -76,13 +76,15 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
     life.on(screen.el.closest<HTMLElement>(".orbit-dialog") ?? screen.el, "keydown", event => {
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.repeat || !(event.target as Element).matches?.(".orbit-text-field-input")) return;
       event.preventDefault();
-      void submit(event);
+      if (!wrongName()) void submit(event);
     });
 
     const checkedNow = () => checked.ready.value ? checked.value.value : undefined;
+    /** What the title says under itself, on Enter too. An empty one says nothing there, so the act has to. */
+    const wrongName = () => title.value ? checkedNow()?.problem : undefined;
     const naming = () => {
-      const problem = checkedNow()?.problem;
-      return h(TextField, { label: ["笔记标题", "Note title"], value: title, size: "title", first: true, problem: title.value && problem ? pair(nameProblems[problem]) : undefined });
+      const problem = wrongName();
+      return h(TextField, { label: ["笔记标题", "Note title"], value: title, size: "title", first: true, problem: problem ? pair(nameProblems[problem]) : undefined });
     };
     const named = heading(naming);
 
@@ -96,7 +98,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
         team && h(Picker, { label: ["合著者", "Co-authors"], note: ["将所选成员列为这篇笔记的合著者。", "List the selected members as co-authors of this note."], place: "settings", options: people, kind: "people", multiple: true, selected: authors, searchable: true }),
         !kept.value && h(AlertBar, { tone: "warn", text: ["这台设备无法保留草稿。", "This device could not keep the draft."] }),
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
-        h(ActionRow, { label: create, end: h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) }) }),
+        h(ActionRow, { label: create }, h(Button, { tone: "main", label: create, blocked: busy.value ? ["正在新建", "Creating"] : problem ? pair(nameProblems[problem]) : undefined, onPress: from => submit(from.event) })),
       ];
     };
   });

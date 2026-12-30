@@ -15,6 +15,7 @@ import {
   inDialog,
   isComposingKey,
   isInsideCodeFence,
+  lineKeymap,
   oneLine,
   unlocked,
   type Core,
@@ -210,6 +211,7 @@ function classOf(Base: ObsidianEditorClass) {
         ),
         Prec.lowest(keymap.of([{ key: "Escape", run: view => !view.composing && options.onEscape() }])),
       );
+      found.push(Prec.highest(keymap.of(lineKeymap)));
       if (line) found.push(oneLine);
       found.push(options.hint);
       if (options.pasting) found.push(options.pasting);

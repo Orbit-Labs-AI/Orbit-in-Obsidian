@@ -1,0 +1,35 @@
+@layer orbit.parts {
+  .orbit-proof-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    color: var(--orbit-soft);
+    background: transparent;
+    vertical-align: baseline;
+  }
+
+  .orbit-proof-mark[data-mode="icon"],
+  .orbit-proof-mark[data-mode="badge"] {
+    margin-inline-start: 0.3em;
+  }
+
+  .orbit-proof-mark[data-mode="line"] {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .orbit-proof-mark[data-mode="line"] button {
+    white-space: nowrap;
+  }
+
+  .orbit-proof-mark .orbit-icon {
+    inline-size: 14px;
+    block-size: 14px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-proof-mark-quiet {
+    color: var(--orbit-soft);
+    font-size: 0.875em;
+  }
+}

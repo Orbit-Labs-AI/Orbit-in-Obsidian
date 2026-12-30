@@ -1,11 +1,14 @@
 import { kinds, type KindCode, type KindData } from "../../contracts/component.ts";
 import { items as detailItems, openItem, type ItemCode, type ItemData, type ItemNow, type Line, type Said } from "../../contracts/detail.ts";
 import { linkedKinds, type LinkedCode, type LinkedKind, type LinkedNow, type LinkForm } from "../../contracts/embed.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Item, type Key, type Look, type Name, type Stay, type Stop } from "../../kernel/index.ts";
 import { kindsFor, read, type Knows } from "../../shared/block/read.ts";
 import { write } from "../../shared/block/write.ts";
+import { localDay } from "../../shared/day.ts";
 import { itemTitle, kindOfItem, writeItemMarkdown } from "../../shared/item-link.ts";
 import { dress } from "../../shared/markdown/units.ts";
+import { formatDay, personNames, type PersonNames } from "../../ui/index.ts";
 
 export interface KnownEntry {
   readonly item: Key;
@@ -16,26 +19,29 @@ export interface KnownEntry {
   readonly is: "here" | "deleted" | "on-its-way" | "unknown";
 }
 
-function formatSaid(value: Said, language: "zh" | "en"): string {
+type Called = (person: string, agent?: string) => Name;
+
+function formatSaid(value: Said, language: "zh" | "en", called: Called): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
-  if ("zh" in value && "en" in value) return value[language];
+  if ("zh" in value) return value[language];
   if ("title" in value) return value.title;
-  if ("person" in value) return value.person;
-  if ("day" in value) return value.day;
-  return "";
+  if ("person" in value) return called(value.person, value.agent)[language];
+  return formatDay("day" in value ? value.day : localDay(value.at), language, { relative: false });
 }
 
-export function formatLine(line: Line | undefined, language: "zh" | "en"): string | null {
+function formatLine(line: Line | undefined, language: "zh" | "en", called: Called): string | null {
   if (!line) return null;
   const tpl = line.words[language];
   const filled = tpl.replace(/\{([a-zA-Z0-9_-]+)\}/g, (whole, key: string) => {
     const val = line.with?.[key];
-    return val === undefined ? whole : formatSaid(val, language);
+    return val === undefined ? whole : formatSaid(val, language, called);
   });
   return filled.trim() || null;
 }
 
 const readOnly = { yes: false, code: "read-only", says: { zh: "读取条目时不能执行操作。", en: "An item snapshot cannot run an action." } } as const;
+
+const SNAPSHOT_WAIT_MS = 200;
 
 function mayOf(eye: Look): Stay["may"] | undefined {
   return "may" in eye && typeof eye.may === "function" ? eye.may.bind(eye) : undefined;
@@ -107,13 +113,18 @@ export class KnownItems {
   #detailItems: readonly Item<ItemData, ItemCode>[] = [];
   #linkedKinds: readonly Item<LinkedKind, LinkedCode>[] = [];
   #blocks: readonly Item<KindData, KindCode>[] = [];
+  readonly #names: PersonNames;
   #disposed = false;
+  #waitSeq = 0;
 
   constructor(context: Context) {
     this.#context = context;
     context.defer(context.items(detailItems, all => { this.#detailItems = all; }));
     context.defer(context.items(linkedKinds, all => { this.#linkedKinds = all; }));
     context.defer(context.items(kinds, all => { this.#blocks = all; }));
+    this.#names = personNames(context);
+    context.defer(this.#names.follow(this.#stayFor(context), () => this.#showAgain()));
+    context.hear(identityChanged, () => this.#showAgain());
     context.defer(() => this.dispose());
   }
 
@@ -159,7 +170,7 @@ export class KnownItems {
       now,
       title: now.title,
       state: now.state ? this.#say(now.state.words) : null,
-      says: formatLine(now.says, this.#language()),
+      says: formatLine(now.says, this.#language(), (person, agent) => this.#names.name(person, this.#stayFor(this.#context), agent)),
       is: "here",
     };
   }
@@ -250,19 +261,42 @@ export class KnownItems {
     }
 
     let now: LinkedNow | undefined;
-    const first = (value: LinkedNow) => { now ??= value; };
+    const arrived = Promise.withResolvers<void>();
+    const first = (value: LinkedNow) => {
+      if (now) return;
+      now = value;
+      arrived.resolve();
+    };
     let stop: Stop | undefined;
+    const wait = new AbortController();
     try {
       stop = provider.type === "detail"
         ? provider.code.watch(item, stay, value => first(itemNowToLinked(value, allowPrivate)))
         : provider.code.watch(item, stay, first);
-      if (!now) await Promise.resolve();
+      if (!now) await Promise.race([arrived.promise, this.#wait(SNAPSHOT_WAIT_MS, AbortSignal.any([stay.signal, wait.signal]))]);
     } catch {
       first({ is: "unknown" });
     } finally {
+      wait.abort();
       stop?.();
     }
     return this.describe(item, now ?? { is: "unknown" });
+  }
+
+  #wait(ms: number, signal: AbortSignal): Promise<void> {
+    const key = `embed.snapshot:${++this.#waitSeq}`;
+    const done = Promise.withResolvers<void>();
+    const finish = () => {
+      this.#context.work.forget(key);
+      done.resolve();
+    };
+    if (signal.aborted) finish();
+    else {
+      const link = AbortSignal.any([signal]);
+      link.onabort = finish;
+      this.#context.work.after(ms, key, finish);
+    }
+    return done.promise;
   }
 
   watch(item: Key, stay: Stay, show: (now: LinkedNow) => void): Stop {
@@ -311,6 +345,13 @@ export class KnownItems {
         current.stop();
       }
     };
+  }
+
+  /** Names arrive and change on their own, also for an item that stays as it is. */
+  #showAgain(): void {
+    for (const { latest, listeners } of this.#subs.values()) {
+      if (latest) for (const show of [...listeners]) show(latest);
+    }
   }
 
   openAction(item: Key) {

@@ -22,11 +22,12 @@ export interface PeerOrder {
   readonly stories: readonly string[];
   readonly shots: boolean;
   readonly seed?: string;
+  readonly empty?: boolean;
 }
 
-const peerArgv = (order: PeerOrder) => [
+const peerArgv = (order: PeerOrder, peerFile: string) => [
   "node",
-  relative(checkout, join(import.meta.dirname, "two-macs.peer.ts")),
+  relative(checkout, peerFile),
   JSON.stringify(order),
 ];
 
@@ -35,10 +36,11 @@ function makeOrders(
   stories: readonly string[],
   repository: string,
   shots: boolean,
+  empty = false,
 ): Record<Side, PeerOrder> {
   return {
-    here: { side: "here", role: "alice", run, stories, shots, seed: repository },
-    mini: { side: "mini", role: "bob", run, stories, shots },
+    here: { side: "here", role: "alice", run, stories, shots, ...(!empty && { seed: repository }), ...(empty && { empty }) },
+    mini: { side: "mini", role: "bob", run, stories, shots, ...(empty && { empty }) },
   };
 }
 
@@ -58,11 +60,11 @@ async function collect(dir: string, order: PeerOrder, shots: string | null, save
   return report;
 }
 
-async function playPair(orders: Record<Side, PeerOrder>, shots: string | null) {
+async function playPair(orders: Record<Side, PeerOrder>, shots: string | null, peerFile: string, label = "two-macs-agent") {
   const args = [
-    "pair", "-w", "2", "-m", "3072", "-t", String(orders.here.stories.length > 2 ? 620 : 360), "-q", "3600", "-l", "two-macs-agent",
-    "--here", JSON.stringify(peerArgv(orders.here)),
-    "--mini", JSON.stringify(peerArgv(orders.mini)),
+    "pair", "-w", "2", "-m", "3072", "-t", String(orders.here.stories.length > 2 ? 620 : 360), "-q", "3600", "-l", label,
+    "--here", JSON.stringify(peerArgv(orders.here, peerFile)),
+    "--mini", JSON.stringify(peerArgv(orders.mini, peerFile)),
   ];
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
@@ -94,24 +96,29 @@ const { values } = parseArgs({
     shots: { type: "string" },
     stories: { type: "string", default: "s1" },
     out: { type: "string" },
+    peer: { type: "string" },
+    empty: { type: "boolean" },
   },
 });
 
+const peerFile = values.peer ? resolve(checkout, values.peer) : join(import.meta.dirname, "two-macs.peer.ts");
 const packageDir = values.package ? resolve(values.package) : resolve(checkout, "Obsidian/orbit/dist");
-const checked = await validateOrbitPackage(packageDir);
-if (!checked.ok) {
+const checked = values.peer && !values.package ? null : await validateOrbitPackage(packageDir);
+if (checked && !checked.ok) {
   console.error(checked.reason);
   process.exit(2);
 }
 
 const stories = values.stories.split(",").map(s => s.trim()).filter(Boolean);
+const emptySeed = values.empty ?? Boolean(values.peer);
 const shotsDir = values.shots ? resolve(values.shots) : null;
 const folder = await mkdtemp(join(tmpdir(), "orbit-two-macs-seed-"));
 
 try {
-  const { repository, tree, version } = await makeOrbitSeed(folder, checked.dir);
+  const seed = emptySeed ? null : await makeOrbitSeed(folder, checked?.dir ?? packageDir);
+  const repository = seed?.repository ?? "", tree = seed?.tree ?? null, version = seed?.version ?? null;
   const run = randomUUID();
-  const result = await playPair(makeOrders(run, stories, repository, Boolean(shotsDir)), shotsDir);
+  const result = await playPair(makeOrders(run, stories, repository, Boolean(shotsDir), emptySeed), shotsDir, peerFile, values.peer ? "found-team-pair" : "two-macs-agent");
   const summary = {
     run,
     version,

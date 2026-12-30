@@ -9,6 +9,9 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
+  readonly key?: string;
+  /** Checksum (`seal.sum`) of an unsigned sealed group, kept so a signed founding/takeover act can vouch for it even after `#tidy` joins files. */
+  readonly group?: string;
   readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
@@ -39,6 +42,7 @@ export function writes<C extends AnyCollection>(of: C, what: {
   return { in: of.id, ...(of.place ? { place: of.place } : {}), ...what } as Writes<C extends Collection<any, any, any, infer P> ? P : "space" | "device">;
 }
 
+export type Opens = "page" | "note" | "setting";
 interface Base<I, O, P> {
   readonly id: string;
   readonly name: Words;
@@ -56,9 +60,13 @@ interface Base<I, O, P> {
   readonly replaces?: readonly string[];
   readonly example?: { readonly input: I; readonly output?: O };
 }
+type PlainStringKey<I> = [I] extends [Record<string, unknown>]
+  ? { [K in keyof I & string]: string extends NonNullable<I[K]> ? K : never }[keyof I & string]
+  : never;
+type SaysField<F extends string> = [F] extends [never] ? {} : { readonly saysField: F };
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
 interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: boolean; readonly imports?: true }
-export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
+export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly opens?: Opens; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
   readonly does: "write"; readonly silent?: true; readonly writes: readonly [Writes<"device">, ...Writes<"device">[]]; readonly says?: ActionSays<I>; readonly inNotes?: never; readonly properties?: never;
@@ -67,7 +75,7 @@ export type ReachSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "r
 export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | SilentWriteSpec<I, O, P> | ReachSpec<I, O, P>;
 type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;
-export type AnyOperation = Operation;
+export type AnyOperation = Operation & { readonly saysField?: string };
 export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string }; readonly alone?: { readonly id: string } };
 const empty = checked<void>({ type: "null" }, value => {
   if (value != null) throw new Refusal("invalid", "this operation has no output");
@@ -75,9 +83,9 @@ const empty = checked<void>({ type: "null" }, value => {
 type Out<O> = { readonly output?: Type<O> };
 type Declaration<S> = S extends Spec<any, any, any> ? Omit<S, "output"> & Out<any> : never;
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<ReadSpec<I, O, P>, "output"> & Out<O> & M): ReadSpec<I, O, P> & M & Token;
-export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<WriteSpec<I, O, P>, "output"> & Out<O> & M): WriteSpec<I, O, P> & M & Token;
+export function operation<I, O = void, P = never, const M extends Meta = Meta, const F extends PlainStringKey<NoInfer<I>> = never>(spec: Omit<WriteSpec<I, O, P>, "output"> & { readonly saysField?: F } & Out<O> & M): WriteSpec<I, O, P> & SaysField<F> & M & Token;
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<SilentWriteSpec<I, O, P>, "output"> & Out<O> & M): SilentWriteSpec<I, O, P> & M & Token;
-export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<ReachSpec<I, O, P>, "output"> & Out<O> & M): ReachSpec<I, O, P> & M & Token;
+export function operation<I, O = void, P = never, const M extends Meta = Meta, const F extends PlainStringKey<NoInfer<I>> = never>(spec: Omit<ReachSpec<I, O, P>, "output"> & { readonly saysField?: F } & Out<O> & M): ReachSpec<I, O, P> & SaysField<F> & M & Token;
 export function operation(spec: Declaration<Spec<any, any, any>>): Operation {
   return { ...spec, output: spec.output ?? empty, kind: "operation" };
 }
@@ -188,6 +196,12 @@ export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  /** In a menu of Obsidian where our ways are grouped: stands in the menu itself instead of inside the one Orbit entry. */
+  readonly direct?: boolean | undefined;
+  /** Section of the Orbit entry in a grouped menu, from smaller to larger; without it the section follows the group of the way. */
+  readonly menuGroup?: number | undefined;
+  /** Where it stands among direct ways or inside its section of the Orbit entry, the smaller the earlier; without it order or the end. */
+  readonly menuOrder?: number | undefined;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
   readonly needs?: "note" | "link";
@@ -208,8 +222,9 @@ export const fences = surface<FenceData, Fence, "fence">("fences", "fence");
 export const ways = point<Way, never, Way["kind"]>({ id: "ways", feature: "ui.ways" });
 const draw = <D extends Surface, Code, K extends string>(to: Point<D, Code, K>) => <const M extends D>(spec: M): Given<Code, K> & M => give(to, { ...spec, data: spec });
 export const view = draw(views), dialog = draw(dialogs), settingsPart = draw(settingsParts), fence = draw(fences);
-type CommandSame = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "name"> & { readonly id?: never; readonly name?: never; readonly at?: never; readonly group?: never };
-type CommandOwn = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "name" | "input"> & { readonly id: string; readonly input: Json; readonly name: Words; readonly at?: never; readonly group?: never };
+type CommandMenuFree = Omit<Way, "id" | "kind" | "invokes" | "at" | "group" | "direct" | "menuGroup" | "menuOrder" | "name"> & { readonly id?: never; readonly name?: never; readonly at?: never; readonly group?: never; readonly direct?: never; readonly menuGroup?: never; readonly menuOrder?: never };
+type CommandSame = CommandMenuFree;
+type CommandOwn = Omit<CommandMenuFree, "id" | "input" | "name"> & { readonly id: string; readonly input: Json; readonly name: Words };
 type WayMore = Omit<Way, "kind" | "invokes">;
 type WayId<O extends Operation, M> = M extends { readonly id: infer Id extends string } ? Id : O["id"];
 export function command<const O extends Operation>(invokes: O, more?: CommandSame): Given<never, "command"> & { readonly id: O["id"]; readonly feature: O["feature"]; readonly name?: never; readonly data: Way & { readonly kind: "command"; readonly invokes: O } };

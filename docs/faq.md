@@ -10,7 +10,7 @@ They are replaced by one plugin, Orbit in Obsidian (plugin ID `orbit`, source pa
 
 ## Does Orbit work alone without showing colleagues, and how does it know I am on a team?
 
-Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for and is read-only. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
+Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for. On a computer, a personal vault can be turned into a team workspace there. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
 
 ## Are my notes locked in a proprietary format?
 
@@ -18,7 +18,7 @@ No. Notes remain ordinary Markdown files, and earlier `orbit-decision` and `orbi
 
 ## Can I install the current preview in my main vault today?
 
-No. Use a new, empty test vault with made-up notes, and rehearse migration only on a complete disposable copy of your vault (including `.obsidian/`) with sync paused. `0.1.0-dev.24` is a development build: no final release package has been selected, hosted CI runs inspected on 2026-12-30 were skipped, and real data-loss, permissions, and narrow-layout risks remain open. Read [Known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing.
+No. Use a new, empty test vault with made-up notes, and rehearse migration only on a complete disposable copy of your vault (including `.obsidian/`) with sync paused. `0.1.0-dev.24` is a development build. No team has worked with it day after day yet and not every device has been tried, so a defect that costs data or shows something to the wrong person can't be ruled out. Read [Known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing.
 
 ## How do I move from the 10-plugin Team suite or the 8-plugin Personal suite?
 
@@ -35,11 +35,11 @@ Full steps are in [Update and migrate](update.md) and [Come from an earlier Orbi
 
 Orbit in Obsidian is free software under the [MIT License](../LICENSE). Model requests to hosted providers, GitHub usage beyond plan limits, or paid sync services can cost money under those providers' terms. Before any prompt is sent, Orbit shows which provider and account receive it, the price estimate, and your monthly limit, and requires your agreement.
 
-## Can I use a Claude, ChatGPT, or Google AI Ultra subscription directly for AlphainO?
+## Can I use a Claude, ChatGPT, or Google AI Ultra subscription for AlphainO?
 
-Not inside AlphainO itself today. AlphainO's direct model accounts accept API keys only (`auth.accounts` allows method `api-key`) or a model server of your own. Anthropic's plan row states that Anthropic does not allow other programs to sign in with a Claude subscription, and Orbit is not registered for direct ChatGPT or Google AI Ultra sign-in in `src/modules/auth/providers.ts`.
+ChatGPT (Codex), GitHub Copilot and Google AI Ultra: yes, on a computer, through your own [Pi](https://pi.dev). Add a Pi profile under **Other agent programs**, sign in with Pi's own command, press **Connect**, and pick one of its models under **Choose a model**, where they form a group of their own. AlphainO then answers your own questions on this computer with that subscription. Questions from other members never use it. A Claude subscription doesn't work, because Anthropic does not allow other programs to sign in with one. On phones and tablets AlphainO needs an API key.
 
-On a computer (tested with Pi 1.12), you can separately add a Pi profile under **Other agent programs** for ChatGPT (Codex), GitHub Copilot, or Google AI Ultra and use it when addressing `@Pi`. That Pi profile signs in with Pi's own command in a directory outside your vault. It does not sign AlphainO in, never passes a token to AlphainO, and never falls back to spending an API key when Pi is signed out. Details are in [Choose models and limit the cost](guide/models.md).
+The same profile (tested with Pi 1.12) also answers when you address `@Pi`. Its sign-in stays in a directory outside your vault; Orbit starts Pi and never reads or stores the token. When Pi is signed out, Orbit says so and never falls back to spending an API key. Details are in [Choose models and limit the cost](guide/models.md).
 
 ## Does Orbit work offline?
 
@@ -51,7 +51,7 @@ In a personal workspace, choose one carrier for two-way file changes: Obsidian S
 
 With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: Sync all other types (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
 
-In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. A new team can't be founded inside Orbit yet: a vault opens as a team space when the records of a team are already in it. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
+In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. To found a team, press **Set up a team workspace** under **General** settings on a computer. A vault that already holds the records of a team opens as a team space by itself. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
 
 ## What happens to private files when I use Git or join a team?
 
@@ -65,11 +65,11 @@ A custom direct build compiled with `--usage` includes the sender, but `telemetr
 
 ## Which platforms are supported today?
 
-The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declares mobile compatibility (`isDesktopOnly` is false). macOS is the main development and local app-test host. Windows and Linux run desktop builds, but complete release-package verification on them is not finished. iPhone and iPad have mobile layouts and feature adaptations, with Git, local model servers, vector search models, and multi-note PDF export kept on computers; physical-device verification with a release package is still pending. Android development is paused. See [Platform status](../SUPPORT.md#platform-status) and [Verification status](release-notes/0.1.0-dev.24.md#verification-status).
+The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declares mobile compatibility (`isDesktopOnly` is false). macOS is the main development and local app-test host. Windows and Linux run the same desktop build. iPhone and iPad have layouts of their own, while Git, local model servers, vector search models, and multi-note PDF export stay on computers. Android development is paused. What was checked on each system, and what nobody has tried yet, stands in [Verification status](release-notes/0.1.0-dev.24.md#verification-status) and [Platform status](../SUPPORT.md#platform-status).
 
 ## Can an agent approve a review, cast a binding vote, or grant permission to send my notes to a model?
 
-No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request.
+No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request. In a review with **Sign-off seats**, the round's submitter, the person whose agent submitted it and agents fill no seat.
 
 ## How do Claude Code, Codex, or another external agent connect through MCP?
 

@@ -10,7 +10,7 @@
 
 ## 一个人用 Orbit 会看见同事相关界面吗，它怎么判断我在团队里？
 
-在个人空间中，Orbit 不显示同事名单、任务分配或团队成员登录提示。仓库属于个人空间还是团队空间，是由仓库里的记录识别的，而不是靠安装包开关切换；**通用** 设置下的 **工作空间** 一行会显示该仓库属于谁，且为只读。如果你打开一个已经存有团队记录的仓库，Orbit 会自动按团队空间对待。如果你一个人和 Agent 一起工作，你本人和你的 Agent 就是你的身份。
+在个人空间中，Orbit 不显示同事名单、任务分配或团队成员登录提示。仓库属于个人空间还是团队空间，是由仓库里的记录识别的，而不是靠安装包开关切换；**通用** 设置下的 **工作空间** 一行会显示该仓库属于谁；在电脑上，也可以从这里把个人仓库变成团队空间。如果你打开一个已经存有团队记录的仓库，Orbit 会自动按团队空间对待。如果你一个人和 Agent 一起工作，你本人和你的 Agent 就是你的身份。
 
 ## 我的笔记会被锁死在专有格式里吗？
 
@@ -18,7 +18,7 @@
 
 ## 今天可以把当前预览版装进我的主力仓库吗？
 
-不可以。请新建一个只放虚构笔记的空白测试仓库；要预演迁移，也只能对整个仓库做一次性完整副本（包括 `.obsidian/`）并在暂停同步后操作。`0.1.0-dev.24` 是开发构建版本：尚未选定最终发布包，2026-12-30 查看到的托管 CI 运行均为跳过状态，且仍存在真实的数据丢失、权限和窄布局风险。测试前请先阅读[已知问题与尚未完成的内容](release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)。
+不可以。请新建一个只放虚构笔记的空白测试仓库；要预演迁移，也只能对整个仓库做一次性完整副本（包括 `.obsidian/`）并在暂停同步后操作。`0.1.0-dev.24` 是开发版本：还没有团队长期用它工作，也不是每种设备都试过，因此不能排除会丢失数据、或让不该看到的人看到内容的缺陷。测试前请先阅读[已知问题与尚未完成的内容](release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)。
 
 ## 怎样从 10 插件团队套件或 8 插件个人版迁过来？
 
@@ -35,11 +35,11 @@
 
 Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向托管模型服务商发起的请求、超出套餐额度的 GitHub 用量或付费同步服务，可能按各自服务商的条款收费。在任何提示词发出前，Orbit 都会显示哪个服务商和账号将收到内容、估算价格和你的月度限额，并要求你同意。
 
-## 可以直接用 Claude、ChatGPT 或 Google AI Ultra 订阅登录 AlphainO 吗？
+## 可以用 Claude、ChatGPT 或 Google AI Ultra 订阅让 AlphainO 回答吗？
 
-目前在 AlphainO 自身内部不能直接这样登录。AlphainO 的直接模型账号只接受 API 密钥（`auth.accounts` 只允许 `api-key` 方式）或你自己的模型服务器。Anthropic 的订阅说明行写明 Anthropic 不允许其他程序用 Claude 订阅登录；在 `src/modules/auth/providers.ts` 中，Orbit 也未注册 OpenAI ChatGPT 或 Google AI Ultra 的直接登录入口。
+ChatGPT（Codex）、GitHub Copilot 和 Google AI Ultra 可以，条件是在电脑上通过你自己的 [Pi](https://pi.dev)。在 **其他 Agent 程序** 下添加 Pi 配置档案，用 Pi 自己的命令登录，点 **连接**，再到 **选择模型** 里选它的模型，这些模型单独列为一组。之后，AlphainO 会用这个订阅回答你本人在这台电脑上的提问；其他成员的提问不会用到它。Claude 订阅不行，因为 Anthropic 不允许其他程序用它登录。在手机和平板上，AlphainO 需要 API 密钥。
 
-在电脑上（已用 Pi 1.12 测试），你可以另外在 **其他 Agent 程序** 下添加 Pi 配置档案，登录 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，然后在呼叫 `@Pi` 时使用。该 Pi 档案通过在终端运行 Pi 自己的登录命令完成授权，密钥目录在仓库之外。它不会让 AlphainO 登录，也不会把令牌交给 AlphainO；当 Pi 未登录时，也不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
+同一个档案（已用 Pi 1.12 测试）也用于回答你对 `@Pi` 的提问。登录信息保存在仓库之外的目录里；Orbit 只启动 Pi，从不读取或保存令牌。Pi 未登录时，Orbit 会如实说明，不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
 
 ## Orbit 断网时能用吗？
 
@@ -51,7 +51,7 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 使用 Obsidian Sync 时，Orbit 会检查两项 Obsidian 原生设置，并且只在征得你同意后提供启用按钮：“同步所有其他文件类型”（操作 `obsidian-sync.enable-other-types`，让 `.jsonl` 事件日志随笔记一起到达）和 **冲突时另存一份**（操作 `obsidian-sync.enable-conflict-copies`，避免冲突时自动合并记录日志）。这两个操作都拒绝由 Agent 调用。同时请在每台设备上检查 Obsidian Sync 的排除文件夹列表。
 
-在**团队空间**中，团队同步要求电脑上的 Git 和共享 Git 远程仓库；如果该仓库还连着 Obsidian Sync，必须先断开，Git 同步才能运行。目前还不能在 Orbit 里新建团队：仓库里已有团队记录时，才会作为团队空间打开。参见[让电脑保持同步](guide/devices.zh-CN.md)和[建立团队空间](guide/lead-start.zh-CN.md)。
+在**团队空间**中，团队同步要求电脑上的 Git 和共享 Git 远程仓库；如果该仓库还连着 Obsidian Sync，必须先断开，Git 同步才能运行。要新建团队，请在电脑上打开**通用**设置，点**建立团队空间**。已经带有团队记录的仓库会自动作为团队空间打开。参见[让电脑保持同步](guide/devices.zh-CN.md)和[建立团队空间](guide/lead-start.zh-CN.md)。
 
 ## 使用 Git 或加入团队后，我的私密文件会怎样？
 
@@ -65,11 +65,11 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 ## 今天支持哪些平台？
 
-桌面端最低版本为 Obsidian `1.15.0`，`manifest.json` 声明支持移动端（`isDesktopOnly` 为 false）。macOS 是主要开发和本地应用测试环境。Windows 和 Linux 能运行桌面构建，但用正式发布包完成的完整验证尚未结束。iPhone 和 iPad 具备移动端布局和适配功能，其中 Git、本地模型服务器、向量搜索模型和多笔记合并 PDF 导出保留在电脑上完成；用正式发布包做手机、平板实机验证仍待完成。Android 开发已暂停。详见[平台支持状态](../SUPPORT.zh-CN.md#平台支持状态)和[验证状态](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)。
+桌面端最低版本为 Obsidian `1.15.0`，`manifest.json` 声明支持移动端（`isDesktopOnly` 为 false）。macOS 是主要开发和本地应用测试环境。Windows 和 Linux 运行同一个桌面构建。iPhone 和 iPad 有各自的布局，Git、本地模型服务器、向量搜索模型和多笔记合并 PDF 导出留在电脑上完成。Android 开发已暂停。每个系统验证过什么、哪些还没有人试过，见[验证状态](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)和[平台支持状态](../SUPPORT.zh-CN.md#平台支持状态)。
 
 ## Agent 能替我批准审阅、投有约束力的票，或同意把我的笔记发给模型吗？
 
-不能。批准审阅、要求修改审阅、重新打开已通过的审阅以及推翻既有批准，都只能由人完成（`review.people-decide`）。授予模型发送同意（`model.create-consent`）限定只能由本人操作（`agent: "never"`）。在 Git 上确认批量删除也要求本人在窗口中对确切审阅过的版本确认，Agent 不能批准批次。Agent 可以把笔记提交审阅、把修改后的笔记标记为已修订以进入下一轮、起草供你批准的方案，以及按请求撤回模型发送同意。
+不能。批准审阅、要求修改审阅、重新打开已通过的审阅以及推翻既有批准，都只能由人完成（`review.people-decide`）。授予模型发送同意（`model.create-consent`）限定只能由本人操作（`agent: "never"`）。在 Git 上确认批量删除也要求本人在窗口中对确切审阅过的版本确认，Agent 不能批准批次。Agent 可以把笔记提交审阅、把修改后的笔记标记为已修订以进入下一轮、起草供你批准的方案，以及按请求撤回模型发送同意。在**按席位会签**的审阅里，本轮提交人、其 Agent 代为提交的人以及 Agent 都不占席位。
 
 ## Claude Code、Codex 或其他外部 Agent 怎样通过 MCP 接入？
 

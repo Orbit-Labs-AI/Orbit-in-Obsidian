@@ -1,9 +1,12 @@
+// Mention list and picker in the real Obsidian: node test/modules/mention/list.app.check.ts [list|places|choose|keys|send] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "list"] = process.argv.slice(2), asks = which !== "list" && which !== "places", shots = process.env["ORBIT_SHOTS_DIR"];
+export const appParts = ["list", "places", "choose", "keys", "send"] as const;
+const { part: which, shots } = appCheckArgs(appParts), asks = which !== "list" && which !== "places";
 const session = await openOrbitApp({ name: `mention-${which}`, deadlineMs: 150_000, seedFiles: {
   "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n", "旧档案/潮汐表.md": "# 潮汐\n",
 } });
@@ -83,6 +86,12 @@ const pictures = async (name: string, open?: () => Promise<void>) => {
   await look(false, "en", 1100);
   await send("Emulation.clearDeviceMetricsOverride");
 };
+const closeOpenedBox = async () => {
+  if (!await hand.run(() => !!document.querySelector(".orbit-dialog"))) return;
+  await hand.press("the box the pictures opened", "Close");
+  await hand.until("the box the pictures opened closes", () => !document.querySelector(".orbit-dialog"));
+};
+
 
 const newBox = async () => {
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:comment.open-new"));
@@ -210,7 +219,7 @@ const choosing: typeof list = [
     await letters("How many boats?");
     await line("asks", "Small Model default on your Sample account · The words go to nowhere.example.");
     await pictures("strip");
-    await hand.press("unfold", "More actions for AlphainO");
+    await hand.press("unfold", "More for AlphainO");
     await hand.until("where the words go", shows, "The words go to nowhere.example.");
     await pictures("strip-open");
     await hand.press("take out", "Don’t ask it, keep only the name");
@@ -289,6 +298,7 @@ const sending: typeof list = [
     assert.deepEqual(await hand.run(() => (window as any).asked.map((ask: any) => ask.wish.model)), [null]);
     assert.match(await hand.run(byline), /alphaino/i);
     await pictures("thread");
+    await closeOpenedBox();
   }],
   ["what broke off after the words says so at its comment, and one press asks", async () => {
     await hand.run(() => { (window as any).changing = true; });
@@ -302,6 +312,11 @@ const sending: typeof list = [
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
     await hand.until("what it would run on", shows, "on your Sample account · The words go to nowhere.example.");
     await pictures("unasked");
+    await closeOpenedBox();
+    await look(false, "en", 360);
+    await hand.run(() => document.querySelector<HTMLElement>(".orbit-margin-mark")?.click());
+    await hand.until("the thread in its box", shows, "AlphainO: not asked yet.");
+    await hand.until("the terms of the thread", shows, "on your Sample account · The words go to nowhere.example.");
     await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
     await look(false, "zh", 360);
     await hand.press("ask now", "现在请求");
@@ -314,6 +329,7 @@ const sending: typeof list = [
     assert.deepEqual((await hand.run(terms)).at(-1), ["sample/small", "account:work"]);
     await look(false, "en", 1100);
     await send("Emulation.clearDeviceMetricsOverride");
+    await closeOpenedBox();
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
   ["a pasted name in a reply asks nobody", async () => {
