@@ -1,4 +1,4 @@
-import { enoughApprovals, type Enough, type ReviewTeam } from "../../contracts/review.ts";
+import { enoughApprovals, type Enough, type ReviewSeat, type ReviewTeam } from "../../contracts/review.ts";
 import type { Context, Day } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { readYaml } from "../../shared/markdown/yaml.ts";
@@ -13,16 +13,48 @@ export interface Member {
   readonly also: readonly string[];
   readonly left: boolean;
   readonly maintains?: boolean;
+  readonly groups?: readonly string[];
 }
 
 export type Roster = () => readonly Member[] | undefined;
+export interface ReviewGroup { readonly key: string; readonly name: string; readonly members: readonly string[] }
+export interface ReviewExtras {
+  readonly groups?: () => readonly ReviewGroup[] | undefined;
+  readonly maintains?: (person: string) => boolean | null | undefined;
+}
 
 export class Reviewers {
   readonly #context: Context;
   readonly #members: Roster;
-  constructor(context: Context, members: Roster) {
+  readonly #extras: ReviewExtras;
+  constructor(context: Context, members: Roster, extras: ReviewExtras = {}) {
     this.#context = context;
     this.#members = members;
+    this.#extras = extras;
+  }
+  groups(): readonly ReviewGroup[] | undefined {
+    const given = this.#extras.groups?.();
+    if (given) return given;
+    const members = this.#members();
+    if (members === undefined) return undefined;
+    const keys = [...new Set(members.flatMap(one => one.groups ?? []))];
+    return keys.map(key => ({ key, name: key, members: members.filter(one => one.groups?.includes(key)).map(one => one.key) }));
+  }
+  group(id: string): ReviewGroup | undefined {
+    return this.groups()?.find(one => one.key === id);
+  }
+  qualified(seat: ReviewSeat): readonly string[] {
+    const members = this.#members();
+    if (members === undefined) return [];
+    const result = new Set<string>();
+    for (const id of seat.people) {
+      const found = members.find(one => one.key === id || one.ids.includes(id));
+      if (found && !found.left) result.add(found.key);
+    }
+    const group = seat.group ? this.group(seat.group) : undefined;
+    if (group) for (const one of group.members) { const found = members.find(member => member.key === one || member.ids.includes(one)); if (found && !found.left) result.add(found.key); }
+    if (seat.maintainers) for (const one of members) if (!one.left && (one.maintains === true || this.#extras.maintains?.(one.key) === true)) result.add(one.key);
+    return [...result];
   }
   maintains(person: string): boolean {
     return person === this.#context.me && this.#context.role() === "maintainer";
@@ -73,11 +105,11 @@ export class Reviewers {
 
   team(held: Held): ReviewTeam {
     const members = this.#members();
-    if (!members) return { ...teamOf(held), enough: this.enough(undefined, held.enough) };
+    if (!members) return { ...teamOf(held), enough: this.enough(undefined, held.enough), qualified: () => [] };
     const map = new Map(members.flatMap(one => [one.key, ...one.ids].map(id => [id, one] as const)));
     const left = (id: string) => map.get(id)?.left ?? true;
     const team = teamOf(held, left);
     const asker = team.asker && left(team.asker) ? members.find(one => !one.left && one.maintains)?.key ?? null : team.asker;
-    return { ...team, author: team.asker, asker, enough: this.enough(undefined, held.enough) };
+    return { ...team, author: team.asker, asker, enough: this.enough(undefined, held.enough), qualified: seat => this.qualified(seat) };
   }
 }

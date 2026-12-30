@@ -28,7 +28,7 @@ const words = {
   decisionTitle: say("封面纸张选择", "Cover paper choice"),
   sentGroup: say("我写的", "Written by me"),
   awayGroup: say("已收起", "Put away"),
-  allActions: say("全部操作", "All actions"),
+  allActions: say("更多", "More"),
   withdraw: say("撤回", "Withdraw"),
   withdrawn: say("已撤回", "Withdrawn"),
   undo: say("撤销", "Undo"),

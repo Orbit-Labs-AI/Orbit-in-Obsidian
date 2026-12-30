@@ -24,6 +24,7 @@ import {
   clipboard,
   localEmbeddings,
   net,
+  ocr,
   web,
   pdf,
   printing,
@@ -36,6 +37,7 @@ import {
   workers,
   type Clipboard,
   type LocalEmbeddings,
+  type Ocr,
   type Net,
   type Web,
   type Pdf,
@@ -310,6 +312,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     desktop,
     signal,
     ...(vault !== undefined ? { vault } : {}),
+    told: words => { if (!signal.aborted) new Notice(words[options.language()]); },
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
@@ -417,8 +420,17 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (desktop && processesCtrl && vault) {
-    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
-    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.programs)));
+    const [{ desktopEmbeddings }, { buildFor }] = await Promise.all([import("../desktop/local-embeddings.ts"), import("../desktop/llama-builds.ts")]);
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.programs, buildFor())));
+  }
+  if (desktop && processesCtrl && (Platform.isMacOS || Platform.isWin)) {
+    const { createDesktopOcr } = await import("../desktop/ocr.ts");
+    const { browserOcrGate } = await import("./ocr-gate.ts");
+    entries.push(offer<Ocr>(ocr, createDesktopOcr({
+      processes: processesCtrl.service, command: processesCtrl.ocrCommand, binary: processesCtrl.ocrBinary,
+      platform: Platform.isMacOS ? "darwin" : "win32", gate: browserOcrGate(signal),
+      report: error => { attachedOrbit?.report("search.ocr", error); },
+    })));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

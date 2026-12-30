@@ -10,6 +10,7 @@ import { messages, replyWaits, seesMessage, waitOf, type MessageKey } from "./me
 import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { mentionLinks } from "./mention-links.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { draftPlaces, drafts, noteMarks } from "./editor.ts";
 import { eraseDependents } from "./erase.ts";
@@ -231,6 +232,7 @@ export const createComment = operation({
   with: [createAnchor],
   refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, ...notChosen },
   says: ({ text: body }, language) => language === "zh" ? `评论：“${start(body)}”` : `Comment: "${start(body)}"`,
+  saysField: "text",
   replaces: [
     "team/orbit-identity/operation/comment.add",
     "team/orbit-identity/operation/comment.post",
@@ -261,6 +263,7 @@ export const replyTo = operation({
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
   refuses: { ...itemRefusals, empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
+  saysField: "text",
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
 });
@@ -451,6 +454,7 @@ export const openThread = operation({
   feature: "comment.jump",
   does: "read",
   agent: "may",
+  opens: "note",
   name: { zh: "打开讨论", en: "Open a thread" },
   what: { zh: "打开讨论所在的笔记或条目，停在这段讨论或其中一条评论。", en: "Shows the note or item of a thread and stops at the thread or at one comment in it." },
   input: shape({ thread: threadKey, comment: maybe(commentKey), fromLink: maybe(flag()) }),
@@ -674,6 +678,7 @@ export const updateComment = operation({
     "unknown-author": { zh: "作者不明的评论不能修改，可以回复它", en: "Comments without a known author can’t be changed; you can reply" },
   },
   says: ({ text: body }, language) => language === "zh" ? `把评论改为：“${start(body)}”` : `Change the comment to "${start(body)}"`,
+  saysField: "text",
   replaces: ["team/orbit-identity/operation/comment.edit", "personal/orbit-personal/operation/comment.edit"],
   example: { input: { comment: "comment:k7m2q9xd4p", text: "Check the fee table before Thursday." } },
 });
@@ -745,6 +750,7 @@ export const toggleMargin = operation({
   feature: "comment.margin",
   does: "read",
   agent: "may",
+  opens: "note",
   name: { zh: "展开或收起页边的评论", en: "Expand or collapse the comments beside the text" },
   what: { zh: "只影响这台设备当前的窗格；正在写的评论不会被收起。", en: "Only in this pane of this device; a comment that is being written stays open." },
   input: shape({}),
@@ -850,7 +856,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  reads: [drafts, passages, registeredFiles, seen, tasks],
+  reads: [drafts, mentionLinks, passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
@@ -893,7 +899,7 @@ export const commentModule = contract({
     give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     commentLink,
-    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
+    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square", direct: true, menuOrder: 20 }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     way("menu", openNew, { id: "comment.new-here", at: "editor", group: "open", icon: "message-square-plus" }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),

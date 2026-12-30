@@ -104,6 +104,7 @@ export interface Transport {
   keepBranch(head: string, signal: AbortSignal): Promise<boolean>;
   followAgain(head: string, signal: AbortSignal): Promise<boolean>;
   place(path: string): FilePlace | null;
+  ignored?(path: string, signal?: AbortSignal): Promise<boolean | null>;
   use(...choice: [on: true, guard: Guard, receive?: (paths: readonly string[]) => Promise<void>] | [on: false, guard: null]): void;
   nudge(): void;
   now(signal: AbortSignal): Promise<void>;
@@ -112,7 +113,7 @@ export interface Transport {
 }
 export const transport: Service<Transport> = service<Transport>("transport", {
   zh: "手机和平板没有 Git，请用 Obsidian Sync 同步", en: "Phones and tablets have no Git; use Obsidian Sync there",
-}, ["sync"]);
+}, ["sync", "guard"]);
 
 export const gitCarries = setting({
   id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks", when: { device: "computer" },
@@ -330,6 +331,7 @@ export const syncChoose = operation({
   input: shape({ path, version: text(200, { zh: "刚看过的版本", en: "The version just shown" }), action: one(heldActions) }),
   output: shape({ accepted: flag() }),
   says: ({ path, action }, language) => heldActions[action][language] + (language === "zh" ? "：" : ": ") + path,
+  saysField: "path",
   example: { input: { path: "Plan.md", version: "reviewed", action: "send" } },
 });
 

@@ -211,6 +211,7 @@ export const openMembers = operation({
   feature: "identity.members",
   does: "read",
   agent: "may",
+  opens: "page",
   when: team,
   name: { zh: "查看团队成员", en: "Show team members" },
   what: { zh: "打开成员名单：谁在这个团队里，谁还没有加入；或者打开小组。", en: "Opens the list of members: who is in this team and who hasn’t joined yet. Or opens the groups." },
@@ -266,6 +267,7 @@ export const updateMember = operation({
   says: ({ person, name, left }, language, nameOf) => name
     ? language === "zh" ? `把“${nameOf(person)}”改名为“${name}”` : `Rename "${nameOf(person)}" to "${name}"`
     : language === "zh" ? `说明“${nameOf(person)}”${left ? "已离开" : "又回来了"}` : `Say that "${nameOf(person)}" ${left ? "has left" : "is back"}`,
+  saysField: "name",
 });
 
 export const deleteMember = operation({
@@ -296,6 +298,7 @@ export const createGroup = operation({
   writes: [writes(groups, { create: true, fields: ["name", "members"] })],
   refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
   says: ({ name }, language) => language === "zh" ? `新建小组“${name}”` : `Create the group "${name}"`,
+  saysField: "name",
   example: { input: { name: "Design", members: ["gh-bob"] } },
 });
 

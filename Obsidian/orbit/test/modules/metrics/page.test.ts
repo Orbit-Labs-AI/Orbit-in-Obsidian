@@ -309,6 +309,18 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.equal(await page.above(), "");
   }));
 
+  test("a personal vault without a Git repository shows its numbers without a Git warning, while a broken repository still warns", { timeout: 40_000, tags: ["metrics.statistics", "metrics.partial-results"] }, () => stand({ front: true, vault: "no-git" }, async page => {
+    assert.equal(await page.screen.run(() => document.querySelector(".orbit-page-foot")?.textContent ?? ""), "");
+    assert.doesNotMatch(await page.screen.run(() => document.body.innerText.replace(/\s+/g, "")), /Git/);
+    assert.equal(await page.above(), "");
+    await page.screen.run(() => statistics.vault("failed"));
+    await page.until("the Git warning", () => /Git/.test(document.querySelector(".orbit-page-foot")?.textContent ?? ""));
+    assert.match(await page.above(), /暂时无法读取Git历史，已有统计数据保持不变。重试$/);
+    await page.screen.run(() => statistics.vault("no-git"));
+    await page.until("the warning goes", () => !document.querySelector(".orbit-page-foot"));
+    assert.doesNotMatch(await page.screen.run(() => document.body.innerText.replace(/\s+/g, "")), /Git/);
+  }));
+
   test("the person's own command opens the page as he says, an agent's only offers it", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
     await page.screen.run(() => { void statistics.orbit.me.call(statistics.orbit.named("metrics.open"), { days: 7 }); });
     await page.until("seven days", () => statistics.look().days === 7 && !!document.querySelector("[data-tile] .orbit-metric"));

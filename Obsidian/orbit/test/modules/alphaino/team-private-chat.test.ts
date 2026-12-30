@@ -6,11 +6,11 @@ import {
   type Driver, type Handoff, type RunKey,
 } from "../../../src/contracts/agent.ts";
 import {
-  alphainoModule, answerOf, createQuestion, getChat, turns,
+  alphainoModule, answerOf, createQuestion, getChat, readingOf, readings, turns,
 } from "../../../src/contracts/alphaino.ts";
 import { authModule, keyEntry, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
-import { contextModule, type ContextPacket } from "../../../src/contracts/context.ts";
+import { contextModule, privacy, type ContextPacket } from "../../../src/contracts/context.ts";
 import { listParts, swarmParts, type PartWork } from "../../../src/contracts/crew.ts";
 import { decisionModule } from "../../../src/contracts/decision.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
@@ -734,4 +734,96 @@ test("in a team private chat, provider consent and monthly spending limit hold a
   strictEqual(bench.row(req4.ask.request)?.why, "limit");
   strictEqual(providers.answers.length, 2);
   await bench.pass(6_000);
+});
+
+function pathPrivacy(secret: string): Module {
+  const of = contract({ id: "test-path-privacy", gives: [give(privacy, { id: "test-path-privacy.classifier", feature: "context.privacy", data: {} })] });
+  const code = { classify: (_key: Key, path?: string) => !path ? "unknown" : path === secret ? "private" as const : "shared" as const };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "test-path-privacy.classifier": code } })) as never }) };
+}
+
+test("with real operations, AlphainO's read of a private note in a shared answer gets no text", {
+  tags: ["alphaino.program", "context.privacy"],
+}, async t => {
+  const lab = await openTeamLab(t);
+  const { me } = lab.orbit;
+  const { file: noteFile } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
+  const { file: privateFile } = (await lab.soon(me.call(ensureFile, { path: PRIVATE_NOTE }))).out;
+  const words = "Check the shared note";
+  const { comment } = (await lab.soon(me.call(createComment, { on: { item: noteFile }, text: words }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: privateFile } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: PRIVATE_NOTE } } } },
+      ]));
+      return sent.end();
+    }
+    ok(!sent.event.body.includes("PRIVATE_LENT_FACT_8472"), "no text of the private note reaches the shared answer");
+    ok(!sent.event.body.includes("Keep this private"), "no private wording reaches the shared answer");
+    sent.say("Done.");
+    sent.end();
+  };
+  const req = await lab.send(lab.request({ key: comment, words, about: [about(comment), here({ to: "file", file: noteFile })] }));
+  await lab.ends(req, 10_000);
+  deepStrictEqual(lab.state(req), ["answered", null]);
+  strictEqual(turns, 2);
+});
+
+test("a private classifier marks a file:-key read in a shared answer and stops the next turn", {
+  tags: ["alphaino.program", "context.privacy"],
+}, async t => {
+  const diary = "Notes/Diary.md", secret = "Only the diary knows 73.";
+  const pages = new MemoryPages();
+  pages.files.set(diary, "# Diary\n\n" + secret + "\n");
+  const lab = await openTeamLab(t, { notes: pages, more: [pathPrivacy(diary)] });
+  const { me } = lab.orbit;
+  const { file: noteFile } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
+  const { file: diaryFile } = (await lab.soon(me.call(ensureFile, { path: diary }))).out;
+  const words = "Check the shared note";
+  const { comment } = (await lab.soon(me.call(createComment, { on: { item: noteFile }, text: words }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: diaryFile } } } }]));
+      return sent.end();
+    }
+    sent.say("SHOULD_NOT_SEND");
+    sent.end();
+  };
+  const req = await lab.send(lab.request({ key: comment, words, about: [about(comment), here({ to: "file", file: noteFile })] }));
+  await lab.ends(req, 10_000);
+  strictEqual(lab.door.sent.length, 1, "no second turn or notice escapes after a private tool read");
+  deepStrictEqual(lab.state(req)[0], "failed");
+});
+
+test("a private note read by a file: key in a team private answer is marked private in the source line", {
+  tags: ["alphaino.program", "context.privacy"],
+}, async t => {
+  const diary = "Notes/Diary.md", secret = "Only the diary knows 73.";
+  const pages = new MemoryPages();
+  pages.files.set(diary, "# Diary\n\n" + secret + "\n");
+  const lab = await openTeamLab(t, { notes: pages, more: [pathPrivacy(diary)] });
+  const { me } = lab.orbit;
+  const { file: diaryFile } = (await lab.soon(me.call(ensureFile, { path: diary }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: diaryFile } } } }]));
+      return sent.end();
+    }
+    sent.say("Noted.");
+    sent.end();
+  };
+  const q = (await lab.soon(me.call(createQuestion, { words: "Check the diary" }))).out;
+  const req = await lab.send(lab.request({ key: q.turn, words: "Check the diary", about: [about(q.turn)] }));
+  await lab.ends(req, 10_000);
+  deepStrictEqual(lab.state(req), ["answered", null]);
+  const row = me.get(readings, readingOf(req.ask.request));
+  ok(row, "the answer records its sources");
+  const source = row.sources.find(one => one.address === diaryFile || one.address.endsWith("/Diary.md"));
+  ok(source, JSON.stringify(row.sources));
+  strictEqual(source.private, true, "the private note is marked private");
+  strictEqual(source.title, "Diary");
 });

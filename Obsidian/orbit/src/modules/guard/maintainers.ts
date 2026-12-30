@@ -368,6 +368,10 @@ export function createMaintainersPart(
     !gitUnsettled() &&
     !review?.refused().some(write => write.role === "roster") && !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
   async function canBegin(eye: Eye) {
+    if (context.has(guardGit) && gitUnsettled() && context.setting(gitCarries)) {
+      await refreshGit();
+      if (eye.signal.aborted) return false;
+    }
     if (!vacant(eye) || !context.has(teamOrigin)) return false;
     try {
       if (!await context.readyToFoundTeam() || !vacant(eye)) return false;

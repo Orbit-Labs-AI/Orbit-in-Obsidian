@@ -55,7 +55,7 @@ No input.
 
 ### Count what waits (`inbox.count-waiting`)
 
-Counts what goes away when the person acts. Tasks that are due soon stand on the board and are not counted.
+Counts every entry that waits in the Inbox now; put-away, snoozed, finished and unseen entries count nowhere. The ribbon, the Inbox and the board button all use this number.
 
 | Property | Value |
 | --- | --- |
@@ -240,6 +240,64 @@ Keeps the last inbox list on this device so reopening shows it immediately while
 #### Answer
 
 No output.
+
+### Remove erased records from completion reports (`inbox.scrub-reports`)
+
+Removes local agent completion reports that reference permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `inbox.agent-report` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `reports` | `array<key(report)> (<= 10000)` | Yes | — |
+| `targets` | `array<object> (<= 500)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scrubbed` | `integer (0..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself removes completion reports. |
+
+### Remove erased records from cached inbox views (`inbox.scrub-snapshots`)
+
+Removes erased records from cached inbox views on this device and keeps counts and totals consistent.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `inbox.cached-view` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `snapshots` | `array<key(snapshot)> (<= 10000)` | Yes | — |
+| `targets` | `array<object> (<= 500)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scrubbed` | `integer (0..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself cleans cached inbox views. |
 
 ### Take over the marks of the old inbox (`inbox.take-over`)
 

@@ -201,6 +201,7 @@ export const updateRule = operation({
   uses: [files],
   refuses: { "no-place": noRule, "no-file": { zh: "找不到这个文件夹或这篇笔记。", en: "There is no such folder or note." } },
   says: ({ path }, language, nameOf) => language === "zh" ? `设置谁能修改${named(path, nameOf)}` : `Set who can edit ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/access.set"],
   example: { input: { path: "Finance", edits: "owners", duty: "Budget and invoices" } },
 });
@@ -211,6 +212,7 @@ export const deleteRule = operation({
   input: shape({ path: place }), writes: [writes(places, { fields: ["owners", "edits", "editors", "duty"] })], uses: [files],
   refuses: { missing: { zh: "这里没有设置规则。", en: "No rule is set here." } },
   says: ({ path }, language, nameOf) => language === "zh" ? `移除${named(path, nameOf)}的规则` : `Remove the rule of ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/access.remove"],
 });
 export const protectPlace = operation({
@@ -236,6 +238,7 @@ export const setPriority = operation({
   uses: [files],
   refuses: { "no-place": { zh: "只有笔记有优先级。", en: "Only notes have a priority." }, "no-file": updateRule.refuses!["no-file"]! },
   says: ({ path }, language, nameOf) => language === "zh" ? `设置${named(path, nameOf)}的优先级` : `Set the priority of ${named(path, nameOf)}`,
+  saysField: "path",
   replaces: ["team/orbit-identity/operation/document.update"],
   example: { input: { path: "Projects/Delta.md", priority: "high" } },
 });
@@ -269,7 +272,7 @@ export const enforceRules = setting({
 });
 
 const protectWay = (id: string, input: { readonly locked?: boolean; readonly agents?: "never" | "may" }, name: Words, icon: string, order: number) =>
-  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "open", input, name, icon, order });
+  way("menu", protectPlace, { id: `access.${id}-file`, at: "file", group: "open", input, name, icon, order, menuGroup: 3 });
 
 export const editRequests = collection({
   id: "access.requests", feature: "access.ask", name: { zh: "修改申请", en: "Requests to edit" },
@@ -442,10 +445,10 @@ export const accessModule = contract({
     protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", -2),
     give(oldKinds, { id: "access.old", feature: "access.read-recovery", data: { feature: oldPlaceWriter.team.feature } }),
     command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" }, menuGroup: 3 }),
     give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     { ...recordRule(places, "owner"), id: "access.places" as const },
-    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" }, menuGroup: 3 }),
     recordRule(pushAttestations, (change, by) => recordAccess(!by.agent && change.is === "create")),
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person

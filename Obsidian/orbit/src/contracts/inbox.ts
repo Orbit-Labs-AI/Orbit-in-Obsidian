@@ -4,21 +4,22 @@ import {
 import type { By, Eye, Key, Name, Of, Open, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
+import { eraseCopies } from "./erase.ts";
 import { deviceTakers, oldDevice, oldVersion, taken } from "./transfer.ts";
 
 export const kinds = {
-  settle: { zh: "需要你选定的", en: "To settle", calls: true },
-  accept: { zh: "等你验收", en: "To accept", calls: true },
-  review: { zh: "等你审阅", en: "To review", calls: true },
-  revise: { zh: "等你修改", en: "To revise", calls: true },
-  decide: { zh: "等你决定", en: "To decide", calls: true },
-  mention: { zh: "提到了你", en: "Mentions", calls: true },
-  answer: { zh: "等你回复", en: "To answer", calls: true },
-  message: { zh: "给你的消息", en: "Messages", calls: true },
-  assigned: { zh: "交给你的", en: "Given to you", calls: false },
-  due: { zh: "快到期的", en: "Due soon", calls: false },
-  update: { zh: "可以更新", en: "Updates", calls: false },
-} as const satisfies Record<string, Name & { readonly calls: boolean }>;
+  settle: { zh: "需要你选定的", en: "To settle" },
+  accept: { zh: "等你验收", en: "To accept" },
+  review: { zh: "等你审阅", en: "To review" },
+  revise: { zh: "等你修改", en: "To revise" },
+  decide: { zh: "等你决定", en: "To decide" },
+  mention: { zh: "提到了你", en: "Mentions" },
+  answer: { zh: "等你回复", en: "To answer" },
+  message: { zh: "给你的消息", en: "Messages" },
+  assigned: { zh: "交给你的", en: "Given to you" },
+  due: { zh: "快到期的", en: "Due soon" },
+  update: { zh: "可以更新", en: "Updates" },
+} as const satisfies Record<string, Name>;
 export type Kind = keyof typeof kinds;
 
 export const boardPanels = {
@@ -131,6 +132,8 @@ const listed = shape({
   until: orNull(moment({ zh: "稍后提醒到什么时候", en: "Snooze until then" })),
 });
 export type Listed = Of<typeof listed>;
+
+export const countWaitingEntries = (entries: readonly Listed[]): number => entries.length;
 
 export interface DeadlineChange {
   readonly value: string;
@@ -291,6 +294,34 @@ export const saveSnapshot = operation({
   writes: [writes(snapshots, { create: true, fields: ["version", "person", "workspace", "savedAt", "entries", "all", "counts", "settled"] })],
 });
 
+export const scrubSnapshots = operation({
+  id: "inbox.scrub-snapshots",
+  feature: "inbox.cached-view",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的收件箱缓存", en: "Remove erased records from cached inbox views" },
+  what: { zh: "由 Orbit 在彻底抹除记录时清理这台设备上缓存的收件箱条目，并保持计数与总数一致。", en: "Removes erased records from cached inbox views on this device and keeps counts and totals consistent." },
+  input: shape({ snapshots: list(key("snapshot"), 10_000), targets: list(shape({ in: text(160), id: text(200) }), 500) }),
+  output: shape({ scrubbed: whole(0, 10_000) }),
+  writes: [writes(snapshots, { delete: true, fields: ["entries", "settled", "all", "counts"] })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理收件箱缓存。", en: "Only Orbit itself cleans cached inbox views." } },
+});
+
+export const scrubReports = operation({
+  id: "inbox.scrub-reports",
+  feature: "inbox.agent-report",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的完成报告", en: "Remove erased records from completion reports" },
+  what: { zh: "由 Orbit 在彻底抹除记录时移除这台设备上引用已抹除条目的 Agent 完成报告。", en: "Removes local agent completion reports that reference permanently erased records." },
+  input: shape({ reports: list(key("report"), 10_000), targets: list(shape({ in: text(160), id: text(200) }), 500) }),
+  output: shape({ scrubbed: whole(0, 10_000) }),
+  writes: [writes(reports, { delete: true })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理完成报告。", en: "Only Orbit itself removes completion reports." } },
+});
+
 export const ring = operation({
   id: "inbox.ring", feature: "inbox.snooze", does: "write", silent: true, agent: "may",
   name: { zh: "收件箱到点", en: "The hour has come" },
@@ -323,7 +354,7 @@ export const listWaiting = operation({
 export const countWaiting = operation({
   id: "inbox.count-waiting", feature: "inbox.badge", does: "read", agent: "may",
   name: { zh: "有多少事等处理", en: "Count what waits" },
-  what: { zh: "数出处理后就会消失的条目；快到期的任务不算，它们在看板上。", en: "Counts what goes away when the person acts. Tasks that are due soon stand on the board and are not counted." },
+  what: { zh: "数出等你处理里现在的全部条目；已收起、稍后提醒、已完成或看不到的不算，功能区、收件箱和看板按钮都用这个数。", en: "Counts every entry that waits in the Inbox now; put-away, snoozed, finished and unseen entries count nowhere. The ribbon, the Inbox and the board button all use this number." },
   input: shape({}),
   output: shape({ count: whole(0, 10_000_000) }),
   example: { input: {} },
@@ -402,9 +433,10 @@ export const inboxView = view({
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和设为稍后提醒的条目。", en: "Lists what waits for you, and remembers what you have read, put away, or snoozed." },
   collections: [clock, marks, reports, snapshots],
-  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, takeOver, updateEntries },
+  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, scrubReports, scrubSnapshots, takeOver, updateEntries },
   points: [waiting, progress],
   gives: [
+    give(eraseCopies, { id: "inbox.erase-copies", feature: "store.erase-copies", data: { collections: [snapshots.id, reports.id], label: { en: "Cached inbox views and completion reports", zh: "收件箱缓存视图与完成报告" } } }),
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
     command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read"] }),

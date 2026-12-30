@@ -285,6 +285,7 @@ export const createTask = operation({
   writes: [writes(tasks, { create: true, fields: ["passages"] })],
   refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson, private: privatePassage, "anchors-off": anchorsOff, taken: takenTask, "mention-missing": mentionMissing },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
+  saysField: "title",
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
 });

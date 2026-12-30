@@ -20,6 +20,7 @@ import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { PersonChange } from "./platform/host/people.ts";
+import { completePendingFound, createFoundTicketStore } from "./platform/host/found-ticket.ts";
 import type { PendingIdentity, Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
 import type { PagesRuntime } from "./platform/pages/obsidian.ts";
@@ -27,6 +28,7 @@ import type { ExportModule } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import { isOpaqueId } from "./shared/author.ts";
 import { AlertBar, Button, h, openDialog, Segmented, SettingIntro, SettingSheet, state, type Option, type Words } from "./ui/index.ts";
+import { guideHint } from "./ui/parts/page/guide.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
@@ -60,6 +62,7 @@ export default class OrbitPlugin extends Plugin {
   shell: Shell | undefined;
   exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
+  readonly #foundTickets = createFoundTicketStore();
   #build: ReturnType<typeof beginBuild> | undefined;
   #startNotice: Notice | undefined;
   #window: ReturnType<typeof start> | undefined;
@@ -461,7 +464,7 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      }, guide: shell.host.guide, language: () => shell.host.language.peek(), whenShown: open => { shell.notice("settings", "config.tab", open); } });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek(), hint: (element, text) => guideHint(shell.host, element, text), whenShown: open => { shell.notice("settings", "config.tab", open); } });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
@@ -540,7 +543,9 @@ export default class OrbitPlugin extends Plugin {
           language: current, version: this.manifest.version, pages,
           device: services.surroundings.service, clock: services.clock,
           sync: services.obsidianSync, backupHistory: services.noteVersions.backupHistory,
+          foundTickets: this.#foundTickets,
           restart,
+          onOwner: () => services.processes?.reap?.() ?? Promise.resolve(),
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
             leftWindow = currentWindow;
@@ -630,6 +635,10 @@ export default class OrbitPlugin extends Plugin {
             if (await gate.sleep(true)) return pause("list");
           }
           this.running = running;
+          if (running.pendingFound && !running.pendingIdentity && running.orbit.me.workspace.kind === "team") {
+            await completePendingFound(running.orbit, running.pendingFound, AbortSignal.any([life.signal, running.orbit.me.signal]));
+            if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+          }
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
           this.#diagramStop = diagrams.connect(running.orbit);

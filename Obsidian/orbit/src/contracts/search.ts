@@ -2,7 +2,7 @@ import {
   collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
-import { clipboard, pdf, workers } from "./services.ts";
+import { clipboard, ocr, pdf, workers } from "./services.ts";
 
 export const limits = {
   words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100,
@@ -220,6 +220,7 @@ export const copyFound = operation({
   }),
   refuses: { "bad-words": badWords },
   says: ({ words }, language) => language === "zh" ? `复制“${words}”的搜索结果` : `Copy what was found for "${words}"`,
+  saysField: "words",
   example: { input: { words: "sediment core" } },
 });
 
@@ -243,6 +244,7 @@ export const saveSearch = operation({
   writes: [writes(savedSearches, { create: true, fields: ["name", "question"] })],
   refuses: { "no-name": { zh: "请填写搜索名称。", en: "Give this search a name." } },
   says: ({ name }, language) => language === "zh" ? `保存搜索“${name}”` : `Save the search "${name}"`,
+  saysField: "name",
   example: { input: { name: "Cores of this month", question: { words: "sediment core", changed: { ref: "this-month" } } } },
 });
 
@@ -436,7 +438,7 @@ export const searchView = view({ id: "search.main", feature: "search.find", name
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
   what: { zh: "在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。", en: "Finds things in notes, attachments, tasks and comments. You and your agents use the same search." },
-  uses: [pdf],
+  uses: [pdf, ocr],
   collections: [recentSearches, savedSearches],
   operations: { copyFound, deleteSearch, find, forgetSearches, listExcerpts, openSearch, openPlace, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],

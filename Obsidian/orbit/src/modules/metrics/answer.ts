@@ -105,16 +105,18 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, consent, ...local && { here: local } });
   const roster = team ? population(context, eye, writing, told.counted, consent) : null;
   const members = roster?.members ?? new Set([me]);
+  const facts = who === "everyone" && roster?.withheld.size
+    ? told.counted.filter(fact => !fact.by || !roster.withheld.has(fact.by.person)) : told.counted;
   if (who !== "everyone" && (!members.has(who) || who !== me && roster?.withheld.has(who))) refuse("no-person");
   const folders = want.includes("folders"), pairs = want.includes("pairs");
   const related = folders || pairs ? new Related(team, folders || !team ? namesOf(context) : new Map()) : undefined;
-  const all = activity(span, writing, told.counted, { who, me, from, members, ...related && { related } });
+  const all = activity(span, writing, facts, { who, me, from, members, ...related && { related } });
   const rows = all.slice(-n), list = rows.map(row => row.day), preceding = all.slice(-2 * n, -n);
   const previous = preceding.every(row => row.covered && !row.estimated) ? preceding : null;
   const unavailable = new Set(told.unavailable);
   const showPeople = byPerson && want.includes("people");
   const group = who === "everyone" && roster && (score || showPeople)
-    ? teamFigures(roster, writing, told.counted, span, n, !!previous, metrics, me, showPeople) : null;
+    ? teamFigures(roster, writing, facts, span, n, !!previous, metrics, me, showPeople) : null;
   const covered = coverage(rows, writing.from, local, told.missing.length > 0, own ? want : onDevice && terms ? ["keywords"] : []);
   const people = who === "everyone" && roster ? roster.coverage : null;
   const says = people && people.of > people.counted ? [...covered.says, {

@@ -155,6 +155,7 @@ export const updateChat = operation({
   says: ({ chat, title }, language, nameOf) => title === undefined
     ? language === "zh" ? `为对话“${nameOf(chat)}”换模型` : `Change the model of the chat "${nameOf(chat)}"`
     : language === "zh" ? `把对话“${nameOf(chat)}”改名为“${title}”` : `Rename the chat "${nameOf(chat)}" to "${title}"`,
+  saysField: "title",
   example: { input: { chat: "chat:k7m2q9xd4p", title: "Tides of the harbour" } },
 });
 export const deleteChat = operation({
@@ -356,7 +357,7 @@ export const alphainoModule = contract({
   },
   settings: [answerLength, enterSends, instructions],
   gives: [
-    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent" }),
+    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent", direct: true, menuOrder: 30 }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent", direct: true, menuOrder: 30 }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
     chatView, driverGift,
     give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),

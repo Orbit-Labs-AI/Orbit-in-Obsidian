@@ -219,10 +219,10 @@ For page ranges, custom headers, Markdown bundles and batch folder export, see [
 
 ## 5. A small team space with review and a decision
 
-At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository, and Orbit has to recognize its vault as a team space already: a new team can't be founded inside Orbit yet, as [Set up a team space](../guide/lead-start.md) explains. Team spaces require Git; disconnect Obsidian Sync from this vault first.
+At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository. Team spaces require Git; disconnect Obsidian Sync from this vault first.
 
-1. On the maintainer's computer, open the Git-backed team vault in Obsidian, go to Orbit settings under **General**, and check the **Workspace** row; then open **Sync and backup** and turn on **Git sync**.
-   You should see Orbit recognize the vault as a team workspace automatically and report **Synced** once the first Git pass completes.
+1. On the first person's computer, open the vault in Obsidian, go to Orbit settings under **General**, and press **Set up a team workspace** in the **Workspace** row. Enter the team's name and your own, read what the others will see, and confirm; [Set up a team space](../guide/lead-start.md#start-team-setup) explains each step. Then open **Sync and backup** and check that **Git sync** is on.
+   You should see the **Workspace** row name a team space, and **Synced** once the first Git pass completes.
 2. Under **Sync and backup**, check **Additional private folder** if your team keeps another local-only folder beyond `private/` and `Orbit-Ob/private/`.
    You should see in its description that folders of that name stay private at any depth, along with the built-in private folders and files that Git ignores.
 3. Run **Open identity and devices** from the command palette, switch to **Members**, press **Copy invitation link**, and send it to the other member (who has cloned the same Git repository).
