@@ -109,7 +109,7 @@ const phone = async (width: number, height: number) => {
   });
   await sidebar();
   await settle();
-  await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
+  await hand.until("Files visible after resizing", () => { const r = document.querySelector(".orbit-split")?.getBoundingClientRect(); return r && r.width > 0 && r.left >= -1; });
 };
 const touch = async (from: { x: number; y: number }, dx: number) => {
   const send = (type: string, x?: number) => session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: from.y }] });
@@ -283,7 +283,7 @@ if (scenario === "solo-private") {
       });
       console.log("Mobile", width, fit);
       await hand.picture(String(width));
-      assert.ok(fit.left >= fit.drawerLeft - 1 && fit.width > 0 && fit.width >= fit.drawerWidth - 2 && fit.right <= fit.drawerRight + 1 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
+      assert.ok(fit.left >= -1 && fit.left >= fit.drawerLeft - 1 && fit.width > 0 && fit.width >= fit.drawerWidth - 2 && fit.right <= fit.drawerRight + 1 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
     }
     await hand.clickOn("#orbit-split-head-middle button");
     await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
