@@ -74,7 +74,7 @@ Deleting a comment leaves **Comment deleted** in its place. Replies remain reada
 
 ### What an agent can do
 
-Agents comment, reply and resolve threads under their own names. You can undo these actions. An agent cannot edit your comments, or its own once you have corrected them.
+Agents can comment, reply, resolve, change their own words, react, delete and restore under the same rights as a person, under their own names. Every change can be undone. An agent cannot edit your comments, or its own once you have corrected them.
 
 | Purpose | Operations |
 | --- | --- |
