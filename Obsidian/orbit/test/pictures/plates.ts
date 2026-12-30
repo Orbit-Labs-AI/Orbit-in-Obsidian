@@ -28,7 +28,7 @@ export const plates = {
   blocks: above(beside(pane("form", 560, 420), pane("heatmap", 580, 420)), pane("mermaid", INNER, 260)),
   references: above(beside(pane("cards", 570, 420), pane("picker", 570, 420)), beside(pane("cite", 570, 380), pane("lint", 570, 380))),
   export: above(pane("pdf", INNER, 800), pane("md", INNER, 450)),
-  "vault-care": above(beside(pane("trash", 570, 500), pane("transfer", 570, 470)), beside(pane("maintenance", 570, 500), pane("diagnostics", 570, 470))),
+  "vault-care": above(beside(pane("trash", 570, 500), pane("transfer", 570, 470)), beside(pane("maintenance", 570, 500), pane("archive", 570, 470))),
   "models-tools": beside(pane("accounts", 570, 980), above(pane("programs", 570, 360), pane("logs", 570, 600))),
   layout: beside(pane("split", 360, 660), above(pane("saved", 780, 380), pane("looks", 780, 340))),
   "first-steps": beside(pane("guide", 460, 600), pane("progress", 680, 600)),
