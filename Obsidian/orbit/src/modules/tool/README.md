@@ -8,6 +8,8 @@ An agent passes the changes for one answer to `tool.steps` in one call. A connec
 
 `tool.run-steps` takes the same changes as the contribution. Use the operation name and its input. To use the field `task` from the first result, put `{"$step": 1, "get": "task"}` where that field belongs in a later input. Only earlier changes can be referenced. A result is data, not another instruction. Use `tool.get-steps` with the returned plan key to see the outcome. An agent can see only its own session’s results.
 
+After 45 seconds, an MCP `change` that is still pending returns `waits`. Check the returned `plan` rather than resubmitting. If no plan is available yet, ask the person to check Orbit. In the same session, the same request ID and arguments identify a retry while the change runs and for 5 minutes after it finishes. After that, or after Orbit restarts, the request counts as new.
+
 ## Decisions
 
 Only the person creates or removes a preference. A private read in a team requires permission before sharing. A press can remember that permission only for the same agent and conversation on this device. It never covers an external link, sending outside Orbit or an operation that the kernel requires the person to approve. Alone, nobody is asked to share with themselves.

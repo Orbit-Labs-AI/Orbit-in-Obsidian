@@ -250,6 +250,25 @@ ${expandedText}`)
       strictEqual(afterText, targetProject.text, "project total done and overdue stay truthful even when hidden by filter")
     }))
 
+  test("at 700 px a missing assignee takes no line but a person has one", async () => {
+    await open({ data: "order", team: true, size: [700, 800], view: { layout: "list", fields: ["status", "assignees", "due"] } }, async screen => {
+      const ids = await screen.run(async () => {
+        document.getElementById("place")!.style.marginInlineStart = "44px"
+        const empty = await board.make({ title: "Print the guide", due: "2027-02-02" })
+        const assigned = await board.make({ title: "Check the plates", due: "2027-02-02", assignees: [{ to: "person", person: "Alexander Hoffmann-Lindqvist" }] })
+        return [empty, assigned]
+      })
+      await screen.rest(100)
+      const rows = await screen.run((ids: string[]) => ids.map(id => {
+        const row = document.querySelector<HTMLElement>(`.orbit-list-line[data-id="${id}"]`)!
+        return { height: row.offsetHeight, second: row.querySelector(".orbit-list-under")?.textContent ?? "" }
+      }), ids)
+      deepStrictEqual(rows.map(row => row.height), [36, 56], JSON.stringify(rows))
+      strictEqual(rows[0]!.second, "")
+      ok(rows[1]!.second.includes("Assignee"), JSON.stringify(rows))
+    })
+  })
+
   test("only unusual task facts take a line below the name when columns no longer fit", async () => {
     await open({ data: "order", lang: "zh", team: true, view: { layout: "list", group: "project", fields: ["status", "priority", "assignees", "due"] } }, async (screen, keys) => {
       await screen.run(async () => {

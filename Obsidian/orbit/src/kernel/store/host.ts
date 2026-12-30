@@ -6,6 +6,8 @@ export interface Disk {
   list(folder: string): Promise<string[]>;
   logs?(skipped?: (path: string) => void): Promise<string[]>;
   read(path: string): Promise<string | undefined>;
+  readMany?(paths: readonly string[]): Promise<ReadonlyMap<string, unknown>>;
+  writeMany?(put: ReadonlyMap<string, string>, remove: readonly string[]): Promise<void>;
   write(path: string, text: string): Promise<void>;
   writeWhole?(path: string, text: string): Promise<void>;
   readBytes?(path: string): Promise<Uint8Array | undefined>;
@@ -68,7 +70,14 @@ export async function profile(local: Disk, person: string, solo: boolean, assign
 export function within(disk: Disk, prefix: string): Disk {
   return {
     async list(path) { return (await disk.list(prefix + path)).map(name => name.slice(prefix.length)); },
-    read: path => disk.read(prefix + path), write: (path, text) => disk.write(prefix + path, text),
+    read: path => disk.read(prefix + path),
+    ...(disk.readMany && { async readMany(paths: readonly string[]) {
+      const values = await disk.readMany!(paths.map(path => prefix + path));
+      return new Map(paths.map(path => [path, values.get(prefix + path)]));
+    } }),
+    ...(disk.writeMany && { writeMany: (put, remove) => disk.writeMany!(
+      new Map([...put].map(([path, text]) => [prefix + path, text])), remove.map(path => prefix + path),
+    ) }), write: (path, text) => disk.write(prefix + path, text),
     writeWhole: (path, text) => writeWhole(disk, prefix + path, text),
     ...(disk.readBytes && { readBytes: path => disk.readBytes!(prefix + path) }),
     ...(disk.writeBytes && { writeBytes: (path, bytes, at) => disk.writeBytes!(prefix + path, bytes, at) }),

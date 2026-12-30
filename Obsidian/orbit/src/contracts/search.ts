@@ -367,6 +367,8 @@ export interface Findable {
   readonly properties?: Readonly<Record<string, readonly string[]>>;
 }
 export interface ItemSource {
+  /** Where its items lie as records, so that whoever draws a find can tell whether somebody has proven it. */
+  readonly tables: readonly AnyCollection[];
   /**
    * Everything that `eye` may see. With `shared`, private records must not even be read, as in `eye.all(tasks, "shared")`:
    * a run of an agent that has read one can't write or send anything to others afterwards.
@@ -376,7 +378,7 @@ export interface ItemSource {
 }
 export function itemSource(context: Pick<Context, "live" | "newest">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
   return {
-    entries,
+    tables, entries,
     watch(changed) {
       const stop = tables.map(table => {
         const before = context.newest(table);

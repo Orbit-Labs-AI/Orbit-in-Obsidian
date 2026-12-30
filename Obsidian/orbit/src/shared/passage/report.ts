@@ -1,11 +1,13 @@
 import type { Choice, Evidence, PassageRow, PassageWas, rivalChoices } from "../../contracts/anchor.ts";
-import { authorOf, writtenAt } from "../author.ts";
+import { writtenAt } from "../author.ts";
 import { sliceSafe } from "./rules.ts";
 
 type Stamp = PassageRow["$"]["made"];
+/** Whom a record may name: nobody whom it only claims. */
+export type NameOf = (stamp: Stamp) => string | null;
 
-export function projectWas(row: PassageRow): PassageWas | null {
-  const pointedBy = authorOf(row.$.made)?.person ?? "";
+export function projectWas(row: PassageRow, nameOf: NameOf): PassageWas | null {
+  const pointedBy = nameOf(row.$.made) ?? "";
   const at = writtenAt(row.$.made);
   const time = at !== null ? { at } : {};
   if (row.read) {
@@ -22,14 +24,14 @@ export function projectWas(row: PassageRow): PassageWas | null {
   };
 }
 
-export function choicesOf(row: PassageRow, wrote: Stamp | null, rivals: ReturnType<typeof rivalChoices>): readonly Choice[] {
+export function choicesOf(row: PassageRow, wrote: Stamp | null, rivals: ReturnType<typeof rivalChoices>, nameOf: NameOf): readonly Choice[] {
   const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
   const format = (take: string, value: Evidence | null, stamp: Stamp): Choice => {
     const at = writtenAt(stamp);
     return {
       take,
       original: !value,
-      by: authorOf(stamp)?.person ?? "",
+      by: nameOf(stamp) ?? "",
       ...(at !== null ? { at } : {}),
       text: sliceSafe(value?.words ?? first, 0, 400),
     };

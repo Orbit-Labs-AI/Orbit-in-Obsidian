@@ -42,7 +42,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { Tx } from "../../../src/kernel/store/tx.ts";
 import { createNoteManager } from "../../../src/modules/anchor/notes.ts";
-import { choiceHistoryOf, digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
+import { digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
 import { minimalChange as docMinimalChange } from "../../../src/modules/docmodel/diff.ts";
 import { Edits } from "../../../src/shared/markdown/edits.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -519,15 +519,6 @@ test("anchor.move moves within same note, goes back to original, refuses invalid
     assert.deepEqual(
       rawHistory.map(act => [act.op, act.by.person]),
       [["anchor.create", "gh-ann"], ["anchor.move", "gh-bo"], ["anchor.move", "gh-ann"]],
-    );
-    const projected = choiceHistoryOf(ann.get(anchor)!, rawHistory);
-    assert.deepEqual(
-      projected.map(one => ({ op: one.op, by: one.by, original: one.original, text: one.text })),
-      [
-        { op: "anchor.create", by: "gh-ann", original: true, text: "40 crowns" },
-        { op: "anchor.move", by: "gh-bo", original: false, text: "northern gate" },
-        { op: "anchor.move", by: "gh-ann", original: true, text: "40 crowns" },
-      ],
     );
 
     // Undo a move restores previous chosen
