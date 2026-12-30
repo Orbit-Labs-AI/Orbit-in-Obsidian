@@ -3,6 +3,7 @@ import { comments, mostPassages, threads } from "./comment.ts";
 import { privacy } from "./context-privacy.ts";
 import { registeredFiles } from "./document.ts";
 import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./ask.ts";
+import { messages } from "./message-records.ts";
 import { projects } from "./project.ts";
 import { tasks } from "./task.ts";
 import {
@@ -20,6 +21,7 @@ export const sourceKinds = [
   "around",
   "note",
   "thread",
+  "message",
   "task",
   "project",
   "memory",
@@ -183,7 +185,7 @@ export const contextModule = contract({
     zh: "为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。",
     en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.",
   },
-  reads: [comments, passages, projects, registeredFiles, tasks, threads],
+  reads: [comments, messages, passages, projects, registeredFiles, tasks, threads],
   operations: { checkSources, readDiscussion, recordPrivacy },
   points: [privacy, packer, beside],
   gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],

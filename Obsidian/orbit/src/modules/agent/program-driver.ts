@@ -5,7 +5,7 @@ import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { askProgram, crewCannot, crewLimits, noteModels, OWN_MODEL, type Assignment, type PartPlace, type PartWork, type PartWorker, type ProgramKind, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { digest, Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
-import { isConfirmed, questionFor, Readings, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
+import { atPublication, isConfirmed, questionFor, Readings, sentOf } from "../../shared/agent/question.ts";
 import { converse, report, whyRefused } from "./converse.ts";
 import type { Harness, Launch, Question } from "./harness.ts";
 import { piAccount } from "./pi-profile.ts";
@@ -96,7 +96,7 @@ export class ProgramDriver implements Driver {
     if (!may.yes) throw cannot("rule", may.says);
     const terms = this.#terms(ask.wish, program);
     try {
-      const changed = await this.#readings.before(as, ask);
+      const changed = await this.#readings.before(as, ask, this.#context);
       if (changed) throw cannot("unavailable", changed);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
@@ -151,7 +151,7 @@ export class ProgramDriver implements Driver {
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) report(this.#context, error); });
     handoff.unread(newer.size);
     if (signal.aborted) return "interrupted";
-    return draft.finish(shared && sharedAtPublication(ask, shared, latest));
+    return draft.finish(atPublication(ask, shared, latest));
   }
 
   participants(ask: Ask): ReadonlyMap<string, PartWorker> {

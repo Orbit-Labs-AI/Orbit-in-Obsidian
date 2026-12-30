@@ -6,6 +6,8 @@ import { commentOf, comments, createComment, deleteComment, replyTo, restoreComm
 import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
+import { inboxModule } from "../../../src/contracts/inbox.ts";
+import { createMessage, getMessage, messageModule, messageOf, messages, withdrawMessage } from "../../../src/contracts/message.ts";
 import { tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
@@ -48,6 +50,75 @@ async function answers(lab: Harbour, request: NewRequest, newer = 0): Promise<st
   deepStrictEqual([lab.state(request), lab.door.sent.length, unread(lab, request)], [["answered", null], 1, newer]);
   return sent(lab);
 }
+
+async function messageQuestion(...extra: Module[]) {
+  const lab = await harbour([
+    ...extra,
+    { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
+    { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
+  ]);
+  const sending = "which-paint", message = messageOf(sending, { person: "ada" }, true);
+  const words = "Which paint?\n蓝色还是绿色？";
+  const request = lab.request({ key: sending, words, about: [about(message)] });
+  const post = async (text = words, agent = request.ask.to.agent) => {
+    const { out } = await lab.soon(lab.orbit.me.call(createMessage, { sending, text, to: [{ to: "agent", ...request.ask.to, agent }] }));
+    strictEqual(out.message, message);
+  };
+  return { lab, message, request, post };
+}
+
+test("a person confirms a new message to AlphainO before posting it and gets the answer under that message", { tags: ["agent.offer", "message.write", "context.pack", "alphaino.program"] }, async t => {
+  const { lab, request, message, post } = await messageQuestion();
+  t.after(() => lab.device.close());
+  const seal = await lab.sealed(request);
+  untouched(lab);
+  await post();
+  strictEqual(await create(lab, request, seal), null);
+  match(await answers(lab, request), /蓝色还是绿色？/);
+  const [answer] = lab.said();
+  strictEqual(answer?.text, "Twelve labels.");
+  strictEqual(lab.orbit.me.get(threads, answer!.thread!)?.on, message);
+});
+
+test("a changed first line in a message to AlphainO stops the request before the worker starts", { tags: ["agent.offer", "message.write"] }, async t => {
+  const { lab, request, post } = await messageQuestion();
+  t.after(() => lab.device.close());
+  const seal = await lab.sealed(request);
+  await post(request.ask.words.replace("Which", "Buy"));
+  const refused = await create(lab, request, seal);
+  strictEqual(typeof refused === "object" && refused?.cannot, "unavailable");
+  match(typeof refused === "object" && refused?.says?.en || "", /message/i);
+  untouched(lab);
+});
+
+for (const state of ["withdrawn", "never posted", "for a different agent"]) test(`a message to AlphainO that is ${state} cannot start the agent`, { tags: ["agent.offer", "message.withdraw", "message.agent-reads"] }, async t => {
+  const { lab, request, message, post } = await messageQuestion();
+  t.after(() => lab.device.close());
+  const seal = await lab.sealed(request);
+  if (state === "withdrawn") {
+    await post();
+    const expect = lab.orbit.me.get(messages, message)!.$.revision;
+    await lab.soon(lab.orbit.me.call(withdrawMessage, { message }, { expect }));
+  } else if (state === "for a different agent") await post(undefined, "scout");
+  const refused = await create(lab, request, seal);
+  strictEqual(typeof refused === "object" ? refused?.cannot : refused, state === "withdrawn" ? "over" : "unavailable");
+  untouched(lab);
+});
+
+test("losing access to the message to AlphainO while it answers keeps the answer off the board", { tags: ["message.agent-reads", "agent.offer"] }, async t => {
+  const rules = new Rules(), { lab, request, post } = await messageQuestion(rules.part);
+  t.after(() => lab.device.close());
+  lab.door.play = sent => {
+    rules.denies = forbids(getMessage, "agent");
+    sent.say("Green.");
+    sent.end();
+  };
+  const seal = await lab.sealed(request);
+  await post();
+  strictEqual(await create(lab, request, seal), null);
+  await lab.ends(request);
+  deepStrictEqual([lab.door.sent.length, lab.said(), lab.kept(request)?.why], [1, [], "removed"]);
+});
 
 const asking = commentOf("asking");
 const asked = (lab: Harbour, ...more: readonly Handle[]): NewRequest => lab.request({ key: asking, words: WORDS, about: [about(asking), ...more] });
