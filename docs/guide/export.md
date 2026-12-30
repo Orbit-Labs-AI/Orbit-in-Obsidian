@@ -12,13 +12,13 @@ On a phone or tablet, use the note menu or the Word and Markdown commands. You c
 
 For Markdown, set **For whom** to **GitHub and the like** or **Any other editor, or a mail**. Choose **Folder** or **ZIP archive** and which **Properties** to keep (none by default). Press **Source** to inspect the text. Compare **Going along** with **Stays in the vault**. If the preview includes other notes, check their names above **Export** or choose **Leave them out**.
 
+Only **Export** writes the file (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
+
 To paste text into an email or chat, run **Copy as Markdown** from the command palette, editor menu or file menu. It copies the selection or whole note without private content or embedded notes. Use the Markdown file preview to include embedded text.
 
-In a personal workspace on this device, notes in private folders (such as `Private/`, `私有/` or `私人/`) can be exported to Markdown, Word and PDF when you can read private content here. In a team workspace, choosing a private note itself as the source is refused, whether or not anyone else currently uses the vault.
+In a personal workspace, you can export notes from private folders, such as `Private/`, `私有/` or `私人/`, if this device can read private content. In a team workspace, a private note itself can’t be exported.
 
-Orbit omits private or missing link targets, embeds and pictures. Explicit labels remain as plain text unless they repeat a private title or path. Check the omissions list. For PDF it appears below the preview and again after saving. If an included source becomes private or can’t be verified at the final check, Orbit stops.
-
-Only **Export** writes the file (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
+Orbit omits private or missing link targets, embeds and pictures. Explicit labels remain as plain text unless they repeat a private title or path. Check the omissions list; for PDF it appears below the preview and again after saving. If an included source becomes private or can’t be verified at the final check, Orbit stops.
 
 ## Set the page
 

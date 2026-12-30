@@ -30,7 +30,9 @@ On any device, add the vault path of a BibTeX or CSL JSON file to **Reference fi
 
 Under **Citation style**, choose **Orbit plain**, **GB/T 7714—2025, numbered**, **APA, 7th edition** or **IEEE**. To override the choice for a folder, add a row such as `Reports = gbt` under **Folder styles**. The closest matching folder wins.
 
-Run **Tidy the bibliography of this note**. Orbit keeps remarks after generated entries and leaves rewritten entries alone. On a shared note, exports to Markdown as well as PDF and Word turn citations into numbered `[1]` references in the text and a numbered entry list, separate from ordinary footnotes. On a private note exported alone, citations stay plain footnotes in every format.
+Run **Tidy the bibliography of this note** to bring the list up to date. Orbit keeps remarks after generated entries and leaves rewritten entries alone.
+
+When you export a shared note to Markdown, PDF or Word, citations become numbered `[1]` references with a numbered list, separate from ordinary footnotes. If you export a private note alone, citations stay plain footnotes in every format.
 
 ## Turn old footnotes into citations
 

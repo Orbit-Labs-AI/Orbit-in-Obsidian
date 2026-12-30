@@ -16,9 +16,14 @@ Orbit checks two Obsidian Sync settings and offers to turn them on with your con
 
 ## Let Git carry the vault
 
-Use a computer with Git installed. The vault folder itself must be the root of a Git repository. Set your name and email in Git, connect the repository to a remote and push the branch once. On another computer, clone that repository with its history and open the copy as a vault. On Windows, add `--config core.autocrlf=false` to `git clone`; in a folder that is already cloned, close Obsidian, make sure `git status` lists no modified file, then run `git config --local core.autocrlf false` and `git checkout -- .` (see also [When a change is held back](trouble.md#when-a-change-is-held-back)).
+1. Use a computer with Git installed. The vault folder itself must be the root of a Git repository.
+2. Set your name and email in Git, connect the repository to a remote and push the branch once.
+3. On another computer, clone that repository with its history and open the copy as a vault. On Windows, add `--config core.autocrlf=false` to `git clone`.
+4. On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Git sync**. Don't have another plugin sync the same repository at the same time.
 
-On each computer, open Orbit's settings, choose **Sync and backup** and turn on **Git sync**. Don't have another plugin sync the same repository at the same time. Turning Git sync off does not turn on Obsidian Sync or turn off **Live backup with Git**. Check each status separately: a confirmed backup doesn't mean that incoming edits have arrived.
+If the folder is already cloned on Windows, close Obsidian, make sure `git status` lists no modified file, then run `git config --local core.autocrlf false` and `git checkout -- .` (see also [When a change is held back](trouble.md#when-a-change-is-held-back)).
+
+Turning Git sync off does not turn on Obsidian Sync or turn off **Live backup with Git**. Check each status separately: a confirmed backup doesn't mean that incoming edits have arrived.
 
 ## See whether a change has arrived
 

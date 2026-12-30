@@ -10,7 +10,7 @@ In the command palette choose **New note from a template…**. Pick a template, 
 
 To add the same material to a note you have open, choose **Insert a template…**. The text goes at the end of the note, and Orbit adds only template properties the note does not already have.
 
-If you picked the wrong template — or inserted one into an open note — press **Take back** in the message. Orbit moves the new note to the trash or removes the inserted text, and undoes the tasks it created. A note or task that has been edited since is left as it is and named in the result, so your changes are not lost.
+If you picked the wrong template, press **Take back** in the message. Orbit moves the new note to the trash, or removes the inserted text, and undoes the tasks it created. A note or task that has been edited since then stays as it is and is named in the result.
 
 ## Make a template of your own
 
