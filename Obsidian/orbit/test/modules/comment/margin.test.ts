@@ -121,6 +121,7 @@ test("the folded margin card and sidebar show the open thread's agent name, with
   const first = () => h.content()?.cards.find(card => card.id === thread)?.brief.text;
   const expected = "@Alice/Alice’s helper check @{Alice@alphaino}";
   assert.equal(first(), expected);
+  assert.equal(h.content()?.cards.find(card => card.id === thread)?.brief.by, "Me");
   const list = await h.open();
   assert.ok(list.row(thread).textContent?.includes(expected));
   roster.value = directory("Harbour");
