@@ -1,6 +1,6 @@
 import { joinNotes, moveBlocks, openCompose, showElsewhere, splitNote, takeOut, works } from "../../contracts/compose.ts";
 import type { NoteText } from "../../contracts/docmodel.ts";
-import type { Draw, Stay } from "../../kernel/index.ts";
+import { Refusal, type Caller, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import {
@@ -10,10 +10,22 @@ import {
 import { choice, reorder } from "./menu.ts";
 import { refused, type Journal } from "./journal.ts";
 
+function refuse(code: keyof typeof openCompose.refuses): never { throw new Refusal(code, openCompose.refuses[code]!); }
+
+/** What the dialog works on. Where there is nothing to choose from, the reason is said before anything opens. */
+export async function subject(journal: Journal, input: Of<typeof openCompose.input>, caller: Caller) {
+  const { note, notes } = journal.context.use(screens), path = input.path ?? input.paths?.[0] ?? note.peek()?.path;
+  if (!path) return refuse("no-note");
+  const picked = notes.picked(), caret = notes.caret?.(path) ?? null, source = await journal.read(path, caller);
+  if (input.as === "split" && !parse(source.text).roots.some(block => block.kind === "heading")) refuse("no-headings");
+  const selected = input.as === "move" || input.as === "show" ? choice(source, picked, caret) : null;
+  if (input.as === "show" && selected!.blocks.length !== 1) refuse("one-block");
+  return { path, source, selected };
+}
+
 function sections(note: NoteText, stay: Stay, close: () => void) {
   const tree = parse(note.text);
   const headings = tree.roots.filter(block => block.kind === "heading");
-  if (!headings.length) refused("empty");
   const levels = [...new Set(headings.map(h => h.level))].sort();
   const first = levels.find(level => headings.filter(h => h.level === level).length > 1) ?? levels[0]!;
   const level = state(String(first)), rows = headings.map(block => ({ block, checked: state(true), at: placeFor(tree, block) }));
@@ -68,18 +80,13 @@ function order(start: string[]) {
 export function windowFor(journal: Journal): Draw {
   return async (screen, stay) => {
     const ui = journal.context.use(screens), input = openCompose.input.check(screen.input, "");
-    const path = input.path ?? input.paths?.[0] ?? ui.note.peek()?.path;
-    if (!path) refused("no-note");
-    const close = () => screen.close(), picked = ui.notes.picked(), caret = ui.notes.caret?.(path) ?? null;
-    const source = await journal.read(path, stay);
-    const action = input.as, join = action === "join";
+    const { path, source, selected } = await subject(journal, input, stay);
+    const close = () => screen.close(), action = input.as, join = action === "join";
     if (action === "split") {
       const draw = sections(source, stay, close);
       mount(screen, stay, surface => { surface.title(["按小标题拆分", "Split at headings"]); return draw; });
       return;
     }
-    const selected = join ? null : choice(source, picked, caret);
-    if (action === "show" && selected?.blocks.length !== 1) refused("unsure");
     const files = order(input.paths?.length ? [...input.paths] : [path]);
     const mode = state("live");
     const label: Words = join ? ["加入笔记", "Add a note"] : action === "show" ? ["显示到哪篇笔记？", "Show in which note?"] : ["放到哪里？", "Where to?"];

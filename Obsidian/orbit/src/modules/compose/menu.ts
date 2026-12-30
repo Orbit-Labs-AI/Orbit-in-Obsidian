@@ -1,4 +1,6 @@
+import { openCompose } from "../../contracts/compose.ts";
 import type { NoteText } from "../../contracts/docmodel.ts";
+import { Refusal } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import type { Screens } from "../../ui/index.ts";
@@ -17,7 +19,7 @@ export function choice(source: NoteText, picked: Picked | null, caret: number | 
     blocks.push(placeFor(tree, block));
     until = block.kind === "heading" ? tree.section(block).to : to;
   }
-  if (!blocks.length) refused("empty");
+  if (!blocks.length) throw new Refusal("empty", openCompose.refuses.empty!);
   return { file: source.path, since: source.version, blocks };
 }
 
