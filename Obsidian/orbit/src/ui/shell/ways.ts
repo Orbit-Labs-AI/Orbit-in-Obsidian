@@ -133,7 +133,7 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
     const yes = offered(offers, way, about);
     checked.set(data.invokes, { module: way.module, yes });
     return yes;
-  }).map((way): Line => {
+  }).map((way): WayLine => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,

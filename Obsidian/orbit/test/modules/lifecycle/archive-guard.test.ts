@@ -196,7 +196,7 @@ test("the file menu offers archive or restore by what there is to bring back, an
     orbit, dialogs: [archiveDialog, deleteDialog, restoreDialog].map(what => ({ module: "lifecycle", what })),
     open: async () => {},
   };
-  const shown = (target: string) => linesOf(offers, entries, "file", { path: target }, () => {}).map(line => line.id);
+  const shown = (target: string) => linesOf(offers, entries, "file", { path: target }, async () => {}).map(line => line.id);
   assert.ok(has(path));
   assert.deepEqual(shown(path), ["lifecycle.archive-menu"]);
 
