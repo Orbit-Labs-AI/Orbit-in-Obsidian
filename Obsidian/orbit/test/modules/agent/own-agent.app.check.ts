@@ -1,4 +1,4 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart | phone]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [comment|passage|note|task|restart|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -7,7 +7,8 @@ import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
-const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+export const appParts = ["comment", "passage", "note", "task", "restart", "phone"] as const;
+const [part = appParts[0], shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
@@ -250,15 +251,26 @@ const MARKED = "nine of them pay", passage: Steps = [
       const box = document.querySelector<HTMLElement>(surface);
       return box?.querySelector<HTMLElement>(".orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)")?.innerText.trim() ?? "";
     };
-    await hand.until("what became of the passage", standing, SURFACE);
-    const said = await hand.run(standing, SURFACE);
+    let said = "";
+    for (let still = 0, turn = 0; still < 3 && turn < 50; turn += 1) {
+      await new Promise(done => setTimeout(done, 80));
+      const next = await hand.run(standing, SURFACE);
+      still = next && next === said ? still + 1 : 0;
+      said = next;
+    }
+    assert.ok(said, "the thread says what became of the passage");
     console.log("    the thread says: " + said);
     await hand.picture("3-standing");
     await hand.reach("the reply box", (selector: string) => document.querySelector<HTMLElement>(selector), COMMENT_BOX);
     await mention("and now?");
     await hand.press("reply", "Reply");
     asking = await next();
-    inOrder(questionIn(asking.body), ["and now?", "In the note today: " + said, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
+    const atSend = await hand.run(standing, SURFACE);
+    assert.equal(atSend, said, "the thread still says the same when the question goes out");
+    const question = questionIn(asking.body);
+    inOrder(question, ["and now?", "In the note today: " + atSend, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
+    assert.ok(question.includes(MARKED), "the question has the passage as it was chosen");
+    assert.ok(question.includes("eleven of them pay"), "the question has the passage as it stands now");
     asking.say("Now it says eleven.");
     asking.end();
     await hand.until("the answer", (surface: string) => {
