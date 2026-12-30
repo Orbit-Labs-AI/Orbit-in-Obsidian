@@ -22,6 +22,8 @@ Use **Add details** to choose **Folders**. Removing a folder from a project leav
 
 A new task in a note takes the project of the deepest folder that contains it, unless you chose a project or a parent task. Moving the note later does not move that task. If you rename a folder while Orbit is closed, its project follows only when the registered notes show the same move.
 
+A project can also be bound to a flow template, so finishing a task, closing the project or publishing a note waits at a gate that says what is missing and who can approve it; [Let something happen by itself](automate.md) describes templates and gates.
+
 ## See what belongs to it
 
 Press the name of the project in one of its tasks, or **Open project** beside it on the board. The page tells how many of its tasks are done and shows the seven that come next.

@@ -290,7 +290,7 @@ Input, results and refusals are in the [calendar reference](../reference/calenda
 
 ## Projects (`project`)
 
-A project gathers the tasks, notes, folders and repositories of one goal. A name is enough; folders and GitHub repositories are optional. Its page shows what the project is for, its tasks with what comes next, its notes, folders, decisions and repositories, and whether it is archived. It opens from the board, from a task, from the menu of a folder and from a link.
+A project gathers the tasks, notes, folders and repositories of one goal. A name is enough; folders and GitHub repositories are optional. Its page shows what the project is for, its tasks with what comes next, its notes, folders, decisions and repositories, and whether it is archived. It opens from the board, from a task, from the menu of a folder and from a link. A project can also be bound to a flow template, so finishing a task, closing the project or publishing a note waits at a gate that says what is missing and who can approve it (see [Automations](#automations-flow)).
 
 **Folders** binds up to fifty folders to a project, **GitHub repositories** several repositories with a branch and a folder for publications. Only confirmed shared folders can be bound; the archive, hidden folders and Orbit's own folders are left out. A project follows its folder when an authorized person moves or renames it, and a move that an agent asks for needs a confirmation.
 
@@ -336,6 +336,8 @@ Input, results and refusals are in the [forge reference](../reference/forge.md).
 An automation is one sentence on this device: what starts it and what your agent is asked. It is made from a ready example, and the only event that starts one at present is a new task. **Add an automation** writes one that is off; only you turn it on with **Turn on**, for the model and account shown. Other words, another model or another account turn it off, and it stays on the device where it was turned on, because the account that pays is known only there.
 
 Each event asks once, also after a crash. What could not start within a day is skipped and says why, and one automation asks at most twenty times a day. **What automations did** lists each run as **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. What agents and automatic steps do, what was undone and what is private starts nothing.
+
+A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version, later changes count for new projects or explicit upgrades, and a bound template guards task completion, project close and note publishing with a gate that says what is missing and who can approve it. A maintainer writes templates in a team, the project lead or a maintainer binds one, and only a person approves a step, sends it back or grants the named emergency member's time-limited exception with its reason and follow-up task. Rules of the form “when this happens, post that notice” are declared by the project lead; they run through the ordinary gate with the setter's rights, fire at most once per event and switch themselves off with a notice after three steps in a chain. Steps are in [Let something happen by itself](../guide/automate.md).
 
 ### What an agent can do
 
