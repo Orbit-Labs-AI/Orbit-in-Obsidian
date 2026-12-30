@@ -6,10 +6,10 @@ import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { documentModule, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { createMember, identityReads, join, type IdentityReads } from "../../../src/contracts/identity.ts";
 import { inboxModule } from "../../../src/contracts/inbox.ts";
 import {
-  ackOf, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, createMessage, getMessage, listMessages, messageModule, messages, replyWaits, waitOf, withdrawMessage,
+  ackOf, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, createMessage, getMessage, listMessages, messageModule, messages, replyWaits, waitOf, withdrawMessage,
   type Message, type MessageKey, type ReplyWait, type CoSenderConfirm, type Acknowledgement,
 } from "../../../src/contracts/message.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
@@ -26,6 +26,7 @@ import {
 import { World } from "../../kit/world/world.ts";
 import { Device } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { Mac } from "../delivery/pair.ts";
 import { VaultFiles } from "../document/harness.ts";
 
 const K = "K".repeat(43);
@@ -369,6 +370,48 @@ test("message secondary proof handles a missing last stamp", () => {
   const made = stamp("madeBob", "bob");
   assert.equal(acknowledgementCounts(identity, "team", row(made, undefined, { person: "bob" })), true, "acknowledgement counts when $.last is undefined");
   assert.equal(confirmCounts(identity, "team", row(made, undefined, { confirmed: true, sender }), sender), true, "coSenderConfirm counts when $.last is undefined");
+});
+
+test("a prelisted co-sender and the writer both see the signed confirmation for the invited ID", { tags: ["message.co-senders"] }, async t => {
+  const writer = new Mac("Writer", 31), phone = new Mac("Phone", 32);
+  for (const mac of [writer, phone]) {
+    mac.messages = mac.signs = true;
+    await mac.open();
+    t.after(() => mac.orbit.close());
+  }
+  await phone.copy(writer);
+  await writer.copy(phone);
+  await phone.trust(writer);
+  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
+  assert.ok(key);
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  await phone.press(join, { as: key, name: "Lin" });
+  await writer.copy(phone);
+  await phone.copy(writer);
+  const { message } = await writer.press(createMessage, {
+    text: "Can we send this together?", to: [{ to: "everyone" }], with: [{ to: "person", person: phone.person }],
+  });
+  await phone.copy(writer);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, false);
+  assert.equal((await phone.press(confirmCoSender, { message })).confirmed, true);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true);
+  await writer.copy(phone);
+  await writer.rest();
+  const confirmation = [...writer.orbit.me.all(coSenderConfirms)].find(row => row.message === message);
+  assert.equal(confirmation?.confirmed, true);
+  assert.equal(confirmation?.sender?.person, phone.person);
+  assert.equal(confirmation?.$.made.by?.person, phone.person);
+  const proof = confirmation && writer.identity.proof?.(confirmation.$.made);
+  assert.equal(proof?.state, "proven");
+  assert.equal(proof?.person, key);
+  const invited = { to: "person", person: phone.person };
+  assert.equal(confirmCounts(writer.identity, "team", confirmation, { to: "person", person: "Lin" }), false);
+  assert.equal(confirmCounts(writer.identity, "team", confirmation, { to: "person", person: key }), false);
+  assert.equal(confirmCounts(writer.identity, "team", { ...confirmation, sender: { to: "person", person: "other" } }, invited), false);
+  const unverified = { ...writer.identity, proof: proofStandIn("unproven") };
+  assert.equal(confirmCounts(unverified, "team", confirmation, invited), false);
+  assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
 });
 
 test("message secondary proof binds every stamp to the subject", () => {
