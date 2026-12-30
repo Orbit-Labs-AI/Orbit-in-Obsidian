@@ -75,7 +75,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段。在 macOS 和 Windows 上，图片和扫描版 PDF 里的字也能搜到，由电脑自带的文字识别读取（Windows 需要安装对应的文字识别语言包，WebP 和 HEIC 还需要系统解码器），不用上传。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
+搜索既看字面，也看意思，换一种说法也能找到那一段。在 macOS 和 Windows 上，图片和扫描版 PDF 里的字也能搜到，由电脑自带的文字识别读取（Windows 需要安装对应的文字识别语言包，WebP 和 HEIC 还需要系统解码器），不用上传。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。如果在电脑上用 Pi 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，AlphainO 也能用它回答。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: agent-collaboration-flow -->

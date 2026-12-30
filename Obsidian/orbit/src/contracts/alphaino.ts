@@ -155,6 +155,7 @@ export const updateChat = operation({
   says: ({ chat, title }, language, nameOf) => title === undefined
     ? language === "zh" ? `为对话“${nameOf(chat)}”换模型` : `Change the model of the chat "${nameOf(chat)}"`
     : language === "zh" ? `把对话“${nameOf(chat)}”改名为“${title}”` : `Rename the chat "${nameOf(chat)}" to "${title}"`,
+  saysField: "title",
   example: { input: { chat: "chat:k7m2q9xd4p", title: "Tides of the harbour" } },
 });
 export const deleteChat = operation({

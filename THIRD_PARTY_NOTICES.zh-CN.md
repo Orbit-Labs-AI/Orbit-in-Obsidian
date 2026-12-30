@@ -8,7 +8,7 @@
 
 | 项目 | 数量 |
 | --- | ---: |
-| 内置静态数据表 | 3 |
+| 内置静态数据表 | 4 |
 | 打包进插件的 npm 包 | 13 |
 | `package-lock.json` 解析条目总数 | 166 |
 | 去重后的 npm 包（`name@version`） | 165 |
@@ -22,6 +22,7 @@
 | Unicode Character Database — Unihan | 18.0.0 | `Obsidian/orbit/src/shared/match/pinyin-data.ts` | `Unicode-3.0` | https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip |
 | opencc-js / opencc-data — TSCharacters | 1.4.2 | `Obsidian/orbit/src/shared/match/t2s-data.ts` | `Apache-2.0` | https://www.npmjs.com/package/opencc-js (opencc-js@1.4.2), https://github.com/nk2028/opencc-data |
 | obsidianmd/obsidian-skills | 1.2.4 | `Obsidian/orbit/skills/obsidian-skills/, Obsidian/orbit/src/platform/skills.ts` | `MIT` | https://github.com/obsidianmd/obsidian-skills |
+| llama.cpp | b13805 | `Obsidian/orbit/src/platform/desktop/llama-builds.ts` | `MIT` | https://github.com/ggml-org/llama.cpp/releases/tag/b13805 |
 
 ## 打包进插件的 npm 包
 

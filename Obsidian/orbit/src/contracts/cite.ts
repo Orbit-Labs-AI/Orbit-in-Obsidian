@@ -386,6 +386,7 @@ export const exportReferences = operation({
   }),
   output: shape({ path: text(1_000), count: whole(0, 1_000_000) }),
   says: ({ path }, language) => language === "zh" ? `把文献导出到“${path}”` : `Write references to "${path}"`,
+  saysField: "path",
   refuses: {
     exists: { zh: "已有同名文件。", en: "A file of that name exists." },
     ending: { zh: "文件名须以 .bib 或 .json 结尾。", en: "The name has to end in .bib or .json." },

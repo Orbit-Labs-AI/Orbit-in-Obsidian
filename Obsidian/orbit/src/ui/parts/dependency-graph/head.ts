@@ -16,8 +16,7 @@ import { Time } from "../time/time.ts";
 const SEARCH_ABOVE = 8;
 const WORDS = {
   back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"], looseOne: ["1 项没有关联的任务", "1 task without relations"],
-  decideFirst: ["先决定“{name}”", "Decide “{name}” first"], decisionFirst: ["先要作出决定", "Begins with a decision"],
-  contradict: ["日期矛盾 {count}", "Date conflicts {count}"], some: ["日期有矛盾", "dates contradict each other"],
+  end: ["终点", "Goal"], some: ["日期有矛盾", "dates contradict each other"], contradict: ["日期矛盾 {count}", "Date conflicts {count}"],
 } as const satisfies Record<string, Words>;
 
 type Here = { readonly at: Ui<{}, {}>["at"]; readonly say: (words: Words) => string };
@@ -42,34 +41,20 @@ export function goalsSlip({ host, life, at, say }: Pick<Ui<{}, {}>, "host" | "li
   return Object.assign((from: Parameters<Opens>[0]) => { query.value = ""; return slip(from); }, { opens: "dialog" } as const);
 }
 
-export interface Heading { readonly at: Here["at"]; readonly goals: Opens; back(): void; now(): void; ask(): void; wrong(): void; faults(): void; ended(): void }
+export interface Heading { readonly at: Here["at"]; readonly goals: Opens; back(): void; now(): void; wrong(): void; faults(): void; ended(): void }
 
 export const Head = component({
   id: "dependency-graph-head", name: ["依赖图的标题", "Title of the dependency graph"], role: "none", keys: [], words: {}, states: {},
-  purpose: ["左边是终点与日期，右边是日期矛盾数和已结束数；没有能开始的时，是先要作出的决定。", "Goal and date on the left; date conflicts and ended count on the right, or the blocking decision when nothing can begin."],
+  purpose: ["窄处一行写出终点的名字和日期；宽处只留给读屏器，终点的名字就站在终点的卡片上。", "In a narrow place one line names the goal and its day; in a wide one only screen readers hear it, since the goal's card carries its name."],
   props: {
-    goal: s.own<MapGoal>(), name: s.text(), label: s.text(), back: s.optional(s.text()), ask: s.optional(s.text()),
-    others: s.flag(), wrong: s.number(), faults: s.own<Words | null>(), told: s.flag(), doing: s.own<Heading>(),
-    narrow: s.flag(),
-    ended: s.optional(s.words()), endedOpen: s.optional(s.flag()),
+    goal: s.own<MapGoal>(), name: s.text(), label: s.text(), others: s.flag(), quiet: s.flag(), doing: s.own<Heading>(),
   },
 }, ui => {
-  const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
-  return ({ goal, name, label, back, ask, others, wrong, faults, told, narrow, ended, endedOpen }) => {
-    const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
-    const hasMeta = wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0 || ended !== undefined;
-    return createElement("header", at("head"),
-      back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),
-      createElement("div", at("bar"),
-        createElement("h3", { ...at("heading"), id: label }, others ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, says, createElement(Icon, { name: "chevron-down" })) : says),
-        hasMeta && createElement("div", at("says"),
-          goal.now > 0
-            ? null
-            : ask !== undefined
-              ? leads(here, "ask", fill(WORDS.decideFirst, { name: ask }), doing.ask)
-              : (goal.asks ?? 0) > 0 && createElement("span", { ...at("together"), key: "asks" }, ui.say(WORDS.decisionFirst)),
-          wrong > 0 && !narrow && leads(here, "wrong", fill(WORDS.contradict, { count: wrong }), doing.wrong, { tone: "warn" }),
-          ended !== undefined && leads(here, "ended", ended, doing.ended, { expanded: endedOpen === true }))),
-      faults !== null && createElement("div", at("fault-says"), createElement(Icon, { name: "circle-alert" }), leads(here, "faults", faults, doing.faults, { expanded: told })));
+  const { doing } = ui.props.peek(), { at } = doing, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
+  return ({ goal, name, label, others, quiet }) => {
+    const says = [createElement("span", { ...at("goal-title"), key: "name", title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
+    const heading = createElement("h3", { ...at("heading"), id: label, ...quiet && { "data-unseen": "" } },
+      others && !quiet ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, says, createElement(Icon, { name: "chevron-down" })) : says);
+    return quiet ? createElement("div", { key: "head", style: { gridColumn: "1 / -1" } }, heading) : createElement("header", { ...at("head"), key: "head" }, heading);
   };
 });

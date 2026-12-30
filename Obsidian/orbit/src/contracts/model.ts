@@ -1,5 +1,7 @@
 import { collection, contract, dialog, flag, give, key, list, maybe, moment, number, one, operation, orNull, setting, settingsPart, shape, signal, text, whole, writes, type Name, type Of } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
 import { keyUsers, otherWays } from "./auth.ts";
+import { programs } from "./crew.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { rankers, vectorMakers } from "./search.ts";
 import { localEmbeddings, net, surroundings, workers } from "./services.ts";
@@ -121,6 +123,7 @@ const wanted = {
 const option = shape({
   model: modelName, name: text(200), provider, providerName: text(80), levels: list(level, 20),
   seesPictures: flag(), window: whole(0, most), longest: whole(0, most), price, dearest: price, chosen: flag(), blocked,
+  inPlan: maybe(flag({ zh: "是否包含在已有订阅中，不按 API 计费", en: "Whether this model is part of an existing plan rather than billed by API" })),
 });
 const payer = shape({ account, provider, label: text(60), state: one(accountStates), inUse: flag(), blocked,
   usedUp: flag({ zh: "服务商因为额度、余额或请求太多，没有接受这个账号的上一次提问", en: "The provider turned the last question of this account away because of its allowance, its credit or too many requests" }),
@@ -140,7 +143,9 @@ export const status = operation({
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
   output: shape({
-    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms), blocked,
+    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms),
+    signIn: maybe(shape({ account, label: text(60), notice: words, receives: maybe(words) })),
+    blocked,
   }),
   example: { input: {} },
 });
@@ -310,9 +315,12 @@ const localActions = {
 export const manageLocal = operation({
   id: "model.manage-local", feature: "model.search-models", does: "reach", agent: "never", uses: [localEmbeddings],
   name: { zh: "管理本地搜索模型", en: "Manage the local search model" },
-  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice." },
+  what: { zh: "查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件；电脑上没有 llama.cpp 时会一并下载官方构建。其他成员仍在这台设备上使用时，移除只清除自己的选择。", en: "Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; where the computer has no llama.cpp, the official build is downloaded with it. While another member on this device still uses the model, removing only clears your own choice." },
   input: shape({ action: one(localActions), ticket: maybe(text(80, { zh: "下载确认编号，或要移除的文件的 SHA-256", en: "Download confirmation or SHA-256 of the file to remove" })) }),
-  output: orNull(shape({ bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80) })),
+  output: orNull(shape({
+    bytes: whole(1, most), free: whole(0, most), reserve: whole(1, most), ticket: text(80),
+    program: maybe(shape({ name: text(80), licence: text(40), url: text(600), bytes: whole(1, most) })),
+  })),
   progress: whole(0, most), says: ({ action }, language) => localActions[action][language], example: { input: { action: "review" } },
 });
 
@@ -340,6 +348,7 @@ export const modelModule = contract({
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
+  reads: [programs, requests],
   operations: {
     checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, localInfo, manageLocal, recordServerCheck, reserveRequest, settleRequest, status, updateServer,
   },
