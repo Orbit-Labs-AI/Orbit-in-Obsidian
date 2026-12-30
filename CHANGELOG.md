@@ -20,6 +20,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.

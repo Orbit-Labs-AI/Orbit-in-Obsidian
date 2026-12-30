@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 The message board keeps what a person and their agents write to each other outside a note or item, plus workspace notices posted by Orbit itself ([contract](../../contracts/message.ts)). Who reads a message and who is called to act are kept separate: only an agent explicitly picked by a person (in **To** without choosing **Don’t ask it, keep only the name**, or with `@` outside quotes and code) starts on **Send**, locally or over signed remote delivery, and replies appear below the message. Read and put-away marks share the inbox’s `inbox.marks` collection through `markOf` and `readMarkState`, so marks stay in step across devices.
 
+In the team composer, `askReply` names people whose replies the sender wants and `with` invites people or agents to co-send. Both groups can read the message. Neither choice starts an agent or adds a name to the byline. Each invitee must confirm. The device draft keeps the text, recipients, title and days, not these choices.
+
 | File | What it does |
 | --- | --- |
 | `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.get`, `message.list`, `message.withdraw`, `message.open`, `message.set-draft`, `message.confirm-co-sender`, `message.got-it`, `message.ask-people`, `message.end-waiting`), the board (`message.board`), the writing dialog (`message.new`), the note block (`message.block`), the detail item (`message.item`) and the inbox gift (`message.waiting`) |
@@ -17,7 +19,7 @@ The message board keeps what a person and their agents write to each other outsi
 | `compose.ts` | Opens the shared Markdown editor with `draftOf`, restores recipients, title and days, previews who reads and which agents will start (with model, thinking level and leave-out controls via `mention`), sends explicit wake requests through `mention`, and reports what is known about delivery without claiming anyone read the message |
 | `recipients.ts` | Discovers solo recipients (your agents and yourself) and team recipients (everyone without agents, members, and concrete agents with remote device `place` info); the `agents-of` wildcard is retired from pickers while legacy records stay readable |
 | `board.ts` | The message board view: Orbit release updates sharing Inbox read marks, day groups, *Written by me* and *Put away* groups that start folded unless that would hide every row, waiting and unread filters, search (including expired messages), and keyboard actions |
-| `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, confirmed co-senders, Got it, waiting status and actions |
+| `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, confirmed co-senders, Got it, waiting status and the sender’s action to ask for a reply |
 | `words.ts` | Bilingual labels, day grouping, Orbit device attribution, and verbatim `asWritten` formatting for legacy notices |
 | `old.ts`, `old-format.ts` | Import notices and addresses through `message.old`. [Notify](../notify/old.ts) supplies the current device’s Personal reports and old settings. |
 

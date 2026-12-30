@@ -3937,10 +3937,11 @@
             "message.recipients",
             "message.board",
             "message.ask-people",
+            "message.co-senders",
             "message.got-it",
             "message.for-agents"
           ],
-          "says": "Message, announcement, a reply you wait for."
+          "says": "Message, announcement, asking for a reply before or after sending, and inviting co-senders."
         }
       ]
     },

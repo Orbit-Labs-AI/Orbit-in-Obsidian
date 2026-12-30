@@ -1,5 +1,5 @@
-import type { IdentityReads, Place } from "../../contracts/identity.ts";
-import { concernOf, type Message, type Recipient } from "../../contracts/message.ts";
+import type { IdentityReads, Member, Place } from "../../contracts/identity.ts";
+import { concernOf, type CoSender, type Message, type Recipient } from "../../contracts/message.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { asWritten, fill, type Language, type PickerOption, type Words } from "../../ui/index.ts";
 import { mineOf, recipientWords, words, type NamingContext } from "./words.ts";
@@ -10,6 +10,8 @@ export interface RecipientChoice {
   readonly option: PickerOption;
   readonly place?: Place | undefined;
 }
+
+export type TeamChoice<T extends CoSender = CoSender> = RecipientChoice & { readonly recipient: T };
 
 export interface SoloRecipientInput {
   readonly me: string;
@@ -141,10 +143,11 @@ export function discoverSoloRecipients({
 export function discoverTeamRecipients({
   me,
   identity,
+  members,
   history = [],
   nameOf,
   language = "en",
-}: SoloRecipientInput): readonly RecipientChoice[] {
+}: SoloRecipientInput & { readonly members?: readonly Pick<Member, "key" | "name" | "left">[] | undefined }): readonly RecipientChoice[] {
   const choices: RecipientChoice[] = [];
   const seen = new Set<string>();
 
@@ -192,6 +195,7 @@ export function discoverTeamRecipients({
   };
 
   addPerson(me, identity?.here().called);
+  for (const member of members ?? []) if (!member.left) addPerson(member.key, member.name);
   for (const local of identity?.localAgents() ?? []) {
     addAgent(me, local.id, local.name || local.id, { status: local.answers ? "ready" : "off" });
   }
@@ -232,6 +236,14 @@ export function discoverTeamRecipients({
   }
 
   return choices;
+}
+
+export function teamParticipants(choices: readonly RecipientChoice[], me: string, identity?: IdentityReads) {
+  const mine = new Set([me, ...(identity?.mine() ?? [])]);
+  const senders = choices.filter((one): one is TeamChoice =>
+    one.recipient.to === "agent" || one.recipient.to === "person" && !mine.has(one.recipient.person));
+  const people = senders.filter((one): one is TeamChoice<Extract<CoSender, { to: "person" }>> => one.recipient.to === "person");
+  return { people, senders };
 }
 
 export function defaultRecipients(choices: readonly RecipientChoice[]): readonly Recipient[] {

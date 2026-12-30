@@ -194,7 +194,9 @@ Opening a message marks it read on the board and in the Inbox, on every device, 
 
 An agent that was picked writes its answer below the message, and the open message shows how far it is. A message written by an agent never starts another one. An agent reports to its person with the notes, tasks and decisions worth a look; Orbit posts its own messages once per matter, shows them as Orbit with the device that said it, and never as a person's words or a verified release.
 
-A sender can **Withdraw** a message after a question: it leaves every device, requests sent with it are stopped, and **Undo** brings it back at once. Its words stay in the log files and Git history, and messages from earlier versions cannot be withdrawn. With **Got it** a reader tells the sender they have seen it without changing their own read mark. A sender can ask people to reply and **End waiting**; up to 9 co-senders join beside the poster, each after confirming for themselves.
+A sender can **Withdraw** a message after a question: it leaves every device, requests sent with it are stopped, and **Undo** brings it back at once. Its words stay in the log files and Git history, and messages from earlier versions cannot be withdrawn. With **Got it** a reader tells the sender they have seen it without changing their own read mark.
+
+In a team workspace, choose **Ask for a reply** while writing or under **More** on a message you sent. Choose **End waiting** when you no longer need replies. **Invite co-senders** lets you invite up to 9 people or agents before sending. An invitation allows them to read the message, but their names appear beside yours only after they confirm. Mentioning someone alone does not request a reply or invite them to co-send.
 
 In a personal workspace there is no roster, no **Everyone**, no co-sender, no **Got it** and no reply wait; a message goes between you and your agents, and an agent may write to another. The board works the same on every platform.
 
