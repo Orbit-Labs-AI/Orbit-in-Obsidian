@@ -33,7 +33,12 @@
     max-inline-size: 46em;
     margin-block-start: 4px;
     overflow-wrap: anywhere;
-    text-wrap: pretty;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-section-says {
+      text-wrap: pretty;
+    }
   }
 
   .orbit-setting-section-rows {

@@ -135,16 +135,20 @@
     from { opacity: 1; }
   }
 
-  @media (max-width: 640px) {
-    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-head) > .vertical-tab-header {
+  body:not(.is-mobile) .modal.mod-settings:has(.orbit-settings) {
+    container: orbit-preferences / inline-size;
+  }
+
+  @container orbit-preferences (max-width: 576px) {
+    .vertical-tabs-container:has(.orbit-setting-head) > .vertical-tab-header {
       display: none !important;
     }
 
-    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-find) {
+    .vertical-tabs-container:has(.orbit-setting-find) {
       flex-direction: column !important;
     }
 
-    body:not(.is-mobile) .vertical-tabs-container:has(.orbit-setting-find) > .vertical-tab-header {
+    .vertical-tabs-container:has(.orbit-setting-find) > .vertical-tab-header {
       flex: 0 0 25% !important;
       inline-size: auto !important;
     }
@@ -290,10 +294,12 @@
     margin-block-start: 4px;
   }
 
-  .orbit-setting-head-lead,
-  .orbit-setting-row-what,
-  .orbit-setting-intro[data-lead] {
-    text-wrap: pretty;
+  @supports (text-wrap: pretty) {
+    .orbit-setting-head-lead,
+    .orbit-setting-row-what,
+    .orbit-setting-intro[data-lead] {
+      text-wrap: pretty;
+    }
   }
 
   .orbit-setting-row-note {
