@@ -323,11 +323,18 @@ test("two windows share one draft live and leaving flushes before pause elapses"
 });
 
 function refuseDraftWrites(device: Device, refuse: (attempt: number) => boolean) {
-  const write = device.local.write.bind(device.local);
+  const write = device.local.write.bind(device.local), batch = device.local.writeMany.bind(device.local);
   let attempts = 0;
+  const check = (paths: string[]) => {
+    if (paths.some(path => path.includes("device.editor.drafts")) && refuse(++attempts)) throw new Error("device full");
+  };
   device.local.write = async (path, text) => {
-    if (path.includes("device.editor.drafts") && refuse(++attempts)) throw new Error("device full");
+    check([path]);
     return write(path, text);
+  };
+  device.local.writeMany = async (put, remove) => {
+    check([...put.keys(), ...remove]);
+    return batch(put, remove);
   };
   return () => attempts;
 }
@@ -652,12 +659,13 @@ test("editor.composer: words saved while old drafts are cleared out stay, and a 
   await daysOfUse(world, device, 89);
   assert.deepEqual(await previews(world, orbit), ["Due: before", "Due: during", "Due: opened"]);
 
-  const remove = device.local.remove.bind(device.local);
+  const write = device.local.writeMany.bind(device.local);
   let during: Promise<unknown[]> | undefined;
-  device.local.remove = async path => {
-    const result = await remove(path);
-    if (path.includes("device.editor.drafts/") && path.includes("opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
-    return result;
+  device.local.writeMany = async (rows, remove) => {
+    await write(rows, remove);
+    if (remove.some(path => path.includes("device.editor.drafts/") && path.includes("opened"))) {
+      during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
+    }
   };
   const before = put("before", "Typed just before");
   await daysOfUse(world, device, 1);

@@ -531,13 +531,14 @@ export class Table {
     };
   }
 
-  overlay(text: string, delta = false): void {
+  overlay(text: string, delta = false, rowId?: string): void {
     const { stamps: rawStamps, rows, answers, keys } = JSON.parse(text) as {
       answers?: [string, DeviceAnswer][];
       keys?: string[];
       stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[];
       rows: PackedRow[];
     };
+    if (rowId !== undefined && (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.[0] !== rowId || answers !== undefined || !Array.isArray(rawStamps))) throw new Error("malformed device row");
     const stamps: Stamp[] = keys
       ? rawStamps.map(s => typeof s.key === "number" ? { ...s, key: keys[s.key]! } : s as Stamp)
       : rawStamps as Stamp[];
@@ -560,13 +561,17 @@ export class Table {
     for (const [id] of rows) {
       const row = this.rows.get(id)!;
       this.#wholeCreations(row);
-      this.#track(this.#shown(row, row.last));
+      const stamp = this.#shown(row, row.last);
+      this.#track(rowId !== undefined && this.#last && created(this.#last, stamp) > 0 ? this.#last : stamp);
     }
     this.#ordered = undefined;
   }
-  copy(ids: Iterable<string>): Table {
+  copy(ids: Iterable<string>, scope: "all" | "changed" = "all"): Table {
     const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof, this.#stampFor, this.#rank, this.#teamProof);
-    for (const [id, row] of this.rows) table.rows.set(id, row);
+    if (scope === "all") {
+      for (const [id, row] of this.rows) table.rows.set(id, row);
+      for (const [key, answer] of this.answers) table.answers.set(key, answer);
+    }
     for (const id of ids) {
       const row = this.rows.get(id);
       if (row) table.rows.set(id, {
@@ -574,11 +579,17 @@ export class Table {
         ...(row.snapshots && { snapshots: row.snapshots.map(one => ({ ...one })) }),
       });
     }
-    for (const [key, answer] of this.answers) table.answers.set(key, answer);
     table.#last = this.#last;
     table.#shared = this.#shared;
     return table;
   }
+  applyRows(changed: Table): void {
+    for (const [id, row] of changed.rows) this.rows.set(id, row);
+    this.#ordered = undefined;
+    this.#last = changed.#last;
+    this.#shared = changed.#shared;
+  }
+
   static from(of: AnyCollection, text: string, order?: Order, recovery?: Recovery): Table {
     const table = new Table(of, order, recovery);
     table.overlay(text);
