@@ -275,15 +275,18 @@ ${expandedText}`)
         await board.change("print", { due: null })
         await board.change("send", { due: null })
       })
-      for (const width of [1100, 700, 390]) {
+      for (const [width, fits] of [[1100, true], [700, true], [560, false], [390, false]] as const) {
         await screen.size(width, 800, width === 390)
         await screen.rest(100)
         const seen = await screen.run((todo: string, active: string) => [todo, active].map(key => {
           const row = document.querySelector<HTMLElement>(`.orbit-list-line[data-id="${key}"]`)!
-          return { second: row.querySelector(".orbit-list-under")?.textContent ?? "", column: Boolean(row.querySelector('[data-fact="status"]')), height: row.offsetHeight }
+          const fact = row.querySelector<HTMLElement>('[data-fact="status"]')
+          return { second: row.querySelector(".orbit-list-under")?.textContent ?? "", column: Boolean(fact), cut: Boolean(fact) && fact!.scrollWidth > fact!.clientWidth + 1, said: fact?.innerText.trim() ?? "", height: row.offsetHeight }
         }), keys.get("print")!, keys.get("send")!)
-        if (width === 1100) ok(seen.every(row => row.column))
-        else {
+        if (fits) {
+          ok(seen.every(row => row.column && !row.cut && !row.second), `${width} px: ${JSON.stringify(seen)}`)
+          strictEqual(seen[1]!.said, "进行中", `${width} px`)
+        } else {
           strictEqual(seen[0]!.second, "")
           ok(seen[1]!.second.includes("进行中"), JSON.stringify(seen))
           ok(seen[1]!.height > seen[0]!.height, JSON.stringify(seen))

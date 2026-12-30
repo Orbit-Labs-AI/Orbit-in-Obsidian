@@ -13,7 +13,7 @@ import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
-import { act, arrived, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
+import { act, arrived, saying, Shelf, type Note, type ToastSpec, undoes } from "./shelf.ts";
 
 const words = {
   close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"],
@@ -52,9 +52,11 @@ export const Toast = component({
       const note = shelf.current.peek();
       if (note && !isCovered(ground)) stood.add(note);
       /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
-      const tone = note && saying(note).tone, answer = !!note && !arrived(note.spec);
-      const banner = !!note && (answer || tone !== "ink") && !stood.has(note);
-      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || answer, arrives: tone === "ink" && !answer });
+      const tone = note && saying(note).tone, arrives = !!note && arrived(note.spec);
+      const fresh = !!note && !stood.has(note);
+      const insists = tone === "crit" || tone === "warn" && fresh;
+      const banner = fresh && (insists || !arrives && undoes(note.spec));
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists, arrives });
       const watched = [...fronts, ...feet];
       for (const notice of ground.win.peek().document.querySelectorAll(".notice")) if (notice.parentElement) watched.push(notice.parentElement);
       changes.watch(watched);

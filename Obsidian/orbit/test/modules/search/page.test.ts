@@ -66,7 +66,7 @@ test("a complete search with only the private item-scope notice does not claim t
   assert.deepEqual(footLabel(scopeOnly), ["38/200 篇笔记", "38/200 notes"]);
   assert.deepEqual(footLabel({ ...scopeOnly, left: [] }), ["38/200 篇笔记", "38/200 notes"]);
   for (const words of coverage(scopeOnly)) {
-    assert.doesNotMatch(words, /有内容没有查找|left out/);
+    assert.doesNotMatch(words, /部分未查|some skipped/);
   }
 });
 

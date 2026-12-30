@@ -40,7 +40,7 @@ AlphainO can answer by itself whenever you create a task. Under **Automations**,
 
 On a computer, expand **Advanced settings** and find **Run limits**. Choose the connection by who starts the work.
 
-- To ask a program from Orbit, find **Agent programs on this computer**, press **Check again**, read the program’s permissions and destination, then **Connect**. Choose it with `@`. It uses its own sign-in and may have permissions Orbit can’t restrict. Choose **Disconnect** to stop using it. See [Pi subscriptions](models.md#use-a-pi-subscription) for sign-in.
+- To ask a program from Orbit, find **Agent programs on this computer**, press **Check again**, read the program’s permissions and destination, then **Connect**. Choose it with `@`. It uses its own sign-in and may have permissions Orbit can’t restrict. Choose **Disconnect** to stop using it. See [Pi subscriptions](models.md#connect-an-account) for sign-in.
 - To let a program use Orbit, choose **Connect** beside **Connect a program**. Select a program and follow the instructions. Keep its connection command private: it contains a key. The program can read what you may read except private content, and can make reversible changes. **Disconnect** invalidates the key and stops work but leaves past changes. For a program without MCP, use **Save** beside **Instructions for outside agents**.
 
 ## Let several work at once
