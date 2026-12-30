@@ -3,14 +3,14 @@ import { test } from "node:test";
 import { alphainoModule, undoRun } from "../../../src/contracts/alphaino.ts";
 import { getBlocks, keepIntent, patchNote } from "../../../src/contracts/docmodel.ts";
 import { plans, steps, toolModule, undoSteps, type Steps } from "../../../src/contracts/tool.ts";
-import { agentEntry, contract, type Context } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, undo, type Context } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { belowAnswer } from "../../../src/contracts/agent.ts";
 import { add, drive, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { DELTA, deskWithRuns } from "../docmodel/desk.ts";
 
-test("tool.undo-steps reverses changes in order, keeps later human edits, and redoes cleanly", { tags: ["alphaino.undo-run"] }, async () => {
+test("tool.undo-steps skips changes already undone from history, preserves later edits and redoes cleanly", { tags: ["alphaino.undo-run"] }, async t => {
   const part = modules.find(({ of }) => of === toolModule)!;
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
   let context!: Context;
@@ -26,8 +26,11 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, and re
 
     const first = (await world.finish(device.orbit.me.call(add, { title: "Alpha" }))).out.id;
     const second = (await world.finish(device.orbit.me.call(add, { title: "Beta" }))).out.id;
+    const third = (await world.finish(device.orbit.me.call(add, { title: "Gamma" }))).out.id;
+    for (let i = 0; i < 300; i++) await world.finish(device.orbit.me.call(rename, { id: first, title: `Before ${i}` }));
     const firstRev = device.orbit.me.get(notes, first)!.$.revision;
     const secondRev = device.orbit.me.get(notes, second)!.$.revision;
+    const thirdRev = device.orbit.me.get(notes, third)!.$.revision;
 
     const run = await world.finish(context.work.run({ lane: "now", signal: context.signal }, async from =>
       context.use(agentEntry).open({
@@ -44,6 +47,7 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, and re
       steps: [
         { operation: rename.id, input: { id: first, title: "Alpha by agent" }, expect: [firstRev] },
         { operation: rename.id, input: { id: second, title: "Beta by agent" }, expect: [secondRev] },
+        { operation: rename.id, input: { id: third, title: "Gamma by agent" }, expect: [thirdRev] },
       ],
     }, context.signal));
     assert.equal(became.state, "done");
@@ -51,25 +55,33 @@ test("tool.undo-steps reverses changes in order, keeps later human edits, and re
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta by agent");
 
     await world.finish(device.orbit.me.call(rename, { id: first, title: "Alpha edited by person" }));
+    const act = device.orbit.me.get(plans, became.plan)!.steps[2]!.act!;
+    await world.finish(device.orbit.me.call(undo, { act }, { press: device.orbit.press() }));
+    assert.equal(device.orbit.me.get(notes, third)?.title, "Gamma");
 
+    const history = t.mock.method(device.orbit.store, "past");
     const undone = await world.finish(device.orbit.me.call(undoSteps, { request: "request:r1" as never }, { press: device.orbit.press() }));
+    assert.equal(history.mock.calls.filter(call => call.arguments[0].records).length, 1, "one page covers the plan without reading 300 older changes");
     assert.equal(undone.out.back, 1);
-    assert.equal(undone.out.stayed.length, 1);
-    assert.equal(undone.out.stayed[0]?.step, 1);
-    assert.equal(undone.out.stayed[0]?.why, "changed");
+    assert.deepEqual(undone.out.stayed.map(({ step, why }) => [step, why]), [[1, "changed"]]);
+    assert.equal(device.orbit.me.get(plans, became.plan)!.steps[2]!.state, "taken-back");
+    assert.equal(device.orbit.me.get(notes, third)?.title, "Gamma");
     assert.equal(device.orbit.me.get(notes, first)?.title, "Alpha edited by person");
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta");
 
     const idempotent = await world.finish(device.orbit.me.call(undoSteps, { plan: became.plan }, { press: device.orbit.press() }));
     assert.equal(idempotent.out.back, 0);
+    assert.equal(idempotent.out.stayed.length, 1);
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta");
 
     const redone = await world.finish(device.orbit.me.call(undoSteps, { plan: became.plan, again: true }, { press: device.orbit.press() }));
-    assert.equal(redone.out.back, 1);
+    assert.equal(redone.out.back, 2);
+    assert.equal(device.orbit.me.get(notes, third)?.title, "Gamma by agent");
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta by agent");
 
     const undoneAgain = await world.finish(device.orbit.me.call(undoSteps, { plan: became.plan }, { press: device.orbit.press() }));
-    assert.equal(undoneAgain.out.back, 1);
+    assert.equal(undoneAgain.out.back, 2);
+    assert.equal(device.orbit.me.get(notes, third)?.title, "Gamma");
     assert.equal(device.orbit.me.get(notes, second)?.title, "Beta");
 
     const alphainoPart = modules.find(({ of }) => of.id === alphainoModule.id);

@@ -139,14 +139,6 @@
       vertical-align: middle;
     }
 
-    :is([data-inline-facts], .orbit-list[data-opens] :is(.orbit-list-cell, .orbit-list-fact)) .orbit-editable-word {
-      display: inline;
-      padding: 0;
-      vertical-align: baseline;
-      line-height: inherit;
-      pointer-events: none;
-    }
-
     .orbit-editable-word:focus-visible {
       outline-offset: -3px;
     }
