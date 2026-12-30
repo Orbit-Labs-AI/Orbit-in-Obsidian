@@ -148,6 +148,25 @@ test("startup launch awaits OrbitPlugin.ready and resolves only when plugin.runn
   }
 });
 
+test("startup launch waits for the last promise when a start begins anew", async t => {
+  const session = await makeSession(await tempDir(t, "orbit-launch-anew-"));
+  const first = Promise.withResolvers<void>(), again = Promise.withResolvers<void>();
+  const orbit: FakeInstance = { _loaded: true, running: undefined, ready: first.promise };
+  try {
+    await withStubHost(fakeAppOf(orbit), async tracker => {
+      const pending = session.launch();
+      for (const end = Date.now() + 5_000; tracker.waitForLoads === 0 && Date.now() < end;) await new Promise(r => setTimeout(r, 5));
+      await new Promise(r => setTimeout(r, 50));
+      orbit.ready = again.promise;
+      first.resolve();
+      setTimeout(() => { orbit.running = { started: true }; again.resolve(); }, 50);
+      assert.equal((await pending).enableMode, "startup");
+    });
+  } finally {
+    await session.close();
+  }
+});
+
 test("startup launch names plugin id, manifest and load state when ready leaves Orbit not running", async t => {
   const session = await makeSession(await tempDir(t, "orbit-launch-not-running-"));
   const orbit: FakeInstance = { _loaded: true, running: undefined, ready: Promise.resolve() };
