@@ -198,6 +198,14 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   assert.equal(pressesOf(readyLine)[0]?.name?.en, "Confirm and start");
   settled.end?.();
 
+  const earlier = run({ ...empty, canBegin: false, earlierMaintainers: ["alice", "carol"] });
+  const refused = earlier.lines[0]!;
+  assert.ok(refused.kind === "todo");
+  assert.match(refused.says.en, /alice, carol.*new Git repository/);
+  assert.match(refused.says.zh, /alice、carol.*新的 Git 仓库/);
+  assert.deepEqual(pressesOf(refused), []);
+  earlier.end?.();
+
   for (const waitingForRoster of ["team", "takeover"] as const) {
     const pending = run({ ...empty, canBegin: false, waitingForRoster });
     const notice = pending.lines[0]!;
