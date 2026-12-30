@@ -26,6 +26,8 @@ export class StandInDoor implements ModelDoor {
   /** Happens before the door asks for the body, as the key and the writes do. */
   before: (() => unknown) | undefined;
   asked = 0;
+  choice: { readonly model: string; readonly level: string | null } | null = null;
+  chosen: ModelDoor["chosen"] = () => this.choice;
   terms: ModelDoor["terms"] = async () => {
     if (this.refuses.terms) throw this.refuses.terms;
     return {

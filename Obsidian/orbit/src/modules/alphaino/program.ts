@@ -4,7 +4,7 @@ import {
 } from "../../contracts/agent.ts";
 import { answerLength, chats, instructions, isTeamTurn, readingOf, readings, sendQuestion, turns, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
-import type { PartWork, PartWorker } from "../../contracts/crew.ts";
+import { askProgram, ownPi, piModelOf, type OwnPi, type PartWork, type PartWorker, type PiTools } from "../../contracts/crew.ts";
 import { contextLimits, packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier, type Reader, type Visibility } from "../../contracts/context.ts";
 import { notePath } from "../../contracts/docmodel.ts";
 import { fileRegister, registeredFiles, type FileRegister } from "../../contracts/document.ts";
@@ -21,10 +21,10 @@ import { screens, toast, type Words } from "../../ui/index.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
-import { partWorker, startPart, SWARM_TOOL } from "./part.ts";
+import { partWorker, startPart, SWARM_NEEDS_API, SWARM_TOOL } from "./part.ts";
 import { pictures, type Attached } from "./pictures.ts";
 import { questionFor, withQuestion, type Reading } from "./question.ts";
-import { talk, whyOf, type Ended, type Errand, type Talk, type ToolInvoke } from "./talk.ts";
+import { talk, truncateToolOutput, whyOf, type Ended, type Errand, type Talk, type ToolInvoke } from "./talk.ts";
 
 const MOST_READ = 60_000;
 /** Bytes by which the question may still grow, while the door waits, through what somebody types beside it. */
@@ -32,6 +32,7 @@ const ROOM = 4_000;
 const PATIENCE = 5_000;
 const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
 const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
+const PI_SYSTEM = "You are AlphainO, the agent that lives in Orbit, inside the person's own notes. Answer the question in the prompt, and call only the orbit_* tools offered to you when you need to read or change Orbit or ask the person.";
 
 const MODEL_TOOLS: readonly ToolSpec[] = [
   { name: "help", description: toolDefs.help.what.en, parameters: toolDefs.help.input.json },
@@ -116,7 +117,7 @@ function recordOwnChanges(stepsInput: readonly AgentStepChange[], outcome: Agent
 }
 
 /** `leaves`: asked at once before the text goes out, whether it may go as it is. */
-interface Question { readonly text: string; readonly leaves: () => boolean }
+interface Question { readonly text: string; readonly shared: boolean; readonly leaves: () => boolean }
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;
 function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
@@ -138,6 +139,7 @@ export class Program implements Driver {
   readonly #door: Only<ModelDoor>;
   readonly #answers: Only<Answering>;
   readonly #packer: Only<Packer>;
+  #ownItems: readonly Item<Record<never, never>, OwnPi>[] = [];
   readonly #starts = new Map<RunKey, { by: Speaker["by"]; request: Handoff["request"]; begin(): Promise<unknown> }>();
   /** The lines that stood in the discussions when the terms of this ask were looked at. */
   readonly #confirmed = new WeakMap<Ask, { readonly base: string; readonly sources: ReadonlyMap<string, string> }>();
@@ -157,6 +159,7 @@ export class Program implements Driver {
     this.#door = door;
     this.#answers = answers;
     this.#packer = packer;
+    context.defer(context.items(ownPi, items => { this.#ownItems = items; }));
     context.defer(context.items(toolStepsPoint, items => { this.#hasTools = items.length > 0; }));
     context.defer(context.modules(parts => {
       this.#operations.clear();
@@ -186,19 +189,35 @@ export class Program implements Driver {
     }, ask.wish)]]);
   }
 
-  async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
+  async #ownPi(): Promise<OwnPi | undefined> {
+    const [one, more] = this.#ownItems;
+    return one && !more ? one.load() : undefined;
+  }
+
+  async terms({ ask }: NewRequest, as: Reader, remote = false): Promise<Terms> {
     const { wish } = ask, door = await this.#door(), may = as.may(sendQuestion);
     if (!may.yes) throw cannot("rule", may.says);
     try {
-      const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
+      const selected = wish.model ? { model: wish.model, level: wish.thinking } : door.chosen();
+      const terms = selected && piModelOf(selected.model)
+        ? await (async () => {
+            const pi = await this.#ownPi();
+            if (!pi) throw cannot("unavailable");
+            const isRemote = remote || Boolean(ask.wish.at) || Boolean(this.#context.get(requests, ask.request)?.from);
+            return pi.terms(ask, { model: selected.model, thinking: wish.model ? wish.thinking : (wish.thinking ?? selected.level) }, isRemote);
+          })()
+        : await (async () => {
+            const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
+            return { model, thinking: level, account, destination, seal };
+          })();
       const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
       if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
       if (reading.chat) this.#confirmed.set(ask, this.#stamp(reading));
-      const terms = { model, thinking: level, account, destination, seal };
       this.#there.set(terms, there);
       return terms;
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
+      if (error.detail && typeof error.detail === "object" && "cannot" in error.detail) throw error;
       throw cannot(error.code === "too-long" ? "too-long" : whyOf(error.code) === "limit" ? "limit" : "unavailable", error.says);
     }
   }
@@ -251,6 +270,7 @@ export class Program implements Driver {
       const personal = !this.#sharedAnswer(handoff, readingShared) && this.#context.look(as.speaker ?? as).readPrivate() ? this.#context.setting(instructions) : "";
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
+        shared: readingShared,
         leaves: () => {
           if ((privateRead && visibleToOthers) || !this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;
           const outgoing = privateRead ? { ...sent, hasPrivate: true } : sent;
@@ -446,7 +466,13 @@ export class Program implements Driver {
           recordOwnChanges(parsed.steps, outcome, ownChanged);
           return { text: JSON.stringify(outcome), isError: outcome.state === "failed" || outcome.state === "declined" };
         }
-        case "swarm": return startPart(handoff.crew, call.input);
+        case "swarm": {
+          const target = typeof call.input["agent"] === "string" ? call.input["agent"].trim() : "";
+          if (piModelOf(handoff.terms.model) && (!target || target === BUILT_IN || target === "pi")) {
+            return { text: JSON.stringify({ error: SWARM_NEEDS_API.code, message: SWARM_NEEDS_API.says.en }), isError: true };
+          }
+          return startPart(handoff.crew, call.input);
+        }
         case "ask": {
           const raw = call.input;
           const question = typeof raw["question"] === "string" ? raw["question"].trim() : "";
@@ -490,6 +516,48 @@ export class Program implements Driver {
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
   async #ask(handoff: Handoff, attached: readonly Attached[], hasTools: boolean, invoke: Errand["invoke"], question: (me: Speaker) => Promise<Question | { readonly why: Why }>, say: (whole: string) => void): Promise<Ended> {
     const { request, run, terms: { seal, model, thinking }, ask: { digest: revision }, signal } = handoff, { work } = this.#context;
+    const compose = () => work.run({ lane: "now", signal }, question).catch((error: unknown) => {
+      if (!(error instanceof Refusal)) this.#report(error);
+      return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
+    });
+    if (piModelOf(model)) {
+      const pi = await this.#ownPi();
+      if (!pi) return { why: "unavailable" };
+      const first = await compose();
+      if ("why" in first) return first;
+      let calls = 0;
+      const offered = handoff.crew ? [...MODEL_TOOLS, SWARM_TOOL] : MODEL_TOOLS;
+      const tools: PiTools | null = hasTools && invoke ? {
+        offered,
+        invoke: async (call, toolSignal) => {
+          const taskId = ++calls;
+          const result = await invoke({ operation: call.name, input: call.input, exchangeId: `pi:${taskId}`, taskId }, toolSignal);
+          const allowed = await work.run({ lane: "now", signal }, me => this.#may(me, handoff, first.shared)).catch(() => false);
+          if (!allowed) return { why: "rule" };
+          const check = await compose();
+          if ("why" in check) return check;
+          if (!check.leaves()) return { why: "changed" };
+          return { text: truncateToolOutput(result.text), isError: result.isError };
+        },
+      } : null;
+      return pi.answer({
+        handoff,
+        says: PI_SYSTEM,
+        tools,
+        ...attached.length && { pictures: attached.length },
+        may: me => this.#may(me, handoff, first.shared) && me.may(askProgram, { request, run }).yes,
+        question: async () => {
+          const next = await compose();
+          if ("why" in next) return next;
+          if (!next.leaves()) return { why: "changed" };
+          return {
+            text: next.text,
+            ...attached.length && { pictures: attached.map(({ data, mimeType }) => ({ data, mimeType })) },
+          };
+        },
+        say,
+      });
+    }
     let now: Talk | undefined, leaving = "";
     const door = await this.#door();
     const answer = await door.open({ request, seal, signal, model, pictures: attached.length, level: thinking ?? undefined, reply: message => now?.reply(message) }).catch((error: unknown) => {
@@ -499,10 +567,6 @@ export class Program implements Driver {
     if (typeof answer === "string") return { why: answer };
     const send = async (event: Extract<Taken, { kind: "send" }>): Promise<void> => {
       leaving = event.exchangeId;
-      const compose = () => work.run({ lane: "now", signal }, question).catch((error: unknown) => {
-        if (!(error instanceof Refusal)) this.#report(error);
-        return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
-      });
       const first = await compose();
       if ("why" in first) return now?.stop(first.why);
       if (leaving !== event.exchangeId) return;
