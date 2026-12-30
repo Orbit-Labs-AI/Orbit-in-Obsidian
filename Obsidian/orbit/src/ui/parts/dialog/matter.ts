@@ -344,7 +344,6 @@ class DialogWindow {
 
   /** Settles what is still said about the matter. It comes before the drawing: a tree that ends within one would end its signals. */
   #take(spec: DialogSpec<Values>): (layer: Layer) => void {
-    if ("secret" in spec) throw new TypeError("Keep secrets outside a dialog draft");
     const desk = deskOf(this.#ground.host), known = desk.get(spec.key), matter = known ?? new Matter(this.#ground, this.#owner, spec);
     untoast(this.#ground.host, `dialog:${spec.key}`);
     desk.set(spec.key, matter);

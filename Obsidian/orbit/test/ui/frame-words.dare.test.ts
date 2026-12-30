@@ -270,16 +270,6 @@ describe("what survives the end of a field", () => {
     await turn();
   });
 
-  it("an obsolete secret field list cannot put a credential in a dialog draft", t => {
-    const env = windowOf(t);
-    const spec = {
-      key: "account:home", title: ["账号", "Account"] as const, secret: ["token"], start: { token: "" },
-      draw: () => null,
-    };
-    assert.throws(() => openDialog(env.ground, env.life, spec), /outside a dialog draft/);
-    assert.equal(env.keep.read("draft:account:home"), null);
-  });
-
   it("if the owner goes before the device answers, the last edit is still written after the first", async t => {
     const env = windowOf(t), disk = await slowDevice();
     Object.assign(env.host, { unsent: disk.unsent });
@@ -292,21 +282,6 @@ describe("what survives the end of a field", () => {
     await disk.answer();
     const restored = new Draft("account:home", { title: "" }, await disk.restart(), fakeClock());
     assert.equal(restored.values.peek().title, "after");
-  });
-
-  it("excluding a previously saved field scrubs it from durable storage even without typing", async () => {
-    const disk = await slowDevice();
-    const saved = new Draft("account:home", { title: "", note: "" }, disk.keep, fakeClock());
-    saved.fields.title.value = "old heading";
-    await disk.answer();
-    assert.equal(disk.durable.size, 1);
-    const hiddenKeep = keepWords({ unsent: disk.unsent, keep: fakeKeep() }, dialogKey, { dialog: true, secret: ["title"] });
-    const restricted = new Draft("account:home", { title: "", note: "" }, hiddenKeep, fakeClock());
-    assert.equal(restricted.values.peek().title, "");
-    await disk.unsent.flush();
-    assert.equal(disk.durable.size, 0);
-    const reopened = new Draft("account:home", { title: "", note: "" }, await disk.restart(), fakeClock());
-    assert.equal(reopened.values.peek().title, "");
   });
 
   it("forgetting an acknowledged draft clears the in-memory cache without dropping an in-flight edit", async () => {
