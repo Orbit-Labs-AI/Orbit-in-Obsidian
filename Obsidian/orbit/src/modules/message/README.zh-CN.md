@@ -4,6 +4,8 @@
 
 消息板保存你和你的 Agent 在笔记或条目之外写给对方的话，以及 Orbit 自己发布的工作区提醒（[契约](../../contracts/message.ts)）。“谁能读”和“启动谁”彼此分开：只有由人明确点选（在**收件人**中选中且未点**不请求它，只留下名字**，或在正文引用与代码之外用 `@` 选中）并点击**发送**的 Agent 才会在本机或通过签名异地投递开始工作，回复显示在消息下方。已读和收起标记与收件箱共用 `inbox.marks`（通过 `markOf` 和 `readMarkState`），因此多台设备上的状态保持一致。
 
+在团队空间写消息时，`askReply` 指明请谁回复，`with` 指明邀请哪些成员或 Agent 共同发送。两组人都能阅读消息。这两项选择都不会启动 Agent，也不会直接添加署名。每位受邀者都须亲自确认。设备上的草稿保留正文、收件人、标题和显示天数，不保留这两项选择。
+
 | 文件 | 作用 |
 | --- | --- |
 | `index.ts` | 注册操作（`message.create`、`message.create-from-orbit`、`message.get`、`message.list`、`message.withdraw`、`message.open`、`message.set-draft`、`message.confirm-co-sender`、`message.got-it`、`message.ask-people`、`message.end-waiting`）、消息板（`message.board`）、写消息弹窗（`message.new`）、笔记块（`message.block`）、详情条目（`message.item`）和收件箱供给（`message.waiting`） |
@@ -17,7 +19,7 @@
 | `compose.ts` | 使用 `draftOf` 打开通用 Markdown 编辑器，将指定收件人的问题与普通消息草稿分开保存，恢复收件人、标题和显示天数；发送前通过 `mention` 预览读者和将被启动的 Agent（支持修改模型、思考程度和不启动它），经 `mention` 发出显式唤醒请求；只报告已知的送达情况，不声称对方已读 |
 | `recipients.ts` | 汇集个人收件人（你的 Agent 和自己）以及团队收件人（不含 Agent 的所有成员、成员和具体 Agent，附带远程设备 `place` 信息）；选择器已移除 `agents-of` 通配项，同时保持旧记录可读 |
 | `board.ts` | 消息板视图：与收件箱共用已读标记的 Orbit 版本更新、按天分组、“我写的”和“已收起”分组（默认折叠，除非折叠后看不到任何消息）、等待与未读筛选、搜索（含已不在消息板上显示的历史消息）及键盘操作 |
-| `item.ts` | 对接 `detail.items`，在通用详情弹窗中打开消息，展示完整 Markdown 正文、关联的笔记/任务/决策、已确认的共同发送者、“知道了”、等待状态以及快捷操作 |
+| `item.ts` | 对接 `detail.items`，在通用详情弹窗中打开消息，展示完整 Markdown 正文、关联的笔记/任务/决策、已确认的共同发送者、“知道了”、等待状态，以及发送者请人回复的操作 |
 | `words.ts` | 双语文本、按天分组、Orbit 设备署名以及旧版记录 `asWritten` 的原样展示 |
 | `old.ts`、`old-format.ts` | 通过 `message.old` 导入通知与收件人记录。[通知模块](../notify/old.ts)提供当前设备上的个人版报告与旧设置。 |
 
