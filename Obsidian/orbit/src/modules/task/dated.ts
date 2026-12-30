@@ -33,7 +33,7 @@ export const datedTasks = (work: Work): DatedSource => ({
       found.push({
         item: row.key, sort: row.due || !row.start ? "due" : "start", day, time: null, title: row.title,
         under: parent ?? project?.name ?? null, project: project?.key ?? null, mark: row.status, over,
-        private: row.$.private, ...(row.repeat && row.due && !over && { repeat: row.repeat }), mine: solo || isUpTo(rights(context, look, look.by, row).held, look.by.person), revision: row.$.revision,
+        private: row.$.private, ...(row.repeat && row.due && !over && { repeat: row.repeat }), mine: solo || isUpTo(rights(context, look, look.by, row, false, work.identity).held, look.by.person), revision: row.$.revision,
       });
     }
     return found;

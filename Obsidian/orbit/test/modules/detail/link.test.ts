@@ -16,7 +16,7 @@ import { readLink } from "../../../src/ui/index.ts";
 import { linesOf } from "../../../src/ui/shell/ways.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device as TeamDevice } from "../task/fixture.ts";
+import { Device as TeamDevice, proven } from "../task/fixture.ts";
 
 interface DrawnComment {
   readonly on?: Key;
@@ -36,6 +36,7 @@ async function openMember(world: World, person: string, options: { readonly with
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ draw: drawComment, privacy: () => "shared" }) }) },
+    proven(person),
   ];
   const device = new TeamDevice(world, mods, person, { privacy: { tell() {} } });
   const setup = device.setup();

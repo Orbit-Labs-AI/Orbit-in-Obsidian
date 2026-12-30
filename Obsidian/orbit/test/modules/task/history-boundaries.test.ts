@@ -5,7 +5,8 @@ import { createTask, getDescription, getTask, submitTask, taskItem, tasks, updat
 import { agentEntry, contract, implement, resolveConflict, undo, type Act, type AgentEntry, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { World } from "../../kit/world/world.ts";
-import { Device, only, taskModules, two } from "./fixture.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { Device, only, proofSeat, taskModules, two } from "./fixture.ts";
 
 async function pair(t: TestContext, first = {}) {
   const scene = await two(first);
@@ -133,8 +134,8 @@ test("choosing the submission in an offline status conflict preserves the submit
   }
 });
 
-test("an imported task without an author is not credited to the importer, and a known author survives", async t => {
-  const world = new World(35), device = new Device(world, taskModules, "gh-importer");
+test("an imported task credits neither the importer nor an unconfirmed earlier author, while its recorded time survives", async t => {
+  const world = new World(35), device = new Device(world, [...taskModules, proofSeat("gh-importer", proofStandIn("unproven"))], "gh-importer");
   const orbit = await device.open(), { me, store } = orbit;
   t.after(() => device.close());
   await world.finish(orbit.part("task").start());
@@ -151,7 +152,7 @@ test("an imported task without an author is not credited to the importer, and a 
     const { out } = await world.finish(me.call(listChanges, { item }));
     assert.equal(out.changes.length, 1);
     assert.equal(out.changes[0]?.act, act);
-    assert.equal(out.changes[0]?.by?.person ?? null, by?.person ?? null);
+    assert.equal(out.changes[0]?.by ?? null, null);
     assert.equal(out.changes[0]?.at, at ?? null);
     assert.equal((await world.finish(me.call(getTask, { task: item }))).out.said, null);
   }

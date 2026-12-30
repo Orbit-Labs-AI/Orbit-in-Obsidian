@@ -3,6 +3,7 @@ import type { Project } from "../../../src/contracts/project.ts"
 import type { Task } from "../../../src/contracts/task.ts"
 import type { Look } from "../../../src/kernel/index.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Asking } from "../../../src/modules/board/tasks.ts"
+import { proofStandIn } from "../../../src/shared/record-proof.ts"
 
 export interface Raw {
   readonly id: string; readonly title: string; readonly status: string; readonly kind?: string; readonly priority?: string; readonly project?: string; readonly parent?: string
@@ -34,7 +35,7 @@ export function reading(from: Data, me = from.workspace.me, change: (rows: Task[
   const usable = from.tasks.filter(one => (one.kind ?? "task") === "task" && states.has(one.status) && !seen.has(one.id) && seen.add(one.id))
   const ends = new Map(usable.map(one => [`task:${one.id}`, one.completed]))
   const look = { get: (_of: unknown, key: string) => ({ key }), fate: () => "here", wrote: (_of: unknown, key: string, field: string) => stamp(me, field === "status" ? `${ends.get(key) ?? "2026-10-01"}T08:00:00Z` : "2026-10-01T00:00:00Z") } as unknown as Look
-  const asking: Asking = { look, me, device: "mac", workspace: from.workspace.solo ? "solo" : "team", today: from.today }
+  const asking: Asking = { look, me, device: "mac", workspace: from.workspace.solo ? "solo" : "team", today: from.today, identity: { proof: proofStandIn("proven") } }
   const rows = change(usable.map(one => recordOf(one, from))), tasks = new Tasks(rows, asking), known = knownIn(tasks.items, me, asking.workspace)
   const names = new Map([...from.people, ...from.agents].map(one => [one.id, one.name]))
   const source = sourceOf({ say: name => name.en, person: one => names.get(valueOf(one)) ?? valueOf(one), projects: projectsOf(from), known }, asking)

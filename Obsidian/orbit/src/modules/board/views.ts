@@ -8,10 +8,11 @@ import { tasks, type TaskKey } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { privateWords } from "../../shared/private.ts"
 import { identities } from "../../shared/held.ts"
+import { isMakerStamp, type ProofReads } from "./proof.ts"
 import { forWorkspace, stripSearch } from "./looks.ts"
 import type { NoteFiles } from "./notes.ts"
 
-export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
+export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string; readonly identity?: ProofReads | null | undefined }
 export type Saved = SavedView | OwnSavedView
 
 const LIST = { layout: "list" }
@@ -68,11 +69,14 @@ export const unsupportedIn = ({ layout, swimlane }: BoardView, guests: readonly 
   ...swimlane && layout !== "columns" ? [MISSING["swimlane"]!] : [],
 ]
 
-const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device, { old: true })(row.$.made.by.person, row.$.made)
+const madeBy = (row: SavedView, by: By, workspace: "solo" | "team", me: string, device: string): boolean =>
+  workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device, { old: true })(row.$.made.by.person, row.$.made)
+const isMaker = (row: SavedView, by: By, { workspace, me, device, identity }: ViewContext) =>
+  madeBy(row, by, workspace, me, device) && (workspace === "solo" || isMakerStamp(row.$.made, workspace, identity, Boolean(row.$.private)))
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
 export const mayChangeView: MayChange<typeof views> = (change, by) => recordAccess(
-  change.is === "create" || isMaker(change.before, by, { workspace: by.solo ? "solo" : "team", me: by.person, device: by.device })
+  change.is === "create" || madeBy(change.before, by, by.solo ? "solo" : "team", by.person, by.device)
 )
 export function savedViews(look: Look, context: ViewContext, of = "task", includeOwn = true): { readonly own: readonly Saved[]; readonly shared: readonly SavedView[] } {
   const all = [...look.all(views, includeOwn ? undefined : "shared")].filter(row => row.of === of)

@@ -8,7 +8,7 @@ import { mount } from "../../../src/ui/mount.ts"
 import type { Child } from "../../../src/ui/index.ts"
 import { domHost } from "../../ui/dom-host.ts"
 
-const boardOn = (layout: string) => ({ alone: true, layout: { value: layout }, commentCounts: { value: new Map() }, fields: { value: [] }, today: { value: "2026-12-30" } }) as unknown as Board
+const boardOn = (layout: string) => ({ alone: true, layout: { value: layout }, commentCounts: { value: new Map() }, fields: { value: [] }, today: { value: "2026-12-30" }, proofOf: () => ({ state: "proven", device: null, deviceName: null, signer: null, person: null }) }) as unknown as Board
 const item = { key: "task:one", status: "todo", waiting: [{ on: "start", day: "2027-01-04" }], subtasks: { all: 0, done: 0 }, row: { repeat: null, due: null, $: { open: [] } } } as unknown as Item
 const says = (draw: () => Child) => {
   const env = domHost()

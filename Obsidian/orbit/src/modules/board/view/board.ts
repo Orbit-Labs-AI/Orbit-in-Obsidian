@@ -2,7 +2,7 @@ import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, copyLinkMenu, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { ensureFile, type FileKey } from "../../../contracts/document.ts"
-import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
+import { identityChanged, identityReads, type IdentityReads, type RecordProof } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { createTask, deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
@@ -20,6 +20,7 @@ import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { placeBeyond, placed, placeOf, type Place } from "../belongs.ts"
 import { awayNote, noteFiles, type NoteFiles } from "../notes.ts"
 import { builtins, viewOf } from "../views.ts"
+import { stampProof as proofOfStamp, taskProof, type ProofReads } from "../proof.ts"
 import { titled } from "./belongs.ts"
 import { Opened, type Back } from "./opened.ts"
 
@@ -98,6 +99,9 @@ export class Board {
   readonly #rights = state(0)
   readonly #identity = state<IdentityReads | undefined>(undefined)
   readonly #identityTick = state(0)
+  #proof = new WeakMap<Item, RecordProof>()
+  #proofIdentity: ProofReads | undefined
+  #proofTick = -1
   readonly #device: string
   /** Sends what a person does, with the press by which he did it. */
   readonly send: Send
@@ -119,7 +123,7 @@ export class Board {
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     const initialInput = input === null ? undefined : (input ?? (screen.input as BoardInput | undefined))
-    const opened = this.opened = new Opened(stay, life, this.send, device, initialInput, screen)
+    const opened = this.opened = new Opened(stay, life, this.send, device, initialInput, screen, () => this.#identity.value)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.phone = derived(() => host.hands.value.form === "phone")
@@ -224,6 +228,7 @@ export class Board {
       stay.on(identityChanged, () => {
         if (life.ended) return
         this.#identityTick.value += 1
+        this.#proof = new WeakMap()
         if (this.chosen.peek().size > 0) this.chosen.value = new Set()
       })
     }
@@ -237,21 +242,23 @@ export class Board {
     life.effect(() => life.on(ground.win.value, "focus", day))
 
     life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
-    let before: Tasks | undefined, beforeKey = "", beforeProjects: readonly Project[] | null = null, beforeDeleted: ReadonlyMap<string, DeletedPlace> | undefined
+    let before: Tasks | undefined, beforeKey = "", beforeProjects: readonly Project[] | null = null, beforeDeleted: ReadonlyMap<string, DeletedPlace> | undefined, beforeIdentity: ProofReads | undefined
     this.tasks = derived(() => {
       const rights = this.#rights.value
       const tiesTick = changed.value
       const rawProjects = this.#projects.value
       const rows = this.rows.value
+      const identity = this.#identity.value, identityTick = this.#identityTick.value
       if (!rows) return null
       const deleted = this.deleted.value.places
-      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted }
+      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted, identity, identityTick }
       if (shared && rawProjects) return before = shared.tasks(rows, rawProjects, asking, before)
-      const key = `${asking.workspace}|${asking.me}|${asking.device}|${asking.today}|${rights}|${tiesTick}`
-      const reuse = before && beforeKey === key && sameRefs(beforeProjects, rawProjects) && sameDeleted(beforeDeleted, deleted)
+      const key = `${asking.workspace}|${asking.me}|${asking.device}|${asking.today}|${rights}|${tiesTick}|${identityTick}`
+      const reuse = before && beforeKey === key && beforeIdentity === identity && sameRefs(beforeProjects, rawProjects) && sameDeleted(beforeDeleted, deleted)
       beforeKey = key
       beforeProjects = rawProjects
       beforeDeleted = deleted
+      beforeIdentity = identity
       return before = reuse ? before!.next(rows, asking) : new Tasks(rows, asking, before)
     })
     let named: readonly Project[] = []
@@ -360,6 +367,21 @@ export class Board {
       identity: this.#identity.value,
       nameOf,
     })
+  }
+  proofOf(item: Item): RecordProof {
+    const identity = this.#identity.value, tick = this.#identityTick.value
+    if (this.#proofIdentity !== identity || this.#proofTick !== tick) {
+      this.#proof = new WeakMap()
+      this.#proofIdentity = identity
+      this.#proofTick = tick
+    }
+    let found = this.#proof.get(item)
+    if (!found) this.#proof.set(item, found = taskProof(this.stay, item.row, { workspace: this.stay.workspace.kind, identity }))
+    return found
+  }
+  stampProof(stamp: Parameters<typeof proofOfStamp>[0], isPrivate: boolean): RecordProof {
+    void this.#identityTick.value
+    return proofOfStamp(stamp, { workspace: this.stay.workspace.kind, private: isPrivate, identity: this.#identity.value })
   }
   authorWords(input: AuthorInput): Words {
     return authorLabel(this.author(input))

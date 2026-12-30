@@ -1,7 +1,7 @@
 import { taskKind, type BoardField, type ShownField } from "../../../contracts/board.ts"
 import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { asWritten, dayWords, EditableWord, fill, h, PriorityMark, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
+import { asWritten, dayWords, EditableWord, fill, h, needsUnprovenSign, PriorityMark, ProofMark, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import type { Board, EditField, Row } from "./board.ts"
 import { slipOf, stateWord } from "./change.ts"
@@ -40,6 +40,11 @@ export function about(board: Board, item: Item, weekday = true): Child {
 function cell(board: Board, item: Item, field: BoardField, dense: boolean): Child {
   if (field === "status") return stateWord(board, item)
   if (field === "waits") return about(board, item)
+  if (field === "askedBy") {
+    const value = says.askedBy(board, item), proof = board.proofOf(item)
+    if (!needsUnprovenSign(proof)) return value && sentence(value, {})
+    return sentence(["{value} {sign}", "{value} {sign}"], { value: value ?? noneOf(board, "askedBy"), sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) })
+  }
   const value = field === "due" ? dueOf(item, board.today.value, dense).said : field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
   /** Nothing points at a word there, so an empty one is left out instead of waiting unseen; it can be set in the task. */
   if (!value && board.phone.value) return null
