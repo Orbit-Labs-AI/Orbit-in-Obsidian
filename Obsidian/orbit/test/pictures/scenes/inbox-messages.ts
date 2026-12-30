@@ -47,7 +47,12 @@ export default async function inboxMessages(stage: Stage): Promise<void> {
     wide += SIDE - at.width;
   }
   const inboxRect = await stage.fit(INBOX, SIDE, height);
-  await stage.hand.run((sel: string) => { const el = document.querySelector<HTMLElement>(sel); if (el) el.scrollTop = 0; }, INBOX);
+  await stage.hand.run((sel: string) => {
+    const el = document.querySelector<HTMLElement>(sel);
+    if (el) el.scrollTop = 0;
+    for (const handle of document.querySelectorAll<HTMLElement>(".workspace-leaf-resize-handle")) handle.style.display = "none";
+  }, INBOX);
+  await stage.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 700, y: 420 });
   await stage.still();
   await stage.shot("inbox-messages-inbox", inboxRect);
 
@@ -96,10 +101,20 @@ async function mentioning(stage: Stage, path: string): Promise<number> {
   await stage.command("orbit:comment.open-new");
   await stage.hand.until("the comment", () => document.activeElement?.closest(".orbit-composer"));
   await stage.hand.type(stage.say("方法一节请 @", "For the methods, please @"));
-  await stage.hand.until("the list of names", (list: string) => document.querySelectorAll(list + " .suggestion-item").length > 6, LIST);
+  const listShown = (list: string) => [...document.querySelectorAll<HTMLElement>(list + " .suggestion-item")].filter(one => one.getClientRects().length > 0).length > 6;
+  await stage.hand.until("the list of names", listShown, LIST);
   await stage.still();
   const list = await stage.rect(LIST), height = await stage.clear(INNER, list.y + list.height + 16);
   await stage.size(INNER, height);
+  await stage.still();
+  await stage.hand.run(() => {
+    for (const card of document.querySelectorAll<HTMLElement>(".orbit-toast-card, .orbit-coach-card, .notice")) {
+      const buttons = [...card.querySelectorAll<HTMLElement>("button")];
+      (buttons.find(one => /^(?:关闭|Close)$/.test(one.getAttribute("aria-label") ?? "")) ?? buttons.at(-1))?.click();
+    }
+  });
+  await stage.still();
+  await stage.hand.until("the list of names stays", listShown, LIST);
   await stage.shot("inbox-messages-mention", { x: 0, y: 0, width: INNER, height }, true);
   return height;
 }

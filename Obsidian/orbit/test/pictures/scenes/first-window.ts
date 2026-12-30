@@ -31,6 +31,7 @@ async function cleanFirstStart(stage: Stage, mobile: boolean, width: number, hei
   let appearance: Record<string, unknown> = { showRibbon: false, theme: "moonstone" };
   try { appearance = { ...appearance, ...JSON.parse(await readFile(appearancePath, "utf8")) }; } catch {}
   appearance["cssTheme"] = "";
+  appearance["showInlineTitle"] = true;
   await writeFile(appearancePath, JSON.stringify(appearance));
   await stage.hand.run(async (profile: string) => {
     const { plugins, workspace } = (window as any).app, plugin = plugins.plugins.orbit;
