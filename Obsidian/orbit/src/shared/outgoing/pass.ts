@@ -64,6 +64,8 @@ export function runSinglePass(
     return wellFormed(cleaned.text);
   };
 
+  const settled = (from: number, to: number): boolean => sortedSpansOverlap(resolvedSpans, from, to);
+
   const addCut = (cut: Cut): boolean => {
     if (cut.from < 0 || cut.to > source.length || cut.from > cut.to) return false;
     if (cut.from === cut.to && cut.insert === "") return false;
@@ -184,7 +186,8 @@ export function runSinglePass(
   const seenDefs = new Set<string>();
   for (const block of tree.blocks()) {
     if (block.kind !== "linkDefinition") continue;
-    if (tree.locate(block).from < skipUntil) continue;
+    const blockLoc = tree.locate(block);
+    if (blockLoc.from < skipUntil || settled(blockLoc.from, blockLoc.to)) continue;
     const key = normalizeRefLabel(block.label);
     const isPrimary = !seenDefs.has(key);
     seenDefs.add(key);
@@ -203,6 +206,7 @@ export function runSinglePass(
   }
 
   const handleVaultLink = (from: number, to: number, ref: NoteRef, words: string, fallbackWords: string) => {
+    if (settled(from, to)) return;
     const dest = ways?.link?.(ref) ?? null;
     if (dest !== null) {
       addCut({
@@ -221,6 +225,7 @@ export function runSinglePass(
   };
 
   const handleAttachment = (from: number, to: number, ref: FileRef, embed: boolean) => {
+    if (settled(from, to)) return;
     const dest = ways?.along?.(ref) ?? null;
     if (dest !== null) {
       files.push({ ref, to: dest });
@@ -236,6 +241,7 @@ export function runSinglePass(
   };
 
   const handleEmbed = (from: number, to: number, ref: NoteRef, containerPrefix: string) => {
+    if (settled(from, to)) return;
     const key = refKey(ref);
     const noteOnlyKey = ref.note ? refKey({ note: ref.note, heading: null, block: null }) : "";
     const isCycle = ancestors.has(key) || (!ref.heading && !ref.block && !!noteOnlyKey && ancestors.has(noteOnlyKey));
@@ -324,6 +330,11 @@ export function runSinglePass(
 
     for (const tok of tokens) {
       if (tok.from < start || tok.to > activeEnd || tok.from < tokenSkipUntil || tok.from < skipUntil) continue;
+      if (settled(tok.from, tok.to)) {
+        claimedSpans.push(tok);
+        tokenSkipUntil = Math.max(tokenSkipUntil, tok.to);
+        continue;
+      }
       if (tok.kind === "code" || tok.kind === "formula") {
         claimedSpans.push(tok);
         tokenSkipUntil = Math.max(tokenSkipUntil, tok.to);
@@ -518,6 +529,7 @@ export function runSinglePass(
         continue;
       }
     } else if (block.kind === "linkDefinition") {
+      if (settled(loc.from, loc.to)) continue;
       const cls = classifyTarget(block.address, false);
       if (cls.kind === "web") {
         if (block.title === "card" || block.title === "nocard") {

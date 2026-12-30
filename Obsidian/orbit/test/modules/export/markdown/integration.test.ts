@@ -841,6 +841,26 @@ test("export.markdown: real export keeps prose that holds scheme words and still
   assert.doesNotMatch(local.texts[0]!.text, /file:|Users|obsidian:|zotero:|vscode/i);
 });
 
+test("export.markdown: a picture sent along is not listed as unreadable after its link is rewritten, even from a private note", { tags: ["export.markdown", "export.redact"] }, async () => {
+  const notes = new Map([["Private/我的私人笔记.md", "# 笔记\n\n![[good-pic.png|good-pic]]\n\n![[missing.png]]\n"]]);
+  const binaries = new Map([["good-pic.png", tinyPng]]);
+  const source: MarkdownSource = {
+    language: "zh", vault: "Vault", breaks: false,
+    shared: () => true,
+    privatePath: path => path.startsWith("Private/"),
+    sharedTarget: path => !path.startsWith("Private/"),
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: target => target === "good-pic.png" ? "good-pic.png" : null,
+    asset(path) { const bytes = binaries.get(path); return bytes ? { bytes: bytes.length, read: async () => bytes } : null; },
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Private/我的私人笔记.md")], "我的私人笔记", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.deepEqual(out.files.map(file => file.to), ["我的私人笔记.assets/good-pic.png"]);
+  assert.match(out.texts[0]!.text, /!\[good-pic\]\(.*good-pic\.png\)/);
+  assert.deepEqual(out.missing, ["missing.png"]);
+});
+
 test("export.markdown: real export strips Windows backslash paths and encoded local URIs behind a scheme word", { tags: ["export.markdown"] }, async () => {
   const lines = [
     "file:C:\\Users\\ann",
