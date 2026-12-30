@@ -24,9 +24,7 @@
   },
   "ends": {
     "src/main.ts": 1,
-    "src/modules/detail/desk.ts": 2,
     "src/modules/export/pdf/engine.ts": 1,
-    "src/modules/git/runtime.ts": 2,
     "src/modules/mention/convert/index.ts": 1,
     "src/modules/mention/index.ts": 5,
     "src/ui/editor-fields.ts": 2,
