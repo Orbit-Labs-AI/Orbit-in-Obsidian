@@ -7,7 +7,7 @@ import { answering, type Answering, type Draft } from "../../contracts/answer.ts
 import type { PartWork, PartWorker } from "../../contracts/crew.ts";
 import { contextLimits, packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier, type Reader, type Visibility } from "../../contracts/context.ts";
 import { notePath } from "../../contracts/docmodel.ts";
-import { registeredFiles } from "../../contracts/document.ts";
+import { fileRegister, registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
@@ -145,6 +145,7 @@ export class Program implements Driver {
   readonly #operations = new Map<string, AnyOperation>();
   readonly #drawn = new WeakSet<Handoff>();
   #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
+  #registers: readonly Item<Record<never, never>, FileRegister>[] = [];
   readonly #toldUnkeptSources = new Set<string>();
   #hasTools = false;
   /** The run at work on this device; a part belongs to it and is judged by its guards. */
@@ -168,6 +169,7 @@ export class Program implements Driver {
       }
     }));
     context.defer(context.items(privacy, items => { this.#classifiers = items; }));
+    context.defer(context.items(fileRegister, items => { this.#registers = items; }));
   }
   static async open(context: Context): Promise<Program> {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
@@ -376,14 +378,19 @@ export class Program implements Driver {
   }
 
   async #hidden(address: string, path: string | undefined, rowPrivate: boolean): Promise<boolean> {
-    if (rowPrivate || !path || !this.#classifiers.length) return true;
+    if (rowPrivate || !path) return true;
+    const teamNote = this.#context.workspace.kind === "team", keyed = address.startsWith("file:");
+    const registerItem = this.#registers[0];
+    const register = registerItem ? registerItem.code ?? await registerItem.load().catch(() => undefined) : undefined;
+    if (!keyed && register?.privacy(path, this.#context) !== "shared") return true;
     for (const item of this.#classifiers) {
       if (!item.code) {
         try { await item.load(); } catch { return true; }
       }
       let visibility: Visibility;
       try { visibility = await (item.code?.classify(address as Key, path) ?? "private"); } catch { return true; }
-      if (visibility !== "shared") return true;
+      if (visibility === "private") return true;
+      if (keyed ? visibility !== "shared" : (teamNote && item.id !== "document.privacy" && visibility === "unknown")) return true;
     }
     return false;
   }
@@ -396,8 +403,10 @@ export class Program implements Driver {
     const norm = (one: string) => one.normalize("NFC");
     const askedFile = found.file ? fileKeyOf(found.file) : undefined;
     const askedPath = found.path ? notePath(found.path) : undefined;
-    let row = askedFile ? rows.find(one => one.file === askedFile) : undefined;
-    if (!row && askedPath) row = rows.find(one => norm(one.path) === norm(askedPath)) ?? rows.find(one => one.path.toLowerCase() === askedPath.toLowerCase());
+    const match = (list: typeof rows) => askedFile
+      ? list.find(one => one.file === askedFile)
+      : askedPath ? list.find(one => norm(one.path) === norm(askedPath)) ?? list.find(one => one.path.toLowerCase() === askedPath.toLowerCase()) : undefined;
+    const row = match(rows.filter(one => !one.gone)) ?? match(rows);
     const address = row?.file ?? askedFile ?? askedPath;
     if (!address) return;
     const path = row?.path ?? (address.startsWith("file:") ? undefined : address);

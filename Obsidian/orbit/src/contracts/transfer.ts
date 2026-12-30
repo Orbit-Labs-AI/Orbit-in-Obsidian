@@ -409,7 +409,7 @@ export const transferModule = contract({
   },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
-    zh: "用 transfer.inspect 查看旧版插件，用 transfer.open 打开切换窗口。",
-    en: "Use transfer.inspect to check legacy plugins and transfer.open to open the switch dialog.",
+    zh: "用 transfer.inspect 查看旧版插件。",
+    en: "Use transfer.inspect to check legacy plugins.",
   },
 });

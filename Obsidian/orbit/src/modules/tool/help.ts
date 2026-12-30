@@ -1,4 +1,4 @@
-import { getHelp, skillTexts, type SkillTexts } from "../../contracts/tool.ts";
+import { getHelp, outsideRefusals, skillTexts, type SkillTexts } from "../../contracts/tool.ts";
 import type { Context, Eye, Language, Of } from "../../kernel/index.ts";
 import { guideAccess, type GuideWhenEnv } from "../../shared/guide/index.ts";
 import { loadGuideBody, loadGuideMeta } from "../../ui/guide-pack.ts";
@@ -134,9 +134,14 @@ export function createHelpHandler(context: Context, catalogue: Catalogue) {
         return paginate(msg, part);
       }
       if (exact.hidden === "not-readable") {
-        const msg = language === "zh"
-          ? `${exact.operation.id}（${exact.operation.name.zh}）会打开页面、笔记或设置，Agent 不能通过 read 调用它。`
-          : `${exact.operation.id} (${exact.operation.name.en}) opens a page, note or setting, so an agent cannot call it through read.`;
+        const opens = (exact.operation as { readonly opens?: string }).opens;
+        const msg = opens !== undefined
+          ? (language === "zh"
+            ? `${exact.operation.id}（${exact.operation.name.zh}）会打开页面、笔记或设置，Agent 不能通过 read 调用它。`
+            : `${exact.operation.id} (${exact.operation.name.en}) opens a page, note or setting, so an agent cannot call it through read.`)
+          : (language === "zh"
+            ? `${exact.operation.id}（${exact.operation.name.zh}）不能由 Agent 通过 read 调用：${outsideRefusals["read-side-effect"].zh}。`
+            : `${exact.operation.id} (${exact.operation.name.en}) cannot be called by an agent through read: ${outsideRefusals["read-side-effect"].en}.`);
         return paginate(msg, part);
       }
       const perm = catalogue.permissionOf(exact.entry.operation, eye, language);

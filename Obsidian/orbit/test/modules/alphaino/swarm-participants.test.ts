@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, drivers, type Driver, type DriverData } from "../../../src/contracts/agent.ts";
 import { alphainoModule, createQuestion, getSources, readingOf, readings, sendQuestion } from "../../../src/contracts/alphaino.ts";
-import { comments } from "../../../src/contracts/comment.ts";
+import { comments, createComment } from "../../../src/contracts/comment.ts";
 import { privacy } from "../../../src/contracts/context.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
 import type { Handle, RequestKey } from "../../../src/contracts/mention.ts";
@@ -15,7 +15,7 @@ import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { talk } from "../../../src/modules/alphaino/talk.ts";
 import { contract, give, implement, operation, Refusal, shape, switchModule, text, updateSettings, type Item, type Key, type Module } from "../../../src/kernel/index.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
-import { parts } from "./harbour.ts";
+import { about, aboutLine, LINE, parts } from "./harbour.ts";
 import { piece, type Sent } from "./door.ts";
 import { Lab } from "./lab.ts";
 
@@ -667,4 +667,134 @@ test("notes read before a cut stay in the source line after Go on", { tags: ["al
   assert.deepEqual(lab.state(goOn), ["answered", null]);
   const row = lab.orbit.me.get(readings, readingOf(goOn.ask.request));
   assert.ok(row?.sources.some(one => one.address === open && one.revision.length > 0), JSON.stringify(row?.sources));
+});
+
+async function openRealGuardLab(t: { after(close: () => unknown): void }, team: boolean, extra: readonly Module[] = [], files: Record<string, string> = {}): Promise<{ lab: Lab; notes: MemoryPages }> {
+  const notes = new MemoryPages();
+  notes.files.set(OPEN, "# Harbour\n\n" + LINE + "\n");
+  for (const [path, text] of Object.entries(files)) notes.files.set(path, text);
+  const lab = new Lab({ notes, more: [toolPart, ...parts, guardPart, ...extra] });
+  const start = lab.device.setup.bind(lab.device), host = lab.device.host.bind(lab.device);
+  if (team) {
+    lab.device.host = () => ({ ...host(), privacy: { tell: () => {} } });
+    lab.device.setup = () => ({ ...start(), workspace: { kind: "team", name: "Harbour" } });
+  }
+  await lab.open();
+  t.after(() => lab.device.close());
+  for (const id of ["guard", "document", "docmodel"]) await lab.soon(lab.orbit.part(id).start());
+  lab.orbit.me.live(plans, {}, () => undefined);
+  if (team) await lab.soon(lab.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
+  return { lab, notes };
+}
+
+test("a team shared answer records an ordinary unregistered note it read itself", { tags: ["alphaino.answer-sources", "context.privacy"] }, async t => {
+  const UNREG = "Notes/SharedUnregistered.md";
+  const { lab } = await openRealGuardLab(t, true, [], { [UNREG]: "# SharedUnregistered\n\nOrdinary unregistered body 5150.\n" });
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  assert.ok(![...lab.orbit.me.all(registeredFiles)].some(one => one.path === UNREG), "the note starts unregistered");
+  const words = "What does the unregistered note say?";
+  const { comment } = (await lab.soon(lab.orbit.me.call(createComment, { on: { item: open }, text: words }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: UNREG } } } }]));
+      return sent.end();
+    }
+    assert.match(sent.event.body, /Ordinary unregistered body 5150/);
+    sent.say("It says 5150.");
+    sent.end();
+  };
+  const sent = await lab.send(lab.request({ key: comment, words, about: [about(comment)] }));
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  assert.equal(turns, 2);
+  assert.equal(lab.kept(sent)?.drew, false, "a shared unregistered note does not taint the answer");
+  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request))!;
+  const source = row.sources.find(one => one.address === UNREG || one.title === "SharedUnregistered");
+  assert.ok(source, JSON.stringify(row.sources));
+  assert.equal(source.private, false);
+  assert.ok(source.revision.length > 0);
+});
+
+test("solo comment reply and solo inline answer record an unregistered note without treating it as private", { tags: ["alphaino.answer-sources"] }, async t => {
+  const UNREG = "Notes/Unregistered.md";
+  const { lab, notes } = await openRealGuardLab(t, false, [], { [UNREG]: "# Unregistered\n\nSolo unregistered body 6260.\n" });
+  assert.ok(![...lab.orbit.me.all(registeredFiles)].some(one => one.path === UNREG), "the note starts unregistered");
+  let turn = 0;
+  lab.door.play = sent => {
+    if (++turn % 2 === 1) {
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: UNREG } } } }]));
+      return sent.end();
+    }
+    assert.match(sent.event.body, /Solo unregistered body 6260/);
+    sent.say(turn === 2 ? "Solo reply 6260." : "Below 6260.");
+    sent.end();
+  };
+  const replyReq = await lab.ask();
+  await lab.ends(replyReq, 15_000);
+  assert.deepEqual(lab.state(replyReq), ["answered", null]);
+  assert.equal(lab.kept(replyReq)?.why ?? null, null, JSON.stringify(lab.kept(replyReq)));
+  assert.ok(lab.said().some(one => one.text.includes("Solo reply 6260")), JSON.stringify(lab.said()));
+  const replyRow = lab.orbit.me.get(readings, readingOf(replyReq.ask.request))!;
+  assert.ok(replyRow.sources.some(one => (one.address === UNREG || one.title === "Unregistered") && !one.private), JSON.stringify(replyRow.sources));
+
+  const { pane, request } = await aboutLine(Object.assign(lab, { notes }), "unreg-below", OPEN);
+  const placed = await lab.send(request);
+  await lab.ends(placed, 15_000);
+  assert.deepEqual(lab.state(placed), ["answered", null]);
+  assert.equal(lab.kept(placed)?.state, "placed", JSON.stringify(lab.kept(placed)));
+  assert.match(pane.text, /Below 6260/);
+  const belowRow = lab.orbit.me.get(readings, readingOf(placed.ask.request))!;
+  assert.ok(belowRow.sources.some(one => (one.address === UNREG || one.title === "Unregistered") && !one.private), JSON.stringify(belowRow.sources));
+});
+
+test("a private unregistered note stays blocked and out of the sources in a team shared answer", { tags: ["alphaino.answer-sources", "context.privacy"] }, async t => {
+  const PRIV = "Private/HiddenUnreg.md", UNREG = "Notes/SharedUnregistered.md";
+  const { lab } = await openRealGuardLab(t, true, [], {
+    [PRIV]: "# Hidden\n\nTop secret unregistered 9999.\n",
+    [UNREG]: "# SharedUnregistered\n\nOrdinary unregistered body 5150.\n",
+  });
+  const { file: open } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  const words = "Read what you can";
+  const { comment } = (await lab.soon(lab.orbit.me.call(createComment, { on: { item: open }, text: words }))).out;
+  let turns = 0;
+  lab.door.play = sent => {
+    if (++turns === 1) {
+      sent.bytes(piece([
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: PRIV } } } },
+        { functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: UNREG } } } },
+      ]));
+      return sent.end();
+    }
+    assert.doesNotMatch(sent.event.body, /Top secret unregistered 9999/);
+    assert.match(sent.event.body, /Ordinary unregistered body 5150/);
+    sent.say("Only shared 5150.");
+    sent.end();
+  };
+  const sent = await lab.send(lab.request({ key: comment, words, about: [about(comment)] }));
+  await lab.ends(sent, 15_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  const row = lab.orbit.me.get(readings, readingOf(sent.ask.request))!;
+  assert.ok(row.sources.some(one => one.title === "SharedUnregistered" && !one.private), JSON.stringify(row.sources));
+  assert.ok(!row.sources.some(one => one.title.includes("Hidden") || one.address.includes("Hidden")), JSON.stringify(row.sources));
+
+  const hiddenPath = "Notes/ClassifiedUnreg.md";
+  const classifierLab = await openRealGuardLab(t, true, [privacyPart(new Set([hiddenPath]))], {
+    [hiddenPath]: "# Classified\n\nClassifier secret 7777.\n",
+  }).then(one => one.lab);
+  const { file: open2 } = (await classifierLab.soon(classifierLab.orbit.me.call(ensureFile, { path: OPEN }))).out;
+  const { comment: comment2 } = (await classifierLab.soon(classifierLab.orbit.me.call(createComment, { on: { item: open2 }, text: words }))).out;
+  let cTurns = 0;
+  classifierLab.door.play = s => {
+    if (++cTurns === 1) {
+      s.bytes(piece([{ functionCall: { name: "read", args: { operation: "docmodel.get", input: { file: hiddenPath } } } }]));
+      return s.end();
+    }
+    s.say("SHOULD_NOT_SEND");
+    return s.end();
+  };
+  const sent2 = await classifierLab.send(classifierLab.request({ key: comment2, words, about: [about(comment2)] }));
+  await classifierLab.ends(sent2, 15_000);
+  assert.equal(classifierLab.state(sent2)[0], "failed", "a classifier-private unregistered note still taints a shared answer");
+  assert.equal(cTurns, 1, "no second turn reaches the model after reading a classifier-private note");
 });
