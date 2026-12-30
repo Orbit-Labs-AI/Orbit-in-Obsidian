@@ -134,6 +134,7 @@ async function flowWindow(t: TestContext, at: Here, person = at.person) {
       const row = lines.find(one => one.id === key);
       const action = row?.kind === "item" && row.acts?.[0];
       assert.ok(action && "by" in action && action.by === openItem);
+      assert.deepEqual(action.name, { zh: "项目批准", en: "Project approvals" });
       assert.deepEqual(action.input, { item: key, at: "flow.project" });
       const part = gives["flow.project"] as PartCode;
       assert.ok(part.draw);
@@ -236,12 +237,12 @@ test("only the eligible reviewer sees the step actions and can grant a reasoned 
   assert.equal(gateStateOf(at.me, project, "task-done", at.world.now)?.status, "blocked");
 });
 
-test("a lead creates a project notice rule beside the list and a single event posts exactly one notice", { tags: ["flow.rule"] }, async t => {
+test("a lead creates a project message rule beside the list and a single event posts exactly one message", { tags: ["flow.rule"] }, async t => {
   const at = await open({ team: true });
   const project = (await at.call(createProject, { name: "Guide" })).out.project;
   const ui = await flowWindow(t, at);
   await ui.launch("flow.rules");
-  await ui.type("Notice title", "New task");
+  await ui.type("Message title", "New task");
   await ui.type("Message", "Check the draft.");
   await ui.click("Create rule");
   const rule = [...at.me.all(flowRules)][0]!;
@@ -362,7 +363,7 @@ test("a rule requires a live project selection and ignores other projects and un
   const old = await make("Archived"), first = await make("Alpha"), target = await make("Beta");
   const ui = await flowWindow(t, at);
   await ui.launch("flow.rules");
-  await ui.type("Notice title", "Beta only");
+  await ui.type("Message title", "Beta only");
   await ui.type("Message", "Check the task.");
   const pick = async (key: ProjectKey) => {
     ui.el.querySelector<HTMLElement>('[role="combobox"]')!.click();
@@ -476,7 +477,7 @@ test("two offline devices record their approvals and converge on the same derive
   assert.deepEqual(right, left);
 });
 
-test("a rule fires once per event, a deadline only reminds, and a three-step chain switches the rule off with a notice", { tags: ["flow.rule"] }, async () => {
+test("a rule fires once per event, a deadline only reminds, and a three-step chain switches the rule off with a message", { tags: ["flow.rule"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
   const project = (await at.call(createProject, { name: "Rules" })).out.project as ProjectKey;
@@ -719,7 +720,7 @@ test("send-back on an unopened stage refuses cleanly, cascading resets later sta
   assert.equal(gateStateOf(at.orbit.me, project, "task-done", at.world.now)?.status, "satisfied");
 });
 
-test("agents and non-leads cannot disable rules or forge notices, and record rules guard all six flow collections", { tags: ["flow.rule", "flow.gate"] }, async () => {
+test("agents and non-leads cannot disable rules or forge rule messages, and record rules guard all six flow collections", { tags: ["flow.rule", "flow.gate"] }, async () => {
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
   const project = (await at.call(createProject, { name: "Rule rights" })).out.project as ProjectKey;

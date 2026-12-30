@@ -70,7 +70,7 @@ function templateLines(stay: Stay, templates: readonly FlowTemplate[], bindings:
       return [{
         kind: "item", id: row.key, name: { zh: row.name, en: row.name },
         beside: binding ? versionName(stay, binding) : { zh: "未绑定流程", en: "No flow yet" },
-        acts: [{ by: openItem, input: { item: row.key, at: projectApprovals.id }, name: { zh: "项目审批", en: "Project approvals" }, icon: "workflow" }],
+        acts: [{ by: openItem, input: { item: row.key, at: projectApprovals.id }, name: projectApprovals.data.name, icon: "workflow" }],
       }];
     }),
   ];
@@ -80,7 +80,7 @@ function ruleLines(stay: Stay, active: readonly Project[], rules: readonly FlowR
   return [
     {
       kind: "row", id: "flow.rules", name: { zh: "自动规则", en: "Automatic rules" },
-      what: { zh: "在项目中发生指定事件时发出一条通知。每个事件只触发一次，连续触发超过三次就会停用规则。到期只提醒，不会代人批准。", en: "Post a notice once for each matching project event. A chain longer than three steps switches the rule off. A reminder never grants approval." },
+      what: { zh: "在项目中发生指定事件时发出一条消息。每个事件只触发一次，连续触发超过三次就会停用规则。到期只提醒，不会代人批准。", en: "Post a message once for each matching project event. A chain longer than three steps switches the rule off. A reminder never grants approval." },
       ...active.some(row => manages(stay, row)) && { control: { words: ruleDialog.name, act: { opens: ruleDialog, input: {}, name: ruleDialog.name } } },
     },
     ...rules.map((rule): Line => ({

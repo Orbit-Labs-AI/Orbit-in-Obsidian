@@ -229,7 +229,7 @@ export const ruleWhens = {
   "task-created": { zh: "任务新建时", en: "When a task is made" },
   "task-done": { zh: "任务完成时", en: "When a task is done" },
   "subtasks-done": { zh: "子任务全部完成时", en: "When all subtasks are done" },
-  "notice-posted": { zh: "通知发出时", en: "When a notice is posted" },
+  "notice-posted": { zh: "消息发出时", en: "When a message is posted" },
 } as const satisfies Record<RuleWhen, Words>;
 
 export const flowRules = collection({
@@ -245,7 +245,7 @@ export type FlowRule = Rec<typeof flowRules>;
 
 export const flowNotices = collection({
   id: "flow.notices", feature: "flow.rule", name: { zh: "规则的消息与提醒", en: "Rule messages and reminders" },
-  key: { notice: key("flow-notice", { zh: "一条通知", en: "One notice" }) },
+  key: { notice: key("flow-notice", { zh: "一条消息", en: "One message" }) },
   fields: {
     rule: maybe(key("flow-rule")), project: maybe(key("project")), why: one(["post", "deadline", "loop"]),
     at: text<Moment>(40), text: text(400),
@@ -489,7 +489,7 @@ const refused = {
   past: { zh: "豁免到期时间必须在将来", en: "An exception must expire in the future" },
   "not-waivable": { zh: "基础权利或只能由人批准的步骤不能豁免", en: "Basic rights and human-only approvals cannot be waived" },
   conflict: { zh: "有未解决的冲突，不能签发豁免", en: "A conflict is open, so no exception can be granted" },
-  "not-trusted": { zh: "规则的通知与停用只能由规则自身记录", en: "Rule notices and switch-offs are recorded only by the rule itself" },
+  "not-trusted": { zh: "只有规则本身才能记录发出的消息和停用原因", en: "Only the rule itself can record its messages and why it switched off" },
 } as const;
 const refusesFlow = <const K extends keyof typeof refused>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, refused[code]])) as Pick<typeof refused, K>;
 
@@ -553,10 +553,10 @@ export const grantException = operation({
 export const setRule = operation({
   id: "flow.set-rule", feature: "flow.rule", does: "write", agent: "never",
   name: { zh: "设置自动规则", en: "Set an automatic rule" },
-  what: { zh: "项目负责人或维护者声明一条规则：发生这件事时发出这条通知。规则只能调用登记的动作，同一事件最多触发一次，因果链超过三步会自行停用并说明原因；到期只提醒，绝不代替批准。", en: "The project lead or a maintainer declares a rule: when this happens, post this notice. A rule can only call a registered action, fires at most once per event, switches itself off with a notice after three steps in a chain, and a deadline only reminds and never approves." },
+  what: { zh: "项目负责人或维护者声明一条规则：发生这件事时发出这条消息。规则只能调用登记的动作，同一事件最多触发一次，因果链超过三步会自行停用并说明原因；到期只提醒，绝不代替批准。", en: "The project lead or a maintainer declares a rule: when this happens, post this message. A rule can only call a registered action, fires at most once per event, switches itself off with a message after three steps in a chain, and a deadline only reminds and never approves." },
   input: shape({
     project: maybe(gateProject), when: one(["task-created", "task-done", "subtasks-done", "notice-posted"]),
-    action: one(["post"]), title: text(120, { zh: "通知标题", en: "Notice title" }), words: text(400, { zh: "通知内容", en: "Notice words" }),
+    action: one(["post"]), title: text(120, { zh: "消息标题", en: "Message title" }), words: text(400, { zh: "消息内容", en: "Message" }),
     deadline: maybe(moment({ zh: "提醒时刻；只提醒，不批准", en: "When to remind; reminds only, never approves" })),
   }),
   output: shape({ rule: key("flow-rule") }),
@@ -565,15 +565,15 @@ export const setRule = operation({
   says: ({ title }, language) => language === "zh" ? `设置自动规则“${title}”` : `Set automatic rule "${title}"`,
 });
 const noticeInput = shape({
-  notice: key("flow-notice", { zh: "通知编号", en: "Notice ID" }), rule: maybe(key("flow-rule")), project: maybe(gateProject),
+  notice: key("flow-notice", { zh: "消息编号", en: "Message ID" }), rule: maybe(key("flow-rule")), project: maybe(gateProject),
   why: one(["post", "deadline", "loop"]), at: moment(), text: text(400),
 });
 export const recordNotice = operation({
   id: "flow.record-notice", feature: "flow.rule", does: "write", agent: "may",
   name: { zh: "发出规则消息", en: "Post a rule message" },
-  what: { zh: "记录一条规则发出的通知、到期提醒或停用说明；同一编号只记一次。", en: "Records a notice, deadline reminder or switch-off explanation from a rule; one ID is kept once." },
+  what: { zh: "记录一条规则发出的消息、到期提醒或停用说明；同一编号只记一次。", en: "Records a message, deadline reminder or switch-off explanation from a rule; one ID is kept once." },
   input: noticeInput, output: shape({ notice: key("flow-notice") }), refuses: refusesFlow("not-trusted"),
-  writes: [writes(flowNotices, { create: true })], says: ({ notice }, language) => language === "zh" ? `记录规则通知 ${notice}` : `Record rule notice ${notice}`,
+  writes: [writes(flowNotices, { create: true })], says: ({ notice }, language) => language === "zh" ? `记录规则消息 ${notice}` : `Record rule message ${notice}`,
 });
 export const disableRule = operation({
   id: "flow.disable-rule", feature: "flow.rule", does: "write", agent: "may",
@@ -593,11 +593,11 @@ export const templateDialog = dialog({
   input: shape({ kept: maybe(key("flow-template", flowTemplates.name)) }),
 });
 export const ruleDialog = dialog({
-  id: "flow.rule-dialog", feature: "flow.rule", main: setRule, name: { zh: "新建通知规则", en: "New notice rule" }, icon: "bell", size: "medium",
+  id: "flow.rule-dialog", feature: "flow.rule", main: setRule, name: { zh: "新建消息规则", en: "New message rule" }, icon: "bell", size: "medium",
   input: shape({}),
 });
 export const projectApprovals = give(parts, { id: "flow.project", feature: "flow.gate", data: {
-  on: ["project"], name: { zh: "项目审批", en: "Project approvals" }, place: "folded", order: 180, as: "own",
+  on: ["project"], name: { zh: "项目批准", en: "Project approvals" }, place: "folded", order: 180, as: "own",
 } });
 export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.automation", at: "agents/starting", name: { zh: "自动化与流程", en: "Automations and flows" }, icon: "zap" });
 
@@ -651,6 +651,8 @@ export const flowModule = contract({
       return recordAccess(ownRestore(change.before, by));
     }, [flowRules]),
     automationsPart,
+    projectApprovals,
+    ruleDialog,
     recordRule(flowRules, (change, by) => {
       if (by.agent) return recordAccess(false);
       if (change.is === "create") {
@@ -664,7 +666,7 @@ export const flowModule = contract({
       if (change.is === "change") return recordAccess(change.field === "disabled" && change.new != null);
       return recordAccess(ownRestore(change.before, by));
     }, [projects]),
-    templateDialog, projectApprovals, ruleDialog,
+    templateDialog,
     recordRule(flowTemplates, (change, by) => {
       if (change.is === "create") return recordAccess(by.maintains && !by.agent);
       return recordAccess(by.maintains && !by.agent && ownRestore(change.before, by));

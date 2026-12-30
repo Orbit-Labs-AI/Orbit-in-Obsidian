@@ -97,7 +97,7 @@ export const drawTemplate: Draw = (screen, stay) => {
       }) },
       stale.value && h(AlertBar, { tone: "warn", text: changed }),
       h(TextField, { label: ["模板名称", "Template name"], value: name, first: true }),
-      h(ActionRow, { label: ["需要审批的操作", "Require approval for"] },
+      h(ActionRow, { label: ["需要批准的操作", "Require approval for"] },
         guards.map(({ kind, checked }) => h(Checkbox, { key: kind, label: pair(flowGuardKinds[kind]), checked }))),
       h(SettingIntro, { text: solo ? ["每个步骤各占一个阶段，依次进行。", "Use one stage for each step. Stages run in order."]
         : ["阶段依次进行。同一阶段的步骤并行，每人只能批准其中一步。", "Stages run in order. Parallel steps need different approvers."] }),

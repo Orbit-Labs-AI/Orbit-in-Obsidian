@@ -21,7 +21,7 @@ test("the project page says in one sentence what the gate is missing and who can
   assert.equal(blocked.tone, "warn");
   assert.match(blocked.words.en, /Ship gate/u);
   assert.doesNotMatch(blocked.words.en, /Open Project approvals/u);
-  assert.doesNotMatch(blocked.words.zh, /请打开“项目审批”/u);
+  assert.doesNotMatch(blocked.words.zh, /请打开“项目批准”/u);
   assert.equal(now(page).lines.filter(line => line.words.en.includes("blocks this")).length, 1);
   assert.match(blocked.words.en, /bob can approve/u);
   const bob = at.orbit.as({ person: "bob" }, "window");

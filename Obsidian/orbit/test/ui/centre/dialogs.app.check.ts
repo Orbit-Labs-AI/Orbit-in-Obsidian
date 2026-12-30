@@ -116,8 +116,8 @@ const CATALOG: readonly Entry[] = [
     id: "dialog/flow-rule", owner: "work", covers: ["contract:flow.rule-dialog"],
     open: async host => {
       await host.call("config.open", { page: "agents" });
-      await host.hand.reach("New notice rule", label => [...document.querySelectorAll<HTMLElement>("button")].find(button => button.innerText.trim() === label),
-        language === "zh" ? "新建通知规则" : "New notice rule");
+      await host.hand.reach("New message rule", label => [...document.querySelectorAll<HTMLElement>("button")].find(button => button.innerText.trim() === label),
+        language === "zh" ? "新建消息规则" : "New message rule");
     },
   },
   {

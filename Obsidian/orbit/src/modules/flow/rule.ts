@@ -17,7 +17,7 @@ export const drawRule: Draw = (screen, stay) => {
     return () => {
       const row = choices.value.find(one => one.key === project.value), deadline = reminder.value();
       const blocked = !row ? ["请选择一个项目。", "Choose a project."] as const
-        : !title.value.trim() || !words.value.trim() ? ["请填写通知标题和内容。", "Enter a title and a message."] as const
+        : !title.value.trim() || !words.value.trim() ? ["请填写消息标题和内容。", "Enter a title and a message."] as const
         : deadline && Date.parse(deadline) <= stay.now() ? ["请选择未来的提醒时间。", "Choose a future reminder."] as const : undefined;
       return h(SettingSheet, {
         act: h(Button, { label: ["创建规则", "Create rule"], tone: "main", blocked,
@@ -29,10 +29,10 @@ export const drawRule: Draw = (screen, stay) => {
       },
       h(Picker, { label: ["项目", "Project"], value: project, searchable: true, options: choices.value.map(one => ({ id: one.key, label: asWritten(one.name) })) }),
       h(Picker, { label: ["触发事件", "Event"], value: when, options: Object.entries(ruleWhens).map(([id, label]) => ({ id, label: pair(label) })) }),
-      h(TextField, { label: ["通知标题", "Notice title"], value: title }),
-      h(WritingField, { label: ["通知内容", "Message"], value: words }),
+      h(TextField, { label: ["消息标题", "Message title"], value: title }),
+      h(WritingField, { label: ["消息内容", "Message"], value: words }),
       reminder.draw(),
-      h(SettingIntro, { text: ["每次事件只发一条通知。提醒不会代替批准。", "Each event posts one notice. A reminder never grants approval."] }),
+      h(SettingIntro, { text: ["每个事件只发一条消息。提醒不会代替批准。", "Each event posts one message. A reminder never grants approval."] }),
       submit.alert());
     };
   });

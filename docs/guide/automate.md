@@ -25,9 +25,9 @@ Open **Project approvals** from the list or the project itself. Choose a templat
 
 For a direct approval, eligible people can select **Approve** or **Send back**. Sending a step back restarts approvals in that stage and the stages after it. If the template lets you grant an exception, choose **Emergency exception**, select a guarded action and enter a reason and an expiry. Orbit creates a follow-up task. An exception cannot override a review, a decision, a step marked **Never allow an exception** or an open conflict.
 
-### Post a project notice
+### Post a project message
 
-Choose **New notice rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one notice. You can also set a reminder. It never approves a step.
+Choose **New message rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one message. You can also set a reminder. It never approves a step.
 
 ## Keep a yes for yourself
 
