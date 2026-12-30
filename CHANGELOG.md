@@ -95,6 +95,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
 - When a teammate joins under a name already on the team list and confirms a co-sender invitation, both the writer and the invitee now see the confirmation.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
+- A press in the list behind @ takes the person or agent it was aimed at, also while more results arrive.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
