@@ -2,57 +2,69 @@
 
 English | [简体中文](update.zh-CN.md)
 
-These steps are for disposable test vaults only. If you are moving from the former multi-plugin setup, read [Moving from earlier multi-plugin setups](#moving-from-earlier-multi-plugin-setups) before running anything.
+Look under “Settings → Community plugins” to see what the vault has now:
+
+- Orbit in Obsidian is there: [update it](#update-the-single-plugin).
+- Several Orbit plugins from before are there, for example Orbit Board: [move to the single plugin](#moving-from-earlier-multi-plugin-setups).
+- You want an older build back, or no Orbit at all: [roll back or uninstall](#roll-back-or-uninstall).
 
 > [!CAUTION]
-> Pause sync and quit Obsidian on every test device. Copy the entire test vault, including `.obsidian/`, to a separate location outside sync. Keep the previous package. A vault copy does not include device-local drafts and keys. Save any drafts you need separately.
+> It is not proven yet that this development build takes over an existing vault without a loss. Work in a test vault or on a complete copy of your vault, and leave the vault with your real notes as it is.
+
+## Before you begin
+
+Pause sync and quit Obsidian on every device that uses the vault. Copy the whole vault, including `.obsidian/`, to a place that isn't synced, and keep the installer of the version you have now. The copy lacks what Orbit keeps on each device outside the vault, such as drafts, keys and [private work in a shared vault](privacy.md#what-is-stored-where). Save a draft that you still need as a note.
 
 ## Update the single plugin
 
-1. [Verify and unpack](install.md#what-you-need) the new `orbit-installer.zip` in a fresh folder. Do not mix files from different releases. To inspect the plan first, follow the [dry-run instructions](install.md#preview-the-changes-or-choose-a-path).
-2. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Confirm the existing test vault by path or enter its number. The installer replaces `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/orbit/`, enables `orbit` and keeps `data.json`.
-3. Reopen the vault. Check the version in “Settings → Community plugins”, then open the board and compare tasks, comments and settings with the backup. Check each device before resuming sync.
+1. [Check and unpack](install.md#what-you-need) the new `orbit-installer.zip` in a new folder. Don't mix files of different releases. A [dry run](install.md#preview-the-changes-or-choose-a-path) shows beforehand what will change.
+2. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows, or run `bash ./install.sh` on Linux, and choose the vault. The installer replaces `main.js`, `manifest.json` and `styles.css` in `.obsidian/plugins/orbit/` and keeps your settings in `data.json`.
+3. Open the vault, check the version under “Settings → Community plugins”, and compare tasks, comments and settings with the copy. Do this on every device before you switch sync on again.
 
-For a [manual installation or source build](install.md#manual-installation), replace only those three files while Obsidian is closed. Keep the plugin folder and `data.json`. Before importing records, check the [known issues](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) for this build.
-
-### What happens to records
-
-The installer leaves `Orbit/` and `Orbit-Ob/` alone. When the new plugin starts, a one-time migration on each device copies only recognized Orbit records from `Orbit/` into `Orbit-Ob/`. It keeps the originals as backups. Never rename the entire folder: unrelated notes in `Orbit/` stay where they are.
-
-If a destination differs, Orbit keeps both versions. Compare the two paths in the notice before sharing. If a record is unreadable, restore a readable copy and reload Orbit. If private files were deferred, check that Git and shared sync exclude both `Orbit/private/` and `Orbit-Ob/private/`, then reload Orbit on a computer to retry.
+Without the installer, replace the same three files by hand while Obsidian is closed, and keep the folder and `data.json`. Several downloads carry the version `0.1.0-dev.24`; only the checksum tells them apart.
 
 ## Moving from earlier multi-plugin setups
 
-The new `orbit` plugin replaces the former Team and Personal plugin sets. Installing it does not convert all historical data or switch your sync service. Keep real vaults on their current setup until the release notes confirm support for your migration.
+The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.23`) and the eight Personal plugins (up to `0.0.12`). As long as one of them is on, Orbit sleeps, so that old and new plugins never write at the same time. The old plugins, their settings and their records stay as they are, and you can go back to them. The switch is made on a computer; a phone or tablet cannot change the list of plugins.
 
-1. To rehearse the switch, use an isolated test vault with synthetic records. Keep plugin lists local and disconnect it from shared remotes. Record which plugins are enabled before changing them.
-2. Keep the old Orbit plugins enabled, including `orbit-sync` if present, and run the installer as above: it installs and enables `orbit` without changing the old plugins, their folders, their `data.json` or their place in `community-plugins.json`. Open Obsidian and click **Orbit is asleep. Check the switch** in the status bar (on a phone, open the lasting notice); if the team shares its plugin list through Orbit Sync, the installer leaves that shared list unchanged and says so, so stop sharing the active plugin list (or let a maintainer roll Orbit out) before enabling Orbit.
-3. If the installer identifies a team vault, it stops even on a dry run. Only a maintainer should repeat the dry run with `--team-vault` or `-TeamVault` and keep that flag for installation. Team spaces require Git. Obsidian Sync is for personal vaults only.
-4. Once Orbit is running, use **Review legacy plugins** in the command palette if available. Choose **Check only**, review the counts, then choose **Import records** only if you want to proceed. Inspect **Needs review** for unreadable or conflicting records. Import leaves source files intact and does not follow later edits by old plugins. If these controls are missing, stop rather than moving files by hand.
+1. Disconnect the copy of the vault from shared remotes, and write down which plugins are on. In Obsidian Sync, turn off “Active community plugins”, so that each computer keeps its own list.
+2. Leave the old plugins on and run the installer as for an update. It adds `orbit` and changes nothing in the old plugins. If a team shares its list of plugins through the old Orbit Sync, the installer leaves that list alone and says so; stop sharing the list first, or let a maintainer bring Orbit to everybody.
+3. Open the vault and click **Orbit is asleep. Check the switch** in the status bar. The window **Switch Orbit plugins** says what is still missing. When nothing is, press **Switch and reload**. The old plugins are then off on this computer, and Orbit starts.
+4. Run **Review legacy plugins** from the command palette and choose **Check only**. Look through **Needs review**, then press **Import records** and, for drafts that were never sent, **Import old drafts on this device**. Orbit does not follow what an old plugin writes after that.
 
-### Older builds
+[Come from an earlier Orbit](guide/earlier.md) explains what comes along and what each message means. The release notes list [what is not taken over](release-notes/0.1.0-dev.24.md#coming-from-dev23-or-personal-0012), such as old votes, and what a team has to watch.
 
-The former Team plugin set has releases from `0.1.0-dev.20` to `0.1.0-dev.23` (ten plugins), and the former Personal plugin set up to `0.0.12` (eight plugins); the unified plugin replaces both. Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
+In the vault of a team the installer stops, even on a dry run. Only a maintainer should go on, with `--team-vault` or `-TeamVault` on the dry run and on the installation.
+
+### What happens to records
+
+The installer does not touch `Orbit/` or `Orbit-Ob/`. When Orbit starts for the first time on a device, it copies what it recognizes as its own records from `Orbit/` to `Orbit-Ob/` once and leaves the originals as a backup. Notes of yours in `Orbit/` stay where they are, so don't rename the folder.
+
+If a file with other content already lies at the new place, Orbit keeps both and names the two paths; compare them before you share the vault. If a record can't be read, put back a readable copy and reload Orbit. If private files were left behind, make sure that Git and shared sync leave out both `Orbit/private/` and `Orbit-Ob/private/`, and reload Orbit on a computer.
 
 ### Legacy plugins recognized by Orbit
 
-The unified plugin recognizes these former plugin IDs (`Obsidian/orbit/src/modules/transfer/plugins.ts`):
-
 | Former setup | Plugin IDs |
 | --- | --- |
-| Former Team setup (`orbit-collab`) | `orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `orbit-projects`, `orbit-tweet-card`, `orbit-split-explorer`, `orbit-diagrams` |
-| Former Personal setup (`orbit-personal`) | `orbit-personal`, `orbit-board`, `orbit-notify`, `orbit-split-explorer`, `orbit-diagrams`, `orbit-pdf`, plus optional `orbit-projects` and `orbit-tweet-card` |
-| Retired earlier IDs | `orbit-service`, `orbit-core-service` |
+| Team (`orbit-collab`) | `orbit-identity`, `orbit-board`, `orbit-decisions`, `orbit-comments`, `orbit-notify`, `orbit-sync`, `orbit-projects`, `orbit-tweet-card`, `orbit-split-explorer`, `orbit-diagrams` |
+| Personal (`orbit-personal`) | `orbit-personal`, `orbit-board`, `orbit-notify`, `orbit-split-explorer`, `orbit-diagrams`, `orbit-pdf`, and optionally `orbit-projects` and `orbit-tweet-card` |
+| Retired before | `orbit-service`, `orbit-core-service` |
 
 ## Roll back or uninstall
 
-If installation fails, keep Obsidian closed. The installer attempts to restore the files it changed. If it reports incomplete recovery, keep the backup directory named in the error. Its temporary backup is not a permanent copy of the vault.
+### When the installation fails
 
-To undo a completed upgrade, keep the updated vault separate and restore the pre-upgrade copy with its matching plugins. For a multi-plugin setup, use the original enabled plugin list from that copy. Do not start old plugins against newer records. The installer does not turn old plugins back on.
+Keep Obsidian closed. The installer tries to put back the files it has changed. If it says that this was not complete, keep the backup folder named in the message; it holds only those files and does not replace your copy of the vault.
 
-To install an older single-plugin build, use that build’s verified offline package on a compatible test copy. Add `--downgrade` or `-Downgrade` to its dry run, check the versions, then remove only `--dry-run` or `-DryRun` to proceed. This permits replacing newer program files; it cannot reverse a data migration.
+### Go back to an earlier state
 
-To uninstall, quit Obsidian and run the appropriate command from the extracted installer folder with your test vault path:
+Keep the updated vault aside and open the copy from before the update, with the plugins that belong to it. After a move from several plugins, switch on the ones you have written down. Don't let old plugins work on the newer records.
+
+For an older build of the single plugin, use the installer of that build on a copy of the vault that fits it, and add `--downgrade` or `-Downgrade` to the dry run. Check the versions, then run it again without `--dry-run` or `-DryRun`. This replaces the program only; records that have been converted stay converted.
+
+### Uninstall
+
+Quit Obsidian and run the command for your system in the unpacked installer folder, with the path of your vault:
 
 ```sh
 bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
@@ -62,10 +74,12 @@ bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
 .\install.ps1 -Vault "C:\Vaults\Orbit Test" -Uninstall -DryRun
 ```
 
-Check the removal list. Remove only `--dry-run` or `-DryRun` and repeat to delete the three program files and remove `orbit` from `.obsidian/community-plugins.json`. Settings in `data.json`, Markdown notes, `Orbit/` and `Orbit-Ob/` remain. The installer refuses to uninstall from a detected team vault, even with `--team-vault` or `-TeamVault`. Ask a maintainer to manage the plugins there.
+Check the list, then run it again without `--dry-run` or `-DryRun`. It deletes the three program files and takes `orbit` out of `.obsidian/community-plugins.json`. Your notes, the settings in `data.json`, `Orbit/` and `Orbit-Ob/` stay. In the vault of a team the installer refuses to uninstall, even with `--team-vault` or `-TeamVault`; ask a maintainer.
 
-## Related pages
+### Delete keys and records too
 
-- [Install Orbit in Obsidian](install.md) — fresh test-vault setup and checksums.
-- [Troubleshooting](troubleshooting.md) — if Orbit stays asleep beside old plugins.
-- [Archived guides for former plugins](guide/earlier.md) — historical reference kept while old plugin code remains in the repository.
+Uninstalling leaves the API keys in Obsidian's secret storage, and the device identity and private work that Orbit keeps outside the vault. To delete these as well:
+
+1. Before you uninstall, open **Agents** → **Model and accounts** and press **Remove** on every account. If the key can't be deleted, the row stays at **Being removed**; press **Try removing again** until it is gone. If you used the key elsewhere too, revoke it on the website of the provider.
+2. After uninstalling, delete `Orbit-Ob/` if you don't need the tasks, comments and decisions any more, or the whole vault if it was only for testing.
+3. Device identity and private work lie in the local storage of Obsidian (`orbit:profile` in IndexedDB). They go only when you clear that storage, which affects every vault you open with this Obsidian.
