@@ -56,7 +56,7 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 <!-- markdownlint-disable MD033 -->
 <!-- picture: tasks -->
 <p align="center">
-  <img src="docs/assets/readme/plate-tasks-zh.png" alt="上方是分列显示的看板，从待规划到待验收，每张卡片写着负责人和截止日期。左下是任务“重数 B2……样方”的信息、说明和三个子任务，其中两个已完成。右下是“交秋季报告”的依赖图：三项现在可做，一项等重数完成，最后是目标。" width="100%"><br>
+  <img src="docs/assets/readme/plate-tasks-zh.png" alt="上方是分列显示的看板，从待规划到待验收，每张卡片写着负责人和截止日期。左下是任务“重数 B2 的 7 个样方”的信息、说明和三个子任务，其中两个已完成。右下是“交秋季报告”的依赖图：三项现在可做，一项等重数完成，最后是目标。" width="100%"><br>
   <em>看板说明谁在做什么，任务说明怎样做，依赖图说明目标还在等什么。</em>
 </p>
 <!-- markdownlint-enable MD033 -->

@@ -175,9 +175,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
-    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Word 和 Markdown 时，会先列给你看。" width="100%">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>只有准备给别人看的内容才会离开仓库；导出 Word 和 Markdown 时，会先列出哪些内容留下。</em>
+  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 Word 时，不同之处写在“选项”里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -192,7 +192,7 @@
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
-  <em>预览就是导出后的样子；导出 Word 和 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
+  <em>预览就是导出后的样子；导出 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -231,7 +231,7 @@
 <!-- markdownlint-disable MD033 -->
 <!-- picture: people-access -->
 <p align="center">
-  <img src="../assets/readme/plate-people-access-zh.png" alt="团队仓库的成员、小组和文件夹规则。左上是三位成员，林青是超级管理员，沈以宁是维护者；左下是三个小组，每组两人。右上是现场记录文件夹的“谁能修改”，规则已展开：沈以宁和周沐可以修改，沈以宁是负责人，文件夹未锁定，Agent 可以修改。右下是方法文件夹的同一窗口，只有林青可以修改。" width="100%"><br>
+  <img src="../assets/readme/plate-people-access-zh.png" alt="团队仓库的成员、小组和文件夹规则。左上是三位成员，林青是超级管理员，沈以宁是维护者；左下是三个小组，每组两人。右上是现场记录文件夹的“谁能修改”，规则已展开：沈以宁和周沐可以修改，沈以宁是负责人，文件夹未锁定，Agent 可以修改。右下是方法文件夹的同一窗口，林青可以修改。" width="100%"><br>
   <em>成员和小组列在一处；每个文件夹谁能修改，都用完整的句子写明。</em>
 </p>
 <!-- markdownlint-enable MD033 -->

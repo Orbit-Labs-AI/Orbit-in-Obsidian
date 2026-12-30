@@ -307,7 +307,7 @@ Agent 更改本机联网模式前必须经过人确认。完整选项与拒绝�
 <!-- markdownlint-disable MD033 -->
 <!-- picture: references -->
 <p align="center">
-  <img src="../assets/readme/plate-references-zh.png" alt="四个窗口。左上是带两张链接卡片的笔记，分别是贻贝监测手册和 B2 测波仪十月记录。右上是“插入文献引用”弹窗，列出四条文献的作者、年份和核实状态。左下是阅读视图里的笔记，一句话后面带着两个引用，下面是两条参考文献。右下是草稿的“笔记检查”，“需要处理”两项（表格单元格数量不同、块 ID 重复）和“建议改进”两项（指向不存在的笔记）都完整显示。" width="100%"><br>
+  <img src="../assets/readme/plate-references-zh.png" alt="四个窗口。左上是带两张链接卡片的笔记，分别是贻贝监测手册和 B2 测波仪十月记录。右上是“插入文献引用”弹窗，列出四条文献的作者、年份和核实状态。左下是阅读视图里的笔记，一句话里有两处引用，下面是两条参考文献。右下是草稿的“笔记检查”，“需要处理”两项（表格单元格数量不同、块 ID 重复）和“建议改进”两项（指向不存在的笔记）都完整显示。" width="100%"><br>
   <em>链接卡片和文献引用直接写在笔记里，笔记检查把需要处理的问题和建议改进的地方分开列出。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
@@ -428,7 +428,7 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
-  <em>预览就是导出后的样子；导出 Word 和 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
+  <em>预览就是导出后的样子；导出 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -447,9 +447,9 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
-    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Word 和 Markdown 时，会先列给你看。" width="100%">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>只有准备给别人看的内容才会离开仓库；导出 Word 和 Markdown 时，会先列出哪些内容留下。</em>
+  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 Word 时，不同之处写在“选项”里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

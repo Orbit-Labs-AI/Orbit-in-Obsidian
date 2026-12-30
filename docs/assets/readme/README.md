@@ -57,7 +57,7 @@ The opening banner of each front page is hero-banner-en-light.svg, hero-banner-e
 
 ## Demonstration content
 
-The vault, the people, the notes, the tasks, the comments, the answers and the figures in the screenshots and plates were written for demonstration. They follow the autumn survey of an intertidal station; the notes, plot counts, charts, names and numbers in them are invented and have nothing to do with a real station or real people. The answers shown from AlphainO were prepared for the same demonstration. The Chinese pictures show a Chinese Obsidian and the English pictures an English one, with the same vault, the same people and the same story.
+The vault, the people, the notes, the tasks, the comments, the answers and the figures in the screenshots and plates were written for demonstration. They follow the autumn survey of an intertidal station; the notes, plot counts, charts, names and numbers in them are invented and have nothing to do with a real station or real people. Only the two papers in the bibliography of references are real, and they are cited as they were published: Paine and Levin 1981, Guichard and others 2003. The answers shown from AlphainO were prepared for the same demonstration. The Chinese pictures show a Chinese Obsidian and the English pictures an English one, with the same vault, the same people and the same story.
 
 ## How the pictures are made again
 

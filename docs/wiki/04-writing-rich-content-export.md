@@ -307,7 +307,7 @@ In a team workspace, shared card appearance settings can sync and lock while off
 <!-- markdownlint-disable MD033 -->
 <!-- picture: references -->
 <p align="center">
-  <img src="../assets/readme/plate-references-en.png" alt="Four windows. Top left: a note with two link cards, for a mussel monitoring manual and an October B2 wave gauge record. Top right: the Cite dialog with four references, their authors, years and verification status. Bottom left: a note in reading view with two citations behind one sentence and the bibliography below it. Bottom right: Note checks on a draft with two Broken items, a table with different cell counts and a block ID used twice, and two Suggestions, links to notes that do not exist yet; both groups are shown whole." width="100%"><br>
+  <img src="../assets/readme/plate-references-en.png" alt="Four windows. Top left: a note with two link cards, for a mussel monitoring manual and an October B2 wave gauge record. Top right: the Cite dialog with four references, their authors, years and verification status. Bottom left: a note in reading view with two citations in one sentence and the bibliography below it. Bottom right: Note checks on a draft with two Broken items, a table with different cell counts and a block ID used twice, and two Suggestions, links to notes that do not exist yet; both groups are shown whole." width="100%"><br>
   <em>Link cards and citations stand in the note itself, and note checks keep what is broken apart from what could be improved.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
@@ -428,7 +428,7 @@ Note checks behave the same in personal and team workspaces and across desktop, 
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Word and Markdown, a list names what stays in the vault.</em>
+  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -447,9 +447,9 @@ For Word, Orbit writes portable `.docx` files and reports any differences before
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
-    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. For Word and Markdown, a list shows this before the export." width="100%">
+    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. For Word and Markdown, a list shows beforehand what stays.</em>
+  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for Word, the differences stand under Options.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

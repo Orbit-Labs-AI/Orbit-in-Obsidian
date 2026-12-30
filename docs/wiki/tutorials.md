@@ -175,9 +175,9 @@ At the end of this walkthrough, you have checked a report note for broken markup
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
-    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. For Word and Markdown, a list shows this before the export." width="100%">
+    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. For Word and Markdown, a list shows beforehand what stays.</em>
+  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for Word, the differences stand under Options.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -192,7 +192,7 @@ At the end of this walkthrough, you have checked a report note for broken markup
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Word and Markdown, a list names what stays in the vault.</em>
+  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -231,7 +231,7 @@ At the end of this walkthrough, two members share a Git-backed team vault with c
 <!-- markdownlint-disable MD033 -->
 <!-- picture: people-access -->
 <p align="center">
-  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which only Qing Lin can edit." width="100%"><br>
+  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which Qing Lin can edit." width="100%"><br>
   <em>The page lists members and groups, and for each folder plain sentences say who can edit it.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

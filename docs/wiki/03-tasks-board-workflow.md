@@ -7,7 +7,7 @@ Work in Orbit is a set of records that read each other. A task waits for a decis
 <!-- markdownlint-disable MD033 -->
 <!-- picture: tasks -->
 <p align="center">
-  <img src="../assets/readme/plate-tasks-en.png" alt="Top: the board in columns, from Backlog to Awaiting acceptance, with people and due dates on each card. Bottom left: the task “Recount B2 quadrats” with its facts, a description and three subtasks, two of them done. Bottom right: the dependency graph of “Submit the report”: three tasks that can go on now, one that waits for the recount, and the goal." width="100%"><br>
+  <img src="../assets/readme/plate-tasks-en.png" alt="Top: the board in columns, from Backlog to Awaiting acceptance, with people and due dates on each card. Bottom left: the task “Recount B2 quadrats” (7 of them) with its facts, a description and three subtasks, two of them done. Bottom right: the dependency graph of “Submit the report”: three tasks that can go on now, one that waits for the recount, and the goal." width="100%"><br>
   <em>The board shows who does what, the task shows how, and the dependency graph shows what the goal still waits for.</em>
 </p>
 <!-- markdownlint-enable MD033 -->

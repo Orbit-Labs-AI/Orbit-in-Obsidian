@@ -274,7 +274,7 @@ Input, results and refusals are in the [identity reference](../reference/identit
 <!-- markdownlint-disable MD033 -->
 <!-- picture: people-access -->
 <p align="center">
-  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which only Qing Lin can edit." width="100%"><br>
+  <img src="../assets/readme/plate-people-access-en.png" alt="Members, groups and folder rules of a team vault. Top left: the three members; Qing Lin is super administrator, Yining Shen maintainer. Bottom left: three groups of two people each. Top right: the dialog Who can edit for the field log with its rules unfolded: Yining Shen and Mu Zhou can edit, Yining Shen is in charge, the folder is unlocked and agents may edit. Bottom right: the same dialog for the methods, which Qing Lin can edit." width="100%"><br>
   <em>The page lists members and groups, and for each folder plain sentences say who can edit it.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
