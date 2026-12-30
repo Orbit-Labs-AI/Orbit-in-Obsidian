@@ -8,7 +8,8 @@ const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OU
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
 const MOMENTS = [0, 5, 14, 35];
 
-const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Instant.md": NOTE, "Quick.md": "![[Instant#下午]]\n", "Live.md": NOTE, "Move.md": NOTE, "Source.md": "---\ntags: [候鸟]\n---\n" + NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
+const TURN_SOURCE = "| Month | Count |\n| --- | ---: |\n| Jan | 2 |\n| Feb | 17 |\n| Mar | 6 |\n\n```orbit\nchart: Birds seen each month\n```\n";
+const session = await openOrbitApp({ name: "component-press", deadlineMs: 300_000, seedFiles: { "Read.md": NOTE, "Instant.md": NOTE, "Quick.md": "![[Instant#下午]]\n", "Live.md": NOTE, "Move.md": NOTE, "Source.md": "---\ntags: [候鸟]\n---\n" + NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", "Turn.md": TURN_SOURCE, ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), out ? join(out, "press-") : undefined, 12_000);
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -35,6 +36,12 @@ const button = (form: number) => {
 const kept = () => hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running, of = orbit.part("component").of.collections[0]; return JSON.stringify([...orbit.me.all(of)].map(({ note, block, values, sent }: any) => ({ note, block, values, sent: sent && (sent.asked ? "asked" : "sent") }))); });
 const typed = (form: number) => hand.run((form: number) => [...[...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form]?.querySelectorAll<HTMLInputElement>("input, textarea") ?? []].map(one => one.value), form);
 const file = (path: string) => hand.run(async (path: string) => { const { app } = window as any; return await app.vault.adapter.read(path) as string; }, path);
+const toggleOrbit = (on: boolean) => hand.run(async (on: boolean) => {
+  const { app } = window as any, plugins = app.plugins;
+  const change = on ? (plugins.enablePluginAndSave ?? plugins.enablePlugin) : (plugins.disablePluginAndSave ?? plugins.disablePlugin);
+  await change.call(plugins, "orbit");
+  return { enabled: plugins.enabledPlugins.has("orbit"), loaded: Boolean(plugins.plugins.orbit?._loaded) };
+}, on);
 const has = async (path: string, words: string, times: number) => {
   try {
     await hand.until(`${words} stands ${times} times in ${path}`, async (path: string, words: string, times: number) => ((await (window as any).app.vault.adapter.read(path)) as string).split(words).length - 1 === times, path, words, times);
@@ -142,7 +149,12 @@ const steps: Parameters<typeof walk>[4] = [
     });
     assert.equal(await source(), original);
     assert.equal(await file("Quick.md"), around);
-    await hand.picture("10-immediate-undo");
+    const changed = original.replace("| 大杓鹬 | 3 |", "| 大杓鹬 | 30 |");
+    await hand.run(async (text: string) => { const { app } = window as any; await app.vault.process(app.vault.getFileByPath("Instant.md"), () => text); }, changed);
+    await hand.until("the read-only embed shows the changed source", () => [...document.querySelectorAll(".markdown-embed table td")].some(one => one.textContent?.trim() === "30") && Boolean(document.querySelector(".markdown-embed table")?.textContent?.includes("大杓鹬")));
+    assert.equal(await file("Quick.md"), around, "the embedding note stays untouched");
+    assert.equal(await source(), changed);
+    await hand.picture("10-immediate-undo-and-refresh");
   }],
   ["the note moves while it is open: words and row follow it; once it lies in an archive, nothing can be sent", async () => {
     await open("Move.md");
@@ -189,6 +201,144 @@ const steps: Parameters<typeof walk>[4] = [
     }
     console.log("    " + told.join("; "));
     await hand.picture("6-after-the-end");
+  }],
+  ["decision block: one press decides it, immediate Undo puts the open decision and the note back exactly", async () => {
+    const made = await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("decision.create"), { question: "封面用哪种纸？", options: [{ words: "轻型纸" }, { words: "哑粉纸" }] });
+      const key = out.decisions[0] as string;
+      const text = "```orbit\ndecision: 封面用哪种纸？\nid: " + key + "\n```\n";
+      await app.vault.create("Decide.md", text);
+      return { key, text };
+    });
+    const decision = (key: string) => hand.run(async (key: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("decision.get"), { decision: key })).out;
+    }, key);
+    await open("Decide.md", false, 0);
+    await hand.until("the decision block stands open with its options", () => Boolean(document.querySelector(".markdown-preview-view .orbit-block-vote[data-state=open] [role=radio]")));
+    const before = await decision(made.key);
+    assert.deepEqual([before.state, before.outcome, await file("Decide.md")], ["open", null, made.text]);
+    await hand.picture("11-decision-open");
+    await hand.reach("the second option of the decision", () => document.querySelectorAll<HTMLElement>(".markdown-preview-view .orbit-block-vote [role=radio]")[1]);
+    await hand.until("the block shows it is decided", () => document.querySelector(".markdown-preview-view .orbit-block-vote")?.getAttribute("data-state") === "decided");
+    const decided = await decision(made.key);
+    assert.equal(decided.state, "decided");
+    assert.deepEqual([decided.outcome.options, decided.outcome.words], [[decided.options[1].id], null]);
+    await hand.until("Undo is offered for the decision", () => [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-toast .orbit-button")].some(one => /撤销|Undo/.test(one.innerText)));
+    assert.equal(await file("Decide.md"), made.text, "deciding leaves the note unchanged");
+    await hand.picture("12-decision-decided");
+    await hand.reach("Undo the decision", () => [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-toast .orbit-button")].find(one => /撤销|Undo/.test(one.innerText)));
+    await hand.until("the decision block is open again", () => document.querySelector(".markdown-preview-view .orbit-block-vote")?.getAttribute("data-state") === "open");
+    const after = await decision(made.key);
+    assert.deepEqual([after.state, after.outcome, after.options.map((one: { words: string }) => one.words)], ["open", null, before.options.map((one: { words: string }) => one.words)]);
+    assert.equal(await file("Decide.md"), made.text, "the note is byte for byte as it was");
+    await hand.picture("13-decision-undone");
+  }],
+  ["with Orbit disabled, a saved note with button, form, chart, decision block and item embeds shows readable key: value code fences, and the file keeps every byte", async () => {
+    const made = await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      const call = async (id: string, input: object) => (await orbit.me.call(orbit.named(id), input)).out;
+      const task = (await call("task.create", { title: "Order the paper" })).tasks[0];
+      const decision = (await call("decision.create", { question: "Which paper for the cover?", options: [{ words: "Lightweight" }, { words: "Matte coated" }] })).decisions[0];
+      const card = (await call("embed.get", { item: task, as: "card" })).markdown;
+      const link = (await call("embed.get", { item: decision, as: "link" })).markdown;
+      const block = (await call("embed.get", { item: task, as: "block" })).markdown;
+      const text = [
+        "# Plain source", "",
+        "| Month | Count |", "| --- | ---: |", "| Jan | 2 |", "| Feb | 17 |", "| Mar | 6 |", "",
+        "```orbit", "chart: Birds seen each month", "```", "",
+        "```orbit", "button: Note a proofreading", "does: task.create", "title: Proofread chapter three", "```", "",
+        "```orbit", "form: Note a sighting", "into: table above", "```", "",
+        "```orbit", "decision: Which paper for the cover?", "id: " + decision, "```", "",
+        card, "",
+        link, "",
+        block, "",
+        "结尾的正文。", "",
+      ].join("\n");
+      await app.vault.create("Plain.md", text);
+      return { text };
+    });
+    const source = made.text;
+    const off = await toggleOrbit(false);
+    assert.deepEqual(off, { enabled: false, loaded: false }, "Orbit is unloaded and disabled");
+    await hand.run(async () => { await (window as any).app.vault.adapter.write(".obsidian/community-plugins.json", "[]\n"); });
+    const plugins = await file(".obsidian/community-plugins.json");
+    assert.ok(!plugins.includes("orbit"), "community-plugins.json no longer names orbit: " + plugins);
+    await open("Plain.md", false, 0);
+    await hand.until("the plain note is drawn as code", () => {
+      const view = document.querySelector(".markdown-preview-view");
+      return Boolean(view && view.querySelectorAll("pre code").length >= 5 && (view.textContent ?? "").includes("form: Note a sighting"));
+    });
+    await wait(300);
+    const seen = await hand.run(() => {
+      const view = document.querySelector(".markdown-preview-view")!;
+      const codes = [...view.querySelectorAll("pre code")].map(one => one.textContent ?? "");
+      const links = [...view.querySelectorAll<HTMLAnchorElement>("a")].map(one => ({ text: one.textContent ?? "", href: one.getAttribute("href") ?? "" }));
+      return {
+        text: view.textContent ?? "",
+        codes,
+        links,
+        blocks: document.querySelectorAll(".orbit-block, .orbit-root, [data-orbit-form], .orbit-bar-chart, [role=radiogroup]").length,
+      };
+    });
+    assert.equal(seen.blocks, 0, "no Orbit block is drawn while Orbit is off");
+    const wanted = [
+      ["chart", /chart: Birds seen each month/],
+      ["button", /button: Note a proofreading[\s\S]*does: task\.create[\s\S]*title: Proofread chapter three/],
+      ["form", /form: Note a sighting[\s\S]*into: table above/],
+      ["decision", /decision: Which paper for the cover\?[\s\S]*id: decision:/],
+      ["task block", /task: Order the paper[\s\S]*id: task:/],
+    ] as const;
+    for (const [name, shape] of wanted) {
+      assert.ok(seen.codes.some(code => shape.test(code)), `${name} is a readable code fence: ${JSON.stringify(seen.codes)}`);
+      assert.ok(shape.test(seen.text), `${name} words are visible on the page`);
+    }
+    assert.ok(seen.links.some(one => one.text.includes("Order the paper") && one.href.startsWith("obsidian://orbit?task=")), "item card stays a titled link: " + JSON.stringify(seen.links));
+    assert.ok(seen.links.some(one => one.text.length > 0 && one.href.startsWith("obsidian://orbit?decision=")), "item link stays readable: " + JSON.stringify(seen.links));
+    assert.equal(await file("Plain.md"), source, "viewing without Orbit leaves every byte as it was");
+    await hand.picture("14-orbit-off");
+  }],
+  ["with Orbit enabled again the saved source is live, and Turn into text freezes a chart block to plain Markdown with Undo", async () => {
+    const on = await toggleOrbit(true);
+    assert.equal(on.enabled, true, "Orbit is enabled again");
+    await hand.until("Orbit runs again", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
+    await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.still(); });
+    await open("Plain.md", false, 1);
+    await hand.until("the saved blocks render live", () => {
+      const view = document.querySelector(".markdown-preview-view");
+      const text = view?.textContent ?? "";
+      return Boolean(view && view.querySelectorAll(".orbit-block").length >= 5 && text.includes("Which paper for the cover?") && text.includes("Order the paper"));
+    });
+    await hand.picture("15-orbit-back");
+    await open("Turn.md", false, 0);
+    await hand.until("the chart block is drawn", () => Boolean(document.querySelector(".markdown-preview-view .orbit-bar-chart")) && (document.querySelector(".markdown-preview-view")?.textContent ?? "").includes("Birds seen each month"));
+    const more = ".markdown-preview-view .orbit-block .orbit-unfolding-action";
+    await hand.until("the block menu opens", selector => Boolean(document.querySelector(selector)), more);
+    await hand.clickOn(more);
+    await hand.until("Turn into text is offered", () => Boolean(document.querySelector('[data-line="component.to-text"]')));
+    await hand.clickOn('[data-line="component.to-text"]');
+    await hand.until("the block became a plain Markdown table", () => {
+      const view = document.querySelector(".markdown-preview-view");
+      return Boolean(view && !view.querySelector(".orbit-block") && !(view.textContent ?? "").includes("```orbit") && view.querySelectorAll("table").length >= 2);
+    });
+    const frozen = await file("Turn.md");
+    assert.ok(!frozen.includes("```orbit"), "the orbit fence is gone: " + frozen);
+    assert.ok(frozen.includes("Birds seen each month") && frozen.includes("| Month | Count |"), "the table and the title stay: " + frozen);
+    await hand.until("the toast says it turned into text", () => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(node => /Turned into text|已转成文字/.test(node.textContent ?? "")));
+    await hand.picture("16-frozen");
+    await hand.run(() => {
+      const card = [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].find(node => /Turned into text|已转成文字/.test(node.textContent ?? ""));
+      const button = card?.querySelector<HTMLButtonElement>(".orbit-button");
+      if (!button) throw new Error("Missing Undo for the conversion");
+      button.click();
+    });
+    await hand.until("Undo restores the original block", async (want: string) => {
+      const text = await (window as any).app.vault.adapter.read("Turn.md") as string;
+      return text === want && Boolean(document.querySelector(".markdown-preview-view .orbit-block"));
+    }, TURN_SOURCE);
+    assert.equal(await file("Turn.md"), TURN_SOURCE);
+    await hand.picture("17-turned-back");
   }],
 ];
 await walk(session, hand, "component-press", ready, steps.filter(([name]) => only.test(name)));
