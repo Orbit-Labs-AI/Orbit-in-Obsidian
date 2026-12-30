@@ -1,3 +1,4 @@
+import { localDay, stampText } from "../../shared/day.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { openItem, sends, type Act } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
@@ -242,7 +243,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       else if (key === "s" && !one.hold && !isAway() && !isProgress()) { take(); later(one)(from); }
     });
 
-    const time = (at: string) => new Intl.DateTimeFormat(language.value === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+    const time = (at: string) => stampText(at, language.value, localDay(context.now()));
     const whoOf = ({ from: who }: Listed): Words | null => {
       void identityTick.value;
       if (!who) return null;

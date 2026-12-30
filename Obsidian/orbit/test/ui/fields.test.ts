@@ -5,7 +5,7 @@ import { Refusal } from "../../src/kernel/index.ts";
 import { NoteList } from "../../src/ui/parts/notes/notes.ts";
 import { choices } from "../../src/ui/parts/people/people.ts";
 import { PickerDraft } from "../../src/ui/parts/picker/draft.ts";
-import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
+import { CN_HOLIDAYS, dayWords, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
 import { DateSlip, type DateSlipSpec } from "../../src/ui/parts/date-field/date-field.ts";
 import { createMatchIndex } from "../../src/shared/match/index.ts";
 import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
@@ -82,10 +82,17 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(formatRepeat("every 1 week", "en"), "Every 1 week");
   assert.equal(formatRepeat("first Monday", "zh"), "first Monday");
   assert.equal(formatRepeat("biweekly", "zh"), "每两周");
-  assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
-  assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
-  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-01-05", language, { base: "2026-12-29" })), ["1月5日 周二", "Tue, Jan 5"], "a day soon after New Year needs no year");
-  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-08-05", language, { base: "2026-12-29" })), ["2027年8月5日 周四", "Thu, Aug 5, 2027"]);
+  assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日周四");
+  assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu 8 Oct");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-01-05", language, { base: "2026-12-29" })), ["1月5日周二", "Tue 5 Jan"], "a day soon after New Year needs no year");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-08-05", language, { base: "2026-12-29" })), ["2027年8月5日周四", "Thu 5 Aug 2027"]);
+});
+
+test("a day in the list and the same day in its facts use one order, even at New Year", () => {
+  const day = "2027-01-01", base = "2026-12-29";
+  assert.deepEqual(dayWords(day, base), ["1月1日周五", "Fri 1 Jan"]);
+  assert.deepEqual((["zh", "en"] as const).map(lang => formatDay(day, lang, { base })), dayWords(day, base));
+  assert.deepEqual(dayWords("2026-09-07", base), ["9月7日", "7 Sep"]);
 });
 
 test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", { tags: ["ui.solo-copy-guard"] }, () => {

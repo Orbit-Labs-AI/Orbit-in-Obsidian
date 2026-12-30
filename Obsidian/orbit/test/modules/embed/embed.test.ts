@@ -1413,13 +1413,13 @@ test("the line of an item in a note names a person and writes a day out, never a
   const known = new KnownItems(context), item = "decision:d1" as Key, says: (string | null)[] = [];
   known.watch(item, context as unknown as Stay, seen => says.push(known.describe(item, seen).says));
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(says, ["Waiting for Somebody not known yet to accept from Tue, Jan 7, 2031."]);
+  assert.deepEqual(says, ["Waiting for Somebody not known yet to accept from Tue 7 Jan 2031."]);
   for (const show of identity) show([{ code: byline("Bob Lee") }]);
-  assert.equal(says.at(-1), "Waiting for Bob Lee to accept from Tue, Jan 7, 2031.");
+  assert.equal(says.at(-1), "Waiting for Bob Lee to accept from Tue 7 Jan 2031.");
   for (const show of identity) show([{ code: byline("Robert Lee") }]);
   says.length = 0;
   changed();
-  assert.deepEqual(says, ["Waiting for Robert Lee to accept from Tue, Jan 7, 2031."]);
+  assert.deepEqual(says, ["Waiting for Robert Lee to accept from Tue 7 Jan 2031."]);
 });
 
 test("embed.get settles an unanswered item watch to unknown within a bound and stops it", { tags: ["embed.read"] }, async t => {

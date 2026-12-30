@@ -10,12 +10,12 @@ import {
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
+import { localDay, stampText } from "../../shared/day.ts";
 import { h, ItemLink, mount, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
 import { acknowledgementCounts, confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  formatMoment, mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -411,7 +411,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
     nameOf(of, value, stay) {
       if (of === "at") {
         const raw = String(value);
-        return stay.say({ zh: formatMoment(raw, "zh"), en: formatMoment(raw, "en") });
+        return stay.say({ zh: stampText(raw, "zh"), en: stampText(raw, "en") });
       }
       if (of === "from" || of === "to") {
         const row = findRow(stay, String(value) as MessageKey);

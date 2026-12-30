@@ -227,13 +227,13 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("a calendar that stays open while the day changes elsewhere writes nothing by itself: it is said, and one press sets it all the same", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Send", due: "2027-01-06" });
     await open(key!);
-    await press("Due Wed, Jan 6");
+    await press("Due Wed 6 Jan");
     await until(() => document.querySelector('[data-day="2027-01-20"]') !== null);
     await screen.run((key: TaskKey) => detail.change(key, { due: "2027-01-07" }), key!);
     await screen.click(await screen.at('[data-day="2027-01-20"]'));
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It was just changed elsewhere"));
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.due, key!), "2027-01-07");
-    await press("Change it to Wed, Jan 20");
+    await press("Change it to Wed 20 Jan");
     await until((key: TaskKey) => detail.get(key)!.due === "2027-01-20" && !document.querySelector(".orbit-dialog")!.textContent!.includes("changed elsewhere"), key!);
   }));
 
@@ -587,7 +587,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("W1: date draft typed into calendar slip survives click outside and reopen, respects foreign edits, and clears on Save or Throw it away", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Dated task", due: "2027-01-06" });
     await open(key!);
-    await press("Due Wed, Jan 6");
+    await press("Due Wed 6 Jan");
     await until(() => document.querySelector<HTMLInputElement>('.orbit-popover input[type="text"]') !== null);
     await screen.run(() => { document.querySelector<HTMLInputElement>('.orbit-popover input[type="text"]')!.focus(); });
     await screen.type("2027-02-15");
@@ -708,7 +708,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     await until(() => {
       const text = document.querySelector<HTMLElement>('.orbit-dialog .orbit-property-list[data-along="row"]')?.innerText ?? "";
-      return text.includes("In progress") && text.includes("Wed, Jan 6") && text.includes("High") && text.includes("Guide");
+      return text.includes("In progress") && text.includes("Wed 6 Jan") && text.includes("High") && text.includes("Guide");
     });
     const layout = await screen.run(() => {
       const row = document.querySelector<HTMLElement>('.orbit-dialog .orbit-property-list[data-along="row"]')!;
