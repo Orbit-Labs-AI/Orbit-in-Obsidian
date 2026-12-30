@@ -1,7 +1,7 @@
 import {
-  checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
+  checkAccount, deleteAccount, listAccounts, listWays, otherWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type OtherWay, type Pressed,
 } from "../../contracts/auth.ts";
-import { Refusal, type Draw, type Screen, type Speaker, type Stay, type Words } from "../../kernel/index.ts";
+import { Refusal, type Draw, type Look, type Screen, type Speaker, type Stay, type Words } from "../../kernel/index.ts";
 import { AlertBar, asWritten, Button, component, Disclosure, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, UnfoldingAction, type Child, type Life } from "../../ui/index.ts";
 import { ownerOf, providerAt } from "./providers.ts";
 
@@ -47,6 +47,10 @@ const EnterKey = component({
   const provider = state(input.provider ?? ""), label = state(""), key = state(""), account = state<AccountKey | null>(input.account ?? null);
   const { act, trouble } = acting(ui, { screen }, () => { if (account.peek()) tell(account.peek()!); });
   let offered = "";
+  const ownServers = state<((look: Look) => readonly OtherWay[]) | undefined>(undefined);
+  if (stay.deviceKind === "computer" && !stay.by.agent && stay.by.person === stay.me) {
+    ui.life.own(stay.items(otherWays, items => { ownServers.value = items.find(one => one.module === "model")?.code; }));
+  }
   const nameOf = (id: string) => ways.peek().find(one => one.provider === id)?.providerName ?? id;
   const offerName = () => {
     if (!provider.peek() || label.peek() !== offered) return;
@@ -81,13 +85,18 @@ const EnterKey = component({
   onEnter(ui, screen, send);
   return () => {
     const one = kept.value.find(line => line.account === account.value), at = one?.provider ?? provider.value, name = one?.providerName ?? nameOf(at);
-    const keys = providerAt(at)?.keys;
+    const keys = providerAt(at)?.keys, destinations = new Map(ownServers.value?.(stay).map(way => [way.provider, way.keyAt]));
     const plan = ways.value.find(way => way.provider === at && way.method === "plan" && way.blocked), again = trouble.value && account.value && waits.has(trouble.value.why) ? account.value : null;
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
       one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。保存新密钥后，原密钥将立即失效。`, `Account “${one.label}” at ${name}. The current key stops being used as soon as a new key is saved.`] })
         : h(Segmented, {
           label: ["服务商", "Provider"], along: "column", value: provider, onPick: () => { key.value = ""; offerName(); },
-          options: ways.value.filter(way => way.method === "api-key").map(way => ({ id: way.provider, label: asWritten(way.providerName), ...(way.blocked && { blocked: pair(way.blocked.says) }) })),
+          options: ways.value.flatMap(way => {
+            const option = { id: way.provider, label: asWritten(way.providerName), ...(way.blocked && { blocked: pair(way.blocked.says) }) };
+            if (way.method === "api-key") return [option];
+            const address = way.method === "server" && destinations.get(way.provider);
+            return address ? [{ ...option, note: asWritten(address) }] : [];
+          }),
         }),
 
       h(PlainField, { label: ["API 密钥", "API key"], value: key, kind: "secret", first: Boolean(input.provider ?? input.account) }),
