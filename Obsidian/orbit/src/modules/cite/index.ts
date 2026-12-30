@@ -17,7 +17,7 @@ export default implement(citeModule,context=>{
     if(!ui) throw new Refusal("off",screens.missing);
     const open=()=>ui.open(which,input);
     if(!eye.by.agent) { await open();return {shown:"here" as const}; }
-    toast(ui.here,{text:pair(which.name),action:{label:["打开","Open"],onPress:open},lasting:true});
+    toast(ui.here,{text:pair(which.name),action:{label:["打开","Open"],onPress:open},lasting:true,arrives:true});
     return {shown:"offered" as const};
   }
   return {

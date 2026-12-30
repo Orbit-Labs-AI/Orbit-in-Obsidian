@@ -7,6 +7,7 @@ import { watchLayers } from "../../../../src/ui/layers.ts";
 import { Places, type Room } from "../../../../src/ui/parts/margin/layout.ts";
 import { Margin, type MarginContent, type MarginLines } from "../../../../src/ui/parts/margin/margin.ts";
 import { settleIn } from "../../../../src/ui/parts/toast/corner.ts";
+import { toast } from "../../../../src/ui/parts/toast/toast.ts";
 import { domHost } from "../../dom-host.ts";
 
 function cornerToast() {
@@ -94,5 +95,53 @@ test("an open margin card wakes whoever watches what stands in front of the view
     mounted.end();
   } finally {
     env.dispose();
+  }
+});
+
+test("an answer to a press stands over settings covering all corners where nothing can be pressed or written, while an arriving notice waits", async () => {
+  for (const [width, height] of [[1100, 800], [390, 844]] as const) {
+    const env = domHost(), doc = env.win.document;
+    const settle = async () => { env.flushFrames(); await new Promise(done => setImmediate(done)); env.flushFrames(); };
+    try {
+      env.dom.resize({ width, height });
+      env.dom.css(".orbit-toast", { position: "fixed", width: "300px", height: "56px", "pointer-events": "none" });
+      env.dom.css('.orbit-toast[data-corner="below-end"]', { right: "16px", bottom: "40px" });
+      env.dom.css('.orbit-toast[data-corner="below-start"]', { left: "16px", bottom: "40px" });
+      env.dom.css('.orbit-toast[data-corner="above-start"]', { left: "16px", top: "56px" });
+      env.dom.css('.orbit-toast[data-corner="above-end"]', { right: "16px", top: "56px" });
+      env.dom.css(".orbit-toast-card", { width: "300px", height: "56px", "pointer-events": "auto" });
+      env.dom.css(".orbit-toast[data-asks] *", { "pointer-events": "none" });
+      const modal = doc.createElement("div");
+      modal.className = "modal mod-settings";
+      const rebuild = doc.createElement("button");
+      rebuild.textContent = "Rebuild";
+      const writing = doc.createElement("div");
+      writing.className = "orbit-composer";
+      const field = doc.createElement("textarea");
+      writing.append(field);
+      modal.append(rebuild, writing);
+      doc.body.append(modal);
+      env.dom.place(modal, { left: 10, top: 10, width: width - 20, height: height - 20 });
+      env.dom.place(rebuild, { left: width - 160, top: height - 90, width: 120, height: 36 });
+      env.dom.place(writing, { left: 20, top: height - 110, width: 280, height: 60 });
+      env.dom.place(field, { left: 24, top: height - 106, width: 272, height: 52 });
+      Object.assign(env.host, { front: () => ({ elements: [modal], presses: ".modal-close-button", bars: [], dialog: true }) });
+
+      const arriving = toast(env.ground, { key: "news", text: ["有新消息", "New message"], arrives: true });
+      await settle();
+      const card = () => doc.querySelector<HTMLElement>(".orbit-toast-card");
+      const stack = () => doc.querySelector<HTMLElement>(".orbit-toast");
+      assert.ok(card()?.hasAttribute("data-waits"), `${width}: arriving notice waits over settings`);
+
+      const answer = toast(env.ground, { key: "system.clean-device", text: ["已重建缓存", "Rebuilt caches"] });
+      await settle();
+      assert.equal(card()?.hasAttribute("data-waits"), false, `${width}: answer to press stands over settings`);
+      assert.equal(card()?.textContent?.includes("Rebuilt caches"), true, `${width}: shows answer text`);
+      assert.match(stack()?.dataset.corner ?? "", /^above-/, `${width}: avoids button and composer at bottom`);
+      answer.close();
+      arriving.close();
+    } finally {
+      env.dispose();
+    }
   }
 });

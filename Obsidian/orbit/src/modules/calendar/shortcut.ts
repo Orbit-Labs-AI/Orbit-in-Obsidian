@@ -18,7 +18,7 @@ export async function open(context: Context, dates: Dates, offered: boolean, vis
   toast(ui.here, {
     key: visit ? "calendar.open" : "calendar.open-reminders",
     text: visit ? ["Agent 想打开日历", "Your agent wants to open the calendar"] : ["Agent 想给你看看今天的提醒", "Your agent wants to show you today’s reminders"],
-    action: { label: ["查看", "Show"], onPress: show }, lasting: true,
+    action: { label: ["查看", "Show"], onPress: show }, lasting: true, arrives: true,
   });
   return { shown: "offered" as const };
 }

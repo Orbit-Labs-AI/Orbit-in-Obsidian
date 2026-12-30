@@ -91,7 +91,7 @@ export default implement(boardModule, context => {
         const shown = { ...input, ...view && { view: forWorkspace(view, context.workspace.kind) }, ...person !== undefined && context.workspace.kind === "team" && { person } }
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!eye.by.agent) { await open(); return { shown: "here" } }
-        toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
+        toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true, arrives: true })
         return { shown: "offered" }
       },
       moveCard(tx, { task, to }) {

@@ -13,7 +13,7 @@ import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
-import { act, saying, Shelf, undoes, type Note, type ToastSpec } from "./shelf.ts";
+import { act, arrived, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
 const words = {
   close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"],
@@ -53,7 +53,7 @@ export const Toast = component({
       if (note && !isCovered(ground)) stood.add(note);
       /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
       const tone = note && saying(note).tone, banner = !!note && tone !== "ink" && !stood.has(note);
-      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && undoes(note.spec) });
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && !arrived(note.spec) });
       changes.watch([...fronts, ...feet]);
       shelf.stand.fits.value = fits;
     }

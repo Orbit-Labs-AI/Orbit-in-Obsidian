@@ -45,6 +45,7 @@ const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled=
 const DANGER = '[data-tone="danger"], .mod-warning, .mod-destructive';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";
+const sheetLayer = (layer: Layer) => layer.kind === "dialog" || layer.element.dataset.stands === "sheet";
 
 const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
 /** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
@@ -425,6 +426,7 @@ class Stack {
     this.#life.on(win, "blur", () => { if (win.document.activeElement?.tagName === "IFRAME") this.#outside(win.document.activeElement); });
     this.#life.on(win.document, "focusin", event => this.#onFocusIn(event.target as Element));
     watchRoom(win, this.#life, () => this.#onRoom(), true);
+    watchRoom(win, this.#life, () => this.#onRoom());
   }
 
   /** Keeps the stack alive across atomic replacements so closing the last layer does not tear down listeners before its replacement joins. */
@@ -551,7 +553,7 @@ class Stack {
     const holder = [...this.layers].reverse().find(layer => coversChrome(layer.kind) && layer.element.contains(target));
     if (!holder || !target.matches?.(FIELD)) return;
     if (!keyboardRaised(this.win) && !this.win.document.querySelector(".mobile-toolbar")) return;
-    const room = roomOf(this.win, true);
+    const room = roomOf(this.win, sheetLayer(holder));
     if (!this.#saved.has(holder)) {
       const scroller = primaryScrollerOf(this.win, holder, target);
       if (scroller) {
@@ -573,7 +575,7 @@ class Stack {
   #onRoom() {
     const prev = this.#room, next = roomOf(this.win, true);
     this.#room = next;
-    for (const layer of this.layers) applyRoomVars(layer.element, this.win, next);
+    for (const layer of this.layers) applyRoomVars(layer.element, this.win, sheetLayer(layer) ? next : roomOf(this.win));
     this.#lay(null);
     const active = this.win.document.activeElement as HTMLElement | null;
     const kb = keyboardPx(this.win);
@@ -605,7 +607,6 @@ class Stack {
   #scheduleSight() {
     this.#sightWait ??= this.#life.frame(() => {
       this.#sightWait = null;
-      const room = roomOf(this.win, true);
       const restores = this.#restores.splice(0);
       for (const { layer, scroller, before } of restores) {
         if (!layer.open) continue;
@@ -617,7 +618,7 @@ class Stack {
       if (!active || active === this.win.document.body) return;
       for (const layer of [...this.layers].reverse()) {
         if (!coversChrome(layer.kind) || !layer.element.contains(active)) continue;
-        if (this.#saved.has(layer)) scrollElementIntoRoom(this.win, layer, active, room);
+        if (this.#saved.has(layer)) scrollElementIntoRoom(this.win, layer, active, roomOf(this.win, sheetLayer(layer)));
         break;
       }
     });
@@ -726,7 +727,7 @@ export class Layer implements Steps {
         stack.host.clearDrawers?.(win);
         if (owner.ended) { this.life.end(); return; }
       }
-      applyRoomVars(this.element, win, roomOf(win, true));
+      applyRoomVars(this.element, win, roomOf(win, this.kind === "dialog"));
       stack.layers.push(this);
       (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
       stack.notify();
@@ -747,6 +748,7 @@ export class Layer implements Steps {
           works: this.kind === "menu" || !!content.querySelector(TABBABLE),
         });
         this.element.dataset.stands = stance;
+        applyRoomVars(this.element, this.#stack.win, roomOf(this.#stack.win, sheetLayer(this)));
         this.lay();
         if (stance === "sheet") return pullDown(this.life, this.element, () => this.close("closed"));
       });
@@ -849,7 +851,7 @@ export class Layer implements Steps {
     prev.settle();
     (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
-    applyRoomVars(this.element, next, roomOf(next, true));
+    applyRoomVars(this.element, next, roomOf(next, sheetLayer(this)));
     const target = stackOf(prev.host, next);
     this.#stack = target;
     target.layers.push(this);
@@ -874,7 +876,7 @@ export class Layer implements Steps {
     const { anchor, element } = this;
     if (!anchor || !this.open) return;
     if (!visible(anchor)) return this.close("anchor");
-    const room = roomOf(this.#stack.win, true);
+    const room = roomOf(this.#stack.win, sheetLayer(this));
     this.#width.value = room.width;
     const maxH = Math.max(0, room.height - 2 * EDGE_PX);
     if (element.dataset.stands === "sheet") {

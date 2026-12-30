@@ -63,6 +63,7 @@ export default implement(templateModule, context => {
           text: ["Agent 想为你打开模板弹窗", "Your agent wants to open the templates dialog"],
           action: { label: ["打开模板", "Open templates"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" };
       },

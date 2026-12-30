@@ -121,8 +121,8 @@ test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Gi
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
   await assert.rejects(svc.put(bytes), (error: unknown) => {
     assert.ok(error instanceof Refusal && error.code === "private");
-    assert.match(error.says.en, /Update Orbit \.gitignore rules/);
-    assert.match(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+    assert.match(error.says.en, /\.git\/info\/exclude/);
+    assert.match(error.says.zh, /\.git\/info\/exclude/);
     return true;
   });
 

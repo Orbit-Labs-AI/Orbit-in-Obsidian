@@ -45,7 +45,7 @@ export function daily(context: Context, dates: Dates) {
       if (day === dates.today) await me.call(markRead, { reminders: rows.map(one => one.reminder) }, { press: ui.pressed(event) });
     };
     notice = toast(ui.here, {
-      key: "calendar.day", text: message(rows), lasting: true,
+      key: "calendar.day", text: message(rows), lasting: true, arrives: true,
       closed: event => { void read(event).catch(error => ui.host.report(error, ui.here)); },
       action: { label: ["查看", "Show"], onPress: async ({ event }) => {
         await read(event);
