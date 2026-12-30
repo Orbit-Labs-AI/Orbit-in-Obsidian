@@ -56,7 +56,7 @@ async function seat(world: TestWorld, name: string, called: string, options: Sea
   const secrets = options.reuse?.secrets ?? projection();
   const authority = options.reuse?.authority ?? await platformDevice(secrets, async () => {});
   const person = options.reuse?.person ?? (await personOf(secrets, called, "en")).id;
-  const keys = logKeys(authority, person);
+  const keys = logKeys(authority, person)!;
   const key = authority.key!;
   const device = new KitDevice(world, modules(), person, {
     device: { id: authority.id },

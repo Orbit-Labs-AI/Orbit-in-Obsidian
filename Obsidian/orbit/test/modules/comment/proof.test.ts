@@ -207,7 +207,7 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     row: { thread: "thread:t1", first: { by: { name: "Somebody not known yet", person: null, agent: null } }, last: { at: null }, state: "open", on: NOTE_KEY, passages: [] },
     first: "words", passage: null, count: 1, last: { who: null, at: null }, state: null, proof: unproven,
   } as any;
-  const card = cardOf(talk, null, undefined, { solo: false, alone: () => false, draw: () => null });
+  const card = cardOf(talk, null, undefined, { solo: false, alone: () => false, draw: () => null, now: 0 });
   assert.ok(card.brief.mark, "unsigned margin card carries the quiet icon mark");
   const dom = domHost();
   try {
@@ -217,7 +217,7 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     dom.flushFrames();
     assert.ok(place.textContent?.includes(UNPROVEN_SENTENCE[1]), "tooltip carries the shared sentence");
     mounted.end();
-    const quiet = cardOf({ ...talk, proof: proven }, null, undefined, { solo: false, alone: () => false, draw: () => null });
+    const quiet = cardOf({ ...talk, proof: proven }, null, undefined, { solo: false, alone: () => false, draw: () => null, now: 0 });
     assert.ok(quiet.brief.mark, "proven card passes ProofMark which renders nothing");
     const mountedQ = mount(dom.host, place, () => quiet.brief.mark!);
     dom.flushFrames();
