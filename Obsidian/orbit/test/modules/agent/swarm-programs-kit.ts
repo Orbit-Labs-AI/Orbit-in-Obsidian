@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reasons, type Why } from "../../../src/contracts/agent-state.ts";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
-import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { Hand, MOD, pastFirstPage } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
@@ -173,7 +173,7 @@ export async function setupSwarmCase(caseName: string) {
     const composer = SURFACE + " .orbit-composer .cm-content";
     await hand.until("comment composer stands", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length), composer);
     await hand.reach("focus composer", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].filter(e => e.getClientRects().length).at(-1), composer);
-    await hand.key("a", "KeyA", 65, 4);
+    await hand.key("a", "KeyA", 65, MOD);
     await hand.key("Backspace", "Backspace", 8);
     await new Promise(done => setTimeout(done, 200));
     for (const ch of "@al") await hand.type(ch);
