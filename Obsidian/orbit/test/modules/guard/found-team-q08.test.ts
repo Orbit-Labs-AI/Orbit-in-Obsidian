@@ -11,7 +11,8 @@ import { pathPrivacy } from "../../../src/contracts/guard.ts";
 import { createEntry } from "../../../src/contracts/memory.ts";
 import { updateDays } from "../../../src/contracts/metrics.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { createTask, defaultDue } from "../../../src/contracts/task.ts";
+import { setSubscription, subscriptionKey, subscriptions } from "../../../src/contracts/subscriptions.ts";
+import { createTask, defaultDue, type TaskKey } from "../../../src/contracts/task.ts";
 import { enterSends } from "../../../src/contracts/alphaino.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
@@ -97,6 +98,7 @@ const SOLO_PRIVATE_LOG_COLLECTIONS = new Set([
   "layout.tab-handoff",
   "memory.entries",
   "memory.forgotten",
+  "notify.subscriptions",
   "search.saved",
   "sync.editing",
 ]);
@@ -155,6 +157,7 @@ test("Q08 catalog audit: every non-device collection across all 63 modules is ex
     for (const col of mod.of.collections ?? []) {
       if (col.place === "device") continue;
       nonDevice.add(col.id);
+      if (col.neverShared) assert.ok(SOLO_PRIVATE_LOG_COLLECTIONS.has(col.id), `Never-shared collection missing from the private inventory: ${col.id}`);
     }
   }
   const known = new Set([
@@ -197,13 +200,15 @@ test("Q08 end-to-end: founding a lived-in solo vault and cloning as a second per
     random,
   };
 
-  const orbit = await Orbit.open(kernel(host), modules, {
-    workspace: { kind: "solo", name: "SoloVault" },
+  const open = (workspace: { kind: "solo" | "team"; name: string }) => Orbit.open(kernel(host), modules, {
+    workspace,
     person: "me",
     language: () => "zh",
     environment: { device: "computer" },
     services: [...deviceServices(dev, { name: "Mac", form: "computer", called: "Alice" })],
   });
+  const orbit = await open({ kind: "solo", name: "SoloVault" });
+  let item: TaskKey;
   try {
     await orbit.settled;
     for (const id of ["identity", "guard", "task", "comment", "decision", "project", "board", "metrics", "alphaino", "memory"]) {
@@ -213,12 +218,14 @@ test("Q08 end-to-end: founding a lived-in solo vault and cloning as a second per
 
     // Write expected shared solo records
     const { out: createdTask } = await orbit.me.call(createTask, { title: "Prepare release notes" });
+    item = createdTask.tasks[0]!;
+    assert.equal(orbit.me.may(setSubscription, { item, mode: "mute" }).yes, false);
     await orbit.me.call(createProject, { name: "Orbit Launch" });
     await orbit.me.call(createDecision, {
       question: "Which layout first?",
       options: [{ words: "List" }, { words: "Board" }],
     });
-    await orbit.me.call(createComment, { on: { item: createdTask.tasks[0]! }, text: "Review before launch" });
+    await orbit.me.call(createComment, { on: { item }, text: "Review before launch" });
     await orbit.me.call(createView, {
       name: "My saved board",
       view: { layout: "list", filters: { status: ["todo"] }, group: "status" },
@@ -269,6 +276,21 @@ test("Q08 end-to-end: founding a lived-in solo vault and cloning as a second per
     t.signal,
   );
   assert.equal(why, null);
+
+  const team = await open({ kind: "team", name: "FoundTeam" });
+  const choice = subscriptionKey(team.me.me, item);
+  try {
+    await team.settled;
+    const { act } = await team.me.call(setSubscription, { item, mode: "mute" }, { press: team.press() });
+    await team.still();
+    const saved = team.me.get(subscriptions, choice);
+    assert.equal(saved?.choice?.mode, "mute");
+    assert.equal(saved?.$.private, true);
+    assert.ok(act);
+    privateActIds.add(act);
+  } finally {
+    await team.close();
+  }
 
   // Stage & push every file permitted by Git exclude rules and Orbit's pathPrivacy (simulating first Git sync)
   const repo = await openGit(root, t.signal);
@@ -362,6 +384,7 @@ test("Q08 end-to-end: founding a lived-in solo vault and cloning as a second per
     }
   }
   const corpus = allClonedBlobs.join("\n");
+  assert.equal(corpus.includes(choice), false, "A private notification choice leaked into the teammate clone or its Git objects");
   for (const phrase of [
     "Private question to AlphainO",
     "Private personal memory",
