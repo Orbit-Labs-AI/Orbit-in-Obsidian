@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+- On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
 
 ### Fixed
 
@@ -66,6 +67,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
+- Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
+- You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
 - In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
 - From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
 

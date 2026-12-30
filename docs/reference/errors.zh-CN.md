@@ -879,8 +879,8 @@
 | `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `not-trusted` | [`agent.stop-request`](agent.zh-CN.md) | 只有这台设备的本人可以停止请求 |
 | `not-trusted` | [`agent.undo-proposal`](agent.zh-CN.md) | 只有本人可以撤销修改建议 |
-| `not-trusted` | [`flow.disable-rule`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
-| `not-trusted` | [`flow.record-notice`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
+| `not-trusted` | [`flow.disable-rule`](flow.zh-CN.md) | 只有规则本身才能记录发出的消息和停用原因 |
+| `not-trusted` | [`flow.record-notice`](flow.zh-CN.md) | 只有规则本身才能记录发出的消息和停用原因 |
 | `not-voting` | [`decision.apply`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.create`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.object`](decision.zh-CN.md) | 现在不能投票 |
