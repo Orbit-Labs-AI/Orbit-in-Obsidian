@@ -480,7 +480,7 @@ export default class OrbitPlugin extends Plugin {
       const legacy = legacyVault(this.app, () => {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
-      });
+      }, services.desktop);
       return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document, person => gate.previousGuide(person))), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;

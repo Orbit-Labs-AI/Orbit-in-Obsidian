@@ -1,4 +1,4 @@
-import { cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import { cannot, codeOnly, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import type { Answering, Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { without } from "../../contracts/agent-state.ts";
@@ -103,7 +103,7 @@ export class ProgramDriver implements Driver {
       return reading.isCurrent() ? reading : { why: "changed" } as const;
     };
     const ready = () => work.run({ lane: "now", signal }, compose).catch((error: unknown) => {
-      if (!(error instanceof Refusal)) this.#report(error);
+      if (!signal.aborted) this.#report(error);
       return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
     });
     let draft: Draft | undefined, shared: Set<string> | undefined;
@@ -123,6 +123,7 @@ export class ProgramDriver implements Driver {
     draft.say(heard.text);
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
+    if (signal.aborted) return "interrupted";
     return draft.finish(shared && sharedAtPublication(ask, shared, latest));
   }
 
@@ -193,7 +194,7 @@ export class ProgramDriver implements Driver {
     } catch (error) {
       if (signal.aborted) return { kind: "failed", why: "interrupted" };
       if (error instanceof TooMuch) return { kind: "failed", why: "cut" };
-      if (!(error instanceof Refusal)) this.#report(error);
+      if (!cut.signal.aborted) this.#report(error);
       return { kind: "failed", why: cut.signal.aborted ? "changed" : "program" };
     } finally {
       unwatch();
@@ -206,5 +207,5 @@ export class ProgramDriver implements Driver {
     if (JSON.stringify(models) === JSON.stringify(this.#parts.programs.models(this.#kind))) return;
     await this.#context.work.run({ lane: "now" }, me => me.call(noteModels, { run, kind: this.#kind, models: [...models] })).catch((error: unknown) => { this.#report(error); });
   }
-  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw error; }); }
+  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw codeOnly(error); }); }
 }

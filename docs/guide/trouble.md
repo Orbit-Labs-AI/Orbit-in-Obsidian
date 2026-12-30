@@ -16,7 +16,7 @@ If a setting or feature seems missing or switched off, see [Say what is wrong, o
 
 Press **Undo** in the notice right after an action, or use undo in the note or view where offered. You can take back what you or your agent did; an agent can undo only its own changes.
 
-Before reversing a change, Orbit checks the target and current rules again. If a field has changed since, Orbit leaves that newer value untouched instead of overwriting it. Erased records cannot be restored, and if the earlier state had competing versions, Orbit asks you to choose again.
+Before reversing a change, Orbit checks the target and current rules again. If a field has changed since, Orbit leaves that newer value untouched instead of overwriting it. Erased records cannot be restored, and if the earlier state had competing versions, Orbit asks you to choose again. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
 
 ## When a change is held back
 

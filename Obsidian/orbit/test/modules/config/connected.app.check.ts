@@ -112,7 +112,8 @@ if (scenario === "first") {
   const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
   step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
     await hand.until("the page stands", stands, "Start");
-    assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
+    const ways = await hand.run(all)
+    assert.deepEqual(ways, ["Start", "First steps"])
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");
