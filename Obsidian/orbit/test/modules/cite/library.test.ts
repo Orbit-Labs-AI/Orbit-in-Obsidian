@@ -395,7 +395,7 @@ test("cite.reference dialog folds duplicates into one line, has one Save in Sett
   assert.equal((mergeCall.input as { keep: string; drop: string }).drop, d1.key);
 });
 
-test("Cite dialog keeps one title, a magnifier that opens the search and a quiet Add reference; reference labels are short with their explanation in the field", { tags: ["cite.find", "cite.correct"] }, async t => {
+test("Cite dialog keeps one title, an open focused search field and a quiet Add reference; reference labels are short with their explanation in the field", { tags: ["cite.find", "cite.correct"] }, async t => {
   const rows = [refRow("r1", { title: "Estuary currents", authors: [{ family: "Li" }], issued: "2024", confirmed: null })];
   const dialog = await mountCite(t, "cite.cite", { rows, input: { path: "Crossing.md" }, lang: "en" });
   await dialog.settle(1024);
@@ -403,13 +403,9 @@ test("Cite dialog keeps one title, a magnifier that opens the search and a quiet
   assert.deepEqual(dialog.titles, ["Cite"], "the dialog carries its title once");
   assert.equal(dialog.el.querySelector(".orbit-page-title"), null, "no page heading inside the dialog");
   assert.equal(dialog.el.querySelector("h1, h2, h3"), null, "no heading inside the dialog body");
-  const seek = dialog.el.querySelector<HTMLButtonElement>(".orbit-page-seek button");
-  assert.ok(seek, "the search rests as its magnifier");
-  assert.equal(dialog.el.querySelector(".orbit-page-field"), null, "no field stands open before the magnifier is pressed");
-  seek.click();
-  await dialog.settle(1024);
-  const search = dialog.el.querySelector<HTMLInputElement>(".orbit-page-findbar .orbit-plain-field-input");
-  assert.ok(search, "the magnifier opens the search field");
+  const search = dialog.el.querySelector<HTMLInputElement>(".orbit-plain-field-input");
+  assert.ok(search, "the search field stays open");
+  assert.ok(search.hasAttribute("data-first"), "the dialog puts the caret into the search field when it opens");
   assert.equal(search.placeholder, "Title, author or identifier");
   search.value = "Estuary";
   search.dispatchEvent(new dialog.dom.win.Event("input", { bubbles: true }));
