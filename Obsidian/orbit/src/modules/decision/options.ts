@@ -1,5 +1,5 @@
 import {
-  conclude, decisionFields, decisionLimits, decisionRefusals, decisions, proposals, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
+  conclude, decisionFields, decisionLimits, decisionRefusals, decisions, proposals, propose, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
 } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
@@ -20,7 +20,8 @@ const words = {
   other: ["写下别的答案", "Something else"], remove: ["移除", "Remove"], removed: ["已移除", "Removed"],
   undo: ["撤销", "Undo"], partly: ["部分修改无法撤销。", "Some changes could not be undone."], voted: ["已投票。", "Your vote is in."], withdrawn: ["已撤回你的选票。", "Your vote is withdrawn."],
   decided: ["已决定。", "Decided."], done: ["已决定，后续修改也已完成。", "Decided, and follow-up changes are done."], carried: ["后续修改已完成。", "Follow-up changes are done."],
-  carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
+  save: { zh: "私下保存", en: "Save privately" }, saved: ["建议已私下保存，尚未作出决定。", "Suggestion saved privately. The decision is still open."],
+  carry: ["落实结果", "Carry it out"], why: { zh: "为什么选这个答案？可以不写", en: "Why this answer? (optional)" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
 } satisfies Record<string, Words | Name>;
 function optionText(text: string, number: number): Pick<Answer, "words" | "note"> {
   if (!text.includes("\n")) return { words: asWritten(text) };
@@ -156,15 +157,34 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       };
       const settle = (): Child => h(Native, { key: `settle:${wording}`, mount: (element: HTMLElement, active: Life) => {
         const pressed = lastPress(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
-        const begin = (base?: { text: string; revision: string }) => {
+        const review = row.$.revision;
+        let version = source ? source.$.revision : available.peek()[0]?.$.revision;
+        const begin = (base: { text: string; revision: string }) => {
           if (active.ended) return;
           const box = context.use(fields)(active).composer(element, {
-            label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: clear,
-            send: async reason => {
-              const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
+            label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], base, sendLabel: act, sendEmpty: act,
+            ...deciding && { more: [{ id: propose.id, label: stay.say(words.save) }] },
+            onCancel: () => {
+              if (prepared.peek()) { void box.discard(); ownWords.value = ""; }
+              clear();
+            },
+            send: async (reason, { action }) => {
+              const event = pressed(), answer = latest.given(), apply = follows.input();
               if (!answer) return refused(words.own);
               try {
-                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...source && { preparedBy: { agent: source.answer.by.agent }, preparedVersion: digest(source.$.revision) }, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
+                const input = { decision: item, wording, ...answer, reason, ...apply && { apply } };
+                if (action === propose.id) {
+                  if (stay.get(proposals, key)?.$.revision !== version) return refused(pair(decisionRefusals.changed));
+                  const { act } = await send({ by: propose, input: { ...input, review }, expect: version ? [review, version] : [review] }, event);
+                  const saved = stay.get(proposals, key);
+                  if (!saved || saved.$.last.act !== act || !receipts.suggestion(row, now, stay, saved)) return refused(pair(decisionRefusals.changed));
+                  prepared.value = saved;
+                  version = saved.$.revision;
+                  toast(ground, { key: `${item}:done`, text: words.saved });
+                  return { done: true, base: { text: reason, revision: version } };
+                }
+                const current = latest.row, draft = prepared.peek();
+                const { act } = await send({ by: conclude, input: { ...input, ...team && { review: current.$.revision }, ...draft && { preparedBy: { agent: draft.answer.by.agent }, preparedVersion: digest(draft.$.revision) }, ...!current.again && again.peek() && { again: again.peek() as Day } }, expect: [current.$.revision] }, event);
                 if (act) done(act, latest.carries ? words.carried : apply ? words.done : words.decided);
                 clear();
                 ownWords.value = again.value = "";
@@ -178,7 +198,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
           active.frame(() => { if (resumingReason.peek()) box.field.focus(); element.scrollIntoView({ block: "nearest" }); });
         };
         if (source) begin({ text: source.answer.reason, revision: source.$.revision });
-        else if (!row.reason.length) begin();
+        else if (!row.reason.length) begin({ text: "", revision: review });
         else void stay.text(decisions, item, "reason").then(begin, failure => { if (!active.ended) error.value = why(failure); });
       } });
       latest = { row, given, carries };
@@ -229,7 +249,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
           }).field.focus();
         } }),
         settling && chosen[0] === OTHER && h(WritingField, { key: "words", lines: "one", value: ownWords, label: words.other, keep: keep("own") }),
-        (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
+        (settling || carries) && follows.draw(row, settling ? { ...!row.again && { again }, ...preparedBy && { by: pair(people.name(stay.me, stay, preparedBy.agent)) } } : undefined),
         (settling || resumingReason.value && (deciding || carries) || carries && follows.changes) && settle(),
         written && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => { if (!row.options.length || screen.el.ownerDocument.defaultView?.matchMedia("(hover: hover)").matches) screen.el.querySelector<HTMLElement>("[data-first]")?.focus(); }); } }),
       ];

@@ -468,6 +468,24 @@ test("an embedded Reply remains available without taking the main accent", { tag
   composer.unload();
 });
 
+test("a secondary action can show its full label and sends only its own action", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), sent: string[] = [];
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Reason", sendLabel: "Decide", sendEmpty: "Decide", draft: ["item", "reason"],
+    more: [{ id: "save", label: "Save privately" }],
+    send: async (_text, { action }) => { sent.push(action); return { done: true }; },
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  await composer.ready;
+  const save = composer.root.findButton("Save privately")!;
+  assert.equal(save.textContent, "Save privately");
+  assert.equal(save.classList.contains("mod-cta"), false);
+  save.click();
+  await clock.flushMicrotasks();
+  assert.deepEqual(sent, ["save"]);
+  composer.unload();
+});
+
 test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const key = ["comment", "commit"] as const;

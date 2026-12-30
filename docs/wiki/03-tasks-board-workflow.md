@@ -208,7 +208,7 @@ Press **New decision**, or type `/decision` at the cursor and let the marked ite
 
 **Cast your vote** casts your own ballot and never goes through an agent; a second press takes it back. Two minutes after the end, a tie is settled by the person named in the decision, or by the owner. A ballot counts only when its author is its voter, and a ballot cast before the end counts whenever it arrives. Every device comes to the same count.
 
-**Decide** settles the question with a reason, and only a person presses it. **Carry it out** starts, cancels or assigns the tasks that follow, in the same press, and one undo takes both back. **Correct the wording** mends a slip and keeps the votes; **Ask anew** changes the question, and everybody votes again while the old votes stay in the history. **Day to look again** brings a decided question back with three ways on: it still holds, decide again, or replace it.
+On your turn, **Save privately** keeps your answer, reason and proposed task changes for you to revise later. It neither casts a vote nor changes any tasks. If the question or counted ballots change, the suggestion no longer appears. Only a person can press **Decide** to settle the question. **Carry it out** starts, cancels or assigns the tasks that follow, in the same press, and one undo takes both back. **Correct the wording** mends a slip and keeps the votes; **Ask anew** changes the question, and everybody votes again while the old votes stay in the history. **Day to look again** brings a decided question back with three ways on: it still holds, decide again, or replace it.
 
 The states are **Draft**, **To decide**, **Voting**, **Counting votes**, **Tied**, **Not enough votes**, **Decided**, **Carried out** and **Replaced**. State, end and outcome follow from the same records on every device; nobody writes that a vote has ended.
 
@@ -220,7 +220,8 @@ In a personal workspace there are no votes. You settle the question yourself, th
 
 | Purpose | Operations |
 | --- | --- |
-| Prepare a question, its options and its background | `decision.create`, `decision.update`, `decision.propose` |
+| Prepare a question, its options and its background | `decision.create`, `decision.update` |
+| Suggest an answer, reason and follow-up tasks in private | `decision.propose` |
 | Read a decision, find decisions, read the history | `decision.get`, `decision.list`, `decision.history` |
 | Start the vote, move the deadline | `decision.start`, `decision.update` |
 | Carry out what the ballots decided | `decision.apply` |
