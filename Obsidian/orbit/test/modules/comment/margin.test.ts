@@ -8,9 +8,12 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { drafts, setDraft } from "../../../src/contracts/editor.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { mentionReads } from "../../../src/contracts/mention.ts";
+import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
 import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import type { TalkOf } from "../../../src/modules/comment/side/list.ts";
+import { Names } from "../../../src/modules/mention/names.ts";
+import { reader } from "../../../src/modules/mention/reads.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
 import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
 import { atClock } from "../../../src/ui/parts/time/said.ts";
@@ -101,6 +104,30 @@ async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = 
   const content = () => owner.content.value;
   return { ...h, path, room, inUse, rests, scrolled, owner, content, renderPart, sayOn, pushShown };
 }
+
+test("the folded margin card and sidebar show the open thread's agent name, without rewriting code", { tags: ["comment.margin", "comment.side-view"] }, async t => {
+  const directory = (name: string) => new Names([
+    { address: { to: "person", person: "alice" }, names: ["Alice"] },
+    { address: { to: "agent", person: "alice", agent: "alphaino" }, names: [name, "alphaino"] },
+  ], true);
+  const roster = state(directory("Alice’s helper"));
+  const of = contract({ id: "names", gives: [give(mentionReads, { id: "names.read", feature: "mention.names", data: {} })] });
+  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
+    of, load: async () => ({ default: implement(of, () => ({ gives: { "names.read": reader(() => roster.value) } })) }),
+  }] });
+  await h.share("");
+  const thread = await h.sayOn(A, null, "@{Alice@alphaino} **check** `@{Alice@alphaino}`");
+  const first = () => h.content()?.cards.find(card => card.id === thread)?.brief.text;
+  const expected = "@Alice/Alice’s helper check @{Alice@alphaino}";
+  assert.equal(first(), expected);
+  const list = await h.open();
+  assert.ok(list.row(thread).textContent?.includes(expected));
+  roster.value = directory("Harbour");
+  await h.settle();
+  assert.ok(list.row(thread).textContent?.includes("@Alice/Harbour check"));
+  await list.close();
+  assert.equal(first(), "@Alice/Harbour check @{Alice@alphaino}");
+});
 
 test("cards stand at their passage offsets, hide self-author and peer reaction counts when alone, and show colleagues in a team", { tags: ["comment.margin"] }, async t => {
   const solo = await withMargin(t);

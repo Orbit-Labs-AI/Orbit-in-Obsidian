@@ -195,6 +195,29 @@ export function touched(tree: MarkdownTree, spans: readonly Span[]): readonly Sp
 
 const MARKUP = /[\\`$%<>[\]*~=#^|]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=www)\.|:(?=\/\/)|(?<=mailto):/giu;
 
+export const isAddress = (one: Target): one is Address => one.to === "agent" || one.to === "person" || one.to === "group" || one.to === "everyone";
+
+export function display(names: Names, target: Address, everyone: string): string | null {
+  if (target.to === "everyone") return names.team ? everyone : null;
+  const name = (who: Address) => names.known.find(one => sameAddress(one.address, who))?.names.find(value => !isOpaqueId(value));
+  const label = name(target);
+  if (!label || !names.byId(target)) return null;
+  if (target.to !== "agent" || !names.team) return label;
+  const owner = name({ to: "person", person: target.person });
+  return owner && !label.startsWith(owner + "/") ? owner + "/" + label : label;
+}
+
+export function withDisplayNames(text: string, names: Names, everyone: string): string {
+  let out = "", start = 0;
+  for (const { from, to, target } of read(parse(text), names, nowhere).names) {
+    const label = isAddress(target) && display(names, target, everyone);
+    if (!label) continue;
+    out += text.slice(start, from) + "@" + label.replace(MARKUP, "\\$&");
+    start = to;
+  }
+  return out + text.slice(start);
+}
+
 export function written(target: Address, names: Names, everyone = "所有人"): string {
   if (target.to === "everyone") return `@${everyone}`;
   const mine = names.known.find(({ address }) => sameAddress(address, target)), own = mine?.names ?? [];

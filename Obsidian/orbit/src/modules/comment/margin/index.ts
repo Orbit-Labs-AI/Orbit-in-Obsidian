@@ -15,7 +15,7 @@ import { discussionOf, type CommentPlace, type WindowInput } from "../discussion
 import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
-import { both, type Around, type CommentEnv } from "../thread/ground.ts";
+import { both, previewFor, type Around, type CommentEnv } from "../thread/ground.ts";
 import { cardOf, draftCard, NEW, reactionsByThread } from "./cards.ts";
 import { marginHead } from "./head.ts";
 
@@ -85,10 +85,11 @@ export class Margins {
     const places = derived(() => new Map(found.value.map(one => [one.anchor as string, one])));
     const solo = stay.workspace.kind === "solo";
     const alone = (by: { readonly person: string | null; readonly agent: string | null }) => solo && by.person === stay.me && !by.agent;
+    const previewOf = previewFor(around);
     const rows = derived(() => {
       const now = answer.value;
       return now && now.asked.filter.on?.[0] === key.value
-        ? now.rows.map(row => talkOf(row, { places: places.value, drafted: written.value, alone, previewOf: text => text.replace(/[*_`#>]/g, "") }))
+        ? now.rows.map(row => talkOf(row, { places: places.value, drafted: written.value, alone, previewOf }))
         : [];
     });
     const threadIds = derived(() => new Set(rows.value.map(row => row.thread)));

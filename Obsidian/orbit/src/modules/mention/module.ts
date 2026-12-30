@@ -62,7 +62,7 @@ export const createMentionModule = (
   });
   const asker = asAsker(), box = front?.box(asker);
   front?.by(asker);
-  const reads = reader(() => names.peek(), front?.card, places?.look(context));
+  const reads = reader(() => names.value, front?.card, places?.look(context), front?.everyone);
   const inbox = new NoteInbox(context, team, names);
   const lint = unclearLintCode(() => names.peek(), eye => places ? places.look(eye) : nowhere, tell => names.subscribe(() => tell(null)));
   const fieldOps = mentionFieldOps(context, asAsker(front), around);

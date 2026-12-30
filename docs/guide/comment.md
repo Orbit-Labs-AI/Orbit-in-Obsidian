@@ -20,7 +20,7 @@ If Orbit can't place a selection inside the note, press **Comment on the whole n
 
 ## Find your comments again
 
-Run **Show comments in the sidebar**, or choose it from the menu of a note. The list stands beside the note, follows you from note to note, and is the right drawer on a phone.
+Run **Show comments in the sidebar**, or choose it from the menu of a note. The list stands beside the note, follows you from note to note, and is the right drawer on a phone. Mentions show the same names here, on folded cards in the margin and in the open thread.
 
 Threads that are not resolved stand there in the order of the text, each with its first words, the passage it points at, who wrote last and when, and what was said last. Use the counts above the list to switch between **Open**, **Not sent yet**, **Resolved** and **Deleted**. Only groups with entries appear. Press a thread to read and answer it there: the note moves to its passage while the keyboard stays in the list. Each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to go to that spot in the note, and **All threads** beside it, or Escape, to return to the list. A thread that you leave open is open again when you come back to its note, with the reply you had begun. Renaming a note keeps its threads attached.
 

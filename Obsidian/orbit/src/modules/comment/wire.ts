@@ -6,7 +6,7 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey, type FileRegis
 import { askingAgain, livePrivacy, transferGuard } from "../../contracts/guard.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { fields } from "../../contracts/editor.ts";
-import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
+import { asking as askingPoint, mentionReads, type Asker, type MentionReads } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Host, type Picked, type Screens } from "../../ui/host.ts";
 import { selectionAction } from "../../ui/selection.ts";
@@ -37,6 +37,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const readers = new Set<() => void>();
   const registerTick = state(0);
   const identityTick = state(0);
+  const mentions = state<MentionReads | undefined>(undefined);
+  watchPoint(context, mentionReads, code => { mentions.value = code; });
   const asker = state<Asker | null>(null);
   watchPoint(context, askingPoint, code => { asker.value = code ?? null; });
   const identityPoint = watchPoint(context, identityReads, () => { identityTick.value += 1; });
@@ -316,6 +318,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       host: screen.host ?? ui.host,
       fields: boundFields,
       asker,
+      mentions,
       about,
       same,
       device: context.device,
