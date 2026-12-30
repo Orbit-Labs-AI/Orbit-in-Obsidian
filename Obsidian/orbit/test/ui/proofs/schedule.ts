@@ -3,7 +3,7 @@ import { remains } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
-import type { Day, ScheduleItem, ScheduleMove, ScheduleMoveOutcome } from "../../../src/ui/index.ts";
+import type { Day, Line, ScheduleItem, ScheduleMove, ScheduleMoveOutcome } from "../../../src/ui/index.ts";
 
 declare const orbit: Bench;
 
@@ -17,6 +17,7 @@ type HeldSchedule = {
   opens: { id: string; trusted: boolean; beside: boolean }[];
   adds: { day: Day; trusted: boolean }[];
   ranges: string[];
+  overflow: { peek(): readonly Line[] };
   allowMove: boolean;
   setItems(next: readonly ScheduleItem[]): void;
 };
@@ -79,8 +80,9 @@ const mountSample = (opts: {
   const opens: HeldSchedule["opens"] = [];
   const adds: HeldSchedule["adds"] = [];
   const ranges: string[] = [];
+  const overflow = orbit.state<readonly Line[]>([]);
   const stateObj: HeldSchedule = {
-    items, today, weekStart: ws, showHolidays, solo: soloState, moves, opens, adds, ranges, allowMove,
+    items, today, weekStart: ws, showHolidays, solo: soloState, moves, opens, adds, ranges, overflow, allowMove,
     setItems(next) { items.value = next; },
   };
 
@@ -90,7 +92,7 @@ const mountSample = (opts: {
     items: items.value,
     groups,
     today: today.value,
-    initialMode: mode,
+    initialMode: mode, overflow,
     weekStart: ws.value,
     mark: showHolidays.value ? (day => orbit.CN_HOLIDAYS[day]) : undefined,
     solo: soloState.value,
@@ -543,6 +545,7 @@ export const schedule: readonly Proof[] = [
       assert.ok(check.minH >= 44, `strip day height ${check.minH} < 44`);
       assert.equal(check.sideways, false);
       assert.ok(check.agendaCount >= 4);
+      assert.deepEqual(await screen.run(() => heldSched.overflow.peek().map(line => [line.id, line.label, line.count, line.checked])), [["schedule.overdue", ["逾期 1", "Overdue 1"], 1, false]]);
       await screen.run(() => {
         heldSched.setItems([{ id: "long", title: "Check the map", day: "2027-01-01", under: "Alexander Hoffmann-Lindqvist › AlphainO 长江口海岸候鸟手册校对助手 › Winter bird survey" }]);
       });

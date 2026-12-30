@@ -18,6 +18,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
+- The calendar keeps its controls on two lines and shows each task’s parent on one line. Dates use the same order in lists, calendars and task windows. Task windows distinguish assignment from completion, and the first-use privacy notice appears when you turn on **Only for me**.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
 

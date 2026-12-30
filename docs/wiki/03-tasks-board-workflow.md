@@ -275,7 +275,7 @@ Only people can approve, request changes or reopen a review (`review.approve`, `
 
 The calendar uses a task’s due date, or its start date if there is no deadline. Canceled and archived tasks stay out. Decisions appear on their deadline or, once decided, on their review date. Archived and replaced decisions stay out.
 
-Choose a month or week view. On a phone, use the daily list. Overdue items appear first. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
+Choose **Month** or **Week**, then use **Filter** to choose a project or, in a team, **Mine only**. On a phone, pick a day to see its list and open **More** for filters and **Overdue**. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
 
 **My reminders** opens the Inbox with dated items first, or today’s calendar if the Inbox is off. On desktop, an unnumbered bell in the status bar signals unread reminders. Hover for the count.
 
