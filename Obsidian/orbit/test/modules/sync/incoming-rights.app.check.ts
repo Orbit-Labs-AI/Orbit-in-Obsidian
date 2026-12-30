@@ -101,17 +101,13 @@ const pressOnRow = async (rowText: string, btnWords: string) => {
     }
     return buttons.length === 1 ? buttons[0]! : null;
   };
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    await openSyncPage();
-    await hand.until("the row offers " + btnWords, (rowText: string, btnWords: string) => {
-      const active = document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body;
-      return [...active.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && (one.innerText.replace(/\s+/g, " ").trim() === btnWords || one.getAttribute("aria-label") === btnWords));
-    }, rowText, btnWords).catch(() => {});
-    await hand.reach(`${rowText} ${btnWords}`, finder, rowText, btnWords).catch(() => {});
-    await sleep(300);
-    const stale = (await activeText()).includes("文件刚刚有变化");
-    if (!stale) return;
-  }
+  await openSyncPage();
+  await hand.until("the row offers " + btnWords, (rowText: string, btnWords: string) => {
+    const active = document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body;
+    return [...active.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && (one.innerText.replace(/\s+/g, " ").trim() === btnWords || one.getAttribute("aria-label") === btnWords));
+  }, rowText, btnWords);
+  await hand.reach(`${rowText} ${btnWords}`, finder, rowText, btnWords);
+  await sleep(300);
 };
 
 const steps: [string, () => Promise<void>][] = [
@@ -199,17 +195,17 @@ const steps: [string, () => Promise<void>][] = [
   }],
 
   ["Take it back restores remote text and survives restart", async () => {
-    let gone = false;
-    for (let attempt = 0; attempt < 3 && !gone; attempt += 1) {
-      await pressOnRow("Finance/Budget.md", "退回修改");
-      for (const end = Date.now() + 12_000; Date.now() < end; await sleep(500)) {
-        await syncNow(3);
-        const remoteText = await git(server, "show", "main:Finance/Budget.md").catch(() => "");
-        const held = await heldRows();
-        if (remoteText === ORIGINAL.trim() && !held.some(r => r.path === "Finance/Budget.md")) { gone = true; break; }
-      }
+    await pressOnRow("Finance/Budget.md", "退回修改");
+    let gone = false, last;
+    for (const end = Date.now() + 12_000; Date.now() < end; await sleep(500)) {
+      last = await syncNow(3);
+      const remoteText = await git(server, "show", "main:Finance/Budget.md");
+      const held = await heldRows();
+      if (remoteText === ORIGINAL.trim() && !held.some(r => r.path === "Finance/Budget.md")) { gone = true; break; }
     }
-    assert.ok(gone, "after Take it back remote has her text and nothing waits");
+    const page = await activeText();
+    console.log("Take it back after one press: " + JSON.stringify({ stale: page.includes("文件刚刚有变化"), last }));
+    assert.ok(gone, "after Take it back remote has her text and nothing waits: " + page.slice(0, 600));
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), ORIGINAL);
 
     await session.relaunch({ enableOrbit: false });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { ProcessOpenCommand, Processes } from "../../../src/contracts/services.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
@@ -20,6 +20,22 @@ test("program.ts admits only the exact macOS OCR call with its fixed script and 
   t.after(async () => { life.abort(); await rm(vault, { recursive: true, force: true }); });
   const vaultReal = await realpath(vault);
   const ocr = new OcrPrograms(life.signal, "darwin");
+  assert.equal(ocr.binary, "/usr/bin/osascript");
+  let executable = ocr.binary;
+  if (process.platform !== "darwin") {
+    const bin = await mkdtemp(join(tmpdir(), "orbit-ocr-bin-"));
+    t.after(() => rm(bin, { recursive: true, force: true }));
+    const windows = process.platform === "win32";
+    executable = join(bin, windows ? "powershell.exe" : "osascript");
+    await writeFile(executable, windows ? "MZ\0\0" : "\x7fELF");
+    const take = ocr.take.bind(ocr);
+    t.mock.method(ocr, "take", (files: object) => {
+      const handle = take(files);
+      if (!handle) return;
+      assert.equal(handle.at, "/usr/bin/osascript");
+      return { ...handle, at: executable };
+    });
+  }
   const cmd = ocr.command(pngBytes);
 
   assert.equal(cmd.program, "osascript");
@@ -31,12 +47,15 @@ test("program.ts admits only the exact macOS OCR call with its fixed script and 
   assert.deepEqual((cmd.files as Record<string, Uint8Array>)["input.png"], pngBytes);
 
   const start = await entry(cmd, vaultReal, "open", undefined, undefined, ocr);
-  assert.equal(start.at, "/usr/bin/osascript");
+  assert.equal(start.at, executable);
+  assert.equal(start.path, await realpath(executable));
   assert.deepEqual(start.args, cmd.args);
   assert.equal(start.env.PATH, process.env.PATH);
   assert.equal(start.env["LD_PRELOAD"], undefined);
 
   await assert.rejects(entry(cmd, vaultReal, "open", undefined, undefined, ocr), forbidden, "one command handle cannot be replayed");
+  await assert.rejects(entry(ocr.command(pngBytes), dirname(start.path), "open", undefined, undefined, ocr), forbidden,
+    "the OCR binary must be outside the vault");
 
   for (const change of [
     (c: ProcessOpenCommand): ProcessOpenCommand => ({ ...c, args: [...c.args.slice(0, 4), "/etc/passwd"] }),

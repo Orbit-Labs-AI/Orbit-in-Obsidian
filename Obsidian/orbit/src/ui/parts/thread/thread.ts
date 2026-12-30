@@ -1,8 +1,9 @@
 import { createElement, createRef, type ComponentChildren } from "preact";
 import { component, derived, state, type Child } from "../../component.ts";
+import { hasReadingRoom } from "../../frame.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { composing } from "../../layers.ts";
+import { composing, keyboardRaised } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { long } from "../../long.ts";
@@ -206,7 +207,9 @@ export const Thread = component({
   const chevron = (name: string) => span(name, createElement(Icon, { name: "chevron-right" }));
   const run = (action: () => unknown) => () => { void (async () => action())().catch(error => ground.report(error)); };
   const rootRef = createRef<HTMLElement>();
-  const foot = state<HTMLElement | null>(null);
+  const foot = state<HTMLElement | null>(null), writing = state<HTMLElement | null>(null);
+  const floor = () => foot.peek()?.getBoundingClientRect().height || writing.peek()?.getBoundingClientRect().height || 0;
+  const setWriting = (element: HTMLElement | null) => { writing.value = element; };
   const setFoot = (element: HTMLElement | null) => { foot.value = element; };
   const showLatest = state(false), announcement = state(""), resolvedOpen = state(false);
   const resumeAfter = (target: NonNullable<typeof pendingFocus>, action: () => unknown) => () => { pendingFocus = target; action(); };
@@ -219,7 +222,7 @@ export const Thread = component({
 
   const rows = long(ui, derived(() => props.value.entries.map(entry => entry.id)), {
     guess: state(96),
-    floor: () => foot.peek()?.getBoundingClientRect().height ?? 0,
+    floor,
     followEnd(top, height, total) {
       opening = false;
       following = isNearBottom(top, height, total);
@@ -228,7 +231,7 @@ export const Thread = component({
     },
   });
   life.effect(() => {
-    const page = rows.scroller.value, bar = foot.value;
+    const page = rows.scroller.value, bar = foot.value, editor = writing.value;
     if (!page) return;
     const watching = life.child();
     const outside = (event: Event) => {
@@ -241,13 +244,20 @@ export const Thread = component({
     watching.on(page, "pointerdown", outside, { capture: true });
     if (bar) {
       const before = page.style.scrollPaddingBottom;
+      let replying = false;
       const reset = () => { page.style.scrollPaddingBottom = before; };
       const pad = () => {
-        if (!rows.body.current?.contains(page.ownerDocument.activeElement)) return reset();
-        page.style.scrollPaddingBottom = `calc(${bar.getBoundingClientRect().height}px + 2lh)`;
+        const active = page.ownerDocument.activeElement;
+        const now = Boolean(editor?.contains(active) && editor.closest(".orbit-dialog[data-page]") && keyboardRaised(ground.win.peek()));
+        if (now && !replying) followLatest();
+        replying = now;
+        if (!rows.body.current?.contains(active)) return reset();
+        page.style.scrollPaddingBottom = `calc(${floor()}px + 2lh)`;
       };
       const measure = () => {
-        bar.style.setProperty("--orbit-thread-inset", ground.win.peek().getComputedStyle(page).paddingBottom);
+        const style = ground.win.peek().getComputedStyle(page);
+        bar.style.setProperty("--orbit-thread-inset", style.paddingBottom);
+        bar.toggleAttribute("data-shallow", !hasReadingRoom(page.clientHeight - floor(), style));
         pad();
         rows.settle();
       };
@@ -255,6 +265,7 @@ export const Thread = component({
       watching.on(page, "focusout", reset, { capture: true });
       watching.size(page, measure);
       watching.size(bar, measure);
+      if (editor) watching.size(editor, measure);
       watching.own(reset);
     }
     return () => watching.end();
@@ -621,7 +632,7 @@ export const Thread = component({
     hasFoot && createElement("div", { ...part("foot"), ref: setFoot },
       showLatest.value && createElement("div", part("latest-wrap"),
         createElement(Button, { label: words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
-      composer && createElement("div", part("composer"), createElement(Native, {
+      composer && createElement("div", { ...part("composer"), ref: setWriting }, createElement(Native, {
         key: composerKey,
         mount(element, life) {
           life.on(element as EventTarget, "orbit-sent", followLatest);
