@@ -3,7 +3,6 @@ import {
   type Comment, type CommentKey, type Said,
 } from "../../contracts/comment.ts";
 import { Refusal, resolveConflict, same, type By, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
-import { changeStamp, isCredited } from "../../shared/record-credit.ts";
 import type { destinations, Destination } from "./privacy.ts";
 import { threadReadable } from "./read/match.ts";
 import { authorToolsFor, commentStateOf, PrivateGate, writerOf } from "./read/scope.ts";
@@ -97,11 +96,11 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
           const value = said.check(change.set.said);
           if (!value.ok) continue;
           const { old } = change;
+          const { by, at, ...brought } = stamp;
           const told: Stamp = old
-            ? { act: act.act, n: act.n, device: null, old, ...(old.by && { by: old.by }), ...(old.at && { at: old.at }) }
+            ? { ...brought, device: null, old: { ...old, ...(by && { broughtBy: by }) }, ...(old.by && { by: old.by }), ...(old.at && { at: old.at }) }
             : stamp;
-          const credited = isCredited(changeStamp(stamp, old), { workspace: env.context.workspace.kind, private: row.$.private, identity });
-          wordings.push({ by: writerOf(credited ? told : stamp, tools), at: told.at ?? null, text: value.value.text });
+          wordings.push({ by: writerOf(told, tools, { private: row.$.private }), at: told.at ?? null, text: value.value.text });
         }
         more = page.next;
       } while (more && wordings.length < most);
