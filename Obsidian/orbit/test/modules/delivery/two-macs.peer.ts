@@ -885,7 +885,7 @@ async function readNotices(): Promise<string[]> {
 }
 
 function findSourcesNotice(notices: readonly string[], dialogText: string): string | null {
-  const pattern = /(?:Could not keep the sources|sources?.{0,50}(?:not|couldn['’]t|could not|unable|failed)|Orbit-Ob\/private|Update Orbit \.gitignore rules|private folder|未能记下回答的依据|无法(?:保存|记录).{0,16}(?:来源|依据)|未能(?:保留|记录).{0,16}(?:来源|依据))/i;
+  const pattern = /(?:Could not keep the sources|sources?.{0,50}(?:not|couldn['’]t|could not|unable|failed)|Orbit-Ob\/private|Update Orbit \.gitignore rules|未能记下回答的依据|无法(?:保存|记录).{0,16}(?:来源|依据)|未能(?:保留|记录).{0,16}(?:来源|依据))/i;
   for (const text of notices) if (pattern.test(text)) return text;
   for (const line of dialogText.split(/\r?\n/)) if (pattern.test(line)) return line.trim();
   return null;
@@ -913,6 +913,7 @@ async function afterGitignoreUpdate() {
   }
 
   if (order.role === "alice") {
+    await syncSettled(12);
     say("s8-ready");
     await hear("s8-ready");
     await closeDialogs();
@@ -944,11 +945,23 @@ async function afterGitignoreUpdate() {
       const pageText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
       throw new Error(`Maintainer could not reach "Update Orbit .gitignore rules" on Git backups page: ${pageText.slice(0, 600)}`);
     }
+    const lockBefore = existsSync(join(vault, ".git", "orbit-sync.lock"));
+    const syncBefore = await callOp("sync.status", {});
+    log(`s8: before pressing Update Orbit .gitignore rules: lock=${lockBefore} sync=${JSON.stringify(syncBefore)}`);
     const beforeRefs = await remoteRefsDigest();
     await hand.press("Update Orbit .gitignore rules", "Update Orbit .gitignore rules");
-    await hand.until("gitignore update confirmed", () =>
-      document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("Confirmed and applied.") ?? false,
-    );
+    await hand.until("gitignore update result", () => {
+      const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
+      return text.includes("Confirmed and applied.") || text.includes("Setup changed before confirmation. Check again.") || Boolean(document.querySelector('.orbit-page .orbit-alert-bar[data-tone="crit"]'));
+    });
+    const resultText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
+    if (!resultText.includes("Confirmed and applied.")) {
+      const lockAfter = existsSync(join(vault, ".git", "orbit-sync.lock"));
+      const syncAfter = await callOp("sync.status", {});
+      const reviewAfter = await callOp("git.review", {});
+      log(`s8: Update Orbit .gitignore rules did not confirm! lockAfter=${lockAfter} syncAfter=${JSON.stringify(syncAfter)} reviewAfter=${JSON.stringify(reviewAfter)}`);
+      throw new Error(`s8: Update Orbit .gitignore rules failed after press (lockBefore=${lockBefore}, lockAfter=${lockAfter}): ${resultText.slice(0, 600)}`);
+    }
     await capture("s8-2-alice-git-applied");
     const afterGitignore = await readGitignore();
     if (!hasPrivateGitignoreRules(afterGitignore)) {
