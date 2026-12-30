@@ -305,29 +305,37 @@ const relayAllowed = (list: List, by: KeyText, row: Row, admin: AdminCheck): boo
 };
 
 /** What arrives can only stop, and it stays. Whose word counts is read from the list as it was before, so the order of arrival changes nothing. */
-export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys(), admin: AdminCheck = null): Map<Source, Row> {
+export function hear(
+  list: List, me: Me, found: Found, speakers: Iterable<KeyText> = found.keys(), admin: AdminCheck = null,
+  earlier?: ReadonlyMap<KeyText, readonly Proven[]>,
+): Map<Source, Row> {
   const own = list.get(me.key)!, speakerList = [...speakers];
+  // Only the removal loops hear older versions. Names, agents and acknowledgements use the standing cards.
+  const reports = (speaker: KeyText) => {
+    const current = found.get(speaker)?.versions, past = earlier?.get(speaker);
+    return past?.length ? [...current ?? [], ...past.map(one => one.card)] : current;
+  };
   const next = new Map(list), heard = new Map(Object.entries(own.heard));
   let { conflict } = own, agents = agentsOf(own);
   for (const speaker of speakerList) {
-    const heads = found.get(speaker), row = list.get(speaker);
-    if (!heads || !row) continue;
-    if (!row.self && row.answer === "words" && !row.card && !isGone(list, me, speaker, admin)) {
+    const heads = found.get(speaker), row = list.get(speaker), versions = reports(speaker);
+    if (!versions || !row) continue;
+    if (heads && !row.self && row.answer === "words" && !row.card && !isGone(list, me, speaker, admin)) {
       next.set(speaker, { ...row, card: heads.card });
       continue;
     }
     if (!row.self && (row.answer !== "yes" || isGone(list, me, speaker, admin))) continue;
     if (speaker === me.key) {
-      if (heads.acknowledgedBy(own.card!)) continue;
+      if (!heads || heads.acknowledgedBy(own.card!)) continue;
       const before = agents, others = heads.versions.filter(one => !isSame(one, own.card));
       agents = agreed(before, others);
       conflict ||= !isSame(agents, before)
         || others.some(one => one.n >= own.card!.n || one.gone.some(key => !isGone(list, me, key, admin) && !heardOf(list, me, key).length));
-    } else if (row.card?.device === heads.card.device && row.card.person === heads.card.person) {
+    } else if (heads && row.card?.device === heads.card.device && row.card.person === heads.card.person) {
       const isNewer = heads.card.n > row.card.n;
       next.set(speaker, { ...row, card: isNewer ? heads.card : { ...row.card, agents: agreed(row.card.agents, [heads.card]) } });
     }
-    for (const { key, by } of heads.versions.flatMap(removalsIn)) {
+    for (const { key, by } of versions.flatMap(removalsIn)) {
       const about = list.get(key), whose = key === me.key ? me.person : about?.whose ?? null, before = heard.get(key) ?? [];
       if (about?.gone || (!about && !found.has(key)) || (!row.self && whose !== null && whose !== row.whose)) continue;
       const isKnown = by !== null && (row.self || (relayAllowed(list, by, row, admin) && ((list.has(by) || found.has(by)) && !list.get(by)?.self)));
@@ -339,21 +347,22 @@ export function hear(list: List, me: Me, found: Found, speakers: Iterable<KeyTex
   if (admin !== null) {
     const afterPass1 = new Map(next).set(me.key, { ...own, agents, conflict, heard: Object.fromEntries([...heard].sort(([a], [b]) => (a < b ? -1 : 1))) });
     for (const speaker of speakerList) {
-      const heads = found.get(speaker), row = afterPass1.get(speaker);
-      if (!heads || !row || row.self || !matchesAdmin(admin, row.whose) || standing(afterPass1, me, speaker, admin) !== "alive") continue;
-      for (const { key, by } of heads.versions.flatMap(removalsIn)) {
+      const versions = reports(speaker), row = afterPass1.get(speaker);
+      if (!versions || !row || row.self || !matchesAdmin(admin, row.whose) || standing(afterPass1, me, speaker, admin) !== "alive") continue;
+      const { until } = untilOf(versions);
+      for (const { key, by } of versions.flatMap(removalsIn)) {
         if (by !== null) continue;
         const about = next.get(key);
         if (!about && !found.has(key)) continue;
         const targetPerson = about?.whose ?? about?.card?.person ?? found.get(key)?.card.person ?? null;
-        if (targetPerson !== null && targetPerson === (row.whose ?? heads.card.person)) continue;
+        if (targetPerson !== null && targetPerson === (row.whose ?? versions[0]!.person)) continue;
         const before = heard.get(key) ?? [];
         const hasRoom = before.length ? before.length < heardRoom.by : heard.size < heardRoom.keys - (about ? 0 : list.size);
         if (hasRoom) heard.set(key, join(before, [speaker]));
         if (key === me.key) continue;
-        const adminUntil: SeenActs = heads.versions.some(v => v.gone.includes(key) && !v.until?.[key])
+        const adminUntil: SeenActs = versions.some(v => v.gone.includes(key) && !v.until?.[key])
           ? unnamed
-          : heads.card.until?.[key] ?? unnamed;
+          : until?.[key] ?? unnamed;
         if (!about) {
           next.set(key, { ...blank(key, found.get(key)?.card ?? null), until: adminUntil });
         } else {
