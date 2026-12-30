@@ -2,7 +2,7 @@ import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
   {
-    id: "context.budget",
+    id: "context.budget", code: "src/modules/context/budget.ts#Packet.finish",
     zh: "按字数限额优先裁剪上下文",
     en: "Bound context packet by one character limit",
     what: "Counts the entire packet, including sources displaced by the omission summary, and takes whole units nearest the chosen passage before more distant context.",

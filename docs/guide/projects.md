@@ -14,11 +14,11 @@ If another project had this name before, Orbit names that project. **Create it a
 
 ## Give it folders and a repository
 
-Choose a shared folder. Orbit checks that it is shared before looking for it. An agent must ask before linking folders or repositories, even when creating a project or linking the whole vault in a personal workspace.
+Only confirmed shared folders can be linked: Orbit never looks up private or unclassified folders and excludes archive, hidden and Orbit folders. A folder already in another project is refused and named. In a shared workspace, only the people who can manage it can set folders, repositories and publishing locations, and a project cannot bind the whole vault.
 
 The first repository is the default. If two projects claim the same folder, or devices disagree about the selected repository, branch or publishing folder, resolve the conflict before publishing there.
 
-Use **Add details** to choose **Folders**. Removing a folder from a project leaves the folder and its notes in place. A project can have up to 50 folders.
+Under **Add details** choose **Folders** (up to 50 folders). Removing a folder from a project leaves the folder and its notes in place. An agent must ask before linking folders or repositories, even when creating a project or linking the whole vault in a personal workspace.
 
 A new task in a note takes the project of the deepest folder that contains it, unless you chose a project or a parent task. Moving the note later does not move that task. If you rename a folder while Orbit is closed, its project follows only when the registered notes show the same move.
 

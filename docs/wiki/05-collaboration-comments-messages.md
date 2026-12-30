@@ -69,7 +69,9 @@ sequenceDiagram
 
 A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere. On a phone, you can scroll the discussion while the reply box stays above the keyboard. In a team, a small shield beside a comment or a message means that Orbit could not confirm the device that wrote it; [Identity](02-sync-history-security.md#identity-identity) says what follows from that.
 
-Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The sidebar lists every thread of the note in the order of the text. Its previews and the cards in the margin name the people and agents mentioned in the thread. If Orbit cannot identify a note yet, the sidebar explains why it cannot list the comments. It links to **Identity and devices** only when a former device is waiting for confirmation. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
+Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The device setting **Auto-collapse margin comments** controls whether idle threads fold. The sidebar lists every thread of the note in the order of the text. Its previews and the cards in the margin name the people and agents mentioned in the thread. If Orbit cannot identify a note yet, the sidebar explains why it cannot list the comments. It links to **Identity and devices** only when a former device is waiting for confirmation. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
+
+Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
 
 ### When a thread is settled
 
@@ -85,6 +87,7 @@ An agent comments, replies and resolves under its own name, with the same operat
 | --- | --- |
 | Find and read threads | `comment.list`, `comment.get` |
 | Comment, reply, change one's own words | `comment.create`, `comment.reply`, `comment.update` |
+| Read earlier wordings or react | `comment.list-wordings`, `comment.react` |
 | Resolve or reopen | `comment.resolve`, `comment.reopen` |
 | Delete or restore | `comment.delete`, `comment.restore` |
 
