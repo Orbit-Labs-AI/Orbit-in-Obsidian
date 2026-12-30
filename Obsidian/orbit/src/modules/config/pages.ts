@@ -282,7 +282,7 @@ export const PAGES: readonly Page[] = [
     "name": { zh: "维护", en: "Maintenance" },
     "what": [
       topic(["property.maintenance"], "整理笔记属性", "tidying note properties"),
-      topic(["system.", "store."], "Orbit 版本、记录、存储与本机诊断", "Orbit's version, records, storage and device diagnostics"),
+      topic(["system.", "store.", "guard.kept-files"], "Orbit 版本、记录、存储、本机文件副本与诊断", "Orbit's version, records, storage, local file copies and diagnostics"),
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : []),
       topic(["forge.maintenance"], "GitHub 本机副本", "GitHub device copies")
     ],
@@ -290,6 +290,7 @@ export const PAGES: readonly Page[] = [
       "system.state",
       "system.build",
       "store.state",
+      "guard.kept-files",
       "property.maintenance",
       "forge.maintenance"
     ],
