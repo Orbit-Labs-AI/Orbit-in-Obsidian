@@ -1,4 +1,4 @@
-import { walk } from "../../e2e/hand.ts";
+import { openOrbitMenu, walk } from "../../e2e/hand.ts";
 import { tabTo } from "./surfaces.ts";
 import { sideWalk } from "./side-walk.ts";
 
@@ -134,7 +134,11 @@ await walk(session, hand, "comment-block", async () => { await until("Obsidian s
     await caret("The fee is due");
     const at = await hand.run(() => { const line = [...document.querySelectorAll<HTMLElement>(".cm-line")].find(one => one.innerText.includes("The fee is due"))!.getBoundingClientRect(); return { x: line.left + 20, y: line.top + line.height / 2 }; });
     await hand.click(at.x, at.y, "right");
-    await until("both stand there", () => { const text = document.querySelector<HTMLElement>(".menu")?.innerText ?? ""; return text.includes("Choose a block and comment on it") && text.includes("Comment on the selection or the note"); });
+    await openOrbitMenu(hand);
+    await until("both stand there", () => {
+      const text = [...document.querySelectorAll<HTMLElement>(".menu")].filter(one => one.getClientRects().length).map(one => one.innerText).join("\n");
+      return text.includes("Choose a block and comment on it") && text.includes("Comment on the selection or the note");
+    });
     await hand.picture("3-menu");
     await hand.press("choose", "Choose a block and comment on it");
     await chosen("Paragraph · Harbour › Fees");

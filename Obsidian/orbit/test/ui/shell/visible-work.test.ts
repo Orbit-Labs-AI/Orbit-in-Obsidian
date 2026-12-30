@@ -6,13 +6,33 @@ import { Life, type Around, type Win } from "../../../src/ui/life.ts";
 import { anyLeafShown, whenTabVisible, type LeafWorkspace, type WatchableLeaf } from "../../../src/ui/shell/visibility.ts";
 import { fakeClock } from "../fakes.ts";
 
+class FakeIntersectionObserver {
+  readonly #report: (entries: { readonly isIntersecting: boolean }[]) => void;
+  readonly targets: unknown[] = [];
+  disconnected = false;
+  constructor(report: (entries: { readonly isIntersecting: boolean }[]) => void) {
+    this.#report = report;
+  }
+  observe(target: unknown) { this.targets.push(target); }
+  unobserve() {}
+  disconnect() { this.disconnected = true; }
+  seen(isIntersecting: boolean) { this.#report([{ isIntersecting }]); }
+}
+
 function fakeWindow(hidden: boolean) {
-  const doc = Object.assign(new EventTarget(), { hidden });
+  const doc = Object.assign(new EventTarget(), { hidden, defaultView: null as unknown });
+  const observers: FakeIntersectionObserver[] = [];
   let nextId = 0;
   let requested = 0;
   const queue = new Map<number, () => void>();
   const win = {
     document: doc,
+    IntersectionObserver: class extends FakeIntersectionObserver {
+      constructor(report: (entries: { readonly isIntersecting: boolean }[]) => void) {
+        super(report);
+        observers.push(this);
+      }
+    },
     requestAnimationFrame(run: () => void) {
       requested += 1;
       const id = ++nextId;
@@ -34,32 +54,10 @@ function fakeWindow(hidden: boolean) {
     get requested() { return requested; },
     get pending() { return queue.size; },
     get listeners() { return getEventListeners(doc, "visibilitychange").length; },
+    get observers() { return observers; },
   };
+  doc.defaultView = win;
   return win;
-}
-
-function fakeWorkspace() {
-  const listeners = new Map<string, Set<() => void>>();
-  return {
-    on(name: string, run: () => void) {
-      const set = listeners.get(name) ?? new Set<() => void>();
-      set.add(run);
-      listeners.set(name, set);
-      return { name, run };
-    },
-    offref(ref: unknown) {
-      const { name, run } = ref as { name: string; run: () => void };
-      listeners.get(name)?.delete(run);
-    },
-    emit(name: string) {
-      for (const run of [...(listeners.get(name) ?? [])]) run();
-    },
-    get count() {
-      let total = 0;
-      for (const set of listeners.values()) total += set.size;
-      return total;
-    },
-  };
 }
 
 test("Life.frame spends zero frames while hidden and runs once when shown or moved to a visible window", { tags: ["jobs.visible-work"] }, () => {
@@ -97,16 +95,16 @@ test("Life.frame spends zero frames while hidden and runs once when shown or mov
   life.end();
 });
 
-test("whenTabVisible waits for visibilitychange, layout events or window migration before drawing", { tags: ["jobs.visible-work"] }, () => {
+test("whenTabVisible draws at once when shown, else when an observer sees the element, also after it moves to another window", { tags: ["jobs.visible-work"] }, () => {
   const winA = fakeWindow(false);
   const winB = fakeWindow(true);
-  const workspace = fakeWorkspace();
   let shown = false;
+  let probes = 0;
   const migrations: (() => void)[] = [];
   let migrationReleased = 0;
   const el = {
     ownerDocument: winA.document,
-    isShown: () => shown,
+    isShown: () => { probes += 1; return shown; },
     onWindowMigrated: (run: () => void) => {
       migrations.push(run);
       return () => {
@@ -119,40 +117,40 @@ test("whenTabVisible waits for visibilitychange, layout events or window migrati
 
   const around = { clock: fakeClock(), report: (error: unknown) => { throw error; } };
   let drawn = 0;
-  whenTabVisible(around, el, workspace, () => {
+  whenTabVisible(around, el, () => {
     drawn += 1;
     winA.requestAnimationFrame(() => {});
   });
-  assert.deepEqual([drawn, winA.requested, winA.listeners, workspace.count], [0, 0, 1, 3]);
+  assert.deepEqual([drawn, probes, winA.listeners, winA.observers.length, winA.observers[0]!.targets], [0, 1, 0, 1, [el]]);
 
-  shown = true;
-  workspace.emit("active-leaf-change");
-  assert.deepEqual([drawn, winA.requested, winA.listeners, workspace.count, migrationReleased], [1, 1, 0, 0, 1]);
+  winA.observers[0]!.seen(false);
+  assert.deepEqual([drawn, probes], [0, 1]);
+  winA.observers[0]!.seen(true);
+  assert.deepEqual([drawn, probes, winA.observers[0]!.disconnected, migrationReleased], [1, 1, true, 1]);
 
   shown = false;
   let secondDraw = 0;
-  whenTabVisible(around, el, workspace, () => {
+  whenTabVisible(around, el, () => {
     secondDraw += 1;
     (el.ownerDocument === winB.document ? winB : winA).requestAnimationFrame(() => {});
   });
-  assert.deepEqual([secondDraw, winA.requested, winB.requested, winA.listeners], [0, 1, 0, 1]);
+  assert.deepEqual([secondDraw, winA.observers.length, winA.observers[1]!.targets], [0, 2, [el]]);
 
   el.ownerDocument = winB.document;
-  shown = true;
   for (const run of [...migrations]) run();
-  assert.deepEqual([secondDraw, winA.listeners, winB.listeners, winB.requested], [0, 0, 1, 0]);
-
-  winB.setHidden(false);
-  assert.deepEqual([secondDraw, winA.listeners, winB.listeners, winB.requested, workspace.count, migrationReleased], [1, 0, 0, 1, 0, 2]);
+  assert.deepEqual([secondDraw, winA.observers[1]!.disconnected, winB.observers.length, winB.observers[0]!.targets], [0, true, 1, [el]]);
+  winB.observers[0]!.seen(true);
+  assert.deepEqual([secondDraw, winB.observers[0]!.disconnected, migrationReleased], [1, true, 2]);
 
   shown = false;
   let cancelledDraw = 0;
-  const stop = whenTabVisible(around, el, workspace, () => { cancelledDraw += 1; });
-  assert.equal(workspace.count, 3);
+  const stop = whenTabVisible(around, el, () => { cancelledDraw += 1; });
+  const observer = winB.observers[1]!;
+  assert.deepEqual([cancelledDraw, observer.targets], [0, [el]]);
   stop();
-  shown = true;
-  workspace.emit("layout-change");
-  assert.deepEqual([cancelledDraw, workspace.count, winB.listeners, migrationReleased], [0, 0, 0, 3]);
+  assert.equal(observer.disconnected, true);
+  observer.seen(true);
+  assert.deepEqual([cancelledDraw, migrationReleased], [0, 3]);
 });
 
 test("a view is visible only while one of its leaves stands in a window that is not hidden", { tags: ["jobs.visible-work"] }, () => {
