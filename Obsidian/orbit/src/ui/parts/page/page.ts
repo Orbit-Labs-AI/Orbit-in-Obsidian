@@ -204,7 +204,6 @@ export const Page = component({
   const fold = () => {
     const at = top.current, line = bar.current;
     if (!at || !line?.clientWidth) return;
-    /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
     const phone = ui.host.hands.peek().form === "phone";
     const size = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font}`;
     /** Counted as drawn: folding hides buttons without removing them, so a second call without a change returns here. */
