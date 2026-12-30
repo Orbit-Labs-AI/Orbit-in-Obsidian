@@ -75,6 +75,55 @@ test("a view that stands in for another ends both of its subscriptions when its 
   assert.deepEqual(calls, ["orbit-sample.side", "old-sample-list"]);
   assert.deepEqual([state, detached, errors], [{ type: "old-sample-list", active: false, state: { filter: "x" } }, false, []]);
 });
+
+test("a substituted view gets its own type back even when restoring the native view rejects", async () => {
+  const when = { id: "sample.instead" } as unknown as Setting<boolean>;
+  const declared = {
+    module: "sample",
+    what: {
+      id: "sample.side", icon: "panel-right", name: { zh: "样例侧栏", en: "Sample side" },
+      data: { name: { zh: "样例侧栏", en: "Sample side" }, icon: "panel-right", place: "side", instead: { type: "old-sample-list", when } },
+    },
+  } as unknown as Declared;
+  const root = {};
+  let type = "old-sample-list", state: ViewState = { type, active: false, state: { filter: "x" } };
+  let restored: string | null = null;
+  const errors: unknown[] = [];
+  const view = { restoreAs: (next: string | null) => { restored = next; } };
+  const leaf = {
+    getRoot: () => root,
+    getViewState: () => state,
+    setViewState: async (next: ViewState) => {
+      if (next.type === "old-sample-list") throw new Error("native view refused");
+      state = next;
+      type = next.type;
+    },
+    view,
+    detach: () => {},
+  } as unknown as WorkspaceLeaf;
+  let layout: () => void = () => {};
+  const workspace = {
+    leftSplit: root,
+    getLeavesOfType: (name: string) => type === name ? [leaf] : [],
+    onLayoutReady: (ready: () => void) => { layout = ready; },
+  };
+  const itemShows: Array<(items: readonly { readonly id: string }[]) => void> = [];
+  let last: (() => void | Promise<void>) | undefined;
+  const stay = {
+    signal: { aborted: false },
+    setting: () => true,
+    items: (_point: unknown, show: (items: readonly { readonly id: string }[]) => void) => { itemShows.push(show); return () => {}; },
+    settings: () => () => {},
+    leaving: (leave: () => void | Promise<void>) => { last = leave; },
+  } as unknown as Stay;
+  substitute({ workspace } as unknown as App, declared, stay, error => { errors.push(error); });
+  layout();
+  for (const show of [...itemShows]) show([{ id: "sample.side" }]);
+  await settled();
+  await last!();
+  assert.equal(restored, null);
+  assert.equal(errors.length, 1);
+});
 test("activity.startup: a tab with Activity that was open when Obsidian closed is open again at the next start, with its filters", { tags: ["activity.startup"] }, async () => {
   const { activityMain } = await import("../../../src/contracts/activity.ts");
   const { Looks } = await import("../../../src/ui/shell/looks.ts");

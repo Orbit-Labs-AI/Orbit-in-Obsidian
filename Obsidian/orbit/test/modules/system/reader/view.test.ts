@@ -308,6 +308,13 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         await waitFor(() => handle.root.innerText.includes("Start here"), "guide home");
         const homeText = handle.root.innerText;
         const homeOverflow360 = handle.root.scrollWidth > handle.root.clientWidth + 1;
+        const rowParts = (title: string) => {
+          const row = [...handle.root.querySelectorAll<HTMLElement>(".orbit-list-line")]
+            .find(el => el.querySelector(".orbit-list-words")?.textContent?.trim() === title);
+          return [row?.querySelector(".orbit-list-words")?.textContent?.trim() ?? "", row?.querySelector(".orbit-list-more")?.textContent?.trim() ?? ""];
+        };
+        const startParts = rowParts("Start with Orbit");
+        const topParts = rowParts("Keep track of tasks");
 
         const tasksRow = [...handle.root.querySelectorAll<HTMLElement>("[role='option'], [role='row'], button, .orbit-list-row")]
           .find(el => el.innerText.includes("Keep track of tasks"));
@@ -378,6 +385,8 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         return {
           homeText,
           homeOverflow360,
+          startParts,
+          topParts,
           tasksTitle,
           tasksText,
           drawingNameEn,
@@ -395,6 +404,8 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
       });
 
       assert.equal(result.homeOverflow360, false, "Guide home fits 360px without horizontal overflow");
+      assert.deepEqual(result.startParts, ["Start with Orbit", "How do I install it, and what do I try first?"], "a grouped row shows the title first and its question below");
+      assert.deepEqual(result.topParts, ["Keep track of tasks", "How do I write down what has to be done, and see what comes next?"], "a Start here row shows the title first and its question below");
       assert.doesNotMatch(result.homeText, /colleague|teammate|Share tasks|team space/i, "no team words on solo home");
       assert.equal(result.tasksTitle, "Keep track of tasks");
       assert.ok(result.tasksText.includes("⌘⇧B"), "custom device hotkey substituted in rendered page");
