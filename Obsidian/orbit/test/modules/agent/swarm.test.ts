@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { atOnce, crewRefusals, listParts, startPart, stopPart, swarmDialog, swarmParts, updatePart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
 import { collaborationPages } from "../../../src/modules/config/collaboration-pages.ts";
-import { partRows } from "../../../src/modules/agent/swarm-view.ts";
+import { drawSwarm, partRows } from "../../../src/modules/agent/swarm-view.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { endsOf, resumeRefusal } from "../../../src/modules/agent/swarm.ts";
 import { digest, Refusal } from "../../../src/kernel/index.ts";
 import { Bench, reply } from "./bench.ts";
@@ -55,6 +56,18 @@ test("only explicitly admitted local parts run; retries, refusal and nested cost
   assert.equal(out.totalCost?.amount, 4);
   assert.equal(out.parts.filter(p => p.state === "failed").length, 1);
   assert.equal(out.active, 0);
+
+  const { host, life, win, flushFrames, dispose, errors } = domHost();
+  t.after(dispose);
+  const el = win.document.createElement("div");
+  await drawSwarm(() => host)({
+    el, signal: life.signal, input: { request: root }, title() {}, close() {}, pressed: () => bench.orbit.press(),
+  }, bench.orbit.stay(bench.orbit.me, life.signal));
+  await bench.pass();
+  flushFrames();
+  for (const part of out.parts) assert.ok(el.textContent?.includes(part.title), part.title);
+  assert.doesNotMatch(el.textContent ?? "", /Stop all|全部停止/);
+  assert.deepEqual(errors, []);
 });
 
 test("one owner stops a branch including waiting work, then stops the request; depth and fanout are bounded", { tags: ["agent.swarm", "agent.stop"] }, async t => {

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { openOrbitApp } from "../app.ts";
-import { pastFirstPage } from "../hand.ts";
+import { MOD, pastFirstPage } from "../hand.ts";
 
 declare const window: WalkWindow;
 
@@ -49,7 +49,7 @@ try {
     if (field) {
       await hand.type("The " + word + " is **secret**");
       await wait(200);
-      await hand.key("Enter", "Enter", 13, 4);
+      await hand.key("Enter", "Enter", 13, MOD);
       await wait(900);
     }
     const said = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .notice, .orbit-toast, [role=alert], [role=status]")].map(one => one.innerText).join(" | "));

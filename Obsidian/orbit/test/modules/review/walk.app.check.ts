@@ -11,7 +11,6 @@ const session = await openOrbitApp({ name: "walk-review", deadlineMs: 90_000, se
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
 const hand = new Hand(send, shots && join(shots, "zh-"), 9000);
 const fin = new Hand(send, shots && join(shots, ""));
-const MOD = process.platform === "darwin" ? 4 : 2;
 const LINE = ".workspace-leaf.mod-active .orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
 const ready = () => hand.until("Orbit", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && !!(window as any).app.commands.commands["orbit:inbox.open"]);
 const call = (id: string, input: object, agent = false) => hand.run(async (id, input, agent) => {
