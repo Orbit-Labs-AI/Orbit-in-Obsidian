@@ -243,7 +243,9 @@ test("tools of the agent that asks come back over Pi's own line, wait for as lon
   } } };
   const { args, files } = rpc.command(launch), own = new Map<string, { execute(...given: unknown[]): Promise<unknown> }>();
   assert.deepEqual(args.slice(args.indexOf("--extension"), args.indexOf("--model")), ["--extension", "orbit.mjs", "--tools", "orbit_ask", "--system-prompt", "You are AlphainO."]);
-  (await import(`data:text/javascript,${encodeURIComponent(files!["orbit.mjs"]!)}`)).default({ registerTool: (tool: { name: string; execute(): Promise<unknown> }) => { own.set(tool.name, tool); } });
+  const ext = files!["orbit.mjs"]!;
+  assert.ok(typeof ext === "string");
+  (await import(`data:text/javascript,${encodeURIComponent(ext)}`)).default({ registerTool: (tool: { name: string; execute(): Promise<unknown> }) => { own.set(tool.name, tool); } });
   let result: unknown;
   const line = new Line(() => ({
     out: records.readable, err: Promise.resolve(""), ended: Promise.resolve(0), folder: Promise.resolve("/tmp/empty"),

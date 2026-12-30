@@ -35,8 +35,18 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
   return pairs;
 }
 
+export async function remoteUrls(git: GitProcess, gitDir: string, signal?: AbortSignal): Promise<Map<string, string>> {
+  const entries = await config(git, /^remote\..+\.url$/, signal, gitDir);
+  const map = new Map<string, string>();
+  for (const [key, value] of entries) {
+    const name = key.slice("remote.".length, -".url".length);
+    if (name && value) map.set(name, value);
+  }
+  return map;
+}
+
 export async function remotes(git: GitProcess, gitDir: string, signal?: AbortSignal): Promise<string[]> {
-  return [...new Set((await config(git, /^remote\..+\.url$/, signal, gitDir)).map(([key]) => key.slice("remote.".length, -".url".length)))];
+  return [...(await remoteUrls(git, gitDir, signal)).keys()];
 }
 
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal, watch?: Set<string>): Promise<Settings> {

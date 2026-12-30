@@ -4,13 +4,18 @@ English | [简体中文](lead-start.zh-CN.md)
 
 This page covers what a maintainer sets up when sharing a vault with a team. For entering an existing team vault and confirming devices, see [Join a team](join.md) and [Your name and your devices](settings.md#your-name-and-your-devices).
 
-A new team can't be founded inside Orbit yet. Orbit opens a vault as a team space when the records of a team are already in it: a clone of a team's repository, or a vault from an earlier Team version. The steps on this page start from such a vault.
+Begin with your own vault, new or in use. A clone of a team's repository and a vault from an earlier Team version open as team spaces by themselves; for those, go on with [how the vault is shared](#choose-how-the-vault-is-shared).
 
 ## Start team setup
 
-On a computer, open **Team** settings, choose **Advanced settings**, then **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
+On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** in the **Workspace** row. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
 
-If a list already exists or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
+1. Enter the **Team name** and check **Your name**.
+2. Read what the others will see. After the first sync, every member can read the notes, tasks, comments and decisions that are already in this vault, including what you wrote before. Move what you don't want to share to `Private/` first. Your chats with AlphainO are not shared.
+3. Under **Advanced settings**, name an additional private folder if you need one, or leave it blank for none.
+4. Press **Set up a team workspace**. Orbit starts anew, and you become the first super administrator. You can then appoint several maintainers.
+
+If the remote already holds a team, clone it and [join that team](join.md) instead. If a list of maintainers already exists, or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
 
 ## Choose how the vault is shared
 
@@ -20,11 +25,11 @@ On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** a
 
 ## Make the space
 
-Orbit decides whether a vault is a personal workspace or a team space from the records it holds; there is nothing to switch. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. Keep the vault folder at the root of a Git repository with a remote on a computer. An empty vault without team records opens as a personal workspace. Under **General** settings, the **Workspace** row shows which kind Orbit recognized; it is read-only.
+Orbit decides whether a vault is a personal workspace or a team space from the records it holds. Setting up a team writes the first of them. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. A vault without them is a personal workspace. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
 
 ## Let people in
 
-An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
+An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague, together with the address of the Git repository. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
 
 Members can be listed before they join: on the Members page press **Add a name**, type a name and optionally a GitHub username. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
 

@@ -22,6 +22,7 @@ import {
 } from "../kernel/index.ts";
 import type { Eye, Key, Moment, Name, Of, Rec, Tx } from "../kernel/index.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
+import { eraseCopies } from "./erase.ts";
 
 export type { FileKey };
 export type AnchorKey = Key<"anchor">;
@@ -378,6 +379,20 @@ export const setSeen = operation({
   example: exampleBatch,
 });
 
+export const scrubSeen = operation({
+  id: "anchor.scrub-seen",
+  feature: "anchor.restart",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除原文的本地位置", en: "Remove positions of erased passages from this device" },
+  what: { zh: "由 Orbit 在彻底抹除原文记录时清理这台设备上记住的位置。", en: "Removes the places this device remembered when Orbit erases a passage for good." },
+  input: shape({ anchors: list(anchorKey, 20_000) }),
+  output: shape({ removed: whole(0, 20_000) }),
+  writes: [writes(seen, { delete: true })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理本地原文位置。", en: "Only Orbit itself removes remembered passage places." } },
+});
+
 export const setStep = operation({
   id: "anchor.set-step",
   feature: "anchor.share-step",
@@ -481,7 +496,7 @@ export const anchorModule = contract({
   operations: {
     createAnchor, followAnchor, getPassage,
     importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
-    moveAnchor, removeAnchor, setSeen, setStep,
+    moveAnchor, removeAnchor, scrubSeen, setSeen, setStep,
   },
   events: [moved],
   points: [anchors, versionHistory],
@@ -491,6 +506,7 @@ export const anchorModule = contract({
       feature: "anchor.find",
       data: {},
     }),
+    give(eraseCopies, { id: "anchor.erase-copies", feature: "store.erase-copies", data: { collections: [seen.id], label: { en: "Remembered passage places", zh: "记住的原文位置" } } }),
     give(oldKinds, { id: "anchor.old-passages", feature: oldPassagesWriter.team.feature, data: { feature: oldPassagesWriter.team.feature } }),
   ],
   labels: {
