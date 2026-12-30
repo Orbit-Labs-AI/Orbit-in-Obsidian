@@ -13,8 +13,8 @@ import { boardRows } from "../../../src/modules/board/rows/rows.ts"
 import { toggleChosenSet } from "../../../src/ui/parts/columns/bands.ts"
 import { readLink, state } from "../../../src/ui/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { desk as noteDesk } from "../docmodel/desk.ts"
-import { anchor, Device as Member, module, project } from "../task/fixture.ts"
+import { Desk, desk as noteDesk } from "../docmodel/desk.ts"
+import { anchor, Device as Member, module, project, proven } from "../task/fixture.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [
@@ -222,6 +222,47 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
     (error: unknown) => error instanceof Refusal && error.code === "not-written",
   )
   await notes.close()
+})
+
+test("a lost save acknowledgement and a second attempt keep the original and the copy edited on another device", { tags: ["board.visit-view"] }, async t => {
+  class TeamDesk extends Desk {
+    notices = 0
+    override host() { return { ...super.host(), privacy: { tell: () => { this.notices++ } } } }
+    override setup() {
+      return { ...super.setup(), workspace: { kind: "team" as const, name: "Harbour" }, language: "en" as const }
+    }
+  }
+  const one = new TeamDesk(new World(), undefined, true, [project, anchor, module, ...beside, boardMod, proven("ada")])
+  const { files } = one.pages
+  files.set("Rin Board.md", "minutes")
+  const orbit = await one.open()
+  t.after(() => one.close())
+  const run = (input: { title: string; private?: boolean; status?: "done" }, person = "gh-rin") =>
+    one.world.finish(orbit.me.call(createTask, { ...input, assignees: [{ to: "person", person }] }))
+  await run({ title: "Plan the crossing" })
+  await run({ title: "Receipt", private: true })
+  strictEqual(one.notices, 1)
+  await run({ title: "Finished", status: "done" })
+  await run({ title: "Another person" }, "gh-lin")
+  const save = () => one.world.finish(orbit.me.call(createMemberNote, { person: "gh-rin", name: "Rin" }))
+  let writes = 0
+  one.pages.meanwhile = (moment, path) => {
+    if (moment !== "replaced") return
+    writes++
+    if (path === "Rin Board 2.md") throw new Error("lost acknowledgement")
+  }
+  await rejects(save(), /lost acknowledgement/)
+  strictEqual(writes, 1)
+  ok(files.get("Rin Board 2.md")?.includes("Plan the crossing"))
+  files.set("Rin Board 2.md", "new words from the other device")
+  const { out } = await save()
+  strictEqual(out.path, "Rin Board 3.md")
+  strictEqual(writes, 2)
+  strictEqual(files.get("Rin Board.md"), "minutes")
+  strictEqual(files.get("Rin Board 2.md"), "new words from the other device")
+  const note = files.get(out.path)!
+  ok(note.includes("Plan the crossing") && !/Receipt|Finished|Another person/.test(note))
+  deepStrictEqual(readLink(boardLink, out.link), { person: "gh-rin" })
 })
 
 test("board.swimlanes computes bands across columns and toggleChosenSet supports shift range selection", { tags: ["board.swimlanes"] }, () => {
