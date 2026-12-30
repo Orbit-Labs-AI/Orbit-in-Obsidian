@@ -119,7 +119,12 @@ test("computer() stores real Orbit-Ob/private/files/<hash>.bin files and real Gi
   assert.equal(svc.reach, "this-device");
 
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
-  await assert.rejects(svc.put(bytes), { code: "private" });
+  await assert.rejects(svc.put(bytes), (error: unknown) => {
+    assert.ok(error instanceof Refusal && error.code === "private");
+    assert.match(error.says.en, /Update Orbit \.gitignore rules/);
+    assert.match(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+    return true;
+  });
 
   await writeFile(join(root, ".gitignore"), "/Orbit-Ob/private/\n/Orbit/private/\n");
   await git.text(["add", ".gitignore"]);

@@ -499,6 +499,86 @@ test("team Git must prove that private files and history are excluded before eve
   await orbit.close();
 });
 
+test("team Git private-folder refusal explains the cause and way out for each proof result in both languages", async t => {
+  let state: "missing" | "tracked" | "history" | "throw" = "missing";
+  const { disk, orbit, me } = await start({
+    carrier: carrier("git"),
+    privacy: {
+      git: async () => {
+        if (state === "throw") throw new Error("secret-detail");
+        return state;
+      },
+    },
+  }, true);
+  t.after(() => orbit.close());
+
+  const refused = async (run: () => Promise<unknown>): Promise<Refusal> => {
+    let caught: unknown;
+    await assert.rejects(run, (error: unknown) => { caught = error; return error instanceof Refusal && error.code === "private"; });
+    return caught as Refusal;
+  };
+
+  for (const next of ["missing", "tracked", "history", "throw"] as const) {
+    state = next;
+    const error = await refused(() => Promise.resolve(me.call(write, secret)));
+    assert.equal(error.message, error.says.en);
+    for (const folder of ["Orbit-Ob/private/", "Orbit/private/"]) {
+      assert.ok(error.says.en.includes(folder), `${next} en should name ${folder}`);
+      assert.ok(error.says.zh.includes(folder), `${next} zh should name ${folder}`);
+    }
+    assert.match(error.says.en, /Nothing private was written\./);
+    assert.match(error.says.zh, /未写入私密内容。/);
+    assert.ok(!error.says.en.includes("secret-detail") && !error.says.zh.includes("secret-detail"));
+
+    if (next === "missing") {
+      assert.match(error.says.en, /maintainer/i);
+      assert.match(error.says.en, /Git backups/);
+      assert.match(error.says.en, /Check Git setup/);
+      assert.match(error.says.en, /Update Orbit \.gitignore rules/);
+      assert.match(error.says.en, /next sync/);
+      assert.match(error.says.en, /whole team/);
+      assert.match(error.says.zh, /维护者/);
+      assert.match(error.says.zh, /Git 备份/);
+      assert.match(error.says.zh, /核对 Git 设置/);
+      assert.match(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+      assert.match(error.says.zh, /下次同步/);
+      assert.match(error.says.zh, /整个团队/);
+      const fileError = await refused(() => orbit.store.privateFiles.write("files/photo.jpg", "picture"));
+      assert.deepEqual(fileError.says, error.says);
+    } else if (next === "tracked") {
+      assert.match(error.says.en, /already in team Git/i);
+      assert.match(error.says.en, /maintainer/i);
+      assert.match(error.says.en, /remove/i);
+      assert.doesNotMatch(error.says.en, /Update Orbit \.gitignore rules/);
+      assert.match(error.says.zh, /已有私密文件在团队 Git/);
+      assert.match(error.says.zh, /维护者/);
+      assert.match(error.says.zh, /移除/);
+      assert.doesNotMatch(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+    } else if (next === "history") {
+      assert.match(error.says.en, /once in the history of team Git/i);
+      assert.match(error.says.en, /only part of that history/i);
+      assert.match(error.says.en, /fetch all of it first/i);
+      assert.match(error.says.en, /maintainer/i);
+      assert.match(error.says.en, /remove the files from the history/i);
+      assert.doesNotMatch(error.says.en, /Update Orbit \.gitignore rules/);
+      assert.match(error.says.zh, /曾进入团队 Git 历史/);
+      assert.match(error.says.zh, /只有部分历史/);
+      assert.match(error.says.zh, /先拉取完整历史/);
+      assert.match(error.says.zh, /维护者/);
+      assert.match(error.says.zh, /从历史中移除/);
+      assert.doesNotMatch(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+    } else {
+      assert.match(error.says.en, /Orbit could not verify that Orbit-Ob\/private\/ and Orbit\/private\/ are excluded from team Git and its history\. Nothing private was written\./);
+      assert.match(error.says.en, /Git backups/);
+      assert.doesNotMatch(error.says.en, /Update Orbit \.gitignore rules/);
+      assert.match(error.says.zh, /无法确认团队 Git 及其历史已排除 Orbit-Ob\/private\/ 和 Orbit\/private\/。未写入私密内容。/);
+      assert.match(error.says.zh, /Git 备份/);
+      assert.doesNotMatch(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
+    }
+  }
+  assert.equal(disk.counts.write, 0);
+});
+
 test("a concurrent common edit does not wait for Git proof; cancelling the private one while it waits leaves no file", async () => {
   const entered = Promise.withResolvers<void>(), proof = Promise.withResolvers<"excluded">();
   const { me, disk, orbit } = await start({ carrier: carrier("git"), privacy: { git: () => { entered.resolve(); return proof.promise; } } }, true);

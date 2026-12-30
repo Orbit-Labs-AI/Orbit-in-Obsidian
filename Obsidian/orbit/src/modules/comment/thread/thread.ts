@@ -133,10 +133,9 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     }
     if (again) others.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
     if (canDeleteThread) others.push({ id: "delete-thread", icon: "trash-2", label: words.deleteThread, section: "danger", onPress: () => removal.remove("thread", row) });
-    const footer: Child = (changeStanding || others.length > 0) && h(ActionRow, { key: "about", label: words.doable },
-      changeStanding && h(UnfoldingAction, { key: "resolve", words: "shown", toward: "start", ...changeStanding }),
-      others.length > 0 && h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
-        onPress: menu(others, { label: words.moreActions }) }));
+    const footer: Child = (changeStanding || others.length > 0) && h(ActionRow, { key: "about", label: words.doable,
+      ...(others.length > 0 && { end: h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions, onPress: menu(others, { label: words.moreActions }) }) }) },
+      changeStanding && h(UnfoldingAction, { key: "resolve", words: "shown", toward: "start", ...changeStanding }));
 
     return [
       deleter && h(KeptAfterDelete, {

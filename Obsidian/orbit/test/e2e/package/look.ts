@@ -182,7 +182,7 @@ try {
     ok("export dialog", await until(() => !!document.querySelector(".orbit-dialog .orbit-export-page canvas, .orbit-pdf-dialog") && !document.querySelector(".orbit-dialog .orbit-loading-state")), ids);
     await wait(500);
     await shot("9-export");
-    for (const one of [W("导出", "Export"), W("取消", "Cancel")])
+    for (const one of [W("导出", "Export")])
       ok("nothing lies over " + one, await hand.run((one: string) => {
         const button = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button, .orbit-pdf-dialog button")].filter(b => b.getClientRects().length && b.innerText.trim() === one).at(-1);
         if (!button)

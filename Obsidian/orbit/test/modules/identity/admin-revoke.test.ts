@@ -691,7 +691,7 @@ test(
       ui.flushFrames();
       const title = ui.doc.body.querySelector(".orbit-confirm-title")?.textContent ?? "";
       const says = ui.doc.body.querySelector(".orbit-confirm-says")?.textContent ?? "";
-      const confirmBtn = ui.doc.body.querySelector<HTMLButtonElement>(".orbit-confirm-foot > button:last-child");
+      const confirmBtn = ui.doc.body.querySelector<HTMLButtonElement>(".orbit-confirm-foot > button");
       assert.ok(confirmBtn, `confirm button rendered on ${seat.name}`);
       const confirmLabel = confirmBtn.textContent?.trim() ?? "";
       return { buttonLabel, title, says, confirmLabel, confirmBtn, ui };
@@ -1210,7 +1210,7 @@ test(
       ui.flushFrames();
       const title = ui.doc.body.querySelector(".orbit-confirm-title")?.textContent ?? "";
       const says = ui.doc.body.querySelector(".orbit-confirm-says")?.textContent ?? "";
-      const confirmLabel = ui.doc.body.querySelector<HTMLButtonElement>(".orbit-confirm-foot > button:last-child")?.textContent?.trim() ?? "";
+      const confirmLabel = ui.doc.body.querySelector<HTMLButtonElement>(".orbit-confirm-foot > button")?.textContent?.trim() ?? "";
       return { buttonLabel, title, says, confirmLabel };
     };
 

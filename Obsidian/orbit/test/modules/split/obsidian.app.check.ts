@@ -109,7 +109,7 @@ const phone = async (width: number, height: number) => {
   });
   await sidebar();
   await settle();
-  await hand.until("Files visible after resizing", () => document.querySelector(".orbit-split")?.clientWidth);
+  await hand.until("Files visible after resizing", () => { const r = document.querySelector(".orbit-split")?.getBoundingClientRect(); return r && r.width > 0 && r.left >= -1; });
 };
 const touch = async (from: { x: number; y: number }, dx: number) => {
   const send = (type: string, x?: number) => session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: from.y }] });
@@ -275,14 +275,15 @@ if (scenario === "solo-private") {
       await phone(width, height);
       const fit = await hand.run(() => {
         const list = document.querySelector<HTMLElement>(".orbit-split")!;
-        const box = list.getBoundingClientRect();
+        const drawer = list.closest<HTMLElement>(".workspace-drawer, .workspace-leaf-content") ?? list.parentElement!;
+        const box = list.getBoundingClientRect(), room = drawer.getBoundingClientRect();
         const targets = [...list.querySelectorAll(".orbit-split-head:not([hidden]) button")].map(button => button.getBoundingClientRect());
-        return { left: box.left, width: box.width, right: box.right, height: box.height,
+        return { left: box.left, width: box.width, right: box.right, drawerLeft: room.left, drawerWidth: room.width, drawerRight: room.right, height: box.height,
           button: Math.min(...targets.flatMap(({ width, height }) => [width, height])), overflow: list.scrollWidth - list.clientWidth };
       });
       console.log("Mobile", width, fit);
       await hand.picture(String(width));
-      assert.ok(fit.left >= -1 && fit.width > 0 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
+      assert.ok(fit.left >= -1 && fit.left >= fit.drawerLeft - 1 && fit.width > 0 && fit.width >= fit.drawerWidth - 2 && fit.right <= fit.drawerRight + 1 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
     }
     await hand.clickOn("#orbit-split-head-middle button");
     await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
@@ -461,8 +462,9 @@ if (scenario === "solo-private") {
     return body?.previousElementSibling?.textContent?.includes(name);
   }, name);
   const editName = async (name: string) => {
-    await hand.until("name field", () => document.querySelector(".orbit-dialog .orbit-plain-field-input"));
-    await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-plain-field-input")!.select());
+    const field = ".orbit-dialog .orbit-plain-field-input, .orbit-popover .orbit-plain-field-input";
+    await hand.until("name field", sel => document.querySelector(sel), field);
+    await hand.run(sel => { const el = document.querySelector<HTMLInputElement>(sel)!; el.focus(); el.select(); }, field);
     await hand.type(name);
   };
   step("assign a folder to a new pane, rename it, move it up and hide it", async () => {
@@ -481,7 +483,8 @@ if (scenario === "solo-private") {
     await hand.press("save", "Save");
     await belongs("Reference");
     await hand.picture("list");
-    await hand.press("reorder", "Move up");
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="row"]')].find(r => r.innerText.includes("Reference"))!.focus(); });
+    await hand.key("ArrowUp", "ArrowUp", 38, 1);
     await hand.until("Reference above Agent", () =>
       document.querySelectorAll<HTMLElement>(".orbit-split-head")[2]?.innerText?.includes("Reference"));
     await hand.press("hide", "Hide on this device", "left", 2);
@@ -893,16 +896,17 @@ if (scenario === "solo-private") {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       return (await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" })).out.kind === kind;
     }, kind);
+    const pickMenu = (label: string, text: string) => hand.reach(label, text => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find(e => e.innerText.trim() === text), text);
     await openMenu();
-    await hand.press("mark folder", "Mark as Agent log");
+    await pickMenu("mark folder", "Mark as Agent log");
     await expect("record");
     await openMenu();
     assert.ok(!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(e => e.innerText === "Mark as Agent log")));
     await hand.picture("clear");
-    await hand.press("clear folder mark", "Clear mark and make ordinary");
+    await pickMenu("clear folder mark", "Clear mark and make ordinary");
     await expect(null);
     await openMenu();
-    await hand.press("inherit", "Use inherited kind");
+    await pickMenu("inherit", "Use inherited kind");
     await expect(null);
   });
   step("file/folder/files-multi menus offer dev.23 entries and hide Agent items when Agent pane is hidden", async () => {
@@ -912,7 +916,7 @@ if (scenario === "solo-private") {
       const notesFolder = app.vault.getAbstractFileByPath("Notes");
       const draftFile = app.vault.getAbstractFileByPath("Drafts/idea.md");
       const collect = (eventName: string, target: unknown) => {
-        const titles: string[] = [];
+        const titles: string[] = [], hides: (() => void)[] = [];
         const fakeMenu: any = {
           items: [],
           sections: [],
@@ -921,6 +925,7 @@ if (scenario === "solo-private") {
           addSeparator() { return fakeMenu; },
           setNoIcon() { return fakeMenu; },
           setUseNativeMenu() { return fakeMenu; },
+          onHide(cb: () => void) { hides.push(cb); return fakeMenu; },
           addItem(cb: (item: any) => void) {
             let title = "";
             const item: any = {
@@ -939,6 +944,7 @@ if (scenario === "solo-private") {
           },
         };
         app.workspace.trigger(eventName, fakeMenu, target, "file-explorer");
+        for (const fn of hides) fn();
         return titles;
       };
       return {
@@ -962,7 +968,7 @@ if (scenario === "solo-private") {
       await orbit.still();
     });
     await hand.until("Agent pane gone; its contents remain reachable", () =>
-      !document.querySelector('[data-orbit-pane="agent"]') && document.querySelector('[data-orbit-pane="middle"] [data-path="Orbit"]'));
+      !document.querySelector('[data-orbit-pane="agent"]') && document.querySelector('[data-orbit-pane="middle"] [data-path="Orbit-Ob"]'));
     const hiddenMenus = await menuCheck();
     assert.ok(!hasAgentEntry(hiddenMenus.file), "file menu must hide Agent switch when Agent pane hidden: " + JSON.stringify(hiddenMenus.file));
     assert.ok(!hasAgentEntry(hiddenMenus.folder), "folder menu must hide Agent switch when Agent pane hidden: " + JSON.stringify(hiddenMenus.folder));
