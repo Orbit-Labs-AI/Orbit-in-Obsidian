@@ -1,4 +1,4 @@
-import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, type ExportPrivacy, type FileRegister } from "../../contracts/document.ts";
+import { canExportSource, canIncludeExportTarget, exportPathPrivacy, fileRegister, teamPrivateExportWords, type ExportPrivacy, type FileRegister } from "../../contracts/document.ts";
 import type { Context, Item, Speaker } from "../../kernel/index.ts";
 import { noNote } from "./markdown/bundle.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
@@ -28,12 +28,13 @@ export function protectExports(context: Context, turn: Speaker, adapter: ExportH
     return canIncludeExportTarget(path, scopeOf(path));
   };
   const privateNote = (path: string) => shared(path) && scopeOf(path) === "private";
+  const rootRefusalWords = (path: string) => teamPrivateExportWords(context.workspace, path, scopeOf(path), look.readPrivate());
   return {
-    ...adapter, shared, sharedTarget, privateNote,
+    ...adapter, shared, sharedTarget, privateNote, rootRefusalWords,
     async readNoteMarkdown(note) {
-      if (!shared(note.path)) noNote();
+      if (!shared(note.path)) noNote(rootRefusalWords(note.path));
       const text = await adapter.readNoteMarkdown(note);
-      if (!shared(note.path)) noNote();
+      if (!shared(note.path)) noNote(rootRefusalWords(note.path));
       return text;
     },
   };
@@ -59,7 +60,7 @@ export class ExportSources {
 
   includeRoot(path: string) {
     const initialPrivate = this.#roots.get(path) ?? this.#host.privateNote?.(path) ?? false;
-    if (!this.#rootAllowed(path, initialPrivate)) noNote();
+    if (!this.#rootAllowed(path, initialPrivate)) noNote(this.#host.rootRefusalWords?.(path));
     this.#roots.set(path, initialPrivate);
   }
 
@@ -69,7 +70,7 @@ export class ExportSources {
   }
 
   readonly check = () => {
-    for (const [path, initialPrivate] of this.#roots) if (!this.#rootAllowed(path, initialPrivate)) noNote();
+    for (const [path, initialPrivate] of this.#roots) if (!this.#rootAllowed(path, initialPrivate)) noNote(this.#host.rootRefusalWords?.(path));
     for (const path of this.#paths) if (!this.canInclude(path)) noNote();
   };
 

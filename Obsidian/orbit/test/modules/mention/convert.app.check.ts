@@ -12,7 +12,10 @@ const open = async (source: string) => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("mention.open-convert"), { source, words: "@Ada Check the night rate ⏫ 📅 2027-03-10" });
   }, source);
-  await hand.until("title from the mention", () => document.querySelector<HTMLInputElement>('[role="dialog"] input[data-first]')?.value === "Check the night rate");
+  await hand.until("title from the mention", () => {
+    const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-writing-field [contenteditable][data-first]');
+    return (el?.innerText ?? "").replace(/\u200b/g, "").trim() === "Check the night rate";
+  });
 };
 await walk(session, hand, "A mention in a team", async () => {}, [
   ["review the passage and the proposed task before creating it", async () => {
@@ -34,7 +37,7 @@ await walk(session, hand, "A mention in a team", async () => {}, [
     await hand.until("priority", () => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes("High"));
     await hand.picture("create");
     await hand.press("create", "Create task");
-    await hand.until("created", () => !document.querySelector('[role="dialog"] input[data-first]'));
+    await hand.until("created", () => !document.querySelector('[role="dialog"] .orbit-writing-field [contenteditable][data-first]'));
   }],
   ["the other mention can be attached instead of creating a second task", async () => {
     await open("comment:second");

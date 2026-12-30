@@ -23,7 +23,7 @@ The kernel is the small part every module stands on. It owns the life of modules
 
 ## Where Orbit keeps its files
 
-Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault.
+Notes and attachments stay ordinary Markdown and asset files in the vault. What Orbit adds lives in one top-level folder, `Orbit-Ob/`, and a few places belong to the device rather than the vault. On this device the file list hides `Orbit-Ob/` until you turn on **Show Orbit's folder of records**.
 
 | What | Where |
 | --- | --- |

@@ -1,4 +1,5 @@
-// Somebody new goes from the first page through the first steps and the tour of the real product, leaves the tour and comes back after a restart.
+// Somebody new goes from the first page through the first steps and the tour of the real product, leaves the tour and comes back after a restart: node test/modules/system/guide/guide.app.check.ts [computer|phone|tablet|computer-zh] [folder for pictures]
+import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -10,7 +11,14 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { shows, walk } from "../../../e2e/hand.ts";
 import { Touch } from "../../../e2e/touch.ts";
 
-const form = (["phone", "tablet"] as const).find(one => one === process.argv[2]) ?? "computer", touch = form !== "computer", language = process.argv[3] === "zh" ? "zh" : "en";
+export const appParts = ["computer", "phone", "tablet", "computer-zh"] as const;
+const forms: Record<(typeof appParts)[number], { form: "computer" | "phone" | "tablet"; language: "en" | "zh" }> = {
+  computer: { form: "computer", language: "en" },
+  phone: { form: "phone", language: "en" },
+  tablet: { form: "tablet", language: "en" },
+  "computer-zh": { form: "computer", language: "zh" },
+};
+const { part, shots: folder } = appCheckArgs(appParts), { form, language } = forms[part], touch = form !== "computer";
 const say = ({ zh, en }: Name) => language === "zh" ? zh : en, two = (zh: string, en: string) => say({ zh, en });
 const step = (id: string) => say(firstSteps.find(one => one.id === id)!.name), stop = (id: string) => stops.find(one => one.id === id)!;
 const STEPS = ".workspace-leaf.mod-active .orbit-disclosure";
@@ -19,7 +27,7 @@ const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|
 const TASK = "Count the terns 清点燕鸥", COMMENT = "Which tide was it? 当时是什么潮位？", ESCAPE = ["Escape", "Escape", 27] as const;
 
 const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, guide: true, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
-const hand = new Touch(session), folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
+const hand = new Touch(session);
 const picture = async (name: string) => {
   await new Promise(done => setTimeout(done, 350));
   if (!folder) return;

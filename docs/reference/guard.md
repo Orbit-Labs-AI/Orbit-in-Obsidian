@@ -365,54 +365,6 @@ Keep the old source, author and date without editing the original.
 
 `enum (9) | object`
 
-### Import from an older store: Pinned maintainer keys on this device (`guard.import-signer-pin`)
-
-Keep the old source, author and date without editing the original.
-
-| Property | Value |
-| --- | --- |
-| Kind | Write |
-| Rights | Person only; Team space; Maintainer |
-| Feature | `guard.maintainer-signatures` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | Yes | — |
-| `private` | `boolean` | No | — |
-| `hold` | `boolean` | No | — |
-| `sum` | `string (<= 20)` | No | — |
-| `record` | `object` | Yes | — |
-
-#### Answer
-
-`enum (9) | object`
-
-### Import into this personal vault: Pinned maintainer keys on this device (`guard.import-signer-pin-solo`)
-
-Keep the old source, author and date without editing the original.
-
-| Property | Value |
-| --- | --- |
-| Kind | Write |
-| Rights | Person only; Personal space |
-| Feature | `guard.maintainer-signatures` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `key` | `string (<= 200)` | Yes | — |
-| `private` | `boolean` | No | — |
-| `hold` | `boolean` | No | — |
-| `sum` | `string (<= 20)` | No | — |
-| `record` | `object` | Yes | — |
-
-#### Answer
-
-`enum (9) | object`
-
 ### Import from an older store: Maintainer signing keys (`guard.import-signers`)
 
 Keep the old source, author and date without editing the original.

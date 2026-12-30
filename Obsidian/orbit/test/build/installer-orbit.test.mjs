@@ -434,6 +434,62 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
 });
 
 describe("unified Orbit in Obsidian dev source installer", () => {
+  it("tells the user to enable Orbit before promising Switch unless --enable or Orbit is already enabled", { tags: ["system.install-dev"] }, async t => {
+    const { root, vault } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "next-step-build"), LABEL);
+    const script = fileURLToPath(new URL("../../install.mjs", import.meta.url));
+
+    const fresh = vault("Next Step Disabled", { plugins: ["other-plugin"] });
+    const disabled = await run(process.execPath, [script, fresh, "--from", build]);
+    assert.match(disabled.stdout, /Installed orbit/);
+    assert.match(disabled.stdout, /enable Orbit in Settings > Community plugins \(or re-run this installer with --enable\)/);
+    assert.ok(disabled.stdout.includes("enable Orbit") && disabled.stdout.indexOf("enable Orbit") < disabled.stdout.indexOf("choose Switch in the status bar"));
+    assert.doesNotMatch(disabled.stdout, /^Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar\.$/m);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(fresh, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin"]);
+
+    const enabled = vault("Next Step Enabled", { plugins: ["other-plugin"] });
+    const withEnable = await run(process.execPath, [script, enabled, "--from", build, "--enable"]);
+    assert.match(withEnable.stdout, /Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar\./);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(enabled, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+
+    const already = vault("Next Step Already On", { plugins: ["other-plugin", "orbit"] });
+    const alreadyOn = await run(process.execPath, [script, already, "--from", build]);
+    assert.match(alreadyOn.stdout, /Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar\./);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(already, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+  });
+
+  it("keeps the successful install and the enable-first next step when community-plugins.json is malformed or a symlink without --enable", { tags: ["system.install-dev"] }, async t => {
+    const { root, vault } = createInstaller(t);
+    const build = writeOrbitBuild(path.join(root, "next-step-race-build"), LABEL);
+    const script = fileURLToPath(new URL("../../install.mjs", import.meta.url));
+    const outside = path.join(root, "outside-plugins.json");
+    writeFileSync(outside, '["other-plugin","orbit"]\n');
+    const hook = [
+      'import { rmSync, symlinkSync, writeFileSync } from "node:fs"',
+      "const log = console.log",
+      "let fired = false",
+      "console.log = (...args) => {",
+      '  if (!fired && String(args[0]).startsWith("Installed orbit")) {',
+      "    fired = true",
+      '    if (process.env.LIST_MODE === "symlink") { rmSync(process.env.LIST_TARGET); symlinkSync(process.env.LIST_OUTSIDE, process.env.LIST_TARGET) } else { writeFileSync(process.env.LIST_TARGET, process.env.LIST_BODY) }',
+      "  }",
+      "  return log.apply(console, args)",
+      "}",
+    ].join(";");
+    for (const mode of ["malformed", "symlink"]) {
+      const target = vault("Next Step " + mode, { plugins: ["other-plugin"] });
+      const list = path.join(target, ".obsidian", "community-plugins.json");
+      const result = await run(process.execPath, [script, target, "--from", build], {
+        env: { ...process.env, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}`, LIST_MODE: mode, LIST_TARGET: list, LIST_OUTSIDE: outside, LIST_BODY: "{not a list\n" },
+      });
+      assert.match(result.stdout, /Installed orbit/, mode);
+      assert.match(result.stdout, /enable Orbit in Settings > Community plugins \(or re-run this installer with --enable\)/, mode);
+      assert.doesNotMatch(result.stdout, /^Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar\.$/m, mode);
+      assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`, mode);
+      if (mode === "symlink") assert.equal(lstatSync(list).isSymbolicLink(), true, "the test symlinked the list after apply");
+    }
+  });
+
   it("activates the built plugin only in the selected configuration folder", { tags: ["system.install-dev"] }, async t => {
     const { root, vault } = createInstaller(t);
     const build = writeOrbitBuild(path.join(root, "custom-build"));

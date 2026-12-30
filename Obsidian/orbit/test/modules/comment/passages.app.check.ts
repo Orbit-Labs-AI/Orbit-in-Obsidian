@@ -1,3 +1,5 @@
+// Comment passages in the real Obsidian: node test/modules/comment/passages.app.check.ts [default|recovery] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +10,8 @@ import { chooseStatus, pressCommentAction, useCommentDialog } from "./surfaces.t
 const NOTE = "Notes/Harbour.md";
 const BODY = "# Harbour Fees\n\nThe **fee** is 40 crowns for every boat.\n\nBoats leave before *noon* in winter.\n\n- [ ] Paint the mast\n- Count the ropes\n\nThe last paragraph stays as it is.\n";
 const SOLO = /\b(?:member|colleague|sign in|log ?in)\b|成员|同事|登录/i;
-const shots = process.env["ORBIT_SHOTS"];
+export const appParts = ["default", "recovery"] as const;
+const { part, shots } = appCheckArgs(appParts);
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 const ADD = ["补充另一处原文", "Add another passage"], TAKE = ["就是这处", "It's this one", "It’s this one"], HERE = ["加进这段讨论", "Add it to this thread"], AGAIN = ["重新选择原文", "Choose the passage again"];
 
@@ -370,9 +373,17 @@ async function recovery(): Promise<void> {
     await session.launch({ enableOrbit: true });
     await openNote(session);
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await session.host.eval(async () => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    for (const end = Date.now() + 8_000; Date.now() < end && await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role() !== "maintainer"); ) await sleep(50);
+    assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.role()), "maintainer");
     await session.host.eval(async (folder: string) => {
       const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
-      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } });
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } }, { press: orbit.press() });
       await orbit.still();
     }, NOTE.split("/")[0]!);
     await command(session);
@@ -390,6 +401,6 @@ async function recovery(): Promise<void> {
     await session.close();
   }
 }
-if (process.argv.includes("--recovery")) await recovery();
+if (part === "recovery") await recovery();
 else await run();
 console.log("comment passages: ok");

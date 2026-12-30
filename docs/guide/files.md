@@ -16,6 +16,6 @@ In either preview, check which tasks and attachments will go with the note. Clea
 
 Choose **Restore** from the archived file’s menu. Check the original path and the items that will come back with it, then confirm. Orbit uses its archive record and moves the file back on the device where it was archived; if a file was moved into the archive outside Orbit, move it back by hand.
 
-For a deleted file, use the device where you deleted it. In Orbit settings, under **Archive, trash and attachments**, choose **Open archived and deleted files**. Find the file and press **Restore**. Orbit can use a local copy for up to 30 days if one was saved; local copies share a space limit of 512 MiB on a computer or 20 MiB on a phone or tablet with Orbit's kept versions, so large files or a full store may have no copy.
+For a deleted file, use the device where you deleted it. In Orbit settings, under **Archive, trash and attachments**, press **Show** beside **Archived and deleted**. Find the file and press **Restore**. Orbit can use a local copy for up to 30 days if one was saved; local copies share a space limit of 512 MiB on a computer or 20 MiB on a phone or tablet with Orbit's kept versions, so large files or a full store may have no copy.
 
 If you deleted the note outside Orbit, look in the trash you use with Obsidian and return the file to its original location. In the same settings, press **Review** to list items that have lost their note.

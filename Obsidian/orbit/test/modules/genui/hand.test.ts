@@ -141,7 +141,7 @@ test("edit a chart as bars, keeping unrelated lines and freezing the actual rows
 
 test("the change-a-block dialog saves Bars, closes, and its Undo restores the lines", { tags: ["genui.edit"] }, async () => {
   const table = "| Month | Count |\n| --- | ---: |\n| Jan | 2 |\n| Feb | 17 |\n\n";
-  const note = table + "```orbit\nchart: Birds seen each month\n```\n";
+  const note = table + "```orbit\nchart: Birds seen each month\nshow: Count\nunit: kg\n```\n";
   const env = domHost();
   class Shown extends Desk {
     override setup() {
@@ -174,10 +174,23 @@ test("the change-a-block dialog saves Bars, closes, and its Undo restores the li
     doc.querySelector(".orbit-dialog-text")!.append(holder);
     const stop = new AbortController();
     let closed = 0;
-    const screen = { el: holder, signal: stop.signal, input: { file: "Birds.md", since: out.version.split("~")[0], at: block.at, text: "chart: Birds seen each month" }, host: env.host, title() {}, close() { closed += 1; }, pressed: () => undefined };
+    const screen = { el: holder, signal: stop.signal, input: { file: "Birds.md", since: out.version.split("~")[0], at: block.at, text: "chart: Birds seen each month\nshow: Count\nunit: kg" }, host: env.host, title() {}, close() { closed += 1; }, pressed: () => undefined };
     await draw(screen, one.orbit.stay(one.orbit.me, stop.signal));
     env.flushFrames();
     const settle = async () => { for (let turn = 0; turn < 6; turn += 1) { await one.world.run(one.world.now + 50); await new Promise(done => setTimeout(done, 0)); env.flushFrames(); } };
+    const field = (name: string) => {
+      const label = [...doc.querySelectorAll<HTMLLabelElement>(".orbit-dialog label")].find(one => one.textContent === name);
+      return label ? doc.querySelector<HTMLElement>("#" + label.htmlFor) : null;
+    };
+    const titleField = field("Title") as HTMLTextAreaElement | null, unitField = field("Unit") as HTMLTextAreaElement | null, showField = field("Show") as HTMLInputElement | null;
+    assert.equal(titleField?.tagName, "TEXTAREA", "the block title is a WritingField");
+    assert.equal(unitField?.tagName, "TEXTAREA", "a human text line is a WritingField");
+    assert.equal(showField?.tagName, "INPUT", "a names line stays a plain field");
+    titleField!.value = "**Birds** and *tides*";
+    titleField!.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+    unitField!.value = "**kg** m";
+    unitField!.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+    env.flushFrames();
     const bars = [...doc.querySelectorAll<HTMLElement>(".orbit-segmented [role=radio]")].find(option => option.textContent?.trim() === "Bars")!;
     assert.ok(bars, "the chart style choices stand in the dialog");
     bars.click();
@@ -187,12 +200,16 @@ test("the change-a-block dialog saves Bars, closes, and its Undo restores the li
     save.click();
     await settle();
     assert.equal(closed, 1, "Save closes the dialog after the note was written");
-    assert.match(one.pages.files.get("Birds.md")!, /```orbit\nchart: Birds seen each month\nas: bars\n```/);
+    const saved = one.pages.files.get("Birds.md")!;
+    assert.match(saved, /chart: "\*\*Birds\*\* and \*tides\*"/);
+    assert.match(saved, /show: Count/);
+    assert.match(saved, /unit: "\*\*kg\*\* m"/);
+    assert.match(saved, /as: bars/);
     const undo = [...doc.querySelectorAll<HTMLButtonElement>(".orbit-toast-card .orbit-button")].find(button => button.textContent?.trim() === "Undo")!;
     assert.ok(undo, "the saved change offers Undo");
     undo.click();
     await settle();
-    assert.match(one.pages.files.get("Birds.md")!, /```orbit\nchart: Birds seen each month\n```/);
+    assert.equal(one.pages.files.get("Birds.md"), note);
     assert.doesNotMatch(one.pages.files.get("Birds.md")!, /as: bars/);
     stopItems();
     stop.abort();
