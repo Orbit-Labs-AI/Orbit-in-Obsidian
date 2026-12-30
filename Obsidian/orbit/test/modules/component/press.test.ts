@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addRow, blockDrafts, dropDraft, keepDraft } from "../../../src/contracts/component.ts";
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
-import { Refusal } from "../../../src/kernel/index.ts";
-import { ballots, bench, click, count, hands, jot, LINE, PAGE, publish, published, row, TEXT, vote, type Bench } from "./press-desk.ts";
+import { contract, implement, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { ballots, bench, Bench, click, count, hands, jot, LINE, PAGE, publish, published, row, TEXT, vote } from "./press-desk.ts";
 
 const presses = { tags: ["component.add-row"] }, drafts = { tags: ["component.drafts"] };
 const plainly = ({ done, ...more }: { done: boolean; why?: string }) => done ? "done" : more.why;
@@ -108,6 +108,39 @@ test("nothing happens without a person's press, on a blocked act, or once the bl
   assert.deepEqual([await to({}, false), await to({ blocked: "read only" }), one.left], ["person-only", "not-allowed", []]);
   assert.deepEqual([await to({}, true, hands({ stands: async () => false })), one.left], ["stale", [["Dunlin", "typing"]]]);
   assert.equal(one.file, TEXT);
+  await one.close();
+});
+
+/** Rights that can be taken away from the person between drawing a block and pressing it. */
+function revocable() {
+  let may = true;
+  const says = { zh: "这篇笔记现在是只读，没有添加行。", en: "This note is read-only now, so no row was added." };
+  const rights = contract({ id: "demo-rights", name: { zh: "演示权限", en: "Demo rights" }, guards: true });
+  const module: Module = { of: rights, load: async () => ({ default: implement(rights, () => ({ guard: {
+    may: (asked: { readonly operation: { readonly id: string } }) => may || asked.operation.id !== addRow.id ? { yes: true } : { yes: false, code: "read-only", says },
+    sees: () => true,
+  } })) }) };
+  return { module, says, revoke: () => { may = false; } };
+}
+
+test("a form drawn while its caller could add a row is refused by the kernel gate once that right is gone before the press", presses, async () => {
+  const right = revocable(), one = new Bench(undefined, [right.module]);
+  one.pages.files.set(PAGE, TEXT);
+  await one.open();
+  const form = await one.form(), table = await one.table(), all = await one.ready();
+  const stay = one.orbit.stay(one.orbit.as({ person: "ada" }, "note"), new AbortController().signal);
+  const input = { table, row };
+  assert.deepEqual([form.draft.state, stay.may(addRow, input).yes], ["typing", true], "the form is enabled while the caller still has the right");
+  right.revoke();
+  const refused = stay.may(addRow, input);
+  assert.equal(refused.yes, false);
+  if (refused.yes) throw new Error("the revoked right must not stand");
+  assert.deepEqual(refused.says, right.says, "a fresh draw reads the revoked right");
+  const outcome = await one.world.finish(one.send(all, form, table));
+  assert.equal(outcome.done, false);
+  if (outcome.done) throw new Error("the press must be refused after the right was revoked");
+  assert.deepEqual([outcome.why, outcome.says], ["not-allowed", right.says.zh]);
+  assert.deepEqual([one.file, one.left, count(one.file)], [TEXT, [["Dunlin", "typing"]], 0], "no row is written and the words stay in the form");
   await one.close();
 });
 /** The app is ended at this moment of the write. */

@@ -44,7 +44,6 @@
   }
 
   .orbit-text-field[data-size="title"] > .orbit-text-field-problem {
-    min-block-size: 0;
     font-weight: 400;
   }
 }

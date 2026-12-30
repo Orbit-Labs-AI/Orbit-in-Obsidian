@@ -5,14 +5,15 @@ import { mayChangeLink } from "../../../src/modules/mention/convert/rights.ts";
 import { passages } from "../../../src/contracts/anchor.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { dialogs, updateSettings } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { VaultDevice } from "../document/harness.ts";
-import { convertMention, listPlaces, mentionLinkKey, mentionLinks, mentionModule, noteCalls, unlinkMention } from "../../../src/contracts/mention.ts";
+import { convertDialog, convertMention, listPlaces, mentionLinkKey, mentionLinks, mentionModule, noteCalls, unlinkMention } from "../../../src/contracts/mention.ts";
 import { inboxModule, listWaiting, marks } from "../../../src/contracts/inbox.ts";
 import { suggestion } from "../../../src/modules/mention/convert/dialog.ts";
 import { createTask, deleteTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Device, only, taskModules } from "../task/fixture.ts";
 import { path, vault } from "./team.ts";
 
@@ -148,4 +149,41 @@ test("attaching uses the task revision that was displayed, and leaves an establi
     assert.equal((await convert()).out.task, task);
     assert.equal(me.get(tasks, task)?.title, "Current");
   } finally { await stop(); }
+});
+
+test("the mention convert dialog mounts a WritingField title and creates the task with formatted text", { tags: ["mention.convert"] }, async () => {
+  const world = new World(433);
+  const device = new Device(world, [...taskModules, { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") }, { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") }], "gh-ada");
+  await device.open();
+  for (const id of ["task", "mention"]) await world.finish(device.orbit.part(id).start());
+  await world.run();
+  let draw: ((screen: unknown, stay: unknown) => void) | undefined;
+  const stopDialogs = device.orbit.me.items(dialogs, items => { draw = items.find(one => one.id === convertDialog.id)?.code as typeof draw; });
+  await world.run();
+  stopDialogs();
+  assert.ok(draw, "the convert dialog is contributed");
+  const env = domHost(), el = env.win.document.createElement("div");
+  env.win.document.body.appendChild(el);
+  const end = new AbortController();
+  let closed = 0;
+  const screen = { el, host: env.host, signal: end.signal, input: { source, words }, title() {}, close() { closed += 1; }, pressed: () => undefined };
+  draw(screen, device.orbit.stay(device.orbit.me, end.signal));
+  env.flushFrames();
+  const field = el.querySelector<HTMLTextAreaElement>(".orbit-writing-field textarea");
+  assert.ok(field, "the task title is a WritingField");
+  assert.equal(field.value, "Please check rates", "the suggestion stands in the field");
+  field.value = "**Check** [[Notes/Port|rates]]";
+  field.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+  env.flushFrames();
+  const create = [...el.querySelectorAll<HTMLButtonElement>('button[data-tone="main"]')].find(one => one.textContent?.trim() === "Create task");
+  assert.ok(create, "the create button stands in the dialog");
+  create.click();
+  for (let turn = 0; turn < 8; turn += 1) { await world.run(); await new Promise(done => setImmediate(done)); env.flushFrames(); }
+  assert.equal(closed, 1, "creating the task closes the dialog");
+  const made = [...device.orbit.me.all(tasks)];
+  assert.equal(made.length, 1);
+  assert.equal(made[0]!.title, "**Check** [[Notes/Port|rates]]");
+  end.abort();
+  env.dispose();
+  await device.close();
 });

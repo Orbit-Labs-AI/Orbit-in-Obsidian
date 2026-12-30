@@ -105,4 +105,10 @@
   .orbit-toast[data-fallback]:not([data-asks]) .orbit-toast-actions {
     pointer-events: auto;
   }
+
+  body:has(.orbit-toast) .modal-container .vertical-tab-content::after {
+    content: "";
+    display: block;
+    block-size: var(--orbit-toast-room, 0px);
+  }
 }
