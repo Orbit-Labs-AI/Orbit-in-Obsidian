@@ -431,7 +431,19 @@ export type WroteBy = {
   readonly agent?: { readonly id: AgentId; readonly program?: string; readonly model?: string; readonly session?: string };
 };
 
-export type Wrote = { readonly act?: string; readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly old?: unknown };
+export type Wrote = { readonly act?: string; readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly key?: KeyText | undefined; readonly group?: string | undefined; readonly old?: unknown };
+
+export type ProofState = "proven" | "unknown" | "unproven";
+export type ProofReason = "unsigned" | "old" | "before-team" | "device" | "loading" | "mismatch" | "removed";
+
+export interface RecordProof {
+  readonly state: ProofState;
+  readonly why?: ProofReason | undefined;
+  readonly device: DeviceId | null;
+  readonly deviceName: string | null;
+  readonly signer: KeyText | null;
+  readonly person: PersonId | null;
+}
 
 export interface IdentityReads {
   here(): Here;
@@ -460,6 +472,8 @@ export interface IdentityReads {
   isCurrent?(): boolean;
   /** Acts on the proven collections that do not count, each with why. */
   unconfirmed?(): readonly Unconfirmed[];
+  /** Cryptographic proof status of a record or field stamp (`row.$.made`, `row.$.last`, or `look.wrote(...)`). */
+  proof?(wrote: Wrote): RecordProof;
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({

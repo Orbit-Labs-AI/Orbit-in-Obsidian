@@ -9,6 +9,9 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
+  readonly key?: string;
+  /** Checksum (`seal.sum`) of an unsigned sealed group, kept so a signed founding/takeover act can vouch for it even after `#tidy` joins files. */
+  readonly group?: string;
   readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
