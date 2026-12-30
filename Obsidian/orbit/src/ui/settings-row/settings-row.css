@@ -53,14 +53,14 @@
   .orbit-settings > .setting-item-heading {
     position: relative;
     margin: 0 !important;
-    padding: 24px 0 8px !important;
+    padding: 32px 0 8px !important;
     border: 0 !important;
   }
 
   /* The way to the guide stands at the right edge of the heading's first line, wherever its words end. */
   .orbit-settings > .setting-item-heading > .setting-item-control {
     position: absolute;
-    inset-block-start: 22px;
+    inset-block-start: 30px;
     inset-inline-end: -4px;
     block-size: 24px;
   }
@@ -260,7 +260,7 @@
   .orbit-setting-row-name,
   .orbit-setting-state-name,
   .orbit-setting-item-name {
-    font-weight: 600;
+    font-weight: 400;
     overflow-wrap: anywhere;
   }
 
@@ -468,11 +468,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
-    padding: 24px 0 8px;
-  }
-
-  .orbit-setting-part:first-child {
-    padding-block-start: 16px;
+    padding: 32px 0 8px;
   }
 
   .orbit-setting-part-title {
