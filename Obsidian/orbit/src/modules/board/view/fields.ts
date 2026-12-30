@@ -60,6 +60,7 @@ export function factsOf(board: Board, fields: readonly BoardField[], layout: str
   /* What the groups say already stands in no column. */
   const grouped = board.asked.value.group, facts = fields.filter(id => layout === "list" || id !== grouped).map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true }, below: ({ item }) => {
     if (id === "status") return item.status === "todo" ? "omit" : "spare"
+    if (id === "assignees" && !item.assignees.length) return "omit"
     return id === "due" && !item.due && !closed(item.row) ? "omit" : undefined
   } }))
   const who = facts.find(one => one.id === "assignees"), urgent = facts.find(one => one.id === "priority")
