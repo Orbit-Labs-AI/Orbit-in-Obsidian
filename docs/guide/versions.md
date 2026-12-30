@@ -6,7 +6,7 @@ If a paragraph disappeared yesterday, you can take it from yesterday's version a
 
 ## Open the edit history
 
-Open the note and run **Show the history of this note** from the command palette, or choose it from the file menu. Pick a version by time. If you see only recent changes, press **Load more versions**. **Clear filters** brings back versions hidden by a filter.
+Open the note and run **Show the history of this note** from the command palette, or choose it from the file menu. Use the time on the right to pick a version. If you see only recent changes, press **Load more versions**. **Clear filters** brings back versions hidden by a filter.
 
 If a version has comments, expand the comments and choose **Open thread** to read the thread beside the words it was about.
 
@@ -14,9 +14,9 @@ The list groups edits by the same writer on the same day. Expand a group to see 
 
 ## Compare, and take something back
 
-Choose **With previous** to see what changed in the version you picked. On wider screens in **With previous** mode, **Highlight in the note** looks for the first change in the note as it stands now.
+Choose **vs previous** to see what changed in the version you picked. On wider screens, **Highlight in the note** looks for the first change in the current note.
 
-To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. On wider screens, check the changes in one column with **Inline** or side by side with **Split**.
+To recover the paragraph, choose **vs current**. Find the passage in the comparison and choose the earlier wording there. On wider screens, check the changes in one column with **Inline** or side by side with **Split**.
 
 Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, choose **Refresh** from **More** and compare again before restoring.
 

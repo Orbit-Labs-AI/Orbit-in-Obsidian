@@ -58,6 +58,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Comments, messages, decisions and reviews
 
+- When the review status and request cannot both fit above a note, the status shortens. Hover or focus it to see who asked.
+- Expanding a review request in the Inbox shows the requester’s words without repeating who asked.
 - Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
@@ -73,6 +75,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Notes, writing and export
 
+- Note history keeps every timestamp on the right and uses a source icon when no author is known. The comparison tabs are **vs previous** and **vs current**.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
@@ -87,6 +90,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### AlphainO, agents and connected programs
 
+- Below an answer, each source icon lines up with its title. A change or availability notice starts under the title.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - The question box now shows how to connect a model account before prompting you to select a passage or write a question.
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
@@ -103,6 +107,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Working in a team
 
+- On a phone, the Members list shows each verified role below the name, aligned with its first letter.
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
 - A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.

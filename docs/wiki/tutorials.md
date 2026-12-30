@@ -115,7 +115,7 @@ Use a personal workspace. Obsidian Sync will move changes both ways. Only the co
 
 6. To try a conflict, take one device offline briefly. Give the same heading in the test note different wording on each device, then reconnect. If Sync makes a conflict copy, run **Review sync conflicts**.
 7. Orbit can merge independent changes when it verifies a common version. For conflicting text, compare the choices offered: **Keep what is in the file**, **Use the other version** or **Keep both**. For binary files or when a common version is missing, compare the separate files before choosing.
-8. Open the note and run **Show the history of this note**. Choose an available version by time and source, such as Obsidian Sync, File recovery, a local copy or Git. Select **With note now** and choose the earlier wording of a paragraph. Use **Restore this version** only for the whole note. Orbit keeps a local copy of the note it replaces for 30 days.
+8. Open the note and run **Show the history of this note**. Use the time on the right and the source to pick a version from Obsidian Sync, File recovery, a local copy or Git. Select **vs current** and choose the earlier wording of a paragraph. Use **Restore this version** only for the whole note. Orbit keeps a local copy of the note it replaces for 30 days.
 
 Check that both devices show the intended wording and that sync shows no unresolved conflict. See [Device setup](../guide/devices.md), [Conflicting versions](../guide/two-versions.md) and [Edit history](../guide/versions.md).
 
