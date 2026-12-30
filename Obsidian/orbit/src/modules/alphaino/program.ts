@@ -17,6 +17,7 @@ import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
 import { noteTitle } from "../../shared/path.ts";
+import { watchItems } from "../../shared/points.ts";
 import { screens, toast, type Words } from "../../ui/index.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
@@ -121,18 +122,14 @@ function recordOwnChanges(stepsInput: readonly AgentStepChange[], outcome: Agent
 interface Question { readonly text: string; readonly shared: boolean; readonly leaves: () => boolean }
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;
-function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
-  return new Promise(ready => {
-    let all: readonly Item<Record<never, never>, T>[] = [];
-    context.items(point, now => {
-      all = now;
-      ready(async () => {
-        const [one, more] = all;
-        if (!one || more) throw cannot("unavailable");
-        return one.load();
-      });
-    });
-  });
+async function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
+  const items = watchItems<Item<Record<never, never>, T>>(context.signal, show => context.items(point, show));
+  await items.ready;
+  return async () => {
+    const [one, more] = items.now;
+    if (!one || more) throw cannot("unavailable");
+    return one.load();
+  };
 }
 
 export class Program implements Driver {
