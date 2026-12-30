@@ -28,6 +28,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
+- Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
 - Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
@@ -67,11 +68,15 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
+- Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 - Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
 - You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
 - An open answer now updates its change count and button after an undo or redo in history, whether made here or synced from another device.
+- On a computer, you can now add, check, edit and remove your own model servers in **Model and accounts** without connecting a hosted account.
+- In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
+- From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

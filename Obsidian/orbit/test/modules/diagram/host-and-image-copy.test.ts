@@ -477,7 +477,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       };
       const fmEl = pane.createDiv();
       const fmCtrl = new AbortController();
-      runtime.host.mountFolderMap(fmEl, "depth: 2", fmCtrl.signal);
+      runtime.host.mountFolderMap(fmEl, "depth: 2", fmCtrl.signal, () => true);
       await new Promise(r => setImmediate(r));
       assert.ok(fmEl.querySelector(".mermaid"));
       (layoutReadyCb as (() => void) | null)?.();

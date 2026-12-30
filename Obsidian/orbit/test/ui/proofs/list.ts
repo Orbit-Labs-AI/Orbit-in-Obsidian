@@ -37,6 +37,43 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a column follows the font at the same text size and reveals a note that exceeds its cap", async run({ screen }) {
+    await screen.size(1100, 740);
+    const title = "Pneumonoultramicroscopicsilicovolcanoconiosis";
+    await screen.run((title: string) => {
+      orbit.speak("en");
+      orbit.stand("fonts", () => orbit.list<string>({
+        label: ["笔记", "Notes"], empty: ["空", "Empty"], place: "font-change", rows: ["a"], id: id => id, name: id => id,
+        facts: [
+          { id: "word", name: ["标签", "Tag"], width: 240, draw: () => "WWWWWWWWWW" },
+          { id: "note", name: ["笔记", "Note"], width: 170, draw: () => orbit.h(orbit.ItemLink, { title, to: "note", onOpen: () => {} }) },
+        ],
+      }), "width:1000px");
+    }, title);
+    await screen.rest(70);
+    const font = (family: string) => { document.querySelector<HTMLElement>('#fonts [data-fact="word"]')!.style.fontFamily = family; orbit.bumpCss(); };
+    const read = () => {
+      const el = document.querySelector<HTMLElement>('#fonts [data-fact="word"]')!;
+      return { width: el.clientWidth, ink: el.scrollWidth, em: getComputedStyle(el).fontSize };
+    };
+    await screen.run(font, "monospace");
+    await screen.rest(80);
+    const before = await screen.run(read);
+    await screen.run(font, "serif");
+    await screen.rest(80);
+    const after = await screen.run(read);
+    assert.ok(before.em === after.em && after.width > before.width && after.ink <= after.width + 1, JSON.stringify({ before, after }));
+    const note = '#fonts [data-fact="note"]';
+    const edges = await screen.run(sel => {
+      const cell = document.querySelector<HTMLElement>(sel)!, link = cell.querySelector<HTMLElement>(".orbit-item-link")!;
+      const text = link.getBoundingClientRect(), box = cell.getBoundingClientRect();
+      return [text.top + 1, text.bottom - 1].map(y => link.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+    }, note);
+    assert.deepEqual(edges, [true, true]);
+    await screen.move(await screen.at(note));
+    await screen.rest(520);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll('.orbit-layer[data-kind="hint"]')].map(el => el.textContent)), [title]);
+  } },
   { name: "in a side pane a chosen box and a closed group fit before the words and take a click", async run({ screen }) {
     for (const width of [280, 390, 500]) {
       await screen.size(width, 740, false);

@@ -54,7 +54,7 @@ export interface DiagramHost {
     canSeeFolder?: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean },
   ): Promise<DiagramCheckReport>;
   mountHeatmap(el: HTMLElement, source: string, signal: AbortSignal): void;
-  mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal): void;
+  mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal, show: (path: string) => boolean): void;
 }
 
 export const diagramHost: Service<DiagramHost> = service<DiagramHost>("diagram.host", {

@@ -109,5 +109,6 @@ export function notes(work: Work) {
     ...checkboxes,
     writePage: { run: (input, turn) => publish(turn, { operation: writePage, input, turn }) },
   };
-  return { receive, operations, follows };
+  const read: ManagedNotes["read"] = async (request, caller) => (await open()).read(request, caller);
+  return { receive, operations, follows, read };
 }

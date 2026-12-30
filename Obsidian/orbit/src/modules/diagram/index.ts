@@ -2,6 +2,7 @@ import { vaultPathInput } from "../../shared/path.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, redrawDiagrams, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { policyChanged } from "../../contracts/guard.ts";
 import { saveAs, surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, implement, Refusal, type Context, type Look } from "../../kernel/index.ts";
 import { diagnostic, type Diagnostic } from "../../contracts/system.ts";
@@ -86,9 +87,11 @@ export default implement(diagramModule, context => {
   context.hear(surroundingsChanged, next => {
     optionalHost(context)?.followLanguage(ui ? ui.host.language.peek() : next.language);
   });
+  const refreshMaps = () => optionalHost(context)?.refreshFolderMaps?.();
+  context.hear(policyChanged, refreshMaps);
   context.hear(filesChanged, ({ files: changed, moved }) => {
     if (moved.some(item => item.folder) || changed.some(item => item.is === "created" || item.is === "deleted")) {
-      optionalHost(context)?.refreshFolderMaps?.();
+      refreshMaps();
     }
   });
   let stopSectionsWatch: (() => void) | null = null;
@@ -96,15 +99,16 @@ export default implement(diagramModule, context => {
   watchPoint(context, diagramFolderSections, provider => {
     stopSectionsWatch?.();
     optionalHost(context)?.setFolderSections?.(provider ?? null);
-    stopSectionsWatch = provider?.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
+    stopSectionsWatch = provider?.watch?.(refreshMaps) ?? null;
   });
-  const registers = watchPoint(context, fileRegister);
+  const registers = watchPoint(context, fileRegister, refreshMaps);
+  const sharedFolder = (register: FileRegister | undefined, eye: Look, path: string) => register?.privacy(`${path}/_`, eye) === "shared";
   const fallback = createDiagramChecker({});
 
   function readerFor(eye: Look, register: FileRegister | undefined) {
     const readersOf = (path: string) => register?.privacy(path, eye) ?? "unknown";
     const sees = (path: string) => readersOf(path) === "shared" || eye.readPrivate();
-    const seesFolder = (path: string) => sees(`${path}/_`);
+    const seesFolder = (path: string) => sharedFolder(register, eye, path) || eye.readPrivate();
     const missing = (looksLikeFile: boolean): DiagramNoteRead => (looksLikeFile ? "not-found" : null);
 
     const readNote = async (raw: string): Promise<DiagramNoteRead> => {
@@ -149,7 +153,7 @@ export default implement(diagramModule, context => {
     };
 
     const canSeeFolder = eye.by.agent
-      ? { list: (folder: string) => readersOf(`${folder}/_`) === "shared", get: (folder: string) => seesFolder(folder) }
+      ? { list: (folder: string) => sharedFolder(register, eye, folder), get: seesFolder }
       : undefined;
     return { readNote, canSeeFolder };
   }
@@ -185,7 +189,11 @@ export default implement(diagramModule, context => {
         control: { words: { zh: "重绘", en: "Redraw" }, act: { by: redrawDiagrams, input: { all: true } } },
       }]),
       "diagram.heatmap-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountHeatmap(screen.el, text, screen.signal); },
-      "diagram.folders-fence": (text, screen, stay) => { optionalHost(context)?.applySettings(readSettings(stay)); optionalHost(context)?.mountFolderMap(screen.el, text, screen.signal); },
+      "diagram.folders-fence": (text, screen, stay) => {
+        const host = optionalHost(context);
+        host?.applySettings(readSettings(stay));
+        host?.mountFolderMap(screen.el, text, screen.signal, path => sharedFolder(registers.now, stay, path));
+      },
     },
   };
 });
