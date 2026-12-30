@@ -36,6 +36,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
 
 ### Fixed
+- **Archive folder with spacing**: An archive folder setting with surrounding spaces, backslashes or trailing slashes is read the same way by protection and automatic edits as by archiving.
 - **Git ignore update during a sync**: While a sync is running, **Update Orbit .gitignore rules** waits a few seconds for the sync lock and then says the vault is syncing instead of reporting that setup changed.
 
 - **Comments erased along with their item**: Erasing a task, decision, review, message, or thread for good now removes its comments and replies (including soft-deleted ones) through the comment module's `store.erase-dependents` resolver, and erasing a single comment takes its replies along. The confirmation dialog names the comment or reply count before confirming, keeps focus on Cancel, names subtasks, linked tasks, linked notes, and any colleague or mixed-scope comments that stay (with count and author), stops with `stale` if a comment arrives in between, and tells the person to erase comments in smaller batches when more than 500 items would be erased at once.
