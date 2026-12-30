@@ -78,7 +78,7 @@ Git 团队中写入私密内容前的严格证明。在没有共享同步的 Git
 
 账号与订阅方式。AlphainO 的直接账号（`auth.accounts`）只接受 `api-key` 方式。密钥通过请求服务商模型列表来检查（在移动端 Anthropic 会自动加上浏览器直连请求头）。内置直接路由覆盖 Anthropic、Google、OpenAI、DeepSeek、Moonshot AI（月之暗面）、MiniMax、xAI、OpenRouter、Groq、Mistral，以及自建的 OpenAI 兼容模型服务。在电脑上还可以接入外部 Pi（已用 Pi 1.12 测试），由它登录 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅。`@Pi` 通过它回答；选用它的模型后，AlphainO 也用它回答你本人在这台电脑上的提问。这些配置档案位于仓库之外，登录信息留在 Pi 那里，Pi 未登录时也不会自动改扣 API 密钥。
 
-搜索向量与排序模型。电脑上的本地语义搜索只有在审阅 Apache 2.0 许可证和文件大小并接受下载后才会下载 EmbeddingGemma 2；下载前会预留额外的 512 MiB 可用磁盘空间，并拒绝把缓存放进仓库内部或符号链接指向的位置。语义搜索和排序模型也可以改用 Google API 账号或你自己的模型服务器；每项用途单独征求同意，更换模型或付费账号会撤回待生效的许可。在手机和平板电脑上，Orbit 搜索文字、名称和拼音，而不加载向量模型。
+搜索向量与排序模型。电脑上的本地语义搜索只有在审阅 Apache 2.0 许可证和文件大小并接受下载后才会下载 EmbeddingGemma 2；下载前会预留额外的 512 MiB 可用磁盘空间，并拒绝把缓存放进仓库内部或符号链接指向的位置。电脑上没有 llama.cpp 时，Orbit 会随模型一起下载官方构建 llama.cpp b13805（MIT），校验 SHA-256 并保存在仓库外；这个构建不会自行更新，没有对应系统构建时本机模型无法运行。语义搜索和排序模型也可以改用 Google API 账号或你自己的模型服务器；每项用途单独征求同意，更换模型或付费账号会撤回待生效的许可。在手机和平板电脑上，Orbit 搜索文字、名称和拼音，而不加载向量模型。
 
 MCP、命令行与 Agent 工具。外部 Agent 拿不到数据库的直接访问权。在 AlphainO 内部和通过 MCP 调用时，Orbit 只暴露三个工具（`help`、`read` 和 `change`），它们统一路由到已声明的操作，执行相同的权限级别（`agent: "may"`、`agent: "asks"`、`agent: "never"`）、版本检查（`expect`）、幂等键以及 Orbit 窗口中的方案审批。详见下方的[外部程序访问](#外部程序访问)。
 
