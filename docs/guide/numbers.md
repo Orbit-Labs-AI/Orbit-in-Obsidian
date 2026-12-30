@@ -10,11 +10,15 @@ Choose 7, 30, 90 or 365 days. When the preceding period of the same length has c
 
 From the page menu, choose **All numbers**. Use **Customize** to move, resize or hide charts, bring one back or restore the original layout on this device. Choose **Done** when you finish.
 
+Saved metric pages keep only the questions and the places of their tiles; opening one asks again. Personal pages stay on this computer; shared pages are published for the whole workspace.
+
 ## Read a chart
 
 In **Trend**, choose what to plot. A gap in the line or a blank cell in **Daily details** means the value wasn’t measured. A zero means it was measured and nothing counted.
 
 Choose a day on the chart or a row in **Daily details** to see its figures. Remove the date at the top to return to the period. From the page menu, use **Copy as CSV** to paste the daily rows and headings into a spreadsheet.
+
+A number carries one of five states: known, nothing to divide by, incomplete with bounds, its source module off, or unknown. Only a known number is shown as a number; the other four are never shown as zero. A total for several people is withheld while fewer than four people count.
 
 In **The year**, darker days have more of the selected activity. Check the unit: when word counts are missing, the chart can show notes instead. A day marked **Estimated** uses file dates to estimate how many notes changed. It can’t tell you how much you wrote.
 

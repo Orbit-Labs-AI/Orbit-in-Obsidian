@@ -396,7 +396,7 @@ const queryInput = shape({
 const queryRefuses = {
   "no-metric": { zh: "指标字典里没有这个指标，请先用 metrics.list-definitions 查看。", en: "There is no such metric. See metrics.list-definitions." },
   "no-version": { zh: "这个指标没有这个口径版本。", en: "This metric has no such version." },
-  "only-self": { zh: "个人的指标只有本人可以查看；团队合计请用 everyone。", en: "Individual metrics are visible only to that person; ask for everyone for a team total." },
+  "only-self": { zh: "个人的指标只有本人可以查看；团队合计请用“全体”。", en: "Individual metrics are visible only to that person; ask for everyone for a team total." },
 } as const;
 const layerHead = {
   metric: metricId, version: whole(1, 100), state: layerStates, from: day(), to: day(), who: text(80),
@@ -426,7 +426,7 @@ export const explainMetric = operation({
 export const forecastMetric = operation({
   id: "metrics.forecast", feature: "metrics.measure", does: "read", agent: "may",
   name: { zh: "预测完工时间", en: "Forecast completion" },
-  what: { zh: "用最近 28 或 56 天每天的交付吞吐量，按给定种子做确定性的重采样模拟，给出剩余事项的 P50 和 P85 完工日，以及截止日前的完成概率。没有正的吞吐样本时明确拒绝，不编造日期。团队样本同样要求至少四人计入。", en: "Resamples daily delivery throughput of the last 28 or 56 days with the given seed and returns the P50 and P85 completion days for the remaining work, plus the chance of finishing by a milestone. Without positive throughput samples it refuses instead of inventing dates. Team samples also require at least four people." },
+  what: { zh: "用最近 28 或 56 天每天的交付吞吐量，按给定种子做确定性的重采样模拟，给出剩余事项的中位与 85 分位完工日，以及截止日前的完成概率。没有正的吞吐样本时明确拒绝，不编造日期。团队样本同样要求至少四人计入。", en: "Resamples daily delivery throughput of the last 28 or 56 days with the given seed and returns the P50 and P85 completion days for the remaining work, plus the chance of finishing by a milestone. Without positive throughput samples it refuses instead of inventing dates. Team samples also require at least four people." },
   input: shape({
     metric: maybe(metricId, { zh: "默认 flow.throughput", en: "flow.throughput unless given" }),
     remaining: whole(1, 1_000, { zh: "还剩多少项", en: "How many items remain" }),
@@ -496,7 +496,7 @@ export const getPage = operation({
 export const setPage = operation({
   id: "metrics.page-set", feature: "metrics.metric-pages", does: "write", agent: "asks",
   name: { zh: "保存指标页面", en: "Save a metric page" }, what: { zh: "新建或修改一个指标页面：只保存查询声明和摆放位置，从不保存计算后的结果。个人页面只在这台设备上，属于本人；共享页面由维护者发布，并用 if 核对所改版本。", en: "Creates or changes a metric page: stores only query declarations and layout, never computed results. Personal pages stay on this device and belong to their maker; shared pages are published by a maintainer, checked against the revision given in if." },
-  input: shape({ page: maybe(text(120)), name: pageName, scope: one(["mine", "shared"]), items: list(pageItem, 40), if: maybe(text(40, { zh: "所改页面的版本；对不上就拒绝", en: "The page revision being changed; a mismatch is refused" })) }),
+  input: shape({ page: maybe(text(120)), name: pageName, scope: one(["mine", "shared"]), items: list(pageItem, 40), if: maybe(text(300, { zh: "所改页面的版本；对不上就拒绝", en: "The page revision being changed; a mismatch is refused" })) }),
   output: shape({ page: text(120) }),
   writes: [writes(pages, { create: true, fields: ["name", "items"] }), writes(myPages, { create: true, fields: ["name", "items", "owner"] })],
   says: ({ name, scope }, language) => language === "zh" ? `${scope === "shared" ? "发布共享指标页面" : "保存个人指标页面"}“${name}”` : `${scope === "shared" ? "Publish shared metric page" : "Save personal metric page"} ${name}`,

@@ -231,7 +231,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
             if (active) numerator += 1;
           }
         }
-        if (denominator === 0) return empty(definition, "no-denominator", from, to, outWho, [said.noDays]);
+        if (denominator === 0) return { definition, state: "no-denominator", value: null, numerator: null, denominator: 0, who: outWho, from, to, missing: [said.noDays] };
         const bounds = { min: percent(numerator, denominator), max: percent(numerator + missing, denominator) };
         return missing > 0 ? { definition, state: "incomplete", value: null, numerator, denominator, who: outWho, from, to, bounds, missing: [{ zh: `有 ${missing} 个有效日没有统计。`, en: `${missing} eligible ${missing === 1 ? "day has" : "days have"} no count.` }] }
           : windowed(definition, bounds.min, numerator, denominator, from, to, outWho);
@@ -247,7 +247,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
         denominator += 1;
         if (active) numerator += 1;
       }
-      if (denominator === 0) return empty(definition, "no-denominator", from, to, outWho, [said.noDays]);
+      if (denominator === 0) return { definition, state: "no-denominator", value: null, numerator: null, denominator: 0, who: outWho, from, to, missing: [said.noDays] };
       const bounds = { min: percent(numerator, denominator), max: percent(numerator + missing, denominator) };
       return missing > 0 ? { definition, state: "incomplete", value: null, numerator, denominator, who: outWho, from, to, bounds, missing: [{ zh: `有 ${missing} 个有效日没有统计。`, en: `${missing} eligible ${missing === 1 ? "day has" : "days have"} no count.` }] }
         : windowed(definition, bounds.min, numerator, denominator, from, to, outWho);
@@ -346,9 +346,9 @@ export async function forecast(context: Context, sources: Sources, input: Foreca
   else if (asked === "everyone") who = team ? "everyone" : "me";
   else throw new Refusal("only-self", said.onlySelf);
   if (input.days !== 28 && input.days !== 56) throw new Refusal("no-window", forecastOp.refuses!["no-window"]!);
-  const window = input.days, to = input.to ?? localDay(context.now()) as Day, from = addDays(to, 1 - window) as Day;
+  const span = input.days, to = input.to ?? localDay(context.now()) as Day, from = addDays(to, 1 - span) as Day;
   const draws = input.draws ?? 5_000;
-  const base = { metric, remaining: input.remaining, days: window, seed: input.seed, draws, completed: 0, samples: 0, from, to, who: who === "everyone" && team ? "everyone" as const : "me" as const, p50: null, p85: null, chance: null, histogram: [] as { day: Day; count: number }[], missing: [] as Name[] };
+  const base = { metric, remaining: input.remaining, days: span, seed: input.seed, draws, completed: 0, samples: 0, from, to, who: who === "everyone" && team ? "everyone" as const : "me" as const, p50: null, p85: null, chance: null, histogram: [] as { day: Day; count: number }[], missing: [] as Name[] };
   const off = (missing: readonly Name[]) => ({ ...base, state: "unknown" as const, missing });
   if (metric !== "flow.throughput") return off(definition.available ? [said.onlyThroughput] : [definition.needs ?? said.onlyThroughput]);
   if (!(await sources.provides("task.done"))) return off([said.moduleOff]);
@@ -356,7 +356,7 @@ export async function forecast(context: Context, sources: Sources, input: Foreca
     const viewed = await teamView(context, sources, look);
     if (viewed.roster.members.size - viewed.roster.withheld.size < minTeamPeople) return off([said.tooFew]);
   }
-  const ans = await answer(context, sources, { days: window, to, who, metrics: ["task.done"], also: ["days"] }, look, here);
+  const ans = await answer(context, sources, { days: span, to, who, metrics: ["task.done"], also: ["days"] }, look, here);
   const samples = (ans.figures.find(one => one.metric === "task.done")?.days ?? []).filter((one): one is number => one !== null);
   if (!samples.length || samples.every(one => one <= 0)) throw new Refusal("no-samples", forecastOp.refuses!["no-samples"]!);
   const random = mulberry(input.seed), offsets: number[] = [];
@@ -381,6 +381,6 @@ export async function forecast(context: Context, sources: Sources, input: Foreca
   })();
   const missing: Name[] = [];
   if (completed === 0) missing.push({ zh: `在 ${HORIZON} 天内没有模拟完成的运行。`, en: `No simulated run finished within ${HORIZON} days.` });
-  if (samples.length < window) missing.push({ zh: `采样窗里有 ${window - samples.length} 天没有统计。`, en: `${window - samples.length} ${window - samples.length === 1 ? "day has" : "days have"} no count in the sample window.` });
+  if (samples.length < span) missing.push({ zh: `采样窗里有 ${span - samples.length} 天没有统计。`, en: `${span - samples.length} ${span - samples.length === 1 ? "day has" : "days have"} no count in the sample window.` });
   return { ...base, state: completed > 0 ? "known" as const : "unknown" as const, completed, samples: samples.length, p50: quantile(0.5), p85: quantile(0.85), chance, histogram, missing };
 }

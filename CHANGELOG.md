@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Added
 
+- **One definition for every number**: Orbit’s thirty-six standard metrics are declared once with bilingual names, version, unit, aggregation, allowed splits, sources and visibility. `metrics.query`, `metrics.explain` and `metrics.forecast` answer from the same data as the statistics page, mark every value as known, nothing to divide by, incomplete with bounds, source module off or unknown (never 0), withhold a team total while fewer than four people count, exclude anyone who withdrew writing statistics, and forecast completion from seeded resamples. Metric pages keep only questions and layout, stay personal on the device or are published by a maintainer.
 - **Private notes when alone**: Your own notes in private folders (`Private/`, `私有/` or `私人/`) can now be exported to Markdown, Word and PDF when you are alone in your vault, while choosing a private note to export in a team vault is still refused.
 - **Private vault destinations**: A private note exported into the vault on a phone or tablet goes into a private folder such as `Private/`, and choosing a shared or backed-up folder in the vault tells you before anything is written.
 - **Private and missing links and embeds**: A link, embed or picture to a private or missing target is left out with an omission entry instead of stopping the export, without leaving a private title, text or path in the file, while a source turning private before saving still stops it.
