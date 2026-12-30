@@ -1,6 +1,6 @@
 import { identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import { localSearch, status as modelStatus } from "../../../contracts/model.ts";
-import { find, itemSources, limits, openSearch, searchMoved, searchStatus, type Answer, type Question } from "../../../contracts/search.ts";
+import { find, itemSources, limits, openSearch, savedSearches, searchMoved, searchStatus, type Answer, type Question } from "../../../contracts/search.ts";
 import { Refusal, type AnyCollection, type Context, type Draw, type Key, type Of } from "../../../kernel/index.ts";
 import { recordProofOf } from "../../../shared/record-credit.ts";
 import { freeWords } from "../../../shared/search/conditions.ts";
@@ -64,7 +64,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
     const alert = (error: unknown) => {
       if (!life.ended) toast(ground, { key: "search.open", text: why(error) });
     };
-    const kept = history(surface, apply, alert);
+    const kept = history(surface, apply, alert, id => context.deleted(savedSearches, id)?.$.revision);
     const go = (row: Row, beside: boolean, from?: From) => kept.opened(ask.peek(), open(stay, row, beside), from);
     const exit = () => { void stay.call(openSearch, { with: "obsidian", words: words.peek() }).then(undefined, alert); };
     keys(screen, life, beside => { const row = rows.peek()[0]; if (row) go(row, beside); });

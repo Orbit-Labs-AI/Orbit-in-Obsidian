@@ -12,7 +12,7 @@ With Git sync on a computer, comments, votes, tasks and who is editing reach the
 
 ## When both of you changed a passage
 
-The steps are the same as in [Choose between two versions](two-versions.md#choose-between-two-versions). In a team, **Review sync conflicts** also names the colleague and the time above their words, and the choices name the person: **Use my version**, the other person’s version, or **Keep both**.
+The steps are the same as in [Choose between two versions](two-versions.md#choose-between-two-versions). In the sync view, press the button showing the number of conflicts. In a team, **Review sync conflicts** also names the colleague and the time above their words, and the choices name the person: **Use my version**, the other person’s version, or **Keep both**.
 
 If you may not edit that note, Orbit refuses your choice. Both versions stay untouched until somebody who may edit it decides.
 
@@ -24,7 +24,7 @@ Only the current **Owner** or a maintainer can choose another registered member 
 
 If your team uses the seven properties but has **Auto-record note authors** off, you can still sign a single note: choose **New note**, pick the folder and check **Credit me on this note only**. Orbit lists you as the author, owner and reviewer. The next note starts unchecked, and your team’s setting stays off.
 
-Run **Show who can edit this note** (or open **Who can edit** from the note menu) to change **Priority** (any editor) and, as owner or maintainer, set **Who can edit** to **Every member**, **Whoever is in charge, and chosen people**, **Only whoever is in charge**, or **Use the parent rule**.
+Run **Show who can edit this note** (or open **Who can edit** from the note menu). Expand **More rules** and press the value beside **Priority** to change it. Any editor can do this. Owners and maintainers can press the current rule in the opening sentence and choose **Every member**, **Whoever is in charge, and chosen people**, **Only whoever is in charge**, or **Use the parent rule**.
 
 ## When you may not edit
 
@@ -32,7 +32,7 @@ On a restricted or locked note, a bar at the top names who is in charge and says
 
 Choose **Who can edit** on a note or folder to see the **People in charge**, their **Responsibility**, the selected **Members**, where the rule comes from and whether the team only reminds or enforces. On a computer, you can also point at a folder in the file list.
 
-Everybody can look at these rules. Only a maintainer, the note’s owner or the person in charge of its folder can change them or choose **Lock**, **Keep agents out** or **Unlock**. A lock prevents everyone from changing or deleting the note until **Unlock**. **Keep agents out** still lets people edit. Agents cannot lift either restriction. A note keeps its lock when it is moved or renamed.
+Everybody can look at these rules. Only a maintainer, the note’s owner or the person in charge of its folder can change them. In **More rules**, press the current lock state to choose **Lock** or **Unlock**. Press the words describing what your agents can do to choose **Keep agents out**. A lock prevents everyone from changing or deleting the note until **Unlock**. Blocking agents alone still lets people edit. Agents cannot lift either restriction. A note keeps its lock when it is moved or renamed.
 
 Enforcing the rules and holding back arriving changes need Git on a computer. Phones and tablets see the results.
 

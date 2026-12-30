@@ -294,6 +294,29 @@ function drawPart(here: Awaited<ReturnType<typeof screenDesk>>, item: string) {
   return { el, screen, settle, button, end, done: () => end.abort() };
 }
 
+test("a blank memory keeps both optional dates behind Add details even without a project", { tags: ["memory.write"] }, async t => {
+  const here = await screenDesk([memory]);
+  t.after(() => here.close());
+  const page = drawMemoryPage(here);
+  t.after(() => page.done());
+  await page.settle();
+  await page.press("Add memory");
+  const blank = here.dom.win.document.querySelector<HTMLElement>(".orbit-dialog");
+  assert.ok(blank);
+  assert.doesNotMatch(clean(blank), /an unknown day|no last day/);
+  assert.ok(blank.querySelector('[placeholder="Details (optional)"]'));
+  const addDetails = [...blank.querySelectorAll("button")].find(one => clean(one) === "Add details");
+  assert.ok(addDetails);
+  addDetails.click();
+  await page.settle();
+  const menu = here.dom.win.document.querySelector(".orbit-menu")!;
+  assert.match(clean(menu), /Since/);
+  assert.match(clean(menu), /Until/);
+  here.dom.pressKey("Escape");
+  await page.settle();
+  assert.deepEqual(here.dom.errors, []);
+});
+
 test("a project shows the memories about it and a task those that came from it, and a new entry can be written there", { tags: ["memory.in-item"] }, async t => {
   const here = await screenDesk([memory, ...modules.filter(({ of }) => of.id === "task")]);
   t.after(() => here.close());

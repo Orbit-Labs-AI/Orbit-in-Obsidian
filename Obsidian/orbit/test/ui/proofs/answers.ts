@@ -37,6 +37,7 @@ export const answers: readonly Proof[] = [
                 e("ul", {}, e("li", {}, "Cover")),
                 e("p", { style: { "--orbit-field-gap": "2" } }, "Cost"),
                 e("table", {}, e("tbody", {}, e("tr", {}, e("td", {}, "22"))))))),
+            e("div", { class: "orbit-native", "data-orbit-part": "options" }),
             e(orbit.Answers, { label: ["纸张", "Paper"], chosen: [], onPick: () => {}, answers: [
               { id: "a", words: ["轻型纸", "Lightweight"], points: [{ side: "for", words: ["轻便", "Easy to carry"] }] },
             ] }),

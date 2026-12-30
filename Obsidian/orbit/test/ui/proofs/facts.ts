@@ -77,4 +77,37 @@ export const facts: readonly Proof[] = [
       assert.deepEqual(seen, { over: 0, beside: true }, `${width} px`);
     }
   } },
+  { name: "a name stands at the first line of its value, however many lines the value takes, under a pointer and under a finger", async run({ screen }) {
+    const wrong: unknown[] = [];
+    for (const touch of [false, true]) {
+      await screen.size(700, 800, touch);
+      const seen = await screen.run((at: string) => {
+        const long = "交付《长江口海岸候鸟手册》第一版给印厂和两位合著者，并把冬羽照片、日期、地点与潮位逐页核对一遍，再统一比例尺";
+        orbit.stand(at, () => orbit.createElement(orbit.PropertyList, { label: ["任务", "Task"], properties: [
+          { id: "words", name: ["父任务", "Parent task"], draw: [long, long] },
+          { id: "link", name: ["项目", "Project"], draw: [orbit.createElement(orbit.ItemLink, { title: long, to: "project", onOpen: () => {} })] },
+          { id: "change", name: ["职责", "Duty"], value: [long, long], change: { turn: () => {} } },
+          { id: "short", name: ["优先级", "Priority"], draw: ["高", "High"] },
+          { id: "pick", name: ["状态", "Status"], value: ["进行中", "In progress"], change: { turn: () => {} } },
+        ] }), "width:380px");
+        /** Where the first line of an element stands: the foot of a sign without size put before its first letter. */
+        const baseline = (element: Element) => {
+          const letters = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, node => node.textContent!.trim() && !node.parentElement!.closest("[hidden]") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP).nextNode()!;
+          const probe = document.createElement("span");
+          probe.style.display = "inline-block";
+          letters.parentNode!.insertBefore(probe, letters);
+          const { bottom } = probe.getBoundingClientRect();
+          probe.remove();
+          return bottom;
+        };
+        return [...document.querySelectorAll(`#${at} .orbit-property-list-line`)].map(line => {
+          const name = line.querySelector("dt")!, value = line.querySelector("dd")!;
+          return { name: name.textContent, off: Math.round(baseline(value) - baseline(name)), beside: value.getBoundingClientRect().left > name.getBoundingClientRect().left };
+        });
+      }, touch ? "finger" : "pointer");
+      assert.ok(seen.every(({ beside }) => beside), JSON.stringify(seen));
+      wrong.push(...seen.filter(({ off }) => Math.abs(off) > 1).map(line => ({ ...line, touch })));
+    }
+    assert.deepEqual(wrong, []);
+  } },
 ];

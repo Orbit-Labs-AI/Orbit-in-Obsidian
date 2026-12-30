@@ -55,6 +55,11 @@ export class World {
     if (until !== undefined && until !== Infinity) this.now = Math.max(this.now, until);
   }
   get waiting(): number { return this.#due.length; }
+  protected get soonest(): number {
+    let soonest = Infinity;
+    for (const item of this.#due) if (item.at < soonest) soonest = item.at;
+    return soonest;
+  }
 
   async finish<T>(work: PromiseLike<T>): Promise<T> {
     let result: { value: T } | { error: unknown } | undefined;
@@ -63,9 +68,7 @@ export class World {
     const last = this.steps + 60_000;
     while (!result && this.#due.length) {
       if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
-      let soonest = Infinity;
-      for (const item of this.#due) if (item.at < soonest) soonest = item.at;
-      await this.run(soonest);
+      await this.run(this.soonest);
     }
     if (!result) throw new Error("nothing is due any more, but the work has not ended");
     if ("error" in result) throw result.error;
