@@ -70,6 +70,7 @@ export default class OrbitPlugin extends Plugin {
   #diagrams: ObsidianDiagramRuntime | undefined;
   #diagramStop: (() => void) | undefined;
   #languageStop: (() => void) | undefined;
+  #shell: Shell | undefined;
   #closing: Promise<void> | undefined;
   #clearWarning: (() => void) | undefined;
   #pendingRestart: PromiseWithResolvers<void> | undefined;
@@ -415,7 +416,7 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
-      const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
+      const shell = this.shell = this.#shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
       const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
@@ -687,8 +688,13 @@ export default class OrbitPlugin extends Plugin {
           finally {
             this.#editor?.dispose();
             this.#editor = undefined;
-            await this.#services?.dispose();
-            this.#services = undefined;
+            try { await this.#services?.dispose(); }
+            finally {
+              this.#services = undefined;
+              const shell = this.#shell;
+              this.#shell = undefined;
+              await shell?.closed;
+            }
           }
         }
       }

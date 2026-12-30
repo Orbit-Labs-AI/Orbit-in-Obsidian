@@ -1,4 +1,4 @@
-import { ItemView, Keymap, type App, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, type App, type Plugin, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Live } from "../component.ts";
 import type { Line } from "../parts/menu/lines.ts";
 import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
@@ -155,17 +155,69 @@ export function besideNow({ workspace }: App, declared: Declared) {
   return null;
 }
 
-export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void) {
+interface ViewRegistryHost {
+  viewByType?: Record<string, unknown>;
+  registerView?(type: string, creator: (leaf: WorkspaceLeaf) => View): void;
+  unregisterView?(type: string): void;
+}
+
+const pendingUnregister = new WeakMap<App, Map<string, () => void>>();
+
+export function ownViews(plugin: Plugin) {
+  const { app } = plugin;
+  const registry = ("viewRegistry" in app ? app.viewRegistry : undefined) as ViewRegistryHost | undefined;
+  const canDefer = typeof registry?.registerView === "function" && typeof registry?.unregisterView === "function";
+  const deferred = new Map<string, () => void>();
+  return {
+    add(type: string, creator: (leaf: WorkspaceLeaf) => View, deferUnregister: boolean) {
+      if (!deferUnregister || !canDefer) {
+        plugin.registerView(type, creator);
+        return;
+      }
+      pendingUnregister.get(app)?.get(type)?.();
+      registry!.registerView!(type, creator);
+      let done = false;
+      const unregister = () => {
+        if (done) return;
+        done = true;
+        const pending = pendingUnregister.get(app);
+        if (pending?.get(type) === unregister) {
+          pending.delete(type);
+          if (!pending.size) pendingUnregister.delete(app);
+        }
+        if (!registry!.viewByType || registry!.viewByType[type] === creator) registry!.unregisterView!(type);
+      };
+      deferred.set(type, unregister);
+    },
+    release(waitFor: Promise<void> | null): Promise<void> {
+      const entries = [...deferred.entries()];
+      deferred.clear();
+      if (!entries.length) return waitFor ?? Promise.resolve();
+      if (!waitFor) {
+        for (const [, unregister] of entries) unregister();
+        return Promise.resolve();
+      }
+      let pending = pendingUnregister.get(app);
+      if (!pending) pendingUnregister.set(app, pending = new Map());
+      for (const [type, unregister] of entries) pending.set(type, unregister);
+      return waitFor.finally(() => {
+        for (const [, unregister] of entries) unregister();
+      });
+    },
+  };
+}
+
+export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void, before?: Promise<void>): () => Promise<void> {
   const instead = dataOf(declared).instead;
-  if (!instead) return;
+  if (!instead) return () => Promise.resolve();
   const { workspace } = app, type = typeOf(declared);
   const left = (name: string) => workspace.getLeavesOfType(name).find(leaf => leaf.getRoot() === workspace.leftSplit);
-  let original: ViewState | undefined, ready = false, present = false;
-  let pending = Promise.resolve();
+  let original: ViewState | undefined, ready = false, present = false, restored = false;
+  let pending = (before ?? Promise.resolve()).catch(() => {});
   const set = async (on: boolean) => {
     const ours = left(type);
     if (on) {
-      if (ours || stay.signal.aborted) return;
+      if (ours || restored || stay.signal.aborted) return;
       const native = left(instead.type);
       if (!native) return;
       original = native.getViewState();
@@ -177,14 +229,23 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
     }
   };
   const move = () => {
-    if (!ready) return;
+    if (!ready || restored) return;
     const on = present && stay.setting(instead.when);
     pending = pending.then(() => set(on)).catch(report);
   };
   const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
   const stopSettings = stay.settings([instead.when], move);
-  workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
-  stay.leaving(() => { stopItems(); stopSettings(); return pending.then(() => set(false)); });
+  workspace.onLayoutReady(() => { if (!restored && !stay.signal.aborted) { ready = true; move(); } });
+  let leaving: Promise<void> | undefined;
+  const restore = () => {
+    if (leaving) return leaving;
+    restored = true;
+    stopItems();
+    stopSettings();
+    return leaving = pending.then(() => set(false)).catch(report);
+  };
+  stay.leaving(restore);
+  return restore;
 }
 
 export async function searchVault({ workspace }: App, query: string) {

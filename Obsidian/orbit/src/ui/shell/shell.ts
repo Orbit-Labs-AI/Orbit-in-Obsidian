@@ -38,7 +38,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
-import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
+import { besideNow, change, isBeside, ownViews, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -88,6 +88,23 @@ export class Shell extends Component {
   readonly #openPictures = new Set<string>();
   #unloading = false;
   #restart: (() => void) | undefined;
+  #ownedViews: ReturnType<typeof ownViews> | null = null;
+  readonly #substitutions = new Set<() => Promise<void>>();
+  #restoring: Promise<void> | null = null;
+  #closed: Promise<void> = Promise.resolve();
+
+  get closed(): Promise<void> { return this.#closed; }
+
+  #restoreSubstitutions(): Promise<void> | null {
+    const restores = [...this.#substitutions];
+    this.#substitutions.clear();
+    if (!restores.length) return this.#restoring;
+    const prior = this.#restoring;
+    const next = Promise.all([...prior ? [prior] : [], ...restores.map(end => end())]).then(() => {});
+    this.#restoring = next;
+    void next.finally(() => { if (this.#restoring === next) this.#restoring = null; });
+    return next;
+  }
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"], reload?: () => unknown) {
     super();
@@ -286,14 +303,16 @@ export class Shell extends Component {
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event), { what: pair(way.data.name ?? way.data.invokes.name), again: from => this.#press(way, undefined, from.event) }); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
+    const ownedViews = this.#ownedViews = ownViews(this.#plugin);
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData;
+        const data = what.data as ViewData;
+        const { type } = data;
         const types = [typeOf(declared), ...type && registered && typeof registered === "object" && !Object.hasOwn(registered, type) ? [type] : []];
         for (const one of types) {
           const View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around, one);
-          this.#plugin.registerView(one, leaf => new View(leaf));
+          ownedViews.add(one, leaf => new View(leaf), Boolean(data.instead));
         }
         shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
@@ -353,8 +372,12 @@ export class Shell extends Component {
   override onunload() {
     this.#unloading = true;
     this.#picturesWait.resolve(null);
+    const restoring = this.#restoreSubstitutions();
     this.#attached?.abort();
     this.#session.life.end(); this.#ending.abort();
+    const owned = this.#ownedViews;
+    this.#ownedViews = null;
+    this.#closed = owned ? owned.release(restoring) : restoring ?? Promise.resolve();
   }
 
   setPictures(pictures: LastPictures | null) {
@@ -380,7 +403,11 @@ export class Shell extends Component {
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
     if (layout) this.statusBar.attach(stay, layout, this.#screensFor(this.#session));
-    for (const declared of this.#declared.values()) if (declared.what.to === views) substitute(this.#plugin.app, declared, stay, this.refused);
+    for (const declared of this.#declared.values()) {
+      if (declared.what.to === views && (declared.what.data as ViewData).instead) {
+        this.#substitutions.add(substitute(this.#plugin.app, declared, stay, this.refused, this.#restoring ?? undefined));
+      }
+    }
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());
@@ -405,6 +432,7 @@ export class Shell extends Component {
   detach(why: Words | null = null) {
     this.#attached?.abort();
     this.#attached = null;
+    this.#restoreSubstitutions();
     const endSession = this.#running !== null || this.#session.person !== null || this.#session.used || why !== null;
     if (endSession) this.#session.life.end();
     this.#waiting.value = 0;
