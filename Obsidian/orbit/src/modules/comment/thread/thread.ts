@@ -2,9 +2,10 @@ import {
   mostPassages, reopenThread, resolveThread,
   type Comment, type CommentKey, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import { openIdentity } from "../../../contracts/identity.ts";
 import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, ProofMark, sentence, state, Thread as ThreadPart, UnfoldingAction,
   type Child, type Line, type Live, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
@@ -118,6 +119,15 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const deletedStamp = view.deletedBeforeReply as Stamp | null;
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
     const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
+    const firstComment = visibleComments[0], lastComment = visibleComments.at(-1);
+    const provenanceProof = env.proofOf([
+      row.$.made, row.$.last,
+      firstComment?.$.made, firstComment?.$.last,
+      lastComment?.$.made, lastComment?.$.last,
+    ], row.$.private);
+    const provenance = provenanceProof
+      ? h(ProofMark, { key: "proof", proof: provenanceProof, mode: "line", onInspect: (key: string) => { void stay.call(openIdentity, { source: key }).then(undefined, error => host.report(error)); } })
+      : null;
 
     if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
     const found = passages.forThread(row, canPoint), several = found.length > 1, [only] = found;
@@ -160,6 +170,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         exits: [{ label: words.resolveAnyway, onPress: pressStanding(resolveThread, row) }],
       }),
       env.trouble(),
+      provenance,
       canPoint && offer?.(thread),
       h(ThreadPart, {
         key: thread,

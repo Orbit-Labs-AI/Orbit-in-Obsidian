@@ -98,7 +98,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const identity = (): CommentIdentity | undefined => {
     void identityTick.value;
     const id = identityPoint.now;
-    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
+    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine(), ...(id.proof ? { proof: wrote => id.proof!(wrote) } : {}) } : undefined;
   };
   const privacy: PrivacyCheck = (target, eye, change) => isRegisterReady() ? currentPrivacy(target, change, eye) : waitRegister().then(() => currentPrivacy(target, change, eye));
 

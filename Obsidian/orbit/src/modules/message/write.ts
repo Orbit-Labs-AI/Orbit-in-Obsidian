@@ -9,6 +9,7 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Key, type Name, type Of, type Tx } from "../../kernel/index.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
+import { provenBy } from "./proof.ts";
 import { dedupeRecipients, recipientKey } from "./recipients.ts";
 import { deriveTitle, messageConcern, mineOf } from "./words.ts";
 
@@ -353,7 +354,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       if (!row) throw new Refusal("missing", { zh: "找不到这条消息", en: "This message can’t be found" });
       const alone = context.workspace.kind === "solo";
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (tx.by.agent && messageConcern(row, tx.by, mine, tx, alone) === null) {
+      if (tx.by.agent && messageConcern(row, tx.by, mine, tx, alone, wait => provenBy(identity(), context.workspace.kind, wait)) === null) {
         throw new Refusal("missing", { zh: "找不到这条消息", en: "This message can’t be found" });
       }
       if (!mayWithdraw(row, tx.by, mine)) {
@@ -367,7 +368,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
+      if (messageConcern(row, tx.by, mine, tx, false, wait => provenBy(identity(), context.workspace.kind, wait)) === null) throw new Refusal("missing", messageRefusals.missing);
       const invited = (row.coSenders ?? []).find(one => {
         if (tx.by.agent) return one.to === "agent" && mine(one.person, row.$.made) && one.agent === tx.by.agent.id;
         return one.to === "person" && mine(one.person, row.$.made);
@@ -389,7 +390,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       if (context.workspace.kind === "solo") throw new Refusal("team-only", messageRefusals["team-only"]);
       const row = tx.get(messages, input.message);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (!row || messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
+      if (!row || messageConcern(row, tx.by, mine, tx, false, wait => provenBy(identity(), context.workspace.kind, wait)) === null) throw new Refusal("missing", messageRefusals.missing);
       const ackKey = ackOf(row.message, tx.by.person);
       if (tx.get(acknowledgements, ackKey)) return { message: row.message, was: "already" as const };
       tx.create(acknowledgements, { message: row.message, person: tx.by.person, at: new Date(context.now()).toISOString() }, { key: ackKey });
@@ -401,7 +402,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row || row.$.made.old) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
+      if (messageConcern(row, tx.by, mine, tx, false, wait => provenBy(identity(), context.workspace.kind, wait)) === null) throw new Refusal("missing", messageRefusals.missing);
       if (!mayWithdraw(row, tx.by, mine)) throw new Refusal("not-yours", messageRefusals["not-yours"]);
       const people = validateAskReply(input.people, false);
       if (!people?.length) throw new Refusal("nobody", messageRefusals.nobody);
@@ -417,7 +418,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       }
       const waitingNow: By["person"][] = [];
       for (const w of tx.all(replyWaits)) {
-        if (w.message === row.message && w.status === "waiting") waitingNow.push(w.person);
+        if (w.message === row.message && w.status === "waiting" && provenBy(identity(), context.workspace.kind, w)) waitingNow.push(w.person);
       }
       return { message: row.message, waiting: waitingNow.sort() };
     },
@@ -427,7 +428,7 @@ export function writeOps({ context, register, identity }: WriteDeps) {
       const row = tx.get(messages, input.message);
       if (!row) throw new Refusal("missing", messageRefusals.missing);
       const mine = mineOf(context.workspace.kind, tx.by.person, identity());
-      if (messageConcern(row, tx.by, mine, tx, false) === null) throw new Refusal("missing", messageRefusals.missing);
+      if (messageConcern(row, tx.by, mine, tx, false, wait => provenBy(identity(), context.workspace.kind, wait)) === null) throw new Refusal("missing", messageRefusals.missing);
       const isAuthor = mayWithdraw(row, tx.by, mine);
       const at = new Date(context.now()).toISOString();
       const targets: By["person"][] = [];
@@ -435,18 +436,18 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         if (!isAuthor && (tx.by.agent !== undefined || !mine(input.person, row.$.made))) throw new Refusal("not-yours", messageRefusals["not-yours"]);
         const waitKey = waitOf(row.message, input.person);
         const existing = tx.get(replyWaits, waitKey);
-        if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+        if (!existing || existing.status !== "waiting" || !provenBy(identity(), context.workspace.kind, existing)) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
         targets.push(input.person);
       } else if (isAuthor) {
         for (const w of tx.all(replyWaits)) {
-          if (w.message === row.message && w.status === "waiting") targets.push(w.person);
+          if (w.message === row.message && w.status === "waiting" && provenBy(identity(), context.workspace.kind, w)) targets.push(w.person);
         }
         if (!targets.length) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
       } else {
         if (tx.by.agent !== undefined) throw new Refusal("not-yours", messageRefusals["not-yours"]);
         const selfKey = waitOf(row.message, tx.by.person);
         const existing = tx.get(replyWaits, selfKey);
-        if (!existing || existing.status !== "waiting") throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
+        if (!existing || existing.status !== "waiting" || !provenBy(identity(), context.workspace.kind, existing)) throw new Refusal("not-waiting", messageRefusals["not-waiting"]);
         targets.push(tx.by.person);
       }
       const nextStatus = input.as ?? (isAuthor && !(targets.length === 1 && !tx.by.agent && mine(targets[0]!, row.$.made)) ? "ended" : "replied");

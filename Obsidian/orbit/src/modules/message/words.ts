@@ -1,7 +1,8 @@
 import type { IdentityReads } from "../../contracts/identity.ts";
-import { concernOf, limits, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient } from "../../contracts/message.ts";
+import { concernOf, limits, replyWaits, waitOf, type Concern, type Message, type Mine, type Recipient, type ReplyWait } from "../../contracts/message.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
+import { needsUnprovenSign, recordProof } from "../../shared/record-proof.ts";
 import type { Language, Words } from "../../ui/index.ts";
 
 export const words = {
@@ -43,6 +44,8 @@ export const words = {
   undo: ["撤销", "Undo"],
   undoPartly: ["有些改动无法撤销。", "Some changes could not be undone."],
   from: ["来自", "From"],
+  senderOnly: ["{who}{proof}", "{who}{proof}"],
+  senderTo: ["{who}{proof} → {to}", "{who}{proof} → {to}"],
   when: ["时间", "Time"],
   today: ["今天", "Today"],
   yesterday: ["昨天", "Yesterday"],
@@ -133,10 +136,14 @@ export function messageConcern(
   mine: Mine,
   look: Pick<Eye, "get">,
   alone: boolean,
+  waitCounts?: (wait: ReplyWait) => boolean,
 ): Concern | null {
   const base = concernOf(row, by, mine);
   if (base !== null) return base;
-  if (!alone && !by.agent && look.get(replyWaits, waitOf(row.message, by.person)) !== undefined) return "to-me";
+  if (!alone && !by.agent) {
+    const wait = look.get(replyWaits, waitOf(row.message, by.person));
+    if (wait !== undefined && (!waitCounts || waitCounts(wait))) return "to-me";
+  }
   return null;
 }
 
@@ -178,7 +185,9 @@ export function senderWords(row: Pick<Message, "automatic" | "asWritten" | "$">,
     const dev = deviceLabel(row.$.made.device, ctx.identity);
     return dev ? [`Orbit（${dev}）`, `Orbit (${dev})`] : words.orbit;
   }
-  const base = authorLabel(nameAuthor(row.$.made, {
+  const checker = ctx.identity?.proof;
+  const proof = checker ? recordProof(row.$.made, { workspace: ctx.workspace, private: row.$.private, proof: wrote => checker(wrote) }) : undefined;
+  const base = authorLabel(nameAuthor(proof && needsUnprovenSign(proof) ? null : row.$.made, {
     me: ctx.me,
     workspace: ctx.workspace,
     device: ctx.device,

@@ -4,6 +4,7 @@ import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
 import {
   fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
+import { proofOf as proofOfStamps } from "../proof.ts";
 import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
 import { resolveTarget, type ReadEnv } from "./targets.ts";
 
@@ -22,7 +23,7 @@ function blankEntry(
     after: row?.after ?? null,
     about: row?.about ?? null,
     is,
-    by: row && tools ? writerOf(row.$.made, tools) : null,
+    by: row && tools ? writerOf(row.$.made, tools, { stamps: [row.$.last], private: row.$.private }) : null,
     at: row?.$.made.at ?? null,
     revision: row?.$.revision ?? null,
     text: null,
@@ -113,14 +114,18 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
       after: row.after,
       about: row.about,
       is: "here",
-      by: writerOf(row.$.made, tools),
+      by: writerOf(row.$.made, tools, { stamps: [row.$.last], private: row.$.private }),
       at: row.$.made.at ?? null,
       revision: row.$.revision,
       text: row.said.text,
       names: row.said.names,
       changed: change && change.act !== row.$.made.act ? { by: writerOf(change, tools), at: change.at ?? null } : null,
       others: [...rivalWordingsOf(row, tools)],
-      reactions: reactionsOf(row, solo, myIds),
+      reactions: reactionsOf(row, solo, myIds, identityReads?.proof ? person => {
+        const stamp = eye.wrote(comments, row.comment, "reactions", person);
+        if (!stamp) return false;
+        return proofOfStamps(stamp, { workspace: env.context.workspace.kind, private: row.$.private, identity: identityReads })?.state === "proven";
+      } : undefined),
     };
   });
 

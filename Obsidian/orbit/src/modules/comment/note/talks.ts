@@ -1,6 +1,7 @@
 import type { ThreadKey } from "../../../contracts/comment.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
 import {
-  fill, h, list, sentence, Time,
+  fill, h, list, ProofMark, sentence, Time,
   type Child, type Fact, type Group, type RowStay, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { words } from "../window/words.ts";
@@ -19,11 +20,14 @@ export interface Talk {
   readonly state?: Words | null;
   /** The last words, where the list is all that one sees of the thread. */
   readonly said?: string | null;
+  readonly proof?: RecordProof | undefined;
 }
 
 const facts: readonly Fact<Talk>[] = [
   { id: "count", name: words.replyCount, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
-  { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at } }) => who && at ? sentence(words.lastBy, { who, when: h(Time, { at }) }) : who ?? (at && h(Time, { at })) },
+  { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at }, proof }) => who && at
+    ? sentence(words.lastByMark, { who, proof: proof ? h(ProofMark, { key: "proof", proof, mode: "icon" }) : null, when: h(Time, { at }) })
+    : who ?? (at && h(Time, { at })) },
 ];
 export interface TalksOptions<T extends Talk> {
   /** Under which name this device remembers what is unfolded. */

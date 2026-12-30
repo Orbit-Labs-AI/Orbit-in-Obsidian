@@ -11,7 +11,7 @@ import {
 } from "./message-records.ts";
 import { kinds } from "./component.ts";
 import { decisions } from "./decision.ts";
-import { act, detailModule, itemKind, items } from "./detail.ts";
+import { act, detailModule, itemKind, items, parts } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { inboxModule, marks, waiting } from "./inbox.ts";
@@ -341,6 +341,7 @@ export const messageModule = contract({
     newMessage,
     give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
+    give(parts, { id: "message.proof", feature: "message.board", data: { on: ["message"], name: { zh: "来源", en: "Source" }, place: "centre", order: 90, as: "own" } }),
     sightRule(replyWaits, ({ before, other }, by) => {
       const parent = other(messages, before.message)?.before;
       return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);

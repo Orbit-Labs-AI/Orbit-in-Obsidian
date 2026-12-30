@@ -2,6 +2,7 @@ import {
   collapseMargin, commentModule, comments, marginWidth, openList, openNew, showInMargin, showResolved, threads,
   type Comment, type NotePassage, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import type { RecordProof } from "../../../contracts/identity.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts } from "../../../contracts/editor.ts";
 import { updateSettings, type Key, type Rec, type Setting, type Stay } from "../../../kernel/index.ts";
@@ -10,6 +11,8 @@ import {
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
+import { proofOf as proofOfStamps } from "../proof.ts";
+import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
 import { both, type Around, type CommentEnv } from "../thread/ground.ts";
@@ -94,7 +97,20 @@ export class Margins {
       if (!mine.size) { noteComments.value = []; return; }
       return stay.live(comments, { where: (row: Comment) => row.thread !== null && mine.has(row.thread) }, list => { noteComments.value = list; });
     });
-    const reactions = derived(() => reactionsByThread(noteComments.value, stay.me));
+    const proofSource = () => resolveIdentity(around.identity);
+    const proofContext = (privateRow?: boolean) => ({ workspace: stay.workspace.kind, private: privateRow, identity: proofSource() });
+    const provenReaction = (row: Comment, person: string): boolean => {
+      if (!proofSource()?.proof) return true;
+      const stamp = stay.wrote(comments, row.comment, "reactions", person);
+      return Boolean(stamp && proofOfStamps(stamp, proofContext(row.$.private))?.state === "proven");
+    };
+    const reactions = derived(() => reactionsByThread(noteComments.value, stay.me, provenReaction));
+    const proofForTalk = (thread: ThreadKey): RecordProof | undefined => {
+      const threadRow = stay.get(threads, thread);
+      const ownComments = noteComments.value.filter(row => row.thread === thread);
+      const stamps = [threadRow?.$.made, threadRow?.$.last, ...ownComments.flatMap(row => [row.$.made, row.$.last])];
+      return proofOfStamps(stamps, proofContext(threadRow?.$.private));
+    };
 
     const spotOf = ({ row }: TalkOf) => { const all = row.passages.flatMap(({ anchor }) => places.value.get(anchor)?.shown.span?.from ?? []); return all.length ? Math.min(...all) : null; };
     const isLost = (talk: TalkOf) => talk.row.passages.length > 0 && spotOf(talk) === null;
@@ -128,7 +144,7 @@ export class Margins {
     const cards = derived((): readonly MarginCard[] => {
       const next = begun.value, reacted = reactions.value;
       const located = rows.value.filter(talk => !isLost(talk))
-        .map(talk => cardOf(talk, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
+        .map(talk => cardOf({ ...talk, proof: proofForTalk(talk.thread) }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
         .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],

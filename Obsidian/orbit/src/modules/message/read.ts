@@ -10,6 +10,7 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
+import { proofNeedsSign, proofOf, provenBy } from "./proof.ts";
 import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface ReadDeps {
@@ -20,8 +21,9 @@ export interface ReadDeps {
 
 type AboutEntry = Of<typeof getMessage.output>["about"][number];
 
-function toLine(row: Message, read: boolean): Line {
-  const author = authorOf(row.$.made);
+function toLine(row: Message, read: boolean, identity: IdentityReads | undefined, workspace: "solo" | "team"): Line {
+  const proof = proofOf(row.$.made, { workspace, private: row.$.private, identity });
+  const author = proofNeedsSign(proof) ? null : authorOf(row.$.made);
   const until = standsUntil(row);
   return {
     message: row.message,
@@ -44,6 +46,7 @@ function resolveAboutEntry(
   context: Context,
   reg: FileRegister | undefined,
   mine: Mine,
+  waitCounts?: (wait: import("../../contracts/message.ts").ReplyWait) => boolean,
 ): AboutEntry {
   if (item.startsWith("file:")) {
     const fileKey = item as FileKey;
@@ -87,7 +90,7 @@ function resolveAboutEntry(
   }
   if (item.startsWith("message:")) {
     const row = eye.get(messages, item as MessageKey);
-    if (row && messageConcern(row, eye.by, mine, eye, context.workspace.kind === "solo") !== null) {
+    if (row && messageConcern(row, eye.by, mine, eye, context.workspace.kind === "solo", waitCounts) !== null) {
       return { item, title: row.title, path: null, is: "here" };
     }
     return { item, title: null, path: null, is: "unknown" };
@@ -99,20 +102,22 @@ export function readOps({ context, register, identity }: ReadDeps) {
   return {
     listMessages(input: Of<typeof listMessages.input>, eye: Eye): Of<typeof listMessages.output> {
       const alone = context.workspace.kind === "solo";
-      const mine = mineOf(context.workspace.kind, eye.by.person, identity());
+      const idReads = identity();
+      const mine = mineOf(context.workspace.kind, eye.by.person, idReads);
+      const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait) => provenBy(idReads, context.workspace.kind, wait);
       const now = context.now();
       const needle = input.words?.trim().toLowerCase() ?? "";
       const sinceMs = input.since ? Date.parse(input.since) : Number.NaN;
       const hasSince = !Number.isNaN(sinceMs);
       const hasMarks = eye.all(marks)[Symbol.iterator]().next().done !== true;
       let noteKeys: ReadonlySet<Key> | null = null;
-      if (input.about?.startsWith("file:") && !resolveAboutEntry(input.about, eye, context, register(), mine).path) {
+      if (input.about?.startsWith("file:") && !resolveAboutEntry(input.about, eye, context, register(), mine, waitCounts).path) {
         noteKeys = new Set();
       } else if (input.note) {
         const raw = input.note.trim(), reg = register();
         const keys = new Set<Key>();
         const add = (file: FileKey) => {
-          if (resolveAboutEntry(file, eye, context, reg, mine).path) keys.add(file);
+          if (resolveAboutEntry(file, eye, context, reg, mine, waitCounts).path) keys.add(file);
         };
         if (raw.startsWith("file:")) {
           add(raw as FileKey);
@@ -147,7 +152,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
         }
         if (!alone) {
           for (const wait of eye.all(replyWaits)) {
-            if (wait.status === "waiting") set.add(wait.message);
+            if (wait.status === "waiting" && waitCounts(wait)) set.add(wait.message);
           }
         }
         waitingKeys = set;
@@ -157,7 +162,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       let unreadCount = 0;
 
       for (const row of eye.all(messages)) {
-        const concern = messageConcern(row, eye.by, mine, eye, alone);
+        const concern = messageConcern(row, eye.by, mine, eye, alone, waitCounts);
         if (concern === null) continue;
         if (input.of && concern !== input.of) continue;
         if (!input.past && standsUntil(row) <= now) continue;
@@ -195,7 +200,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       const slice = matched.slice(startIndex, startIndex + limit);
       const more = startIndex + slice.length < matched.length ? slice.at(-1)!.row.message : null;
       return {
-        messages: slice.map(item => toLine(item.row, item.read)),
+        messages: slice.map(item => toLine(item.row, item.read, idReads, context.workspace.kind)),
         all: matched.length,
         unread: unreadCount,
         more,
@@ -205,31 +210,33 @@ export function readOps({ context, register, identity }: ReadDeps) {
     getMessage(input: Of<typeof getMessage.input>, eye: Eye): Of<typeof getMessage.output> {
       const row = eye.get(messages, input.message);
       const alone = context.workspace.kind === "solo";
-      const mine = mineOf(context.workspace.kind, eye.by.person, identity());
-      if (!row || messageConcern(row, eye.by, mine, eye, alone) === null) {
+      const idReads = identity();
+      const mine = mineOf(context.workspace.kind, eye.by.person, idReads);
+      const waitCounts = (wait: import("../../contracts/message.ts").ReplyWait) => provenBy(idReads, context.workspace.kind, wait);
+      if (!row || messageConcern(row, eye.by, mine, eye, alone, waitCounts) === null) {
         throw new Refusal("missing", messageRefusals.missing);
       }
       const { entry, round } = markedAs(row.message);
       const { read } = readMarkState(eye, entry, round, eye.by, alone, row.$.private, row.asWritten?.read);
       const reg = register();
-      const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine));
+      const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine, waitCounts));
       const coSenders = alone
         ? []
         : (row.coSenders ?? []).map(sender => {
           const confirmRow = eye.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(sender)));
-          return { sender, confirmed: confirmRow?.confirmed === true };
+          return { sender, confirmed: Boolean(confirmRow && confirmRow.confirmed === true && provenBy(idReads, context.workspace.kind, confirmRow)) };
         });
       const gotIt: { readonly person: Message["$"]["made"]["by"] extends infer B ? B extends { readonly person: infer P } ? P : string : string; readonly at: string }[] = [];
       if (!alone) {
         for (const ack of eye.all(acknowledgements)) {
-          if (ack.message === row.message) gotIt.push({ person: ack.person, at: ack.at });
+          if (ack.message === row.message && provenBy(idReads, context.workspace.kind, ack)) gotIt.push({ person: ack.person, at: ack.at });
         }
         gotIt.sort((a, b) => a.at.localeCompare(b.at) || a.person.localeCompare(b.person));
       }
       const waitingPeople: { readonly person: typeof gotIt[number]["person"]; readonly status: "waiting" | "replied" | "ended" }[] = [];
       if (!alone) {
         for (const wait of eye.all(replyWaits)) {
-          if (wait.message === row.message) waitingPeople.push({ person: wait.person, status: wait.status });
+          if (wait.message === row.message && waitCounts(wait)) waitingPeople.push({ person: wait.person, status: wait.status });
         }
         waitingPeople.sort((a, b) => a.person.localeCompare(b.person));
       }
@@ -237,7 +244,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       for (const req of eye.all(requests)) {
         if (req.on.includes(row.message)) waitingAgents.push({ request: req.request, state: req.state });
       }
-      return { message: toLine(row, read), text: row.said.text, about, coSenders, gotIt, waitingPeople, waitingAgents };
+      return { message: toLine(row, read, idReads, context.workspace.kind), text: row.said.text, about, coSenders, gotIt, waitingPeople, waitingAgents };
     },
   };
 }
