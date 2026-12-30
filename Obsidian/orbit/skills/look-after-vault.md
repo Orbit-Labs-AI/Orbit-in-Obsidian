@@ -1,6 +1,6 @@
 ---
 name: look-after-vault
-description: Put order into a vault: find what is broken or lost, properties, links, files in the wrong place, the state of syncing, settings that somebody complains about.
+description: Diagnose missing notes, broken links, property problems and sync trouble. A complaint is not a request to move, delete, send or change settings.
 needs: [document]
 ---
 
@@ -10,44 +10,42 @@ English | [简体中文](look-after-vault.zh-CN.md)
 
 <!-- note: document -->
 
-1. Inspect and report before you change anything. Check whether Orbit reads a note with `document.check` (the settings `document.watched-folders` and `document.excluded-folders` decide it), and check the key and the state of a file with `document.get-key`. Leave private folders unopened and unnamed.
-2. Put every change into one plan. Before you move, tidy or edit many files, list each proposed change in one plan and wait for approval in Orbit before you write.
-3. Archive instead of deleting. When a file is no longer active, archive it rather than delete it for good.
+1. Read `document.check` `{"path":"Plan.md"}` to check automatic scanning. Report `why` and `setting` if present. Some exclusions have no setting and an excluded file need not be private. Use `document.get-key` `{"path":"Plan.md"}` to look up the persistent file ID and state, not to create an ID.
+2. Leave private folders unopened and do not name skipped private paths in shared reports. Before batch changes, show the proposed scope, effects and uncertainties. Use a preview if available. Submit only the agreed scope; a change plan is not a preview.
+
+<!-- with: search -->
+<!-- note: search -->
+
+Before recreating or moving a note, search with `search.find` `{"words":"Plan"}`. If the search is incomplete or skipped sources, do not claim the note is missing.
+<!-- end -->
 
 <!-- with: lint -->
 <!-- note: lint -->
 
-Report a finding that has no safe repair instead of guessing at a rewrite.
+Inspect `lint.check` `{"file":"Plan.md"}`. Report any issue without a matching safe repair. Apply only requested fixes to the version checked.
 <!-- end -->
 
 <!-- with: property -->
-<!-- note: property -->
-
-Preview a batch of property changes and get approval before you apply it, then name every note that was skipped.
+Preview with `property.list-changes` `{"folder":"Plans"}`. Show what would be removed. After agreement, use the returned `choice` unchanged as the entire input to `property.tidy-all` `{"folder":"Plans","look":"…","notes":2,"removeTags":[],"removeProperties":[]}`. A team workspace requires a maintainer for this step. On `look-again`, preview again. Read `property.get-run` `{"run":"run:1"}` through all pages, passing `next` as `after`. Report skipped notes and reasons to an authorized reader.
 <!-- end -->
 
 <!-- with: lifecycle -->
 <!-- note: lifecycle -->
 
-Prefer `lifecycle.archive` to `lifecycle.delete`. Read `lifecycle.impact` first, follow the outcome with `lifecycle.result`, and clear loose records with `lifecycle.list-finds` followed by `lifecycle.settle`.
+Prefer archiving. Preview `lifecycle.impact` `{"action":"archive","path":"Plan.md"}`. For explicit deletion preview `action` set to `delete` instead; Obsidian’s trash setting determines where the file goes. Explain what stays, including links from other notes, and resolve any unknown impact before continuing.
+Use the matching `lifecycle.archive` `{"path":"Plan.md","stamp":"…"}` or `lifecycle.delete` `{"path":"Plan.md","stamp":"…"}` with the same targets and preview stamp. Pass its `expect` on the step and wait for approval in Orbit. Verify each ticket with `lifecycle.result` `{"ticket":"move:1"}` before reporting a move.
+For records without a note, read `lifecycle.list-finds` `{"of":"loose"}`. Ask whether to keep, attach to another note, archive or delete each one. Use `lifecycle.settle` `{"stamp":"…","items":[{"id":"…","choice":"keep"}]}` with the preview revisions and approval. Supply `to` for an attachment. On `outdated` preview again and reconfirm.
 <!-- end -->
 
 <!-- with: sync -->
-Check `sync.status` and `sync.held` before you call `sync.now`, and open the full view with `sync.open` when the person wants to see it.
+Read `sync.status` `{}` first. Report the methods in `by` and any pause or stop. Team sync requires Git. Do not enable Git or Obsidian Sync. On a computer with the transport available, inspect `sync.held` `{"offset":0}` in pages of 100. Request `sync.now` `{}` only when asked to send and receive changes. Check the returned state; do not assume a transfer.
+Use `sync.open` `{}` to offer the sync page. Ask the person to choose Open.
 <!-- end -->
 
 <!-- with: config -->
-<!-- note: config -->
-
-Name the setting in question and where it stands in Orbit's settings, and leave every other setting as it is.
-<!-- end -->
-
-<!-- with: search -->
-<!-- note: search -->
-
-Search for a misplaced or missing note before you recreate or move one, and skip private folders.
+Name the setting and where to find it. Only change a setting explicitly requested and permitted. Leave all others alone.
 <!-- end -->
 
 <!-- with: team -->
-Leave shared settings and other members' files alone unless the request names them and approval is given.
+Leave shared settings and other members’ files alone unless specifically requested and approved.
 <!-- end -->
