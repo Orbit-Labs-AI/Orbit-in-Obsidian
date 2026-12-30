@@ -6,7 +6,7 @@ Read a project's GitHub issues and pull requests inside Orbit and connect them t
 
 ## Connect your account
 
-Run **Open GitHub** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). On a phone, open the command palette from the bar at the bottom. Choose a project, add a repository, then paste a personal access token for `github.com` into **GitHub personal access token** and press **Connect to GitHub**.
+Run **Open GitHub** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). On a phone, open the command palette from the bar at the bottom. Open the connect window with **Connect to GitHub** on the GitHub page (or **Connect GitHub** in settings). Paste your personal access token for `github.com` into **GitHub personal access token**, press **Connect to {host}** (it names the host, here `github.com`) and confirm on this device. When Orbit shows the verified account, check it and press **Connect as @{login}**.
 
 Orbit checks with GitHub who owns the token before saving it in this device's Obsidian keychain. Other plugins in this vault can read that keychain, so never paste the token into a note or into a chat with an agent.
 
@@ -16,7 +16,7 @@ Press **Disconnect** to remove the saved token and delete the local copies on th
 
 ## Find an issue or a pull request
 
-In the **GitHub** tab, choose a **Project** and pick a **GitHub repository**, or press **Add repository** and enter `owner/name` (for example, `Orchard/Guide`). A project can list up to 50 repositories; capitalization does not change which repository is matched. Orbit remembers your last selected project on this device.
+Open the **GitHub** page and use the title switcher at the top to choose a project and one of its repositories. To add one, choose **Add repository** from the page’s **More** menu, type `owner/name` (such as `Orchard/Guide`) into the **GitHub repository** field and press **Add repository** below it. A project can list up to 50 repositories; capitalization does not change which repository is matched. Orbit remembers your last selected project on this device.
 
 Choose **Pull requests** or **Issues**, then use **Search title, number, author or label** to narrow the list. Select **Open**, **Closed**, or **Merged** to filter by state. Select the active filter again to show all states. **Closed** includes merged pull requests. Pull requests show their check status (**No checks**, **Unknown**, **Pending**, **Checks passed**, or **Checks failed**).
 
@@ -26,7 +26,7 @@ Select a row to open **Description and thread** in its own detail view. Orbit re
 
 Under **Related tasks**:
 
-- Press **Create task** to make a task titled with the repository and number (for example, `owner/name#12`), keeping private titles off the board. If an unarchived task already refers to that item, Orbit opens it instead.
+- If an unarchived task is already linked, its title appears as a link — click it to open that task (there is no **Create task** button while one is linked). When none is linked yet, press **Create task** to create and open a task titled `owner/name#12`; the GitHub title is not used as the task title, so private titles stay off the board.
 - Pick an existing task under **Choose task**, then press **Connect an existing task** to link it or **Make task wait for this item** so the task cannot begin until the issue closes or the pull request closes or merges. An item whose state is unknown cannot release a waiting task until Orbit reads its state again.
 
 Before posting an issue, comment or review, Orbit checks links to vault files. If Orbit cannot confirm that a linked file is shared and unchanged, remove the link or check the file before trying again.

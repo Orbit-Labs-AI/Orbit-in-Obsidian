@@ -22,7 +22,7 @@ Use **Restore this version** only if you want the whole note back as it was. Ver
 
 ## Where versions come from
 
-The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row says what changed, who wrote it and where the version comes from. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
+The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. When a version has a message, each row shows its message, author and source; when it has no message, it shows the author and source if known, or just the source name, and you read the version to see its exact changes. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
 
 ## See what changed since you last looked
 

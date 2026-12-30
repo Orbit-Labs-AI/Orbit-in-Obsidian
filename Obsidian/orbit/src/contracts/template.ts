@@ -8,7 +8,7 @@ import {
 } from "../kernel/index.ts";
 import type { Of, Words } from "../kernel/index.ts";
 
-export const templateLimits = { path: 1_100, title: 300, blanks: 60, answer: 20_000, tasks: 100, text: 500_000, depth: 5 } as const;
+export const templateLimits = { path: 1_100, folder: 1_000, folders: 200, title: 300, blanks: 60, answer: 20_000, tasks: 100, text: 500_000, depth: 5 } as const;
 const limits = templateLimits;
 
 export const templateProperties = { about: "template-about", folder: "template-folder", title: "template-title" } as const;
@@ -250,7 +250,7 @@ export const keepRun = operation({
 });
 
 export const folderSetting = setting({
-  id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "模板", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
+  id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(limits.folder), placeholder: { zh: "模板", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
   name: { zh: "模板文件夹", en: "Template folder" },
   what: { zh: "指定模板所在的文件夹，其中的每篇笔记都可以用作模板。留空时沿用 Obsidian 或 Templater 中设置的模板文件夹。", en: "Every note in this folder can be used as a template, falling back to the folder set in Obsidian or Templater when left blank." },
   words: [{ zh: "模板 文件夹 Templater 位置", en: "template folder templater location" }],
@@ -258,10 +258,16 @@ export const folderSetting = setting({
 });
 
 export const folderTemplates = setting({
-  id: "template.for-folders", feature: "template.for-folder", agent: "may", type: named(text(limits.path), 200, text(1_000)), normal: {}, for: "team", level: "advanced",
+  id: "template.for-folders", feature: "template.for-folder", agent: "may", type: { ...named(text(limits.path), limits.folders, text(limits.folder)), kind: "folder-templates" as const, max: limits.folders },
+  normal: {}, for: "team", level: "advanced", at: "writing/templates", order: 10,
   name: { zh: "文件夹的默认模板", en: "Templates of folders" },
-  what: { zh: "在这些文件夹里新建的空白笔记，会自动用上对应的模板；有空要填时先问你。", en: "An empty note that you make in one of these folders begins with its template. If the template has blanks, you are asked first." },
+  what: { zh: "在指定文件夹里新建空白笔记时，Orbit 会打开对应的模板，供你预览并插入。请填写从仓库根目录开始的文件夹路径和模板路径。", en: "When you create an empty note in a folder, Orbit opens its template for you to preview and insert. Enter both paths from the vault root." },
   words: [{ zh: "新建笔记 自动 模板 文件夹 默认", en: "new note automatic template folder default" }],
+  says: {
+    none: { zh: "已指定默认模板的文件夹：{无}。", en: "Default templates apply to {no folders}." },
+    one: { zh: "已为 {1 个文件夹}指定默认模板。", en: "A default template applies to {1 folder}." },
+    some: { zh: "已为 {<n> 个文件夹}指定默认模板。", en: "Default templates apply to {<n> folders}." },
+  },
 });
 
 export const templateDialog = dialog({ id: "template.use", feature: "template.choose", name: { zh: "模板", en: "Templates" }, icon: "layout-template", size: "medium", input: openTemplates.input, main: createNote });
