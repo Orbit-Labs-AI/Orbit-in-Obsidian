@@ -1,4 +1,4 @@
-import { VIEW, type Stage, checkPageEnd, closeModals, COACH, COACH_ASIDE, COACH_NEXT, pageRows, shoot, stopCoach } from "../kit.ts";
+import { VIEW, type Stage, boardGuide, checkPageEnd, closeModals, COACH, COACH_ASIDE, COACH_NEXT, pageRows, shoot, stopCoach } from "../kit.ts";
 import { targetOf } from "../plates.ts";
 import { alone, work } from "../story.ts";
 
@@ -34,24 +34,14 @@ async function guide(stage: Stage): Promise<number> {
 
 export default async function firstSteps(stage: Stage): Promise<void> {
   await alone(stage);
-  await work(stage);
+  const { project } = await work(stage);
   await closeModals(stage);
   await stage.bare();
   const height = await guide(stage);
 
   await closeModals(stage);
   await stage.bare();
-  await stopCoach(stage);
-  await stage.call("config.update", { for: "device", set: { "system.module-guides": true } });
-  await stage.call("system.reset-module-guides", {});
-  await stage.hand.run(() => {
-    const ws = (window as any).app.workspace;
-    for (const leaf of [...ws.getLeavesOfType("orbit-board.main")]) leaf.detach();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  });
-  await stage.call("board.open", { view: { layout: "list" } });
-  await stage.hand.until("coach card over board list", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length > 0 && e.innerText.trim().length > 0), COACH);
-  await stage.still();
+  await boardGuide(stage, { layout: "list", filters: { project: [project] } });
   await stage.hand.run((sel: string) => {
     const btn = [...document.querySelectorAll<HTMLElement>(sel)].find(el => el.getClientRects().length > 0);
     btn?.click();

@@ -100,7 +100,8 @@ export class Stage {
 
   static async open(options: StageOptions): Promise<Stage> {
     const session = await openOrbitApp({
-      name: "pictures-" + options.language, deadlineMs: options.deadlineMs ?? 420_000,
+      name: "pictures-" + options.language,
+      vaultName: options.language === "zh" ? "笔记" : "Notes", deadlineMs: options.deadlineMs ?? 420_000,
       seedFiles: { ".obsidian/appearance.json": JSON.stringify({ showRibbon: false, theme: "moonstone" }) },
     });
     const stage = new Stage(session, options);
@@ -116,7 +117,7 @@ export class Stage {
   say<T>(zh: T, en: T): T { return this.language === "zh" ? zh : en; }
 
   /** A new vault with these files, seen for the first time at this moment, in local time. The first start of Orbit happens in the language and on the day of the story, so nothing that it writes comes from another day. */
-  async begin(now: string, files: Files): Promise<void> {
+  async begin(now: string, files: Files, firstWindow = false): Promise<void> {
     await this.hand.run(async (profile: string) => {
       const { plugins, workspace } = (window as any).app, plugin = plugins.plugins.orbit;
       workspace.iterateAllLeaves((leaf: any) => { if (leaf.getRoot() === workspace.rootSplit || /^orbit/.test(leaf.view.getViewType())) leaf.detach(); });
@@ -140,16 +141,16 @@ export class Stage {
       localStorage.setItem(key, String(at));
       (window as any).app.vault.setConfig("settingsPopoutWindow", false);
     }, this.language, CLOCK, Date.parse(now));
-    await this.reload();
+    await this.reload(firstWindow);
   }
 
   /** Obsidian itself takes its language only when its window loads. */
-  async reload(): Promise<void> {
+  async reload(firstWindow = false): Promise<void> {
     const before = await this.hand.run(() => performance.timeOrigin);
     await this.hand.run(() => { setTimeout(() => location.reload(), 0); });
     await this.#until("the window has loaded again", (before: number) => performance.timeOrigin !== before && !!(window as any).app?.workspace?.layoutReady, before);
     await this.hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
-    await this.#runs();
+    if (!firstWindow) await this.#runs();
   }
   async #runs(): Promise<void> {
     await this.#until("Orbit runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && "orbit:board.open" in (window as any).app.commands.commands);
@@ -421,20 +422,6 @@ export class Stage {
     throw new Error(selector + " goes on scrolling");
   }
 
-  /** At most this high, and ending with a whole row: no line of a list is cut by the edge below it. */
-  async whole(selector: string, width: number, height: number): Promise<Rect> {
-    await this.fit(selector, width, height);
-    const cut = await this.hand.run((selector: string) => {
-      const page = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).at(-1)!, rows = [...page.querySelectorAll<HTMLElement>("[role=row], .orbit-list-line, .orbit-card")].filter(one => one.getClientRects().length);
-      let scroller = rows[0]?.parentElement ?? null;
-      while (scroller && scroller !== page && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-      if (!scroller) return 0;
-      const edge = scroller.getBoundingClientRect().bottom, first = rows.map(one => one.getBoundingClientRect()).filter(({ top, bottom }) => top < edge && bottom > edge + 1).sort((a, b) => a.top - b.top)[0];
-      return first ? Math.ceil(edge - first.top) : 0;
-    }, selector);
-    return cut ? this.fit(selector, width, height - cut) : this.rect(selector);
-  }
-
   /** `open`: a list that is open at the cursor stays there. */
   async writeShot(name: string, data: string): Promise<void> {
     const file = join(this.out, this.language, name + ".png");
@@ -580,6 +567,20 @@ export const COACH = ".orbit-layer[data-kind='popover'] .orbit-popover";
 export const COACH_ASIDE = COACH + " .orbit-popover-aside";
 
 export const COACH_NEXT = COACH + " .orbit-button[data-tone='main']";
+
+export async function boardGuide(stage: Stage, view: { layout: "today" | "list"; filters?: { project: string[] } }): Promise<void> {
+  await stopCoach(stage);
+  await stage.call("config.update", { for: "device", set: { "system.module-guides": true } });
+  await stage.call("system.reset-module-guides", {});
+  await stage.hand.run(() => {
+    const ws = (window as any).app.workspace;
+    for (const leaf of [...ws.getLeavesOfType("orbit-board.main")]) leaf.detach();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await stage.call("board.open", { view });
+  await stage.hand.until("coach card over the board", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].some(e => e.getClientRects().length > 0 && e.innerText.trim().length > 0), COACH);
+  await stage.still();
+}
 
 export async function stopCoach(stage: Stage): Promise<void> {
   await stage.call("system.reset-module-guides", {}).catch(() => {});
@@ -793,7 +794,7 @@ export async function snapBox(
   await stage.size(width + 200, Math.ceil(r.y + r.height) + 120);
   await stage.still();
   const r2 = await stage.rect(selector);
-  return snap(stage, plate + "-" + paneName, { x: Math.round(r2.x), y: Math.round(r2.y), width, height: Math.round(r2.height) });
+  return snap(stage, plate + "-" + paneName, { x: Math.round(r2.x), y: Math.round(r2.y), width, height: Math.round(r2.height) }, { rootSelector: selector });
 }
 
 export async function fitRect(stage: Stage, selector: string, width: number, height: number, side: "left" | "right" | "main" = "main"): Promise<Rect> {

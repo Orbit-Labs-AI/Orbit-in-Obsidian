@@ -1,6 +1,7 @@
 import { closeModals, snapClip, untilLong, openSettingsAt, type Rect, type Stage } from "../kit.ts";
 import { gatherSolo } from "../story.ts";
 
+const RUNS = 5;
 const LOGS_VIEW = ".workspace-leaf-content[data-type='orbit-logs.page'] .view-content";
 const LOGS_MARK = '[data-pic="mt-logs"]';
 const MODAL_MARK = ".modal.mod-settings[data-pic-modal='mt']";
@@ -94,6 +95,11 @@ function settingsSlices(kind: Kind, minH: number, maxH: number): Array<{ h: numb
     targetL = 0; targetR = w;
   }
   const ts = Array.from(window.orbitPictureLines(modal), ({ rect }) => ({ t: rect.top - cy, b: rect.bottom - cy, l: rect.left - cx, r: rect.right - cx }));
+  for (const row of content.querySelectorAll<HTMLElement>(".orbit-setting-row, .orbit-setting-state")) {
+    const lines = Array.from(window.orbitPictureLines(row), line => line.rect);
+    if (!lines.length) continue;
+    ts.push({ t: Math.min(...lines.map(line => line.top)) - cy, b: Math.max(...lines.map(line => line.bottom)) - cy, l: 0, r: w });
+  }
   const cut = (topRel: number, h: number) => {
     const e0 = topRel, e1 = topRel + h;
     for (const iv of ts) {
@@ -142,10 +148,10 @@ async function openFreshLogs(stage: Stage): Promise<void> {
   await closeModals(stage);
   await stage.bare();
   await stage.command("orbit:logs.open");
-  await untilLong(stage, "logs rows visible mt", () => stage.hand.run((sel: string) => {
+  await untilLong(stage, "log entries for the sample runs", () => stage.hand.run((sel: string, count: number) => {
     const els = [...document.querySelectorAll<HTMLElement>(sel)].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
-    return els.some(e => e.querySelectorAll("[role='row'][data-id]").length >= 8);
-  }, LOGS_VIEW), 20_000);
+    return els.some(e => e.querySelectorAll("[role='row'][data-id]").length >= count);
+  }, LOGS_VIEW, RUNS), 20_000);
   await markVisibleLogs(stage);
   await resetLogsScroll(stage);
   await stage.fit(LOGS_MARK, 570, 640);
@@ -196,8 +202,8 @@ export default async function modelsTools(stage: Stage): Promise<void> {
   await stage.call("tool.create-access", { agent: "codex", name: "Codex" });
 
   const person = await stage.hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
-  const startMin = 8 * 60 + 6;
-  for (let i = 0; i < 18; i++) {
+  const startMin = 10 * 60 + 22 - (RUNS - 1) * 8;
+  for (let i = 0; i < RUNS; i++) {
     const mins = startMin + i * 8;
     const hm = String(Math.floor(mins / 60)).padStart(2, "0") + ":" + String(mins % 60).padStart(2, "0");
     const startedMs = Date.parse("2026-11-18T" + hm + ":00");

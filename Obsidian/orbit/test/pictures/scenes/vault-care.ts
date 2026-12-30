@@ -97,7 +97,7 @@ async function maintenanceAndLogs(stage: Stage): Promise<void> {
 
   const rect = await stage.fit(LOGS_VIEW, width, common);
   const fitted = await pageRows(stage, LOGS_VIEW);
-  const shown = fitted.rows.filter(row => row.bottom <= fitted.end + 0.5).at(-1);
+  const shown = fitted.rows.slice(0, 11).filter(row => row.bottom <= fitted.end + 0.5).at(-1);
   if (!shown) throw new Error("no whole log rows in the final window");
   await stage.hand.run((selector: string, height: number) => {
     document.querySelector<HTMLElement>(selector + " .orbit-page-body")!.style.maxHeight = height + "px";
@@ -121,12 +121,12 @@ export default async function vaultCare(stage: Stage): Promise<void> {
     folders: [at.home],
   });
   await stage.at("2026-10-20T10:00:00");
-  const water = await mkTask(tell("核对水温和盐度记录", "Check temperature and salinity records"), "2026-11-20");
-  const chart = await mkTask(tell("画 8 月到 11 月的密度图", "Draw the density from August to November"), "2026-11-20");
+  const water = await mkTask(tell("核对水样", "Test water"), "2026-11-20");
+  const chart = await mkTask(tell("画密度图", "Plot density"), "2026-11-20");
   await stage.at("2026-10-21T11:00:00");
-  const finishA = await mkTask(tell("录入 10 月的样方", "Enter the October counts"), "2026-11-15");
-  const battery = await mkTask(tell("换 C3 水位计的电池", "Replace the battery in the C3 tide gauge"), "2026-11-19");
-  const finishB = await mkTask(tell("校准盐度探头", "Calibrate the salinity probe"), "2026-11-16");
+  const finishA = await mkTask(tell("录入 10 月计数", "Enter Oct counts"), "2026-11-15");
+  const battery = await mkTask(tell("换 C3 电池", "Fit C3 battery"), "2026-11-19");
+  const finishB = await mkTask(tell("校准探头", "Check probe"), "2026-11-16");
   await stage.at("2026-10-22T09:30:00");
   await stage.call("task.update", { tasks: [water], status: "in-progress" });
 
@@ -151,16 +151,16 @@ export default async function vaultCare(stage: Stage): Promise<void> {
     ["2026-11-18T08:23:00", () => stage.agent("task.create", { title: tell("整理 17 张大风光斑照片", "Sort the 17 gale bare-patch photographs"), due: "2026-11-19" }, "")],
     ["2026-11-18T08:31:00", () => stage.call("project.create", { name: tell("冬季补测准备", "Winter resurvey preparation"), about: tell("十二月大潮前完成。", "Finish before the December spring tide.") })],
     ["2026-11-18T08:39:00", () => stage.call("task.update", { tasks: [chart], set: { due: "2026-11-23", priority: "high" } })],
-    ["2026-11-18T08:47:00", () => stage.agent("task.create", { title: tell("核对十一月潮汐观测表", "Check the November tide gauge table"), due: "2026-11-22" }, "")],
+    ["2026-11-18T08:47:00", () => stage.agent("task.create", { title: tell("查 11 月潮汐", "Check Nov tides"), due: "2026-11-22" }, "")],
     ["2026-11-18T08:55:00", async () => stage.agent("task.update", { tasks: [battery], status: "in-progress" }, await rev(battery))],
-    ["2026-11-18T09:04:00", () => stage.call("decision.create", { question: tell("低潮线七个空斑样方要不要提前复测？", "Recount the seven bare-patch quadrats early?"), options: [{ words: tell("下一个大潮复测", "Recount on the next spring tide") }, { words: tell("等十二月船期", "Wait for the December boat") }] })],
+    ["2026-11-18T09:04:00", () => stage.call("decision.create", { question: tell("要提前复测吗？", "Recount early?"), options: [{ words: tell("下一个大潮复测", "Recount on the next spring tide") }, { words: tell("等十二月船期", "Wait for the December boat") }] })],
     ["2026-11-18T09:12:00", async () => stage.call("task.finish", { tasks: [finishA] }, await rev(finishA))],
-    ["2026-11-18T09:21:00", () => stage.agent("cite.create-reference", { kind: "report", label: "coast2025", title: tell("近岸潮间带固定断面监测技术规范", "Technical guidelines for fixed-transect intertidal surveys"), authors: [{ whole: tell("近岸生态监测中心", "Coastal Ecology Centre") }], issued: "2025" }, "")],
+    ["2026-11-18T09:21:00", () => stage.agent("cite.create-reference", { kind: "report", label: "coast2025", title: tell("断面规范", "Field guide"), authors: [{ whole: tell("近岸生态监测中心", "Coastal Ecology Centre") }], issued: "2025" }, "")],
     ["2026-11-18T09:29:00", () => stage.call("task.update", { tasks: [water], set: { estimate: 2 } })],
     ["2026-11-18T09:38:00", async () => stage.call("task.finish", { tasks: [finishB] }, await rev(finishB))],
-    ["2026-11-18T09:47:00", () => stage.agent("task.create", { title: tell("给保护区发复测日程", "Send the recount schedule to the reserve office"), due: "2026-11-24" }, "")],
-    ["2026-11-18T09:56:00", () => stage.call("cite.create-reference", { kind: "article", label: "guichard2003", title: "Mussel Disturbance Dynamics: Signatures of Oceanographic Forcing from Local Interactions", authors: [{ family: "Guichard", given: "Frédéric" }, { family: "Halpin", given: "Patti M." }], issued: "2003", container: "The American Naturalist", volume: "161", issue: "6", pages: "889-904" })],
-    ["2026-11-18T10:06:00", () => stage.call("decision.create", { question: tell("冬季大潮要不要加测一个断面？", "Add a fourth transect on winter spring tides?"), options: [{ words: tell("加测 A3 泥滩", "Add A3 mudflat") }, { words: tell("保持三个断面", "Keep three transects") }] })],
+    ["2026-11-18T09:47:00", () => stage.agent("task.create", { title: tell("发送日程", "Send survey dates"), due: "2026-11-24" }, "")],
+    ["2026-11-18T09:56:00", () => stage.agent("cite.create-reference", { kind: "report", label: "map2026", title: tell("B2 样方图", "B2 plot map"), authors: [{ whole: tell("潮间带观测站", "Intertidal station") }], issued: "2026" }, "")],
+    ["2026-11-18T10:06:00", () => stage.call("decision.create", { question: tell("加测 A3 吗？", "Include A3?"), options: [{ words: tell("加测 A3 泥滩", "Add A3 mudflat") }, { words: tell("保持三个断面", "Keep three transects") }] })],
     ["2026-11-18T10:15:00", async () => stage.agent("task.update", { tasks: [chart], status: "in-progress" }, await rev(chart))],
   ];
   for (const [t, fn] of logSteps) {
