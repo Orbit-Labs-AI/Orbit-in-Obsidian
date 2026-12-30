@@ -61,7 +61,7 @@ This pattern is almost always Obsidian Sync file-type or exclusion configuration
 2. Excluded folders differ between devices. In Obsidian's native Sync settings on *every* device, check excluded folders for `Orbit-Ob/` (or parent folders) and confirm they are not excluded where you expect sync. Remember that excluding a folder later does not delete copies that already arrived on another device.
 3. Files above the plan size limit. Obsidian Sync Standard skips files larger than 5 MB. Large attachments or large private files may stay on the originating device (Orbit warns when a private file over 5 MB cannot be carried by Standard); check **Files that aren't in step** or Obsidian's sync log for size skips.
 4. A new device started editing before first download finished. Let Obsidian Sync finish its initial download before creating tasks or editing notes on a new device. Compare Obsidian's own sync icon with **Show the state of sync** in Orbit.
-5. Plugin list conflict. Keep `.obsidian/community-plugins.json` out of shared sync so a mobile device with a different enabled-plugin list does not change what desktop Orbit sees. In `.gitignore`, Orbit's managed block already handles `.obsidian/` sharing selectively.
+5. Plugin list conflict. Keep `.obsidian/community-plugins.json` on each device. Run **Update Orbit .gitignore rules** on a computer to exclude the list from new commits. If Git already tracks it, the command leaves it tracked. Ask the maintainer to stop tracking it without deleting local copies before you switch plugins.
 
 ## Git sync is blocked, holding files, or showing a branch conflict
 
