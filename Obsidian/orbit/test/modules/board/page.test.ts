@@ -786,7 +786,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelectorAll(".orbit-list-actions, .orbit-stems-tools").length), 0, "a row has no signs of its own there")
     const [first] = await page.titles()
     await page.screen.click(await page.screen.at(`${lineOf(first!)} .orbit-list-words`))
-    await page.until("the task and its acts", () => document.querySelector(".orbit-dialog")?.textContent?.includes("All actions"))
+    await page.until("the task and its acts", () => document.querySelector(".orbit-dialog")?.textContent?.includes("More"))
   }))
 
   test("on a phone a held row offers to choose several in Today too, and the boxes come with the first choice", { timeout: 40_000, tags: ["board.today"] }, () => stand({ lang: "en", view: { layout: "today" }, size: [360, 740, true] }, async page => {
