@@ -91,7 +91,7 @@ interface Options {
   readonly carrier?: "git" | "obsidian-sync" | null;
   readonly foundTickets?: FoundTicketStore;
   leave?(): Promise<void>;
-  leaveFailed?(): void;
+  leaveFailed?(hung?: boolean): void;
   askIdentity?(pending: PendingIdentity): void;
   readonly onPictures?: (pictures: LastPictures) => void;
   restart(newAuthor?: boolean): void;
@@ -254,16 +254,30 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   let closed = false;
 
   const leaveAndCloseOrbit = async () => {
-    if (leavingDone) return leavingDone;
-    leavingDone = (async () => {
-      await options.leave?.();
-      try { await orbit?.close(); }
-      finally {
-        orbit = undefined;
-        await stopCarrying();
-      }
-    })();
-    return leavingDone;
+    if (!leavingDone) {
+      leavingDone = (async () => {
+        await options.leave?.();
+        try { await orbit?.close(); }
+        finally {
+          orbit = undefined;
+          await stopCarrying();
+        }
+      })();
+    }
+    const stop = new AbortController();
+    let timedOut = false;
+    try {
+      await Promise.race([
+        leavingDone,
+        options.clock.wait(LEAVE_LIMIT_MS, stop.signal).then(() => { timedOut = true; }),
+      ]);
+    } finally {
+      stop.abort();
+    }
+    if (timedOut) {
+      void leavingDone.catch(() => {});
+      throw new LeaveUnfinished();
+    }
   };
 
   let releaseStorage: (() => void) | undefined;
@@ -387,13 +401,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       finishChange(async () => {
         if (!memory.writable()) throw new Error("Local storage is unavailable");
         const outgoingName = captureOutgoingName();
-        await leaveAndCloseOrbit();
         try {
+          await leaveAndCloseOrbit();
           const changed = await changePerson(memory.local, target, { now: time.now(), outgoingName });
           await memory.registration?.remember(changed.device.id);
           if (!signal.aborted) options.restart();
         } catch (error) {
-          options.leaveFailed?.();
+          options.leaveFailed?.(error instanceof LeaveUnfinished);
           throw error;
         }
       });
@@ -503,7 +517,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       sign: (purpose, line) => identity.sign(purpose, line),
       renew: why => finishChange(async () => {
         try { await wrappedRenew(why); }
-        catch (error) { options.leaveFailed?.(); throw error; }
+        catch (error) { options.leaveFailed?.(error instanceof LeaveUnfinished); throw error; }
       }),
     };
 
@@ -685,15 +699,34 @@ interface WindowRun {
 }
 
 const windows = new WeakMap<App, WindowRun>();
+const LEAVE_LIMIT_MS = 10_000;
+
+class LeaveUnfinished extends Error {
+  constructor() { super("leaving did not finish in time"); }
+}
 
 export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace" | "person">, tell: Tell, options: Options) {
   let home = windows.get(app);
   if (!home || home.closing) {
     const stop = new AbortController();
-    const ready = Promise.resolve(home?.closing).then(() => {
+    const closing = home?.closing;
+    const ready = (async () => {
+      if (closing) {
+        const limitStop = new AbortController();
+        let closed = false;
+        try {
+          await Promise.race([
+            closing.then(() => { closed = true; }),
+            options.clock.wait(LEAVE_LIMIT_MS, limitStop.signal),
+          ]);
+        } finally {
+          limitStop.abort();
+        }
+        if (!closed) throw new Error("The earlier Orbit window did not finish closing");
+      }
       stop.signal.throwIfAborted();
       return run(app, modules, setup, tell, options, stop.signal);
-    });
+    })();
     ready.catch(() => {});
     home = { ready, stop, users: 0 };
     windows.set(app, home);

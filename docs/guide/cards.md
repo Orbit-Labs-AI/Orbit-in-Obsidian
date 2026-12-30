@@ -18,7 +18,7 @@ On a computer, move the pointer over a card for its menu (open, copy link, switc
 
 ## Choose how cards look
 
-Open Settings under **Writing and export** to toggle **Paste links as cards** and **Fetch link cards online**, or open **Advanced** for **Where link cards appear**, **Link card density**, **Default link card width**, **Link card media max height**, **Link card alignment**, **Link card color scheme**, **Link card date format**, and the eight checks under **What cards of X posts show**. Press **Customize card look** in **Link cards kept on this device** to adjust all appearance options beside a live sample card and clear the local cache.
+Open Settings under **Writing and export** to toggle **Paste links as cards** and **Fetch link cards online**, or open **Advanced settings** for **Where link cards appear**, **Link card density**, **Default link card width**, **Link card media max height**, **Link card alignment**, **Link card color scheme**, **Link card date format**, and the eight checks under **What cards of X posts show**. Press **Customize card look** in **Link cards kept on this device** to adjust all appearance options beside a live sample card and clear the local cache.
 
 ## When a card stays empty
 

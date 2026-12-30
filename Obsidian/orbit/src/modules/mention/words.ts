@@ -22,7 +22,7 @@ export const words = {
   onlyAccount: ["用你的 {provider} 账号", "on your {provider} account"],
   oneAccount: ["用你的 {provider} 账号“{label}”", "on your {provider} account “{label}”"],
   account: ["用账号 {account}", "on the account {account}"],
-  more: ["{agent} 的更多操作", "More actions for {agent}"],
+  more: ["{agent} 的更多", "More for {agent}"],
   thinks: ["思考档位 {level}。内容发往 {to}。", "Thinking: {level}. The words go to {to}."],
   named: ["{agent} 只是被提到。", "{agent} is only named."],
   idle: ["{agent} 现在无法工作，发送后不会请求它。", "{agent} can’t work now, so it won’t be asked."],

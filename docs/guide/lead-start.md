@@ -12,7 +12,7 @@ On a computer, open Orbit's settings, go to **General** and press **Set up a tea
 
 1. Enter the **Team name** and check **Your name**.
 2. Read what the others will see. After the first sync, every member can read the notes, tasks, comments and decisions that are already in this vault, including what you wrote before. Move what you don't want to share to `Private/` first. Your chats with AlphainO are not shared.
-3. Under **Advanced**, name an additional private folder if you need one, or leave it blank for none.
+3. Under **Advanced settings**, name an additional private folder if you need one, or leave it blank for none.
 4. Press **Set up a team workspace**. Orbit starts anew, and you become the first super administrator. You can then appoint several maintainers.
 
 If the remote already holds a team, clone it and [join that team](join.md) instead. If a list of maintainers already exists, or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
@@ -37,7 +37,7 @@ Members can be listed before they join: on the Members page press **Add a name**
 
 Every device has a comparison code taken from the records it signed. Open **Identity and devices**, look under **My devices**, and compare the code with what the other device shows. When Orbit asks whether a waiting device belongs to you, press **It’s mine**; for another person’s device, check the codes and press **Confirm as their device** (or **Not mine**). A device can ask agents on another device only after both sides confirm each other.
 
-Under **Agents here**, press **Allow requests** to let confirmed devices ask an agent on this device, and **Stop answering** to pause it. To remove a lost device, open **More actions** on its row and choose **Remove**. A removal stops requests at once here and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
+Under **Agents here**, press **Allow requests** to let confirmed devices ask an agent on this device, and **Stop answering** to pause it. To remove a lost device, open **More** on its row and choose **Remove**. A removal stops requests at once here and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
 
 ## Make groups
 

@@ -25,7 +25,7 @@ These matters stand in the list, and each leaves by itself once it is done.
 
 **Progress** lists assignment updates, completed tasks and decision outcomes without adding waiting work.
 
-The board's waiting count leaves out entries that are due soon because they already stand on the board. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
+The ribbon badge, the **Waiting** tab and the board's waiting-count button show the same number: every entry in **Waiting**. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
 
 ## Do it right there
 
