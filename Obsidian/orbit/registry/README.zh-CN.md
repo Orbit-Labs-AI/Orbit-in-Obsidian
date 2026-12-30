@@ -43,7 +43,7 @@
 <a id="owner-2026-12-30-0341"></a>
 ## 2026-12-30 03:41 负责人决定：旧数据不必带入新版
 
-2026-12-30 03:41 负责人决定：所有功能都要迁移到新版，旧数据和旧版本兼容不必考虑（功能是要迁移过来重构的，只是很多就数据处理和版本兼容不用考虑）。因此，接管只提供没有已知问题的部分。据此退役一个旧键：`team/orbit-sync/setting/signersPin`，即旧设备信任的签名密钥。这项功能由操作 `guard.pin-signers` 继续提供。退役的键在 `old/guard.jsonl` 中的记录使用 `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0341"`，旧文件仍留在 `.git/orbit-sync` 中。
+2026-12-30 03:41 负责人决定：所有功能都要迁移到新版，旧数据和旧版本兼容不必考虑（功能是要迁移过来重构的，只是很多就数据处理和版本兼容不用考虑）。因此，接管只提供没有已知问题的部分。据此退役 19 个旧键：旧设备信任的签名密钥（`team/orbit-sync/setting/signersPin`，这项功能由操作 `guard.pin-signers` 继续提供）；旧同步的开关（`team/orbit-sync/setting/enabled`，现由 `sync.git` 与 `config.device-sync-choice` 提供）；旧同步保存在 `.git/orbit-sync/` 下的 12 个内部状态文件与文件夹（`emptied.json`、`half-moves.json`、`held-aside`、`held-config.json`、`held-conflicts`、`held-deletes.json`、`held-merges.json`、`held-since.json`、`kept`、`private-moves.jsonl`、`pull.json`、`renames.json`）；`Collaboration/records/releases/` 下旧插件的更新通知；`Collaboration/log/staging/` 下的日志暂存文件；`<config>/plugins/orbit-projects/snapshots/<repo>.json` 这两份旧项目快照缓存；以及未使用的 Orbit Sync `local.json` 设置文件。它们的记录都使用 `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0341"`，原引文不变，旧文件仍留在原处。
 
 ## 导入模块的功能清单
 
