@@ -69,6 +69,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 - Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
 - You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
+- An open answer now updates its change count and button after an undo or redo in history, whether made here or synced from another device.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
