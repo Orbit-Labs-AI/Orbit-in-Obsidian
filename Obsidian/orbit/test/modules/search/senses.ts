@@ -10,6 +10,7 @@ import {
   type AnyOperation, type Context, type Provider, type Speaker,
 } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import { placesOf } from "../../../src/workers/index/excerpt.ts";
@@ -44,7 +45,7 @@ export const EMBEDS = "embeddinggemma-2:270m", RANKS = "bge-reranker-v2-m3";
 const firstKey = "own-server-sample-key-not-real";
 
 /** The whole of Orbit on one device with its real search, model and account modules. Only the disk, the clock and the model server are stand-ins. */
-export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), local = undefined as Provider<LocalEmbeddings> | undefined, disk = new VectorDisk(), person = "me" } = {}) {
+export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), local = undefined as Provider<LocalEmbeddings> | undefined, disk = new VectorDisk(), person = "me", ui = undefined as Screens | undefined } = {}) {
   const world = new World(5);
   /** The keychain of the computer. While it `waits`, as behind a question for a password, no key is read. */
   const raw = new Map<string, string>(), keychain = { asks: 0, waits: Promise.resolve() as Promise<unknown> };
@@ -78,7 +79,7 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
     }
     override setup() {
       const base = this.kit.setup(super.setup());
-      return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, ...local ? [offer<LocalEmbeddings>(localEmbeddings, local)] : [], offer(secrets, kept), offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
+      return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, ...ui ? [offer(screens, ui)] : [], ...local ? [offer<LocalEmbeddings>(localEmbeddings, local)] : [], offer(secrets, kept), offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
     }
   }
   const here = new Here();
@@ -94,7 +95,7 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
     return end.value;
   }
   const begin = async () => {
-    const orbit = await soon(here.open());
+    const orbit = await here.open();
     await soon(here.kit.attach(orbit));
     for (const id of ["tool", "secret", "document", "search"]) await soon(orbit.part(id).start());
   };
