@@ -8,7 +8,7 @@ import { formatDay } from "../../ui/index.ts";
 export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
 
 export interface Looker { readonly me: string; readonly solo: boolean; readonly today: Day; nameOf(person: string): Name; agentOf(person: string, agent: string): Name }
-export type Standing = Pick<ReviewCheckOutput, "state" | "people" | "turn" | "askedBy" | "due" | "approvedVersion" | "reason">;
+export type Standing = Pick<ReviewCheckOutput, "state" | "people" | "turn" | "askedBy" | "due" | "approvedVersion" | "reason"> & { readonly seats?: ReviewCheckOutput["seats"] };
 export interface Told { readonly words: Name; readonly with: Readonly<Record<string, string | Name>> }
 
 const SHOWN = 3;
@@ -18,6 +18,24 @@ export function peopleOf(all: readonly string[], { me, nameOf }: Pick<Looker, "m
   const sorted = all.toSorted((a, b) => Number(b === me) - Number(a === me)), shown = sorted.length > SHOWN ? sorted.slice(0, SHOWN - 1) : sorted, more = sorted.length - shown.length;
   const zh = shown.map(one => one === me ? "你" : nameOf(one).zh).join("、"), en = [...shown.map(one => one === me ? "you" : nameOf(one).en), ...more ? [`${more} others`] : []];
   return { zh: more ? `${apart(zh).trimEnd()} 等 ${all.length} 人` : apart(zh), en: en.length > 1 ? `${en.slice(0, -1).join(", ")} and ${en.at(-1)}` : en[0] ?? "" };
+}
+/** Which seat is filled by whom and which one waits for whom, in one line. */
+export function seatsSentence(seats: Standing["seats"] | undefined, looker: Pick<Looker, "me" | "nameOf">): Name | null {
+  if (!seats?.length) return null;
+  const named = (all: readonly string[]) => { const one = peopleOf(all, looker); return { zh: one.zh.trim(), en: one.en }; };
+  const zh = seats.map(seat => {
+    const filled = named(seat.filled).zh, waiting = named(seat.waiting).zh;
+    if (seat.filled.length >= seat.count) return `${seat.role}：${filled} 已通过`;
+    if (seat.filled.length > 0) return waiting ? `${seat.role} ${seat.filled.length}/${seat.count}：${filled} 已通过；等待 ${waiting}` : `${seat.role} ${seat.filled.length}/${seat.count}：${filled} 已通过`;
+    return waiting ? `${seat.role}：等待 ${waiting}` : `${seat.role}：等待指派`;
+  }).join("；");
+  const en = seats.map(seat => {
+    const filled = named(seat.filled).en, waiting = named(seat.waiting).en;
+    if (seat.filled.length >= seat.count) return `${seat.role}: approved by ${filled}`;
+    if (seat.filled.length > 0) return waiting ? `${seat.role} ${seat.filled.length}/${seat.count}: approved by ${filled}; waiting for ${waiting}` : `${seat.role} ${seat.filled.length}/${seat.count}: approved by ${filled}`;
+    return waiting ? `${seat.role}: waiting for ${waiting}` : `${seat.role}: waiting for someone`;
+  }).join("; ");
+  return { zh, en };
 }
 function askerOf({ askedBy }: Standing, looker: Looker): Name | null {
   if (!askedBy) return null;
