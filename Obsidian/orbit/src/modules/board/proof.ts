@@ -116,5 +116,6 @@ export function proofWho(
 export function isMakerStamp(made: Wrote, workspace: "solo" | "team", identity: ProofReads | null | undefined, secret?: boolean): boolean {
   if (workspace === "solo" || secret) return true;
   if (typeof identity?.proof !== "function") return true;
-  return stampProof(made, { workspace, identity, private: secret }).state === "proven";
+  const proof = stampProof(made, { workspace, identity, private: secret });
+  return proof.state === "proven" || (Boolean(made.old) && proof.why === "old");
 }
