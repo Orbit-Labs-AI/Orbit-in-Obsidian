@@ -1,6 +1,13 @@
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
-import { addDays, addMonths, compare, daysBetween, isDay, weekday } from "../../src/shared/day.ts"
+import { addDays, addMonths, compare, daysBetween, isDay, stampText, stampWords, weekday } from "../../src/shared/day.ts"
+
+test("timestamps in milliseconds and ISO share the local day and minute in both languages", () => {
+  const at = new Date(2026, 11, 29, 9, 5, 37)
+  const base = "2026-12-30"
+  assert.deepEqual(stampWords(at.getTime(), base), ["12月29日 09:05", "29 Dec 09:05"])
+  assert.deepEqual(stampWords(at.toISOString(), base), [stampText(at.toISOString(), "zh", base), stampText(at.toISOString(), "en", base)])
+})
 
 test("A day is a real Gregorian date written as YYYY-MM-DD, including leap centuries and years below 100", () => {
   for (const date of ["0001-01-01", "0096-02-29", "2000-02-29", "2024-02-29", "9999-12-31"]) assert.ok(isDay(date))

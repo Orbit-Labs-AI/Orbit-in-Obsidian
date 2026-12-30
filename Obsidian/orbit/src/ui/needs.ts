@@ -17,7 +17,7 @@ export type Needs = {
 /** A fact as its owner wrote it, with words that are not blank in either language. */
 export type CheckedFacts<T, F extends Fact<T>> = F extends Fact<T> ? Omit<F, "name"> & { readonly name: NonEmptyWords<F["name"]> } : F;
 
-/** Columns take no more than their entries need, so the name gets the rest. They only grow while one scrolls, and begin anew when the language or the font changes. */
+/** Occupied columns keep their widest measurement until the language or font changes. */
 export function needing({ life, host }: { readonly life: Life; readonly host: Host }, root: RefObject<HTMLElement | null>, em: Live<number>, facts: () => readonly Fact<Row>[], more = 0): Needs {
   assertFacts(facts(), "needs.facts");
   const needs = state<Readonly<Record<string, number>>>({});
@@ -25,15 +25,19 @@ export function needing({ life, host }: { readonly life: Life; readonly host: Ho
   return {
     widthOf: fact => Math.min(fact.width / TEXT_PX, needs.value[fact.id] ?? Infinity),
     measure() {
-      const found: Record<string, number> = { ...needs.peek() }, size = em.peek();
+      const found: Record<string, number> = { ...needs.peek() }, size = em.peek(), used = new Map<string, boolean>();
       for (const cell of root.current?.querySelectorAll<HTMLElement>("[data-fact]") ?? []) {
-        const id = cell.dataset.fact!, range = cell.ownerDocument.createRange();
+        const id = cell.dataset.fact!;
+        if (cell.getAttribute("role") === "gridcell") used.set(id, !cell.hidden || used.get(id) === true);
+        if (cell.hidden) continue;
+        const range = cell.ownerDocument.createRange();
         range.selectNodeContents(cell);
         const { width, height } = range.getBoundingClientRect();
         const wrapped = height > size * 2.2 && cell.ownerDocument.defaultView?.getComputedStyle(cell).whiteSpace !== "nowrap";
         const need = wrapped ? (facts().find(fact => fact.id === id)?.width ?? 0) / TEXT_PX : Math.ceil(width / size * 8 + 1) / 8 + more;
         if (width && need > (found[id] ?? 0)) found[id] = need;
       }
+      for (const [id, occupied] of used) if (!occupied) found[id] = 0;
       if (Object.keys(found).some(id => found[id] !== needs.peek()[id])) needs.value = found;
     },
   };

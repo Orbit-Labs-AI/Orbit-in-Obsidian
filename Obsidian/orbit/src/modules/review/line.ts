@@ -5,7 +5,7 @@ import { remember } from "./seen.ts";
 import { oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, asWritten, Button, counted, derived, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, Tooltip, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
 import { comparedWith, shownWords } from "./diff.ts";
@@ -46,7 +46,8 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
-    const seen = state(false), narrow = state(false), remarks = state<readonly Remark[]>([]), anchorEl = state<HTMLElement | null>(null);
+    const room = state(0), crowded = state(false), narrow = derived(() => room.value > 0 && room.value < NARROW_PX);
+    const seen = state(false), remarks = state<readonly Remark[]>([]), anchorEl = state<HTMLElement | null>(null);
     const tell = (key: string, text: Words, more: { readonly tone?: "crit" | "warn"; readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } } = {}) => { toast(ground, { key: `review:${key}`, text, ...more }); };
 
     const undoing = (act: ActId) => async ({ event }: From) => {
@@ -138,7 +139,20 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };
       anchorEl.value = top ?? element;
       if (top) {
-        own.size(top, ({ width }) => { narrow.value = width < NARROW_PX; top.toggleAttribute("data-orbit-narrow", width < NARROW_PX); });
+        own.size(top, ({ width }) => {
+          room.value = width;
+          top.toggleAttribute("data-orbit-narrow", narrow.peek());
+        });
+        own.effect(() => {
+          ground.host.language.value;
+          ground.host.css?.value;
+          crowded.value = false;
+          if (!room.value || narrow.value || !now.value?.note) return;
+          return own.frame(() => {
+            const request = top.querySelector<HTMLElement>('.orbit-sentence-pattern[data-size="side"]:has(.orbit-item-link)');
+            crowded.value = !!request && (request.scrollHeight > request.clientHeight + 1 || request.scrollWidth > request.clientWidth + 1);
+          });
+        });
         own.seen(top, is => { seen.value = is; });
       }
       own.on(element.ownerDocument, "visibilitychange", again);
@@ -150,11 +164,15 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
       const out = now.value;
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
-      const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
+      const looker = lookerOf(context, stay, names), full = toldOf(out, looker)!, told = narrow.value || crowded.value ? shortToldOf(out, looker)! : full, { first, main } = offers(out), current = out.path === path.value;
       const seats = current ? seatsSentence(out.seats, looker) : null;
       /* Where there is no room for all the words, a press on them opens the review, in which they stand in full. */
       const whole = (text: string): Child => h(ItemLink, { title: text, to: "message", bare: true, onOpen: () => { void call(openItem, { item: out.review! }, null); } });
       const asks = current && (out.state === "waiting" || out.state === "revised") ? out.note.split("\n").find((line: string) => line.trim())?.trim() : undefined;
+      const summary = asks && told !== full
+        ? h(Tooltip, { says: fill(pair(full.words), full.with) }, h(StateMark, { state: stateMarkOf(out.state), label: fill(pair(told.words), told.with) }))
+        : [h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
+          sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)])))];
       return h(ActionRow, {
         label: words.label,
         end: current && [
@@ -162,8 +180,7 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
           h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, words: "icon", toward: "start", onPress: rest }),
         ],
       },
-        h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
-        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)]))),
+        summary,
         shownWords(out, true),
         asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),

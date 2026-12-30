@@ -7,25 +7,34 @@ import type { Words } from "../../words.ts";
 import { PlainField } from "../plain-field/plain-field.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export const FIND_CLOSE: Words = ["关闭搜索", "Close the search"];
+const FIND_CLOSE: Words = ["关闭搜索", "Close the search"];
+const FIND_CLEAR: Words = ["清除搜索", "Clear search"];
 
 export type FindTarget = { readonly label: Words; readonly value: State<string>; readonly stays?: boolean };
 
-/** Escape empties the search first and closes it second; a search kept open stays. */
+function dismiss(find: FindTarget, close: () => unknown, button?: Element) {
+  if (find.value.peek()) {
+    find.value.value = "";
+    button?.parentElement?.querySelector("input")?.focus();
+  } else if (!find.stays) close();
+}
+
 export function findKeys(find: FindTarget | undefined, close: () => void, event: KeyboardEvent): void {
   if (!find || event.key !== "Escape" || event.isComposing) return;
   event.preventDefault();
   event.stopPropagation();
-  if (find.value.peek()) find.value.value = "";
-  else if (!find.stays) close();
+  dismiss(find, close);
 }
 
 /** The field and the way to close it, shared by the page head and the dialogs. */
 export const findParts = (find: FindTarget, close: () => unknown, placeholder?: Words): readonly Child[] => [
   createElement("div", { class: "orbit orbit-page-field" }, createElement(PlainField, {
-    label: find.label, placeholder: placeholder ?? find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: true,
+    label: find.label, placeholder: placeholder ?? find.label, value: find.value, place: "cell", icon: "search", kind: "words", clearable: Boolean(find.stays),
   })),
-  createElement(UnfoldingAction, { label: FIND_CLOSE, icon: "x", words: "icon", onPress: close }),
+  !find.stays && createElement(UnfoldingAction, {
+    label: find.value.value ? FIND_CLEAR : FIND_CLOSE, icon: "x", words: "icon",
+    onPress: ({ at }) => dismiss(find, close, at),
+  }),
 ];
 
 /** The magnifier that opens the search in a head. */
@@ -56,9 +65,7 @@ export function findBar(options: { readonly label: Words; readonly value: State<
     if (!at) return false;
     const inside = Boolean(active && at.contains(active)), front = inFront(options.ground).at(-1);
     if (!inside && !front?.contains(at)) return false;
-    if (options.value.peek()) { options.value.value = ""; return true; }
-    close();
-    focus(".orbit-page-seek button");
+    dismiss(options, () => { close(); focus(".orbit-page-seek button"); });
     return true;
   });
   const node = () => createElement("div", {

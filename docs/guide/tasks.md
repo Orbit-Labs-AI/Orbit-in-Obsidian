@@ -49,4 +49,4 @@ Click the magnifying glass at the top of the board or press `/` to [search for a
 
 On a phone, search takes a line of its own and **Filter** moves under **More**; the views and the pressing counts stay above the tasks. Press a task to see everything that can be done with it.
 
-**Archive** takes a task out of sight and doesn't change its state. **Delete** asks first and then moves the task to the trash. The open task then offers **Restore**. Later you reach the trash through the number of deleted tasks under **More** on the board.
+**Archive** takes a task out of sight and doesn't change its state. **Delete** moves the task to the trash at once. Press **Undo** in the notice, or **Restore** in the open task, to bring it back. Later you reach the trash through the number of deleted tasks under **More** on the board.

@@ -9,6 +9,7 @@ import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
 import { workspacePart } from "../../../src/contracts/identity.ts";
+import { care } from "../../../src/contracts/lifecycle.ts";
 import { instructions } from "../../../src/contracts/alphaino.ts";
 import { gitCarries } from "../../../src/contracts/sync.ts";
 import { lookPart } from "../../../src/contracts/ui.ts";
@@ -64,6 +65,21 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 }
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
+
+test("Maintenance groups archive review and deleted-note recovery under the lifecycle heading without needing telemetry", () => {
+  const { id, at, name } = care;
+  const parts: SettingsPartItem[] = [{
+    id, module: "lifecycle", data: { id, at, name, order: 1 }, code: undefined, async load() { throw Error("not opened"); },
+  }];
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
+  for (const language of ["en", "zh"] as const) {
+    const groups = buildTabGroups({ host: fakeHost(language), stay, modules: [], parts });
+    const page = groups.flatMap(group => group.rows).find(row => row.id === "maintenance");
+    assert.ok(page && isPage(page), "Maintenance must open even when only lifecycle contributes controls");
+    const matches = page.groups.filter(group => group.rows.some(row => row.id === "part:" + id));
+    assert.deepEqual(matches.map(group => group.heading), [name[language]]);
+  }
+});
 
 test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
   const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({

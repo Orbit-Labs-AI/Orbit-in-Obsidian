@@ -19,10 +19,14 @@
     column-gap: 0.75em;
   }
 
-  /* A sentence gives way, so that what one can do about it stays at its end. */
-  .orbit-action-row > .orbit-sentence-pattern {
+  .orbit-action-row > .orbit-sentence-pattern,
+  .orbit-action-row > :is(.orbit-plain-field, .orbit-text-field):has(+ .orbit-button) {
     flex: 1 1 11em;
     min-inline-size: 0;
+  }
+
+  .orbit-action-row > :is(.orbit-plain-field, .orbit-text-field) + .orbit-button {
+    align-self: end;
   }
 
   /* With a button at the end the sentence keeps half the row, and what one can do goes to the next line. */
