@@ -22,7 +22,7 @@ export function proven(me: string): Module {
     return { you, name: "", person, agent: by?.agent ? { name: "", model: null, mine: person === me } : null, sure: "known" };
   };
   const proof = proofStandIn("proven");
-  return { of: seatOf, load: async () => ({ default: implement(seatOf, () => ({ gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }) };
+  return { of: seatOf, load: async () => ({ default: implement(seatOf, () => ({ gives: { "identity.reads": { here: () => null, author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }) };
 }
 export class Device extends Alone {
   constructor(world: World, modules: readonly Module[], person = "me", more: Partial<Host> = {}) {
@@ -51,7 +51,7 @@ export function proofSeat(me: string, proof: (wrote: Wrote) => RecordProof = pro
     const person = by?.person ?? null, you = person === me && !by?.agent;
     return { you, name: person ? display(person) : "", person, agent: by?.agent ? { name: names.get(by.agent.id) ?? "", model: null, mine: person === me } : null, sure: "known" };
   };
-  return { of: seatOf, load: async () => { await when(); return { default: implement(seatOf, () => ({ gives: { "identity.reads": { author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }; } };
+  return { of: seatOf, load: async () => { await when(); return { default: implement(seatOf, () => ({ gives: { "identity.reads": { here: () => null, author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }; } };
 }
 export async function people(...names: string[]) {
   const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];
