@@ -37,6 +37,36 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "in a side pane a chosen box and a closed group fit before the words and take a click", async run({ screen }) {
+    for (const width of [280, 390, 500]) {
+      await screen.size(width, 740, false);
+      await screen.run((width: number) => {
+        orbit.clear();
+        const chosen = orbit.state<ReadonlySet<string>>(new Set(["a"]));
+        orbit.stand("side", () => orbit.h(orbit.Page, { title: ["任务", "Tasks"] }, orbit.list<string>({
+          label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "pane-" + width, rows: ["a", "b", "c"], id: row => row,
+          group: row => row === "c" ? "later" : "now", groups: [{ id: "now", name: ["今天", "Today"] }, { id: "later", name: ["以后", "Later"], folded: true }],
+          name: row => row + " Check the pages before sending to the printer", sign: () => orbit.h(orbit.StateMark, { state: "todo", words: "hidden" }),
+          chosen, parent: row => row === "b" ? "a" : null, facts: [],
+        })), "width:100vw;height:640px");
+      }, width);
+      await screen.rest(70);
+      const pick = '#side [data-id="a"] .orbit-stem-pick', fold = '#side [data-kind="group"][aria-expanded="false"] .orbit-stem-fold';
+      const positions = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#side .orbit-stem-pick, #side .orbit-stem-fold")].map(mark => {
+        const box = mark.getBoundingClientRect(), row = mark.closest(".orbit-list-name")!;
+        const first = row.querySelector(".orbit-stem-sign, .orbit-list-words, .orbit-list-heading")!.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return { left: box.left, gap: first.left - box.right, hit: mark.contains(hit) };
+      }));
+      assert.ok(positions.length >= 4 && positions.every(p => p.left >= 0 && p.gap >= 0 && p.hit), width + ": " + JSON.stringify(positions));
+      await screen.click(await screen.at(pick));
+      await screen.rest();
+      assert.equal(await screen.run(() => document.querySelector('#side [data-id="a"]')?.getAttribute("aria-selected")), "false");
+      await screen.click(await screen.at(fold));
+      await screen.rest();
+      assert.equal(await screen.run(() => document.querySelector('#side [data-id="c"] .orbit-list-words')?.textContent?.startsWith("c ")), true);
+    }
+  } },
   { name: "a task keeps its facts a line below its title and a long person on one line", async run({ screen }) {
     for (const [width, touch] of [[768, true], [700, false], [1100, false]] as const) {
       await screen.size(width, 800, touch);
