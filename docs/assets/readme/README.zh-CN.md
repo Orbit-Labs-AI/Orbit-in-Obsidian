@@ -51,7 +51,7 @@
 
 首页将 Orbit、AlphainO 和 Obsidian 的标志并排放在标题上方。标题和简介都是页面文字，随页面配色显示，在窄屏上自动换行。
 
-- Orbit Labs 提供了 Orbit Brand 的 2026-10-31 应用图标集。首页和使用指南直接使用其中的 orbit-o-icon.svg（浅色）和 orbit-o-icon-night.svg（深色），保留原图的底板、留白和配色。
+- `orbit-o.svg` 中的金色 O 取自 Orbit Brand 2026-10-31 品牌包中的 Orbit Labs 字标（`orbit-labs-wordmark-night.svg`）。首页和使用指南在浅色和深色背景上都使用同一个透明底的 O，保留了原来的轮廓和香槟金渐变。
 - Orbit 创始成员 Alphainfix 为 [AlphainO](https://github.com/Alphainfix/AlphainO) 创作了小熊猫美美。标志 alphaino-mark.svg 取自 AlphainO 图标源码中的 alphaino-panda-color。公开再分发所需的书面授权仍在发布检查清单上。
 - obsidian-logo-gradient.svg 取自 [Obsidian 原图](https://obsidian.md/images/obsidian-logo-gradient.svg)，仅统一了换行符。按照[品牌要求](https://obsidian.md/brand)，标志单独展示，链接到 [Obsidian](https://obsidian.md/)。Orbit 由 Orbit Labs 独立开发，Obsidian 没有参与，也未为其背书。
 
