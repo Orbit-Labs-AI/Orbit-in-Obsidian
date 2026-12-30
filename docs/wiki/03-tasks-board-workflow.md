@@ -68,9 +68,9 @@ Open a task from the board, its source note or the [Inbox](05-collaboration-comm
 
 Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
 
-A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
+A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. In **Subtasks**, use **Split into subtasks** to enter new titles or move selected unfinished checklist items out of the description. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
 
-Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin.
+Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin. To apply an untick or a separate title change, place the cursor on the line and choose **Review changes to a task line**. To track the whole note instead, choose **Make the whole note a task**. Both commands are in the editor menu and command palette.
 
 A task can move from **Backlog** to **Todo** to **In progress**. With **Submit for acceptance**, the person or agent doing the work can include a report. When the status changes to **Awaiting acceptance**, Orbit stops reminding the worker and notifies the person who can accept.
 
@@ -153,6 +153,7 @@ In a personal workspace you see your own tasks and your agents’ tasks, without
 | Purpose | Operations |
 | --- | --- |
 | Open the board or visit a specific view | `board.open` |
+| Create a note from a team member’s card with a board link and up to 50 open shared tasks | `board.create-member-note` |
 | Read a view or list saved views | `board.list`, `board.list-views` |
 | Save, change or delete a view | `board.create-view`, `board.update-view`, `board.delete-view` |
 | Move or reorder a card | `board.move-card` |
@@ -162,7 +163,7 @@ See the [board reference](../reference/board.md).
 
 ## Relations (`graph`)
 
-Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start.
+Choose a goal in the **Dependency graph**. Read from left to right: work you can start now, the steps that depend on it, then the goal. Views and agents use the same relations to work out what can start. The goal card shows its full title. On other cards, a long name gives way to the due date.
 
 In **Free arrangement**, moving a shared card moves it for the team. Private task positions stay private. If someone else has already moved the card, Orbit keeps their position.
 

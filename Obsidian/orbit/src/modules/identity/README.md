@@ -27,6 +27,8 @@ Before you select a device, the invitation shows the colleague’s name and keep
 
 The page “Members” lists everybody whom one can choose or mention, a line each. Next to a name stands what is still missing: he hasn’t joined yet, or nobody has checked his device here. A press on the line shows the card of that person. The list names people and gives no right.
 
+The board module adds **Create board note** beside the board link on a team member’s card. The card supplies the member’s name and identity. Personal workspaces and agent cards do not offer this action.
+
 - Anybody, and any agent, can add a name before that person joins, rename it, say that he has left, or delete it. It happens at once, and the line that says so has an Undo. Once somebody has joined himself, only he changes his name, and only he or a maintainer says that he has left. Marking somebody as having left doesn’t stop his devices.
 - The key of an entry is made from the GitHub username or the name, so two devices that add the same person while apart make one entry. If they give one person two names, the list asks once which one to show. The other one still finds him. A key that was deleted can’t be used again: the next entry is `gh-bob~2`, and it still answers for `gh-bob`.
 - Each person gets a colour with his entry. It doesn’t change when others join.

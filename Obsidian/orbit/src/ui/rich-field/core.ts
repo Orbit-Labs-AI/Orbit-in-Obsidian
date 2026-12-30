@@ -3,7 +3,7 @@ import { Annotation, Compartment, EditorState, type Extension, type Text } from 
 import type { EditorView, KeyBinding, ViewUpdate } from "@codemirror/view";
 import { limits } from "../../shared/block/limits.ts";
 import type { FieldClock } from "./ports.ts";
-import type { Shape } from "./types.ts";
+import type { Asking, Shape } from "./types.ts";
 
 export const inDialog = (el: HTMLElement): boolean => Boolean(el.closest('[role="dialog"], .modal'));
 
@@ -15,7 +15,7 @@ export interface CoreOptions {
   readonly language?: import("./words.ts").FieldLocale;
   readonly enterSends: boolean;
   readonly sends: boolean;
-  readonly asksAgents?: boolean;
+  readonly asksAgents?: Asking["asksAgents"];
   readonly clock?: FieldClock;
   readonly pasting?: Extension;
   note(): string;

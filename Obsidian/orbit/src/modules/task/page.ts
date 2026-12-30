@@ -8,7 +8,7 @@ import { archiveFolder, inArchive } from "../../contracts/lifecycle.ts";
 import { projects } from "../../contracts/project.ts";
 import { clipboard } from "../../contracts/services.ts";
 import {
-  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, splitTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Face } from "../../contracts/ui.ts";
@@ -25,6 +25,7 @@ import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { report, shownPeople } from "./read.ts";
+import { splitSteps } from "./checkbox.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -539,8 +540,14 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
       return () => { over = true; stop(); };
     },
     parts: {
-      subtasks: rows((row, source, readOnly) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
-        source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
+      subtasks: {
+        ...rows((row, source, readOnly) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
+          source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
+        split: {
+          name: splitTask.name, field: "description", limit: limits.members, steps: splitSteps,
+          act: (parent, into) => act(splitTask, { task: parent.key as TaskKey, into: [...into] }, [parent.revision]),
+        },
+      },
       prerequisites: rows((row, source, readOnly) => row.prerequisites.map(key => source.other(key, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}, readOnly))),
       dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
       related: rows((row, source, readOnly) => source.work.sources.related(row.key, source.stay, source.index.related.get(row.key)).map(key => source.other(key, !readOnly && row.related.includes(key) && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key] } } }, []) } } : {}, readOnly))),
