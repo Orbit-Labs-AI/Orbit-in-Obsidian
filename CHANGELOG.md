@@ -15,6 +15,12 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 ### Changed
 
+- The main action of a page is always the filled button at the right. Counts that filter a page stand beside its title where they fit.
+- The Orbit menu and the menu of a page title begin with Inbox, Board, Calendar and AlphainO.
+- In the file list, only folders with an icon you chose stand in the head of a pane. The others appear when you point at it or focus it; on touch screens they are in its menu.
+- Search shows each note once with its passages below it. One line says how many notes were searched and how.
+- The message board shows at most two lines of each message and keeps recipients on one line. Write a message names its readers only when more people than the recipients can read it.
+- Statistics draw a single measured day as a point and mark today as still being counted.
 - Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
@@ -29,6 +35,12 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 ### Fixed
 
+- On phones and tablets, you can take the current note or a file back out of a question to AlphainO.
+- Windows whose content arrives late, such as Write a message and Create team space, move up instead of ending at the lower edge.
+- Names in lists use the free space beside them. In the inbox and in Activity, a long name gives way so that what is asked or what happened stays readable.
+- After a restart, only one search icon stands above the left sidebar.
+- On phones, the number of comments on a whole note stands beside its title.
+- Pickers begin with a choice you can make. A notice about two versions of a file goes when their comparison opens.
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
