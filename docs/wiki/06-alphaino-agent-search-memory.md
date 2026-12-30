@@ -127,7 +127,7 @@ Under **Other agent programs**, Claude Code, Codex, Antigravity and Pi answer as
 | Codex | Tools close by name (extra tools in new versions cannot be guaranteed off); team answers for others wait for you. |
 | Antigravity | Own permission settings; Orbit refuses every request and stops it if it acts unasked; team answers for others wait for you. |
 
-An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices). After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
+An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** limits automatic replies to other members to 20 a day by default. At 0, each request needs your approval. The count resets at local midnight and excludes your own devices. After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
 
 ### What an agent can do
 
