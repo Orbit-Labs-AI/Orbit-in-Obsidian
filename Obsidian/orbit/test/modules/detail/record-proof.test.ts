@@ -127,6 +127,23 @@ describe("detail record proof in Chrome", { concurrency: 1 }, () => {
     await close();
   });
 
+  test("a superseded unproven edit stays uncredited while a later proven edit is credited", async t => {
+    const { screen } = await openBench(t);
+    const key = (await screen.run(() => detail.make({ title: "History task" })))[0] as TaskKey;
+    const changed = await screen.run(async (key: TaskKey) => {
+      await detail.change(key, { title: "Unproven step" });
+      const first = [...detail.acts(key)].at(-1)!;
+      detail.setProof({ [first]: { state: "unproven", why: "unsigned" } }, "proven");
+      await detail.change(key, { title: "Proven step" });
+      const rows = await detail.changes(key) as unknown as readonly { by: unknown; fields: readonly { field: string; to: unknown }[] }[];
+      return rows.filter(row => row.fields.some(field => field.field === "title")).map(row => ({ by: row.by, to: row.fields.find(field => field.field === "title")?.to }));
+    }, key);
+    const unproven = changed.find(row => row.to === "Unproven step");
+    const proven = changed.find(row => row.to === "Proven step");
+    deepStrictEqual(unproven?.by, null);
+    deepStrictEqual(proven?.by, { person: "ada", agent: null });
+  });
+
   test("a solo task dialog carries no sign even when its device is not confirmed", async t => {
     const { screen, open, close } = await openBench(t, "");
     const key = (await screen.run(() => detail.make({ title: "Alone task" })))[0] as TaskKey;

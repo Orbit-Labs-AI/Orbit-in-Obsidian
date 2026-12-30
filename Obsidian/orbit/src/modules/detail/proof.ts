@@ -76,4 +76,3 @@ export function recordProofOf(look: Pick<Look, "get" | "deleted" | "wrote">, of:
   }
   return recordProof(recordStamps(look, of, key), { workspace: context.workspace, private: false, identity: proofChecker(context.identity) });
 }
-
