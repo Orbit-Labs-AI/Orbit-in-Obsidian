@@ -340,6 +340,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
   assert.deepEqual(await boardGeometry(".orbit-table-line", ".orbit-table-view"), [])
   const focused = await tableRow(keys.root)
   assert.equal(focused.level, "1")
+  await hand.run(() => { (document.activeElement as HTMLElement | null)?.blur() })
   await shoot("table")
 })
 
@@ -581,7 +582,6 @@ async function sessionMove(x: number, y: number) {
   await stand.app.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
 }
 async function shoot(name: string) {
-  await hand.run(() => { (document.activeElement as HTMLElement | null)?.blur() })
   await sessionMove(2, 2)
   await wait(80)
   await hand.picture(name)
