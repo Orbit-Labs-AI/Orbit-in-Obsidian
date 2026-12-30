@@ -270,6 +270,16 @@ Choose a destination or notes to split or join.
 
 No output.
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed` | The blocks changed. Nothing moved. |
+| `empty` | Select text first, or put the cursor in the paragraph. |
+| `no-headings` | This note has no headings to split at. |
+| `no-note` | There is no such note. |
+| `one-block` | Only one paragraph can be shown at a time. Select just one. |
+
 ### Check interrupted work (`compose.recover`)
 
 At startup Orbit checks both notes and resumes only if the source is unchanged.
