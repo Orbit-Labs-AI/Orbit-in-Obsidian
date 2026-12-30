@@ -308,11 +308,14 @@ shellInstaller(() => {
     assert.deepEqual(tree(target), before, "piped input without a terminal does not confirm");
     assert.deepEqual(leftovers(), []);
 
-    const accepted = await answerInTerminal(argv, "y", { cwd: root, env, trigger: "Install anyway? [y/N]" });
-    assert.equal(accepted.code, 0, accepted.out);
-    assert.match(accepted.out, /team vault \(Tools\/obsidian\/sync\.json\): installing after confirmation\. Check the plugin versions on every device\./);
-    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), "// orbit 0.1.0-dev.24\n");
-    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
-    assert.deepEqual(leftovers(), []);
+    for (const answer of ["y", "  YES  "]) {
+      const acceptedTarget = vault("Team Prompt Accepted " + answer.trim() + answer.length, { plugins: ["other-plugin"], files: { "Notes/keep.md": "keep\n" }, marker: "Tools/obsidian/sync.json" });
+      const accepted = await answerInTerminal([BASH, script, "--offline", release, "--vault", acceptedTarget], answer, { cwd: root, env, trigger: "Install anyway? [y/N]" });
+      assert.equal(accepted.code, 0, accepted.out);
+      assert.match(accepted.out, /team vault \(Tools\/obsidian\/sync\.json\): installing after confirmation\. Check the plugin versions on every device\./);
+      assert.equal(readFileSync(path.join(acceptedTarget, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), "// orbit 0.1.0-dev.24\n");
+      assert.deepEqual(JSON.parse(readFileSync(path.join(acceptedTarget, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+      assert.deepEqual(leftovers(), []);
+    }
   });
 });

@@ -102,8 +102,15 @@ try {
   for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
   const listPath = path.join(plan.config, "community-plugins.json");
   const listStat = await statOrNull(listPath);
-  const enabledList = listStat ? JSON.parse(await readFile(listPath, "utf8")) : [];
-  const orbitEnabled = Array.isArray(enabledList) && enabledList.includes(PLUGIN_ID);
+  let orbitEnabled = false;
+  if (listStat?.isFile() && !listStat.isSymbolicLink()) {
+    try {
+      const enabledList = JSON.parse(await readFile(listPath, "utf8"));
+      orbitEnabled = Array.isArray(enabledList) && enabledList.includes(PLUGIN_ID);
+    } catch {
+      orbitEnabled = false;
+    }
+  }
   if (plan.sharedList) {
     console.log("community-plugins.json was left unchanged because this team shares its plugin list through Orbit Sync.");
     console.log(orbitEnabled ? NEXT_STEP

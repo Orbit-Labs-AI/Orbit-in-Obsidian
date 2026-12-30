@@ -833,7 +833,7 @@ if [[ -n "$team_reason" ]]; then
 "Nothing was changed. A maintainer can pass --team-vault to proceed."
     fi
     team_answer="$(ask "This is a team vault ($team_reason): changing plugins here may affect other members. Install anyway? [y/N] " || true)"
-    if [[ ! "$team_answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]; then
+    if [[ ! "$team_answer" =~ ^[[:space:]]*([Yy]|[Yy][Ee][Ss])[[:space:]]*$ ]]; then
       die "Nothing was changed. A maintainer can pass --team-vault to proceed."
     fi
     warn "team vault ($team_reason): installing after confirmation. Check the plugin versions on every device."
