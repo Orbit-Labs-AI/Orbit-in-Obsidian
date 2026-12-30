@@ -238,6 +238,8 @@ try {
     assert.ok(page.buttons.includes("开始使用"), "first window offers Start: " + JSON.stringify(page.buttons));
     await pressNamed(hand, "Start on the first window", ".orbit-dialog", "开始使用");
     await hand.until("the first window closes", () => !document.querySelector(".orbit-dialog"));
+    await hand.reach("the active view header", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-header") ?? document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body);
+    await hand.key("Escape", "Escape", 27);
 
     await openModuleFold();
     await pressNamed(hand, "start the board module guide", ".workspace-leaf.mod-active", "开始 看板与视图");

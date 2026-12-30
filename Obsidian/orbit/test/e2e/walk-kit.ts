@@ -251,16 +251,24 @@ export async function closeOrbitLayers(hand: Hand): Promise<void> {
 export async function closeAnyModal(hand: Hand): Promise<void> {
   const open = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".modal-container .modal, .modal.mod-settings")].some(one => one.getClientRects().length > 0));
   if (!(await open())) return;
-  const hasClose = await hand.run(() => {
-    const modal = [...document.querySelectorAll<HTMLElement>(".modal-container .modal, .modal.mod-settings")].filter(one => one.getClientRects().length > 0).at(-1);
-    return Boolean(modal && modal.querySelector("button.modal-close-button, button[aria-label='关闭'], button[aria-label='Close'], .modal-close-button"));
-  });
-  if (hasClose) await hand.reach("the close button of Obsidian's modal", modalCloseButton).catch(() => {});
-  for (let turn = 0; turn < 4 && await open(); turn += 1) {
-    await hand.key("Escape", "Escape", 27);
-    await waitFor("Obsidian's modal closes", async () => !(await open()), 2_000).catch(() => {});
+  for (let turn = 0; turn < 6 && await open(); turn += 1) {
+    const found = await hand.run(() => {
+      const modal = [...document.querySelectorAll<HTMLElement>(".modal-container .modal, .modal.mod-settings")].filter(one => one.getClientRects().length > 0).at(-1);
+      if (!modal) return false;
+      const buttons = [...modal.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
+      const pick = buttons.find(one => one.classList.contains("modal-close-button"))
+        ?? buttons.find(one => /^(关闭指南|关闭|Close)$/.test(one.innerText.trim()) || /^(关闭指南|关闭|Close)$/.test(one.getAttribute("aria-label") ?? ""))
+        ?? buttons.find(one => { const r = one.getBoundingClientRect(), m = modal.getBoundingClientRect(); return r.width > 4 && r.width < 48 && r.height > 4 && r.height < 48 && r.top - m.top < 70 && one.innerText.trim().length <= 2; });
+      if (!pick) return false;
+      pick.dataset.orbitWalkClose = "1";
+      return true;
+    });
+    if (found) await hand.reach("the close button of Obsidian's modal", () => document.querySelector<HTMLElement>('[data-orbit-walk-close="1"]')).catch(() => {});
+    else await hand.key("Escape", "Escape", 27);
+    await sleep(150);
+    await hand.run(() => { for (const el of document.querySelectorAll<HTMLElement>('[data-orbit-walk-close="1"]')) delete el.dataset.orbitWalkClose; });
   }
-  if (await open()) assert.equal(await open(), false, "Obsidian's modal closed");
+  await waitFor("Obsidian's modal closes", async () => !(await open()), 6_000);
 }
 
 async function commandPalette(hand: Hand, query: string, exact?: string): Promise<void> {
