@@ -204,7 +204,6 @@ export const Page = component({
   const fold = () => {
     const at = top.current, line = bar.current;
     if (!at || !line?.clientWidth) return;
-    /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
     const phone = ui.host.hands.peek().form === "phone";
     const size = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font}`;
     /** Counted as drawn: folding hides buttons without removing them, so a second call without a change returns here. */
@@ -212,13 +211,15 @@ export const Page = component({
     if (measured === now || writing(at) && measuredSize === size) return;
     measured = now;
     measuredSize = size;
-    if (second.current?.parentElement === line) {
-      at.dataset.turn = at.dataset.fold = "0";
-      line.removeAttribute("data-below");
-      line.toggleAttribute("data-below", phone || cut() || line.scrollWidth > line.clientWidth + 1);
-    } else line.removeAttribute("data-below");
-    narrow(at, bar, "fold", phone ? FOLDS.tools : 0, FOLDS.seek, () => !cut());
-    narrow(at, second, "turn", phone ? TURNS.views : 0, TURNS.views, () => true);
+    const first = phone ? FOLDS.tools : 0, countsOnly = second.current?.parentElement === line;
+    line.removeAttribute("data-below");
+    if (countsOnly) {
+      at.dataset.turn = "0";
+      at.dataset.fold = String(first);
+      line.toggleAttribute("data-below", cut() || line.scrollWidth > line.clientWidth + 1);
+    }
+    narrow(at, bar, "fold", first, FOLDS.seek, () => !cut());
+    narrow(at, second, "turn", phone && !countsOnly ? TURNS.views : 0, TURNS.views, () => true);
     if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
     else title.current!.removeAttribute("tabindex");
   };

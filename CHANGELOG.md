@@ -37,6 +37,10 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - While a received change waits for your decision, its own action is the main one and **Sync now** becomes an icon.
 - Setting up a team workspace keeps the Git address on one line. While Orbit asks who uses a device, no notice repeats the question.
 - When an agent asks for permission, the window names the one change or says how many there are. Each change has its own box and shows what it would do in names and days instead of internal keys. A changed text opens as a comparison in place. **Allow** and **Don’t allow** stay in view while you read, and you can say what to do instead.
+- When adding a memory, use **Add details** to set a start or end date. The dates stay out of the way until you set them.
+- The template picker marks the selected template with a check, aligns blank counts on the right and previews text without Markdown syntax.
+- In a page or dialog search, the same button clears the words first and closes the field when it is empty, just like Escape.
+- **Why this file section?** and the messages shown when dragging files use the current pane name.
 
 ### Fixed
 
@@ -49,6 +53,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window.
 - Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window. Closing a second window no longer causes errors from pending timers.
 - When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
+- The citation dialog keeps its search label for screen readers without repeating it above the field.
+- The Guide no longer offers a help button that leads back to itself.
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
