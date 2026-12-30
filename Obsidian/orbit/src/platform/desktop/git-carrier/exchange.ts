@@ -265,8 +265,9 @@ export class Exchange {
     for (const cut of this.#cuts) cut.abort();
     this.#is.folder.clearOwnPolicy();
     this.#refresh = true;
+    const synced = !this.#started && this.#guard !== undefined && this.#generation === this.#guard.generation;
     this.#is.ignoresChanged();
-    if (this.#guard) this.#generation = this.#guard.generation;
+    if (synced && this.#guard) this.#generation = this.#guard.generation;
   }
 
   async acceptOwnExclude(write: PrivateExcludeWrite): Promise<number | null> {

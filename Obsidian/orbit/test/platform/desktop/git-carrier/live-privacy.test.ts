@@ -360,3 +360,41 @@ test("a live ask after an aborted caller gets the real answer instead of the abo
     wrapper.restorePath();
   }
 });
+
+test("a guard rule change landing with an ignore invalidation after judging prevents the judged batch from being pushed", async t => {
+  const s = await shared(t, { "Plan.md": "old\n", ".gitignore": "*.secret\n" });
+  let generation = 0, judged = 0;
+  const privatePaths = new Set<string>();
+  const guard: Guard = {
+    ...simpleGuard,
+    get generation() { return generation; },
+    ignoresChanged() { generation++; },
+    privacy: (path, ignored) => privatePaths.has(path) ? "private" : simpleGuard.privacy(path, ignored),
+    going: async (files, signal, logs) => {
+      if (files.some(file => file.path === "Plan.md" && !file.gone)) judged++;
+      return simpleGuard.going(files, signal, logs);
+    },
+  };
+  let leave = false, invalidate = () => {};
+  const a = await s.add("A", { guard, passed(step) {
+    if (!leave || step !== "built") return;
+    leave = false;
+    privatePaths.add("Plan.md");
+    generation++;
+    invalidate();
+  } });
+  invalidate = () => a.carrier.touched(".gitignore");
+  await a.now();
+  await a.write("Plan.md", "pending\n");
+  leave = true;
+  await a.now();
+  assert.equal(judged, 1);
+  assert.equal(await s.there("Plan.md"), "old", "the judged batch is not pushed after the rule change");
+  assert.equal(a.carrier.state.phase, "paused");
+  assert.equal(a.carrier.state.says?.en, "Sync protection changed. Orbit will check the files again");
+  a.carrier.online();
+  await a.now();
+  assert.equal(judged, 2, "the batch is judged again under the new rule");
+  assert.equal(await s.there("Plan.md"), "old", "the newly private file stays off the remote");
+  assert.equal(a.carrier.place("Plan.md")?.why, "unknown");
+});
