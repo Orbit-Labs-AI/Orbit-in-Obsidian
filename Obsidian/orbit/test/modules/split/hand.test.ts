@@ -559,6 +559,7 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     t.after(() => mounted.end());
     dom.flushFrames();
 
+    assert.ok(doc.querySelector(".orbit-list-line .orbit-sentence-pattern .orbit-editable-word"), "the pane name stands in a sentence, so it begins where its description does");
     const button = (text: string) => [...doc.querySelectorAll("button")].find(btn =>
       [btn.textContent, btn.getAttribute("aria-label"), btn.title].some(value => value?.includes(text)));
     const labelled = (text: string) => [...doc.querySelectorAll("button")].find(btn =>
