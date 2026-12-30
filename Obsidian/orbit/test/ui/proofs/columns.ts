@@ -76,10 +76,10 @@ export const columns: readonly Proof[] = [
     await screen.click(await screen.at(".orbit-path-step", 1));
     assert.deepEqual(await screen.run(log), ["open whole"]);
   } },
-  { name: "on a card the way down runs on as one text, set as closely as its other lines, and on a phone a card shows no more-sign and only the chosen column has a line", async run({ screen }) {
+  { name: "a card keeps the project and parent together on one line with an ellipsis; on a phone only the chosen column has a line", async run({ screen }) {
     const stand = (width: number) => {
       orbit.clear();
-      const rows = [{ id: "top", lane: "b", of: undefined }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
+      const rows = [{ id: "root", lane: "b", of: undefined }, { id: "top", lane: "b", of: "root" }, { id: "part", lane: "a", of: "top" }, { id: "alone", lane: "a", of: undefined }];
       orbit.stand("cards", () => orbit.columns({
         label: ["看板", "Board"], place: "cards", empty: ["空", "Empty"], rows, id: row => row.id, name: row => row.id === "top" ? "交付《长江口海岸候鸟手册》第一版给印厂" : "定稿第三章", parent: row => row.of ?? null, lane: row => row.lane, onOpen: () => {}, onMove: () => {},
         group: () => "guide", groups: [{ id: "guide", name: ["长江口海岸候鸟手册的全部附录", "Guide to migratory birds"] }], more: () => ["等“封面用哪种纸？”完成", "Waits for the paper"],
@@ -91,15 +91,64 @@ export const columns: readonly Proof[] = [
     await screen.run(stand, 560);
     await screen.rest(80);
     const wide = await screen.run(() => {
-      const card = document.querySelector<HTMLElement>('[data-id="part"]')!, steps = [...card.querySelectorAll<HTMLElement>(".orbit-path-step")].map(one => [...one.getClientRects()]);
-      return { steps: steps.length, on: Math.abs(steps[1]![0]!.top - steps[0]!.at(-1)!.top) < 2, left: Math.abs(steps[1]!.at(-1)!.left - steps[0]![0]!.left) < 2, lines: steps[1]!.length, high: getComputedStyle(card.querySelector(".orbit-path-step")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight && getComputedStyle(card.querySelector(".orbit-columns-quiet")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight };
+      const card = document.querySelector<HTMLElement>('[data-id="part"]')!, steps = [...card.querySelectorAll<HTMLElement>(".orbit-path-step")], [first, second] = steps;
+      return { steps: steps.length, on: Math.abs(second!.getBoundingClientRect().top - first!.getBoundingClientRect().top) < 2, ellipsis: steps.some(step => step.scrollWidth > step.clientWidth && getComputedStyle(step).textOverflow === "ellipsis"), lines: second!.getClientRects().length, high: getComputedStyle(first!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight && getComputedStyle(card.querySelector(".orbit-columns-quiet")!).lineHeight === getComputedStyle(card.querySelector(".orbit-columns-main")!).lineHeight };
     });
-    assert.ok(wide.steps === 2 && wide.on && wide.left && wide.lines > 1 && wide.high, JSON.stringify(wide));
+    assert.ok(wide.steps === 2 && wide.on && wide.ellipsis && wide.lines === 1 && wide.high, JSON.stringify(wide));
+    await screen.click(await screen.at('[data-id="part"] .orbit-path-more'));
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelectorAll('[data-id="part"] .orbit-path-step').length), 3);
     await screen.size(390, 800, true);
     await screen.run(stand, 334);
     await screen.rest(80);
     const narrow = await screen.run(() => ({ more: document.querySelectorAll(".orbit-columns-line > .orbit-unfolding-action").length, high: Math.round(document.querySelector('[data-id="alone"]')!.getBoundingClientRect().height), bar: getComputedStyle(document.querySelector(".orbit-columns-tabs")!).scrollbarWidth }));
     assert.ok(narrow.more === 0 && narrow.bar === "none" && narrow.high < 100, JSON.stringify(narrow));
+  } },
+  { name: "swimlanes share the strips of columns; one line gives up the person before the day, and a finger opens a card or its menu, never both", async run({ screen }) {
+    const show = (width: number, swim: boolean) => {
+      orbit.clear();
+      const rows = ["Alexander Hoffmann-Lindqvist", "AlphainO 长江口海岸候鸟手册校对助手"].map((who, i) => ({ id: String(i), who })), log: string[] = [];
+      Object.assign(window, { held: { log } });
+      orbit.stand("lanes", () => orbit.columns({
+        label: ["看板", "Board"], place: "lanes", empty: ["空", "Empty"], rows, id: r => r.id, lane: () => "1",
+        name: r => r.id === "0" ? "Check the winter plumage and the tide and time of every photograph in the shorebird guide before sending the proofs" : "Pneumonoultramicroscopicsilicovolcanoconiosis",
+        lanes: Array.from({ length: 6 }, (_, i) => ({ id: String(i), name: ["状态", "Status"] as const })),
+        ...swim && { bands: [{ id: "high", name: ["高", "High"] as const }], band: () => "high" },
+        facts: [
+          { id: "who", name: ["人", "Who"], width: 132, draw: r => orbit.h(orbit.EditableWord, { name: ["人", "Who"], value: [r.who, r.who], change: { turn() {} } }) },
+          { id: "priority", name: ["优先级", "Priority"], width: 84, end: true, draw: () => "High" },
+          { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => "1 day overdue" },
+        ], onMove() {}, onOpen: r => { log.push(r.id); },
+      }), `width:${width}px;height:600px;overflow:auto`);
+    };
+    const read = () => {
+      const root = document.querySelector<HTMLElement>(".orbit-columns")!, band = root.querySelector(".orbit-columns-band-head"), first = root.querySelector(".orbit-columns-name")!.getBoundingClientRect();
+      return {
+        strips: root.querySelectorAll(".orbit-columns-strip").length, fits: root.scrollWidth <= root.clientWidth && [...root.querySelectorAll(".orbit-columns-strip")].every(s => s.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1),
+        clear: !band || band.getBoundingClientRect().bottom <= first.top && root.scrollTop === 0,
+        dots: root.querySelectorAll(".orbit-columns-line .orbit-unfolding-action").length,
+        facts: [...root.querySelectorAll<HTMLElement>(".orbit-columns-main")].map(line => {
+          const cells = [...line.querySelectorAll<HTMLElement>(".orbit-columns-fact")], who = cells[0]!, day = cells.at(-1)!;
+          return { count: cells.length, height: line.clientHeight, ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: day.scrollWidth <= day.clientWidth && day.getBoundingClientRect().right <= line.getBoundingClientRect().right + 1 };
+        }),
+      };
+    };
+    const seen = [];
+    for (const [width, swim] of [[590, false], [590, true], [334, true]] as const) {
+      await screen.size(width + 56, 800, width === 334);
+      await screen.run(show, width, swim);
+      await screen.rest(80);
+      seen.push(await screen.run(read));
+    }
+    const at = await screen.run(middle, '[data-id="0"] .orbit-columns-name');
+    await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(40);
+    assert.deepEqual(await screen.run(log), ["0"]);
+    await screen.touch("touchStart", at); await screen.rest(450); await screen.touch("touchEnd"); await screen.rest(50);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-layer[data-kind=popover]")?.textContent?.includes("移到…")));
+    await screen.key("Escape");
+    assert.deepEqual(await screen.run(log), ["0"]);
+    assert.deepEqual(seen.map(one => one.strips), [5, 5, 0]);
+    assert.ok(seen[2]!.dots === 0 && seen.every(one => one.clear && one.fits && one.facts.length === 2 && one.facts.every(f => f.count === 3 && f.height < 28 && f.ellipsis && f.day)), JSON.stringify(seen));
   } },
   { name: "while a card is carried, what the drop means is said at the pointer; a refused one changes nothing, a strip takes it too, Escape puts it back", async run({ screen }) {
     await start(screen, rows);

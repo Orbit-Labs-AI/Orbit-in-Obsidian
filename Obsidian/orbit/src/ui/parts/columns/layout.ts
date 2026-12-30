@@ -22,13 +22,15 @@ export type Card<T> = {
   readonly high: number;
 };
 
+type Shape<T> = Pick<Entries<T>, "rows" | "id" | "name" | "parent"> & { readonly band?: ((row: T) => string) | undefined };
+
 const wide = (text: string) => { let sum = 0; for (const sign of text) sum += sign.codePointAt(0)! > 0x2e7f ? 1 : 0.54; return sum; };
 const lines = (text: string, most: number) => Math.min(most, Math.max(1, Math.ceil(wide(text) / (TRACK - 2))));
 const same = <T>(a: readonly Part<T>[], b: readonly Part<T>[]) => a.length === b.length && a.every((part, at) => part.row === b[at]!.row && part.id === b[at]!.id && part.depth === b[at]!.depth);
 
 /** The columns with their cards. Every row stands on exactly one card; a card that has not changed is the same object as before. */
-export function families<T>({ rows, id, name, parent }: Pick<Entries<T>, "rows" | "id" | "name" | "parent">, laneOf: (row: T) => string, before: ReadonlyMap<string, Card<T>> = new Map()): ReadonlyMap<string, readonly Card<T>[]> {
-  const keys = keysOf(rows, id), at = new Map(keys.map((key, index) => [key, index])), lanes = rows.map(laneOf), above = rows.map(row => parent?.(row) ?? null), below = new Map<number, number[]>();
+export function families<T>({ rows, id, name, parent, band }: Shape<T>, laneOf: (row: T) => string, before: ReadonlyMap<string, Card<T>> = new Map()): ReadonlyMap<string, readonly Card<T>[]> {
+  const keys = keysOf(rows, id), at = new Map(keys.map((key, index) => [key, index])), lanes = rows.map(laneOf), bands = band && rows.map(band), above = rows.map(row => parent?.(row) ?? null), below = new Map<number, number[]>();
   /** The index of what a row is a part of, if that is among the rows and leads out of the circle. */
   const over = above.map((whole, index) => { const found = whole === null ? undefined : at.get(whole); return found === undefined || found === index ? -1 : found; });
   const rooted = new Uint8Array(rows.length);
@@ -39,14 +41,15 @@ export function families<T>({ rows, id, name, parent }: Pick<Entries<T>, "rows" 
     if (up >= 0 && rooted[up] === 1) over[way.at(-1)!] = -1;
     for (const one of way) rooted[one] = 2;
   }
-  over.forEach((whole, index) => { if (whole >= 0 && lanes[whole] === lanes[index]) { const list = below.get(whole); if (list) list.push(index); else below.set(whole, [index]); } });
+  const together = (index: number, whole: number) => whole >= 0 && lanes[whole] === lanes[index] && bands?.[whole] === bands?.[index];
+  over.forEach((whole, index) => { if (together(index, whole)) { const list = below.get(whole); if (list) list.push(index); else below.set(whole, [index]); } });
 
   const part = (index: number, depth: number): Part<T> => ({ id: keys[index]!, row: rows[index]!, depth });
   const result = new Map<string, Card<T>[]>(), cards = new Map<string, number[]>(), order: (readonly [key: string, lane: string])[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const whole = over[index]!, lane = lanes[index]!;
-    if (whole >= 0 && lanes[whole] === lane) continue;
-    const key = above[index] === null || above[index] === keys[index] ? `${lane}\n\n${keys[index]}` : `${lane}\n${above[index]}`, tops = cards.get(key);
+    if (together(index, whole)) continue;
+    const key = above[index] === null || above[index] === keys[index] ? `${lane}\n\n${keys[index]}` : `${lane}\n${above[index]}\n${bands?.[index] ?? ""}`, tops = cards.get(key);
     if (tops) tops.push(index); else { cards.set(key, [index]); order.push([key, lane]); }
   }
   for (const [key, lane] of order) {
@@ -66,7 +69,7 @@ export function families<T>({ rows, id, name, parent }: Pick<Entries<T>, "rows" 
 
 /** Deduplicates declared lanes, sends rows with unknown lanes to the catch-all lane, and appends `other` if needed. */
 export function arrange<T, L extends { readonly id: string }>(
-  shape: Pick<Entries<T>, "rows" | "id" | "name" | "parent">,
+  shape: Shape<T>,
   declared: readonly L[],
   laneOf: (row: T) => string,
   other: L,

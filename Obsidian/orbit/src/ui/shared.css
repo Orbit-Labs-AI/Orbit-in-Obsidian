@@ -600,6 +600,9 @@
   .orbit-table-words,
   .orbit-table-cell,
   .orbit-columns-ghost-name,
+  .orbit-columns-band-head > .orbit-columns-title,
+  .orbit-columns-quiet > .orbit-columns-fact,
+  [data-inline-facts="card"] > span,
   .orbit-columns-fact-name,
   .orbit-list-fact-name,
   .orbit-step-rows-fact-name,
@@ -608,6 +611,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  [data-inline-facts="card"] > [data-end] {
+    flex: none;
+  }
+
+  [data-inline-facts="card"] > span > .orbit-editable-word {
+    margin-inline: calc(-1 * var(--orbit-air));
   }
 
   .orbit-columns-none,

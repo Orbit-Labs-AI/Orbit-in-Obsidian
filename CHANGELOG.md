@@ -108,6 +108,8 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 #### Board, inbox and comments
 
+- Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+
 - The ribbon shows only the board, AlphainO and the inbox with its count. GitHub and export are in the menus and the command palette.
 - The menu at the title of the board lists views, projects and the other pages, and **More** holds the actions for the open view. Decisions have one entry, which leads to their table and columns.
 - Beside the views of the [board](docs/guide/board.md) stand the counts that need attention, such as **Overdue** and **Waiting**; press one to see only those. The columns of **Table** can be resized, and `/` opens the search.
