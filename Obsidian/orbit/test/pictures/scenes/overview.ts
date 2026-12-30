@@ -33,6 +33,13 @@ export default async function overview(stage: Stage): Promise<void> {
   last.end();
   await stage.hand.until("the answer", (chat: string, words: string) => document.querySelector<HTMLElement>(chat)?.innerText.includes(words), CHAT, tell("还不能写成定论", "Not proven yet"));
   await stage.still();
+  const follow = await stage.followUp(tell("C3 变了吗？", "Did C3 change?"));
+  const reply = tell("没有。187 降到 180 只少 3.7%，在允许的 5% 之内。", "No. 187 to 180 is 3.7% less, within the 5% we allow.");
+  follow.say(reply);
+  follow.end();
+  await stage.hand.until("the answer about C3", (chat: string, reply: string) =>
+    document.querySelector<HTMLElement>(chat)?.innerText.includes(reply), CHAT, reply);
+  await stage.still();
   const needed = 640 + await stage.hidden(CHAT);
 
   await stage.board("list", { filters: { project: [project] } });
