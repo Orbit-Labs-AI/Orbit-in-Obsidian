@@ -343,7 +343,7 @@ export class Triggers extends EditorSuggest<Row> {
         orbitField?: true;
         shape?: Shape;
         sends?: boolean;
-        asksAgents?: boolean;
+        asksAgents?: Asking["asksAgents"];
         signal?: AbortSignal;
       } | null;
     }).activeEditor;
@@ -353,7 +353,7 @@ export class Triggers extends EditorSuggest<Row> {
         main,
         ...(owner.signal ? { signal: owner.signal } : {}),
         at: owner.orbitField
-          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false, ...owner.asksAgents && { asksAgents: true } }
+          ? { where: owner.shape ?? "short", note: owner.path ?? "", sends: owner.sends ?? false, ...owner.asksAgents && { asksAgents: owner.asksAgents } }
           : { where: "note", note: owner.file?.path ?? "", sends: false },
       };
     }

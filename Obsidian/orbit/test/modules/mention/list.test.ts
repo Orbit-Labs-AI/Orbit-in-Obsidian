@@ -87,6 +87,12 @@ test("the @ list and Send line distinguish names by owner or device, never by an
     assert.deepEqual(await rows(team), ["EchoAda · Agent", "EchoBea · Agent"]);
     const remote = { ...team[0]!, name: "Ada/Echo", place: { agent: "agent:echo", person: "person:a", device: "device:a", key: "key:a", name: "Echo", on: "Studio", mine: false } };
     assert.deepEqual(await rows([remote]), ["EchoAda’s agent · Studio · ready"]);
+    const { list, asking } = await listed([alphaino, remote]);
+    const inNote = await list.find({ ...asking(""), where: "note", sends: false });
+    assert.equal(inNote[1]?.is, "agent", "a note offers the colleague after my own agent");
+    const picked = choiceOf(list.value!(inNote[1]!)!);
+    assert.equal(picked?.wish.at?.key, remote.place.key);
+    assert.equal(picked?.ask, true);
     assert.doesNotMatch((await rows([{ ...remote, owner: "person:a", place: { ...remote.place, name: "agent:echo" } }])).join(""), /person:|agent:/);
     assert.deepEqual(await rows(solo), ["EchoStudio · Agent", "EchoTablet · Agent"]);
     assert.deepEqual(nameOf(team, team[1]!.agent), ["Echo（Bea）", "Echo (Bea)"]);

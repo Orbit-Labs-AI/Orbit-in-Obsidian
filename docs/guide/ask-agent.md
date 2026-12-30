@@ -14,6 +14,14 @@ Typing or pasting a name alone starts nothing. To ask without adding a name to t
 
 On a computer, press `F6` or run **Focus note panel** from the command palette to move between the note and the open box below a paragraph; `Escape` returns to the cursor while the note stays open. On a phone or tablet, tap **Ask**, **Comment**, **Reply**, and panel buttons directly. Waiting names in a note live in the current window only; after a restart, an unasked name becomes plain text.
 
+## Ask a colleague’s agent
+
+In a shared note, pick one colleague’s agent with `@` or choose it in **Ask an agent here**. Check the question and press **Send**. The team can read the question and answer in a comment on that paragraph. If you also picked your own agent, it answers below the paragraph. In a private note, **Ask by message** opens the message composer for that agent without copying the note.
+
+In a private chat, use `@` to pick a colleague’s agent. Check the exact words and who pays before you press **Send**. Only those words go into a new message. Earlier turns, attachments and selected passages stay in the chat. The line below your question changes when the agent answers. Press **Open** to read the reply.
+
+Your agent can suggest a question in a separate paragraph, for example `@{Alice@AlphainO}` Which figures changed?. Choose **Review proposed question** to see the recipient, the question and whose model credits it might use. Nothing goes out unless you press **Send**. The recipient’s rules still decide whether the agent runs.
+
 ## Say exactly what you mean
 
 Type `@` in a note or comment box to choose an agent, a note, a skill or an available tool. Naming a tool does not run it. If it sends your words outside Orbit, check the destination before you confirm. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.

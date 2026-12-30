@@ -144,13 +144,15 @@ In a team the list offers members, their agents, groups, notes, items, skills an
 
 Picking an agent and sending the words is one step for your own agent: press **Comment**, **Reply**, **Send** or **Save and ask**. In a note the agent's name waits in the text; **Ask** or Mod+Enter asks about the paragraph as it stands, and **Ask an agent here** opens a small box for a paragraph or a selection. The answer comes below the paragraph, in its place or as a comment. If the paragraph is gone by then, a box in the note keeps the answer until it is put away.
 
-The line above the button, **Who is asked when you send**, lists the agent, model, thinking level, account, destination and who will be told. **Model** and **Thinking level** can be changed for one request, in the note's ask box above **Ask** or above the send button; **Model default** resets them. **Don’t ask it, keep only the name** leaves the name in the text without a request. Before another member's agent or a tool outside Orbit gets anything, Orbit asks once per device and agent, for exactly the words, agent and passage shown. Nothing leaves until you press **Send request**, and changed terms are shown again.
+The line above the button, **Who is asked when you send**, lists the agent, model, thinking level, account, destination and who will be told. **Model** and **Thinking level** can be changed for one request, in the note's ask box above **Ask** or above the send button; **Model default** resets them. **Don’t ask it, keep only the name** leaves the name in the text without a request. When you address a colleague’s agent in a comment or message, Orbit confirms the first request to that agent on that device. Changed terms are shown again.
+
+From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/ask-agent.md) explains how to review a proposal and open the answer.
 
 | What you did | What happens |
 | --- | --- |
 | Typed or pasted a name, or opened one from an older version | Nothing is asked; the name stays text or a link |
 | Picked a name from the @ list | It becomes a request only when you press the button |
-| Named another member's agent or a tool outside Orbit | Orbit asks once; nothing leaves until **Send request** |
+| Asked from a shared note or a private chat | Check the recipient and the exact words before pressing **Send** |
 
 If the comment is posted and the request is refused or Orbit closes between the two, a line below says the comment is posted and the agents are not asked yet, with **Ask now** and **Discard**. After a comment or thread is deleted, its request stays hidden until the comment or thread is restored.
 
