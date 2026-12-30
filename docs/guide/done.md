@@ -18,7 +18,7 @@ Choose **Mark everything as seen** to clear the marks immediately. They also cle
 
 ## Where the entries come from
 
-Even without Git, this device logs which notes were created, changed, moved or deleted, when and from where. It keeps no note text and retains up to 10,000 entries over the last 120 days you used Obsidian. On a computer with Git and a vault repository, Git history can fill in earlier changes.
+Even without Git, this device logs which notes were created, changed, moved or deleted, when and from where. It keeps no note text and retains up to 10,000 entries over the last 120 days you used Obsidian. On a computer with Git and a vault repository, Git history can fill in earlier changes. If Git is slow, Activity shows local entries first. If the read times out, choose **Try again**.
 
 At startup Orbit uses file times to detect edits made while Obsidian was closed. “Outside Orbit” means Orbit didn’t see the edit. It doesn’t identify the program or prove that an agent wrote it.
 

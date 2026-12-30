@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { listActivity, markSeen, type Listed } from "../../../src/contracts/activity.ts";
 import { vaultHistory, type VaultCommit, type VaultHistory } from "../../../src/contracts/services.ts";
 import { offer, Refusal, type Of, type Origin, type Setup } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { documentEntry, sharedRegister, VaultDevice } from "../document/harness.ts";
-import { activity, DAY, HOUR } from "./fixture.ts";
+import { activity, activityPage, DAY, HOUR } from "./fixture.ts";
 
 const quick = { timeout: 45_000 }, sync: Origin = { is: "carrier" }, typed: Origin = { is: "typed" };
 interface Was { readonly path: string; readonly was?: string; readonly before?: string; readonly after?: string }
@@ -137,6 +138,51 @@ test("what came in is told once: by whoever committed it, as his own other devic
   assert.deepEqual(told(lines).sort(), [["git:Bo", "Edited", "Bo.md", "others"], ["gh-ada", "Edited", "Mine.md", "mine"], ["gh-ada", "Edited", "Mine, long ago.md", "mine"], [null, "Edited", "Phone.md", "away"]].sort());
   assert.ok(lines.every(one => one.fresh), "Bo wrote it before the last visit, but it has come only now");
   assert.deepEqual(told((await list({ git: false })).lines).map(one => one[3]), ["away", "away", "away", "away"], "without Git this device says what it knows");
+});
+
+async function slowGit(t: TestContext) {
+  const { world, orbit, git, files, rest } = await repository(true, (git, now) => {
+    git.add("c1", now - DAY, "Bo", { path: "Tides.md", after: "one" });
+  });
+  const author = Promise.withResolvers<VaultCommit["author"] | null>();
+  t.mock.method(git.service, "self", () => author.promise);
+  files.edit("Harbour.md", "x", sync);
+  await rest();
+  const dom = domHost(), end = new AbortController();
+  t.after(async () => { author.resolve(null); end.abort(); dom.dispose(); await world.finish(orbit.close()); });
+  const show = await activityPage(world, orbit, dom, end.signal);
+  const pending = (await show()).textContent!;
+  assert.match(pending, /Harbour/);
+  assert.match(pending, /Git is still being read/);
+  assert.doesNotMatch(pending, /Activity could not be read|the callback is over|Tides/);
+  return { world, show, git, author };
+}
+
+test("the open Activity page keeps local records visible until slow Git history joins them", { ...quick, tags: ["activity.delivery-retry"] }, async t => {
+  const { show, git, author } = await slowGit(t);
+  author.resolve(null);
+  const complete = (await show()).textContent!;
+  assert.match(complete, /Harbour/);
+  assert.match(complete, /Tides/);
+  assert.doesNotMatch(complete, /still being read|could not be read/);
+  assert.deepEqual([git.count.head, git.count.commits], [2, 1]);
+});
+
+test("the open Activity page offers a retry instead of saying Git is still loading after the final wait", { ...quick, tags: ["activity.delivery-retry"] }, async t => {
+  const { world, show, git, author } = await slowGit(t);
+  await world.run(world.now + 11_000);
+  const el = await show(), stopped = el.textContent!;
+  assert.match(stopped, /Harbour/);
+  assert.doesNotMatch(stopped, /still being read|the callback is over/);
+  assert.match(stopped, /Git.*timed out/);
+  assert.equal(git.count.head, 2);
+  const retry = [...el.querySelectorAll("button")].find(button => button.textContent === "Try again");
+  assert.ok(retry);
+  author.resolve(null);
+  retry.click();
+  const recovered = (await show()).textContent!;
+  assert.match(recovered, /Tides/);
+  assert.doesNotMatch(recovered, /timed out|still being read|could not be read/);
 });
 
 test("Git that fails is named, and what this device has noted stands there all the same", { ...quick, tags: ["activity.delivery-retry"] }, async () => {
