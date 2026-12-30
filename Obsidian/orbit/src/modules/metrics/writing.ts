@@ -1,6 +1,6 @@
 import { countKey, type DayCount, type MetricId, type NoteDay } from "../../contracts/metrics.ts";
 import type { Day } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
+import { creditedAuthor, type CreditContext } from "../../shared/record-credit.ts";
 import { addDays } from "../../shared/day.ts";
 import type { HereDays } from "./here.ts";
 import type { writingConsent } from "./population.ts";
@@ -8,6 +8,7 @@ import type { Amounts } from "./score.ts";
 import { addWords, sizeOf } from "./update.ts";
 
 export interface Scope {
+  credit: CreditContext;
   me: string;
   who: string;
   device: string;
@@ -50,7 +51,7 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
   if (note.is === "deleted") add(values, "metrics.deleted-notes", n);
 }
 
-function entries(records: Iterable<DayCount>, { me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
+function entries(records: Iterable<DayCount>, { credit, me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
   const consented = (person: string | null, day: Day, madeAt?: string, since?: string) => {
     if (person !== null && person === me && who === me) return true;
@@ -85,8 +86,8 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, consent, 
   }
   for (const row of records) {
     if (!row.day || replaced.has(row.count)) continue;
-    const person = authorOf(row.$.made)?.person;
-    if (!person && (row.from !== "old" || who !== "everyone" || row.$.private)) continue;
+    const person = creditedAuthor(row.$.made, row.$.last, { ...credit, private: row.$.private })?.person;
+    if (!person && (row.from !== "old" || row.$.made.by?.person || who !== "everyone" || row.$.private)) continue;
     if (row.$.private && (!allow || person !== me || who !== me)) continue;
     if (!consented(person ?? null, row.day, row.$.made?.at ?? undefined, row.since ?? undefined)) continue;
     out.push({ ...row, person: person ?? "", day: row.day });
