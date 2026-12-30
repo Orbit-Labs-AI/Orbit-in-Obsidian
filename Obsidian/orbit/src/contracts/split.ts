@@ -817,8 +817,8 @@ export const settingShowRecords = setting({
   id: "split.show-records", feature: "split.hidden-items", agent: "may",
   type: flag(), normal: false, for: "device", level: "advanced",
   at: "files/file-list-more", order: 25,
-  name: { zh: "显示 Orbit 记录文件夹", en: "Show Orbit's folder of records" },
-  what: { zh: "任务、评论、决策和设置保存在 Orbit 的记录文件夹中，由 Orbit 读写，请勿手动修改。", en: "Tasks, comments, decisions and settings are kept in the folder Orbit-Ob. Orbit reads and writes them; please don't change them by hand." },
+  name: { zh: "显示 Orbit 的记录文件夹", en: "Show Orbit's folder of records" },
+  what: { zh: "任务、评论、决策和设置保存在 Orbit-Ob 文件夹中，由 Orbit 读写，请勿手动修改。", en: "Tasks, comments, decisions and settings are kept in the folder Orbit-Ob. Orbit reads and writes them; please don't change them by hand." },
   says: {
     on: { zh: "这台设备的文件列表{显示} Orbit 的记录文件夹。", en: "On this device, the file list {shows} Orbit's folder of records." },
     off: { zh: "这台设备的文件列表{不显示} Orbit 的记录文件夹。", en: "On this device, the file list {hides} Orbit's folder of records." },
