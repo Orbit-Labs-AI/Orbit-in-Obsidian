@@ -139,6 +139,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 ### Fixed
 
+- Phone dialogs show one or two tools beside the title unless the title is an editable field.
 - If a list would open with only folded headings, it shows the first group you have not closed yourself.
 - Today and List keep a task on one line when only its default status, date placeholder or normal priority would wrap.
 - [Link cards](docs/guide/cards.md) load behind a proxy and in networks with fake-IP addresses, which dev.23 refused. Links to private addresses are still refused.

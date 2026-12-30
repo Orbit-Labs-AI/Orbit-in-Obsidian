@@ -258,6 +258,29 @@ export const dialog: readonly Proof[] = [
     await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
+  { name: "one or two phone tools stand beside a plain title, not a field or a third tool", async run({ screen }) {
+    await screen.size(390, 844, true);
+    for (const [count, field] of [[1, false], [2, false], [3, false], [1, true]] as const) {
+      await screen.run((count: number, field: boolean) => {
+        orbit.clear();
+        orbit.wear("orbit-dark", "16");
+        orbit.stand("tools", () => null);
+        orbit.openDialog(orbit.grounds.get("tools")!, orbit.lives.get("tools")!, {
+          key: "proof-tools", title: [count === 2 ? "核对平原候鸟调查的全部野外记录，附每个观测点的潮汐变化和未确认记录" : "插入文献引用", "Insert citation"], start: {},
+          ...field && { heading: () => orbit.createElement("input", { value: "核对参考文献" }) },
+          tools: () => ["circle-help", "search", "ellipsis"].slice(0, count).map(id => ({ id, icon: id, label: [id, id] as const, onPress: () => {} })),
+          draw: () => orbit.createElement("p", {}, "从文献列表中选择一条引用。"),
+        });
+      }, count, field);
+      await screen.rest(100);
+      const head = await screen.run(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const title = box(".orbit-dialog-title"), close = box(".orbit-dialog-controls > button"), tool = box(".orbit-dialog-tools button");
+        return { inline: tool.top < title.bottom && tool.right <= close.left && tool.left >= title.right, below: tool.top >= title.bottom, visible: document.querySelectorAll('.orbit-dialog-tools button[data-words="row"]').length };
+      });
+      assert.ok(head.visible === count && (field || count >= 3 ? head.below : head.inline), JSON.stringify({ count, field, head }));
+    }
+  } },
   { name: "Close stands beside the first line of a long title and ends where the content ends", async run({ screen }) {
     for (const [width, height, touch] of [[1000, 800, false], [360, 760, true]] as const) {
       await screen.size(width, height, touch);
