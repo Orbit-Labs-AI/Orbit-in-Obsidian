@@ -401,7 +401,9 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `search.files` | Search the words in attachments | Tablet, Phone | Another way | found by name, and one file of up to 20 MB is read when it is asked for; a computer searches inside all |
+| `search.files` | Search the words in attachments | Linux | Another way | found by name, and picture and scanned-page words are not read locally on Linux; macOS and Windows computers read them on the computer |
+| `search.files` | Search the words in attachments | Tablet, Phone | Another way | phones and tablets do not read words inside pictures or scanned PDF pages locally; pictures and scanned pages are found by name only, and one PDF of up to 20 MB can still show its embedded text when excerpts are asked for |
+| `search.files` | Search the words in attachments | Windows | Another way | Windows OCR reads words only in language packs installed for Windows text recognition and WebP or HEIC pictures also need their Windows codecs; anything it cannot read is found by name and search says so |
 | `search.keep-up` | Search keeps up with changes | Tablet, Phone | Another way | it reads when somebody searches, not at the start, and lets go two minutes later |
 | `search.magnifier` | The magnifier opens Orbit's search | Phone | Another way | the search stands in the left drawer, without a hotkey |
 | `search.meaning` | Find by meaning | Tablet, Phone | Not available | vectors take more memory than a phone gives; words, names and pinyin are searched there |
