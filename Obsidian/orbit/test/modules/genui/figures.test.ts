@@ -69,6 +69,12 @@ test("genui.numbers and genui.chart refuse metrics without a name source", { tag
   }
 });
 
+test("a Chinese label keeps a space beside a name in Latin letters and none beside a Chinese one", { tags: ["genui.numbers"] }, () => {
+  const table = { columns: ["月份", "B2 岩礁", "Reef B2"], rows: [["三月", "12", "4"], ["四月", "37", "6"]] };
+  const said = JSON.stringify(shown("numbers: 潮位\nshow: latest B2 岩礁, sum of B2 岩礁, sum of Reef B2, latest 月份", table, "zh"));
+  for (const label of ["最近 B2 岩礁", "B2 岩礁合计", "Reef B2 合计", "最近月份"]) assert.ok(said.includes(`"${label}"`), `${label}: ${said}`);
+});
+
 test("a tap reads the middle value and a heading jumps to its line", { tags: ["genui.chart", "genui.numbers", "genui.contents"] }, async t => {
   const files = await serve();
   t.after(() => files.close());
