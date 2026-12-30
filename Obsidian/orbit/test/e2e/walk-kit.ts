@@ -325,8 +325,8 @@ function offlineEnv(): NodeJS.ProcessEnv {
 }
 
 async function buildRelease(root: string): Promise<BuiltRelease> {
-  const packageDir = join(root, "package");
-  writePlugin(packageDir, await buildPlugin(packageRoot));
+  const packageDir = process.env.ORBIT_APP_BUILD ?? join(root, "package");
+  if (!process.env.ORBIT_APP_BUILD) writePlugin(packageDir, await buildPlugin(packageRoot));
   const raw = JSON.parse(readFileSync(join(packageDir, "manifest.json"), "utf8")) as Record<string, unknown>;
   const manifest: PluginManifestInfo = { id: String(raw["id"]), name: String(raw["name"]), version: String(raw["version"]), minAppVersion: String(raw["minAppVersion"]), isDesktopOnly: Boolean(raw["isDesktopOnly"]) };
   assert.equal(manifest.id, "orbit");

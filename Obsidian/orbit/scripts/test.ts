@@ -200,11 +200,16 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     options: {
       all: { type: "boolean" }, release: { type: "boolean" },
       changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
-      times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
+      times: { type: "string" }, share: { type: "string" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true },
     },
     allowPositionals: true,
   });
+  if (values.release || (values.all && !positionals.length && !values.changed && !values.join && !values.list && !values.share && !values.lines)) {
+    if (values.release && positionals.length !== 1) throw Error("Use npm run test:release -- COMMIT");
+    const { everything } = await import("./release-proof.ts");
+    process.exit(await everything(positionals[0], values));
+  }
   if (values.changed && (!values.base || positionals.length)) throw new Error("Use npm run test:changed -- --base <commit>");
   let files: string[];
   if (values.changed) {
@@ -228,7 +233,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
     console.log(report(round));
     process.exit(isGood(round) ? 0 : 1);
   }
-  const [part, of] = values.share.split("/").map(Number) as [number, number];
+  const [part, of] = (values.share ?? "1/1").split("/").map(Number) as [number, number];
   const prior = values.times ? kept(values.times).files : [];
   const times = timesOf(prior);
   const history = new Map(prior.map(row => [row.file, row]));
