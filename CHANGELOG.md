@@ -103,6 +103,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Opening the list of notes awaiting review no longer freezes Obsidian.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 - On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
+- [Activity](docs/guide/done.md) now adds Git history to local entries without reporting a false error. If the read times out, you can retry on the same page.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
