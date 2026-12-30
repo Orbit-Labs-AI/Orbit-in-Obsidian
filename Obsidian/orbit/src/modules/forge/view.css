@@ -1,0 +1,11 @@
+@layer orbit.parts {
+  /* A page's field followed by its act row keeps to the width of a name. */
+  .orbit-page-main > .orbit-plain-field:has(+ .orbit-action-row > .orbit-button) {
+    max-inline-size: 360px;
+  }
+
+  /* The quiet sentence that says what comes of the field stands 16 px above it. */
+  .orbit-page-main > .orbit-sentence-pattern[data-size="side"]:has(+ .orbit-plain-field) {
+    margin-block-end: 16px;
+  }
+}

@@ -1,10 +1,12 @@
-// The page of a chat in the real Obsidian, with stand-ins for the program that answers and for the way to ask: node test/modules/alphaino/page.app.check.ts talk|about|many|looks [folder for pictures]; the parts can run side by side
+// The page of a chat in the real Obsidian, with stand-ins for the program that answers and for the way to ask (the parts can run side by side): node test/modules/alphaino/page.app.check.ts [talk|about|many|looks] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [part = "talk", shots] = process.argv.slice(2), NOTE = "Notes/Harbour.md";
+export const appParts = ["talk", "about", "many", "looks"] as const;
+const { part, shots } = appCheckArgs(appParts), NOTE = "Notes/Harbour.md";
 const session = await openOrbitApp({ name: `chat-${part}`, deadlineMs: 90_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nThe fee rises with the tide, but nobody has said by how much.\n\nTwelve boats lie here.\n", "Notes/Tide.md": "# Tide\n\nHigh at noon.\n",
 } });
