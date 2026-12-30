@@ -11,13 +11,12 @@ import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../scripts/build.ts";
 import { OrbitAppSession, acquireProfileLease, allocateLoopbackPort, type BuildRecord, type PluginManifestInfo } from "./app.ts";
 import { removeFolder } from "./cleanup.ts";
-import { Hand } from "./hand.ts";
+import { Hand, MOD } from "./hand.ts";
 
 const packageRoot = resolve(import.meta.dirname, "../..");
 const obsidianRoot = resolve(packageRoot, "..");
 const repoRoot = resolve(packageRoot, "../..");
 
-export const MOD = process.platform === "darwin" ? 4 : 2;
 const OUTSIDER = /\b(?:member|colleague|teammate|team space|sign in|log in|login|assign to|invite)\b|成员|同事|团队空间|登录|指派给|邀请/i;
 export const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
