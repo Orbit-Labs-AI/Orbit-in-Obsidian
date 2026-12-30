@@ -13,7 +13,7 @@ import { W } from "../../../src/modules/identity/card/words.ts";
 import { blank, oldName, type Row } from "../../../src/modules/identity/rules.ts";
 import { fill, type Words } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { module as taskPart, project } from "../task/fixture.ts";
+import { Device as TeamDevice, module as taskPart, project } from "../task/fixture.ts";
 
 const me = { key: "k-me", device: "d-me", person: "p-me" };
 const cardOf = (device: string, person: string, name: string): Card =>
@@ -109,9 +109,22 @@ test("alone, the card of my agent counts what the board shows, and names a line 
   assert.equal((await card(mine)).lines[0]?.says, "1 项未完成的任务");
   const { lines, ...owner } = await card({ person: "ada", device });
   assert.deepEqual({ ...owner, lines: [] }, { ...plain, name: "我", kind: "me", says: null });
-  assert.equal(lines[0]?.says, "2 项未完成的任务");
+  assert.deepEqual(lines.map(line => line.says), ["2 项未完成的任务"]);
   assert.equal((await world.finish(me.call(listBoard, lines[0]!.input as Of<typeof listBoard.input>))).out.count, 2);
   assert.deepEqual(orbit.problems, []);
+  await world.finish(orbit.close());
+});
+
+test("a teammate’s card offers the board and a note for that person, even with no open tasks", { tags: ["identity.member-card", "board.visit-view"] }, async () => {
+  const world = new World(13), orbit = await new TeamDevice(world, parts, "ada").open();
+  const card = async (of: CardOf) => (await world.finish(orbit.me.call(getCard, of))).out;
+  for (const person of ["gh-bob", "gh-dong"]) {
+    const { lines, name } = await card({ person });
+    assert.deepEqual(lines.map(line => line.opens), ["board.open", "board.create-member-note"]);
+    assert.deepEqual(lines[1]?.input, { person, name });
+    assert.equal(lines[1]?.says, "新建看板笔记");
+    assert.ok(!(await card({ person, agent: "alphaino" })).lines.some(line => line.opens === "board.create-member-note"));
+  }
   await world.finish(orbit.close());
 });
 

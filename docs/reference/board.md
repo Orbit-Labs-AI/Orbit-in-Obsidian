@@ -45,9 +45,9 @@ Returns a view link and copies it to the clipboard for a person. Links to unsave
 | --- | --- | --- | --- |
 | `link` | `string (<= 100000)` | Yes | The link to the view |
 
-### Create personal board note (`board.create-member-note`)
+### Create board note (`board.create-member-note`)
 
-Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files.
+Creates a note with a link to a team member’s board and up to 50 open shared tasks. It excludes private tasks and never overwrites a note.
 
 | Property | Value |
 | --- | --- |
@@ -507,4 +507,4 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `board.list` | Read the board | `board.list` | The groups, items and counts of a view, exactly as a person sees them. |
-| `board.visit-view` | A visit to a view | `board.copy-link`, `board.create-member-note` | Returns a view link and copies it to the clipboard for a person. Links to unsaved views include the layout and only filters that can be shared. Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files. |
+| `board.visit-view` | A visit to a view | `board.copy-link`, `board.create-member-note` | Returns a view link and copies it to the clipboard for a person. Links to unsaved views include the layout and only filters that can be shared. Creates a note with a link to a team member’s board and up to 50 open shared tasks. It excludes private tasks and never overwrites a note. |
