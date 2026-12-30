@@ -49,7 +49,7 @@ export class Sources {
 
   /** All that was done, and how things stand. A source that can't be read is named, and the others stay. */
   async read(look: Eye): Promise<Told> {
-    await this.#sources.ready;
+    await Promise.all([this.#sources.ready, this.#identity?.ready]);
     const unavailable: string[] = [];
     const today = localDay(this.#context.now()) as Day, missing: Told["missing"][number][] = [];
     const told = await Promise.all(this.#sources.now.map(async source => {
