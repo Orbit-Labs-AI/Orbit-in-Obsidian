@@ -1,10 +1,12 @@
+// Deep branching hierarchy across table, list, columns and the dependency graph in the real Obsidian: node test/modules/board/hierarchy.app.check.ts [en|zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts"
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { pastFirstPage, walk } from "../../e2e/hand.ts"
 import { Stand } from "../../ui/centre/stand.ts"
 
 export const appParts = ["en", "zh"] as const
-const [shots, language = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2)
+const { part: language, shots } = appCheckArgs(appParts)
 const zh = language === "zh"
 const say = (zhWords: string, enWords: string) => zh ? zhWords : enWords
 const stand = await Stand.open(language as "en" | "zh", shots && join(shots, `hierarchy-${language}-`))
