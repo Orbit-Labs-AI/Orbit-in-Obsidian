@@ -146,7 +146,7 @@ Input, results and refusals are in the [detail reference](../reference/detail.md
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The board shows the same records in several ways. It opens on **Today**, which lists what is overdue, what to go on with, what can begin and what waits, each task once and with its place. **List**, **Table** and **Columns** are the other layouts, and with columns a second field can lie across them as **Swimlanes**.
+The board shows the same records in several ways. It opens on **Today**, which lists what is overdue, what to go on with, what can begin and what waits, each task once and with its place. **List**, **Table** and **Columns** are the other layouts, and with columns a second field can lie across them as **Swimlanes**. Empty columns fold into narrow strips in both layouts. Press a strip to open it. Cards omit the field in the swimlane heading unless you choose to show it.
 
 **Group by** state, person, project, note, priority, tag or parent, **Order by** any field or by hand, and **Filter** by state, project, priority, tag, person and date. The counts above the tasks, such as **Overdue**, filter with one press, and every filter in effect is named above the list. **Search** opens from the magnifier or with `/`. Finished, canceled and archived tasks stay out until **Display** shows them.
 
