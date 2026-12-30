@@ -16,7 +16,9 @@
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
 | `task.from-selection` | 从所选原文新建任务 | — | `task.from-selection` | 打开笔记时 |
+| `task.make-note` | 把整篇笔记作为任务 | — | `task.make-note` | 打开笔记时 |
 | `task.new` | 新建任务 | — | `detail.open-new` | — |
+| `task.review-line` | 核对任务行的修改 | — | `task.take-line` | 打开笔记时 |
 
 ## 设置
 

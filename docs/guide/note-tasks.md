@@ -10,6 +10,8 @@ A checkbox in a note is a line such as `- [ ] call the harbour office`. Ticking 
 
 You can also select words, a sentence or several passages in a note and turn them into a task, or attach them to an existing task, from the command palette, the selection menu or the task dialog. A selected checkbox line is handed to checkbox promotion instead. A task keeps the passage it came from and opens it again after the passage or its note moves or changes.
 
+If the whole note describes one task, choose **Make the whole note a task** in the editor menu or command palette. Check the note name and confirm. The body, properties and checkboxes stay in the note. Running the command again does not create another task.
+
 ## Write day, priority and agent into the line
 
 A checkbox line carries its signs after the words. Orbit reads a due date written as `📅 YYYY-MM-DD`, a priority as `🔺` urgent, `⏫` high, `🔼` medium, `🔽` or `⏬` low, and a person or agent as `@name`:
@@ -22,7 +24,7 @@ Signs inside code, comments, links and formulas do not count. A title that itsel
 
 ## Tick or change it in the note
 
-Ticking a task line in its note submits the task for acceptance, and a title changed with that tick travels with it. An untick or a separate title change is shown for you to check before Orbit applies it to the task. Edits in the note use your name and rights, and a missing or duplicated task ID stops only that line. While a note has unresolved merge conflicts, Orbit leaves its tasks alone until you resolve them.
+Ticking a task line in its note submits the task for acceptance, and a title changed with that tick travels with it. After unticking a line or changing its title separately, put the cursor on that line and choose **Review changes to a task line** in the editor menu or command palette. Compare the title and status before confirming. If the task or line has changed, open the review again. Edits in the note use your name and rights, and a missing or duplicated task ID stops only that line. While a note has unresolved merge conflicts, Orbit leaves its tasks alone until you resolve them.
 
 Open a note's file menu and choose **Archive** or delete it with its tasks to move the note together with the tasks tied to it. On a phone or tablet, open the note's menu from the file list or the top-right menu of the note.
 

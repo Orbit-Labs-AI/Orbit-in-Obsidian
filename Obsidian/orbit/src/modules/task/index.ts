@@ -7,6 +7,7 @@ import { taskKindCode, taskTagNamesSource } from "./blocks.ts";
 import { countedTasks } from "./counted.ts";
 import { datedTasks } from "./dated.ts";
 import { createTaskEraseStaying } from "./erase-staying.ts";
+import { noteActions } from "./note-actions.ts";
 import { notes } from "./notes.ts";
 import { ofProject } from "./of-project.ts";
 import { oldTasks } from "./old/import.ts";
@@ -44,6 +45,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.item": item,
         "task.marks": options.marks ?? { watch: () => () => {} },
         "task.notes": notebook.receive,
+        ...noteActions(work),
         "task.of-project": ofProject(sources.of),
         "task.old": oldTasks(context),
         "task.passages-dialog": options.drawPassages ?? (() => {}),

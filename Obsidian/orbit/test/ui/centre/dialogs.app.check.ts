@@ -19,6 +19,7 @@ const orbitRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 const TITLE_120 = "Prepare the spring radar report for the tower move with the signed survey from Alexandra Konstantinopoulou-Weatherington";
 const DEEP_PATH = "Fieldwork/2026/Spring/Tower/Relocation/Reports/潮汐观测记录与候鸟迁徙核对表.md";
+const REVIEW_PATH = "Map.md";
 const PERSON = "Alexandra Konstantinopoulou-Weatherington";
 const FIELD = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=true], .cm-content";
 const KEYBOARD_PX = 336;
@@ -37,7 +38,7 @@ class Dialogs extends Full {
   thread = "";
   person = "";
   static override async open(language: "zh" | "en", shots?: string) {
-    const app = await openOrbitApp({ name: "dialogs-" + language, deadlineMs: 300_000, seedFiles: { "Guide.md": "# Guide\n" } });
+    const app = await openOrbitApp({ name: "dialogs-" + language, deadlineMs: 300_000, seedFiles: { "Guide.md": "# Guide\n", [REVIEW_PATH]: "- [ ] Check labels\n" } });
     return new Dialogs(app, new Hand((method, params) => app.host.cdp!.send(method, params), shots, 15_000), language);
   }
   override async fill() {
@@ -63,7 +64,7 @@ class Dialogs extends Full {
     this.person = identity.person;
     return paper;
   }
-  async openDeep() {
+  async openNote(path = DEEP_PATH) {
     await this.hand.run(async (path: string) => {
       const { app } = window as any;
       const file = app.vault.getAbstractFileByPath(path);
@@ -73,8 +74,8 @@ class Dialogs extends Full {
       await leaf.setViewState({ ...leaf.getViewState(), state: { ...leaf.getViewState().state, mode: "source" } });
       app.workspace.setActiveLeaf(leaf, { focus: true });
       await new Promise(done => setTimeout(done, 250));
-    }, DEEP_PATH);
-    await this.hand.until("the deep note is active", (path: string) => (window as any).app.workspace.getActiveFile()?.path === path, DEEP_PATH);
+    }, path);
+    await this.hand.until("the note is active", (path: string) => (window as any).app.workspace.getActiveFile()?.path === path, path);
     const spot = await this.hand.run(() => {
       const el = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .cm-content");
       if (!el) return null;
@@ -125,6 +126,25 @@ const CATALOG: readonly Entry[] = [
     open: command("task.new"),
   },
   {
+    id: "dialog/make-note-task", owner: "work", covers: ["contract:task.make-note-dialog"],
+    open: async host => { await host.openNote(); await command("task.make-note")(host); },
+  },
+  {
+    id: "dialog/review-task-line", owner: "work", covers: ["contract:task.review-line-dialog"],
+    open: async host => {
+      const { file } = await host.call("document.ensure-key", { path: REVIEW_PATH });
+      const { rows } = await host.call("task.checkboxes", { file });
+      await host.call("task.promote-checkbox", { file, at: rows[0].at, priority: "high" });
+      await host.openNote(REVIEW_PATH);
+      await host.hand.run(() => {
+        const { editor } = (window as any).app.workspace.activeEditor;
+        editor.setLine(0, editor.getLine(0).replace("Check labels", "Check the map legend"));
+        editor.setCursor({ line: 0, ch: 6 });
+      });
+      await command("task.review-line")(host);
+    },
+  },
+  {
     id: "dialog/comment", owner: "talk", covers: ["contract:comment.window"],
     open: host => host.call("comment.open", { thread: host.thread }),
   },
@@ -150,7 +170,7 @@ const CATALOG: readonly Entry[] = [
   },
   {
     id: "dialog/compose", owner: "content", covers: ["contract:compose.window"],
-    open: async host => { await host.openDeep(); await host.call("compose.open", { as: "move", path: DEEP_PATH }); },
+    open: async host => { await host.openNote(); await host.call("compose.open", { as: "move", path: DEEP_PATH }); },
   },
   {
     id: "dialog/template", owner: "content", covers: ["contract:template.use"],
@@ -190,7 +210,7 @@ const CATALOG: readonly Entry[] = [
   },
   {
     id: "dialog/embed-picker", owner: "content", covers: ["contract:embed.picker"],
-    open: async host => { await host.openDeep(); await host.call("embed.open-picker", { path: DEEP_PATH }); },
+    open: async host => { await host.openNote(); await host.call("embed.open-picker", { path: DEEP_PATH }); },
   },
   {
     id: "dialog/confirm", owner: "ui", covers: ["ui:confirm"], surface: ".orbit-confirm", kind: "confirm",

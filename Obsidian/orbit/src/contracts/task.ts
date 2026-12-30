@@ -332,6 +332,14 @@ export const openFromSelection = operation({
   },
 });
 
+const noteHere = shape({ path: maybe(text(1_100)), line: maybe(whole(1, 10_000_000)) });
+const reviewLine = { en: "Review changes to a task line", zh: "核对任务行的修改" };
+const makeNoteDialog = dialog({
+  id: "task.make-note-dialog", feature: makeNoteTask.feature, name: makeNoteTask.name, icon: "file-check", size: "small", main: makeNoteTask, input: noteHere,
+});
+const reviewLineDialog = dialog({
+  id: "task.review-line-dialog", feature: takeLine.feature, name: reviewLine, icon: "list-checks", size: "small", main: takeLine, input: noteHere,
+});
 export const taskPassagesDialog = dialog({
   id: "task.passages-dialog",
   feature: "task.open-source",
@@ -1028,6 +1036,11 @@ export const taskModule = contract({
     give(eraseDependents, { id: "task.erase-staying", feature: "store.erase-dialog", data: { of: tasks.id } }),
     give(followers, { id: "task.follow-move", feature: "task.follows-page", data: { kind: "tasks" } }),
     give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
+    makeNoteDialog, reviewLineDialog,
+    command(makeNoteTask, { needs: "note", icon: makeNoteDialog.icon }),
+    way("menu", makeNoteTask, { id: "task.make-note-menu", at: "editor", group: "change", icon: makeNoteDialog.icon, needs: "note" }),
+    command(takeLine, { id: "task.review-line", input: {}, name: reviewLine, needs: "note", icon: reviewLineDialog.icon }),
+    way("menu", takeLine, { id: "task.review-line-menu", name: reviewLine, at: "editor", group: "change", icon: reviewLineDialog.icon, needs: "note" }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
     way("menu", openFromSelection, { id: "task.from-selection-menu", at: "editor", group: "change", icon: "square-check-big", needs: "note" }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),

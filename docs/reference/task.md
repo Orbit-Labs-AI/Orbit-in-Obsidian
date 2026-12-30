@@ -16,7 +16,9 @@ Tasks with state, day, subtasks and what they wait for.
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `task.from-selection` | Create a task from selection | — | `task.from-selection` | A note is open |
+| `task.make-note` | Make the whole note a task | — | `task.make-note` | A note is open |
 | `task.new` | New task | — | `detail.open-new` | — |
+| `task.review-line` | Review changes to a task line | — | `task.take-line` | A note is open |
 
 ## Settings
 

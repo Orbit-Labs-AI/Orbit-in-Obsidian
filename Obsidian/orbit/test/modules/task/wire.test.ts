@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { anchorStand, NOTE, SINCE } from "../comment/anchor-stand.ts";
-import { documentModule, type FileKey } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule, fields, type FieldsService } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
-import { taskModule, tasks, type TaskKey } from "../../../src/contracts/task.ts";
-import { taskPassagesDialog, openFromSelection, createTask } from "../../../src/contracts/task.ts";
-import { dialogs, offer, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { createTask, finishSeen, finishTask, openFromSelection, promoteCheckbox, taskModule, taskPassagesDialog, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { checkboxes, makeNoteTask, takeLine } from "../../../src/contracts/task-notes.ts";
+import { dialogs, offer, Refusal, ways, type Draw, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { goes, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { Desk } from "../docmodel/desk.ts";
+import { taskModules } from "./fixture.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
@@ -17,6 +20,125 @@ import { domHost } from "../../ui/dom-host.ts";
 
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note with words.\n";
+
+async function inNote(t: import("node:test").TestContext) {
+  const env = domHost(), world = new World();
+  const note = state<OpenNote | null>({ path: NOTE_A, selected: false });
+  class Editor extends Desk {
+    override setup() {
+      const base = super.setup();
+      const ui: Screens = {
+        host: env.host, here: env.host.home, note,
+        notes: {
+          cursor: () => ({ path: NOTE_A, text: text(), offset: text().indexOf("[") }),
+          picked: () => null, text: async () => text(), show: async () => "shown",
+        },
+        stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
+        again() {}, async open() {}, lines: () => [],
+      };
+      return { ...base, services: [...base.services!, offer(screens, ui)] };
+    }
+  }
+  const one = new Editor(world, undefined, true, taskModules);
+  const text = () => one.pages.files.get(NOTE_A)!;
+  one.pages.files.set(NOTE_A, NOTE_BODY + "- [ ] Proofread\n");
+  t.after(async () => { await one.close(); env.dispose(); });
+  await one.open();
+  await world.finish(one.orbit.part("task").start());
+  const { orbit } = one, { me } = orbit;
+  let entries: readonly AnyWay[] = [];
+  const draws = new Map<string, Draw>();
+  t.after(me.items(ways, items => { entries = items; }));
+  t.after(me.items(dialogs, items => { for (const item of items) if (item.code) draws.set(item.id, item.code); }));
+  await world.run();
+  const open = async (action: typeof makeNoteTask | typeof takeLine, kind: "command" | "menu") => {
+    const way = entries.find(({ data }) => data.invokes === action && data.kind === kind && (kind === "command" || data.at === "editor"));
+    assert.ok(way, `${kind} offers ${action.id}`);
+    const el = env.win.document.body.appendChild(env.win.document.createElement("div")), end = new AbortController();
+    t.after(() => end.abort());
+    const offers: Offers = {
+      orbit, note: NOTE_A,
+      dialogs: taskModule.gives.flatMap(what => what.kind === "dialog" && "icon" in what ? [{ module: taskModule.id, what }] : []),
+      async open({ what }, input) {
+        const draw = draws.get(what.id);
+        assert.ok(draw, what.id);
+        const screen = { el, input, signal: end.signal, host: env.host, title() {}, close() { end.abort(); }, pressed: () => orbit.press() };
+        await draw(screen, orbit.stay(me, end.signal));
+      },
+    };
+    const go = goes(offers, way, kind === "menu" ? { path: NOTE_A } : undefined);
+    if (go instanceof Refusal) throw go;
+    await world.finish(go(orbit.press()));
+    env.flushFrames();
+    return { el, closed: end.signal, async click(label: string) {
+      const button = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+      assert.ok(button, label + ": " + el.textContent);
+      button.click();
+      await world.run();
+      env.flushFrames();
+    } };
+  };
+  return { one, me, text, open };
+}
+
+test("the note command confirms the whole note, keeps its checklist and reuses the task on retry", { tags: ["task.document-task"] }, async t => {
+  const { one, me, text, open } = await inNote(t);
+  const body = text();
+  const cancel = await open(makeNoteTask, "command");
+  assert.match(cancel.el.textContent!, /Harbour/);
+  await cancel.click("Cancel");
+  assert.equal(text(), body);
+  const stale = await open(makeNoteTask, "command");
+  one.pages.outside(NOTE_A, body + "Keep my edit.\n");
+  await stale.click("Make task");
+  assert.equal(text(), body + "Keep my edit.\n");
+  assert.equal([...me.all(tasks)].length, 0);
+  await stale.click("Cancel");
+  const current = text();
+  for (const way of ["command", "menu"] as const) {
+    const dialog = await open(makeNoteTask, way);
+    await dialog.click("Make task");
+    assert.equal(dialog.closed.aborted, true, dialog.el.textContent!);
+    assert.deepEqual([...me.all(tasks)].map(task => task.home?.as), ["note"]);
+    assert.equal(text().endsWith(current), true);
+  }
+});
+
+test("reviewing a linked line reopens and renames it only at the versions shown", { tags: ["task.hand-edit"] }, async t => {
+  const { one, me, text, open } = await inNote(t);
+  const { file } = await one.finish(me.call(ensureFile, { path: NOTE_A }));
+  const { rows } = await one.finish(me.call(checkboxes, { file }));
+  const { task } = await one.finish(me.call(promoteCheckbox, { file, at: rows[0]!.at, priority: "high" }));
+  const row = () => me.get(tasks, task)!;
+  const seen = finishSeen([row()]);
+  await one.finish(me.call(finishTask, seen.input, { ...seen.options, press: one.orbit.press() }));
+  one.pages.outside(NOTE_A, text().replace("[x] Proofread", "[ ] Revise"));
+  const before = row().$.revision;
+  const first = await open(takeLine, "menu");
+  assert.match(first.el.textContent!, /Proofread/);
+  assert.match(first.el.textContent!, /Revise/);
+  await first.click("Cancel");
+  assert.equal(row().$.revision, before);
+  const stale = await open(takeLine, "command");
+  one.pages.outside(NOTE_A, text().replace("Revise", "Recheck"));
+  await stale.click("Reopen task");
+  assert.equal(stale.closed.aborted, false);
+  assert.match(stale.el.textContent!, /changed/);
+  assert.equal(row().$.revision, before);
+  await stale.click("Cancel");
+  const newer = await open(takeLine, "menu");
+  await one.finish(me.call(updateTask, { tasks: [task], set: { estimate: 13 } }, { expect: before }));
+  const saved = row().$.revision;
+  await newer.click("Reopen task");
+  assert.equal(row().$.revision, saved);
+  assert.equal(row().status, "done");
+  await newer.click("Cancel");
+  const current = await open(takeLine, "menu");
+  await current.click("Reopen task");
+  assert.equal(current.closed.aborted, true, current.el.textContent!);
+  assert.deepEqual([row().status, row().title], ["todo", "Recheck"]);
+  assert.match(text(), /\[ \] Recheck/);
+});
 
 class WiredDevice extends Device {
   readonly #extraSetup: () => Setup;

@@ -12,6 +12,8 @@ Private tasks carry a quiet lock badge in lists, tables, cards and dialogs, and 
 
 ## A line or a whole note
 
+Use **Make the whole note a task** or **Review changes to a task line** from the editor menu or command palette. For a line, place the cursor on the linked checkbox first. The review shows the title and status before and after the change.
+
 While a note contains merge conflicts, Orbit does not create or update its tasks from either version. Resolve the conflict in the note to resume.
 
 Before marking a note or promoting one of its checkboxes, Orbit confirms the note’s privacy scope through the file register. A confirmed private note creates private tasks and keeps them in the private log; an unconfirmed team folder is refused, and a private task ID is never mirrored into a shared note.
