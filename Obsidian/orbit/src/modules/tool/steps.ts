@@ -99,6 +99,10 @@ function completed(step: Step, act: string | null, output: unknown): Step {
   } };
 }
 
+export interface PlanProgress {
+  current?: () => PlanKey | undefined;
+}
+
 export class Changes implements Steps {
   readonly #context: Context;
   readonly #book: Plans;
@@ -139,7 +143,7 @@ export class Changes implements Steps {
     return operation;
   }
 
-  async run(given: Proposal, signal: AbortSignal): Promise<Became> {
+  async run(given: Proposal, signal: AbortSignal, progress?: PlanProgress): Promise<Became> {
     const { run, key, on, origin, conversation, rests } = given, { person, agent } = run.by;
     if (!agent || person !== this.#context.me || !key.trim() || run.signal.aborted || signal.aborted) throw denied();
     const input = runSteps.input.check({ steps: given.steps, ...given.why !== undefined && { why: given.why } }, "input");
@@ -149,16 +153,15 @@ export class Changes implements Steps {
     const stamp = digest(JSON.stringify([agent.session, on, input, origin, conversation]));
     const answer = (row: Plan) => report(row, !run.signal.aborted && this.#privateReaders.has(run));
     const active = this.#running.get(plan);
-    if (active) {
-      if (active.stamp !== stamp) throw changed();
-      return answer(await active.result);
-    }
-    const old = this.#book.get(plan);
+    if (active && active.stamp !== stamp) throw changed();
+    const old = active ? undefined : this.#book.get(plan);
     if (old) {
       if (old.agent.id !== agent.id || old.agent.session !== (agent.session ?? null) || old.on !== on || (old.why ?? null) !== (input.why ?? null)
         || JSON.stringify(old.steps.map(({ operation, input, expect }) => ({ operation, input, expect }))) !== JSON.stringify(input.steps)) throw changed();
       return report(old, false);
     }
+    if (progress) progress.current = () => this.#book.get(plan)?.plan;
+    if (active) return answer(await active.result);
     const result = this.#start(plan, proposal, AbortSignal.any([signal, run.signal, this.#context.signal]));
     this.#running.set(plan, { stamp, result });
     try { return answer(await result); } finally { this.#running.delete(plan); }

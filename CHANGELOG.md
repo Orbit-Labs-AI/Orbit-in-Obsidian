@@ -40,6 +40,9 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
+- Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
+- When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.

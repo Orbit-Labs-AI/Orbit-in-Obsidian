@@ -5,13 +5,14 @@ import {
   type Clipboard, type Net, type Processes, type Secrets, type Surroundings,
 } from "../../../src/contracts/services.ts";
 import {
-  isSideEffectFreeRead, localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
+  declineSteps, getSteps, isSideEffectFreeRead, localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, collection, contract, flag, implement, offer, operation, shape, text, writes, type Context, type Json, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { drive, start, words } from "../../kernel/review/desk.ts";
+import { add, drive, fetchTitle, hang, notes, send, start, words } from "../../kernel/review/desk.ts";
+import { ActiveWorld } from "../../kit/world/world.ts";
 
 const entries = collection({
   id: "quay.entries", feature: "quay.log", key: { id: text(80) }, fields: { text: text(200) },
@@ -150,7 +151,7 @@ async function openQuay() {
     toolPart,
     quayPart,
     drive(host, ctx => { context = ctx; return {}; }),
-  ]);
+  ], "ada", new ActiveWorld());
   await device.close();
   const baseSetup = device.setup.bind(device);
   device.setup = () => {
@@ -329,6 +330,63 @@ test("outside canonical ids keep authorization, never, silent, read-only and dry
     assert.equal(readUnknown.code, "unknown");
     assert.equal([...desk.device.orbit.me.all(entries)].length, 0);
   } finally {
+    await desk.close();
+  }
+});
+
+test("a late MCP decision can be checked by plan and a retry never repeats a completed step", { tags: ["tool.programs", "tool.changes"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { orbit } = desk.device;
+    const args = { steps: [
+      { operation: record.id, input: { text: "once" } },
+      { operation: send.id, input: { id: "dispatch" } },
+    ] };
+    const first = await desk.mcp("change", args);
+    const [waiting] = orbit.me.all(plans);
+    assert.equal(waiting?.state, "waits");
+    assert.equal((first.result as { plan?: string }).plan, waiting.plan);
+    const input = { plan: waiting.plan };
+    const check = () => desk.mcp("read", { operation: getSteps.id, input });
+    assert.equal(((await check()).result as { state: string }).state, "waits");
+    assert.equal((await desk.take(getSteps.id, input)).ok, false);
+    await desk.world.run(desk.world.now + 10 * 60_000);
+    const retry = await desk.mcp("change", args);
+    assert.equal((retry.result as { plan?: string }).plan, waiting.plan);
+    await desk.world.finish(orbit.me.call(declineSteps, input, { press: orbit.press() }));
+    assert.equal(((await check()).result as { state: string }).state, "declined");
+    await desk.world.run(desk.world.now + 60_000);
+    assert.equal(((await desk.mcp("change", args)).result as { state: string }).state, "declined");
+    assert.equal([...orbit.me.all(entries)].length, 1);
+    assert.equal([...orbit.me.all(plans)].length, 1);
+
+    await desk.world.run(desk.world.now + 86_400_000);
+    const tomorrow = await desk.mcp("change", args);
+    assert.equal([...orbit.me.all(entries)].length, 2, "the same script can start at request 1 again tomorrow");
+    const next = getSteps.input.check({ plan: (tomorrow.result as { plan: string }).plan }, "input");
+    assert.notEqual(next.plan, waiting.plan);
+    await desk.world.finish(orbit.me.call(declineSteps, next, { press: orbit.press() }));
+  } finally { await desk.close(); }
+});
+
+test("an MCP deadline before the first plan directs the caller to Orbit, not to retry or look up a missing ID", { tags: ["tool.programs"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { me } = desk.device.orbit;
+    const { out: { id } } = await desk.world.finish(me.call(add, { title: "Slow preview" }));
+    hang.look = () => desk.world.pause(50_000).then(() => "Revised");
+    const reply = await desk.mcp("change", { steps: [
+      { operation: fetchTitle.id, input: { id }, expect: [me.get(notes, id)!.$.revision] },
+    ] });
+    assert.equal([...me.all(plans)].length, 0);
+    const result = reply.result as { plan?: string; note: string };
+    assert.equal(result.plan, undefined);
+    assert.match(result.note, /no plan/i);
+    assert.match(result.note, /Orbit/);
+    assert.match(result.note, /do not (?:send|resubmit|retry)/i);
+    assert.doesNotMatch(result.note, /tool\.get-steps/);
+  } finally {
+    hang.look = undefined;
     await desk.close();
   }
 });
