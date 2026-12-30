@@ -3,15 +3,16 @@ import { test } from "node:test";
 import { commentModule, comments, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
 import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, updateDays, type Counted } from "../../../src/contracts/metrics.ts";
-import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, deleteTask, finishSeen, finishTask, reopenTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Context, type Eye, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { countedComments } from "../../../src/modules/comment/counted.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { countedDecisions } from "../../../src/modules/decision/counted.ts";
 import { Sources, type Told } from "../../../src/modules/metrics/sources.ts";
-import { countedTasks } from "../../../src/modules/task/counted.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { people, taskModules } from "../task/fixture.ts";
+import { Device as TeamDevice, people, proofSeat, taskCounts, taskModules } from "../task/fixture.ts";
 
 const metrics = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
 const decision = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
@@ -20,7 +21,7 @@ const eye = (orbit: { readonly me: unknown }) => orbit.me as Eye;
 const short = (all: readonly Counted[]) => all.map(({ metric, by, to }) => [metric, by?.person, by?.agent?.id, ...(to ?? [])].filter(Boolean).join(" ")).sort();
 
 test("a finished task counts for whoever finished it, also when it is archived, but not once it is reopened or deleted", { tags: ["metrics.completed", "metrics.team-facts"] }, async () => {
-  const { all: [alice, bob], meet } = await people("gh-alice", "gh-bob");
+  const { all: [alice, bob], meet, world } = await people("gh-alice", "gh-bob");
   const make = async (title: string, set = {}) => (await alice!.me(createTask, { title, ...set })).out.tasks[0];
   const printed = await make("Print the maps", { assignees: [{ to: "person", person: "gh-bob" }] }), put = await make("Put away"), again = await make("Once more", { due: null }), gone = await make("Never mind");
   await meet();
@@ -32,11 +33,45 @@ test("a finished task counts for whoever finished it, also when it is archived, 
   await alice!.me(reopenTask, { tasks: [again], reason: "" }, seen(again));
   await alice!.me(deleteTask, { tasks: [gone], reason: "" }, seen(gone));
   await meet();
-  for (const one of [alice!, bob!]) assert.deepEqual(short(await countedTasks.read(eye(one.orbit))), [
-    "task.assigned gh-alice gh-bob", "task.created gh-alice", "task.created gh-alice", "task.created gh-alice", "task.done gh-alice", "task.done gh-bob",
-  ]);
-  const [open, overdue] = countedTasks.now!(eye(alice!.orbit), "2030-01-01");
-  assert.deepEqual([open!.n, open!.parts!.filter(one => one.n).map(one => [one.id, one.n]), overdue!.n], [1, [["todo", 1], ["done", 1]], 0]);
+  for (const one of [alice!, bob!]) {
+    const source = await taskCounts(world, one.orbit.me);
+    assert.deepEqual(short(await source.read(eye(one.orbit))), [
+      "task.assigned gh-alice gh-bob", "task.created gh-alice", "task.created gh-alice", "task.created gh-alice", "task.done gh-alice", "task.done gh-bob",
+    ]);
+    const [open, overdue] = source.now!(eye(one.orbit), "2030-01-01");
+    assert.deepEqual([open!.n, open!.parts!.filter(one => one.n).map(one => [one.id, one.n]), overdue!.n], [1, [["todo", 1], ["done", 1]], 0]);
+  }
+});
+
+test("Statistics credits a task created and finished before the team to its founder on other devices", { tags: ["metrics.completed", "metrics.team-facts"] }, async () => {
+  const world = new World(), hub = new Hub(world), solo = new Device(world, taskModules);
+  const first = await solo.open();
+  const [key] = (await world.finish(first.me.call(createTask, { title: "Check the cover" }))).out.tasks;
+  const seen = finishSeen([first.me.get(tasks, key!)!]);
+  await world.finish(first.me.call(finishTask, seen.input, { ...seen.options, press: first.press() }));
+  const agent = first.as({ person: "me", agent: { id: "alphaino" } }, "agent");
+  await world.finish(agent.call(createTask, { title: "Check the index" }));
+  const initial = await taskCounts(world, first.me);
+  const original = await initial.read(first.me);
+  assert.deepEqual(short(original), ["task.created me", "task.created me alphaino", "task.done me"]);
+  await world.finish(hub.meet(solo, "git"));
+  await solo.close();
+
+  for (const person of ["lin", "kai"]) {
+    let ready = false;
+    const proof = proofStandIn(() => ready ? { state: "proven", why: "before-team", person: "lin" } : { state: "unknown", why: "loading" });
+    const device = new TeamDevice(world, [...taskModules, proofSeat(person, proof)], person);
+    await world.finish(hub.meet(device, "git"));
+    const { me } = await device.open();
+    await world.finish(device.orbit.part("task").start());
+    const source = await taskCounts(world, me);
+    assert.deepEqual(short(await source.read(me)), short(original));
+    ready = true;
+    const facts = await source.read(me);
+    assert.deepEqual(short(facts), ["task.created lin", "task.created lin alphaino", "task.done lin"]);
+    assert.deepEqual(facts.map(f => f.at).sort(), original.map(f => f.at).sort());
+    await device.close();
+  }
 });
 
 test("a stamp tells who and when, that a record is private or from before the move, and never makes up an author", { tags: ["metrics.team-facts"] }, () => {

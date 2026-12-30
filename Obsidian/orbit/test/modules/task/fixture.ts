@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { identityModule, identityReads, type IdentityReads, type RecordProof, type Wrote } from "../../../src/contracts/identity.ts";
+import { counted, type CountedSource } from "../../../src/contracts/metrics.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { contract, give, implement, type Host, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Host, type Module, type Setup, type Stay } from "../../../src/kernel/index.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { TaskIndex } from "../../../src/shared/tasks.ts";
 import { accepted } from "../../../src/shared/held.ts";
@@ -44,6 +45,17 @@ export function proofSeat(me: string, proof: (wrote: Wrote) => RecordProof = pro
     return { you, name: person ? display(person) : "", person, agent: by?.agent ? { name: names.get(by.agent.id) ?? "", model: null, mine: person === me } : null, sure: "known" };
   };
   return { of: seatOf, load: async () => { await when(); return { default: implement(seatOf, () => ({ gives: { "identity.reads": { here: () => null, author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof, isCurrent } as unknown as IdentityReads } })) }; } };
+}
+export async function taskCounts(world: World, me: Stay) {
+  let source: CountedSource | undefined;
+  const stop = me.items(counted, all => { source = all.find(one => one.id === "task.counted")?.code; });
+  try {
+    await world.run();
+    assert.ok(source);
+    return source;
+  } finally {
+    stop();
+  }
 }
 export async function people(...names: string[]) {
   const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];
