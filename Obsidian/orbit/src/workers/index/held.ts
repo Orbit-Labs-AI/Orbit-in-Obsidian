@@ -21,6 +21,7 @@ interface File {
   sheet: Sheet | undefined;
   loading: boolean;
   tried: boolean;
+  deferred: boolean;
   left: LeftOut | null;
   rank: number;
 }
@@ -136,7 +137,7 @@ class Shelf {
         if (!old) this.#notes++;
         if (!old || old.tried) this.#untried++;
       } else if (!old || old.tried) this.#untriedFiles++;
-      this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, left: null, rank: 0 });
+      this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, deferred: false, left: null, rank: 0 });
       changed = true;
     }
     if (changed) { this.#sorted = undefined; this.#ahead = 0; }
@@ -144,11 +145,13 @@ class Shelf {
   }
 
   read(message: Extract<ToIndex, { do: "text" }>, engine: Engine) {
-    const { path, changed, bytes, text, parts, left } = message;
+    const { path, changed, bytes, text, parts, left, deferred } = message;
     const file = this.get(path);
     if (!file || file.meta.changed !== changed || file.meta.bytes !== bytes) return;
     this.ordered;
     file.loading = false;
+    file.deferred = !!deferred;
+    if (deferred && text === null) return { file, deferred: true as const };
     if (!isNote(path)) {
       this.#drop(file);
       if (!file.tried) this.#untriedFiles--;
@@ -186,7 +189,7 @@ class Shelf {
     const ordered = this.ordered;
     while (this.#ahead < ordered.length) {
       const file = ordered[this.#ahead++]!;
-      if (!file.tried && !file.loading && (alsoFiles || isNote(file.meta.path))) return file;
+      if (!file.tried && !file.loading && !file.deferred && (alsoFiles || isNote(file.meta.path))) return file;
     }
   }
 }
@@ -381,6 +384,11 @@ export function createIndex(worker: Worker) {
       case "text": {
         const read = shelf.read(message, worker);
         if (!read) break;
+        if ("deferred" in read) {
+          for (const search of active.values()) if (search.waiting.has(read.file)) queued.add(read.file);
+          schedule();
+          break;
+        }
         const { file, sheet, left } = read;
         if (file.sheet) meaning.offer(file.meta.path, "notes", true, isNote(file.meta.path));
         else meaning.drop(file.meta.path);

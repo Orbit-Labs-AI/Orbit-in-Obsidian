@@ -381,22 +381,26 @@ export class SearchKeep {
     };
     if (isNote(path)) return this.#readSharedNote(file, current);
     if (!current()) return;
-    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
+    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined, deferred = false;
     if (this.#home.readWords) {
       try {
         const read = await this.#home.readWords(file, signal, background);
         if (!current()) return;
-        if (read.deferred) {
-          this.#deferred.add(path);
-          if (read.text === null) return;
-        } else this.#deferred.delete(path);
+        deferred = !!read.deferred;
+        if (deferred && !(this.#home.ocrGate && !this.#home.ocrGate.paused)) this.#deferred.add(path);
+        else this.#deferred.delete(path);
         text = read.text;
         if (read.text === null) why = read.why;
         else parts = read.parts;
       } catch { text = null; why = "unread"; }
     } else why = "names-only";
     if (!current()) return;
-    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why ? { left: why } : {}) });
+    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why && !deferred ? { left: why } : {}), ...(deferred ? { deferred: true as const } : {}) });
+    if (deferred && this.#home.ocrGate && !this.#home.ocrGate.paused) {
+      this.#wanted.add(path);
+      if (background) this.#aheadWanted.add(path);
+      this.#scheduleRead();
+    }
   }
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
