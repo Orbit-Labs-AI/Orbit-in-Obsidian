@@ -41,7 +41,6 @@
     --orbit-tools-width: calc(var(--orbit-tools) * var(--orbit-target));
     grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-tools-width), 1fr) auto;
     align-items: start;
-    column-gap: 12px;
     padding: 18px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2)) 4px 24px;
     touch-action: none;
     user-select: none;
@@ -72,8 +71,7 @@
 
   .orbit-dialog-tools {
     grid-area: tools;
-    /* The gap grows with the text, as the two hangs beside it do. */
-    margin-inline-end: calc(var(--orbit-control) / 2 - 12px);
+    --orbit-bar: var(--orbit-target);
     display: flex;
     min-inline-size: 0;
   }
@@ -228,6 +226,8 @@
   }
 
   @media (hover: hover) {
+    .orbit-dialog-head { column-gap: 12px; }
+    .orbit-dialog-tools { margin-inline-end: calc(var(--orbit-control) / 2 - 12px); }
     .orbit-dialog-tools,
     .orbit-dialog-move {
       transition: opacity var(--orbit-quick);

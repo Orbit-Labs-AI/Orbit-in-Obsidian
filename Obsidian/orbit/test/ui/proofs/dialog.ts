@@ -258,6 +258,31 @@ export const dialog: readonly Proof[] = [
     await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
+  { name: "tools, move and close share one height and one step, including the phone close sign", async run({ screen }) {
+    for (const [width, size] of [[1100, 16], [700, 20], [390, 16]] as const) {
+      const phone = width === 390;
+      await screen.size(width, 800, phone);
+      await screen.run((size: number, phone: boolean) => {
+        orbit.clear();
+        orbit.wear(phone ? "orbit-dark" : "orbit-light", String(size));
+        orbit.stand("aligned", () => null);
+        orbit.openDialog(orbit.grounds.get("aligned")!, orbit.lives.get("aligned")!, {
+          key: "proof-aligned", title: ["评论", "Comments"], start: {},
+          tools: () => [{ id: "actions", icon: phone ? "circle-help" : "ellipsis", label: ["更多", "More"], onPress: () => {} }],
+          draw: () => orbit.createElement("p", {}, "核对图版上的采样日期。"),
+        });
+      }, size, phone);
+      await screen.rest(120);
+      if (!phone) { await screen.mouse("mouseMoved", await screen.at(".orbit-dialog-title")); await screen.rest(170); }
+      const signs = await screen.run(() => [...document.querySelectorAll(".orbit-dialog-head button:not([data-words=folded])")].map(button => {
+        const icon = button.querySelector(".orbit-icon")!.getBoundingClientRect();
+        return { x: icon.left + icon.width / 2, y: icon.top + icon.height / 2, height: button.getBoundingClientRect().height };
+      }));
+      const step = phone ? 44 : size * 2;
+      assert.equal(signs.length, phone ? 2 : 3);
+      assert.ok(signs.every(({ x, y, height }, i) => Math.abs(height - step) < 1 && Math.abs(y - signs[0]!.y) < 1 && Math.abs(x - signs[0]!.x - step * i) < 1), JSON.stringify({ width, size, signs }));
+    }
+  } },
   { name: "one or two phone tools stand beside a plain title, not a field or a third tool", async run({ screen }) {
     for (const [count, field, width, height] of [[1, false, 390, 844], [2, false, 390, 844], [3, false, 390, 844], [1, true, 390, 844], [2, false, 280, 760], [2, false, 390, 285]] as const) {
       await screen.size(width, height, true);
