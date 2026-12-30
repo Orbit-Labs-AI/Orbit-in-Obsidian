@@ -21,10 +21,7 @@
     "src/ui/parts/columns/bands.ts": 2,
     "src/ui/parts/schedule/schedule.ts": 2
   },
-  "circles": {
-    "src/kernel/gate.ts": 1,
-    "src/kernel/own.ts": 1
-  },
+  "circles": {},
   "ends": {
     "src/main.ts": 1,
     "src/modules/detail/desk.ts": 2,
@@ -42,7 +39,7 @@
     "src/kernel/answers.ts": 1,
     "src/kernel/declare.ts": 30,
     "src/kernel/follow.ts": 2,
-    "src/kernel/gate.ts": 27,
+    "src/kernel/gate.ts": 23,
     "src/kernel/orbit.ts": 13,
     "src/kernel/own.ts": 2,
     "src/kernel/part.ts": 3,
