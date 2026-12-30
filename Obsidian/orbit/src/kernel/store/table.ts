@@ -19,7 +19,8 @@ export interface Row {
 export interface DeviceAnswer { readonly op: string; readonly sum: string; readonly out?: unknown; readonly targets: readonly Pick<Change, "in" | "id">[] }
 export interface Rival { readonly field: string; readonly value: unknown; readonly stamp: Stamp }
 
-export const GONE = "$gone", ORDER = "$order/";
+export const GONE = "$gone";
+export const ORDER = "$order/";
 const NONE: readonly never[] = Object.freeze([]);
 const first = (path: string) => path.slice(0, path.indexOf("/") < 0 ? path.length : path.indexOf("/"));
 const under = (path: string, name: string) => path === name || path.startsWith(name + "/") || path === ORDER + name;
@@ -52,15 +53,36 @@ export class Table {
   readonly recovery: Recovery | undefined;
   readonly review: ((act: Act, change: Change) => boolean) | undefined;
   readonly #proof: ((act: Act) => boolean) | undefined;
-  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery, review?: (act: Act, change: Change) => boolean, proof?: (act: Act) => boolean) {
+  readonly #stampFor: (act: Act) => Stamp;
+  readonly #rank: ((act: Act) => number) | undefined;
+  readonly #teamProof: boolean;
+  constructor(
+    of: AnyCollection,
+    order = new Order(),
+    recovery?: Recovery,
+    review?: (act: Act, change: Change) => boolean,
+    proof?: (act: Act) => boolean,
+    stampFor: (act: Act) => Stamp = stampOf,
+    rank?: (act: Act) => number,
+    teamProof = false,
+  ) {
     this.review = review;
     this.#proof = proof;
+    this.#stampFor = stampFor;
+    this.#rank = rank;
+    this.#teamProof = teamProof;
     this.of = of;
     this.recovery = recovery;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
     this.#key = Object.keys(of.key)[0]!;
-    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.authorOnly ? ["author-only-by-log", of.authorOnly] : []), ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([
+      teamProof ? "packed-snapshots-v2-stamp-key-team" : "packed-snapshots-v2-stamp-key",
+      ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet,
+      ...(of.authorOnly ? ["author-only-by-log", of.authorOnly] : []),
+      ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []),
+      [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges]),
+    ]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -101,8 +123,12 @@ export class Table {
     }
     const bound = made ? row.snapshots?.findLast(s => s.origin.bound)?.origin.bound : origin.bound;
     const { from, place, edition } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(bound && { bound }), ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
-      ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
+    return {
+      act: stamp.act, n: stamp.n, device: null,
+      ...(stamp.key ? { key: stamp.key } : stamp.group ? { group: stamp.group } : undefined),
+      old: { from, place, ...(bound && { bound }), ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+      ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }),
+    };
   }
   #track(stamp: Stamp): void {
     this.#last = { ...stamp, read: (this.#last?.read ?? 0) + 1 };
@@ -249,7 +275,8 @@ export class Table {
     return allowed;
   }
   replay(acts: Iterable<Act>, authors: Table = this): void {
-    for (const line of this.#order.replay(acts, line => authors.admits(line))) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(stampOf(line), c);
+    const rank = (line: Act) => !authors.admits(line) ? 0 : authors.#rank ? authors.#rank(line) : this.#stampFor(line).key ? 2 : 1;
+    for (const line of this.#order.replay(acts, rank)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(this.#stampFor(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);
@@ -439,8 +466,22 @@ export class Table {
   }
 
   *#pieces(rows: Iterable<Row>, batch: number): Generator<string> {
-    const stamps: Stamp[] = [], at = new Map<string, number>();
-    const index = (s: Stamp) => { if (!at.has(s.act)) at.set(s.act, stamps.push(s) - 1); return at.get(s.act)!; };
+    const stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[] = [], at = new Map<string, number>();
+    const keys: string[] = [], keyAt = new Map<string, number>();
+    const keyIndex = (k: string) => {
+      let idx = keyAt.get(k);
+      if (idx === undefined) { idx = keys.push(k) - 1; keyAt.set(k, idx); }
+      return idx;
+    };
+    const index = (s: Stamp) => {
+      let idx = at.get(s.act);
+      if (idx === undefined) {
+        const packed = s.key !== undefined ? { ...s, key: keyIndex(s.key) } : s;
+        idx = stamps.push(packed) - 1;
+        at.set(s.act, idx);
+      }
+      return idx;
+    };
     const pack = ({ stamp, ...head }: Head): PackedHead => [index(stamp), head];
     let prefix = '{"rows":[', chunk: unknown[] = [];
     for (const r of rows) {
@@ -459,7 +500,10 @@ export class Table {
     if (prefix !== "," || chunk.length) yield prefix + JSON.stringify(chunk).slice(1, -1);
     yield '],"stamps":[';
     for (let i = 0; i < stamps.length; i += batch * 8) yield (i ? "," : "") + JSON.stringify(stamps.slice(i, i + batch * 8)).slice(1, -1);
-    yield this.answers.size ? '],"answers":' + JSON.stringify([...this.answers]) + "}" : "]}";
+    yield "]";
+    if (keys.length) yield ',"keys":' + JSON.stringify(keys);
+    if (this.answers.size) yield ',"answers":' + JSON.stringify([...this.answers]);
+    yield "}";
   }
 
   toText(ids?: ReadonlySet<string>): string {
@@ -483,7 +527,15 @@ export class Table {
   }
 
   overlay(text: string, delta = false): void {
-    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: PackedRow[] };
+    const { stamps: rawStamps, rows, answers, keys } = JSON.parse(text) as {
+      answers?: [string, DeviceAnswer][];
+      keys?: string[];
+      stamps: (Stamp | (Omit<Stamp, "key"> & { readonly key: number }))[];
+      rows: PackedRow[];
+    };
+    const stamps: Stamp[] = keys
+      ? rawStamps.map(s => typeof s.key === "number" ? { ...s, key: keys[s.key]! } : s as Stamp)
+      : rawStamps as Stamp[];
     const unpack = ([i, head]: PackedHead): Head => ({ ...head, stamp: stamps[i]! });
     for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) {
       const fields = new Map(heads.map(([p, hs]) => [p, hs.map(unpack)]));
@@ -508,7 +560,7 @@ export class Table {
     this.#ordered = undefined;
   }
   copy(ids: Iterable<string>): Table {
-    const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof);
+    const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof, this.#stampFor, this.#rank, this.#teamProof);
     for (const [id, row] of this.rows) table.rows.set(id, row);
     for (const id of ids) {
       const row = this.rows.get(id);
