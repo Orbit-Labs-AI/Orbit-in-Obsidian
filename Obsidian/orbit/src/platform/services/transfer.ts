@@ -340,8 +340,8 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     },
     async replace(path: string, before: string, after: string, check: () => void) {
       if (!fs.getBasePath) throw new Error("Atomic replacement needs desktop Obsidian");
-      const expected = path === list ? new Set<string>(JSON.parse(before)) : null;
-      if (expected?.has("orbit-sync")) {
+      const expected = path === list ? new Set(plugins.enabledPlugins) : null;
+      if (expected && JSON.parse(before).includes("orbit-sync")) {
         const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
         await importGitTimers(fs.getBasePath(), config, signal);
       }

@@ -52,12 +52,22 @@ try {
     await hand.picture("2-switch-dialog");
     const enabled = () => JSON.parse(readFileSync(join(vault.vault, ".obsidian", "community-plugins.json"), "utf8"));
     const before = enabled();
-    await hand.run(() => { (window as any).app.plugins.enabledPlugins.add("calendar"); });
+    await hand.run(() => {
+      const put = IDBObjectStore.prototype.put, enabled = (window as any).app.plugins.enabledPlugins;
+      let changes = 0;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (value?.reason === "takeover" && value.path.endsWith("/community-plugins.json")) {
+          enabled.add("calendar-" + ++changes);
+          if (changes === 2) IDBObjectStore.prototype.put = put;
+        }
+        return put.call(this, value, key);
+      };
+    });
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
     await hand.until("the plugin list in memory has changed but has not reached disk", () => document.querySelector(".orbit-dialog")?.textContent?.includes("插件列表刚刚有变化，请再按一次。"));
     assert.deepEqual(enabled(), before);
     await hand.picture("2-list-changed");
-    await hand.run(() => { (window as any).app.plugins.enabledPlugins.delete("calendar"); });
+    assert.equal(await hand.run(() => (window as any).app.plugins.enabledPlugins.has("calendar-2")), true, "after two toggles the loaded list still differs from the file");
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
   } else {
     assert.equal(await hasSwitchButton(), false, "the switch button is held back while old Orbit Sync is busy");
