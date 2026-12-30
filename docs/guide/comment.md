@@ -38,7 +38,7 @@ Open the thread and type in **Write a reply**. The underline changes color when 
 
 ## Resolve, reopen or delete
 
-Leave a thread open while a question is still active. Press **Resolve** below the reply box once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
+Leave a thread open while a question is still active. Press **Resolve** below the reply box once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log. Erasing a comment for good also erases the passage of the note that it quoted once nothing else points at it, together with this device's cached inbox excerpt; a passage another item still points at, or a shared one you may not erase, stays.
 
 - To continue a resolved thread, open it and press **Reopen**, or send a reply. If an unseen reply arrived from another device before you pressed **Resolve**, Orbit keeps the thread open; press **Resolve it anyway** if it is still settled.
 - Choose **Delete comment** on a comment to leave its replies below **Comment deleted**. To delete the entire thread, choose **Delete thread** below the reply box. If the action is hidden, open **More**, or **More** on a phone.
