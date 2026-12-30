@@ -39,14 +39,14 @@ A *subtask* is a part of the task. A *prerequisite* is something else that has t
 - To add a part, open **Subtasks** and choose **Add a subtask**. Type a title and press Enter, or pick an existing task.
 - To create several parts at once, choose **Split into subtasks** beside the plus. Type one title per line, select unchecked steps from the description, or do both. Check the count and confirm. Completed steps and anything you did not select stay in the description.
 - When all parts are done, the task itself is still open: finish it with **Done** at the top, not with the one in the row of a part. If parts are still open, **Done** finishes them too, without asking first. The notice says how many went along, such as “with 3 subtasks”, and offers **Undo**. If some parts can’t be finished along with the task, for example because they aren’t shared or private in the same way, Orbit stops and asks you to look at them first.
-- To let it wait, press **Add** and choose **It waits for**, then pick a task that is there already. This one then says what it waits for, and is ready by itself when that is done.
+- To make a task wait for another, open **Relations** and press **Add** beside that tab. Choose **Add a prerequisite**, select the earlier task and press **Done**. The earlier task appears under **It waits for**. Once that task is finished, it no longer blocks this one.
 
-Tasks for the same goal belong to one project. Press **Put it in a project or task** at the top of the task, choose **Project** and type the name. For a new project, pick the line that offers to create it, or press Enter on it; typing alone makes none.
+Tasks for the same goal belong to one project. Press **Add** next to the task’s state and date, choose **Put it in a project or task**, then **Project**, and type the name. For a new project, pick the line that offers to create it, or press Enter on it; typing alone makes none.
 
 ## Find a task, put it away, get it back
 
-Click the magnifying glass at the top of the board or press `/` to [search for a task](board.md), or press **Filter** to narrow it by state, project, priority, tag, person or due date. The counts at the right of the views, such as **Overdue**, narrow the list with one press; a second press takes that back. Whatever is in effect stands there and goes with a press. If a task still seems to be missing, press the line at the foot of the board, or open **More** on a phone or in a table, to show finished, canceled or archived tasks; **Display options** holds the same switches.
+Click the magnifying glass at the top of the board or press `/` to [search for a task](board.md), or press **Filter** to narrow it by state, project, priority, tag, person or due date. The counts at the right of the views, such as **Overdue**, narrow the list with one press; a second press takes that back. Whatever is in effect stands there and goes with a press. If a task still seems to be missing, press the line at the foot of the board, or open **More** on a phone or in a table, to show finished, canceled or archived tasks; **Display** has the same switches.
 
-On a phone, search takes a line of its own and **Filter** moves under **More**; the views and the pressing counts stay above the tasks. Press a task to see everything that can be done with it.
+On a phone, tap the magnifying glass to search. Open **More** to switch views or choose **Filter**. Press a task to see everything that can be done with it.
 
 **Archive** takes a task out of sight and doesn't change its state. **Delete** moves the task to the trash at once. Press **Undo** in the notice, or **Restore** in the open task, to bring it back. Later you reach the trash through the number of deleted tasks under **More** on the board.
