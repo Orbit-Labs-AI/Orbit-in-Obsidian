@@ -29,7 +29,7 @@ export function waitingForItems(check: Check): WaitingSource {
     async read(look) {
       if (!check.ready()) return { entries: [] };
       const items = candidates(check, look, await providers(check));
-      const { issues, next } = operationsToCheck(context, look);
+      const { issues, next } = operationsToCheck(check, look);
       let since: string | null = null;
       const keys = items.map(({ module, id, linked }) => {
         const acts = linked.map(({ source }) => {

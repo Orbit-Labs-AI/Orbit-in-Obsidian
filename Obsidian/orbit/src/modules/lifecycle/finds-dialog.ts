@@ -1,3 +1,4 @@
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { finds, listFinds, retryMove, settle, type Find } from "../../contracts/lifecycle.ts";
 import type { Of, Screen, Stay } from "../../kernel/index.ts";
 import {
@@ -15,12 +16,16 @@ export async function showFinds(screen: Screen, stay: Stay) {
   const data = state<FindsOut | null>(null);
 
   const load = async (of: Find | undefined) => {
+    if (screen.signal.aborted) return;
     const { out } = await stay.call(listFinds, of ? { of } : {});
     if (!screen.signal.aborted) data.value = out;
   };
   const reload = () => load(active);
   await reload();
   if (screen.signal.aborted) return;
+  const again = () => { void Promise.resolve().then(reload); };
+  if (typeof stay.on === "function") stay.on(identityChanged, again);
+  if (typeof stay.items === "function") stay.items(identityReads, again);
 
   mount(screen, stay, ui => {
     const flags = new Map<Find | undefined, State<boolean>>();

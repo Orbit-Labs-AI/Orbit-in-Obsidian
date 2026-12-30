@@ -307,7 +307,7 @@ export default async function vaultCare(stage: Stage): Promise<void> {
           for (const r of rg.getClientRects()) if (r.width > 0 && r.height > 0) { nextTextRel = Math.min(nextTextRel, r.top - vr.top); break; }
           if (Number.isFinite(nextTextRel)) break;
         }
-        const maxPad = Math.min(20, nextTextRel - rowBottomRel - 2);
+        const maxPad = Math.min(20, nextTextRel - rowBottomRel - 1);
         if (maxPad < 6) continue;
         out.push({ n, baseRel: rowBottomRel, lo: rowBottomRel + 5, hi: rowBottomRel + maxPad });
       }

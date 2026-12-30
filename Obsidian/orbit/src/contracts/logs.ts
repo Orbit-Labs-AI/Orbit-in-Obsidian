@@ -12,7 +12,7 @@ import { syncChanged } from "./sync.ts";
 import {
   collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import type { ActId, Day, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
 import { clipboard } from "./services.ts";
 import { eraseCopies } from "./erase.ts";
 
@@ -170,26 +170,6 @@ export const runs = collection({
   quiet: ["ended", "outcome", "why", "model", "steps"],
 });
 export type RunTrace = Rec<typeof runs>;
-
-/** Shared kernel door into workspace acts (#6912, built once by task-past in the exact shape of contracts/activity.ts). */
-export interface Past {
-  past(ask: {
-    readonly before?: string;
-    readonly until?: string;
-    readonly most: number;
-    readonly records?: readonly string[];
-    readonly arrived?: string;
-  }): Promise<{
-    readonly acts: readonly {
-      readonly act: Act;
-      readonly fresh: boolean;
-      readonly happened: readonly { readonly event: Event; readonly change: Change }[];
-    }[];
-    readonly next: string | null;
-    readonly arrived: string;
-    readonly since: string | null;
-  }>;
-}
 
 const stateAction = shape({
   label: words,

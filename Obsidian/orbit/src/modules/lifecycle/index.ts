@@ -1,5 +1,6 @@
 import { oldMoves, oldOutcomes } from "./old.ts";
 import { digest, files, filesChanged, implement, Refusal, type Act, type Eye, type Rec, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
@@ -64,8 +65,9 @@ export default implement(lifecycleModule, async context => {
       returnOrigins.set(pathKey(move.to), move.origin);
     }
   });
-  let startup: "new" | "waiting" | "ready" = "new";
-  const check: Check = { context, register, sources: () => sources, ready: () => startup === "ready", listIssues: lists.listIssues };
+  let startup: "new" | "waiting" | "ready" = "new", identity: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+  const check: Check = { context, register, sources: () => sources, ready: () => startup === "ready", listIssues: lists.listIssues, get identity() { return identity; } };
   const planDeps: PlanDeps = {
     context,
     register,
@@ -178,7 +180,7 @@ export default implement(lifecycleModule, async context => {
       importMoves: oldMoveWriter.take, importSoloMoves: oldMoveWriter.take,
       importOutcomes: oldOutcomeWriter.take, importSoloOutcomes: oldOutcomeWriter.take,
       listFinds: (input, eye) => report(check, input, eye),
-      listMoves: historyPage,
+      listMoves: (input, eye) => historyPage(input, eye, { workspace: context.workspace.kind, identity }),
       retryMove: (tx, input) => retry(context, tx, input),
       settle: settleItems(check),
       impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,

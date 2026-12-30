@@ -7,9 +7,10 @@ import { ensureFile, updateRegister, type FileKey } from "../../../src/contracts
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { countWaiting, inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import {
-  archiveDays, archiveNote, impact, kept, lifecycleModule, listFinds, listMoves, noteLinks,
+  archiveDays, archiveNote, impact, kept, lifecycleModule, listFinds, listMoves, moves, noteLinks, outcomes,
   result, retryMove, settle, type NoteLinks,
 } from "../../../src/contracts/lifecycle.ts";
+import type { Wrote } from "../../../src/contracts/identity.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { reference, type Reference, type References } from "../../../src/contracts/reference.ts";
 import { reviewModule, submitReview } from "../../../src/contracts/review.ts";
@@ -22,7 +23,9 @@ import { screens, type Screens } from "../../../src/ui/host.ts";
 import { World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { showFinds } from "../../../src/modules/lifecycle/finds-dialog.ts";
+import { proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
 import { VaultDevice } from "../document/harness.ts";
+import { proofSeat } from "../task/fixture.ts";
 
 const lifecycleMod: Module = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
 const anchorMod: Module = { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") };
@@ -41,6 +44,8 @@ class CustomVaultDevice extends VaultDevice {
   readonly options: {
     extraServices?: Setup["services"];
     wrapVault?: (inner: Files) => Files;
+    workspace?: "solo" | "team";
+    extra?: readonly Module[];
   };
 
   constructor(world: World, modules: readonly Module[], options: CustomVaultDevice["options"] = {}) {
@@ -53,7 +58,7 @@ class CustomVaultDevice extends VaultDevice {
     const { wrapVault, extraServices = [] } = this.options;
     const wrapped = (base.services ?? []).map(pair =>
       wrapVault && pair[0] === files ? offer(files, wrapVault(pair[1] as Files)) : pair);
-    return { ...base, services: [...wrapped, ...extraServices] };
+    return { ...base, ...(this.options.workspace === "team" && { workspace: { kind: "team" as const, name: "Team" } }), services: [...wrapped, ...extraServices] };
   }
 }
 
@@ -110,7 +115,7 @@ async function openFull(options: {
   const world = new World(options.seed ?? 31);
   const mods: Module[] = [
     lifecycleMod, anchorMod, taskMod, detailMod, editorMod, decisionMod, reviewMod, projectMod, commentWireMod, inboxMod,
-    ...(options.hidden ? [makeHider(options.hidden)] : []),
+    ...(options.hidden ? [makeHider(options.hidden)] : []), ...options.extra ?? [],
   ];
   const device = new CustomVaultDevice(world, mods, options);
   device.vault.seed("Plans/Launch.md", "# Launch");
@@ -673,6 +678,44 @@ test("stopped moves, twice notes, unused attachments with NoteLinks complete gat
   assert.ok(findsExpired.files.some(f => f.of === "expired" && f.ticket === expTicket));
 
   await device.close();
+});
+
+test("the list of archived and deleted files credits a move's author only by proof and compares only the credited person with the reader", { tags: ["lifecycle.settle-and-retry", "lifecycle.health-check"] }, async t => {
+  const rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefined } = { answer: () => undefined };
+  const { world, device, me, orbit } = await openFull({ seed: 141, workspace: "team", extra: [proofSeat("me", proofStandIn(wrote => rule.answer(wrote)))] });
+  t.after(() => device.close());
+  const move = (path: string, destination: string) => ({ path, folder: false, action: "archive" as const, destination, evidence: "", along: [], taken: [] });
+  const signed = "move:signed00001", forged = "move:forged00001", old = "move:old000001";
+  const outcome = (destination: string) => ({ state: "blocked", destination, left: [], routes: [], returning: [], back: {} });
+  await world.finish(orbit.store.commit({ by: { person: "me" }, via: "window", op: "lifecycle.test", do: [
+    { in: moves.id, id: signed, made: true, seen: [], set: move("Plans/Signed.md", "Archive/Plans/Signed.md") },
+    { in: outcomes.id, id: signed, made: true, seen: [], set: outcome("Archive/Plans/Signed.md") },
+  ] }));
+  await world.finish(orbit.store.commit({ by: { person: "me" }, via: "window", op: "lifecycle.test", do: [
+    { in: moves.id, id: forged, made: true, seen: [], set: move("Plans/Forged.md", "Archive/Plans/Forged.md") },
+    { in: outcomes.id, id: forged, made: true, seen: [], set: outcome("Archive/Plans/Forged.md") },
+  ] }));
+  const origin = { from: "dev23", place: "old.md", at: "2026-09-01T10:00:00.000Z", by: { person: "bob" }, made: { by: { person: "bob" }, at: "2026-09-01T10:00:00.000Z" } };
+  const oldSet = move("Plans/Old.md", "Archive/Plans/Old.md");
+  const oldSum = await orbit.store.hash([origin.place, origin.by, origin.at, origin.made, oldSet]);
+  await world.finish(orbit.store.commit({ by: { person: "me" }, via: "window", op: "lifecycle.test", do: [
+    { in: moves.id, id: old, made: true, seen: [], set: oldSet, old: { ...origin, sum: oldSum } },
+  ] }));
+  const rows = [...me.all(moves)];
+  const acted = (id: string) => rows.find(row => row.ticket === id)!.$.made.act;
+  const unsigned = new Set([acted(forged)]);
+  rule.answer = wrote => wrote.old ? { state: "unproven", why: "old" } : wrote.act && unsigned.has(wrote.act) ? { state: "unproven", why: "unsigned" } : undefined;
+  await world.run();
+  const listed = (await world.finish(me.call(listMoves, { limit: 100 }))).out.rows;
+  const personOf = (ticket: string) => {
+    const row = listed.find(one => one.ticket === ticket);
+    return row ? [row.person, row.agent] : ["missing", "missing"];
+  };
+  assert.deepEqual(personOf(signed), ["me", null]);
+  assert.deepEqual(personOf(forged), [null, null]);
+  assert.deepEqual(personOf(old), ["bob", null]);
+  const stopped = (await world.finish(me.call(listFinds, { of: "stopped" }))).out;
+  assert.deepEqual(stopped.files.map(issue => issue.ticket), [signed]);
 });
 
 test("task deletion captures the original family and revisions without consulting the expired eye or reading unrelated leaf stamps", { tags: ["lifecycle.health-check"] }, async t => {
