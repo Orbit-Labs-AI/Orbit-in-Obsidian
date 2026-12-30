@@ -313,11 +313,14 @@
     outline-offset: 1px !important;
     box-shadow: none !important;
   }
+  .orbit-composer-foot > button:last-child:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
     background: transparent !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
+    font-size: var(--orbit-text) !important;
+    font-weight: 400 !important;
     box-shadow: none !important;
     cursor: default !important;
   }

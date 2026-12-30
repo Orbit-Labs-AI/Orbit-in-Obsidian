@@ -209,7 +209,7 @@ export const Thread = component({
   const unseen = (id: string, label: string) => createElement("span", { class: "orbit", id, "data-unseen": "" }, label);
   const chevron = (name: string) => span(name, createElement(Icon, { name: "chevron-right" }));
   const run = (action: () => unknown) => () => { void (async () => action())().catch(error => ground.report(error)); };
-  const rootRef = createRef<HTMLElement>();
+  const rootRef = createRef<HTMLElement>(), head = createRef<HTMLElement>();
   const foot = state<HTMLElement | null>(null), writing = state<HTMLElement | null>(null);
   const floor = () => foot.peek()?.getBoundingClientRect().height || writing.peek()?.getBoundingClientRect().height || 0;
   const setWriting = (element: HTMLElement | null) => { writing.value = element; };
@@ -225,6 +225,7 @@ export const Thread = component({
 
   const rows = long(ui, derived(() => props.value.entries.map(entry => entry.id)), {
     guess: state(96),
+    lid: () => head.current && !head.current.closest(".orbit-dialog[data-short]") ? head.current.offsetHeight : 0,
     floor,
     followEnd(top, height, total) {
       opening = false;
@@ -245,28 +246,32 @@ export const Thread = component({
     };
     watching.on(page, "focusin", outside, { capture: true });
     watching.on(page, "pointerdown", outside, { capture: true });
-    if (bar) {
-      const before = page.style.scrollPaddingBottom;
-      let replying = false;
-      const reset = () => { page.style.scrollPaddingBottom = before; };
-      const pad = () => {
-        const active = page.ownerDocument.activeElement;
-        const now = Boolean(editor?.contains(active) && editor.closest(".orbit-dialog[data-page]") && keyboardRaised(ground.win.peek()));
-        if (now && !replying) followLatest();
-        replying = now;
-        if (!rows.body.current?.contains(active)) return reset();
-        page.style.scrollPaddingBottom = `calc(${floor()}px + 2lh)`;
-      };
-      const measure = () => {
-        const style = ground.win.peek().getComputedStyle(page);
+    const measure = () => {
+      const style = ground.win.peek().getComputedStyle(page);
+      rootRef.current?.style.setProperty("--orbit-thread-top", style.paddingTop);
+      if (bar) {
         bar.style.setProperty("--orbit-thread-inset", style.paddingBottom);
         bar.toggleAttribute("data-shallow", !hasReadingRoom(page.clientHeight - floor(), style));
-        pad();
-        rows.settle();
-      };
+      }
+      pad();
+      rows.settle();
+    };
+    const before = page.style.scrollPaddingBottom;
+    let replying = false;
+    const reset = () => { page.style.scrollPaddingBottom = before; };
+    const pad = () => {
+      if (!bar) return;
+      const active = page.ownerDocument.activeElement;
+      const now = Boolean(editor?.contains(active) && editor.closest(".orbit-dialog[data-page]") && keyboardRaised(ground.win.peek()));
+      if (now && !replying) followLatest();
+      replying = now;
+      if (!rows.body.current?.contains(active)) return reset();
+      page.style.scrollPaddingBottom = `calc(${floor()}px + 2lh)`;
+    };
+    watching.size(page, measure);
+    if (bar) {
       watching.on(page, "focusin", pad, { capture: true });
       watching.on(page, "focusout", reset, { capture: true });
-      watching.size(page, measure);
       watching.size(bar, measure);
       if (editor) watching.size(editor, measure);
       watching.own(reset);
@@ -357,7 +362,7 @@ export const Thread = component({
     if (!told && rootRef.current) {
       told = true;
       hint(ground, life, rootRef.current, {
-        at: target => target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
+        at: target => target.closest<HTMLElement>(".orbit-thread-who .orbit-person-mark") ?? target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
         text: words => isCut(words) ? words.textContent : null,
       });
     }
@@ -391,7 +396,7 @@ export const Thread = component({
         const was = previous.at(-1)!, last = entries.at(-1);
         if (following) end(entries);
         else if (last && (last.id === was.id ? last.body.key !== was.body.key || Boolean(last.block) !== Boolean(was.block)
-          : !previous.some(entry => entry.id === last.id))) showLatest.value = true;
+          : !previous.some(entry => entry.id === last.id))) showLatest.value = rows.rest.peek() < entries.length;
       }
     }
     if (previous !== entries) {
@@ -459,9 +464,9 @@ export const Thread = component({
     });
     return createElement("div", part("entry-actions", { line, newest: newest === true }),
       waiting.map(sign),
-      quiet.length > 0 && (line ? more() : createElement("div", part("entry-quiet"), !finger
+      quiet.length > 0 && (line ? more() : createElement("div", part("entry-quiet"), quiet.length === 1 ? sign(quiet[0]!) : !finger
         ? createElement(Toolbar, { label: words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
-        : quiet.length === 1 ? sign(quiet[0]!) : more())));
+        : more())));
   };
 
   const drawEntry = (entry: ThreadEntry, isUnreadStart: boolean, away: number | null) => {
@@ -613,7 +618,7 @@ export const Thread = component({
           say(fill(["{count} 条记录", "{count} entries"], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
           createElement(Button, { label: words("reopen"), tone: "quiet", onPress: resumeAfter("composer", onReopen) }))),
-      open && passages.length > 0 && createElement("header", part("head"), drawPassages(passages)),
+      open && passages.length > 0 && createElement("header", { ...part("head"), ref: head }, drawPassages(passages)),
       open && drawStream());
     }
 
@@ -627,7 +632,7 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", part("head"),
+    hasHeader && createElement("header", { ...part("head"), ref: head },
       createElement("div", part("about"), says,
         says && passageSummary && createElement("span", { class: "orbit" }, " · "),
         passages.length > 0 && shownPassages()),

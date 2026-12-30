@@ -404,7 +404,7 @@ export const patterns: readonly Proof[] = [
   {
     name: "thread scrolls with a 520 px block or flex view, virtualizes entries, and keeps composer mounted across redraws",
     async run({ screen }) {
-      for (const box of ["width:420px;height:520px;overflow:auto", "width:420px;height:520px;overflow:auto;display:flex;flex-direction:column"]) {
+      for (const box of ["width:420px;height:520px;overflow:auto", "width:420px;height:520px;overflow:auto;display:flex;flex-direction:column;padding-top:32px"]) {
         await screen.run(box => {
           const stats = { composerMounts: 0, composerEnds: 0, focusCalls: 0, bodyDraws: new Map<string, number>(), bodyEnds: new Map<string, number>() };
           const make = (i: number, text?: string) => {
@@ -431,7 +431,7 @@ export const patterns: readonly Proof[] = [
           const list = orbit.state(Array.from({ length: 42 }, (_, i) => make(i)));
           Object.assign(window, { thrBox: { list, stats, make } });
           orbit.stand("thr-h", () => orbit.h(orbit.Thread, {
-            label: ["长讨论", "Long thread"],
+            label: ["长讨论", "Long thread"], says: orbit.sentence(["整篇笔记", "Whole note"], {}),
             entries: list.value,
             composer: {
               mount(el, life) {
@@ -455,6 +455,7 @@ export const patterns: readonly Proof[] = [
           const seen = [...s.querySelectorAll<HTMLElement>("[data-entry]")].map(x => x.dataset.entry);
           return {
             boxH: Math.round(b.height),
+            head: Math.round(s.querySelector(".orbit-thread-head")!.getBoundingClientRect().top - b.top),
             threadH: Math.round(t.height),
             footInside: f.bottom <= b.bottom + 2 && f.top >= b.top,
             drawn: seen.length,
@@ -463,6 +464,7 @@ export const patterns: readonly Proof[] = [
           };
         });
         assert.ok(geo.threadH > geo.boxH, `thread height ${geo.threadH} must exceed box ${geo.boxH} in ${box}`);
+        assert.equal(geo.head, 0, `no scrolled text above the thread heading in ${box}`);
         assert.equal(geo.footInside, true, `composer must stand inside 520 px view in ${box}`);
         assert.ok(geo.drawn > 0 && geo.drawn < 28, `virtualized drawn count ${geo.drawn}`);
         assert.equal(geo.hasLast, true, "opens at the end by default");
@@ -881,6 +883,28 @@ export const patterns: readonly Proof[] = [
       assert.equal((await position()).y, 0);
       await screen.key("r");
       assert.equal(await screen.run(() => document.querySelector<HTMLElement>("#paging")!.style.scrollPaddingBottom), "");
+    },
+  },
+  {
+    name: "a new reply in full view needs no jump to latest even when the thread opened on its first comment",
+    async run({ screen }) {
+      const result = await screen.run(async () => {
+        const comment = (id: string) => ({
+          id, author: { name: "Alexandra Konstantinopoulou-Weatherington", kind: "person" as const },
+          body: { key: id, draw(el: HTMLElement) { el.textContent = id; } },
+        });
+        const one = comment("First comment"), replies = orbit.state([one]);
+        orbit.stand("in-view", () => orbit.h(orbit.Thread, {
+          label: ["评论", "Comments"], entries: replies.value, at: one.id,
+        }), "width:280px;height:540px;overflow:auto");
+        const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await frame();
+        replies.value = [one, comment("Both comments fit")];
+        await frame();
+        const page = document.querySelector<HTMLElement>("#in-view")!;
+        return { text: page.querySelectorAll("[data-entry]").length, fits: page.scrollHeight === page.clientHeight, jump: !!page.querySelector(".orbit-thread-latest-wrap") };
+      });
+      assert.deepEqual(result, { text: 2, fits: true, jump: false });
     },
   },
   {

@@ -407,7 +407,7 @@ export const dialog: readonly Proof[] = [
         const opened = pinned();
         const head = document.querySelector<HTMLElement>(".orbit-thread-head")!;
         const covered = getComputedStyle(head).position === "static"
-          ? Boolean(head.closest("[data-short][data-keeps-head]"))
+          ? Boolean(head.closest(".orbit-dialog[data-short]"))
           : Math.abs(head.getBoundingClientRect().top - page.getBoundingClientRect().top) <= 1;
         const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
         linked.focus({ preventScroll: true });
