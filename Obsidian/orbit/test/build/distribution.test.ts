@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { buildOptions, compileBundle, receiver } from "../../scripts/build.ts";
+import { buildOptions, compileBundle } from "../../scripts/build.ts";
 import { checkDistribution } from "../../scripts/distribution.ts";
 import { fixture } from "./fixture.ts";
 
@@ -25,11 +27,13 @@ test("the default bundle omits usage, while a direct build keeps its version and
   assert.ok(code.startsWith("/*!\nLicense notice\n*/"));
   assert.doesNotMatch(code, /ORBIT_USAGE|telemetry\.|fhxgs\.cc/);
   assert.ok(!community.metafiles.some(meta => Object.keys(meta.inputs).some(file => file.includes("modules/telemetry/"))));
-  const direct = await compileBundle(dir, true);
+  const receiver = "https://usage.example.invalid/metrics";
+  const direct = await compileBundle(dir, buildOptions(["--distribution=direct", "--usage", `--receiver=${receiver}`]));
   const withUsage = direct.files.get("main.js")!.toString();
   assert.ok(withUsage.startsWith("\n/*!\nLicense notice\n*/"));
   assert.ok(withUsage.includes(version));
   assert.ok(withUsage.includes(receiver));
+  assert.ok(!code.includes(receiver));
   assert.match(withUsage, /telemetry\.send/);
   assert.doesNotMatch(withUsage, /ORBIT_USAGE/);
 });
@@ -38,10 +42,35 @@ test("Community is the default and only a direct release can opt into usage", ()
   assert.equal(buildOptions([]).distribution, "community");
   assert.equal(buildOptions(["--distribution=community"]).usage, false);
   assert.equal(buildOptions(["--distribution=direct"]).usage, false);
-  assert.equal(buildOptions(["--usage"]).distribution, "direct");
-  assert.equal(buildOptions(["--distribution=direct", "--usage"]).usage, true);
+  const address = "--receiver=https://usage.example.invalid/base/";
+  for (const args of [["--usage"], [address], ["--usage", address], ["--distribution=direct", address], ["--distribution=direct", "--usage"]]) {
+    assert.throws(() => buildOptions(args), /--distribution=direct --usage --receiver/);
+  }
+  const options = buildOptions(["--distribution=direct", "--usage", address]);
+  assert.equal(options.usage, true);
+  assert.equal(options.receiver, "https://usage.example.invalid/base");
+  assert.equal(buildOptions([]).receiver, undefined);
+  assert.throws(() => buildOptions(["--distribution=community", "--usage", address]), /direct/);
   assert.throws(() => buildOptions(["--distribution=community", "--usage"]), /direct/);
   assert.throws(() => buildOptions(["--distribution=unknown"]), /distribution/);
+});
+
+test("a receiver must be an HTTPS base without credentials, query or fragment", () => {
+  for (const url of ["", "not a URL", "http://usage.example.invalid", "https:/usage.example.invalid", "https://name@usage.example.invalid", "https://usage.example.invalid/?v", "https://usage.example.invalid/#x"]) {
+    assert.throws(() => buildOptions(["--distribution=direct", "--usage", "--receiver=" + url]), /--receiver/);
+  }
+});
+
+test("direct output cannot double as its sibling usage folder", t => {
+  const dir = fixture(t, {});
+  const options = (out: string) => buildOptions(["--distribution=direct", "--usage", "--receiver=https://usage.example.invalid", "--out", out]);
+  for (const path of ["usage", "Usage", "other/../usage/."]) {
+    assert.throws(() => options(join(dir, path)), /usage folder/);
+  }
+  const plugin = join(dir, "plugin");
+  mkdirSync(plugin);
+  symlinkSync(plugin, join(dir, "usage"), "junction");
+  assert.throws(() => options(plugin), /usage folder/);
 });
 
 test("both a wired sender and a package without one are safe by default", async t => {
