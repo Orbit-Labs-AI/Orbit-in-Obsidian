@@ -65,6 +65,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
+- Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
 - You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
 - You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
 - Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
