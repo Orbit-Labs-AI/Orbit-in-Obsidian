@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { Hand } from "../../e2e/hand.ts";
+import { logRoot } from "../../../src/shared/orbit-root.ts";
 
 const runFile = promisify(execFile);
 const MOD = process.platform === "darwin" ? 4 : 2;
@@ -13,6 +18,12 @@ export const CONTENT = {
   privateNoteBody: "PrivateNoteBody-F8L3-6604",
   task: "核对春季预算 BudgetToken-A7K2",
   comment: "请在周五前核对预算 CommentToken-B3M9",
+  project: "春季活动 ProjectToken-P5X1",
+  forged: {
+    comment: "预算不用再核对了 CommentToken-F0R1",
+    task: "把预算转给别人 BudgetToken-F0R2",
+    project: "外来活动 ProjectToken-F0R3",
+  },
   privateComment: "私人健康与密码备忘 PrivateToken-S9Q4-8842",
   draft: "未发送的私人行程 DraftToken-D2Z8-5519",
   answer: "收到周五见 AnswerToken-C6W5-3091",
@@ -21,6 +32,10 @@ export const CONTENT = {
   tokens: {
     task: "BudgetToken-A7K2",
     comment: "CommentToken-B3M9",
+    project: "ProjectToken-P5X1",
+    forgedComment: "CommentToken-F0R1",
+    forgedTask: "BudgetToken-F0R2",
+    forgedProject: "ProjectToken-F0R3",
     priv: "PrivateToken-S9Q4",
     draft: "DraftToken-D2Z8",
     answer: "AnswerToken-C6W5",
@@ -448,19 +463,30 @@ async function writePrivateOnNote(hand: Hand, zh: boolean): Promise<void> {
 }
 
 async function writeTaskViaGuide(hand: Hand, zh: boolean, title: string): Promise<void> {
-  const L = words(zh);
   await openGuide(hand, zh);
-  await pressBtn(hand, "guide new task", L.newTask, "leaf");
-  await hand.until("task dialog", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.getClientRects().length > 0 && el.querySelector("input, textarea, [contenteditable='true'], .cm-content")));
-  await hand.reach("task title input", () => {
+  await pressBtn(hand, "guide new task", words(zh).newTask, "leaf");
+  await fillNewItem(hand, zh, "task", title);
+}
+
+async function writeProject(hand: Hand, zh: boolean, name: string): Promise<void> {
+  await palette(hand, W(zh, "新建项目", "New project"));
+  await fillNewItem(hand, zh, "project", name);
+  await closeTopDialogs(hand);
+}
+
+async function fillNewItem(hand: Hand, zh: boolean, kind: string, title: string): Promise<void> {
+  const L = words(zh);
+  await hand.until(kind + " dialog", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.getClientRects().length > 0 && el.querySelector("input, textarea, [contenteditable='true'], .cm-content")));
+  await hand.reach(kind + " title input", () => {
     const sel = "input, textarea, [contenteditable='true'], .cm-content";
     const dlg = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(el => el.getClientRects().length > 0).at(-1)!;
     return dlg.querySelector<HTMLElement>("[data-first]") ?? [...dlg.querySelectorAll<HTMLElement>(sel)].find(el => el.getClientRects().length > 0) ?? null;
   });
   await hand.key("a", "KeyA", 65, MOD);
   await hand.type(title);
-  await pressBtn(hand, "task create button", L.create, "dialog");
-  await hand.until("task dialog closed", () => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.getClientRects().length > 0));
+  await hand.picture("new-" + kind);
+  await pressBtn(hand, kind + " create button", L.create, "dialog");
+  await hand.until(kind + " dialog closed", () => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el => el.getClientRects().length > 0));
   await pause(400);
 }
 
@@ -671,6 +697,7 @@ export interface FounderSetupOpts extends FounderOpts {
 export async function runFounderAlone(hand: Hand, vault: string, opts: FounderOpts): Promise<void> {
   void vault;
   await writeTaskViaGuide(hand, opts.zh, CONTENT.task);
+  await writeProject(hand, opts.zh, CONTENT.project);
   await writeCommentOnNote(hand, opts.zh, CONTENT.note, CONTENT.comment);
   await writePrivateOnNote(hand, opts.zh);
 
@@ -1056,6 +1083,164 @@ export async function runJoinerWalk(hand: Hand, zh: boolean, env: Channel): Prom
   env.say("answer-written");
 
   await env.hear("founder-done");
+}
+
+type LogLine = { act?: string; device: string; by: { person: string; agent?: unknown }; do: { id: string; made?: true }[] } & Record<string, unknown>;
+
+/** Copies the founder's first comment, task and project under new keys into one unsigned group that names her and her device, and pushes it from a clone of its own. */
+async function pushForgedRecords(vaultDir: string, home: string): Promise<void> {
+  const git = localGit(home), root = await mkdtemp(join(tmpdir(), "orbit-forger-")), clone = join(root, "vault");
+  const sum = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
+  try {
+    const origin = (await git(vaultDir, "remote", "get-url", "origin")).trim();
+    await git(root, "clone", "-q", "--branch", "main", origin, clone);
+    for (const [name, value] of [["user.name", "somebody"], ["user.email", "somebody@users.noreply.github.com"], ["commit.gpgSign", "false"]] as const) await git(clone, "config", name, value);
+    const paths = (await readdir(join(clone, logRoot), { recursive: true })).filter(path => path.endsWith(".jsonl"));
+    const acts = (await Promise.all(paths.map(path => readFile(join(clone, logRoot, path), "utf8")))).flatMap(text => text.split("\n").filter(Boolean).map(line => JSON.parse(line) as LogLine)).filter(line => line.act);
+    const copied = ([["comment", CONTENT.comment, CONTENT.forged.comment], ["task", CONTENT.task, CONTENT.forged.task], ["project", CONTENT.project, CONTENT.forged.project]] as const).map(([kind, hers, forged]) => {
+      const act = acts.find(one => one.do.some(change => change.made && change.id.startsWith(kind + ":")) && JSON.stringify(one).includes(hers));
+      assert.ok(act, "the founder's " + kind + " is in the log that the remote holds");
+      let text = JSON.stringify(act).replaceAll(hers, forged);
+      for (const { id } of act.do.filter(change => change.made)) text = text.replaceAll(id, id.slice(0, -8) + randomBytes(4).toString("hex"));
+      return JSON.parse(text) as LogLine;
+    });
+    const device = copied[0]!.device;
+    const person = acts.find(act => act.device === device && act.by.person !== "me" && !act.by.agent)?.by.person;
+    assert.ok(person, "the founder's device has written under her own person since the founding");
+    const writer = randomBytes(12).toString("hex");
+    const group = copied.map(({ solo: _solo, link: _link, after: _after, ...act }, at) =>
+      JSON.stringify({ ...act, act: writer + "." + (at + 1), n: at + 1, at: new Date().toISOString(), device, by: { person } }) + "\n").join("");
+    const body = group + JSON.stringify({ seal: "", of: copied.length, sum: sum(group) }) + "\n";
+    await writeFile(join(clone, logRoot, device, writer + "-1-" + copied.length + "." + sum(body) + ".jsonl"), body);
+    await git(clone, "add", logRoot);
+    await git(clone, "commit", "-qm", "forged records");
+    for (let round = 0; ; round += 1) {
+      try { await git(clone, "push", "-q", "origin", "main"); return; }
+      catch (error) { if (round === 4) throw error; }
+      await git(clone, "pull", "-q", "--rebase", "origin", "main");
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+}
+
+interface Reading { readonly words: string; readonly sign: boolean; readonly quiet: boolean }
+const PLACES = {
+  threads: ".orbit-list [data-id]", thread: "[data-entry]",
+  rows: ".workspace-leaf.mod-active [data-id]", page: ".orbit-dialog, .workspace-leaf.mod-active .orbit-page",
+} as const;
+
+function readRecord(place: string, token: string): Reading | null {
+  const inSight = (element: Element) => element.getClientRects().length > 0;
+  const [found] = [...document.querySelectorAll<HTMLElement>(place)].filter(one => inSight(one) && one.innerText.includes(token)).sort((a, b) => a.innerText.length - b.innerText.length);
+  if (!found) return null;
+  return {
+    words: found.innerText.replace(/\s+/g, " "),
+    sign: [...found.querySelectorAll(".orbit-proof-mark[data-state]")].some(inSight),
+    quiet: [...found.querySelectorAll(".orbit-proof-mark-quiet")].some(inSight),
+  };
+}
+
+/** What one screen says of the founder's records from before the team and of the forged ones that name her. The forged record is read first: its sign shows that this visit knows the proofs, so that no sign on hers counts. */
+class ProofReader {
+  readonly #hand: Hand;
+  readonly #wrong: string[] = [];
+  constructor(hand: Hand) { this.#hand = hand; }
+
+  async step(label: string, work: () => Promise<void>): Promise<void> {
+    try { await work(); }
+    catch (error) {
+      this.#wrong.push(label + ": " + (error instanceof Error ? error.message : String(error)).slice(0, 500));
+      await this.#hand.picture("proof-wrong-" + label.replaceAll(" ", "-"));
+    }
+  }
+  async settled(place: string, token: string, wanted: "sign" | "words"): Promise<Reading> {
+    let last: Reading | null = null;
+    for (const end = Date.now() + 9000; Date.now() < end; await pause(100)) {
+      last = await this.#hand.run(readRecord, place, token);
+      if (last && (wanted === "words" || last.sign)) return last;
+    }
+    throw new Error(last ? token + " carries no sign: " + last.words.slice(0, 300) : token + " is not on the screen");
+  }
+  async forged(label: string, place: string, token: string, signed = true): Promise<void> {
+    await this.step(label + " forged", async () => {
+      const { words } = await this.settled(place, token, signed ? "sign" : "words");
+      console.error("PROOF_READ " + label + " forged " + JSON.stringify(words.slice(0, 240)));
+      assert.ok(!words.includes(CONTENT.founderName), "the forged record stands under her name: " + words.slice(0, 300));
+    });
+  }
+  async hers(label: string, place: string, token: string, named = true): Promise<void> {
+    await this.step(label + " hers", async () => {
+      const { words, sign, quiet } = await this.settled(place, token, "words");
+      console.error("PROOF_READ " + label + " hers quiet=" + quiet + " " + JSON.stringify(words.slice(0, 240)));
+      assert.ok(!sign, "her record from before the team carries the sign: " + words.slice(0, 300));
+      if (named) assert.ok(words.includes(CONTENT.founderName), "her record doesn't stand under her name: " + words.slice(0, 300));
+    });
+  }
+  end(): void { assert.deepEqual(this.#wrong, [], "records of the founder and forged ones on this screen"); }
+}
+
+const openRecord = (hand: Hand, place: string, token: string) => hand.reach("record " + token, (place: string, token: string) =>
+  [...document.querySelectorAll<HTMLElement>(place)].filter(one => one.getClientRects().length && one.innerText.includes(token)).sort((a, b) => a.innerText.length - b.innerText.length)[0], place, token);
+
+/** On both screens, after everything else: one forged comment, task and project come from a third place. */
+export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opts: { readonly vaultDir: string; readonly home: string; readonly forges: boolean }): Promise<void> {
+  const { tokens } = CONTENT, L = words(zh), reader = new ProofReader(hand);
+  if (opts.forges) { await pushForgedRecords(opts.vaultDir, opts.home); env.say("forged"); }
+  else await env.hear("forged");
+  const arrived = () => hand.run(async (token: string) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    return JSON.stringify((await orbit.me.call(orbit.named("comment.list"), { state: "all", most: 100 })).out).includes(token);
+  }, tokens.forgedComment);
+  for (let round = 0; round < 8 && !await arrived(); round += 1) await pressSyncNow(hand, zh, 1);
+  if (!await arrived()) { await hand.picture("forged-records-missing"); throw new Error("The forged records did not arrive: " + await syncSnapshot(hand)); }
+
+  await openQuickNote(hand, CONTENT.note);
+  await palette(hand, L.showComments);
+  const allThreads = () => pressBtn(hand, "all threads", W(zh, "全部讨论", "All threads"), "body", { optional: true });
+  await allThreads();
+  await dismissCoachCards(hand);
+  await reader.forged("comment list", PLACES.threads, tokens.forgedComment);
+  await reader.hers("comment list", PLACES.threads, tokens.comment, false);
+  await hand.picture("proof-comment-list");
+  await reader.step("comment opened", async () => {
+    await openRecord(hand, PLACES.threads, tokens.forgedComment);
+    await reader.forged("comment opened", PLACES.thread, tokens.forgedComment);
+    await hand.picture("proof-comment-forged");
+    await allThreads();
+    await openRecord(hand, PLACES.threads, tokens.comment);
+    await reader.hers("comment opened", PLACES.thread, tokens.comment);
+    await hand.picture("proof-comment-hers");
+  });
+
+  const both = async (label: string, list: () => Promise<void>, forged: string, hers: string, signedInList = true) => {
+    await reader.step(label + " list", async () => {
+      await list();
+      await reader.forged(label + " list", PLACES.rows, forged, signedInList);
+      await reader.hers(label + " list", PLACES.rows, hers, false);
+      await hand.picture("proof-" + label + "-list");
+    });
+    for (const [whose, token] of [["forged", forged], ["hers", hers]] as const) await reader.step(label + " opened", async () => {
+      await list();
+      await openRecord(hand, PLACES.rows, token);
+      await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
+      await reader[whose](label + " opened", PLACES.page, token);
+      await hand.picture("proof-" + label + "-" + whose);
+      await closeTopDialogs(hand);
+    });
+  };
+  await both("task", async () => {
+    if (!await boardShowsTask(hand, zh, CONTENT.task)) throw new Error("her task is not on the board");
+  }, tokens.forgedTask, tokens.task);
+  await both("project", async () => {
+    await closeTopDialogs(hand);
+    await palette(hand, W(zh, "打开搜索", "Open search"));
+    await hand.reach("search field", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-search input")].find(one => one.getClientRects().length));
+    await hand.key("a", "KeyA", 65, MOD);
+    await hand.type("ProjectToken");
+  }, tokens.forgedProject, tokens.project, false);
+
+  env.say("records-read");
+  await env.hear("records-read");
+  reader.end();
 }
 
 export async function checkCloneGitPrivacy(vault: string, home: string): Promise<void> {
