@@ -121,6 +121,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
+- When you forget memories or erase records in a team, the preview omits the name if Orbit cannot confirm who wrote a shared entry or comment that will stay.
 - A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
