@@ -417,7 +417,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       });
 
     const formBase = place.mobile ? "phone" as const : "computer" as const;
-    if (pendingCandidates || (!loaded && memory.checkDevice)) tell(rebuilt);
+    if (!pendingCandidates && !loaded && memory.checkDevice) tell(rebuilt);
     if (pendingCandidates) {
       const storage = unclaimedStorage(place.files);
       const local = memoryLocal();

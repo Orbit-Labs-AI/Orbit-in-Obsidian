@@ -608,6 +608,7 @@
   .orbit-list-fact-name,
   .orbit-step-rows-fact-name,
   .orbit-suggest-way-step,
+  .orbit-setting-state-start,
   .orbit-chat-line .orbit-unfolding-action-words {
     overflow: hidden;
     text-overflow: ellipsis;
