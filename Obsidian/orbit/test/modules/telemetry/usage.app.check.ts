@@ -2,21 +2,25 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compileBundle, receiver, writePlugin } from "../../../scripts/build.ts";
+import { compileBundle, writePlugin } from "../../../scripts/build.ts";
 import { serve } from "../../../server/telemetry/server.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand } from "../../e2e/hand.ts";
 import { linesOf, newStore, scratch } from "../../server/telemetry/kit.ts";
 
 test("the first page and Maintenance control the sender and the receipt shows exactly what reached loopback", { timeout: 150_000 }, async t => {
-  const { files, usage } = await compileBundle(undefined, true);
-  assert.ok(usage);
   const { store, place } = await newStore(t);
-  await store.addBuild(JSON.stringify(usage.build), Buffer.from(usage.map).toString());
   const server = serve({ store, phrase: async () => undefined, log: () => {} });
-  server.listen(Number(new URL(receiver).port), "127.0.0.1");
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { files, usage } = await compileBundle(undefined, {
+    distribution: "direct", usage: true, receiver: `http://127.0.0.1:${address.port}`,
+  });
+  assert.ok(usage);
+  await store.addBuild(JSON.stringify(usage.build), Buffer.from(usage.map).toString());
   const dir = await scratch(t);
   process.env.ORBIT_APP_BUILD = dir;
   writePlugin(dir, files);

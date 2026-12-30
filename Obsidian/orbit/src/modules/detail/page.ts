@@ -1,7 +1,7 @@
 import { act, cameOf, items, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import type { RecordProof } from "../../contracts/identity.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
-import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Context, type Gesture, type Item, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Stop, type Type } from "../../kernel/index.ts";
+import { digest, Refusal, resolveConflict, stopWaiting, undo, type ActId, type AnyCollection, type Context, type Gesture, type Item, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Stop, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
@@ -170,13 +170,18 @@ export class Page {
     this.wholes = Object.fromEntries(Object.keys(this.rows).map(name => [name, state<Whole | null>(null)]));
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     this.counts = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<string | number | null>(null)]));
-    for (const { name, code } of this.parts) code?.says?.(key, this.stay, (words, count) => {
+    for (const { name, code } of this.parts) if (code?.says) this.stay.leaving(code.says(key, this.stay, (words, count) => {
       this.says[name]!.value = words;
       this.counts[name]!.value = words === null ? null : (count ?? null);
-    });
-    code.watch(key, this.stay, now => { this.#show(now); });
+    }));
+    this.stay.leaving(code.watch(key, this.stay, now => { this.#show(now); }));
     if (code.report) this.stay.leaving(this.stay.rights(() => this.#report()));
-    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
+    for (const { name, code } of this.parts) if (code?.rows) this.stay.leaving(code.rows(key, this.stay, (rows, whole) => {
+      this.rows[name]!.value = rows;
+      this.wholes[name]!.value = whole ?? null;
+      this.#follow();
+      this.#wake();
+    }));
   }
 
   async ready(): Promise<void> {
@@ -370,6 +375,18 @@ export class Page {
     try { await last(event); return true; } catch (error) { this.#fail("undo", error); return false; }
   }
 
+  get waitingForChanges(): Revision | null {
+    const now = this.now.value, home = this.#home;
+    if (!home || this.#left || !now || now.fate !== "here" && now.fate !== "damaged") return null;
+    const open = now.fate === "here" ? now.open : this.stay.get(home.of, this.key)?.$.open;
+    if (!open?.some(one => one.is === "incomplete" && one.waiting > 0) || this.stay.by.agent) return null;
+    return this.stay.may(stopWaiting, { of: home.of.id, key: this.key }).yes ? now.item.revision : null;
+  }
+  async stopWaiting(revision: Revision, event: unknown): Promise<void> {
+    const home = this.#home;
+    if (!home || this.waitingForChanges !== revision || this.stay.get(home.of, this.key)?.$.revision !== revision) return;
+    await this.#send(act(stopWaiting, { of: home.of.id, key: this.key }, [revision]), event);
+  }
   settle({ path, field, other, revision }: Rival, take: "this" | "other", event?: unknown): Promise<boolean> {
     const member = path.slice(field.length + 1);
     return this.#try(field, act(resolveConflict, { of: this.#home!.of.id, key: this.key, field, ...(member && { member }), take: take === "this" ? "shown" : other.wrote.act }, [revision]), [field], event);

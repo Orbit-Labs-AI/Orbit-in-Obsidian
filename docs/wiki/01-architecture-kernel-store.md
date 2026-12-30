@@ -252,7 +252,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 </p>
 <!-- markdownlint-enable MD033 -->
 
-**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. When a change was lost with its device, a person or an agent can stop waiting for it once; what depended on it is shown and keeps a mark.
+**Maintenance** shows whether records are ready, what waits for acts that have not arrived, what was held aside and how close an active log is to its limit. Closing decisions and resolving comments stay possible when a log reaches its warning. If the device will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows later changes without the missing ones, and the item stays marked incomplete. An agent needs approval.
 
 Every record that you may erase has **Erase for good…** at the end of its **More** menu, apart from Delete, which only moves things to the trash.
 
@@ -340,7 +340,7 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 
 Usage data counts on this device how often each operation runs, how long it takes and which errors occur, then sends a summary of each finished day. It never sends note text, titles, file paths, names, prompts or comments. The community build contains no sender, no setting and no address for usage data. A build check refuses a community package that carries the sender. The sender reads the vault size class from the index the host already keeps, so it never walks the files to count notes.
 
-In a build that includes the sender, the switch is **Send usage data** under Maintenance. It is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on. In the current source, the receiver address is loopback (`http://127.0.0.1:8411`), so it can only reach a listener on this same computer and sends nothing to a remote server.
+In a build that includes the sender, the switch is **Send usage data** under Maintenance. It is off by default, and Orbit counts and sends nothing until the first page has shown the switch and a person turns it on. The sender uses the HTTPS address specified when the direct build was made. There is no default receiver.
 
 ### What is counted
 
