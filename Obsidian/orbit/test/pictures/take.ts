@@ -18,6 +18,7 @@ const START_MS = 60_000, SCENE_MS = 60_000;
 const given = process.argv.slice(2), languages = (["zh", "en"] as const).filter(one => !given.some(two => two === "zh" || two === "en") || given.includes(one));
 const names = given.filter(one => one !== "zh" && one !== "en"), unknown = names.filter(one => !(one in plates)), scenes = names.length ? names : Object.keys(plates), out = resolve(process.env["ORBIT_GATE_OUT"] ?? "pictures-taken");
 if (unknown.length) throw new Error("no plate is called " + unknown.join(", "));
+scenes.sort((a, b) => Number(b === "first-window") - Number(a === "first-window"));
 const began = Date.now(), since = () => Math.round((Date.now() - began) / 1000) + " s";
 
 const accepted = new Map<string, boolean>(), reasons = new Map<string, string>();

@@ -1646,6 +1646,7 @@
     {
       "id": "calendar",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "See your days",
       "zh": "按日期安排",
       "question": {
@@ -1797,6 +1798,7 @@
     {
       "id": "projects",
       "group": "work",
+      "walked": "05884ef186e0",
       "en": "Keep a project together",
       "zh": "管理项目",
       "question": {
@@ -1966,6 +1968,7 @@
     {
       "id": "automate",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "Let something happen by itself",
       "zh": "让事情自动进行",
       "question": {
@@ -2878,6 +2881,7 @@
     {
       "id": "notices",
       "group": "see",
+      "walked": "4560f1100b77",
       "en": "Be told without being disturbed",
       "zh": "收到通知，又不被打扰",
       "question": {
@@ -3009,6 +3013,7 @@
     {
       "id": "numbers",
       "group": "see",
+      "walked": "4560f1100b77",
       "en": "Read your numbers",
       "zh": "看懂统计数字",
       "question": {

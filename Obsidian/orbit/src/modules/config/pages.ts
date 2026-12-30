@@ -283,6 +283,7 @@ export const PAGES: readonly Page[] = [
     "name": { zh: "维护", en: "Maintenance" },
     "what": [
       topic(["property.maintenance"], "笔记属性整理", "note property maintenance"),
+      topic(["lifecycle.care"], "归档与恢复", "archiving and recovery"),
       topic(["system.", "store.", "guard.kept-files"], "Orbit 版本、记录、存储、本机文件副本与诊断", "Orbit's version, records, storage, local file copies and diagnostics"),
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "使用数据共享", "usage data sharing")] : []),
       topic(["forge.maintenance"], "GitHub 本机副本", "local GitHub copies")
@@ -297,6 +298,12 @@ export const PAGES: readonly Page[] = [
     ],
     "tells": "system.state",
     "groups": [
+      {
+        "id": "files",
+        "level": "main",
+        "name": { zh: "归档、回收站与附件", en: "Archive, trash and attachments" },
+        "parts": [{ "part": "lifecycle.care" }]
+      },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
         "level": "main",

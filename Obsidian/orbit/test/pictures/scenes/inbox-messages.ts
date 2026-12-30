@@ -2,7 +2,7 @@ import { VIEW, type Stage } from "../kit.ts";
 import { gather, paths, question, talk, TODAY, work, type Who } from "../story.ts";
 import { EDGE, GAP, HIGHEST, INNER } from "../plates.ts";
 
-const INBOX = '.workspace-leaf-content[data-type="orbit-inbox.main"] .view-content', LIST = ".suggestion-container", MAIN = 700, SIDE = 440;
+const INBOX = '.workspace-leaf-content[data-type="orbit-inbox.main"] .view-content', LIST = ".suggestion-container", MAIN = 760, SIDE = 380;
 
 export default async function inboxMessages(stage: Stage): Promise<void> {
   const tell = stage.say.bind(stage), at = paths(stage.language), team = await gather(stage);
@@ -15,7 +15,7 @@ export default async function inboxMessages(stage: Stage): Promise<void> {
   await write("mu", "2026-11-17T11:20:00", tell("11 月的样方都录完了", "The November counts are in"), tell("两轮各 48 个样方。合并后的表周三上午能用。", "48 quadrats in each round. The merged table will be ready on Wednesday morning."));
   await question(stage, team);
   await talk(stage);
-  await write("yining", "2026-11-17T18:50:00", tell("重数 B2 用 11 月 11 日的照片", "Recount from the November photographs"), tell("10 月同一位置的照片已经找到，样方编号也核对过了。", "The October photographs of the same spots are found, and the quadrat numbers are checked."));
+  await write("yining", "2026-11-17T18:50:00", tell("重数 B2 用 11 月 11 日的照片", "Recount from the photos"), tell("10 月同一位置的照片已经找到，样方编号也核对过了。", "The October photographs of the same spots are found, and the quadrat numbers are checked."));
   await stage.call("review.submit", { path: at.report, people: [team.qing], note: tell("低潮线的数字补好了，请看 B2 一节。", "The low-shore figures are in.") });
   await write("mu", "2026-11-18T08:20:00", tell("密度图只画 B2 和 C3，行吗？", "Density chart with B2 and C3 only?"), tell("8 月没有数 A1。", "There are no August counts for A1."), ["qing"]);
   await write("yining", "2026-11-18T09:30:00", tell("下午去换 C3 水位计的电池", "C3 battery: I go this afternoon"), tell("水位计在岸上，不用等低潮。三点后回站里。", "The gauge stands on the bank, so there is no need to wait for low tide. Back at three."), ["qing", "mu"]);
@@ -68,19 +68,9 @@ async function cleanHeights(stage: Stage, selector: string, maxH: number): Promi
     const place = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).at(-1)!;
     const top = Math.round(place.getBoundingClientRect().top), left = place.getBoundingClientRect().left, right = place.getBoundingClientRect().right;
     const bad = new Set<number>();
-    const walker = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || !p.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(p.tagName)) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0 || r.right <= left || r.left >= right) continue;
-        if (r.bottom - top <= 1 || r.top - top >= maxH + 1) continue;
-        for (let h = Math.max(440, Math.floor(r.top - top) + 1); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 1); h += 1) bad.add(h);
-      }
+    for (const { rect: r } of window.orbitPictureLines(place)) {
+      if (r.right <= left || r.left >= right || r.bottom - top <= 1 || r.top - top >= maxH + 1) continue;
+      for (let h = Math.max(440, Math.floor(r.top - top) + 1); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 1); h += 1) bad.add(h);
     }
     for (const el of place.querySelectorAll<HTMLElement>("[role='row'], .orbit-list-line, .orbit-card")) {
       if (!el.getClientRects().length) continue;
