@@ -325,12 +325,13 @@ export const createSnapshot = operation({
   writes: [writes(snapshots, { create: true })],
 });
 
+export const whySection = { en: "Why this file section?", zh: "为什么在这个分区？" };
 export const inspectPath = operation({
   id: "split.inspect-path", feature: "split.inspect-path", does: "read", agent: "may",
   name: { zh: "检查路径分区归属", en: "Inspect path file section" },
   what: {
-    zh: "按旧版优先级链解释指定路径落入该分区、类别与分栏的原因。",
-    en: "Explains which store root, property, place record, glob rule, hidden default, or parent decides a path's section and pane.",
+    en: "Reports a file or folder’s section, kind, pane and visibility. Explains which assignment, rule, property, folder or default determines the section.",
+    zh: "查看文件或文件夹的分区、类别、分栏和可见性，了解分区是由直接指定、匹配规则、属性、文件夹还是默认设置决定的。",
   },
   input: shape({ path: pathText }),
   output: shape({
@@ -341,8 +342,19 @@ export const inspectPath = operation({
     pane: paneIdText,
     visible: flag(),
     hiddenBy: one(["shown", "extension", "dot-protected", "dot-off", "dot-rule", "records-off", "collapsed-kind"]),
-    summary: text(400),
+    summary: text(1_200),
   }),
+});
+
+export const openReason = operation({
+  id: "split.open-reason", feature: "split.inspect-path", does: "read", agent: "may", opens: "page",
+  name: whySection,
+  what: {
+    en: "Opens a window that explains which assignment, rule, property, folder or default puts a file or folder in its section.",
+    zh: "打开一个窗口，说明文件或文件夹所在的分区由直接指定、匹配规则、属性、文件夹还是默认设置决定。",
+  },
+  input: shape({ path: pathText }),
+  output: shape({ opened: flag() }),
 });
 
 export const listHistory = operation({
@@ -1047,7 +1059,7 @@ export const splitModule = contract({
   operations: {
     applyLocalRules, continueMove, copyFiles, createInPane, createSnapshot, expandAll, followPaths, importRules, inspectPath,
     keepMove, keepPrevious, listHistory, listPanes, markKind, moveFiles,
-    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, revealFile, scopePane,
+    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, openReason, restoreSnapshot, restoreStep, revealFile, scopePane,
     setSort, status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLast, undoLastChange, undoMove,
     updatePane, updateRules,
   },
@@ -1066,6 +1078,10 @@ export const splitModule = contract({
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
+    way("menu", openReason, {
+      id: "split.menu-inspect", at: ["file", "folder"], group: "open", menuGroup: 1, order: 24,
+      icon: "circle-help", name: whySection,
+    }),
     kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     way("menu", openFolderPicker, {

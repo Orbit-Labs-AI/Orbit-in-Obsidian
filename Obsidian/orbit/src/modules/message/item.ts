@@ -2,26 +2,29 @@ import { isActive, requests } from "../../contracts/agent.ts";
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { act, openItem, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
 import { registerChanged, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, openIdentity, type IdentityReads, type Member } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
   type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
-import { localDay } from "../../shared/day.ts";
-import { h, ItemLink, mount, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
-import { acknowledgementCounts, confirmCounts, messageProof, proofNeedsSign, replyWaitCounts } from "./proof.ts";
+import { localDay, stampText } from "../../shared/day.ts";
+import { h, ItemLink, mount, openDialog, Picker, ProofMark, screens, sentence, state, StateMark } from "../../ui/index.ts";
+import { acknowledgementCounts, confirmCounts, messageProof, replyWaitCounts } from "./proof.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
+import { discoverTeamRecipients, teamParticipants } from "./recipients.ts";
 import { waitsInInbox } from "./waiting.ts";
 import {
-  formatMoment, mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  mayWithdrawBy, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
   readonly context: Context;
   readonly register: () => FileRegister | undefined;
   readonly identity: () => IdentityReads | undefined;
+  readonly members?: () => readonly Member[] | undefined;
 }
 
 function follow(stay: Stay, tell: () => void) {
@@ -203,6 +206,28 @@ export function messageProofPart(deps: ItemDeps): { readonly draw: Draw } {
   };
 }
 
+function requestReplies(deps: ItemDeps, stay: Stay, row: Message, pending: readonly string[]) {
+  const ui = deps.context.use(screens), identity = deps.identity();
+  const choices = discoverTeamRecipients({
+    me: stay.me, identity, members: deps.members?.(), history: [row], nameOf: key => stay.nameOf(key),
+  });
+  const options = teamParticipants(choices, stay.me, identity).people
+    .filter(({ recipient }) => !pending.includes(recipient.person))
+    .map(({ recipient, option }) => ({ ...option, id: recipient.person }));
+  const selected = state<string[]>([]);
+  openDialog(ui.here, ui.host.life, {
+    key: `${askPeople.id}:${row.message}`, title: words.askReply, width: "small", start: {},
+    draw: () => h(Picker, {
+      label: words.pickReplies, note: words.askHint, kind: "people", workspace: "team",
+      searchable: true, multiple: true, options, selected,
+    }),
+    save: {
+      label: words.askReply,
+      run: async () => { await stay.call(askPeople, { message: row.message, people: selected.peek() }); },
+    },
+  });
+}
+
 export function messageItemCode(deps: ItemDeps): ItemCode {
   const { context, identity } = deps;
   const findRow = (stay: Stay, key: MessageKey): Message | undefined => stay.get(messages, key) ?? context.deleted(messages, key);
@@ -366,7 +391,8 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             act: () => act(endWaiting, { message: key, person: stay.me, as: "replied" }, []),
           });
         }
-        if (!alone && pendingPeople.length > 0 && mayWithdrawBy(row, meBy, stay.workspace.kind, idReads)) {
+        const author = mayWithdrawBy(row, meBy, stay.workspace.kind, idReads);
+        if (!alone && pendingPeople.length > 0 && author) {
           steps.push({
             id: "end-waiting",
             name: nameOfWords(words.endWaiting),
@@ -376,7 +402,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             act: () => act(endWaiting, { message: key }, []),
           });
         }
-        if (mayWithdrawBy(row, meBy, stay.workspace.kind, idReads)) {
+        if (author) {
           steps.push({
             id: "withdraw",
             name: withdrawMessage.name,
@@ -396,6 +422,10 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           state: stateInfo,
           lines,
           steps,
+          ...(!alone && author && { tools: [{
+            id: askPeople.id, icon: "reply", name: nameOfWords(words.askReply),
+            run: () => requestReplies(deps, stay, row, pendingPeople),
+          }] }),
           open: row.$.open,
           mayNot: [],
         };
@@ -411,7 +441,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
     nameOf(of, value, stay) {
       if (of === "at") {
         const raw = String(value);
-        return stay.say({ zh: formatMoment(raw, "zh"), en: formatMoment(raw, "en") });
+        return stay.say({ zh: stampText(raw, "zh"), en: stampText(raw, "en") });
       }
       if (of === "from" || of === "to") {
         const row = findRow(stay, String(value) as MessageKey);

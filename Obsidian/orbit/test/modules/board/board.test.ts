@@ -9,6 +9,7 @@ import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { localDay } from "../../../src/shared/day.ts"
+import { proofStandIn } from "../../../src/shared/record-proof.ts"
 import { knownIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
 import { Lanes } from "../../../src/modules/board/view/lanes.ts"
@@ -127,6 +128,21 @@ test("a parent steps back for its open subtask, however deep, except when overdu
   deepEqual(parts(one("a", { parent: "b", overdue: true }), one("b", { parent: "a", overdue: true })), { a: "overdue", b: "overdue" })
 })
 
+test("a task from before the team appears under the founder on a second device and a colleague's board", () => {
+  const { rows, asking, source } = reading({ ...data("solo"), workspace: { me: "me" }, tasks: [
+    { id: "cover", title: "Check the cover", status: "todo", owner: "me" },
+  ] })
+  const identity = { proof: proofStandIn({ state: "proven", why: "before-team", person: "lin" }) }
+  for (const me of ["lin", "kai"]) {
+    const { items } = new Tasks(rows, { ...asking, me, device: "phone", identity })
+    const [task] = items
+    deepEqual([task!.askedBy, task!.acceptor, task!.who], ["lin", "lin", ["lin"]])
+    equal(boardRows(items, source, { group: "assignees" }).groups.find(group => group.value === "lin")?.count, 1)
+  }
+  const [pending] = new Tasks(rows, { ...asking, identity: undefined }).items
+  deepEqual([pending!.askedBy, pending!.acceptor, pending!.who], [null, null, []])
+})
+
 test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", () => {
   const { items, source } = reading(data("ugly")), rows = boardRows(items, source, { group: "status", done: "all", levels: true }), real = items.filter(one => one.status === "done").length
   equal(rows.groups.find(one => one.value === "done")!.count, real)
@@ -151,7 +167,7 @@ test("finished, canceled and archived tasks are each shown at a word, and counte
   equal(tally(items, source, { ...taskKind.views.list, showArchived: true }, { chips: { all: {} } }).chips["all"], boardRows(items, source, { ...taskKind.views.list, showArchived: true }).count)
 })
 
-test("the overdue number of a heading and of a column counts the rows that stand there, also where a task has several tags", () => {
+test("headings count overdue rows under every matching tag, and each has a column", () => {
   const { items, source } = reading(data("ugly")), rowsOf = (view: BoardView) => {
     const asked = askedOf({ layout: "columns", ...view }), shown = boardRows(items, source, asked)
     return new Rows({ shown: { value: shown }, asked: { value: asked }, view: { value: view }, projects: { value: [] }, tasks: { value: { items } }, at: { value: {} }, stay: { me: "linche" } } as never)
@@ -161,8 +177,9 @@ test("the overdue number of a heading and of a column counts the rows that stand
     for (const row of rows.items()) if (row.item.overdue) slow.set(row.group, (slow.get(row.group) ?? 0) + 1)
     ok(slow.size > 0)
     deepEqual(new Map(rows.late.value), slow, group)
-    const said = Object.fromEntries(new Lanes(rows).all().map(lane => [lane.id, lane.more ? Number(/\d+/.exec(String((lane.more as readonly string[])[1]))![0]) : 0]))
-    for (const [value, n] of slow) equal(said[String(value ?? "")], n, `${group} ${String(value)}`)
+    const lanes = new Lanes(rows).all()
+    for (const value of slow.keys()) ok(lanes.some(lane => lane.id === String(value ?? "")), `${group} ${String(value)}`)
+
   }
 })
 
@@ -221,6 +238,14 @@ test("every view that is always there, every chip and every example is one that 
   const counts = tally(items, source, taskKind.views.list, { chips: taskKind.chips }).chips
   equal(counts["overdue"], items.filter(item => item.overdue).length)
   for (const operation of Object.values(boardModule.operations)) if ("example" in operation) { const got = operation.input.check((operation as { example: { input: unknown } }).example.input); ok(got.ok, `${operation.id}: ${JSON.stringify(got)}`) }
+})
+
+test("default board fields leave out the project in the title and the priority in a swimlane, but choices survive", () => {
+  const table = { layout: "table" }, columns = { layout: "columns", swimlane: "priority" }
+  deepEqual(fieldsOf(table, "team", true, [], { project: null }), ["status", "assignees", "due", "priority", "waits"])
+  deepEqual(fieldsOf(table, "team", true), taskKind.views.table.fields)
+  deepEqual(fieldsOf(columns, "team", true), ["waits", "assignees", "due"])
+  for (const view of [table, columns]) deepEqual(fieldsOf({ ...view, fields: ["project", "priority"] }, "team", true, [], { project: null }), ["project", "priority"])
 })
 
 test("alone, no word of the board names a colleague and no field of the team can be filtered", () => {

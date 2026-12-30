@@ -304,7 +304,7 @@ export class Board {
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value, this.notes.value, this.at.value))
     let fields: readonly BoardField[] = []
-    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
+    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value, this.at.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => {
       const raw = this.#projects.value, currentTasks = this.tasks.value
@@ -634,6 +634,5 @@ export class Board {
   }
   changedStamp(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name) }
   isChanged(item: Item) { return (): Words => fill(words.saved, { title: item.title }) }
-  changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
   isNow(item: Item) { return (row: Task | undefined): Words => fill(words.came, { title: row?.title ?? item.title, says: pair(statuses[row?.status ?? item.row.status] ?? taskKind.fields.status.none) }) }
 }

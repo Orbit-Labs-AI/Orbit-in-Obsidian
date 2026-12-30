@@ -472,7 +472,7 @@ Saves a short text where you choose, which teaches a program without MCP how to 
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person only; uses `saveAs` |
+| Rights | Person only; uses `saveAs`, `skillTexts` |
 | Feature | `tool.skills` |
 
 #### Input

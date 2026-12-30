@@ -3,7 +3,8 @@ import type { JudgeWrite, Review, TeamAct } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, requestOf, type Call, type Caller, type Doing, type Eye, type Guard, type Looking, type May, type OperationEnd, type Options, type Outcome } from "./gate.ts";
+import type { Doing, Eye, Looking, May } from "./doing.ts";
+import { Gate, requestOf, type Call, type Caller, type Guard, type OperationEnd, type Options, type Outcome } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -519,7 +520,7 @@ export class Orbit {
   }
 
   offered(by: By, via: string): Offered[] {
-    return this.operations().flatMap(op => op.agent !== "never" && this.#gate.may({ by, via }, op).yes
+    return this.operations().filter(op => op.catalogue !== "internal").flatMap(op => op.agent !== "never" && this.#gate.may({ by, via }, op).yes
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 

@@ -2,10 +2,10 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawnName } from "../../entry-grid.ts";
-import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
+import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
-import { isCut } from "../../hint.ts";
+import { cutWords, hint, hintWords, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
@@ -28,8 +28,7 @@ export type Lane = {
   readonly name: Words;
   /** Before the name, such as the sign of a status. */
   readonly sign?: Child;
-  /** Beside the number of its rows, such as how many are overdue. */
-  readonly more?: Cell;
+
   /** A strip until somebody opens it: for what is finished. */
   readonly folded?: boolean;
   /** As in `Group`. */
@@ -39,6 +38,7 @@ export type Lane = {
 export type Widths = Readonly<Record<string, number>>;
 
 const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 36, TAB_ROLL_PX = 8, STEP = 1.1429;
+const DETAIL = ".orbit-columns-fact, .orbit-columns-path .orbit-path-step";
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 const OTHERS: Lane = { id: "", name: ["其他", "Other"] };
 const WORDS = {
@@ -53,7 +53,7 @@ const isRefused = (verdict: Verdict): verdict is { readonly refused: Words } => 
 
 /** What one can stand on in a card: a row, or the line for its other parts. */
 type Entry = { readonly id: string; readonly kind: "row" | "more"; readonly part: Part<Row>; readonly count: number; readonly lead: boolean };
-type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "done" | "group" | "formatted"> & { readonly groups: ReadonlyMap<string, Words>; readonly dense: boolean; readonly acts: boolean; readonly opens: boolean };
+type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "done" | "group" | "formatted"> & { readonly chosen: State<ReadonlySet<string>> | undefined; readonly groups: ReadonlyMap<string, Words>; readonly dense: boolean; readonly acts: boolean; readonly opens: boolean };
 type Doing = {
   readonly at: Ui<{}, {}>["at"];
   readonly language: Live<Language>;
@@ -106,12 +106,12 @@ const EntryView = component({
   });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
     const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, finger = ui.ground.win.value.matchMedia("(hover: none)").matches, done = kind === "row" && Boolean(how.done?.(row));
-    const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
-    const about = { ...at("entry", { kind, done, depth: depth > 0, lifted: lifted.value, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, style: { "--orbit-level": depth } };
+    const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), "data-inline-facts": part === "main" ? "card" : undefined, role: "gridcell" }, ...kids as Child[]);
+    const about = { ...at("entry", { kind, done, depth: depth > 0, lifted: lifted.value, chosen: how.chosen?.value.has(id) ?? false, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, style: { "--orbit-level": depth } };
     if (kind === "more") return createElement("div", about, cell("rest", say(fill(WORDS.parts, { count }))));
     const root = path[0]?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), ...!finger && { onOpen: (beside: boolean) => doing.open(step.row, beside) } }))];
-    const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
+    const { facts } = how, last = facts.slice(-3).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -3).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
     const after = how.after?.(row), more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
     const lined = last.length > 0 || !isNothing(after);
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
@@ -121,13 +121,18 @@ const EntryView = component({
         createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), drawnName(how.title ? how.title(row) : how.name(row), how.formatted, say, ui.host)),
         how.acts && !(finger && how.opens) && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
       cut.value && !whole.value && cell("full", createElement("button", { ...at("full-word"), type: "button", onClick: () => { whole.value = true; } }, say(WORDS.whole))),
-      lined && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
-      lead && steps.length > 0 && !(finger && lined) && cell("path", createElement(Path, { steps, most: 1 })),
+      lined && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact", { end: true }), drawCell(say, after))),
+      lead && steps.length > 0 && !(finger && lined) && cell("path", createElement(Path, { steps, most: 1, line: true })),
       !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       (before.length > 0 || own !== top && own !== undefined) && cell("quiet", own !== top && own !== undefined && createElement("span", at("fact"), say(own)), before.map(fact)),
       !isNothing(more) && cell("quiet", drawCell(say, more)));
   };
 });
+
+function drawCard(card: Card<Row>, expanded: boolean, how: How, doing: Doing, top?: number) {
+  return createElement("div", { ...doing.at("card", { away: top !== undefined }), key: card.id, "data-card": card.id, style: { insetBlockStart: top !== undefined ? `${top}px` : null } },
+    entriesOf(card, expanded).map(({ id, kind, part, count, lead }) => createElement(EntryView, { key: id, card, row: part.row, id, kind, depth: part.depth, count, lead, how, doing })));
+}
 
 /** Cards below each other, of which only those are drawn that can be seen. */
 const Track = component({
@@ -143,11 +148,11 @@ const Track = component({
     const shown = [...stay >= 0 && stay < from ? [stay] : [], ...Array.from({ length: Math.max(0, end - from) }, (_, at) => from + at), ...stay >= end ? [stay] : []];
     return createElement("div", { ...doing.at("track"), ref: rows.body, role: "rowgroup", "data-column": column },
       createElement("i", { ...doing.at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { blockSize: `${above}px` } }),
-      shown.map(at => { const card = cards[at]!, away = at < from || at >= end; return createElement("div", { ...doing.at("card", { away }), key: card.id, "data-card": card.id, style: { insetBlockStart: away ? `${rows.top(at)}px` : null } },
-        entriesOf(card, all.has(card.id)).map(({ id, kind, part, count, lead }) => createElement(EntryView, { key: id, card, row: part.row, id, kind, depth: part.depth, count, lead, how, doing }))); }),
+      shown.map(at => { const card = cards[at]!; return drawCard(card, all.has(card.id), how, doing, at < from || at >= end ? rows.top(at) : undefined); }),
       createElement("i", { ...doing.at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } }));
   };
 });
+
 
 const countOf = (list: readonly Card<Row>[]) => list.reduce((sum, card) => sum + card.parts.length, 0);
 
@@ -211,7 +216,9 @@ export const Columns = component({
   let lastChosenId: string | null = null;
   const tracks = state<ReadonlySet<Joined>>(new Set());
 
-  const given = steady(() => { const { rows, id, name, parent, lane, lanes } = ui.props.value; return { rows, id, name, parent, lane, lanes }; });
+  const banded = derived(() => { const { bands, band } = ui.props.value; return bands?.length && band ? { bands, band } : null; });
+  const folded = (band: Lane) => !(folds.value.get(bandKey(band.id)) ?? !band.folded);
+  const given = steady(() => { const { rows, id, name, parent, lane, lanes } = ui.props.value; return { rows, id, name, parent, lane, lanes, band: banded.value?.band }; });
   let before = new Map<string, Card<Row>>();
   /** The columns in their order, with every row mapped into an existing lane or the catch-all lane. */
   const arranged = derived(() => {
@@ -280,16 +287,29 @@ export const Columns = component({
   };
   const facts = steady(() => { const { facts, by } = ui.props.value; return by === undefined ? facts : facts.filter(fact => fact.id !== by); });
   const groups = derived(() => ui.props.value.groups), names = derived(() => new Map(groups.value?.map(group => [group.id, group.name])));
-  const how = steady<How>(() => { const { name, title, sign, after, more, belongs, unread, done, group, dense, actions, onMove, onOpen, formatted } = ui.props.value; return { name, title, sign, after, more, belongs, unread, done, group, dense, formatted, facts: facts.value, groups: names.value, acts: actions !== undefined || onMove !== undefined, opens: onOpen !== undefined }; });
+  const how = steady<How>(() => { const { name, title, sign, after, more, belongs, unread, done, group, dense, chosen, actions, menu, onMove, onOpen, formatted } = ui.props.value; return { name, title, sign, after, more, belongs, unread, done, group, dense, chosen, formatted, facts: facts.value, groups: names.value, acts: menu !== undefined || actions !== undefined || onMove !== undefined, opens: onOpen !== undefined }; });
 
-  /** The headed parts of a column, each dealt out to its tracks: like a line of text from left to right, then the next one. */
   const laidOut = derived(() => lanes.value.flatMap(lane => {
-    const count = shares.value.get(lane.id) ?? 0, list = cardsIn(lane.id), { part, parts = [] } = ui.props.value;
+    const count = shares.value.get(lane.id) ?? 0;
     if (!count) return [];
-    const headed = part !== undefined && list.length >= HEADED, known = new Set<string>(), uniqueParts: Group[] = [];
-    for (const one of parts) if (!known.has(one.id)) { known.add(one.id); uniqueParts.push(one); }
-    const groups: readonly { readonly head: Group | null; readonly cards: readonly Card<Row>[] }[] = headed ? [...uniqueParts.map(head => ({ head, cards: list.filter(card => part(card.parts[0]!.row) === head.id) })), { head: null, cards: list.filter(card => !known.has(part(card.parts[0]!.row))) }].filter(one => one.cards.length) : [{ head: null, cards: list }];
-    return [{ lane, count, rows: countOf(list), sections: groups.map(({ head, cards }) => ({ head, tracks: Array.from({ length: count }, (_, track) => cards.filter((_, at) => at % count === track)) })) }];
+    const list = cardsIn(lane.id), { part, parts = [] } = ui.props.value, across = banded.value;
+    const group = across?.band ?? (list.length >= HEADED ? part : undefined);
+    const heads = new Map<string, Group>((across?.bands ?? parts).map(head => [head.id, head]));
+    const sections = new Map<Group | null, { head: Group | null; tracks: Card<Row>[][]; rows: number; next: number }>();
+    const section = (head: Group | null) => {
+      const found = sections.get(head);
+      if (found) return found;
+      const made = { head, tracks: Array.from({ length: count }, (): Card<Row>[] => []), rows: 0, next: 0 };
+      sections.set(head, made);
+      return made;
+    };
+    if (group) for (const head of heads.values()) section(head);
+    for (const card of list) {
+      const part = section(group ? heads.get(card.band ?? group(card.parts[0]!.row)) ?? null : null);
+      part.tracks[part.next++ % count]!.push(card);
+      part.rows += card.parts.length;
+    }
+    return [{ lane, count, rows: countOf(list), sections: [...sections.values()].filter(part => across || part.rows) }];
   }));
   /** All that one can stand on, column by column; in which column it stands, and on which card. */
   const ways = derived(() => {
@@ -301,7 +321,10 @@ export const Columns = component({
       if (!open) continue;
       if (!single.value) add(key, `${key}\n0`);
       for (let track = 0; track < open.count; track += 1) columns.push({ key: `${key}\n${track}`, lane: lane.id, strip: false });
-      for (const { tracks } of open.sections) tracks.forEach((list, track) => { for (const card of list) for (const entry of entriesOf(card, all.value.has(card.id))) { add(entry.id, `${key}\n${track}`); cardOf.set(entry.id, card); entryOf.set(entry.id, entry); } });
+      for (const { tracks, head } of open.sections) {
+        if (banded.value && head && folded(head)) continue;
+        tracks.forEach((list, track) => { for (const card of list) for (const entry of entriesOf(card, all.value.has(card.id))) { add(entry.id, `${key}\n${track}`); cardOf.set(entry.id, card); entryOf.set(entry.id, entry); } });
+      }
     }
     return { steps, columnOf, cardOf, entryOf, columns, places: new Map(steps.map((step, at) => [step.id, at])) };
   });
@@ -456,6 +479,7 @@ export const Columns = component({
     if (layer) for (const type of ["click", "keydown"] as const) one.on(layer.element, type, event => { chose = event; }, { capture: true });
     else one.end();
   };
+  const menuOf = derived(() => ui.props.value.menu ?? ui.props.value.actions);
   const doing: Doing = {
     at: ui.at, language: host.language, here, lifted: derived(() => liveMoving.value?.id ?? null),
     open: (row, beside) => { ui.props.peek().onOpen?.(row, beside); },
@@ -463,27 +487,28 @@ export const Columns = component({
     menu(id) {
       const start = byId.peek().get(id), at = element(id), anchor = at?.querySelector("button.orbit-unfolding-action") ?? at;
       if (!start || !anchor) return;
-      const { actions, onMove } = ui.props.peek();
-      if (!onMove && !(actions?.(start.row)?.length)) return;
+      const details = at && ground.win.peek().matchMedia("(hover: none)").matches && hintWords(at);
+      const { onMove } = ui.props.peek(), actions = menuOf.peek();
+      if (!details && !onMove && !(actions?.(start.row)?.length)) return;
       const one = life.child();
       const layer = openLayer(ground, one, { kind: "popover", anchor, align: "end", onClose: () => { one.end(); }, draw: layer => {
         const current = byId.value.get(id);
         if (!current) { layer.close(); return null; }
-        const { actions: actionsOf, name, onMove: canMove } = ui.props.value;
+        const { name, onMove: canMove } = ui.props.value, actionsOf = menuOf.value;
         const own = actionsOf?.(current.row) ?? [], list: readonly ToolbarAction[] = [...canMove ? [{ id: "\nmove", icon: "move", label: WORDS.move, onPress: () => moveTo(id, anchor) }] : [], ...own];
-        if (!list.length) { layer.close(); return null; }
-        return createElement(Toolbar, {
+        if (!list.length && !details) { layer.close(); return null; }
+        return [details && createElement("div", ui.at("details"), details), list.length > 0 && createElement(Toolbar, {
           label: asWritten(name(current.row)), along: "column", edge: "start", words: "shown",
           actions: list.map(action => ({
             ...action,
             onPress: (from: From) => {
               layer.close();
               if (action.id === "\nmove") return action.onPress(from);
-              const latest = byId.peek().get(id), fresh = latest ? ui.props.peek().actions?.(latest.row).find(item => item.id === action.id) : undefined;
+              const latest = byId.peek().get(id), fresh = latest ? menuOf.peek()?.(latest.row).find(item => item.id === action.id) : undefined;
               if (fresh && !fresh.blocked) return fresh.onPress(from);
             },
           })),
-        });
+        })];
       } });
       if (!layer) one.end();
     },
@@ -500,6 +525,11 @@ export const Columns = component({
     if (!hit || carried || event.defaultPrevented || !ground.win.peek().getSelection()?.isCollapsed) return;
     const control = hit.target.closest(CONTROL);
     if (control && control !== hit.at && hit.at.contains(control)) return;
+    const { chosen, rows, id } = ui.props.peek();
+    if (chosen && banded.peek() && hit.entry && (event.shiftKey || chosen.peek().size > 0)) {
+      lastChosenId = toggleChosenSet(chosen, rows.map(id), hit.id, lastChosenId, event.shiftKey);
+      return;
+    }
     enter(hit.id, event.metaKey || event.ctrlKey);
   };
   /** The click that is left of a gesture given up with Escape opens nothing. */
@@ -558,6 +588,14 @@ export const Columns = component({
       begun = true;
       watch();
       life.on(at, "pointerdown", () => { carried = false; cancelledDrop = null; }, { capture: true });
+      hint(ground, life, at, {
+        at: target => target.closest<HTMLElement>(DETAIL) ?? (target.matches(".orbit-columns-entry") ? target as HTMLElement : null),
+        text: part => {
+          const fields = part.matches(".orbit-columns-entry") ? [...part.querySelectorAll<HTMLElement>(DETAIL)] : [part];
+          return fields.map(cutWords).filter(Boolean).join(" · ") || null;
+        },
+        hold: target => !canMoveProp() || Boolean(target.closest(CONTROL)),
+      });
       drag(ground, life, at, carry, { hold: true });
       drag(ground, life, at, stretch);
     }
@@ -570,30 +608,35 @@ export const Columns = component({
   });
 
   const head = (lane: Lane, count: number, open: boolean) => {
-    const key = laneKey(lane.id), tab = single.value, name = ui.say(lane.name), more = lane.more, now = liveMoving.value;
+    const key = laneKey(lane.id), tab = single.value, name = ui.say(lane.name), now = liveMoving.value;
     return createElement("div", {
-      ...ui.at(tab ? "tab" : open ? "head" : "strip", { target: now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null && !open ? isRefused(now.verdict) ? "no" : "yes" : null }), key, "data-id": key, ...tab || !open ? { "data-lane": lane.id } : {}, role: tab ? "tab" : "button", tabIndex: here.value === key ? 0 : -1, "aria-selected": tab ? open : undefined, "aria-expanded": tab ? undefined : open,
+      ...ui.at(tab ? "tab" : open ? "head" : "strip", { target: now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null && !open ? isRefused(now.verdict) ? "no" : "yes" : null }), key, "data-id": key, style: !tab && !open && banded.value ? { blockSize: `${high.value}px` } : undefined, ...tab || !open ? { "data-lane": lane.id } : {}, role: tab ? "tab" : "button", tabIndex: here.value === key ? 0 : -1, "aria-selected": tab ? open : undefined, "aria-expanded": tab ? undefined : open,
     },
     !tab && open && createElement("span", ui.at("fold"), createElement(Icon, { name: "chevron-down" })),
     lane.sign && createElement("span", ui.at("sign"), lane.sign),
     createElement("span", ui.at("title"), name),
-    createElement("span", ui.at("count"), count),
-    !isNothing(more) && createElement("span", ui.at("late"), drawCell(ui.say, more)));
+      createElement("span", ui.at("count"), count));
   };
 
   return ({ label, rows, empty, onAdd, onOpen, widths }) => {
     const one = single.value, open = laidOut.value, now = liveMoving.value, kept = here.value === null ? undefined : ways.value.cardOf.get(here.value)?.id, language = host.language.value;
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: rows.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
+    const drawTrack = (lane: Lane, cards: readonly Card<Row>[], track: number) => createElement(Track, {
+      key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards, all: all.value,
+      kept: kept !== undefined && cards.some(card => card.id === kept) ? kept : undefined, how: how.value, doing,
+    });
     const last = stands.value.ids.at(-1), body = (lane: Lane) => {
       const own = open.find(found => found.lane.id === lane.id), at = stands.value.ids.indexOf(lane.id), hand = sized.value[lane.id] === undefined ? undefined : stands.value.widths[at];
       if (!own) return one ? null : head(lane, countOf(cardsIn(lane.id)), false);
+      const top = !one && createElement("div", { ...ui.at("top"), key: lane.id, "data-lane": banded.value ? lane.id : undefined }, head(lane, own.rows, true), onAdd && lane.adds !== false && createElement(UnfoldingAction, { icon: "plus", label: WORDS.add, toward: "start", onPress: () => onAdd(lane.id) }));
+      if (banded.value) return top;
       const target = now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null ? isRefused(now.verdict) ? "no" : "yes" : null;
       return createElement("section", { ...ui.at("lane", { target }), key: lane.id, "data-lane": lane.id, role: "treegrid", "aria-labelledby": ui.id(`name-${lane.id}`), style: one ? { flexGrow: 1 } : hand !== undefined ? { flex: `0 1 ${hand}em` } : { flexGrow: own.count, maxInlineSize: `${widestOf(own.count)}em` } },
         createElement("span", { class: "orbit", id: ui.id(`name-${lane.id}`), hidden: true }, ui.say(lane.name), " ", own.rows),
-        !one && createElement("div", ui.at("top"), head(lane, own.rows, true), onAdd && lane.adds !== false && createElement(UnfoldingAction, { icon: "plus", label: WORDS.add, toward: "start", onPress: () => onAdd(lane.id) })),
+        top,
         createElement("div", ui.at("body"), own.rows === 0 && createElement("p", ui.at("none"), ui.say("none")), own.sections.map(({ head, tracks }) => createElement("div", { ...ui.at("section"), key: head?.id ?? "\n" },
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
-          createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
+          createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => drawTrack(lane, list, track)))))),
         own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
         widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-ignore-swipe": "true", "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
@@ -607,38 +650,11 @@ export const Columns = component({
     !rows.length ? createElement("div", ui.at("empty"), drawCell(ui.say, empty)) : [
       createElement("i", { ...ui.at("guard"), key: "before", ref: steps.before, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard }),
       one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label"), onScroll: beyond }, sign("before"), lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0)), sign("after")),
-      ui.props.value.bands && ui.props.value.bands.length > 0 && ui.props.value.band
-        ? drawBands({
-            at: ui.at,
-            say: ui.say,
-            language,
-            single: one,
-            openLanes: one ? open.map(o => o.lane) : lanes.value,
-            bands: ui.props.value.bands,
-            bandOf: ui.props.value.band,
-            cardsIn,
-            folds: folds.value,
-            toggleBand: bandId => {
-              const key = bandKey(bandId);
-              const stored = folds.peek().get(key);
-              const currentlyFolded = stored === undefined ? Boolean(ui.props.peek().bands?.find(b => b.id === bandId)?.folded) : !stored;
-              set(key, currentlyFolded);
-            },
-            name: ui.props.value.name,
-            sign: ui.props.value.sign,
-            facts: facts.value,
-            chosen: ui.props.value.chosen,
-            moving: now,
-            canAct: how.value.acts,
-            moreLabel: WORDS.more,
-            onOpen,
-            onMenu: id => doing.menu(id),
-            onToggleChosen: (id, shift) => {
-              const box = ui.props.peek().chosen;
-              if (!box) return;
-              const ordered = ui.props.peek().rows.map(r => ui.props.peek().id(r));
-              lastChosenId = toggleChosenSet(box, ordered, id, lastChosenId, shift);
-            },
+        banded.value
+          ? drawBands({
+            at: ui.at, say: ui.say, single: one, lanes: lanes.value, bands: banded.value.bands, open, widths: stands.value.widths, moving: now,
+            folded, toggle: band => set(bandKey(band.id), folded(band)), header: body,
+            track: drawTrack,
           })
         : createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
       guard(steps.after),

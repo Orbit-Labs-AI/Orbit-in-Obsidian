@@ -127,6 +127,7 @@ const IdentityPage = component(
     const { surface, claimPerson, oldAnswer, team, unconfirmed } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
+    const ledTo = state(focusSource);
     const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
     const invited = team && focusSource && asked.invitedBy !== undefined ? focusSource : undefined;
     const mode = state<string>(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
@@ -326,6 +327,14 @@ const IdentityPage = component(
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
+    const reclaiming = (source: Source) => async ({ event }: From) => {
+      await stay.call(trustDevice, { key: source }, pressed(event));
+      toast(ground, { text: W.rememberedToast });
+    };
+    const takingBack = (source: Source) => async ({ event }: From) => {
+      await stay.call(unlinkRecords, { source }, pressed(event));
+      toast(ground, { text: W.takenBackToast });
+    };
     const removal = (row: DeviceRow) =>
       h(UnfoldingAction, { icon: "x", label: removeLabel(colleagueRemove(row)), toward: "start", onPress: removing(row) });
     const linking = (source: Source, linked: boolean) =>
@@ -376,13 +385,15 @@ const IdentityPage = component(
       };
       if (id === "stopped") return h(AlertBar, { key: id, tone: "crit", text, exits: [confirming, { label: W.startAnewBtn, onPress: startingAnew() }] });
       if (id === "restored") return h(AlertBar, { key: id, tone: "warn", text, exits: [confirming] });
-      const { source } = asks!;
+      const { source, remembered } = asks!;
       return h(AlertBar, {
         key: id,
+        question: W.earlierQuestion,
         text,
         exits: [
-          { label: W.iWroteThat, onPress: answer(own, by => stay.call(linkRecords, { source }, by)) },
-          { label: W.notByMe, onPress: answer(own, by => stay.call(unlinkRecords, { source }, by)) },
+          remembered ? { label: W.rememberedYes, onPress: async (from: From) => { answered = { at: from.at, source: own }; await reclaiming(source)(from); } }
+            : { label: W.iWroteThat, onPress: answer(own, by => stay.call(linkRecords, { source }, by)) },
+          { label: W.notByMe, onPress: async (from: From) => { await answer(own, by => stay.call(unlinkRecords, { source }, by))(from); ledTo.value = null; } },
         ],
       });
     };
@@ -411,7 +422,7 @@ const IdentityPage = component(
       }
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
-      const { info, rows, places } = read.value, page = pageSays(info, rows, places, id => team?.members.of(id)?.name);
+      const { info, rows, places } = read.value, page = pageSays(info, rows, places, id => team?.members.of(id)?.name, ledTo.value ?? undefined);
       const mine = myself();
       if (mode.value === "join" && naming) return naming.draw(mine);
       if (mode.value === "members" && listing) return listing.draw(head());
@@ -492,7 +503,9 @@ const IdentityPage = component(
             { icon: "history", name: W.oldRecordsName, beside: oldMe.value === "mine" ? W.oldRecordsLinked : W.oldRecordsUnlinked },
             linking(OLD_ME, oldMe.value === "mine"),
           ),
-          page.earlier.map(({ row, beside, linked, trusted }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, trusted ? removal(row) : linking(row.source, linked))),
+          page.earlier.map(({ row, beside, linked, trusted }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, trusted ? removal(row)
+            : row.remembered ? h(Button, { label: linked ? W.takeBack : W.rememberedYes, onPress: (linked ? takingBack : reclaiming)(row.source) })
+            : linking(row.source, linked))),
           silent.map(row => h(
             SettingItemRow,
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },

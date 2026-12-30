@@ -24,6 +24,32 @@ function rows(id: string, input = seen) {
   return widget.rows(input);
 }
 
+test("the trend averages only days with data and keeps measured zeroes in the selected week", { tags: ["metrics.trend"] }, () => {
+  const trend = alone(null).find(one => one.id === "trend")!;
+  const days: NonNullable<Answer["days"]> = ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28", day];
+  function caption(value: number | null, values: (number | null)[]): readonly [string, string] {
+    const period: Answer = { ...answer, from: days[0]!, days, figures: [{ metric: seen.metric.id, value, before: null, agents: null, days: values }] };
+    const chart = trend.draw({ ...seen, period, shown: period });
+    assert.ok(chart && typeof chart === "object" && "props" in chart);
+    assert.deepEqual(chart.props.series[0].values, values);
+    return chart.props.title;
+  }
+  assert.deepEqual(caption(null, [null, null, null, null, null, null, null]), ["这段时间没有统计到", "Nothing was measured in this time"]);
+  const single = caption(37, [null, null, null, null, null, null, 37]);
+  assert.match(single[1], /^Data for 1 of 7 days: .+, 37 words$/);
+  assert.match(single[0], /^7 天中仅 1 天有记录：.*37 字$/);
+  const quiet = caption(0, [null, null, null, null, null, 0, null]);
+  assert.match(quiet[1], /^Data for 1 of 7 days: .+, 0 words$/);
+  assert.match(quiet[0], /^7 天中仅 1 天有记录：.*0 字$/);
+  const partial = caption(36, [null, null, 0, null, null, null, 36]);
+  assert.match(partial[1], /^Daily average \(2 of 7 days recorded\): 18 words\. Peak on .+: 36 words$/);
+  assert.match(partial[0], /^7 天中 2 天有记录，日均 18 字/);
+  assert.deepEqual(caption(0, [null, 0, null, null, null, null, 0]), ["7 天中 2 天有记录，日均 0 字", "Daily average (2 of 7 days recorded): 0 words"]);
+  const full = caption(7, [0, 0, 0, 0, 0, 0, 7]);
+  assert.match(full[1], /^Daily average over 7 days: 1 word\. Peak on .+: 7 words$/);
+  assert.match(full[0], /^7 天内日均 1 字/);
+});
+
 test("source tables keep gaps and the contributions of four writers, by date and by folder", { tags: ["metrics.sources", "metrics.active-folders"] }, () => {
   assert.deepEqual(rows("sources").slice(1), [["2026-12-28", null, null, null, null], [day, 61, 10, 9, 500]]);
   assert.deepEqual(rows("folders")[1], ["Drafts", 4, 61, 10, 9, 500]);

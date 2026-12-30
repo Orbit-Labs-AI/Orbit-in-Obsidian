@@ -1,7 +1,7 @@
 import {
   newItemPath, touchesOf, restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, dialogMoveTo, followPaths, importRules, listHost, markKind, panes, places,
   applyLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
-  settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
+  settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles, whySection,
   type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
@@ -11,7 +11,7 @@ import { pagePrivacy } from "../../contracts/document.ts";
 import { policyChanged, transferGuard } from "../../contracts/guard.ts";
 import { destinationIn } from "../../shared/home.ts";
 import { maintainerRefusal, mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
-import { screens, type Screens } from "../../ui/index.ts";
+import { asWritten, h, openDialog, pair, screens, SettingItemRow, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { previousSplit } from "./old.ts";
 import { fileMoves } from "./moves/run.ts";
@@ -510,6 +510,16 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         return {};
       },
 
+      openReason({ path }, eye) {
+        if (!ui) return { opened: false };
+        const info = engine.inspect(eye, path), reason = engine.formatReason(info);
+        openDialog(ui.here, ui.host.life, {
+          key: `split.open-reason:${info.path}`, title: pair(whySection), start: {}, width: "small",
+          draw: () => h(SettingItemRow, { name: asWritten(info.path), notes: [pair(reason)] }),
+        });
+        return { opened: true };
+      },
+
       inspectPath({ path }, eye) {
         const info = engine.inspect(eye, path);
         return {
@@ -520,7 +530,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           pane: info.pane,
           visible: info.visible,
           hiddenBy: info.hiddenBy,
-          summary: engine.formatReason(info),
+          summary: context.say(engine.formatReason(info)),
         };
       },
 

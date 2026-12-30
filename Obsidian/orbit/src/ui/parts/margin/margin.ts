@@ -154,7 +154,7 @@ export const Margin = component({
     const { scroller } = now, win = ground.win.peek();
     finger.value = win.matchMedia("(pointer: coarse)").matches;
     pane.value = { width: scroller.clientWidth, height: scroller.clientHeight };
-    own.size(scroller, size => { pane.value = size; pick(); });
+    own.size(scroller, size => { pane.value = size; measure(); });
     own.size(now.text, () => { text.value = now.width(); measure(); });
     own.effect(() => { room.value = roomFor(pane.value.width, text.value, width.value); });
     own.effect(() => { const cards = content.value?.cards ?? []; now.places.give(cards); void asMarks.value; measure(); });
@@ -240,7 +240,7 @@ export const Margin = component({
   const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-labelledby": ui.id(`card-${id}`) } },
     isOpen && createElement("span", { id: ui.id(`card-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
     isOpen ? draw() : createElement("button", { ...ui.at("brief"), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-expanded": "false", onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
-      (brief.by || brief.at) && createElement("span", ui.at("by"), brief.by && createElement("span", ui.at("name"), brief.by, brief.mark), brief.at && createElement(Time, { at: brief.at })),
+      (brief.by || brief.at) && createElement("span", ui.at("by"), brief.by && createElement("span", ui.at("name"), brief.by), brief.mark, brief.at && createElement(Time, { at: brief.at })),
       createElement("span", ui.at("text"), brief.text),
       brief.facts?.length ? createElement("span", ui.at("facts"), brief.facts.map(fact => ui.say(fact)).join(ui.host.language.value === "zh" ? "，" : ", ")) : null));
 

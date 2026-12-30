@@ -128,6 +128,8 @@ export interface Sending {
 }
 
 export interface Send extends Instruction {
+  /** A fresh review precedes writing a shared source. Only the remote recipients see that source. */
+  readonly publish?: { readonly as: "comment"; readonly file: Key<"file"> } | { readonly as: "message" | "proposal" };
   readonly dropped: Chosen["dropped"];
   readonly source: Key | null;
   readonly at: string;
@@ -156,6 +158,8 @@ export interface Asker {
 
 /** A field with Send in which an agent can be asked: of a comment, a chat or a message. */
 export interface AskingField {
+  /** Only the private chat composer can offer to send new words separately by message. */
+  readonly byMessage?: boolean;
   /** The key that the written words will have, made from the key of the sending. */
   source(sending: string): Key;
   /** While the composer flushes a send, later clicks must not replace that send's press or terms. */
@@ -175,8 +179,8 @@ export interface AskingBox {
   send(element: HTMLElement, life: FieldLife, field: AskingField): ComposerOptions["send"];
   /** Asks again about words that stand there already, on the terms that are shown; `with` names what goes along besides. Answers with the reason if nobody was asked. */
   again(source: Key, to: Recipient, event: Event, along?: readonly Handle[]): Promise<Words | null>;
-  /** Draws below written words that nobody was asked for them, why, and Ask now and Discard; nothing once they were asked. */
-  under(source: Key, place: HTMLElement): () => void;
+  /** Shows any unsent request, or links a chat turn to its message. A private answer may offer a proposal to review. */
+  under(source: Key, place: HTMLElement, answer?: string): () => void;
   /** Draws the line of a field where nobody was picked: agent, model, account, thinking level and destination. With `change` its model and level can be chosen; null means as this device is set. */
   line(to: Recipient, place: HTMLElement, change?: (wish: Wish) => void): () => void;
   /** Draws editable lines for explicitly picked agents (such as message recipients) inside a composer so their terms travel with Send. */
@@ -301,6 +305,7 @@ export const mentionLinkKey = (source: string, person: string): string =>
 
 /** Synchronous/in-memory reading and writing of mentions, shared by notes, comments, tasks, decisions, inbox and lint. */
 export interface MentionReads {
+  withDisplayNames(text: string): string;
   names(text: string): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
   written(target: Address, everyone?: string): string;
   writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };

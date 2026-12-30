@@ -11,7 +11,7 @@
 | `ask-first` | 请先在 Orbit 中确认要执行的操作。 | 0 |
 | `busy` | 有多项任务正在运行，请在其中一项结束后重试。 | 18 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
-| `changed` | 记录或所选版本在你查看后发生了变化。 | 41 |
+| `changed` | 记录或所选版本在你查看后发生了变化。 | 42 |
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 3 |
 | `erased` | 这条记录已彻底抹除，无法恢复。 | 1 |
 | `failed` | Orbit 无法保存这个私密文件。 | 4 |
@@ -20,7 +20,7 @@
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
 | `invalid` | 只有团队设置可以锁定或解除锁定。 | 6 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
-| `missing` | 找不到这条记录。 | 42 |
+| `missing` | 找不到这条记录。 | 43 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
 | `not-allowed` | 这项设置已由团队锁定。 | 26 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
@@ -166,6 +166,7 @@
 | `changed` | [`property.update-people`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`review.approve`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
 | `changed` | [`review.send-back`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
+| `changed` | [`task.make-note`](task.zh-CN.md) | 笔记已更改，请重新核对。 |
 | `changed` | [`template.insert`](template.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`tool.allow-steps`](tool.zh-CN.md) | 你查看后内容已有修改，请重新确认 |
 | `changed-by-person` | [`comment.update`](comment.zh-CN.md) | 有人改过这条评论的文字，Agent 不能再改 |
@@ -257,6 +258,7 @@
 | `details-changed` | [`memory.update`](memory.zh-CN.md) | 说明在读过之后又改了，请重新读一遍 |
 | `drag-in-progress` | [`layout.apply-team-layout`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
 | `drag-in-progress` | [`layout.open-device-tabs`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
+| `drag-in-progress` | [`layout.reset-sidebar-defaults`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
 | `drag-in-progress` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
 | `duplicate` | [`mention.convert`](mention.zh-CN.md) | 此处提及已关联其他任务 |
 | `duplicate-id` | [`docmodel.patch`](docmodel.zh-CN.md) | 这个 ID 重复、已属于另一个块，或该块已有其他 ID。请先核对现有 ID 再选择。 |
@@ -492,6 +494,7 @@
 | `missing` | [`message.end-waiting`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.get`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.got-it`](message.zh-CN.md) | 找不到这条消息 |
+| `missing` | [`notify.subscribe`](notify.zh-CN.md) | 现在无法读取这个条目。 |
 | `missing` | [`sync.compare-held`](sync.zh-CN.md) | 找不到这项等待核对的到达修改。 |
 | `missing` | [`sync.status`](sync.zh-CN.md) | 找不到这个文件 |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.zh-CN.md) | 找不到该设备的标签页记录。 |
@@ -735,7 +738,7 @@
 | `no-template` | [`template.create-note`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.get`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.insert`](template.zh-CN.md) | 没有这个模板。 |
-| `no-text` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件只有图像，没有文字，可能是扫描件 |
+| `no-text` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件中没有找到可搜索的文字。 |
 | `no-time` | [`memory.create`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
@@ -878,8 +881,8 @@
 | `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `not-trusted` | [`agent.stop-request`](agent.zh-CN.md) | 只有这台设备的本人可以停止请求 |
 | `not-trusted` | [`agent.undo-proposal`](agent.zh-CN.md) | 只有本人可以撤销修改建议 |
-| `not-trusted` | [`flow.disable-rule`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
-| `not-trusted` | [`flow.record-notice`](flow.zh-CN.md) | 规则的通知与停用只能由规则自身记录 |
+| `not-trusted` | [`flow.disable-rule`](flow.zh-CN.md) | 只有规则本身才能记录发出的消息和停用原因 |
+| `not-trusted` | [`flow.record-notice`](flow.zh-CN.md) | 只有规则本身才能记录发出的消息和停用原因 |
 | `not-voting` | [`decision.apply`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.create`](decision.zh-CN.md) | 现在不能投票 |
 | `not-voting` | [`decision.object`](decision.zh-CN.md) | 现在不能投票 |
@@ -1158,6 +1161,7 @@
 | `same-option` | [`decision.update`](decision.zh-CN.md) | 已经有这个选项 |
 | `save-failed` | [`layout.apply-team-layout`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.open-device-tabs`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
+| `save-failed` | [`layout.reset-sidebar-defaults`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `seat-empty` | [`review.reopen`](review.zh-CN.md) | 每个席位都要指定成员、小组或维护者来担任。 |
 | `seat-empty` | [`review.submit`](review.zh-CN.md) | 每个席位都要指定成员、小组或维护者来担任。 |
@@ -1396,6 +1400,7 @@
 | `unsaved` | [`review.send-back`](review.zh-CN.md) | 这篇笔记还有没保存的修改，请稍等再决定。 |
 | `unsaved-draft` | [`layout.apply-team-layout`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 | `unsaved-draft` | [`layout.open-device-tabs`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
+| `unsaved-draft` | [`layout.reset-sidebar-defaults`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 | `unsaved-draft` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 | `unseen` | [`review.approve`](review.zh-CN.md) | 你还没有看过这一版，请先打开笔记。 |
 | `unseen` | [`review.send-back`](review.zh-CN.md) | 你还没有看过这一版，请先打开笔记。 |

@@ -21,15 +21,29 @@ export type Hint = {
   readonly soon?: true;
   /** A press shows it at once. For what cannot be used now this is always so, because the press itself does nothing. */
   readonly press?: true;
+  readonly hold?: (target: Element) => boolean;
   /** For an action that takes turns with others: it says nothing while another one has the turn, and speaks again when that is over. */
   readonly turn?: Live<Turn>;
 };
+
+/** The menu and an inspector of the same DOM may be running from separate bundles. */
+const source = Symbol.for("orbit.hint");
+type Provider = Element & { [source]?: (target: Element) => string | null };
+
+export function hintWords(target: Element): string | null {
+  for (let part: Provider | null = target; part; part = part.parentElement) {
+    const words = part[source]?.(target);
+    if (words) return words;
+  }
+  return null;
+}
 
 /**
  * Tells more when a pointer rests on a part, a finger is held on it or the keyboard comes to it. It stays while the pointer is on it,
  * but never takes a press from what lies below, and after a finger it stays until the next press.
  */
-export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = () => element, text, side = () => "below", soon, press, turn }: Hint): End {
+export function hint(ground: Ground, owner: Life, element: HTMLElement, options: Hint): End {
+  const { at = () => element, text, side = () => "below", soon, press, hold, turn } = options;
   const life = owner.child(), pointed = soon ? SOON_MS : REST_MS;
   let layer: Layer | null = null, waits: End | null = null, follows: End | null = null, near: HTMLElement | null = null;
   const stop = () => {
@@ -65,10 +79,16 @@ export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = (
   /** The pointer is gone; what the keyboard has reached still speaks. */
   const leave = () => { const still = focused(); if (still && layer?.open && at(still) === near) return; stop(); if (still) come(still, 0); };
   life.own(stop);
+  if (options.at) {
+    const provider: Provider = element;
+    const read = (target: Element) => { const part = at(target); return part && text(part); };
+    provider[source] = read;
+    life.own(() => { if (provider[source] === read) delete provider[source]; });
+  }
   if (turn) life.effect(() => { const now = turn.value; untracked(() => { if (now === "taken") stop(); if (now === "mine") come(element, focused() ? 0 : pointed); }); });
   life.on(element, "pointerover", event => { if (event.pointerType !== "mouse") return; if (over(event)) follows ??= follow(); else come(event.target as Element, pointed); });
   life.on(element, "pointerleave", event => { if (event.pointerType !== "mouse" && layer?.open) return; if (over(event)) follows ??= follow(); else leave(); });
-  life.on(element, "pointerdown", event => { stop(); if (event.pointerType !== "mouse") come(event.target as Element, REST_MS); });
+  life.on(element, "pointerdown", event => { stop(); const target = event.target as Element; if (event.pointerType !== "mouse" && (!hold || hold(target))) come(target, REST_MS); });
   life.on(element, "pointercancel", stop);
   life.on(element, "click", event => {
     const part = at(event.target as Element);
@@ -81,5 +101,21 @@ export function hint(ground: Ground, owner: Life, element: HTMLElement, { at = (
   return () => life.end();
 }
 
+export function cutWords(part: HTMLElement): string | null {
+  const label = part.querySelector<HTMLElement>(".orbit-item-link-title, .orbit-person-mark-name, .orbit-sentence-pattern-place");
+  return isCut(part) || label && isCut(label) ? part.innerText.trim() : null;
+}
+
 /** A single line is cut at its end alone: the ground of a word that can be changed is higher than the line and says nothing. */
-export const isCut = (part: HTMLElement) => part.scrollWidth > part.clientWidth + 1 || part.scrollHeight > part.clientHeight + 1 && part.ownerDocument.defaultView!.getComputedStyle(part).whiteSpace !== "nowrap";
+export function isCut(part: HTMLElement): boolean {
+  const extra = part.scrollWidth - part.clientWidth;
+  if (extra > 1) return true;
+  if (part.scrollHeight > part.clientHeight + 1 && part.ownerDocument.defaultView!.getComputedStyle(part).whiteSpace !== "nowrap") return true;
+  if (extra !== 1) return false;
+  /** Rounded scroll and client widths can differ by one even when the last glyph loses more. */
+  const range = part.ownerDocument.createRange();
+  range.selectNodeContents(part);
+  if (part.firstElementChild?.hasAttribute("data-unseen")) range.setStartAfter(part.firstElementChild);
+  const ink = range.getBoundingClientRect(), box = part.getBoundingClientRect();
+  return ink.right > box.right + 1 || ink.left < box.left - 1;
+}

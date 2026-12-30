@@ -52,6 +52,11 @@ function find(raw: string, key: TaskKey, all = boxes(raw)) {
   return all.find(box => box.task === key && box.id === id.slice(1)) ?? "missing-id";
 }
 
+export function lineChange(row: Task, box: Box) {
+  if (box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
+  return { title: box.title !== row.title ? box.title : undefined, untick: !box.ticked && ticked(row) };
+}
+
 function sameExceptTick(box: Box, target: string | null) {
   const at = box.tick - box.start, line = part(box);
   return !!target && line.slice(0, at) === target.slice(0, at) && line.slice(at + 1) === target.slice(at + 1);
@@ -301,13 +306,13 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       work.requireScope(row.home.file, turn, scopeOf(row));
       requireResolved(text);
       const box = find(text, task);
-      if (typeof box === "string" || box.at !== at || box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
-      if (!box.ticked && row.status === "done") {
-        await turn.call(reopenTask, { tasks: [task], ...(row.title !== box.title && { title: box.title }) }, { expect: revision });
+      if (typeof box === "string" || box.at !== at) throw different();
+      const { title, untick } = lineChange(row, box);
+      if (untick && row.status === "done") {
+        await turn.call(reopenTask, { tasks: [task], ...(title && { title }) }, { expect: revision });
       } else {
         await turn.call(updateTask, {
-          tasks: [task], ...(row.title !== box.title && { set: { title: box.title } }),
-          ...(!box.ticked && row.status === "in-review" && { status: "todo" }),
+          tasks: [task], ...(title && { set: { title } }), ...(untick && { status: "todo" }),
         }, { expect: revision });
       }
     } },

@@ -1,19 +1,31 @@
+import { hintWords } from "../../../src/ui/hint.ts";
+import { outerClipOf } from "./clips.ts";
+import { createContext, isHidden, rectOf } from "./dom.ts";
 import type { InspectOptions } from "./inspect.ts";
 
 export const ORBIT_ALLOW_OVERFLOW = ".orbit-table-view, .orbit-columns-tabs, .orbit-tree-table, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 export const ORBIT_PANNABLE = ".orbit-graph-canvas, .orbit-graph-stage";
 
+export function orbitFailureIssues(surface: Element, name: string): string[] {
+  const context = createContext(surface);
+  const where = `${name} ${context.view.innerWidth}x${context.view.innerHeight}`;
+  const states = [...surface.querySelectorAll(".orbit-failed-state")];
+  if (surface.matches(".orbit-failed-state")) states.unshift(surface);
+  return states.flatMap(state => {
+    if (isHidden(state, context) || state.closest("[inert]") || outerClipOf(state, context)?.closed) return [];
+    const box = rectOf(state, context);
+    if (!box.width || !box.height) return [];
+    const cause = state.querySelector(".orbit-failed-state-cause") ?? state;
+    const message = (cause.textContent ?? "").replace(/\s+/g, " ").trim() || "Failed state without a message";
+    return [`${where}: ${message}`];
+  });
+}
+
 export function orbitFullTextOf(place: Element): string | null {
-  const tableCell = place.closest(".orbit-table-cell, .orbit-table-title, .orbit-table-name");
-  if (tableCell) {
-    const words = tableCell.querySelector(".orbit-table-words") ?? tableCell;
-    const belongs = tableCell.querySelector(".orbit-table-belongs");
-    const main = words.textContent ?? "";
-    const sub = belongs?.textContent ?? "";
-    return sub ? `${main} ${sub}` : main;
-  }
-  const listed = place.closest(".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts, .orbit-thread-passage-text");
-  if (listed) return listed.textContent;
+  const hint = hintWords(place);
+  if (hint) return hint;
+  const passage = place.closest(".orbit-thread-passage-text");
+  if (passage) return passage.textContent;
   const schedule = place.closest(".orbit-schedule-chip-title, .orbit-schedule-span-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
   if (schedule) return schedule.textContent;
   const margin = place.closest(".orbit-margin-brief");

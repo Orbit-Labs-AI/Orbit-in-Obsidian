@@ -720,6 +720,7 @@ test("embed.open-picker opens the item picker dialog, respects scope, inserts ch
       default: implement(fakeSearch, () => ({
         gives: {
           "fakesearch.tasks": {
+            tables: [],
             entries: (_eye, scope) => {
               seenScopes.push(scope);
               const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
@@ -887,6 +888,7 @@ test("embed.open-picker and embed.picker reject mismatched paths or missing care
       default: implement(fakeSearch, () => ({
         gives: {
           "fakecaret.tasks": {
+            tables: [],
             entries: () => [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }],
             watch: () => () => {},
           },
@@ -1248,6 +1250,7 @@ test("embed.picker rechecks scope and invalidates stale private rows when a note
           gives: {
             "fakereg.register": reg,
             "fakereg.tasks": {
+              tables: [],
               entries: (eye, scope) => {
                 const shared = [{ item: "task:t1" as Key, title: "Ship release", state: { zh: "进行中", en: "In progress" } }];
                 return scope === "all" && eye.readPrivate()
@@ -1413,13 +1416,13 @@ test("the line of an item in a note names a person and writes a day out, never a
   const known = new KnownItems(context), item = "decision:d1" as Key, says: (string | null)[] = [];
   known.watch(item, context as unknown as Stay, seen => says.push(known.describe(item, seen).says));
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(says, ["Waiting for Somebody not known yet to accept from Tue, Jan 7, 2031."]);
+  assert.deepEqual(says, ["Waiting for Somebody not known yet to accept from Tue 7 Jan 2031."]);
   for (const show of identity) show([{ code: byline("Bob Lee") }]);
-  assert.equal(says.at(-1), "Waiting for Bob Lee to accept from Tue, Jan 7, 2031.");
+  assert.equal(says.at(-1), "Waiting for Bob Lee to accept from Tue 7 Jan 2031.");
   for (const show of identity) show([{ code: byline("Robert Lee") }]);
   says.length = 0;
   changed();
-  assert.deepEqual(says, ["Waiting for Robert Lee to accept from Tue, Jan 7, 2031."]);
+  assert.deepEqual(says, ["Waiting for Robert Lee to accept from Tue 7 Jan 2031."]);
 });
 
 test("embed.get settles an unanswered item watch to unknown within a bound and stops it", { tags: ["embed.read"] }, async t => {

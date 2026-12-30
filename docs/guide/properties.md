@@ -2,26 +2,30 @@
 
 English | [简体中文](properties.zh-CN.md)
 
-Orbit keeps a fixed set of short properties at the top of your notes: `added`, `updated`, `Agent` and `Types` in a personal workspace, and seven ordered properties (`added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`) on shared human notes and board notes. Agent notes require only dates. Orbit preserves properties a new note already carries, and previews every change before tidying older notes.
+Orbit fills missing properties when you create a note locally. It keeps existing values and can add an agent’s name to `Agent`. To standardize older notes, preview the proposed changes before tidying a folder or the whole vault.
 
 ## What Orbit writes, and when
 
-In a personal workspace, Orbit uses `added`, `updated`, `Agent` and `Types` while keeping all other metadata in its own store. When you create a note locally, Orbit fills only missing fields and adds an agent name to `Agent` without overwriting values the note already carries. After 1.5 seconds of net edits to a note's body (when the note already has properties), Orbit refreshes `updated`; undoing back to the original text reverses Orbit's change.
+By default, a personal workspace maintains `added`, `updated`, `Agent` and `Types`. A team workspace maintains seven properties in this order: `added`, `updated`, `Author`, `Owner`, `Agent`, `Reviewer` and `Types`. The property setting of the workspace decides which set applies, for notes by agents too. Orbit skips excluded folders and template folders, keeps the properties a new note already carries and previews every change before tidying older notes.
 
-To keep a folder out of automatic updates, add it to **Excluded folders** in the settings for files. To stop writing properties at all, set **Properties of notes** to **none** in a personal workspace, or **Properties of shared notes** to **none** for shared notes; other Orbit features keep working.
+Only text you type yourself on this device starts an automatic update; edits by agents or from sync don’t. Shortly after you pause, Orbit refreshes `updated` on a note that already has properties, once in an editing session of 30 minutes. With the seven properties of a team workspace, a brand-new note gets its initial ones, while an existing note without any is left alone. If you undo back to your original text, Orbit’s change is reversed too.
+
+To skip a folder, add it to **Excluded folders** in file settings. To stop automatic writes, set **Properties of notes** to **none** in a personal workspace, or **Properties of shared notes** to **none** for shared notes. Other features keep working.
 
 ## Correct which agent is named
 
-In Obsidian's Properties panel (and in the note title bar while Properties is folded), Orbit shows **Agents that worked on it** as chips. Open the picker with a mouse, finger or keyboard to tick, untick or type an agent name, then close the list to save once. Removing an entry returns keyboard focus to the field.
+Open **Agents that worked on it** in Obsidian’s Properties panel or, when it’s folded, in the note title bar. Use the mouse, touch or keyboard to select, clear or type a name. Removing a name returns focus to the field. Close the list to save all changes at once.
 
 ## Tidy one note
 
-Run **Tidy the properties of this note** from the command palette to update legacy property names, order and formatting while preserving historical credits. Orbit never guesses missing values: it reports what changed, what stayed because the value was unclear, and what is still missing. If malformed properties are in the way, Orbit leaves the note untouched and names the issue and line number.
+Run **Tidy the properties of this note** from the command palette. Orbit updates old names, order and formatting, preserves past credits and lists changes, ambiguous values left alone and missing fields. If properties are malformed, Orbit reports the problem and line number without changing the note.
 
 ## Tidy all notes
 
-In Orbit settings under **Maintenance**, choose **Tidy the properties of notes…** to scan the vault (or set **Limit to folder** under the advanced section) and preview grouped edits under **Notes that change** before anything is written.
+1. In Orbit settings, open **Maintenance** and press **Tidy** in the row **Tidy the properties of notes**.
+2. If you only want one folder, set **Limit to folder** in the advanced section.
+3. Press **Preview notes**. The changes appear in groups under **Notes that change**.
+4. Under **What to remove**, choose redundant tags or custom properties. Orbit preselects only tags repeated in the title, folder or other properties and unused in the body, queries or Bases.
+5. Press Tidy N to begin; nothing is written before that. Press **Stop** to pause and **Go on** to resume. Unsaved notes and those edited after the scan appear under **Notes left unchanged**.
 
-Open **What to remove** to pick redundant tags or custom properties to drop; Orbit pre-selects only tags already stated in the title, folder or another property and unused in body text, queries or bases. Start tidying, or press **Stop** to pause (paused runs offer **Go on**). Unsaved notes or notes edited since the scan stay untouched under **Notes left unchanged**.
-
-Orbit saves up to 50 tidying runs on this device before touching the first note. Press **Undo** in the notice or result view, or run **Undo property tidying…** from the command palette to inspect past runs and restore one; notes modified or tidied again since are left untouched and grouped by reason.
+Orbit saves a record on this device before the first edit and keeps up to 50 runs. Press **Undo** in the notice or results, or run **Undo property tidying…** to inspect and reverse a past run. Notes edited or tidied again since then stay unchanged, grouped by reason.

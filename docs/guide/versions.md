@@ -10,7 +10,7 @@ Open the note and run **Show the history of this note** from the command palette
 
 If a version has comments, expand the comments and choose **Open thread** to read the thread beside the words it was about.
 
-From the permissions window, **Edit history** opens the note’s versions or the folder’s Activity. The note list loads 20 versions at a time. It groups edits by the same writer on the same day using the recorded editing session or, without a session, gaps of up to 30 minutes. Expand a group to see each version. Activity also records changes to permissions.
+The list groups edits by the same writer on the same day. Expand a group to see each version. From the permissions window, **Edit history** opens the note’s versions or the folder’s Activity, which also records changes to permissions.
 
 ## Compare, and take something back
 
@@ -22,7 +22,7 @@ Use **Restore this version** only if you want the whole note back as it was. Ver
 
 ## Where versions come from
 
-The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row says what changed, who wrote it and where the version comes from. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
+The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row shows the source, with the author and the message if the version has them; open a version to see its exact changes. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
 
 ## See what changed since you last looked
 

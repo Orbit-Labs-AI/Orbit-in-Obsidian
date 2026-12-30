@@ -2,11 +2,11 @@
 
 English | [简体中文](diagrams.zh-CN.md)
 
-Orbit colors Mermaid diagrams to match your theme, draws heatmaps and live folder maps from text blocks, and lets you enlarge or copy any diagram as a PNG without changing your note.
+Use Mermaid for a process, a heatmap to compare numbers or a folder map to show how notes are organized. You can enlarge a diagram or copy it as a PNG without changing the note.
 
 ## Draw a diagram
 
-Use a `mermaid` block for flowcharts or sequence diagrams that follow Obsidian's light and dark themes automatically.
+Use a `mermaid` block for a flowchart or sequence diagram. The example applies classes to flowchart nodes.
 
 ```mermaid
 flowchart LR
@@ -14,32 +14,44 @@ flowchart LR
   B --> D[Blocked]:::crit --> E[Later]:::muted
 ```
 
-Classes color nodes by meaning: `accent` uses the theme accent, `ok` is green, `warn` is yellow, `crit` is red, and `muted` is grey dashed; series use an eight-color palette. In Settings under **Writing and export**, expand **Advanced settings** and **Diagrams** to toggle **Use Orbit theme for diagrams**, **Scale diagrams to fit width**, and **Diagram full-size button**, or bring back the default with the arrow beside the name. Diagrams redraw on their own when themes or settings change.
+Use `accent` for the theme color, `ok` for green, `warn` for yellow, `crit` for red and `muted` for a dashed gray outline.
+
+In **Writing and export**, open **Advanced settings**, then **Diagrams**. **Use Orbit theme for diagrams** follows light and dark themes. Turn it off for each diagram’s default colors. You can also set **Diagram full-size button** and, where available, **Scale diagrams to fit width**. The arrow beside a setting restores its default. Diagrams redraw automatically. To refresh all open diagrams without changing these settings, press **Redraw**.
 
 ## Draw a heatmap
 
-Use a heatmap to compare numbers across rows and columns in a `mermaid` block (a standalone `heatmap` block works the same way). Write `-` or leave an entry empty for a missing value, drawn faintly as `–`; point at a cell for its row, column and value. Optional lines set `title`, `unit`, `scale` (for example `scale 0 --> 10`), `colors` (`sequential`, `diverging` with `center`, or `risk`), and `values` (`on` or `off`).
+Start a `mermaid` block with `heatmap`, or use a separate heatmap block. In this example, Tuesday’s reading value is missing, while Wednesday’s writing value is zero. Write `-` or leave a cell empty for missing data. It appears as a faint dash. Point at a cell to see its row, column and value.
 
+~~~~markdown
 ```mermaid
 heatmap
   columns [Mon, Tue, Wed]
   row Writing [3, 5, 0]
   row Reading [1, -, 4]
 ```
+~~~~
+
+Optional lines set `title`, `unit` and range (for example, `scale 0 --> 10`). For `colors` choose `sequential`, `diverging` with an optional `center`, or `risk`. Set `values` to `on` or `off` to show or hide numbers. Missing values always show a dash.
 
 ## Show a map of folders
 
-Use an `orbit-folders` block for a folder tree that updates automatically when folders change. Leave it empty for the whole vault; set `root`, `depth` (`1`–`20` or `all`), `title`, or `agent` (`top`, `all`, or `none`; `store: false` also hides agent folders). Files, hidden folders starting with `.`, and top-level `Archive` and `私有` are always left out.
+An `orbit-folders` block follows changes to your folders. Leave it empty for the whole vault. This example starts at Projects and shows two levels.
 
 ```orbit-folders
 root: Projects
 depth: 2
 ```
 
+Choose a starting folder with `root`, set `depth` from `1` to `20` or `all`, and add a `title`. The map shows only folders the workspace identifies as shared. It omits files, folders starting with `.` and the top-level `Archive` folder (in any letter case). If the starting folder is missing, private or not yet classified, a question mark replaces its name.
+
+Set `agent` to `top`, `all` or `none`. The last hides agent folders, so you can’t choose one as the root. `store: true` means `agent: top`; `store: false` hides them.
+
 ## Enlarge and copy
 
-Press a diagram to see it large, on a phone too. The window carries the name of the diagram or of the heading above it. Zoom with the wheel, two fingers, the buttons or `+` and `-`, and drag to move. The number between the two zoom buttons is the present scale: press it, or double-click the diagram, to change between its real size and the whole picture; `0` shows the whole picture as well. **Copy image** and **Save image** stand beside it. On a computer you can also move the pointer onto a diagram in the note and press **Copy image** there, or the sign beside it that shows the diagram large. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian's image menu converts it to PNG.
+Tap a diagram to enlarge it. The window uses its title or the heading above it. Drag to pan. Zoom with the wheel, a pinch, the buttons or `+` and `-`. Press `0` to fit or `1` for actual size; pressing the scale or double-clicking the diagram switches between the two. On a phone, drag with one finger, pinch or use the bottom controls.
+
+Choose **Copy image** or **Save image**. On a computer, point at the diagram in the note for **Copy image** and the enlarge button. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian’s image menu converts it to PNG.
 
 ## When nothing is drawn
 
-Errors appear in place of the diagram while your note stays untouched; heatmaps show the line and column there (such as `L3:1: ...`). Scripts and agents can run **Check diagram syntax** on a note or snippet to check every block and get the line and column of each error, including in folder maps.
+An error replaces the diagram, not your source text. Heatmap errors include a line and column, such as `L3:1: ...`. To locate errors in every block, including folder maps, scripts and agents can run **Check diagram syntax** on a note or snippet.

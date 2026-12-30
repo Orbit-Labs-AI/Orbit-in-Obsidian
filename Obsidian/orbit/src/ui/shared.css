@@ -598,8 +598,12 @@
   .orbit-page-title > button > .orbit-button-words,
   .orbit-margin-name,
   .orbit-table-words,
-  .orbit-table-cell,
   .orbit-columns-ghost-name,
+  .orbit-columns-band-head > .orbit-columns-title,
+  .orbit-columns-quiet > .orbit-columns-fact,
+  .orbit-columns-fact .orbit-item-link-title,
+  :is(.orbit-list-fact, .orbit-columns-fact) .orbit-person-mark-name,
+  [data-inline-facts="card"] > span,
   .orbit-columns-fact-name,
   .orbit-list-fact-name,
   .orbit-step-rows-fact-name,
@@ -609,6 +613,23 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  :is(.orbit-list-fact, .orbit-columns-fact) .orbit-person-mark {
+    display: flex;
+    align-items: center;
+  }
+
+  .orbit-list-cell,
+  .orbit-table-cell {
+    overflow: clip visible;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [data-inline-facts="card"] > [data-end] {
+    flex: none;
+  }
+
 
   .orbit-columns-none,
   .orbit-columns-empty,
@@ -842,6 +863,7 @@
     --orbit-bed: var(--orbit-chosen);
   }
 
+  [data-inline-facts="card"] > span > .orbit-editable-word,
   .orbit-list :is(.orbit-list-cell, .orbit-list-fact) .orbit-editable-word,
   .orbit-table-cell .orbit-editable-word {
     --orbit-air: 0px;
@@ -1206,6 +1228,19 @@
   }
 
   @media (hover: none) {
+    .orbit-property-list-value:has(.orbit-item-link),
+    .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
+      line-height: max(50px, 2.1em);
+    }
+
+    :is([data-inline-facts], .orbit-list[data-opens] :is(.orbit-list-cell, .orbit-list-fact)) .orbit-editable-word {
+      display: inline;
+      padding: 0;
+      vertical-align: baseline;
+      line-height: inherit;
+      pointer-events: none;
+    }
+
     .orbit-list,
     .orbit-table {
       --orbit-row: 44px;

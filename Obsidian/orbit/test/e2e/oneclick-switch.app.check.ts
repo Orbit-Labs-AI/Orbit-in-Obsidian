@@ -3,7 +3,8 @@ import { appCheckArgs } from "../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeAnyModal, fileDigest, markdownDigests, MOD, openLegacyVault, pressNamed, trustVault, visibleText, waitAwake, waitFor } from "./walk-kit.ts";
+import { MOD, pastFirstPage } from "./hand.ts";
+import { closeAnyModal, fileDigest, markdownDigests, openLegacyVault, pressNamed, trustVault, visibleText, waitAwake, waitFor } from "./walk-kit.ts";
 
 export const appParts = ["solo", "stopped"] as const;
 const { part, shots } = appCheckArgs(appParts);
@@ -50,6 +51,24 @@ try {
     assert.ok(intro.includes("笔记、旧设置和快捷键都保持不变"), "switch dialog promises notes and settings stay: " + intro.slice(0, 600));
     await hand.until("the Switch and reload button is offered", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === "切换并重新加载"));
     await hand.picture("2-switch-dialog");
+    const enabled = () => JSON.parse(readFileSync(join(vault.vault, ".obsidian", "community-plugins.json"), "utf8"));
+    const before = enabled();
+    await hand.run(() => {
+      const put = IDBObjectStore.prototype.put, enabled = (window as any).app.plugins.enabledPlugins;
+      let changes = 0;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (value?.reason === "takeover" && value.path.endsWith("/community-plugins.json")) {
+          enabled.add("calendar-" + ++changes);
+          if (changes === 2) IDBObjectStore.prototype.put = put;
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
+    await hand.until("the plugin list in memory has changed but has not reached disk", () => document.querySelector(".orbit-dialog")?.textContent?.includes("插件列表刚刚有变化，请再按一次。"));
+    assert.deepEqual(enabled(), before);
+    await hand.picture("2-list-changed");
+    assert.equal(await hand.run(() => (window as any).app.plugins.enabledPlugins.has("calendar-2")), true, "after two toggles the loaded list still differs from the file");
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
   } else {
     assert.equal(await hasSwitchButton(), false, "the switch button is held back while old Orbit Sync is busy");
@@ -89,6 +108,7 @@ try {
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
   }
   await waitAwake(hand, "orbit:board.open");
+  await pastFirstPage(hand, "install");
   await hand.until("the switch dialog is gone", () => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(one => one.getClientRects().length > 0) || !document.querySelector(".orbit-dialog"));
   await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.still(); });
   await hand.picture("5-awake");

@@ -3,10 +3,10 @@ import {
 } from "../../../contracts/logs.ts";
 import { identityChanged } from "../../../contracts/identity.ts";
 import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts";
-import { localDay } from "../../../shared/day.ts";
+import { clockText, localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, LogBeside, Button, dateSlip, dayWords, EmptyState, fill, FilterChip, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
+  AlertBar, asWritten, LogBeside, Button, dateSlip, dayWords, EmptyState, fill, FilterChip, FootLine, h, list, LoadingState, choiceMenu, menu, Page, pair, popover, sentence, state, StateMark, together,
   type Child, type Fact, type Line, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
@@ -67,13 +67,13 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const undo = (one: LogEntry) => one.canUndo && one.act ? undoing(one.act, title(one), again) : null;
   const actions = (one: LogEntry): readonly ToolbarAction[] => { const back = undo(one); return back ? [{ id: "undo", icon: "undo-2", label: words.undo, onPress: back }] : []; };
   const name = (one: LogEntry) => title(one)[here.zh() ? 0 : 1];
-  const clock = (at: string) => new Intl.DateTimeFormat(here.zh() ? "zh-CN" : "en-GB", { hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+
   const byFinger = () => ground.host.hands.value.form === "phone";
   const failedFact: Fact<LogEntry> = { id: "failed", name: words.failed, width: 88, draw: one => one.kind === "failed" ? h(StateMark, { state: "failed", label: words.failed }) : null };
   /** Somebody did every act, also one that nobody has proven to be his. */
   const author = (one: LogEntry): Words | null => one.by || one.source === "act" ? who(one.by) : null;
   const whoFact: Fact<LogEntry> = { id: "who", name: words.who, width: 132, draw: author };
-  const whenFact: Fact<LogEntry> = { id: "when", name: words.when, width: 56, end: true, draw: one => clock(one.at) };
+  const whenFact: Fact<LogEntry> = { id: "when", name: words.when, width: 56, end: true, draw: one => clockText(one.at) };
   const facts: readonly Fact<LogEntry>[] = byFinger() ? [whoFact, failedFact, whenFact] : [failedFact, whoFact, whenFact];
 
   life.on(el, "keydown", event => {
@@ -105,12 +105,12 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
       ...(Object.keys(logKinds) as LogKind[]).map((kind, order): Line => ({
         id: `logs.kind-${kind}`, label: kindWords(kind), section: "open", order, checked: now.kind === kind, onPress: () => narrow(now.kind === kind ? others : { ...now, kind }),
       })),
-      ...authors.size > 1 ? [{ id: "logs.who", label: alone ? words.mineOrAgent : words.oneWho, icon: "user", section: "open" as const, order: 10, onPress: menu(() => [...authors].map(([key, by]) => ({
+      ...authors.size > 1 ? [{ id: "logs.who", label: alone ? words.mineOrAgent : words.oneWho, icon: "user", section: "open" as const, order: 10, onPress: choiceMenu(alone ? words.mineOrAgent : words.oneWho, [...authors], ([key, by]) => ({
         id: `logs.who-${key}`, label: who(by), onPress: () => narrow({ ...now, person: by.person, ...by.agent && { agent: by.agent } }),
-      }))) }] : [],
-      ...items.size > 1 ? [{ id: "logs.item", label: words.oneItem, icon: "file-text", section: "open" as const, order: 11, onPress: menu(() => [...items].map(([item, label]) => ({
+      })) }] : [],
+      ...items.size > 1 ? [{ id: "logs.item", label: words.oneItem, icon: "file-text", section: "open" as const, order: 11, onPress: choiceMenu(words.oneItem, [...items], ([item, label]) => ({
         id: `logs.item-${item}`, label, onPress: () => narrow({ ...now, item }),
-      }))) }] : [],
+      })) }] : [],
     ];
   };
   /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */

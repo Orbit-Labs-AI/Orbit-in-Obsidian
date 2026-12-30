@@ -225,6 +225,53 @@ test("removal across mutually paired devices: immediate here, synced elsewhere, 
   assert.equal(mac.identity.byline(phoneWrote).you, true, "what it wrote keeps its byline");
 });
 
+test("on wake, Undo of a device card does not undo a removal or change an unrelated pairing", { tags: ["identity.remove-device"] }, async t => {
+  const [mac, pad, phone, desk] = (await seats(t, "Mac", "iPad", "iPhone", "Desk")) as [Seat, Seat, Seat, Seat];
+  await pad.press(updateAgent, agent);
+  await pair(mac, pad, phone, desk);
+  const removed = await phone.ask(pad), other = await desk.ask(pad);
+  const requests = async () => [await mayStart(pad, removed), await mayStart(pad, other)];
+  const coverage = async () => {
+    for await (const page of pad.orbit.me.recordHistory(devices, mac.host.key!)) {
+      if (page.coverage !== "more") return page.coverage;
+    }
+  };
+  await phone.orbit.close();
+  await desk.orbit.close();
+  assert.deepEqual(await requests(), ["start", "start"]);
+
+  await pad.orbit.close();
+  const asleep = snapshot(pad), before = published(mac).line;
+  const sent = new Set(mac.disk.data.keys());
+  await mac.press(removeDevice, { key: phone.host.key! });
+  const late = [...mac.disk.data].filter(([path]) => !sent.has(path));
+  assert.equal(late.length, 1);
+  await mac.orbit.me.call(undo, { act: published(mac).$.last.act });
+  const atUndo = new Map(mac.disk.data);
+  assert.equal(published(mac).line, before);
+  await mac.rest();
+
+  pad.disk.data = new Map(atUndo);
+  for (const [path] of late) pad.disk.data.delete(path);
+  await pad.open();
+  assert.equal(await coverage(), "incomplete");
+  assert.equal(published(pad, mac).line, before);
+  assert.equal(await mayStart(pad, other), "start");
+  for (const [path, data] of late) pad.disk.data.set(path, data);
+  pad.disk.notify();
+  await pad.rest();
+  assert.equal(await coverage(), "complete");
+  assert.equal(published(pad, mac).line, before);
+  const afterDelivery = await requests();
+
+  await restore(pad, { ...asleep, disk: atUndo });
+  assert.equal(published(pad, mac).line, before);
+  assert.deepEqual({ afterDelivery, onWake: await requests() }, {
+    afterDelivery: ["stopped", "start"],
+    onWake: ["stopped", "start"],
+  });
+});
+
 test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next card, handles late own card, pauses remote answers until confirmed, and resists CLI undo", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);

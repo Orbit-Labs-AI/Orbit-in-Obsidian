@@ -39,7 +39,7 @@ export const entriesOf = (setting: Setting) => {
 export const mayBeEmpty = (setting: Setting) => settingKind(setting) === "text" && Boolean((setting.says as { readonly none?: Name } | undefined)?.none);
 
 export function textKindOf(setting: Setting): PlainKind {
-  if (typeOf(setting).multiline) return "code";
+  if (typeOf(setting).multiline) return setting.id.endsWith("-css") ? "code" : "multiline";
   if (/address|url/.test(setting.id)) return "url";
   return /path|program|folder|note/.test(setting.id) ? "path" : "literal";
 }

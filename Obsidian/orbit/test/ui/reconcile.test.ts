@@ -210,7 +210,7 @@ test("date picker popover parses natural dates without committing mid-phrase, sh
 
       const phraseInput = slip.querySelector(".orbit-date-field-slip-phrase") as HTMLInputElement | null;
       assert.ok(phraseInput, "natural-language input rendered");
-      for (const [phrase, expectedPreview] of [["10-28", "Oct 28"], ["tomorrow", "Oct 6"], ["next Monday", "Oct 12"], ["in 2 weeks", "Oct 19"]] as const) {
+      for (const [phrase, expectedPreview] of [["10-28", "Wed 28 Oct"], ["tomorrow", "Tue 6 Oct"], ["next Monday", "Mon 12 Oct"], ["in 2 weeks", "Mon 19 Oct"]] as const) {
         phraseInput.value = phrase;
         phraseInput.dispatchEvent(new env.win.Event("input", { bubbles: true }));
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -379,6 +379,44 @@ test("loading state paints skeleton on open, reports slow progress, and transiti
     }
   } finally {
     env.dispose();
+  }
+});
+
+test("a native migration hook follows the root once and releases it without registering a permanent constructor", { tags: ["ui.move-window"] }, () => {
+  const first = domHost(), second = domHost();
+  const proto = first.win.HTMLElement.prototype;
+  const old = Object.getOwnPropertyDescriptor(proto, "onWindowMigrated");
+  const before = first.win.customElements.get("orbit-root");
+  const listeners = new Set<(win: Window) => void>();
+  Object.defineProperty(proto, "onWindowMigrated", { configurable: true, value: (run: (win: Window) => void) => {
+    listeners.add(run);
+    return () => { listeners.delete(run); };
+  } });
+  try {
+    let ground!: Ground;
+    const Probe = component({
+      id: "move-native", name: ["探针", "Probe"], purpose: ["探针", "Probe"],
+      props: {}, words: {}, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
+    }, ui => {
+      ground = ui.ground;
+      return () => null;
+    });
+    const mounted = mount(first.host, first.dom.document.body, () => h(Probe, {}));
+    try {
+      assert.ok(first.win.customElements.get("orbit-root") === before);
+      assert.equal(listeners.size, 1);
+      second.dom.document.body.appendChild(mounted.element);
+      mounted.element.dispatchEvent(new second.win.Event("orbit-moved"));
+      assert.ok(ground.win.peek() === first.win, "legacy notifications cannot also drive the native hook");
+      for (const notify of listeners) notify(second.win);
+      assert.ok(ground.win.peek() === second.win);
+    } finally { mounted.end(); }
+    assert.equal(listeners.size, 0);
+  } finally {
+    if (old) Object.defineProperty(proto, "onWindowMigrated", old);
+    else Reflect.deleteProperty(proto, "onWindowMigrated");
+    second.dispose();
+    first.dispose();
   }
 });
 

@@ -2,9 +2,18 @@
 
 English | [简体中文](team.zh-CN.md)
 
-A team workspace in Orbit in Obsidian runs in the same plugin (`orbit`) that one person uses alone. When a vault holds team records, Orbit enters team mode automatically; people in the vault share tasks, discussions, decisions, and policies while each person keeps their own private work and keys. This handbook explains how to run a shared space day to day. Administering the source repository on GitHub is separate and is covered in [Maintainers](maintainers.md) and [GOVERNANCE.md](../GOVERNANCE.md).
+A team space is a vault that several people share through Git. Everybody sees the same notes, tasks, comments, decisions and rules, and keeps private work, keys and personal settings to themselves. It is the same plugin that one person uses alone; a vault that holds the records of a team opens as a team space by itself.
 
-> Team workspaces work in this preview but have not been proven with a real team. Try them only in a test vault with invented content, and read the [release notes](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before you share a real vault. Team sync needs Git on the computer. When you remove a device in Orbit, its agent requests stop after the next sync, but its GitHub access and its local copy of the vault remain and have to be dealt with separately.
+> [!CAUTION]
+> No team has used this version in daily work yet. Try it in a test vault with invented content, and read [what does not work yet](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before you share a real one.
+
+| Your situation | Where to begin |
+| --- | --- |
+| You want to start a team | [Set up a team space](guide/lead-start.md) |
+| Somebody has invited you | [Join a team](guide/join.md) |
+| You look after members, rules and updates | [Orbit in Obsidian for maintainers](maintainers.md) |
+| You want to know who may do what, and what the others see | [How a team space works](#how-a-team-space-works) and the sections after it |
+| You want to see it on an example first | [Tutorial 5: a small team space](wiki/tutorials.md#5-a-small-team-space-with-review-and-a-decision) |
 
 <!-- guide:start -->
 ## Start here
@@ -109,76 +118,39 @@ A team workspace in Orbit in Obsidian runs in the same plugin (`orbit`) that one
 
 ## How a team space works
 
-Orbit recognizes the workspace kind from files in the vault; there is no package switch to buy or install. A personal vault that gains team records opens in team mode, and the **Workspace** row under **General** settings shows the result. A new team begins in that row, too: press **Set up a team workspace** on a computer, as [Set up a team space](guide/lead-start.md#start-team-setup) describes. A clone of a team's repository and a vault from an earlier Team version open as team spaces by themselves. Inside a team workspace there are two member roles — **Maintainer** and **Member** — plus a single designated **Super administrator** for handover of maintainer authority (see below). These vault roles are separate from GitHub repository access: Orbit cannot grant or revoke GitHub permissions for you.
+Git carries the vault. Everybody works on a computer with Git, in a full clone of the same repository, and Orbit sends and fetches the changes. Obsidian Sync has to be disconnected from this vault, because two carriers would overwrite each other; as long as it is connected, Git sync stays blocked. Phones and tablets have no Git and cannot sync a team space by themselves; [What works where](reference/platforms.md) lists what they can do.
 
-A team workspace syncs with Git on a computer and a shared Git remote. Follow [Set up a team space](guide/lead-start.md) and these invariants:
+Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Orbit-Ob/` as a whole. Orbit itself makes sure on each computer that the private folders stay out of Git. If somebody in the team also commits with another Git program, a maintainer should put the same rules into the shared `.gitignore`: run **Show Git backups**, press **Check Git setup** and then **Update Orbit .gitignore rules**, and commit and push the file with Git, because Orbit's own sync carries no file whose name begins with a dot.
 
-1. Disconnect Obsidian Sync from that vault in Obsidian's native settings before using Git sync. While Obsidian Sync remains connected to a team vault, Git sync stays blocked. Obsidian Sync is for personal vaults in Orbit's workspace model.
-2. Use a computer with Git installed, with the vault folder as the root of the Git repository, Git name and email configured, a remote set, and the branch pushed once.
-3. On each additional computer, clone the repository with full history (not shallow) and open that folder as a vault. Shallow clones fail Orbit's private-folder history proof. On Windows, clone with `--config core.autocrlf=false`, because Orbit doesn't share through a repository that [converts line endings](troubleshooting.md#git-sync-is-blocked-holding-files-or-showing-a-branch-conflict).
-4. Keep the vault's records root `Orbit-Ob/` unignored in Git (shared event logs live in `Orbit-Ob/log/`) while keeping `/Orbit-Ob/private/` and legacy `/Orbit/private/` ignored. Orbit sees to the two private folders on each computer by itself: before it first writes something private there, it adds their rules to `.git/info/exclude`, a file that Git never shares. If people in the team also work with plain Git, a maintainer puts the same rules into the shared `.gitignore`: run **Show Git backups**, press **Check Git setup** and then **Update Orbit .gitignore rules**, and commit and push `.gitignore` with Git, because Orbit's own sync carries no file whose name begins with a dot.
-5. Phones and tablets cannot run Git child processes. In team work they participate only through the paths declared in [What works where](reference/platforms.md), or by working in a personal vault synced separately; Git sync controls and commit holds belong to computers.
+## Who may do what
 
-## Roles, the super administrator, and the maintainer chain
-
-Roster and handover. The team's maintainer list is stored in the signed record collection `guard.maintainers` with a single key per team. Only the single verified **Super administrator** can open **Hand over maintainers** in team settings to add or remove maintainers or choose **Transfer authority** to pass super-administrator status to someone else. The roster record also stores its last saved list snapshot and historical maintainer terms: the snapshot detects concurrent divergence and prevents two maintainers from removing each other into an empty list, and historical terms verify rules written by a maintainer during their own tenure.
-
-What maintainers can change. Verified maintainers administer the shared rules, not other people's private choices:
-
-- Team settings (locked with an explanation for non-maintainers) and team-level suggestions for personal or device settings. Members still keep their own values unless they press the arrow to follow the team's suggestion.
-- **Protected paths**, **Restrict top-level folders to maintainers**, the optional **Check protection before Git commits** hook, and team-wide decision settings such as requiring everybody's approval or a default tie-breaker. A decision's own tie-breaker choice takes precedence over the team default.
-- Team startup list and team repository bindings: only maintainers can change the team's startup list or team GitHub repository settings. A maintainer cannot change someone else's personal startup list, rename or overwrite someone else's personal saved board view, or reverse someone else's review verdict.
-- Scrubbed Obsidian configuration sharing through operation `config.share-obsidian` (declared only for team maintainers and `agent: "asks"`): shares cleaned config, theme, or snippet files, and returns both the shared `path` and the list of removed fields in `removed`. Review that output rather than assuming every sensitive string is caught.
-- **Additional private folder** in **Sync and backup**: visible only to maintainers, defaulting to none. Personal and device settings may add private folder names for your own device, never remove a protection set by another layer. Uploads pause if an unreadable legacy protection file leaves the extra folder unconfirmed; incoming changes still arrive until a maintainer confirms a folder or confirms none.
-
-Signed maintainer keys. Orbit trusts maintainer signing keys from the team's own signed records (`guard.signers`), pinned locally on each device in `guard.signer-pin` — never pasted in by hand. SSH commit signing and Git signature verification run on a computer with Git. On phones and tablets Orbit verifies maintainer actions with signed device keys rather than SSH or Git signature checks. If the team requires signed maintainer edits and your computer cannot sign with your SSH key, team files wait on your device instead of uploading unsigned.
-
-## Joining people and confirming devices
-
-1. Give Git access first. A person needs access to the remote repository (on GitHub or your Git host) before Orbit can sync their work. Orbit membership does not open a repository.
-2. Clone and install. Clone with full history, set Git identity, and install only unified Orbit. If old Orbit plugins are still enabled, Orbit stays asleep until you complete [Switch Orbit plugins](guide/earlier.md).
-3. Open identity and devices. Run **Open identity and devices** from the command palette (or open **Identity and devices** in Orbit settings on a phone). Check **My name** and the comparison code under **My devices**.
-4. Mutual confirmation. On an already-confirmed device, press **Confirm as their device** only after comparing codes with the person. On a person's own second device they press **It’s mine** after comparing the two codes. Writing continues before confirmation, but requests to agents wait, and a small shield marks the comments, messages and tasks from that device as **Unproven**.
-5. Allow agent requests per agent. Under **Agents here**, press **Allow requests** on an agent row to let confirmed devices ask it, and **Stop answering** to pause it. Both sides must confirm each other and the target agent must allow requests before cross-device agent calls run.
-
-## Shared work, team chats, and agent calls
-
-- Tasks and boards. New tasks default to a due date 7 days ahead unless changed (subtasks do not inherit one). Saved board views keep their owner: permissions and Undo respect who owns a view and who leads a project. Orbit also writes a readable `Orbit-Ob/Tasks.md` page of shared open tasks and titles finished in the last 30 days, omitting private or unverified homes and preserving hand edits below the generated section. Use Share tasks guides above for assigning and following shared work.
-- Comments, mentions, and inbox. Comments anchor to passages without editing Markdown text, with margin and sidebar views. Mentions, the foldable inbox, and notifications route work to the right person; an agent can also add a notice to the inbox through the standard agent-facing interface (external third-party plugin providers are retired).
-- Team chat vs private chat. In AlphainO, **New team chat** starts a chat under your name. **Send to team chat** publishes that question and the complete reply so other members can read them; repeating the same send does not duplicate the exchange. Only you can continue your own team chat or resolve conflicting copies of it after sync, and the model receives only the question and earlier exchanges of that chat. **New private chat** keeps notes, attachments, and personal instructions separate. Earlier private chats, model choices, source records, and drafts are never copied into a team chat retroactively. If you stop a reply or Orbit detects credentials in it, you can copy or discard it on your device but cannot add it to team chat. Shared team text remains in Git history even if later removed from a view.
-- Memory and requests. Shared memories are visible according to team memory rules and only their author can remove or merge a shared entry; private entries stay private and merge or forget only with your approval. Requests shared with a colleague's agent go to that person's local AlphainO, which runs on their own device under their own identity.
-- Daily remote request limit. The device setting **Daily remote requests** (`agent.daily-remote`, default 20, range 0 to 1,000) limits how many requests from *other people* one device accepts per day, resetting at local midnight. Your own devices do not count against it, and setting it to 0 refuses all requests from other people. When reached, the sender sees a receipt naming you and telling them to try after your local midnight. For your own agent requests, one runs at a time per device with up to 5 of your own queued.
-
-## Edit rules, sync conflicts, and bulk-deletion protection
-
-- Folder rules and locks. A maintainer opens **Who can edit…** from a folder or note menu to name people in charge and choose who may edit. With **Enforce folder edit rules** off, rules act as reminders. With it on, restricted notes open read-only (including title and properties), **Ask to edit** creates a task for the person in charge, and **Protected paths** stay enforced even in reminder mode. A lock prevents edits either way.
-- Held edits and undo. Held edits (including a move and replacement held together) stay on the originating computer and retry Git sync once access is allowed. Orbit checks current rights before saving an undo or choosing between versions after a conflict, and if one change in an action is refused the whole action saves none. Before taking the other version in a conflict, Orbit saves a local copy of your file (kept 30 days locally) and stops if the file changed while you decided.
-- Audit of incoming commits. A maintainer can review incoming Git commits that crossed current edit rules even when the author's GitHub login is unknown. Clearing reviewed entries records that review without altering files or rewriting commits.
-- Mass-deletion limit. Git sync pauses deletions in either direction (and bulk reverts) when missing files exceed **Mass-deletion limit** within 10 minutes (`guard.deletion-limit`, range 0 to 100, lowest applicable limit wins) or when a shared record disappears without proof its acts survive compaction. A one-to-one move to another permitted shared path is not counted as a deletion; moving a shared file into a private or Git-ignored folder removes the shared copy while keeping the local file. On the **Sync** page, a person must choose **Restore the files** or **Confirm the deletion** for the exact reviewed versions; if versions change, review again. Limitation in current UI: this setting saves to your own account layer (**On all your devices**) rather than the team layer, so do not rely on that one control alone to enforce a team-wide threshold.
-- Branch divergence and pausing. Use **Keep my branch** to leave your commits on the current branch, or **Follow again** to save them onto a branch starting with `orbit-kept-` and align the current branch with the server without changing working files. **Pause sync** offers pausing for an hour or until you resume, with a reminder if paused for more than a day.
-
-## Keeping private work private in a team
-
-Read [Privacy — team Git exclusion](privacy.md#team-git-exclusion-and-sharing-boundaries) before connecting a real repository. In short:
-
-- Git sync skips any folder named `private`, `私有`, or `私人` at any depth, plus `Orbit-Ob/private/` and `Orbit/private/`. Orbit skips their contents during sync even if Git already tracks them, but private record writes in a Git team require the stricter proof that neither private root is tracked or present anywhere in commit and reflog history. If that proof fails, Orbit refuses to write private records and writes nothing.
-- With **Sort Git-ignored files** on by default on devices (`guard.private-sort`), stray Git-ignored files are moved into the private folder during sync. Keep API keys and environment folders out of shared paths in the first place.
-- In a shared vault using shared sync, private records live on the originating device only (local IndexedDB), with a one-time plain notice. They do not travel through Git, and clearing app storage loses them.
-- Never edit someone else's private folder, and never link a private path inside a shared record: mixed private-plus-shared saves are refused as a whole.
-
-## Maintainer guides and operations pages
-
-Use the generated maintainer guide pages above for setup, rules, settings, and care, and these cross-references for policies and engineering details:
-
-| Topic | Page |
+| Role | What it may do |
 | --- | --- |
-| Day-to-day maintainer handbook (rosters, checks, cleanup, offboarding) | [Maintainers](maintainers.md) |
-| Setup, preflight, and migration from earlier suites | [Install](install.md), [Update and migrate](update.md), and [Come from an earlier Orbit](guide/earlier.md) |
-| Privacy fields, disclosure gate, and data storage | [Privacy](privacy.md) |
-| Symptom fixes and redacted diagnostic reports | [Troubleshooting](troubleshooting.md) and [SUPPORT.md](../SUPPORT.md) |
-| Quick answers for members | [FAQ](faq.md) |
-| Source repository governance and contribution rules (GitHub side) | [GOVERNANCE.md](../GOVERNANCE.md), [MAINTAINERS.md](../MAINTAINERS.md), and [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| Member | Write, comment, vote and take on tasks, as far as the rules of a folder allow it, and decide who may edit a note of their own |
+| Maintainer | Also change what holds for everybody: team settings, folder rules, protected paths, the views that open first in a blank vault of the team, and its repository on GitHub |
+| Super administrator | One person, who also appoints and removes maintainers and can hand this role on |
 
-## Historical member guides (archived)
+A maintainer cannot change what belongs to somebody else: personal settings, saved board views, or the verdict of a review. A team setting may suggest a value or lock it, and Orbit then says so beside the setting.
 
-Member guides written for the retired 10-plugin suite are archived under `docs/archive/legacy-dev23/human-orbit-collab/` and indexed by Archive index (`docs/archive/README.md`). They explain how earlier separate plugins behaved and do not describe current setup, menu paths, or sync rules. Use them only to recognize older terminology during migration, never as setup instructions for unified Orbit.
+These roles hold inside Orbit. Who can read and write the repository is decided on GitHub or your Git host; Orbit can neither give nor take that access. A new member therefore needs access to the repository first, and somebody who leaves has to be removed in both places ([When somebody leaves](guide/lead-care.md#when-somebody-leaves)).
+
+## What the others see, and what stays with you
+
+The others see the notes in shared folders, tasks, comments, decisions, reviews, shared memories, and what you send to the team chat. Orbit's Git sync never sends them folders named `private`, `私有` or `私人`, private chats, your keys or your personal settings. If somebody commits such a folder with another Git program, they see it all the same. [Private work in a team that uses Git](privacy.md#private-work-in-a-team-that-uses-git) says how Orbit guards against this, and when it refuses to write something private.
+
+- A chat becomes visible only through you: **New team chat** begins one under your name, and **Send to team chat** shows your question to the team at once. The answer follows when it is complete and contains no key; an answer that you stopped stays on your device. Only you can continue your team chat. Earlier private chats are never added afterwards.
+- What has once been shared stays in the history of Git, even if you delete it later.
+- If you ask a colleague's agent, it runs on the colleague's computer, under the colleague's name and account, and only if that person allows it. A device accepts 20 requests a day from other people unless its owner changes this ([Ask somebody else's agent](guide/others-agents.md)).
+
+## When Orbit holds something back
+
+Nothing is lost while a change waits; Orbit keeps it on the computer where it was made.
+
+| What waits | What has to happen |
+| --- | --- |
+| A new device that nobody has confirmed. Requests between its agents and other devices are refused, and what it writes carries the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
+| A change in a folder where you may not edit, if **Enforce folder edit rules** is on; otherwise the rules only remind you | The person in charge allows it. **Ask to edit** creates a task for them and gives no right by itself ([When you may not edit](guide/together.md#when-you-may-not-edit)) |
+| Two versions of the same passage | You choose; the other version is kept for 30 days ([Choose between two versions](guide/two-versions.md#choose-between-two-versions)) |
+| Many deletions at once, in either direction | A person looks at the list and restores or confirms them ([When many files are gone](guide/two-versions.md#when-many-files-are-gone-or-a-note-is-empty)) |
+
+Orbit asks when more files are deleted within 10 minutes than **Mass-deletion limit** allows. You set it for yourself, on all your devices, and a maintainer can set a value for the team as well. The lowest value counts. If the team has locked its value, that one holds for everybody.

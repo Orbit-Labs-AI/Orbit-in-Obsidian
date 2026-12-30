@@ -11,6 +11,7 @@
 ## 操作
 
 - `store.status`（`store.held-records`、`store.capacity-limits`）：报告暂不可读记录（`aside`）、等待前序记录的因果缺口（`missing`）、同步受阻文件（`held`）、75% 提前预警的活动日志容量状态（并始终允许结束决策与解决评论）以及未就绪记录集。绝不泄露私密文件名或内容，个人仓库中也绝不提及团队、成员或维护者。
+- `store.stop-waiting`：只有确定那台设备再也无法同步时，才在受影响的条目上点**不再等待**并确认。所有设备都会跳过缺失的修改，显示后续修改。条目仍会标为不完整。
 - `store.catalog`（`store.catalog`）：根据已声明的模块契约实时生成存储记录集目录。
 - `store.layout`（`store.layout-status`、`store.collection-readiness`）：报告当前 `Orbit-Ob/` 统一存储布局、工作区模式、检测到的旧版目录以及各记录集就绪状态。
 - `store.ensure-readme`（`store.readme`）：生成双语说明笔记 `Orbit-Ob/README.md`，且不会覆盖已有文件。
@@ -18,7 +19,7 @@
 - `store.open-erase`（`store.erase-dialog`）：用同样的检查预览后，为“更多”菜单或对话行中的一条记录打开共用确认弹窗；本人按下“彻底抹除”前不写入任何内容，且只允许窗口中的本人调用。
 - `store.erase`（`store.erase-private`）：仅允许本人在窗口中直接点击触发；将已核对版本的检查与提交抹除操作原子衔接（若提交前目标被编辑或同步改动则以 `stale` 拒绝并保留新修改），清理本机映像与请求回执，提交前把待清理的私密附件摘要持久化到 `kernel/erase-attachments.json` 以确保崩溃后下次启动继续清理，在清理设备回执时将损坏的 `kernel/device.*` 文件隔离至 `kernel/aside/device.*` 并只提示一次，同时继续完成其余完好设备文件、保存与过期映像清理，按组改写本机日志文件并原样保留未改动组的 Ed25519 签名，并运行 `store.erase-copies` 清理器。只保存在本机的日志在验证替换文件后立即移除原件。每台设备启动或唤醒时都会重试未完成的本机清理，包括关闭期间收到的抹除操作。
 - `store.erase`（`store.erase-shared`）：只有作者或身份已核实的维护者可以彻底抹除共享任务、评论或讨论。每台设备验证抹除操作的签名，只改写自己写入的文件。Git 必须先送达带签名的抹除操作和替换文件，才能移除原文件。已有的 Git 历史保持不变。
-- `store.schedule-erase` 与 `store.cancel-erase`（`store.erase-private`）：通过调度器与唤醒事件管理本机 `store.pending-erases` 排期；撤销软删除、修改目标记录或新增未经核对的关联记录都会取消对应排期。发现新的关联记录时，无论立即抹除还是定时抹除，都须重新预览。
+- `store.schedule-erase` 与 `store.cancel-erase`（`store.erase-private`）：通过调度器与唤醒事件管理本机 `store.pending-erases` 排期；撤销软删除、修改目标记录或新增未经核对的关联记录都会取消对应排期。发现新的关联记录时，无论立即抹除还是定时抹除，都须重新预览。在“已删除”中选择私密对话的“定时彻底抹除”，核对消息后即可确认在 1 小时后抹除。可在“维护”的“存储与记录”中取消排期，取消不会恢复对话。
 - `store.erase-status`（`store.erase-status`）：报告已抹除记录数、等待同步确认后移除的本机旧日志文件、尚未改写文件的离线设备、检测到的还原旧备份以及待执行的排期抹除。
 
 ## 界面

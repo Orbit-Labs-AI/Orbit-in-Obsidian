@@ -1,15 +1,15 @@
 import {
-  canGoAhead, createApproval, deleteApproval, staysBecause, undoSteps,
+  canGoAhead, createApproval, deleteApproval, plans, staysBecause, undoSteps,
   type Approval, type Plan, type Step,
 } from "../../../contracts/tool.ts";
 import { openThread } from "../../../contracts/comment.ts";
 import { openItem, openNote } from "../../../contracts/detail.ts";
 import { stopRequest } from "../../../contracts/agent.ts";
 import {
-  Refusal, type AnyOperation, type Gesture, type Key, type ModuleState, type Of, type Screen, type Stay,
+  Refusal, type AnyOperation, type Gesture, type Key, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, Button, Checkbox, Diff, Disclosure, fill, h, ItemLink, Native, PropertyList, sentence,
+  ActionRow, Button, Checkbox, Diff, Disclosure, fill, h, ItemLink, Native, PropertyList, sentence, state,
   StateMark, toast, UnfoldingAction,
   type Child, type From, type Property, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
@@ -20,7 +20,6 @@ import {
 
 export type StayedKey = `${Plan["plan"]}:${number}`;
 export type StayedReason = keyof typeof staysBecause;
-export type UndoResult = Of<typeof undoSteps.output>;
 
 export function operationsMap(parts: readonly ModuleState[]): ReadonlyMap<string, AnyOperation> {
   const map = new Map<string, AnyOperation>();
@@ -211,7 +210,7 @@ export interface ReportListOptions {
   readonly approvals: readonly Approval[];
   readonly stay: Stay;
   readonly language: "zh" | "en";
-  readonly stayed: ReadonlyMap<StayedKey, StayedReason>;
+  readonly stayed: ReadonlyMap<StayedKey, StayedReason> | undefined;
   readonly onError: (error: unknown) => void;
   readonly onToggleAsk: (plan: Plan, step: Step, existing: Approval | undefined, from: From) => Promise<void>;
 }
@@ -242,7 +241,7 @@ export function drawReportSteps({
           && rule.decision.rule.kind === "ask"
           && rule.decision.rule.operation === step.operation)
         : undefined;
-      const stayReason = stayed.get(`${plan.plan}:${stepNumber}`);
+      const stayReason = stayed?.get(`${plan.plan}:${stepNumber}`);
       const showMark = step.state !== "done" || !target;
 
       children.push(h(ActionRow, {
@@ -302,19 +301,46 @@ export function drawReportSteps({
   return children;
 }
 
+export function changeCounts(rows: readonly Plan[]) {
+  const steps = rows.flatMap(row => row.steps);
+  return {
+    total: steps.length,
+    done: steps.filter(step => step.state === "done").length,
+    takenBack: steps.filter(step => step.state === "taken-back").length,
+  };
+}
+
+interface UndoFeedback {
+  readonly after: ReadonlyMap<Plan["plan"], Plan | undefined>;
+  readonly stayed: ReadonlyMap<StayedKey, StayedReason>;
+  readonly summary: Words;
+}
+
+export function undoFeedback(surface: Surface<Screen, Stay>, visible: () => readonly Plan[]) {
+  const feedback = state<UndoFeedback | null>(null);
+  surface.life.effect(() => {
+    const reports = visible();
+    const result = feedback.peek();
+    if (!result) return;
+    const changed = reports.some(row => {
+      const saved = result.after.get(row.plan);
+      return !saved || saved.$.revision !== row.$.revision || row.steps.some((step, i) => step.state !== saved.steps[i]?.state);
+    });
+    if (changed || reports.length !== result.after.size) feedback.value = null;
+  });
+  return feedback;
+}
+
 export function drawUndoControls(
   surface: Surface<Screen, Stay>,
   rows: readonly Plan[],
   target: { readonly request: Plan["on"] & string; readonly plans: readonly Plan["plan"][] } | { readonly plan: Plan["plan"] },
-  stayed: State<ReadonlyMap<StayedKey, StayedReason>>,
-  summary: State<Words | null>,
+  feedback: State<UndoFeedback | null>,
   trouble: State<Words | null>,
 ): Child {
   const { stay, screen } = surface;
   if (!surface.may(undoSteps as AnyOperation, target).yes) return null;
-  const allSteps = rows.flatMap(plan => plan.steps);
-  const doneCount = allSteps.filter(step => step.state === "done").length;
-  const takenBackCount = allSteps.filter(step => step.state === "taken-back").length;
+  const { done: doneCount, takenBack: takenBackCount } = changeCounts(rows);
   if (doneCount === 0 && takenBackCount === 0) return null;
 
   const runUndo = async (again: boolean, from: From) => {
@@ -323,18 +349,20 @@ export function drawUndoControls(
       const press = screen.pressed(from.event) as Gesture | undefined;
       const input = again ? { ...target, again: true } : target;
       const { out } = await stay.call(undoSteps, input, { ...press && { press } });
-      const nextStayed = new Map<StayedKey, StayedReason>();
-      for (const item of out.stayed) nextStayed.set(`${item.plan}:${item.step}`, item.why);
-      stayed.value = nextStayed;
-      if (again) {
-        summary.value = out.back === 1 ? words.broughtBackOne : fill(words.broughtBackAll, { back: out.back });
+      const stayed = new Map<StayedKey, StayedReason>();
+      for (const item of out.stayed) stayed.set(`${item.plan}:${item.step}`, item.why);
+      let summary: Words | null = null;
+      if (again && out.back > 0) {
+        summary = out.back === 1 ? words.broughtBackOne : fill(words.broughtBackAll, { back: out.back });
       } else if (out.back === 0 && out.stayed.length > 0) {
-        summary.value = words.allStayed;
+        summary = words.allStayed;
       } else if (out.stayed.length > 0) {
-        summary.value = fill(words.takenBackSummary, { back: out.back, stayed: out.stayed.length });
+        summary = fill(words.takenBackSummary, { back: out.back, stayed: out.stayed.length });
       } else if (out.back > 0) {
-        summary.value = out.back === 1 ? words.takenBackOne : fill(words.takenBackAll, { back: out.back });
+        summary = out.back === 1 ? words.takenBackOne : fill(words.takenBackAll, { back: out.back });
       }
+      const after = new Map(rows.map(row => [row.plan, stay.get(plans, row.plan)]));
+      feedback.value = summary ? { after, stayed, summary } : null;
     } catch (error) {
       trouble.value = errorWords(error);
     }
@@ -400,8 +428,7 @@ export function drawPlanReportBody(
   plan: Plan,
   operations: ReadonlyMap<string, AnyOperation>,
   rules: readonly Approval[],
-  stayed: State<ReadonlyMap<StayedKey, StayedReason>>,
-  undoSummary: State<Words | null>,
+  feedback: State<UndoFeedback | null>,
   trouble: State<Words | null>,
 ): Child {
   const { stay, ground, screen } = surface;
@@ -424,7 +451,7 @@ export function drawPlanReportBody(
   return [
     textNode(`report-headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => planStateWords(plan.state)),
     Boolean(plan.said) && sentence(fill(words.declinedWithNote, { said: [plan.said!, plan.said!] }), {}, "side"),
-    undoSummary.value && sentence(["{summary}", "{summary}"], { summary: undoSummary.value }, "side"),
+    feedback.value && sentence(["{summary}", "{summary}"], { summary: feedback.value.summary }, "side"),
     plan.state === "over" && reasons && sentence(["{reason}", "{reason}"], { reason: reasons }, "side"),
     drawReportSteps({
       plans: [plan],
@@ -432,10 +459,10 @@ export function drawPlanReportBody(
       approvals: rules,
       stay,
       language,
-      stayed: stayed.value,
+      stayed: feedback.value?.stayed,
       onError: error => { trouble.value = errorWords(error); },
       onToggleAsk: toggleAsk,
     }),
-    drawUndoControls(surface, [plan], { plan: plan.plan }, stayed, undoSummary, trouble),
+    drawUndoControls(surface, [plan], { plan: plan.plan }, feedback, trouble),
   ];
 }

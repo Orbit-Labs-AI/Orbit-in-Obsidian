@@ -37,13 +37,14 @@ export async function begin(first: (task: TaskKey) => unknown = item => ({ item 
     if (!dialogs) throw new Error("no dialog here");
     return { desk: { holds: (item: Key) => dialogs.includes(item), open: async ({ item }: { item: Key }) => { dialogs.push(item); return "dialog" as const; } } as unknown as Desk, get open() { return dialogs.length > 0; }, roomy: true, front() {} };
   }), side = new Side(ui, writing, pair, view);
+  const before = orbit.count(), viewStay = stay(end.signal);
   side.desk = new Desk({
     stay: stay(new AbortController().signal), during: stay, pressed: () => undefined, tell() {}, report: error => { reported.push(error); }, say() {}, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
-  }, side);
-  side.begin(stay(end.signal));
+  }, side, viewStay);
+  side.begin(viewStay);
   const settle = async () => { for (let n = 0; n < 4; n++) { await world.run(); dom.flushFrames?.(); await new Promise(done => setImmediate(done)); } };
   await settle();
-  return { world, orbit, pair, side, el, titles, kept, opened, reported, end, one, two, settle, open: async (item: Key) => { const shown = await world.finish(pair.open({ item })); await settle(); return shown; } };
+  return { world, orbit, before, pair, side, el, titles, kept, opened, reported, end, one, two, settle, open: async (item: Key) => { const shown = await world.finish(pair.open({ item })); await settle(); return shown; } };
 }
 
 test("held at the side, the item stands in the view, the next one opens there with a way back, and Obsidian keeps which", { tags: ["detail.side"] }, async () => {
@@ -52,10 +53,10 @@ test("held at the side, the item stands in the view, the next one opens there wi
   strictEqual(side.desk.top?.key, one);
   match(el.textContent!, /Print the plates/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Print the plates", { item: one }]);
-  match(el.textContent!, /Jan 5/);
+  match(el.textContent!, /Tue 5 Jan/);
   await world.finish(orbit.me.call(updateTask, { tasks: [one], set: { due: null } } as never));
   await settle();
-  doesNotMatch(el.textContent!, /Jan 5/);
+  doesNotMatch(el.textContent!, /5 Jan/);
   strictEqual(await open(two), "side");
   match(el.textContent!, /Order the paper/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Order the paper", { item: two }]);
@@ -77,11 +78,13 @@ test("the item that the view at the side holds comes forward instead of opening 
 });
 
 test("an empty view says what it is for, and once it is closed items open elsewhere", { tags: ["detail.side"] }, async () => {
-  const { el, pair, side, end, settle, reported } = await begin(() => ({}));
+  const { el, pair, side, end, settle, reported, orbit, before } = await begin(() => ({}));
   match(el.textContent!, /it shows here/);
   strictEqual(pair.side, side);
   end.abort();
   await settle();
   deepStrictEqual([pair.side, reported], [null, []]);
+  const after = orbit.count();
+  deepStrictEqual([after["watching"], after["lives"]], [before["watching"], before["lives"]]);
   strictEqual((sideView.data as { place: string }).place, "side");
 });

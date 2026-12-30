@@ -1,8 +1,9 @@
 import { createElement, createRef, type ComponentChildren } from "preact";
 import { component, derived, state, type Child } from "../../component.ts";
+import { hasReadingRoom } from "../../frame.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
-import { composing } from "../../layers.ts";
+import { composing, keyboardRaised } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { long } from "../../long.ts";
@@ -46,8 +47,10 @@ export type ThreadSteps = {
 
 export type ThreadReaction = {
   readonly id: string;
-  readonly mark: string;
-  readonly count: number;
+  readonly mark: string | Child;
+  readonly label?: Words;
+  readonly title?: string;
+  readonly count?: number;
   readonly mine?: boolean | undefined;
   readonly onToggle?: (() => unknown) | undefined;
 };
@@ -87,6 +90,7 @@ export type ThreadEntry = {
   readonly streaming?: boolean | undefined;
   readonly summary?: { readonly label: Words; readonly body: string } | undefined;
   readonly reactions?: readonly ThreadReaction[] | undefined;
+  readonly notes?: Child;
   readonly actions?: readonly ThreadEntryAction[] | undefined;
   readonly block?: Child | undefined;
 };
@@ -205,8 +209,10 @@ export const Thread = component({
   const unseen = (id: string, label: string) => createElement("span", { class: "orbit", id, "data-unseen": "" }, label);
   const chevron = (name: string) => span(name, createElement(Icon, { name: "chevron-right" }));
   const run = (action: () => unknown) => () => { void (async () => action())().catch(error => ground.report(error)); };
-  const rootRef = createRef<HTMLElement>();
-  const foot = state<HTMLElement | null>(null);
+  const rootRef = createRef<HTMLElement>(), head = createRef<HTMLElement>();
+  const foot = state<HTMLElement | null>(null), writing = state<HTMLElement | null>(null);
+  const floor = () => foot.peek()?.getBoundingClientRect().height || writing.peek()?.getBoundingClientRect().height || 0;
+  const setWriting = (element: HTMLElement | null) => { writing.value = element; };
   const setFoot = (element: HTMLElement | null) => { foot.value = element; };
   const showLatest = state(false), announcement = state(""), resolvedOpen = state(false);
   const resumeAfter = (target: NonNullable<typeof pendingFocus>, action: () => unknown) => () => { pendingFocus = target; action(); };
@@ -219,7 +225,8 @@ export const Thread = component({
 
   const rows = long(ui, derived(() => props.value.entries.map(entry => entry.id)), {
     guess: state(96),
-    floor: () => foot.peek()?.getBoundingClientRect().height ?? 0,
+    lid: () => head.current && !head.current.closest(".orbit-dialog[data-short]") ? head.current.offsetHeight : 0,
+    floor,
     followEnd(top, height, total) {
       opening = false;
       following = isNearBottom(top, height, total);
@@ -228,7 +235,7 @@ export const Thread = component({
     },
   });
   life.effect(() => {
-    const page = rows.scroller.value, bar = foot.value;
+    const page = rows.scroller.value, bar = foot.value, editor = writing.value;
     if (!page) return;
     const watching = life.child();
     const outside = (event: Event) => {
@@ -239,22 +246,34 @@ export const Thread = component({
     };
     watching.on(page, "focusin", outside, { capture: true });
     watching.on(page, "pointerdown", outside, { capture: true });
+    const measure = () => {
+      const style = ground.win.peek().getComputedStyle(page);
+      rootRef.current?.style.setProperty("--orbit-thread-top", style.paddingTop);
+      if (bar) {
+        bar.style.setProperty("--orbit-thread-inset", style.paddingBottom);
+        bar.toggleAttribute("data-shallow", !hasReadingRoom(page.clientHeight - floor(), style));
+      }
+      pad();
+      rows.settle();
+    };
+    const before = page.style.scrollPaddingBottom;
+    let replying = false;
+    const reset = () => { page.style.scrollPaddingBottom = before; };
+    const pad = () => {
+      if (!bar) return;
+      const active = page.ownerDocument.activeElement;
+      const now = Boolean(editor?.contains(active) && editor.closest(".orbit-dialog[data-page]") && keyboardRaised(ground.win.peek()));
+      if (now && !replying) followLatest();
+      replying = now;
+      if (!rows.body.current?.contains(active)) return reset();
+      page.style.scrollPaddingBottom = `calc(${floor()}px + 2lh)`;
+    };
+    watching.size(page, measure);
     if (bar) {
-      const before = page.style.scrollPaddingBottom;
-      const reset = () => { page.style.scrollPaddingBottom = before; };
-      const pad = () => {
-        if (!rows.body.current?.contains(page.ownerDocument.activeElement)) return reset();
-        page.style.scrollPaddingBottom = `calc(${bar.getBoundingClientRect().height}px + 2lh)`;
-      };
-      const measure = () => {
-        bar.style.setProperty("--orbit-thread-inset", ground.win.peek().getComputedStyle(page).paddingBottom);
-        pad();
-        rows.settle();
-      };
       watching.on(page, "focusin", pad, { capture: true });
       watching.on(page, "focusout", reset, { capture: true });
-      watching.size(page, measure);
       watching.size(bar, measure);
+      if (editor) watching.size(editor, measure);
       watching.own(reset);
     }
     return () => watching.end();
@@ -343,7 +362,7 @@ export const Thread = component({
     if (!told && rootRef.current) {
       told = true;
       hint(ground, life, rootRef.current, {
-        at: target => target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
+        at: target => target.closest(".orbit-thread-who")?.querySelector<HTMLElement>(".orbit-person-mark") ?? target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
         text: words => isCut(words) ? words.textContent : null,
       });
     }
@@ -377,7 +396,7 @@ export const Thread = component({
         const was = previous.at(-1)!, last = entries.at(-1);
         if (following) end(entries);
         else if (last && (last.id === was.id ? last.body.key !== was.body.key || Boolean(last.block) !== Boolean(was.block)
-          : !previous.some(entry => entry.id === last.id))) showLatest.value = true;
+          : !previous.some(entry => entry.id === last.id))) showLatest.value = rows.rest.peek() < entries.length;
       }
     }
     if (previous !== entries) {
@@ -445,9 +464,9 @@ export const Thread = component({
     });
     return createElement("div", part("entry-actions", { line, newest: newest === true }),
       waiting.map(sign),
-      quiet.length > 0 && (line ? more() : createElement("div", part("entry-quiet"), !finger
+      quiet.length > 0 && (line ? more() : createElement("div", part("entry-quiet"), quiet.length === 1 ? sign(quiet[0]!) : !finger
         ? createElement(Toolbar, { label: words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
-        : quiet.length === 1 ? sign(quiet[0]!) : more())));
+        : more())));
   };
 
   const drawEntry = (entry: ThreadEntry, isUnreadStart: boolean, away: number | null) => {
@@ -456,6 +475,7 @@ export const Thread = component({
     const stepsOpen = Boolean(openSteps.value[id]), summaryOpen = Boolean(openSummaries.value[id]);
     const expanded = Boolean(openBodies.value[id]), activeBody = fold && !expanded ? fold : entry.body;
     const authorId = author ? elementId(`by-${id}`) : undefined, stepsId = steps && elementId(`steps-${id}`);
+    const reactionLabel = (r: ThreadReaction) => elementId(`reaction-${id}-${r.id}`);
     return createElement("div", {
       ...part("item", { away: away !== null, first: id === entries[0]?.id }),
       style: { insetBlockStart: away === null ? null : `${away}px` },
@@ -514,14 +534,19 @@ export const Thread = component({
       Boolean(fold) && foldButton(openBodies, id, expanded)),
     plain ? drawEntryActions(actions, id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(actions),
     entry.block && createElement("div", part("entry-block"), entry.block),
-    reactions && reactions.length > 0 && createElement("div", part("reactions"),
-      reactions.map(r => createElement("button", {
+    (entry.notes || Boolean(reactions?.length)) && createElement("div", part("reactions"),
+      reactions?.map(r => createElement("button", {
         ...part("reaction", { mine: Boolean(r.mine) }),
         key: r.id,
         type: "button",
+        "aria-labelledby": r.label && reactionLabel(r),
         "aria-pressed": Boolean(r.mine),
-        onClick: () => r.onToggle?.(),
-      }, r.mark, " ", r.count)))));
+        "aria-description": r.label && ([r.count, r.title].filter(value => value !== undefined).join(" · ") || undefined),
+        title: r.title ?? (r.label && say(r.label)),
+        disabled: !r.onToggle,
+        onClick: r.onToggle && run(r.onToggle),
+      }, r.mark, r.count)),
+      reactions?.map(r => r.label && unseen(reactionLabel(r), say(r.label))), entry.notes)));
   };
 
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
@@ -593,7 +618,7 @@ export const Thread = component({
           say(fill(["{count} 条记录", "{count} entries"], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
           createElement(Button, { label: words("reopen"), tone: "quiet", onPress: resumeAfter("composer", onReopen) }))),
-      open && passages.length > 0 && createElement("header", part("head"), drawPassages(passages)),
+      open && passages.length > 0 && createElement("header", { ...part("head"), ref: head }, drawPassages(passages)),
       open && drawStream());
     }
 
@@ -607,7 +632,7 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", part("head"),
+    hasHeader && createElement("header", { ...part("head"), ref: head },
       createElement("div", part("about"), says,
         says && passageSummary && createElement("span", { class: "orbit" }, " · "),
         passages.length > 0 && shownPassages()),
@@ -621,7 +646,7 @@ export const Thread = component({
     hasFoot && createElement("div", { ...part("foot"), ref: setFoot },
       showLatest.value && createElement("div", part("latest-wrap"),
         createElement(Button, { label: words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
-      composer && createElement("div", part("composer"), createElement(Native, {
+      composer && createElement("div", { ...part("composer"), ref: setWriting }, createElement(Native, {
         key: composerKey,
         mount(element, life) {
           life.on(element as EventTarget, "orbit-sent", followLatest);

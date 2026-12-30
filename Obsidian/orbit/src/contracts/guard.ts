@@ -1,6 +1,6 @@
 import {
   isPrivateVaultPath,
-  checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
+  checked, contract, deviceSettings, dialog, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, signal, text,
   Refusal, updateSettings, whole, type By, type May, type Name, type Of,
 } from "../kernel/index.ts";
 import { recordRule } from "./access-records.ts";
@@ -10,7 +10,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, approvePluginBuild, beginTeam, beginTeamDialog, copyInvite, forgetHeldConfig, foundTeam, foundTeamStatus, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
-  foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
+  foundTeamDialog, handOverDialog, pluginBuildDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -162,6 +162,11 @@ export const transferGuard = point<null, Guard>({
   name: { zh: "同步前检查文件", en: "Check files before transfer" },
 });
 
+export const copyBrowser = dialog({
+  id: "guard.copy-browser", feature: "guard.kept-versions", size: "medium", icon: "history",
+  name: { zh: "本机文件副本", en: "Local file copies" },
+});
+
 const count = whole(0, Number.MAX_SAFE_INTEGER);
 const versionId = text(100, { zh: "保留版本的编号", en: "ID of the kept version" });
 const version = shape({
@@ -299,8 +304,10 @@ export const guardModule = contract({
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     beginTeamDialog,
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    copyBrowser,
     foundTeamDialog,
     handOverDialog,
+    settingsPart({ id: "guard.kept-files", feature: "guard.kept-versions", name: copyBrowser.name, icon: copyBrowser.icon }),
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
@@ -308,6 +315,7 @@ export const guardModule = contract({
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     protectedPathsDialog,
     give(placeRules, { id: "guard.places", feature: "guard.protected-paths", data: {} }),
+    pluginBuildDialog,
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
     give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
     { ...recordRule(teamSigners, "owner"), id: "guard.signers" },

@@ -2,7 +2,27 @@
 
 English | [简体中文](contributing-checks.zh-CN.md)
 
-Detailed rules supporting [CONTRIBUTING.md](../CONTRIBUTING.md): the verification matrix, local Git hooks, continuous integration, labels, documentation standards, and design principles.
+This page holds the details behind [CONTRIBUTING.md](../CONTRIBUTING.md): how to add a test, what each command checks, what the Git hooks refuse, what runs on GitHub, and how documents and labels are kept.
+
+## How to add a test
+
+Use Node.js 22.19 or newer. In a fresh clone of `next`, run `npm ci --ignore-scripts --no-audit --no-fund` once from the repository root. The example needs no vault.
+
+Put a case beside related tests in `Obsidian/orbit/test/`. Mirror the source folder and end new file names in `.test.ts`; the runner finds them without a registration step. For example, create `Obsidian/orbit/test/shared/folder-key.test.ts` to check that devices agree on a folder name even when they encode the accent differently:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { folderKey } from "../../src/shared/home.ts";
+
+test("folder names match across case and accent encodings", () => {
+  assert.equal(folderKey("Notes/Cafe\u0301"), folderKey("notes/café"));
+});
+```
+
+Run `npm test -- test/shared/folder-key.test.ts` from the repository root. The path after `--` is relative to `Obsidian/orbit/`. To see a failure, change the second folder to `notes/tea` and run it again. Restore the original name and check that it passes.
+
+For a bug, reproduce the failure before changing the source. Assert the result a person would notice, run the file again after the fix, then run `npm run test:changed -- --base origin/next`. Commit the test with the fix. Use synthetic notes and the helpers in `Obsidian/orbit/test/kit/`. Only cases that need a real Obsidian window belong in `*.app.check.ts`; run those with `npm run test:apps` in isolation.
 
 ## Verification commands
 
@@ -12,7 +32,7 @@ Run every command below from the repository root.
 | --- | --- |
 | `npm run typecheck` | TypeScript checks for `Obsidian/orbit/`, plus the phone check `scripts/mobile.ts` without Node types |
 | `npm run check:boundaries` | Layer rules, no cross-module imports, desktop isolation, and privacy-checked vault readers (`scripts/policy.ts`) |
-| `npm run check:craft` | Code-health ratchets (unreached code, duplicated blocks, import cycles, unowned endings, loose types, module-level state) against `Obsidian/orbit/scripts/craft.json` |
+| `npm run check:craft` | Code health: no count in `Obsidian/orbit/scripts/craft.json` may rise (unreached code, duplicated blocks, import cycles, resources that nobody releases, loose types, module-level state) |
 | `npm run check:settings` | Settings declarations, bilingual sentences, commands, and page metadata |
 | `npm run check:look` | Generated look stylesheet matches its source map and tokens |
 | `npm run check:registry` | Module registry, feature declarations, origin mapping, and word list |
@@ -22,11 +42,11 @@ Run every command below from the repository root.
 | `npm run check:public` | Pre-public readiness: provenance, distribution checks, and branch rulesets |
 | `npm run build` | Builds the unified plugin into `Obsidian/orbit/dist/` (or pass `-- --out <dir>`) |
 | `npm test -- <file>` | Runs named tests under `Obsidian/orbit/test/` on TypeScript sources (local fixtures, no network or paid calls) |
-| `npm run test:changed -- --base <ref>` | Runs tests impacted by changes relative to `<ref>` |
+| `npm run test:changed -- --base <ref>` | Runs static checks and every test affected by changes since `<ref>`, including long tests |
 | `npm run test:apps` | Builds Orbit once and runs every `*.app.check.ts` in a fresh Obsidian profile and synthetic vault |
 | `git diff --check` | Flags trailing whitespace and conflict markers |
 
-`npm run check:craft` compares current counts with `Obsidian/orbit/scripts/craft.json` and fails only when a count rises above the list; the trunk passes today. `npm run check:craft -- --renew` rewrites the list to current counts, normally after a reduction. `npm run docs` regenerates guide entry tables and setting values, and `npm run docs:reference` regenerates the operation reference under `docs/reference/`.
+`npm run check:craft` compares current counts with `Obsidian/orbit/scripts/craft.json` and fails only when a count rises above the list. `npm run check:craft -- --renew` rewrites the list to current counts, normally after a reduction. `npm run docs` regenerates guide entry tables and setting values, and `npm run docs:reference` regenerates the operation reference under `docs/reference/`.
 
 ## Local hooks and repository checks
 
@@ -45,18 +65,45 @@ Local hooks do not intercept reverts, cherry-picks, clean merges, untracked file
 
 ## Continuous integration
 
-The publisher advances `ci/next` to the newest published `next` at most once every half hour. Pushing `ci/next` runs `.github/workflows/verify.yml` as read-only Linux checks (`Verify`) and cancels any older `ci/next` run; if the commit no longer matches `next` at checkout, the run skips the stale commit. `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout: it checks commit titles and the commit range, licenses, provenance, and, when affected, documentation, the registry, types, boundaries, craft, reproducible builds, budgets, and the tests touched by the change, then writes `test_groups`, `test_mode`, and `windows_checks`. On a push, the package test round runs in 18 parallel Linux parts (`Tests (<group>)`); the `Verify` job joins their `round.json` reports, rejects missing or duplicate files, and confirms every part reports the same clean commit.
+The checks on GitHub are called `Verify`. What runs depends on what you do:
 
-For a non-draft pull request to `next`, add `state: ready` and then `ci: cross-platform`. This is the only pull-request event that starts checks: ordinary pushes to a topic branch, title or body edits, draft changes, and other labels do not. It runs `Fast checks`, the selected package test groups (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`), `windows` on `windows-latest`, and `cross-platform` on `macos-latest`; `Verify` confirms every required job succeeded. To run them again after a change, remove and reapply `ci: cross-platform`. Adding it before `state: ready` does not trigger a run.
+| What you do | What runs |
+| --- | --- |
+| Open or reopen a non-draft pull request against `next`, push to it, or mark it ready for review | `Fast checks` on Linux, and the test groups that the change affects (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`) |
+| Add `state: ready` to such a pull request, then `ci: cross-platform` | The wide run, also on Windows and macOS |
+| Push to `ci/next` | `Fast checks` and the whole package test round on Linux |
+| Push to `ci/package` | A build of the plugin, the installer on Windows and Linux, and the platform-sensitive Obsidian cases on Windows |
+| Push to `ci/package-all` | Every Obsidian case, on Ubuntu and on Windows |
+| Push to `ci/package-try` | On Windows only: the installer, and as many groups of Obsidian cases as fit into a budget of 68 billed minutes |
+| Start `next-daily.yml` by hand (`workflow_dispatch`) | The full checks on `ubuntu-latest` and `windows-latest`, and all package test groups |
 
-For each checked package, the publisher advances the `ci/package` branch once to build and stage its artifact (retained for 7 days) and call `.github/workflows/windows-app.yml` for the Obsidian app checks: thirteen shares split by measured time run all cases on Ubuntu, while Windows runs four shares over the cases marked as platform-sensitive (files and names, Git and sync, takeover, export, attachments and trash, starting and restarting programs, keychain, windows and pop-outs, and the installer in its own job). Pushing `ci/package-try` calls the same workflow on Windows only: the installer job and three repaired shares (4/8, 5/8 and 8/8) run immediately, and a budget gate starts the remaining three shares (3/8, 6/8 and 1/8) in priority order only while their reservations fit within 68 billed minutes; pushing `ci/package-all` runs every case on both systems.
-The installer job runs `Obsidian/orbit/test/e2e/installer-app.mjs`: it packages the staged plugin with `Obsidian/installer/package-release.mjs`, extracts `orbit-installer.zip` and runs it on synthetic vaults on Windows (`install.ps1` and `Install-Orbit.cmd`) and Linux (`install.sh`, also without a terminal). It covers a first installation into an empty vault whose path has blanks and Chinese characters, the same archive again, an update over an older version that keeps settings and other plugins, a vault with an old plugin still active, a damaged archive, a rollback after a failure in the middle, and an install with `curl` unusable and the release addresses unreachable.
+The workflows `verify.yml`, `windows-app.yml` and `next-daily.yml` are in `.github/workflows/`.
 
-`.github/workflows/next-daily.yml` is started by hand (`workflow_dispatch`) and runs full checks on `ubuntu-latest` and `windows-latest` through `node scripts/ci.mjs --phase daily`, plus all package test groups.
+### Pull requests
 
-Preview the same checks locally with `node scripts/ci.mjs origin/next` on a clean topic branch after fetching `next`; set `PR_TITLE` to check a proposed pull request title. Use `node scripts/ci.mjs --phase daily` for the full platform checks.
+`Fast checks` covers commit titles and the commit range, licenses and provenance. Where the change affects them, it also covers documentation, the registry, types, boundaries, settings, craft, reproducible builds, budgets and tests. It runs on Node.js 26 and is stopped after 6 minutes. Even a documentation-only change runs the tests that read the edited files.
 
-Keep the paid Actions budget at 0 and block excess spending. Use `ci: cross-platform` only for changes that need Windows and macOS checks. See [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for current limits and rates.
+`Verify` requires every selected job to succeed. A newer run for the same pull request cancels the older one. Drafts, edits of the title or body and unrelated labels start nothing, and a skipped run is not a passing `Verify`.
+
+Maintainers can pause the automatic runs by setting the repository variable `PULL_REQUEST_CHECKS` to `off`; if the variable is not set, they are on. The label still works during a pause.
+
+Only `ci: cross-platform` requests Windows and macOS, even for platform changes, and only at the moment when it is added. Leaving it on does not request another run on later commits; to check a new revision, remove it and add it again. Use it only for changes that need these systems. Keep the paid Actions budget at 0 and block excess spending; [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) lists the current limits and rates.
+
+### Test rounds and packages
+
+On a push to `ci/next`, the package tests run in parallel parts. `Verify` joins their reports, rejects missing or duplicate files, and confirms that every part tested the same clean commit. A newer push cancels the older run. A push to `ci/package` keeps the built plugin for 7 days.
+
+The installer job runs `Obsidian/orbit/test/e2e/installer-app.mjs`. It packages the plugin, unpacks `orbit-installer.zip` and installs it into synthetic vaults, on Windows with `install.ps1` and `Install-Orbit.cmd`, on Linux with `install.sh`, also without a terminal. It covers:
+
+- a first installation into an empty vault whose path has blanks and Chinese characters, and the same archive once more;
+- an update over an older version, which keeps settings and other plugins;
+- a vault in which an old plugin is still on;
+- a damaged archive, and a rollback after a failure in the middle;
+- an installation while `curl` is unusable and the release addresses cannot be reached.
+
+### Preview on your computer
+
+Fetch `next`, then run `node scripts/ci.mjs origin/next` on a clean topic branch to preview the same checks. Set `PR_TITLE` to check a proposed pull request title. `node scripts/ci.mjs --phase daily` runs the full platform checks.
 
 ## Language and documentation policy
 

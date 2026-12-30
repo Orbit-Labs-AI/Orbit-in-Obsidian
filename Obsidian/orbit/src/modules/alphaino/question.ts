@@ -13,10 +13,11 @@ export interface Reading extends Read { readonly chat?: History | undefined }
 const lengths: Readonly<Record<Of<typeof answerLength.type>, readonly string[]>> = {
   "as-needed": [], short: ["Keep the answer short, unless the question asks for more."], thorough: ["Answer in detail, unless the question asks for less."],
 };
-export interface Manner { readonly length: keyof typeof lengths; readonly instructions: string }
+export interface Manner { readonly length: keyof typeof lengths; readonly instructions: string; readonly propose?: boolean }
 
-export function questionFor(ask: Pick<Ask, "answer">, packet: ContextPacket, { length, instructions }: Manner, chat?: History, hasTools = false): string {
+export function questionFor(ask: Pick<Ask, "answer">, packet: ContextPacket, { length, instructions, propose }: Manner, chat?: History, hasTools = false): string {
   const manner = [...lengths[length], ...instructions.trim() ? [`The person has written down how you should always answer:\n${instructions.trim()}`] : []];
+  if (propose && chat && !chat.shared) manner.push("To propose asking a colleague’s agent, put one standalone line in your answer: @{owner@agent} followed by the exact question. Use known names. Omit private details. Only the person can review and send it as a message; never say it has been sent.");
   return asked(ask, packet, { who: "You are AlphainO, the agent that lives in Orbit, inside the person's own notes.", digest, manner, citations: true, ...(hasTools && { tools: true }) }, chat);
 }
 

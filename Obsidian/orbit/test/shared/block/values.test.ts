@@ -52,7 +52,7 @@ test("one number of a table is written in words or as a formula", { tags: ["comp
 
 test("days and numbers are said as people say them", { tags: ["component.frozen"] }, () => {
   const zh = here(), en = here({ language: "en" });
-  assert.deepEqual(["2026-12-29", "2026-12-30", "2027-01-09", "2025-01-09"].map(day => [dayWords(day, zh), dayWords(day, en)]), [["今天", "today"], ["明天", "tomorrow"], ["1 月 9 日", "Jan 9"], ["2025 年 1 月 9 日", "Jan 9, 2025"]]);
-  assert.deepEqual([dayText("2026-12-27", zh, true), dayText("2026-12-28", en, true), dayText("2026-12-27", zh, false)], ["逾期 2 天", "1 day late", "12 月 27 日"]);
+  assert.deepEqual(["2026-12-29", "2026-12-30", "2027-01-09", "2025-01-09"].map(day => [dayWords(day, zh), dayWords(day, en)]), [["今天", "today"], ["明天", "tomorrow"], ["1月9日", "9 Jan"], ["2025年1月9日", "9 Jan 2025"]]);
+  assert.deepEqual([dayText("2026-12-27", zh, true), dayText("2026-12-28", en, true), dayText("2026-12-27", zh, false)], ["逾期 2 天", "1 day late", "12月27日"]);
   assert.deepEqual([joined("截止", "1 月"), joined("截止", "今天"), numberWords(1400, "zh"), numberWords(14_000.126, "en")], ["截止 1 月", "截止今天", "1400", "14,000.13"]);
 });

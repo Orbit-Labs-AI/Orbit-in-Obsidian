@@ -2,6 +2,7 @@ import type { WalkWindow } from "./window.ts";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../app.ts";
+import { MOD, pastFirstPage } from "../hand.ts";
 import { observe } from "./kit.ts";
 
 declare const window: WalkWindow;
@@ -114,8 +115,8 @@ try {
   }
   ok("Orbit runs", await running());
   ok("the look", await hand.run((look: string) => document.body.classList.contains("theme-" + look), look));
+  await pastFirstPage(hand, "install");
   ok("quiet first-start notice", await until((want: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(one => one.innerText.includes(want)), W("Orbit 有一套自己的外观", "Orbit has a look of its own")));
-  ok("no first-start dialog", !await hand.run(() => !!document.querySelector(".orbit-setting-sheet, .orbit-dialog")));
   if (phone && await until((words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), W("这是副本", "Keep as copy"))) {
     await press("this is a copy", W("这是副本", "Keep as copy"));
     await wait(400);
@@ -154,14 +155,14 @@ try {
   await wait(300);
   await hand.type(W("**费用**涨到 *45 克朗*", "The **fee** rises to *45 crowns*"));
   await shot("5-draft");
-  await hand.key("Enter", "Enter", 13, 4);
+  await hand.key("Enter", "Enter", 13, MOD);
   ok("the comment stands with its bold", await until(() => [...document.querySelectorAll(".orbit-dialog strong, .orbit-margin-card[data-open] strong")].some(one => /费用|fee/.test(one.textContent!))));
   if (phone || !await hand.run(() => !!document.querySelector(".orbit-dialog .orbit-composer, .orbit-margin-card[data-open] .orbit-composer")?.contains(document.activeElement)))
     await hit(".orbit-dialog .orbit-composer .cm-content, .orbit-margin-card[data-open] .orbit-composer .cm-content");
   await wait(200);
   await hand.type(W("确认", "Confirmed"));
   await wait(200);
-  await hand.key("Enter", "Enter", 13, 4);
+  await hand.key("Enter", "Enter", 13, MOD);
   ok("reply", await until((word: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-shown, .orbit-margin-card[data-open] .orbit-shown")].some(one => one.innerText.includes(word)), W("确认", "Confirmed")));
   await shot("6-thread");
   await leave();
@@ -229,7 +230,10 @@ try {
   await press("restore", W("恢复", "Restore"));
   ok("Restore brings it back", await comes(true));
   await leave();
-  const errors = session.host.consoleErrors;
+  const beforeRestart = session.host.consoleErrors;
+  await session.relaunch();
+  await pastFirstPage(hand, "restart");
+  const errors = [...beforeRestart, ...session.host.consoleErrors];
   ok("no error in the console", !errors.length, errors.slice(0, 3));
 }
 catch (error) {

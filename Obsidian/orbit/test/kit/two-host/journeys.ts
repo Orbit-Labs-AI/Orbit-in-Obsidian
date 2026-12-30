@@ -1,6 +1,6 @@
 import { buildDayOfWorkSteps, DAY_OPEN_NOTE, DAY_OPEN_QUOTE, evaluateDayOfWork } from "./day-of-work.ts";
 import { buildMovesLaterSteps, evaluateMovesLater, MOVES_TARGET_NOTE } from "./moves-later.ts";
-import { describeAuthor, peerOf, peersOf, samePeerAuthor, type PeerIdentity } from "./identity.ts";
+import { describeAuthor, peerOf, peersOf, samePeerAuthor, sharedLineError, type PeerIdentity } from "./identity.ts";
 import type {
   AdapterName, BlameLine, Capability, Comment, JourneyId, JourneyOrder, Look, NamedCheck, Plan, Report, Side, SideWords, Step, UnprovenGap, WordingPlace
 } from "./types.ts";
@@ -132,15 +132,19 @@ function checkNoteConvergence(reports: Record<Side, Report>, when: string): { wo
   return { word: "passed", reason: "both Macs showed identical final note text matching each open editor" };
 }
 
-function checkNoteAuthor(look: Look, words: string, author: string, label: string): string | null {
-  const notePlaces = look.places.filter(entry => entry.place.startsWith("note:") && entry.words.includes(words));
-  const wrongPlace = notePlaces.find(entry => entry.author !== author);
-  if (wrongPlace) return `${label} attributed to ${wrongPlace.author || "nobody"} instead of ${author} in ${wrongPlace.place}`;
-  if (look.note.includes(words)) {
-    const blamed = blameAuthorOf(look.blame, words);
-    if (blamed !== author) return `${label} attributed to ${blamed ?? "nobody"} instead of ${author}`;
+function checkNoteAuthor(reports: Record<Side, Report>, words: string, author: string, label: string): string | null {
+  const shared = reports.mini.adapter === "orbit";
+  for (const side of sides) {
+    const look = reports[side].looks.after!;
+    const wrongPlace = look.places.find(entry => entry.place.startsWith("note:") && entry.words.includes(words) &&
+      (!shared || entry.author) && entry.author !== author);
+    if (wrongPlace) return `${label} attributed to ${wrongPlace.author || "nobody"} instead of ${author} in ${wrongPlace.place}`;
+    if (!shared && look.note.includes(words)) {
+      const blamed = blameAuthorOf(look.blame, words);
+      if (blamed !== author) return `${label} attributed to ${blamed ?? "nobody"} instead of ${author} on ${side}`;
+    }
   }
-  return null;
+  return shared ? sharedLineError(reports.mini, TARGET_NOTE, words, author, label) : null;
 }
 
 function checkSettledOne(
@@ -631,31 +635,15 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("convergence", "both Macs showed identical final note text matching each open editor")
       );
 
-      const noteAuthorGap = findGap(reports, "note-authorship");
-      if (noteAuthorGap) {
-        checks.push(unproven("authorship", noteAuthorGap.reason));
-      } else {
-        let authDiff: string | null = null;
-        let authUnproven: string | null = null;
-        for (const side of sides) {
-          const other: Side = side === "here" ? "mini" : "here";
-          const report = reports[side];
-          const after = report.looks.after!;
-          const incomingGap = findSideGap(report, "incoming-notes");
-          const hereAuth = checkNoteAuthor(after, hereWords, plan.people.here, `${plan.people.here}'s paragraph`);
-          if (hereAuth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${hereAuth}`; break; }
-          const miniAuth = checkNoteAuthor(after, miniWords, plan.people.mini, `${plan.people.mini}'s paragraph`);
-          if (miniAuth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${miniAuth}`; break; }
-          if (incomingGap && !after.note.includes(plan.words[other].note!)) {
-            authUnproven ||= incomingGap.reason;
-          }
-        }
-        checks.push(
-          authDiff ? fail("authorship", authDiff)
-            : authUnproven ? unproven("authorship", authUnproven)
-            : pass("authorship", "both paragraphs were attributed to their authors in the note")
-        );
-      }
+      const authDiff = checkNoteAuthor(reports, hereWords, plan.people.here, `${plan.people.here}'s paragraph`) ??
+        checkNoteAuthor(reports, miniWords, plan.people.mini, `${plan.people.mini}'s paragraph`);
+      const missing = sides.find(side => !reports[side].looks.after!.note.includes(plan.words[side === "here" ? "mini" : "here"].note!));
+      const incomingGap = missing && findSideGap(reports[missing], "incoming-notes");
+      checks.push(
+        authDiff ? fail("authorship", authDiff)
+          : incomingGap ? unproven("authorship", incomingGap.reason)
+          : pass("authorship", "both paragraphs were attributed to their authors in the note")
+      );
 
       checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
 
@@ -786,7 +774,6 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         const miniOnly = afterHere.note.includes(miniWords) && !afterHere.note.includes(hereWords);
         const chosenSide: Side | null = hereOnly ? "here" : miniOnly ? "mini" : null;
         const chosenWords = hereOnly ? hereWords : miniOnly ? miniWords : "";
-        const chosenAuthor = chosenSide ? plan.people[chosenSide] : "";
         let keptDiff: string | null = null;
         let keptUnproven: string | null = null;
         if (!chosenSide) {
@@ -859,20 +846,11 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
             : pass("convergence", "both Macs held byte-identical notes (noteSha256 and noteBytes equal) matching their open editors")
         );
 
-        const noteAuthorGap = findGap(reports, "note-authorship");
-        let authDiff: string | null = null;
-        if (noteAuthorGap) {
-          checks.push(unproven("authorship", noteAuthorGap.reason));
-        } else {
-          if (chosenSide) {
-            for (const side of sides) {
-              const report = reports[side];
-              const auth = checkNoteAuthor(report.looks.after!, chosenWords, chosenAuthor, `${chosenAuthor}'s chosen wording`);
-              if (auth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${auth}`; break; }
-            }
-          }
-          checks.push(authDiff ? fail("authorship", authDiff) : pass("authorship", "the chosen wording kept the right author on both Macs"));
-        }
+        const rule = `the resolved line belongs to ${chooser?.person ?? "the person"} who chose the wording`;
+        const authDiff = chooser && chosenWords
+          ? checkNoteAuthor(reports, chosenWords, chooser.person, "the resolved line")
+          : "no unique wording and chooser were recorded";
+        checks.push(authDiff ? fail("authorship", `${authDiff}; ${rule}`) : pass("authorship", rule));
 
         checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
         return { checks };
@@ -1034,6 +1012,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
     steps: {
       here: [
         { do: "look", moment: "before" },
+        { do: "rememberRevision" },
         { do: "cutoff" },
         { do: "say", cue: "cutoff" },
         { do: "edit", anchor: ANCHOR_P1 },
@@ -1041,7 +1020,6 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         { do: "comment", anchor: ANCHOR_H1 },
         { do: "sync" },
         { do: "look", moment: "whileCutOff" },
-        { do: "rememberRevision" },
         { do: "say", cue: "wroteOffline" },
         { do: "hear", cue: "miniPushed" },
         { do: "reconnect" },
@@ -1236,7 +1214,6 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("convergence", "both Macs converged on identical note text and 2 separate threads")
       );
 
-      const noteAuthorGap = findGap(reports, "note-authorship");
       let authDiff: string | null = null;
       let authUnproven: string | null = null;
       if (commentsGap) authUnproven ||= commentsGap.reason;
@@ -1273,18 +1250,12 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         if (herePaneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${herePaneErr}`; break; }
         const miniPaneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !cMini);
         if (miniPaneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${miniPaneErr}`; break; }
-        if (noteAuthorGap) {
-          authUnproven ||= noteAuthorGap.reason;
-        } else {
-          const incomingGap = findSideGap(report, "incoming-notes");
-          const hereNoteAuth = checkNoteAuthor(after, hereNote, plan.people.here, `${plan.people.here}'s note change`);
-          if (hereNoteAuth) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${hereNoteAuth}`; break; }
-          const miniNoteAuth = checkNoteAuthor(after, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
-          if (miniNoteAuth) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${miniNoteAuth}`; break; }
-          const otherNote = other === "here" ? hereNote : miniNote;
-          if (incomingGap && !after.note.includes(otherNote)) authUnproven ||= incomingGap.reason;
-        }
+        const incomingGap = findSideGap(report, "incoming-notes");
+        const otherNote = other === "here" ? hereNote : miniNote;
+        if (incomingGap && !after.note.includes(otherNote)) authUnproven ||= incomingGap.reason;
       }
+      authDiff ||= checkNoteAuthor(reports, hereNote, plan.people.here, `${plan.people.here}'s note change`);
+      authDiff ||= checkNoteAuthor(reports, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
       checks.push(
         authDiff ? fail("authorship", authDiff)
           : authUnproven ? unproven("authorship", authUnproven)
@@ -1408,28 +1379,13 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("convergence", "both Macs showed identical note text after reopening")
       );
 
-      const noteAuthorGap = findGap(reports, "note-authorship");
-      if (noteAuthorGap) {
-        checks.push(unproven("authorship", noteAuthorGap.reason));
-      } else {
-        let authDiff: string | null = null;
-        let authUnproven: string | null = null;
-        for (const side of sides) {
-          const report = reports[side];
-          const after = report.looks.after!;
-          const diff = checkNoteAuthor(after, hereWords, plan.people.here, `${plan.people.here}'s note change`);
-          if (diff) { authDiff = `after reopening, the app of ${report.person} (${side}) had ${diff}`; break; }
-          if (side === "mini" && !after.note.includes(hereWords)) {
-            const incomingGap = findSideGap(report, "incoming-notes");
-            if (incomingGap) authUnproven ||= incomingGap.reason;
-          }
-        }
-        checks.push(
-          authDiff ? fail("authorship", authDiff)
-            : authUnproven ? unproven("authorship", authUnproven)
-            : pass("authorship", "reopened edit was attributed to its author in the note")
-        );
-      }
+      const authDiff = checkNoteAuthor(reports, hereWords, plan.people.here, `${plan.people.here}'s note change`);
+      const incomingGap = !reports.mini.looks.after!.note.includes(hereWords) && findSideGap(reports.mini, "incoming-notes");
+      checks.push(
+        authDiff ? fail("authorship", authDiff)
+          : incomingGap ? unproven("authorship", incomingGap.reason)
+          : pass("authorship", "reopened edit was attributed to its author in the note")
+      );
 
       checks.push(checkSettledSides(reports, "after", "after reopening", "both apps settled as synced after reopening"));
 
@@ -1611,7 +1567,6 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("convergence", "both Macs converged on identical note text and 1 thread after waking")
       );
 
-      const noteAuthorGap = findGap(reports, "note-authorship");
       let authDiff: string | null = null;
       let authUnproven: string | null = null;
       if (commentsGap) authUnproven ||= commentsGap.reason;
@@ -1633,17 +1588,12 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         }
         const paneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !cMini);
         if (paneErr) { authDiff = `after waking, the app of ${report.person} (${side}) had ${paneErr}`; break; }
-        if (noteAuthorGap) {
-          authUnproven ||= noteAuthorGap.reason;
-        } else {
-          const noteAuth = checkNoteAuthor(after, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
-          if (noteAuth) { authDiff = `after waking, the app of ${report.person} (${side}) had ${noteAuth}`; break; }
-          if (side === "here" && !after.note.includes(miniNote)) {
-            const incomingGap = findSideGap(report, "incoming-notes");
-            if (incomingGap) authUnproven ||= incomingGap.reason;
-          }
+        if (side === "here" && !after.note.includes(miniNote)) {
+          const incomingGap = findSideGap(report, "incoming-notes");
+          if (incomingGap) authUnproven ||= incomingGap.reason;
         }
       }
+      authDiff ||= checkNoteAuthor(reports, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
       checks.push(
         authDiff ? fail("authorship", authDiff)
           : authUnproven ? unproven("authorship", authUnproven)

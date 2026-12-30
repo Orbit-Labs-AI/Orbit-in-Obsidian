@@ -10,12 +10,13 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
-import { attachProof, isCreditedTo, threadProofs } from "../proof.ts";
+import { attachProof, threadProofs } from "../proof.ts";
+import { isCreditedTo } from "../../../shared/record-credit.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
-import { both, type Around, type CommentEnv } from "../thread/ground.ts";
+import { both, previewFor, type Around, type CommentEnv } from "../thread/ground.ts";
 import { cardOf, draftCard, NEW, reactionsByThread } from "./cards.ts";
 import { marginHead } from "./head.ts";
 
@@ -85,10 +86,11 @@ export class Margins {
     const places = derived(() => new Map(found.value.map(one => [one.anchor as string, one])));
     const solo = stay.workspace.kind === "solo";
     const alone = (by: { readonly person: string | null; readonly agent: string | null }) => solo && by.person === stay.me && !by.agent;
+    const previewOf = previewFor(around);
     const rows = derived(() => {
       const now = answer.value;
       return now && now.asked.filter.on?.[0] === key.value
-        ? now.rows.map(row => talkOf(row, { places: places.value, drafted: written.value, alone, previewOf: text => text.replace(/[*_`#>]/g, "") }))
+        ? now.rows.map(row => talkOf(row, { places: places.value, drafted: written.value, alone, previewOf }))
         : [];
     });
     const threadIds = derived(() => new Set(rows.value.map(row => row.thread)));
@@ -143,7 +145,7 @@ export class Margins {
         { workspace: stay.workspace.kind, identity: proofSource() },
       );
       const drawn = located
-        .map(talk => cardOf({ ...talk, proof: proofs.get(talk.thread)! }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole, now: ground.clock.now() }))
+        .map(talk => cardOf({ ...talk, proof: proofs.get(talk.thread)! }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
         .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],

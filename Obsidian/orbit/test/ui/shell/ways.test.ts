@@ -10,6 +10,7 @@ import { taken } from "../../../src/ui/shell/stage.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { ask, frontOf, goes, hotkeysOf, intoMenu, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../dom-host.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
 const plain = operation({ ...read, id: "t.plain", name: words("Plain"), input: shape({ id: maybe(text(9)) }) });
@@ -41,10 +42,10 @@ const guardModule: Module = { of: guard, load: async () => ({ default: implement
 } })) }) };
 const run = (found: ReturnType<typeof ask>) => { assert.ok(!(found instanceof Refusal)); return found(undefined); };
 
-async function open() {
+async function open(part = module) {
   denied = [];
-  const world = new World(5), mac = new Device(world, [module, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
-  const orbit = await world.finish(Orbit.open(mac.host(), [module, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
+  const world = new World(5), mac = new Device(world, [part, guardModule]), refused: unknown[] = [], opened: unknown[] = [];
+  const orbit = await world.finish(Orbit.open(mac.host(), [part, guardModule], { ...mac.setup(), services: [offer(screens, {} as Screens)], refused: error => { refused.push(error); } }));
   let all: readonly AnyWay[] = [];
   orbit.me.items(point, items => { all = items; });
   await world.finish(orbit.still());
@@ -64,6 +65,27 @@ test("a way runs its operation, opens the dialog that asks for what is missing, 
     const found = ask(offers, named(way), about);
     assert.equal(found instanceof Refusal && found.reason, reason, way);
   }
+});
+
+test("one press shows progress until a late module starts and runs its command once", async t => {
+  const ui = domHost(), ready = Promise.withResolvers<void>();
+  t.after(ui.dispose);
+  const { world, orbit, offers, named } = await open({ of, async load() { await ready.promise; return module.load(); } });
+  const go = goes(offers, named("t.plain"));
+  assert.ok(!(go instanceof Refusal));
+  const done = go(undefined, ui.ground);
+  const busy = () => !!ui.win.document.querySelector(".orbit-loading-state-inline");
+  assert.ok(!busy());
+  ui.clock.pass(500);
+  await world.run(world.now + 500);
+  assert.equal(orbit.part(of.id).state, "starting");
+  const loading = busy();
+  ready.resolve();
+  await world.finish(done);
+  assert.deepEqual(did.splice(0), [{}]);
+  assert.ok(loading, "the command showed no progress while its module was starting");
+  assert.ok(!busy());
+  await world.finish(orbit.close());
 });
 
 test("rights are asked with exactly the input of the way, also for a menu", async () => {
@@ -270,8 +292,8 @@ test("fits hides a menu line when false or throwing, rechecks each open, require
 
 test("a grouped menu keeps declared direct entries in order, puts the rest under one Orbit submenu in its sections, and leaves danger in danger", async () => {
   type FakeItem = {
-    label: string; icon?: string; section?: string; warning?: boolean; click?: () => void; submenu?: FakeItem[];
-    setTitle(t: string): FakeItem; setIcon(i: string): FakeItem; setSection(s: string): FakeItem; setWarning(w: boolean): FakeItem;
+    label: string; icon?: string; section?: string; warning?: boolean; checked?: boolean; click?: () => void; submenu?: FakeItem[];
+    setTitle(t: string): FakeItem; setIcon(i: string): FakeItem; setSection(s: string): FakeItem; setWarning(w: boolean): FakeItem; setChecked(value: boolean): FakeItem;
     setSubmenu(): FakeMenu; onClick(cb: (event: Event) => void): FakeItem;
   };
   type FakeMenu = { items: FakeItem[]; sections: string[]; hidden: (() => void)[]; addItem(cb: (item: FakeItem) => void): FakeMenu; addSections(s: readonly string[]): FakeMenu; onHide(cb: () => void): void };
@@ -284,6 +306,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
           label: "", section: "", submenu: ownSub,
           setTitle(t) { this.label = t; return this; }, setIcon(i) { this.icon = i; return this; },
           setSection(s) { this.section = s; return this; }, setWarning(w) { this.warning = w; return this; },
+          setChecked(value) { this.checked = value; return this; },
           setSubmenu() { const sub = makeMenu(); sub.items = ownSub; return sub; },
           onClick(cb) { this.click = cb as (() => void); return this; },
         };
@@ -307,7 +330,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
     line("s5", { menuGroup: 5, menuOrder: 10, section: "share" }),
     line("s1b", { menuGroup: 1, menuOrder: 20, section: "open" }),
     line("s2a", { menuGroup: 2, menuOrder: 10 }),
-    line("s1a", { menuGroup: 1, menuOrder: 10, section: "open" }),
+    { ...line("s1a", { menuGroup: 1, menuOrder: 10, section: "open" }), checked: true },
     line("s3a", { menuGroup: 3, order: -2, section: "open" }),
     line("s3b", { menuGroup: 3, order: -1, section: "open" }),
     line("s3c", { menuGroup: 3, section: "open" }),
@@ -320,6 +343,7 @@ test("a grouped menu keeps declared direct entries in order, puts the rest under
   const orbitItem = menu.items.at(-2)!;
   assert.equal(orbitItem.icon, "orbit-mark");
   const sub = orbitItem.submenu!;
+  assert.deepEqual(sub.filter(item => item.checked).map(item => item.label), ["s1a"]);
   assert.deepEqual(sub.map(item => item.label), ["s1a", "s1b", "s2a", "s3a", "s3b", "s3c", "s4a", "s5"]);
   const sections = [...new Set(sub.map(item => item.section))];
   assert.equal(sections.length, 5);

@@ -241,12 +241,17 @@
     flex-direction: column;
     min-width: 0;
   }
-  .orbit-composer-frame {
+  .orbit-composer-frame,
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control {
     border: 1px solid var(--orbit-edge, var(--background-modifier-border-hover));
     border-radius: calc(var(--orbit-round, var(--radius-m)) + 3px);
     background: var(--background-modifier-form-field);
   }
-  .orbit-composer-frame:has(.orbit-field:focus-within) {
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control {
+    padding-inline: 12px;
+  }
+  .orbit-composer-frame:has(.orbit-field:focus-within),
+  .orbit-writing-field[data-lines="some"] [data-place="slip"] > .orbit-field-frame-control:focus-within {
     border-color: var(--background-modifier-border-focus);
   }
   .orbit-composer .orbit-field {
@@ -313,11 +318,14 @@
     outline-offset: 1px !important;
     box-shadow: none !important;
   }
+  .orbit-composer-foot > button:last-child:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
     background: transparent !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
+    font-size: var(--orbit-text) !important;
+    font-weight: 400 !important;
     box-shadow: none !important;
     cursor: default !important;
   }
@@ -486,6 +494,10 @@
     block-size: 1em;
     vertical-align: -0.125em;
     margin-inline-end: 0.25em;
+  }
+  .is-mobile .orbit-note-mark-badge-icon svg {
+    max-inline-size: 1lh;
+    max-block-size: 1lh;
   }
   .orbit-note-mark-badge::after {
     content: attr(data-orbit-text);

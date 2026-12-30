@@ -258,6 +258,55 @@ export const dialog: readonly Proof[] = [
     await screen.click(await beside(screen));
     assert.equal(await screen.run(there), false);
   } },
+  { name: "tools, move and close share one height and one step, including the phone close sign", async run({ screen }) {
+    for (const [width, size] of [[1100, 16], [700, 20], [390, 16]] as const) {
+      const phone = width === 390;
+      await screen.size(width, 800, phone);
+      await screen.run((size: number, phone: boolean) => {
+        orbit.clear();
+        orbit.wear(phone ? "orbit-dark" : "orbit-light", String(size));
+        orbit.stand("aligned", () => null);
+        orbit.openDialog(orbit.grounds.get("aligned")!, orbit.lives.get("aligned")!, {
+          key: "proof-aligned", title: ["评论", "Comments"], start: {},
+          tools: () => [{ id: "actions", icon: phone ? "circle-help" : "ellipsis", label: ["更多", "More"], onPress: () => {} }],
+          draw: () => orbit.createElement("p", {}, "核对图版上的采样日期。"),
+        });
+      }, size, phone);
+      await screen.rest(120);
+      if (!phone) { await screen.mouse("mouseMoved", await screen.at(".orbit-dialog-title")); await screen.rest(170); }
+      const signs = await screen.run(() => [...document.querySelectorAll(".orbit-dialog-head button:not([data-words=folded])")].map(button => {
+        const icon = button.querySelector(".orbit-icon")!.getBoundingClientRect();
+        return { x: icon.left + icon.width / 2, y: icon.top + icon.height / 2, height: button.getBoundingClientRect().height };
+      }));
+      const step = phone ? 44 : size * 2;
+      assert.equal(signs.length, phone ? 2 : 3);
+      assert.ok(signs.every(({ x, y, height }, i) => Math.abs(height - step) < 1 && Math.abs(y - signs[0]!.y) < 1 && Math.abs(x - signs[0]!.x - step * i) < 1), JSON.stringify({ width, size, signs }));
+    }
+  } },
+  { name: "one or two phone tools stand beside a plain title, not a field or a third tool", async run({ screen }) {
+    for (const [count, field, width, height] of [[1, false, 390, 844], [2, false, 390, 844], [3, false, 390, 844], [1, true, 390, 844], [2, false, 280, 760], [2, false, 390, 285]] as const) {
+      await screen.size(width, height, true);
+      await screen.run((count: number, field: boolean, size: string) => {
+        orbit.clear();
+        orbit.wear("orbit-dark", size);
+        orbit.stand("tools", () => null);
+        orbit.openDialog(orbit.grounds.get("tools")!, orbit.lives.get("tools")!, {
+          key: "proof-tools", title: [count === 2 ? "核对平原候鸟调查的全部野外记录，附每个观测点的潮汐变化和未确认记录" : "插入文献引用", "Insert citation"], start: {},
+          ...field && { heading: () => orbit.createElement("input", { value: "核对参考文献" }) },
+          tools: () => ["circle-help", "search", "ellipsis"].slice(0, count).map(id => ({ id, icon: id, label: [id, id] as const, onPress: () => {} })),
+          draw: () => orbit.createElement("p", {}, "从文献列表中选择一条引用。"),
+        });
+      }, count, field, height === 844 ? "16" : "20");
+      await screen.rest(100);
+      const head = await screen.run(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const title = box(".orbit-dialog-title"), close = box(".orbit-dialog-controls > button"), tool = box(".orbit-dialog-tools button");
+        return { inline: tool.top < title.bottom && (tool.right <= close.left || Boolean(document.querySelector(".orbit-dialog[data-short]")) && tool.top >= close.bottom) && tool.left >= title.right, below: tool.top >= title.bottom, visible: document.querySelectorAll('.orbit-dialog-tools button[data-words="row"]').length };
+      });
+      assert.equal(head.visible, count, JSON.stringify({ count, field, width, height, head }));
+      assert.ok(field || count >= 3 ? head.below : head.inline, JSON.stringify({ count, field, width, height, head }));
+    }
+  } },
   { name: "Close stands beside the first line of a long title and ends where the content ends", async run({ screen }) {
     for (const [width, height, touch] of [[1000, 800, false], [360, 760, true]] as const) {
       await screen.size(width, height, touch);
@@ -356,23 +405,32 @@ export const dialog: readonly Proof[] = [
           return reply.bottom <= box.bottom + 1 && reply.top >= box.top && foot.contains(document.elementFromPoint(reply.left + 5, reply.top + 5));
         };
         const opened = pinned();
+        const head = document.querySelector<HTMLElement>(".orbit-thread-head")!;
+        const covered = getComputedStyle(head).position === "static"
+          ? Boolean(head.closest(".orbit-dialog[data-short]"))
+          : Math.abs(head.getBoundingClientRect().top - page.getBoundingClientRect().top) <= 1;
         const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
         linked.focus({ preventScroll: true });
         const control = linked.querySelector("button")!;
         const rect = control.getBoundingClientRect();
+        const box = (selector: string) => linked.querySelector(selector)!.getBoundingClientRect();
+        const by = box(".orbit-thread-who"), when = box(".orbit-thread-time"), body = box(".orbit-thread-entry-body");
+        const together = by.height <= 24 && by.right <= when.left && when.bottom <= body.top && body.top - by.bottom <= 8;
+        const ring = !linked.matches(":focus-visible") || (getComputedStyle(linked).outlineOffset === "4px" &&
+          getComputedStyle(linked, "::before").boxShadow === "none");
         const clear = control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
           && linked.getBoundingClientRect().bottom <= foot.getBoundingClientRect().top + 1;
         page.scrollTop = 0;
         await new Promise(requestAnimationFrame);
         const actions = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row")!.getBoundingClientRect();
         return {
-          ownScroll: places.includes(stream), count: places.length, opened, clear, pinned: pinned(),
+          ownScroll: places.includes(stream), count: places.length, opened, covered, together, ring, clear, pinned: pinned(),
           edge: Math.round(linked.querySelector(".orbit-thread-entry-body")!.getBoundingClientRect().left - document.querySelector(".orbit-thread-composer")!.getBoundingClientRect().left),
           line: linked.querySelector(".orbit-thread-entry-head")!.getBoundingClientRect().height <= 44,
           actions: actions.top >= page.getBoundingClientRect().top - 1 && actions.bottom <= page.getBoundingClientRect().bottom + 1,
         };
       });
-      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, clear: true, pinned: true, edge: 0, line: true, actions: true }, label);
+      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, covered: true, together: true, ring: true, clear: true, pinned: true, edge: 0, line: true, actions: true }, label);
     };
     for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
       await screen.size(width, height, touch);
@@ -382,7 +440,7 @@ export const dialog: readonly Proof[] = [
           onPress: () => {
             const entries = Array.from({ length: 16 }, (_, i) => ({
               id: `c${i}`,
-              author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
+              author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i === 8 ? "AlphainO 长江口海岸候鸟手册校对助手 Alexander Hoffmann-Lindqvist".repeat(2) : i % 2 === 0 ? "我" : "林澈" },
               at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
               actions: [{ id: "edit", label: ["编辑", "Edit"] as const, icon: "pencil", onPress() {} }],
               body: {
@@ -402,7 +460,7 @@ export const dialog: readonly Proof[] = [
                 }, orbit.createElement(orbit.Button, { icon: "arrow-left", label: ["全部讨论", "All threads"], onPress: () => {} })),
                 orbit.createElement(orbit.Thread, {
                   label: ["讨论", "Discussion"],
-                  entries, at: "c8",
+                  entries, at: "c8", says: orbit.sentence(["16 条评论", "16 comments"], {}),
                   composer: {
                     key: "reply",
                     mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
@@ -430,6 +488,13 @@ export const dialog: readonly Proof[] = [
         assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: finger tap reaches pinned composer`);
       } else {
         await screen.run(() => { document.querySelector<HTMLElement>(".orbit-thread-stream [data-entry]")!.focus(); });
+        await screen.key("ArrowDown");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => {
+          const entry = document.activeElement!;
+          return entry.matches("[data-entry]:focus-visible") && getComputedStyle(entry).outlineOffset === "4px" &&
+            getComputedStyle(entry).outlineStyle !== "none" && getComputedStyle(entry, "::before").boxShadow === "none";
+        }), true, "keyboard navigation shows one ring outside the comment");
         await screen.key("r");
         await screen.rest(40);
         assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: keyboard r reaches pinned composer`);

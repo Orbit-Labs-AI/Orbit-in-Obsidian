@@ -5,7 +5,7 @@ import {
 import { comments, hiddenBy, orderByMade, threads, type Comment } from "../../contracts/comment.ts";
 import { reviews } from "../../contracts/review.ts";
 import { Refusal, type Context, type Day, type Eye, type Name, type Of } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
+import { creditedAuthor, type CreditContext } from "../../shared/record-credit.ts";
 import { addDays, daysBetween, localDay } from "../../shared/day.ts";
 import { activity } from "./activity.ts";
 import { answer } from "./answer.ts";
@@ -102,7 +102,7 @@ export function reviewRounds(rows: readonly ReviewLike[], from: Day, to: Day) {
   return { sum, count };
 }
 
-export function threadResolution(look: Eye, from: Day, to: Day, skip: ReadonlySet<string>) {
+export function threadResolution(look: Eye, from: Day, to: Day, skip: ReadonlySet<string>, credit: CreditContext) {
   const byThread = Map.groupBy(look.all(comments), row => row.thread);
   let numerator = 0, denominator = 0, unknownResolved = 0, missingCreated = 0;
   for (const thread of look.all(threads)) {
@@ -112,8 +112,8 @@ export function threadResolution(look: Eye, from: Day, to: Day, skip: ReadonlySe
     for (const row of visible) if (!start || orderByMade(row, start) < 0) start = row;
     const made = start?.$.made.at ? Date.parse(start.$.made.at) : NaN;
     if (!Number.isFinite(made)) { missingCreated += 1; continue; }
-    const maker = start ? authorOf(start.$.made)?.person : undefined;
-    if (maker && skip.has(maker)) continue;
+    const maker = start && creditedAuthor(start.$.made, start.$.last, { ...credit, private: start.$.private })?.person;
+    if (maker ? skip.has(maker) : credit.workspace === "team") continue;
     if ((localDay(made) as Day) > to) continue;
     const stamp = thread.resolved ? look.wrote(threads, thread.thread, "resolved")?.at : undefined;
     const resolved = stamp ? Date.parse(stamp) : NaN;
@@ -130,8 +130,8 @@ interface TeamView { readonly told: Told; readonly roster: ReturnType<typeof pop
 async function teamView(context: Context, sources: Sources, look: Eye): Promise<TeamView> {
   const eye: Eye = { ...look, all: (of, scope) => look.all(of, scope ?? "shared") };
   const consent = writingConsent(eye), told = await sources.read(eye);
-  const writing = writingOf(eye.all(days), { me: look.by.person, device: context.device, who: "everyone", private: false, consent });
-  const roster = population(context, eye, writing, told.counted, consent);
+  const writing = writingOf(eye.all(days), { credit: told.credit, me: look.by.person, device: context.device, who: "everyone", private: false, consent });
+  const roster = population(context, eye, writing, told, consent);
   return { told, roster, writing, eye };
 }
 
@@ -262,7 +262,7 @@ export async function measure(context: Context, sources: Sources, input: QueryIn
     }
     case "collab.threadResolutionRate": {
       const skip = team && viewed ? viewed.roster.withheld : new Set<string>();
-      const result = threadResolution(scoped, from, to, skip);
+      const result = threadResolution(scoped, from, to, skip, viewed?.told.credit ?? { workspace: context.workspace.kind });
       const total = result.denominator + result.missingCreated;
       if (total === 0) return { definition, state: "no-denominator", value: null, numerator: 0, denominator: 0, who: outWho, from, to, missing: [said.noThreads] };
       const unknown = result.unknownResolved + result.missingCreated;

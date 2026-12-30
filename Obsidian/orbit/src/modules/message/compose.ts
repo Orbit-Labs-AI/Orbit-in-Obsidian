@@ -1,29 +1,30 @@
 import { draftChanged, fields, type ComposerHandle, type ComposerOptions, type PickedItem } from "../../contracts/editor.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, type IdentityReads, type Member } from "../../contracts/identity.ts";
 import {
   addressKey, asking, recipients as mentionRecipients,
   type AgentRef, type Asker, type AskingField, type Recipient as MentionRecipient, type Wish,
 } from "../../contracts/mention.ts";
 import {
   createMessage, draftOf, drafts, limits, messageOf, messageRefusals, messages, setDraft,
-  type Message, type Recipient,
+  type CoSender, type Message, type Recipient,
 } from "../../contracts/message.ts";
 import { surroundings } from "../../contracts/services.ts";
-import { Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Draw, type Json, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import {
-  Advanced, Button, fill, h, mount, Native, Picker, screens, sentence, state, TextField, toast,
-  type Life, type Words,
+  ActionRow, Advanced, Button, fill, h, mount, Native, people, Picker, popover, screens, sentence, state, TextField, toast,
+  type Language, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import {
-  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey,
-  type RecipientChoice,
+  dedupeRecipients, defaultRecipients, describeSavedRecipient, discoverSoloRecipients, discoverTeamRecipients, recipientKey, teamParticipants,
+  type RecipientChoice, type TeamChoice,
 } from "./recipients.ts";
 import { nameOfWords, pair, recipientWords, words, type NamingContext } from "./words.ts";
 
 export interface ComposeDeps {
   readonly context: Context;
   readonly identity: () => IdentityReads | undefined;
+  readonly members?: () => readonly Member[] | undefined;
 }
 
 export interface TravelState {
@@ -45,8 +46,12 @@ export interface ShortcutKeyEvent {
   readonly isComposing?: boolean;
 }
 
-export function draftRecordKey(me: string): string {
-  return JSON.stringify(draftOf(me));
+function messageDraft(me: string, to?: readonly Recipient[]) {
+  return to?.length ? [...draftOf(me), digest(JSON.stringify(to))] as const : draftOf(me);
+}
+
+export function draftRecordKey(me: string, to?: readonly Recipient[]): string {
+  return JSON.stringify(messageDraft(me, to));
 }
 
 export function outcomeOf(was: "posted" | "already", travel: TravelState | undefined, hasCarrier: boolean): SendOutcome {
@@ -143,7 +148,44 @@ function expandInitialRecipient(one: Recipient, idReads: IdentityReads | undefin
 
 const STUB_STAMP = { act: "", n: 0, device: null, at: "" } as const;
 
-export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDeps): Draw => {
+function teamAction<T extends CoSender>(
+  kind: "reply" | "invite",
+  options: readonly TeamChoice<T>[],
+  selected: State<readonly T[]>,
+  labelOf: (one: T) => Words,
+  language: Language,
+) {
+  const reply = kind === "reply";
+  const title = reply ? words.askReply : words.invite;
+  const nameOf = (one: T) => labelOf(one)[language === "zh" ? 0 : 1];
+  const chosen = selected.value;
+  const names = chosen.map(labelOf);
+  const who: Words = [names.map(one => one[0]).join("、"), names.map(one => one[1]).join(", ")];
+  return h(Button, {
+    icon: reply ? "reply" : "user-plus",
+    label: chosen.length ? fill(reply ? words.askedNames : words.invitedNames, { who }) : title,
+    onPress: popover({
+      title,
+      draw: close => people<T>({
+        label: nameOfWords(title),
+        about: nameOfWords(reply ? words.askHint : words.inviteHint),
+        takes: "several",
+        most: reply ? limits.to : limits.coSenders,
+        nobody: nameOfWords(reply ? words.noReplyNeeded : words.noInvites),
+        people: () => options.map(({ recipient }) => ({
+          value: recipient,
+          name: nameOf(recipient),
+          face: { kind: recipient.to },
+        })),
+        chosen: () => selected.peek(),
+        nameOf,
+        onApply: ({ add, remove }) => { selected.value = [...selected.peek().filter(one => !remove.includes(one)), ...add]; },
+      }, "team", close),
+    }),
+  });
+}
+
+export const composeDialog = ({ context, identity: fallbackIdentity, members }: ComposeDeps): Draw => {
   let draftQueue = Promise.resolve(true);
   return async (screen, stay) => {
     await draftQueue;
@@ -152,13 +194,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       const { life, ground } = surface;
       const { el } = screen;
       const alone = stay.workspace.kind === "solo";
-      const draftKey = draftRecordKey(stay.me);
+      const inputTo = (screen.input as { readonly to?: readonly Recipient[] } | undefined)?.to;
+      const draftKey = draftRecordKey(stay.me, inputTo);
       const rawDraft = stay.get(drafts, draftKey);
       const savedDraft = rawDraft && (rawDraft.to.length > 0 || rawDraft.title.length > 0 || rawDraft.days != null)
         ? rawDraft
         : undefined;
-      const inputTo = (screen.input as { readonly to?: readonly Recipient[] } | undefined)?.to;
-
       const identityNow = state<IdentityReads | undefined>(fallbackIdentity());
       const identityTick = state(0);
       const askerNow = state<Asker | undefined>(undefined);
@@ -194,18 +235,25 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       const initialSeed = savedDraft ? savedDraft.to : (inputTo ?? []);
       rememberRecipients(initialSeed);
 
-      let latestChoices: readonly RecipientChoice[] = [];
+      const latestChoices = new Map<string, RecipientChoice>();
+      const readerLabel = (one: Recipient, naming: NamingContext): Words =>
+        (!alone && one.to === "person" ? latestChoices.get(recipientKey(one, false))?.option.label : undefined)
+        ?? recipientWords(one, STUB_STAMP, naming);
       const computeChoices = (idReads: IdentityReads | undefined, rows: readonly Message[]): readonly RecipientChoice[] => {
         const discover = alone ? discoverSoloRecipients : discoverTeamRecipients;
         const choices = discover({
           me: stay.me,
           identity: idReads,
+          members: members?.(),
           history: rows,
           nameOf: key => stay.nameOf(key),
           language: ground.host.language.peek(),
         });
-        latestChoices = choices;
-        for (const one of choices) savedById.set(one.id, one.recipient);
+        latestChoices.clear();
+        for (const one of choices) {
+          latestChoices.set(one.id, one);
+          savedById.set(one.id, one.recipient);
+        }
         return choices;
       };
 
@@ -221,6 +269,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           : defaultRecipients(startChoices);
 
       const selectedIds = state<string[]>(startTo.map(r => recipientKey(r, alone)));
+      const asked = state<readonly Extract<CoSender, { to: "person" }>[]>([]);
+      const invited = state<readonly CoSender[]>([]);
+      const teamInputs = () => ({
+        ...(asked.peek().length && { askReply: asked.peek().map(one => one.person) }),
+        ...(invited.peek().length && { with: invited.peek() }),
+      });
       const title = state(savedDraft?.title ?? "");
       const titleOpen = state(Boolean(savedDraft?.title));
       const daysText = state(savedDraft?.days != null ? String(savedDraft.days) : String(limits.usualDays));
@@ -256,7 +310,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           if (excluded.has(key) || textKeys.has(key)) continue;
           const isLocal = (alone || rec.person === stay.me || Boolean(idReads?.mine().includes(rec.person)))
             && Boolean(idReads?.localAgents().some(a => a.id === rec.agent));
-          const choicePlace = latestChoices.find(c => c.id === recipientKey(rec, alone))?.place
+          const choicePlace = latestChoices.get(recipientKey(rec, alone))?.place
             ?? idReads?.places().find(p => (alone ? p.mine : p.person === rec.person) && p.agent === rec.agent);
           if (!isLocal && !choicePlace) continue;
           const saved = wishes.get(key);
@@ -359,7 +413,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         const textCalled = textCalledAgents();
         const recipientCalled = callableRecipientAgents();
         const allReaders = dedupeRecipients([
-          ...currentRecipients(),
+          ...currentRecipients(), ...asked.peek(), ...invited.peek(),
           ...textCalled.map(({ agent }) => ({ to: "agent" as const, person: agent.person, agent: agent.agent })),
         ], alone);
         if (noteEl) {
@@ -375,7 +429,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
             noteEl.textContent = words.noRecipientsSummary[idx];
           } else {
             const sep = lang === "zh" ? "、" : ", ";
-            const readersText = allReaders.map(one => recipientWords(one, STUB_STAMP, naming)[idx]).join(sep);
+            const readersText = allReaders.map(one => readerLabel(one, naming)[idx]).join(sep);
             const template = textCalled.length + recipientCalled.length > 0 ? words.readsLine : words.readsOnly;
             noteEl.textContent = template[idx].replace("{readers}", readersText);
           }
@@ -400,6 +454,8 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       life.effect(() => {
         void ground.host.language.value;
         void selectedIds.value;
+        void asked.value;
+        void invited.value;
         void textPicks.value;
         void bodyTick.value;
         void excludedWake.value;
@@ -412,7 +468,8 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
 
       const mountComposer = (element: HTMLElement, own: Life) => {
         const lang = ground.host.language.peek();
-        let pendingMeta: { readonly readers: readonly Recipient[]; readonly trimmedTitle: string; readonly sendDays: number | undefined } | undefined;
+        const bodyHint = alone ? words.bodyHint : words.teamBodyHint;
+        let pendingMeta: { readonly readers: readonly Recipient[]; readonly trimmedTitle: string; readonly sendDays: number | undefined; readonly team: ReturnType<typeof teamInputs> } | undefined;
 
         const writeMessage = async (
           said: { readonly words: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[] },
@@ -430,6 +487,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
               text: said.words,
               ...(said.names.length ? { names: said.names } : {}),
               ...(sendDays !== undefined ? { days: sendDays } : {}),
+              ...meta?.team,
               sending: sendingKey,
             },
             { key: sendingKey },
@@ -473,12 +531,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         });
 
         const handle = context.use(fields)(own).composer(element, {
-          draft: draftOf(stay.me),
+          draft: messageDraft(stay.me, inputTo),
           shape: "long",
           enter: "line",
           asksAgents: true,
           label: lang === "zh" ? words.bodyField[0] : words.bodyField[1],
-          hint: lang === "zh" ? words.bodyHint[0] : words.bodyHint[1],
+          hint: lang === "zh" ? bodyHint[0] : bodyHint[1],
           sendLabel: lang === "zh" ? words.send[0] : words.send[1],
           onPicks: picks => { textPicks.value = picks; },
           send: async (text, sending) => {
@@ -498,10 +556,11 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
             if (trimmedTitle.length > limits.title) {
               return { failed: stay.say(nameOfWords(words.titleTooLong), { max: limits.title }) };
             }
+            const team = teamInputs();
             syncDraft(true);
             if (!await draftQueue) return { failed: stay.say(nameOfWords(words.draftRequired)) };
             const sendDays = parsedDays.days !== null && parsedDays.days !== limits.usualDays ? parsedDays.days : undefined;
-            pendingMeta = { readers, trimmedTitle, sendDays };
+            pendingMeta = { readers, trimmedTitle, sendDays, team };
             try {
               if (delegated) return await delegated(text, sending);
               const made = await writeMessage({ words: text, names: namesOfPicks(sending.picks) }, sending.key);
@@ -583,7 +642,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
 
       return () => {
         void identityTick.value;
-        void ground.host.language.value;
+        const language = ground.host.language.value;
         const idReads = identityNow.value;
         const rows = liveMessages.value;
         const choices = computeChoices(idReads, rows);
@@ -598,6 +657,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
 
         const hasAgents = choices.some(one => one.recipient.to === "agent");
         const options = choices.map(one => one.option);
+        const participants = alone ? null : teamParticipants(choices, stay.me, idReads);
+        const addTitle = !titleOpen.value && h(Button, {
+          label: words.addTitle,
+          icon: "heading",
+          onPress: () => { titleOpen.value = true; },
+        });
         const naming: NamingContext = {
           me: stay.me,
           workspace: stay.workspace.kind,
@@ -622,13 +687,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
             note: alone && !hasAgents ? words.toNoAgentsNote : undefined,
             nameOf: id => describeSavedRecipient(id, savedById, naming),
           }),
-          titleOpen.value
-            ? h(Native, { key: "title", mount: mountTitle })
-            : h(Button, {
-              label: words.addTitle,
-              icon: "heading",
-              onPress: () => { titleOpen.value = true; },
-            }),
+          titleOpen.value && h(Native, { key: "title", mount: mountTitle }),
+          participants ? h(ActionRow, { label: words.write },
+            addTitle,
+            teamAction("reply", participants.people, asked, one => readerLabel(one, naming), language),
+            teamAction("invite", participants.senders, invited, one => readerLabel(one, naming), language),
+          ) : addTitle,
           h(Native, { key: "composer", mount: mountComposer }),
           h(
             Advanced,

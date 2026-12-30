@@ -323,7 +323,7 @@ export function nativeCore(
     file: null,
     orbitField: true,
     shape: options.shape,
-    sends: options.sends, asksAgents: options.asksAgents === true,
+    sends: options.sends, asksAgents: options.asksAgents ?? false,
     signal,
     hoverPopover: null,
     scroll: 0,

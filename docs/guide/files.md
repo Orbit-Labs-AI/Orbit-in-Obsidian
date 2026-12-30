@@ -2,20 +2,30 @@
 
 English | [简体中文](files.zh-CN.md)
 
-Archive a note if you have finished with it but still want to read it. Delete it only if you no longer need the file.
+Move a note to change its location. Archive it to keep it for later. Delete it only if you no longer need the file.
+
+## Move files
+
+Select files or folders, choose **Move to a folder…** from their menu and search for the destination. Unavailable folders show a reason. In [split view](panes.md) you can also drag items to a folder or its icon in another pane. Changing panes alone doesn’t move files.
+
+Orbit checks the destination and permissions, including those for files inside selected folders. It won’t overwrite existing files. Comments and tasks stay with the note. Check any links that Orbit couldn’t update.
+
+You can also paste files or drop in copies from outside Obsidian. Orbit reserves distinct names for imports. Cut and paste counts as a move. Use **Undo the last action in Files** to reverse a move. If a move was interrupted, check what remains before continuing.
 
 ## Archive or delete
 
-Open the menu of the note or folder and choose **Archive**. The preview lists the selection and its destination on separate rows. When deleting, the second row shows how Obsidian will handle the files. By default, a reading log from the Books folder goes into a Books folder inside `Archive`. To use a different archive, change **Archive folder**.
+Open a note or folder menu and choose **Archive**. The preview shows what you selected and where it will go. By default, a reading log in Books goes into Books under `Archive`. To change the destination, set **Archive folder**. Orbit reuses matching folders and adds a date to a file name that’s taken.
 
-To delete instead, choose **Delete with its tasks…**. Check how Obsidian is set to handle deleted files first. If it deletes them permanently, you cannot count on finding them in the trash. Deleted tasks and other records are hidden on all devices while remaining in Orbit records and Git history.
+To delete instead, choose **Delete with its tasks…**. The preview shows Obsidian’s deletion method. Permanent deletion bypasses the trash. Check whether a recovery copy is available before you confirm. Deleted tasks and related records are hidden across devices; this doesn’t erase Orbit records or existing Git history.
 
-In either preview, check which tasks and attachments will go with the note. Clear the boxes for anything you want to keep in place. Links from other notes stay as written. If the list changes, check the new items before you confirm.
+In either preview, check which tasks, decisions and attachments used only here will follow. Clear the boxes for anything to leave in place. Links in other notes stay as written and can show the archived or deleted status. Check the preview again if the files, records, recovery options or trash setting change.
 
 ## Bring something back
 
-Choose **Restore** from the archived file’s menu. Check the original path and the items that will come back with it, then confirm. Orbit uses its archive record and moves the file back on the device where it was archived; if a file was moved into the archive outside Orbit, move it back by hand.
+For an archive, choose **Restore** from the archived file’s menu. Check the original path and related items, then confirm. Use the device where you archived it. If you moved the file into the archive outside Orbit, move it back by hand.
 
-For a deleted file, use the device where you deleted it. In Orbit settings, under **Archive, trash and attachments**, press **Show** beside **Archived and deleted**. Find the file and press **Restore**. Orbit can use a local copy for up to 30 days if one was saved; local copies share a space limit of 512 MiB on a computer or 20 MiB on a phone or tablet with Orbit's kept versions, so large files or a full store may have no copy.
+For a deletion, use the device where you deleted the file. In Orbit settings, open **Archive, trash and attachments**. Choose **Show** beside **Archived and deleted**, find the file and choose **Restore**.
 
-If you deleted the note outside Orbit, look in the trash you use with Obsidian and return the file to its original location. In the same settings, press **Review** to list items that have lost their note.
+A saved copy can be used for up to 30 days. Copies share a limited space with kept versions, so a large file or a full store may leave you without one.
+
+If you deleted the note outside Orbit, return it from Obsidian’s trash to its original path. Unchanged related records can return with it. Choose **Review** in the same settings to [check items still missing their note](trouble.md#let-orbit-look-for-it).

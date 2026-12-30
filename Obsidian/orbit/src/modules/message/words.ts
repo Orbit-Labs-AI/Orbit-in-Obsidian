@@ -2,8 +2,10 @@ import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type 
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { isCreditedTo, messageProof, proofNeedsSign } from "./proof.ts";
-import type { Language, Words } from "../../ui/index.ts";
+import { messageProof } from "./proof.ts";
+import { isCreditedTo } from "../../shared/record-credit.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
+import { formatMonthTitle, type Words } from "../../ui/index.ts";
 
 export const words = {
   title: ["消息板", "Message board"],
@@ -22,7 +24,16 @@ export const words = {
   gotItBy: ["已知悉：{who}", "Got it: {who}"],
   confirmCoSender: ["确认共同发送", "Confirm as co-sender"],
   confirmCoSenderDone: ["已确认作为共同发送者", "Confirmed as co-sender"],
-  coSenderPending: ["邀请你作为共同发送者，确认后才会显示。", "You are listed as a co-sender; confirm to appear as a sender."],
+  coSenderPending: ["你收到了共同发送邀请。确认后，你的名字才会出现在发送者中。", "You’re invited to co-send this message. Your name will appear only after you confirm."],
+  askReply: ["请人回复", "Ask for a reply"],
+  invite: ["邀请共同发送", "Invite co-senders"],
+  askHint: ["选中的成员可以阅读这条消息，你可以查看谁还没回复。", "People you ask can read the message. You can see whose reply is still pending."],
+  inviteHint: ["受邀者可以阅读这条消息，亲自确认后才会列为发送者。", "Invitees can read this message. They appear as senders only after they confirm."],
+  noReplyNeeded: ["无需回复", "No reply needed"],
+  noInvites: ["不邀请共同发送者", "No co-senders"],
+  askedNames: ["请 {who} 回复", "Ask {who} to reply"],
+  invitedNames: ["邀请 {who} 共同发送", "Invite {who} to co-send"],
+  pickReplies: ["请谁回复", "Who should reply?"],
   waitingOnPeople: ["等待回复：{who}", "Waiting for reply: {who}"],
   askingYouToReply: ["正在等待你的回复", "Waiting for your reply"],
   markReplied: ["标为已回复", "Mark replied"],
@@ -94,6 +105,7 @@ export const words = {
   draftRequired: ["草稿尚未保存，请重试。", "The draft hasn’t been saved yet. Try again."],
   draftFailed: ["无法保存消息草稿：{why}", "Couldn’t save the message draft: {why}"],
   bodyField: ["消息内容", "Message"],
+  teamBodyHint: ["写消息，支持 Markdown…", "Write a message in Markdown…"],
   bodyHint: ["写给你的 Agent 或自己，支持 Markdown…", "Write to your agents or yourself in Markdown…"],
   send: ["发送", "Send"],
   readsLine: ["读者：{readers}", "Readers: {readers}"],
@@ -271,17 +283,6 @@ export function recipientsWords(row: Pick<Message, "to" | "asWritten" | "$">, ct
   return [parts.map(p => p[0]).join("、"), parts.map(p => p[1]).join(", ")];
 }
 
-export function formatMoment(at: string, language: Language): string {
-  const ms = Date.parse(at);
-  if (Number.isNaN(ms)) return at;
-  return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(ms));
-}
-
 export function dayBucket(at: string | undefined, now: number): string {
   const ms = at ? Date.parse(at) : Number.NaN;
   if (Number.isNaN(ms)) return "day:undated";
@@ -303,11 +304,8 @@ export function dayBucketName(id: string): Words {
   if (id === "day:undated") return words.undated;
   const match = /^day:(\d{4})-(\d{2})$/.exec(id);
   if (!match) return [id, id];
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1);
-  return [
-    new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long" }).format(date),
-    new Intl.DateTimeFormat("en", { year: "numeric", month: "long" }).format(date),
-  ];
+  const day = `${match[1]}-${match[2]}-01`;
+  return [formatMonthTitle(day, "zh"), formatMonthTitle(day, "en")];
 }
 
 export function noteTitle(path: string): string {

@@ -103,6 +103,64 @@ export const dependencyGraph: readonly Proof[] = [
     await screen.rest();
     assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-meta`)?.textContent], root), ["true", 2, "现在可以开始日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
   } },
+  { name: "the narrow goal says tomorrow once and retains the date on the time element", async run({ screen }) {
+    const due = await screen.run(() => {
+      const due = orbit.causes.uglyGoals.find(goal => goal.task === "U-001")!.due!, before = new Date(due + "T12:00:00");
+      before.setDate(before.getDate() - 1);
+      orbit.host.clock.now = () => before.getTime();
+      return due;
+    });
+    await open(screen, 390);
+    assert.deepEqual(await screen.run(root => {
+      const at = document.querySelector<HTMLTimeElement>(`${root}-day time`)!;
+      return [at.textContent, at.dateTime];
+    }, root), ["明天截止", due]);
+  } },
+  { name: "the whole goal is visible and a long person gives way to the day; a warning shares the first line of folded steps", async run({ screen }) {
+    await screen.size(768, 900, true);
+    await screen.run(() => {
+      const { crowd, causes } = orbit.causes, sample = crowd(12, 6);
+      const rows = sample.rows.map(row => ({ ...row, title: row.id === "C-12" ? "Deliver the first edition of the shorebird handbook with the reviewed winter plumage and the corrected tide measurements" : "Check the winter plumage and tide level" }));
+      const map = { ...sample.map, items: sample.map.items.map(item => ({ ...item, late: item.column > 0 && item.column < 6 })) };
+      const graph = causes("long-goal", { ...sample, rows, map });
+      const word = (value: string) => orbit.h(orbit.EditableWord, { name: ["字段", "Field"], value: [value, value], change: { turn() {} } });
+      orbit.stand("long-goal", () => orbit.dependencyGraph({ ...graph.props(), facts: [
+        { id: "who", name: ["人", "Who"], width: 132, draw: row => row.id === "C-6" ? null : word("Alexander Hoffmann-Lindqvist") },
+        { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => word("6 Jan") },
+      ] }), "width:670px;height:800px");
+    });
+    await screen.rest();
+    const seen = await screen.run(root => {
+      const goal = document.querySelector<HTMLElement>(`${root}-item[data-look=goal] ${root}-name`)!, facts = document.querySelector<HTMLElement>(`${root}-facts`)!, who = facts.firstElementChild!, day = facts.lastElementChild!;
+      const warning = document.querySelector<HTMLElement>(`${root}-word-count > .orbit-icon:first-child`)!, range = document.createRange();
+      range.selectNodeContents(warning.nextSibling!);
+      const first = range.getClientRects()[0]!, icon = warning.getBoundingClientRect();
+      const other = document.querySelector<HTMLElement>('[data-map] [data-id="C-6"]')!;
+      const label = other.querySelector(`${root}-name`)!.getBoundingClientRect(), date = other.querySelector(`${root}-fact .orbit-editable-word`)!.getBoundingClientRect();
+      return {
+        whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector(`${root}-whole`),
+        ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis",
+        day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth && facts.clientHeight < 28,
+        aligned: Math.abs(label.left - date.left) <= 1,
+        joined: icon.top < first.bottom && icon.bottom > first.top,
+        words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak,
+      };
+    }, root);
+    assert.ok(seen.whole && seen.ellipsis && seen.day && seen.aligned && seen.joined && seen.words === "normal", JSON.stringify(seen));
+    const person = root + "-facts > :first-child", at = await screen.at(person);
+    const revealed = () => screen.run(() => document.querySelector('.orbit-layer[data-kind="hint"]')?.textContent?.includes("Alexander Hoffmann-Lindqvist"));
+    await screen.key("Tab");
+    await screen.run(sel => document.querySelector(sel)!.closest<HTMLElement>('[role="row"]')!.focus(), person);
+    assert.ok(await revealed(), "focus on the row reveals the whole person");
+    await screen.run(() => (document.activeElement as HTMLElement).blur());
+    await screen.move(at);
+    await screen.rest(530);
+    assert.ok(await revealed(), "pointing at the name reveals it");
+    await screen.touch("touchStart", at);
+    await screen.rest(530);
+    assert.ok(await revealed(), "holding the name reveals it");
+    await screen.touch("touchEnd");
+  } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
     await press(screen, sign("U-007"));
@@ -157,6 +215,27 @@ export const dependencyGraph: readonly Proof[] = [
     await screen.rest(100);
     assert.deepEqual([(await seen(screen))[0], await focus(screen)], ["U-006", "U-006"]);
   } },
+  { name: "a clipped goal can be read on a phone without a pointer or a change of goal", async run({ screen }) {
+    await open(screen, 320);
+    await screen.size(360, 740, true);
+    await screen.run(() => { orbit.settings.size.value = "20"; });
+    await screen.rest(80);
+    const title = root + "-goal-title";
+    const word = await screen.run(sel => {
+      const el = document.querySelector<HTMLElement>(sel)!;
+      el.style.maxInlineSize = "5em";
+      return el.scrollHeight > el.clientHeight ? el.textContent : null;
+    }, title);
+    assert.ok(word);
+    await screen.touch("touchStart", await screen.at(title));
+    await screen.rest(530);
+    const shown = await screen.run(() => [...document.querySelectorAll('.orbit-layer[data-kind="hint"]')].map(el => el.textContent));
+    await screen.touch("touchEnd");
+    await screen.rest(50);
+    assert.deepEqual(shown, [word]);
+    assert.equal(await screen.run(sel => orbit.orbitFullTextOf(document.querySelector(sel)!), title), word);
+    assert.deepEqual(await calls(screen), []);
+  } },
   { name: "below 520 px at a text of 16, and sooner with larger text, rows stand below the title in place of the picture", async run({ screen }) {
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
@@ -165,10 +244,13 @@ export const dependencyGraph: readonly Proof[] = [
       const name = document.querySelector<HTMLElement>(`${root}-goal-title`)!;
       const day = document.querySelector<HTMLElement>(`${root}-day`)!;
       name.style.maxInlineSize = "5em";
+      const fold = document.querySelector<HTMLElement>(`${root}-change > .orbit-icon`)!.getBoundingClientRect();
+      const date = day.getBoundingClientRect();
       return name.title === name.textContent && name.scrollHeight > name.clientHeight
         && name.clientHeight <= 2 * parseFloat(getComputedStyle(name).lineHeight) + 1
-        && day.getBoundingClientRect().top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight);
-    }, root), "a long goal retains its full name and leaves the day on the first line");
+        && date.top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight)
+        && Math.abs(fold.top + fold.height / 2 - date.top - date.height / 2) <= 3;
+    }, root), "a long goal retains its full name and leaves the day and fold sign together on the first line");
     await press(screen, leads("ended"));
     assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);

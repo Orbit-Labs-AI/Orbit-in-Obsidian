@@ -2,24 +2,37 @@
 
 English | [简体中文](cards.zh-CN.md)
 
-Orbit turns standalone web links into clean preview cards while keeping plain Markdown in your note, and lets you control how they look and when they go online.
+Paste an address on an empty line for a preview card, or within a sentence for a short link. Switch formats on the toolbar. Both use ordinary Markdown. Pasting alone makes no network request.
 
 ## Make a card
 
-Paste a web address on an empty line to insert a link card without changing your surrounding text; inside a sentence, Orbit inserts a short link instead, with a strip beside it to switch forms. You can also put the cursor on any standalone link and run **Turn a link into a card or back**. X posts become cards from their bare address alone, while other links use the `card` title (for example `[Field guide](https://example.org/guide "card")`). Links inside code, math, comments, properties, or marked `nocard` stay plain text.
+Place the cursor on a standalone link and run **Turn a link into a card or back**. A bare X post address becomes a card automatically. **Turn named links into cards** applies only to named links to X posts. For other sites, use the link title `"card"`, as in `[Field guide](https://example.org/guide "card")`.
+
+Use `"nocard"` instead for a plain link. Links in code, math, Markdown comments and properties also stay plain.
 
 ## Which links can be cards
 
-Orbit draws cards for X posts (with text, up to four uncropped photos, inline video, quotes, link previews, articles, community notes, and counts), GitHub repositories, issues, pull requests and commits, and any public `https` web page. To load a preview, Orbit checks with Cloudflare, or AliDNS if Cloudflare does not answer, that the site's addresses are public; the resolver sees the site's name, never the page or your note. Through a proxy, Orbit asks the proxy to connect by the site's name; on a fake-IP TUN network it dials the address the system gave for the site. Private or reserved addresses are always refused, and the site's TLS certificate is always checked. Private GitHub repositories load through your GitHub connection on a computer without writing to the device cache.
+Use a public `https` address without a custom port or login details. GitHub cards cover repositories, issues, pull requests and commits. Private repositories use your GitHub connection on a computer, without a disk cache.
+
+An X card can show the post, up to four uncropped photos, inline video, quoted posts, link previews, articles, community notes and activity counts.
+
+When a card loads, the site sees your network address (IP). On a computer, Orbit first asks Cloudflare whether the address is public, or AliDNS if Cloudflare doesn’t answer. These services see the domain, not the page or your note. Orbit refuses private, reserved and local addresses, unsafe redirects and invalid certificates. Behind a proxy it connects by name; in a TUN network with fake IP addresses it uses the address that the system gives for that name.
+
+Phones and tablets can’t check addresses and redirects in advance. Tap each uncached card or picture to load it, even with online fetching enabled.
 
 ## Change its size, or make it a link again
 
-On a computer, move the pointer over a card for its menu (open, copy link, switch back to a link, renew, or width controls) or drag a side handle to resize it; width is saved in the link text (such as `[Field guide|440](https://example.org/)`). On a phone or tablet, press and hold a card or tap its menu button to change width or switch back to a link.
+Point at a card on a computer, or press and hold it or tap its menu on a phone or tablet. You can open or copy the link, refresh the card, change its width or switch back to a link. With edit access, you can also drag a side handle on a computer. The width, from 320 to 800 px, is stored in the link text, as in `[Field guide|440](https://example.org/)`.
 
 ## Choose how cards look
 
-Open Settings under **Writing and export** to toggle **Paste links as cards** and **Fetch link cards online**, or open **Advanced settings** for **Where link cards appear**, **Link card density**, **Default link card width**, **Link card media max height**, **Link card alignment**, **Link card color scheme**, **Link card date format**, and the eight checks under **What cards of X posts show**. Press **Customize card look** in **Link cards kept on this device** to adjust all appearance options beside a live sample card and clear the local cache.
+In **Writing and export**, set **Paste links as cards** and **Fetch link cards online**. Open **Advanced settings**:
+
+- Under **Link card appearance**, choose placement, density, default width, maximum media height, alignment, colors and date format. **What cards of X posts show** has eight switches. Default width, maximum media height, color scheme and online fetching apply only to this device.
+- Under **Link card loading and cache**, choose **Open** beside **How link cards look** to preview changes. Once cards are cached, **Clear** appears beside **Link cards kept on this device**.
 
 ## When a card stays empty
 
-Fresh vaults start with **Fetch link cards online** off, so background fetches wait until you turn it on. A pasted address becomes a link card without a network request; an uncached card waits for your press before it loads, on a computer too. On a phone or tablet, each uncached card and picture waits for your tap. Private network addresses and unsafe redirects are refused on purpose. Run **Renew the link cards of this note** to retry, or open **Find in settings** and search **Link cards don't appear** to check whether the feature is off, cards are hidden, the device is offline, the note is archived, the link is not alone on its line, or the site refused the request.
+Online fetching starts off, so press an uncached card to load it. Once fetching is on, a computer loads cards by itself as you scroll near them. If a card takes too long, choose **Retry**.
+
+Check your connection. Search [settings](settings.md#say-what-is-wrong-or-find-a-setting) for **Link cards don't appear** to check display and loading options, link placement and site refusals. Archived notes hide cards by default. Run **Renew the link cards of this note** to try again. On a phone or tablet this only marks cards for renewal; tap each to refresh it.

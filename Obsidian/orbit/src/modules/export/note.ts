@@ -528,6 +528,10 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
   }
 }
 
+export function repeatsTitle(title: string | undefined, heading: string): boolean {
+  return !!title && normalizeAnchorKey(heading) === normalizeAnchorKey(title);
+}
+
 export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): Promise<FromNoteResult> {
   const omissions = new OmissionLog();
   let propMap: Record<string, unknown> = {};
@@ -595,11 +599,9 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
   const subject = asString(propMap["subject"]);
   const keywords = asStringList(propMap["keywords"]);
 
-  if (title && blocks.length > 0) {
-    const first = blocks[0]!;
-    if (first.is === "heading" && first.level === 1 && normalizeAnchorKey(stillTextToPlain(first.content)) === normalizeAnchorKey(title)) {
-      blocks.shift();
-    }
+  const first = blocks[0];
+  if (first?.is === "heading" && first.level === 1 && repeatsTitle(title, stillTextToPlain(first.content))) {
+    blocks.shift();
   }
 
   const meta: StillMeta = {

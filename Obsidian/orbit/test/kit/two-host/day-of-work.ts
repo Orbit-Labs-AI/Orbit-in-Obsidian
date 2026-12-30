@@ -1,4 +1,4 @@
-import { describeAuthor, peerOf, peersOf, samePeerAuthor } from "./identity.ts";
+import { describeAuthor, peerOf, peersOf, samePeerAuthor, sharedLineError } from "./identity.ts";
 import type {
   Capability, DayAction, JourneyOrder, Look, NamedCheck, Plan, Report, Side, Step, UnprovenGap, VaultFileEntry
 } from "./types.ts";
@@ -431,14 +431,21 @@ export function evaluateDayOfWork(plan: Plan, reports: Record<Side, Report>): { 
     }
     if (authDiff) break;
   }
-  const noteAuthorGap = findGap(reports, "note-authorship");
-  if (!authDiff && noteAuthorGap) authUnproven ||= noteAuthorGap.reason;
+  if (!authDiff && reports.mini.adapter === "orbit") {
+    for (const action of actions) {
+      if (action.kind !== "edit-note" && action.kind !== "new-note") continue;
+      authDiff = sharedLineError(reports.mini, action.path!, action.words!, plan.people[action.side], action.id);
+      if (authDiff) break;
+    }
+  }
   checks.push(
     authDiff
       ? fail("authorship", authDiff)
       : authUnproven
         ? unproven("authorship", authUnproven)
-        : pass("authorship", "all tasks, decisions, and comments had the right author on both Macs")
+        : pass("authorship", reports.mini.adapter === "orbit"
+          ? "git blame credited every edited and new note line to its writer; tasks, decisions, and comments had the right authors on both Macs"
+          : "all tasks, decisions, and comments had the right author on both Macs")
   );
 
 

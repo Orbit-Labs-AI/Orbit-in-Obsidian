@@ -2,6 +2,7 @@ import { deepEqual, doesNotMatch, equal, match, ok, rejects } from "node:assert/
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { accountsPart, choose, listModels, localInfo, localSearch, manageLocal, modelModule, status } from "../../../src/contracts/model.ts";
+import { searchView } from "../../../src/contracts/search.ts";
 import { localEmbeddings, workers } from "../../../src/contracts/services.ts";
 import { dialogs, offer, Orbit, Refusal, type Draw, type Given } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -135,6 +136,103 @@ test("the desktop Model and accounts row opens the consent sheet by a real butto
   deepEqual(state.requests, []);
 });
 
+async function firstSearch(t: TestContext, local: ReturnType<typeof fixture>["local"]) {
+  const dom = domHost(), doc = dom.win.document;
+  const opened: string[] = [];
+  const ui = {
+    host: dom.host, here: dom.ground,
+    stay: (signal: AbortSignal) => s.here.orbit.stay(s.me(), signal),
+    async open(what: Given<Draw>, input = {}) {
+      opened.push(what.id);
+      const life = new AbortController(), { signal } = life, stay = ui.stay(signal);
+      const ready = Promise.withResolvers<Draw>(), el = doc.createElement("div");
+      stay.items(what.to, items => {
+        const item = items.find(one => one.id === what.id);
+        if (item) void item.load().then(ready.resolve, ready.reject);
+      });
+      const draw = await ready.promise;
+      doc.body.append(el);
+      const close = () => { life.abort(); el.remove(); };
+      t.after(close);
+      await draw({ el, signal, host: dom.host, input, title() {}, close, pressed: () => s.here.orbit.press() }, stay);
+    },
+  } as Screens;
+  const s = await openSenses(t, { local, notes, ui });
+  t.after(() => dom.dispose());
+  const settle = async () => { await s.pass(500); dom.clock.pass(0); await s.pass(500); dom.flushFrames(); };
+  const button = (label: string) => [...doc.querySelectorAll("button")].find(one => one.textContent?.includes(label));
+  const click = async (label: string) => {
+    const target = button(label);
+    ok(target, `Expected ${label} in ${doc.body.textContent}`);
+    target.click();
+    await settle();
+  };
+  await s.look({ words: "whale", meaning: true });
+  deepEqual(opened, []);
+  await s.soon(ui.open(searchView, {}));
+  await settle();
+  const field = doc.querySelector<HTMLInputElement>(".orbit-page-find input");
+  ok(field);
+  const checkScope = async (label: string) => {
+    await click(label);
+    match(doc.querySelector(".orbit-popover")?.textContent ?? "", /DOCX.*50 MB/);
+    dom.pressKey("Escape");
+    await settle();
+    ok(!doc.querySelector(".orbit-popover"));
+  };
+  ok(!button(localSearch.name.en));
+  await checkScope("What can I find in attachments?");
+  field.value = "whale";
+  field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+  await settle();
+  const wordsStillWork = () => {
+    equal(doc.querySelector<HTMLInputElement>(".orbit-page-find input")?.value, "whale");
+    match(doc.querySelector(".orbit-search .orbit-list-line")?.textContent ?? "", /Note/);
+  };
+  await checkScope("Searched 1 note");
+  wordsStillWork();
+  deepEqual(opened, [searchView.id]);
+  return { s, dom, doc, opened, button, click, wordsStillWork };
+}
+
+test("attachment scope stays available before and after typing; local setup keeps the query on cancel and installs once after agreement", tags, async t => {
+  const { local, state } = fixture();
+  const { s, dom, doc, opened, button, click, wordsStillWork } = await firstSearch(t, local);
+  deepEqual(state.requests, []);
+  await click(localSearch.name.en);
+  deepEqual(opened, [searchView.id, localSearch.id]);
+  deepEqual(state.requests, []);
+  match(doc.body.textContent ?? "", /Apache 2\.0/);
+  await click("Cancel");
+  wordsStillWork();
+  ok(button("Searched 1 note"));
+  await click(localSearch.name.en);
+  state.license = "unknown";
+  await click("Check size on Hugging Face");
+  wordsStillWork();
+  state.license = "apache-2.0";
+  const free = state.free;
+  state.free = 0;
+  await click("Retry");
+  match(doc.body.textContent ?? "", /Free another/);
+  await click("Agree and download");
+  deepEqual(state.requests, ["details", "details"]);
+  wordsStillWork();
+  state.free = free;
+  await click("Check again");
+  deepEqual(state.requests, ["details", "details", "details"]);
+  deepEqual(state.prompts, []);
+  await click("Agree and download");
+  equal((await s.made()).here, true);
+  await click("Close");
+  wordsStillWork();
+  ok(!button(localSearch.name.en));
+  deepEqual(state.requests, ["details", "details", "details", "weights:0"]);
+  equal(state.order.filter(step => step === "publish").length, 1);
+  deepEqual(s.sent(), []);
+  deepEqual(dom.errors, []);
+});
+
 test("Stop in the local search dialog aborts the pending download and discards it without reporting a problem", tags, async t => {
   const { local, state } = fixture(), dom = domHost(), life = new AbortController(), { signal } = life;
   state.present = false;
@@ -184,7 +282,8 @@ test("Stop in the local search dialog aborts the pending download and discards i
 test("a blocked cache leaves accounts, explicit server choices and literal search usable", tags, async t => {
   const { local, state } = fixture();
   state.blocked = true;
-  const s = await openSenses(t, { local, notes });
+  const { s, button } = await firstSearch(t, local);
+  ok(!button(localSearch.name.en));
   const key = await s.add();
   const info = (await s.soon(s.me().call(localInfo, {}))).out;
   equal(info.supported, false);
@@ -614,8 +713,10 @@ test("the local row names the remote model search uses when there is no llama.cp
   const { box, opened } = await accounts(t, s);
   const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-state, .orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
   ok(row, box.textContent ?? "");
-  match(row.textContent ?? "", /search by meaning uses/i);
-  doesNotMatch(row.textContent ?? "", /search goes by words/i);
+  const { choice } = (await s.soon(s.me().call(status, options))).out;
+  ok(choice);
+  ok(row.textContent?.includes(`Semantic search uses ${choice.name}.`), row.textContent ?? "");
+  doesNotMatch(row.textContent ?? "", /only keyword search is available|search goes by words/i);
   const button = row.querySelector("button");
   ok(button, "the row keeps the action that opens the local search sheet");
   button.click();

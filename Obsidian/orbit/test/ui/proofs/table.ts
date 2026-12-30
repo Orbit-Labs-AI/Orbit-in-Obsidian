@@ -320,6 +320,71 @@ export const table: readonly Proof[] = [
     await screen.rest(30);
     assert.deepEqual(await screen.run(names), ["标题", "列c", "列b", "列a"]);
   } },
+  { name: "without a page margin the selection gutter stays inside the table and does not add a scroll", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      orbit.stand("selected", (ground, life) => orbit.stock.find(part => part.declaration.id === "table")!.examples[2]!.draw(ground, life));
+    });
+    await screen.rest(100);
+    const bounds = await screen.run(() => {
+      const view = document.querySelector<HTMLElement>(".orbit-table-view")!;
+      const frame = document.querySelector("#selected")!.getBoundingClientRect();
+      return { left: view.getBoundingClientRect().left - frame.left, extra: view.scrollWidth - view.clientWidth };
+    });
+    assert.deepEqual(bounds, { left: 0, extra: 0 });
+  } },
+  { name: "the board table leaves the fold and selection in the margin and keeps title, status, person and day visible on a tablet", async run({ screen }) {
+    const show = (width: number) => {
+      orbit.clear();
+      const rows = ["Alexander Hoffmann-Lindqvist", "AlphainO 长江口海岸候鸟手册校对助手"].map((who, i) => ({ id: String(i), who }));
+      const chosen = orbit.state<ReadonlySet<string>>(new Set());
+      const word = (value: string) => orbit.h(orbit.EditableWord, { name: ["值", "Value"], value: [value, value], change: { turn() {} } });
+      orbit.stand("board-table", () => orbit.table({
+        label: ["行", "Rows"], empty: ["没有", "None"], place: "board-table", rows, id: row => row.id, name: () => "Deliver the first edition of the shorebird handbook", parent: row => row.id === "0" ? null : "0",
+        sign: () => orbit.h(orbit.StateMark, { state: "todo", words: "none" }), chosen,
+        facts: [
+          { id: "status", name: ["状态", "Status"], width: 150, draw: () => word("Todo") },
+          { id: "who", name: ["负责人", "Assignee"], width: 132, draw: row => word(row.who) },
+          { id: "due", name: ["截止", "Due date"], width: 136, end: true, draw: () => word("1 day overdue") },
+          ...["priority", "project", "waits"].map(id => ({ id, name: ["其他", id] as const, width: 144, draw: () => word("Long enough to take up the column") })),
+        ], onOpen() {},
+      }), `width:${width}px;height:500px;margin-left:36px`);
+    };
+    await screen.size(700, 800);
+    await screen.run(show, 624);
+    await screen.rest(100);
+    const margin = await screen.run(() => {
+      const box = (selector: string) => {
+        const el = document.querySelector(selector);
+        if (!el) throw new Error(`${selector} missing: ${orbit.errors.slice(0, 3).join("; ")}`);
+        return el.getBoundingClientRect();
+      };
+      const pick = box(".orbit-table .orbit-stem-pick"), fold = box(".orbit-table .orbit-stem-fold"), sign = box(".orbit-table .orbit-stem-sign");
+      return { gap: sign.left - fold.right, pick: pick.width >= 16 && fold.width >= 16 && pick.left >= box(".orbit-table-view").left && pick.right <= fold.left };
+    });
+    await screen.click(await screen.at(".orbit-table .orbit-stem-pick"));
+    await screen.rest(30);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-table-line[data-id="0"]')?.getAttribute("aria-selected")), "true");
+    await screen.click(await screen.at(".orbit-table .orbit-stem-fold"));
+    await screen.rest(30);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-table-line[data-id="0"]')?.getAttribute("aria-expanded")), "false");
+    await screen.size(768, 900, true);
+    await screen.run(show, 696);
+    await screen.rest(120);
+    const finger = await screen.run(() => {
+      const view = document.querySelector(".orbit-table-view")!.getBoundingClientRect(), due = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="due"]')!, person = document.querySelector<HTMLElement>('.orbit-table-cell[data-fact="who"]')!, word = person.querySelector<HTMLElement>(".orbit-editable-word")!;
+      const row = person.closest(".orbit-table-line")!, bounds = row.getBoundingClientRect(), title = row.querySelector(".orbit-table-title")!.getBoundingClientRect();
+      return {
+        day: due.getBoundingClientRect().right <= view.right + 1 && due.scrollWidth <= due.clientWidth,
+        status: document.querySelector('.orbit-table-cell[data-fact="status"]')!.getBoundingClientRect().width,
+        ellipsis: word.scrollWidth > word.clientWidth && getComputedStyle(word).textOverflow === "ellipsis" && getComputedStyle(word).overflowX !== "visible",
+        person: word.getBoundingClientRect().height,
+        target: document.querySelector('.orbit-table-cell[data-fact="status"] .orbit-editable-word')!.getBoundingClientRect().width,
+        over: Math.max(title.bottom, word.getBoundingClientRect().bottom) - bounds.bottom,
+      };
+    });
+    assert.ok(margin.gap >= 0 && margin.gap <= 4 && margin.pick && finger.day && finger.status < 100 && finger.ellipsis && finger.person >= 44 && finger.target >= 44 && finger.over <= 1, JSON.stringify({ margin, finger }));
+  } },
   { name: "on a tablet a finger sees no acts column at rest, a row is one line high, and a held row opens its acts", async run({ screen }) {
     await screen.size(768, 1000, true);
     await screen.run(() => {

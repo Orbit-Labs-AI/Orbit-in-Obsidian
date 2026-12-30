@@ -9,7 +9,8 @@ import {
   ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount,   screens, sentence, state, toast, UnfoldingAction,
   WritingField, type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, type StayedKey, type StayedReason } from "./shared.ts";
+import { liveReports } from "./history.ts";
+import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, undoFeedback } from "./shared.ts";
 import {
   agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
   hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
@@ -36,8 +37,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
   const trouble = state<Words | null>(null);
   const guardTick = state(0);
   const toggling = state(false);
-  const stayed = state<ReadonlyMap<StayedKey, StayedReason>>(new Map());
-  const undoSummary = state<Words | null>(null);
+  const feedback = undoFeedback(surface, () => options.plan.value ? [options.plan.value] : []);
   const boxes = new Map<number, State<boolean>>();
 
   let lastFingerprint = "";
@@ -284,7 +284,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
           text: trouble.value,
           onDismiss: () => { trouble.value = null; },
         }),
-        drawPlanReportBody(surface, plan, options.operations.value, options.approvals.value, stayed, undoSummary, trouble),
+        drawPlanReportBody(surface, plan, options.operations.value, options.approvals.value, feedback, trouble),
       ];
     }
 
@@ -405,7 +405,8 @@ export function drawPlanDialog(
       const rules = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
       const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
-      const current = derived(() => rows.value[0]);
+      const reports = liveReports(surface, rows, modules);
+      const current = derived(() => reports.value[0]);
 
       const drawCard = renderQuestionCard(surface, {
         plan: current,

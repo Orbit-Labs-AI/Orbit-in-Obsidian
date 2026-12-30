@@ -2,11 +2,12 @@ import { accountStates, checkAccount, connecting, deleteAccount, listAccounts as
 import { openSettings } from "../../contracts/config.ts";
 import { piCompany, piModelOf, piProvider, programPaths } from "../../contracts/crew.ts";
 import {
-  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, localInfo, localSearch, longestAnswer, manageLocal, monthLimit, reading, spending, status,
+  checkServer, choose, chooseAccount, choosing, createServer, listAccounts, listModels, listUsage, localInfo, localSearch, longestAnswer, manageLocal, monthLimit, reading, serverSetup, spending, status,
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Look, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
 import type { Server } from "./own.ts";
 import { levelName } from "../../shared/model/levels.ts";
+import { isOwn } from "../../shared/model/server.ts";
 import { money } from "./words.ts";
 import { modelSize, type LocalPanel } from "./dialogs.ts";
 import { localId } from "./local.ts";
@@ -24,11 +25,12 @@ export interface Known {
 type Payer = Known["payers"]["accounts"][number];
 
 const called = (name: string): Words => ({ zh: name, en: name });
-const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
+const connectName = { zh: "连接账号", en: "Connect an account" };
+const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: connectName, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
 const retype = (account: string): Press => ({ opens: newKey, input: { account }, name: { zh: "更换密钥", en: "Enter another key" }, icon: "key-round" });
 const check = (account: string): Press => ({ by: checkAccount, input: { account }, name: { zh: "重新检查", en: "Check again" }, icon: "refresh-cw" });
-const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改上限", en: "Change the limit" } });
+const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改限额", en: "Change limit" } });
 const openPi = (name: Words): Press => ({ by: openSettings, input: { page: "agents", setting: programPaths.id }, name });
 const usePi = openPi({ zh: "使用 Pi 订阅", en: "Use a Pi subscription" });
 const checkPi = openPi({ zh: "打开 Pi 设置", en: "Open Pi settings" });
@@ -64,15 +66,15 @@ const matters: Readonly<Record<string, Words>> = {
 const cannot: Words = { zh: "所选模型暂时不能回答", en: "The chosen model can't answer now" };
 
 /** Whether the agents can answer, and if not, why and what mends it. */
-function stateOf({ now: { choice, blocked, signIn }, kept, payers, models }: Known, offerPi = false): Extract<Line, { kind: "state" }> {
+function stateOf(known: Known, offerPi: boolean, canChooseWithoutAccount: boolean): Extract<Line, { kind: "state" }> {
+  const { now: { choice, blocked, signIn }, kept, payers, models } = known;
   const state = (tone: "good" | "warn" | "off", name: Words, says: Words, ...ways: readonly Press[]) => ({ kind: "state", id: "model.state", tone, name, says, ...(ways[0] && { act: ways[0], or: ways.slice(1) }) }) as const;
-  const hasPlan = payers.accounts.some(one => one.provider.startsWith("pi-") && one.state === "ready");
-  if (kept.blocked && !signIn && !hasPlan) return state("off", unready, kept.blocked.says);
+  if (kept.blocked && !signIn && !canChooseWithoutAccount) return state("off", unready, kept.blocked.says);
   const provider = models.models.find(({ chosen }) => chosen)?.provider, there = payers.accounts.filter(one => one.provider === provider);
   const used = there.find(({ inUse }) => inUse), others = there.filter(one => one !== used && one.state === "ready").slice(0, FEW).map(payWith);
   const wrong = (says: Words, ...ways: readonly Press[]) => state("warn", matters[blocked!.why] ?? cannot, says, ...ways);
   const hasApi = kept.accounts.some(({ state }) => state !== "leaving"), chosenPi = !!piModelOf(choice?.model);
-  if (!hasApi && !hasPlan && !chosenPi) return blocked?.why === "account-gone" ? wrong(blocked.says, connect())
+  if (!hasApi && !canChooseWithoutAccount && !chosenPi) return blocked?.why === "account-gone" ? wrong(blocked.says, connect())
     : offerPi
       ? state("warn", { zh: "尚未连接模型账号", en: "No model account connected yet" }, { zh: "连接模型服务商的账号，或使用你在 Pi 中登录的订阅，AlphainO 就能回答提问。", en: "AlphainO can answer once you connect an account at a model provider, or use a subscription you have signed in to in Pi." }, connect(), usePi)
       : state("warn", { zh: "尚未连接模型账号", en: "No model account connected yet" }, { zh: "连接一个模型服务商的账号后，你的 Agent 才能回答提问。", en: "Your agents can answer once an account at a model provider is connected." }, connect());
@@ -146,10 +148,10 @@ function modelRows({ now: { choice, terms, blocked, signIn }, payers, models, us
       act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } },
     });
   }
-  if (usage.lines.length) row("model.spent", { zh: "本月用量", en: "Use of this month" }, {
+  if (usage.lines.length) row("model.spent", spending.name, {
     zh: "Orbit 按公开价格估算的费用，只包括这台设备。实际费用以服务商的账单为准。",
     en: "What this device has spent, as Orbit estimates it from published prices. The bill of the provider is what counts.",
-  }, { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "Use of this month" } } });
+  }, { words: money(usage.cost), act: { opens: spending, input: {}, name: spending.name } });
   return rows;
 }
 
@@ -169,10 +171,40 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
   };
 }
 
+const addServer: Line = {
+  kind: "row", id: "model.add-server", name: { zh: "自己的模型服务", en: "Your own model server" },
+  what: {
+    zh: "地址只保存在这台设备上，保存时不会连接服务器。点“检查”可查询模型列表。",
+    en: "Saving an address keeps it on this device without contacting the server. Select Check to request its model list.",
+  },
+  control: { words: { zh: "添加", en: "Add" }, act: { opens: serverSetup, input: {}, name: createServer.name, icon: "plus" } },
+};
+
+function serverRow({ key: server, name, address, checked, trouble, models }: Server): Line {
+  const input = { server }, count = models.length;
+  const state = trouble === "unreachable" ? { zh: "无法连接", en: "Unreachable" }
+    : trouble === "refused" ? { zh: "服务拒绝了检查请求", en: "Check refused" }
+    : trouble === "no-list" ? { zh: "未返回模型列表", en: "No model list returned" }
+    : checked === null ? { zh: "尚未检查", en: "Not checked" }
+    : { zh: `${count} 个模型`, en: `${count} ${count === 1 ? "model" : "models"}` };
+  return {
+    kind: "item", id: server, name: called(name),
+    beside: { zh: `${state.zh}，${address}`, en: `${state.en}, ${address}` },
+    ...trouble && { waits: true },
+    acts: [
+      { by: checkServer, input, name: { zh: "检查", en: "Check" }, icon: "refresh-cw" },
+      { opens: serverSetup, input, name: { zh: "编辑", en: "Edit" }, icon: "pencil" },
+      { opens: serverSetup, input: { server, remove: true }, name: { zh: "移除", en: "Remove" }, icon: "trash-2" },
+    ],
+  };
+}
+
 export function linesOf(known: Known, offerPi = false): readonly Line[] {
-  const state = stateOf(known, offerPi), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one])), rows = modelRows(known);
-  const hasPlan = known.payers.accounts.some(one => one.provider.startsWith("pi-") && one.state === "ready");
-  if (blocked && !known.now.signIn && !hasPlan) return [state];
+  const canChooseWithoutAccount = known.payers.accounts.some(one => one.provider.startsWith("pi-") && one.state === "ready")
+    || known.models.models.some(one => isOwn(one.provider) && !one.blocked);
+  const state = stateOf(known, offerPi, canChooseWithoutAccount), { accounts, blocked } = known.kept;
+  if (blocked && !known.now.signIn && !canChooseWithoutAccount) return [state];
+  const payers = new Map(known.payers.accounts.map(one => [one.account as string, one])), rows = modelRows(known);
   const isOffered = !!state.act && "opens" in state.act && state.act.opens === connecting;
   return [
     state,
@@ -181,8 +213,10 @@ export function linesOf(known: Known, offerPi = false): readonly Line[] {
       zh: "密钥只保存在这台设备的钥匙串中，不写入仓库，也不会同步到其他设备。", en: "The keys stay in the keychain of this device. They are never written into the vault and are not synced.",
     } } as const, ...accounts.map(one => rowOf(one, payers.get(one.account)))] : [],
     ...isOffered || blocked ? [] : [{
-      kind: "row", id: "model.connect", name: { zh: "添加账号", en: "Add an account" },
-      what: { zh: "连接另一个模型服务商，或同一服务商的另一个账号。提问只使用所选的付费账号。", en: "Connects another model provider, or another account at the same one. Questions use only the account chosen to pay." },
+      kind: "row", id: "model.connect", name: accounts.length ? { zh: "添加账号", en: "Add an account" } : connectName,
+      what: accounts.length
+        ? { zh: "连接另一个模型服务商，或同一服务商的另一个账号。提问只使用所选的付费账号。", en: "Connects another model provider, or another account at the same one. Questions use only the account chosen to pay." }
+        : { zh: "选择服务商并填写 API 密钥即可连接账号。", en: "Select a provider and enter its API key to connect an account." },
       control: { words: { zh: "连接", en: "Connect" }, act: connect() },
     } as const],
   ];
@@ -190,7 +224,7 @@ export function linesOf(known: Known, offerPi = false): readonly Line[] {
 
 type SearchWork = "vectors" | "ranking";
 export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
-  const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
+  const zh = work === "vectors" ? "语义搜索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
   const input = { work }, id = "model." + work;
   const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
   if (!choice) return {
@@ -226,13 +260,13 @@ const offer = (size: string, program?: { readonly name: string; readonly licence
 function localLine(panel: LocalPanel, vectors?: Out<typeof status>): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), seen = panel.seen.peek();
   const whole = seen ? seen.bytes + (seen.program?.bytes ?? 0) : undefined;
-  const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
+  const name = { zh: "语义搜索：EmbeddingGemma 2（本机）", en: "Semantic search: EmbeddingGemma 2 (local)" };
   const says = progress && whole ? called(`${modelSize(progress.received)} / ${modelSize(whole)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
     : info && !info.supported ? vectors?.choice && vectors.choice.model !== localId
-      ? { zh: `这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建；语义检索当前使用 ${vectors.choice.name}。`, en: `This device has no llama.cpp and Orbit has no official build for this system; search by meaning uses ${vectors.choice.name}.` }
-      : { zh: "这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建，搜索只按文字查找。", en: "This device has no llama.cpp and Orbit has no official build for this system, so search goes by words." }
+      ? { zh: `这台设备未安装 llama.cpp，Orbit 也没有适用于此系统的官方构建。语义搜索当前使用 ${vectors.choice.name}。`, en: `This device has no llama.cpp and Orbit has no official build for this system. Semantic search uses ${vectors.choice.name}.` }
+      : { zh: "这台设备未安装 llama.cpp，Orbit 也没有适用于此系统的官方构建。当前仅支持关键词搜索。", en: "This device has no llama.cpp and Orbit has no official build for this system. Only keyword search is available." }
     : whole !== undefined ? offer(modelSize(whole), seen?.program)
     : offer("310 MB");
   const act: Press = {
@@ -254,15 +288,17 @@ export const drawAccounts = (ownServers: (look: Look) => readonly Server[], pane
   const draw = () => {
     if (!names.every(one => one in known)) return;
     const ready = known as unknown as Known, lines = linesOf(ready, canUsePi());
+    const desktop = stay.deviceKind === "computer" && !stay.by.agent && stay.by.person === stay.me;
+    const servers = desktop ? ownServers(stay) : [];
     const google = ready.payers.accounts.some(one => one.provider === "google");
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
       if (!now || now.blocked?.why === "not-on-phone") return [];
-      const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
+      const own = servers.some(server => server.models.some(model => model.work === work));
       const option = now.choice?.model === localId ? { ...now, choice: null } : now;
       return google || own || option.choice ? [searchAction(work, option)] : [];
     });
-    show([...lines, ...panel ? [localLine(panel, search.get("vectors"))] : [], ...controls]);
+    show([...lines, ...servers.map(serverRow), ...desktop ? [addServer] : [], ...panel ? [localLine(panel, search.get("vectors"))] : [], ...controls]);
   };
   for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
     search.set(work, value);

@@ -16,6 +16,8 @@ On a computer, **Start team setup** in Team settings checks for an existing rost
 
 Only the super administrator appoints or removes maintainers. Verified maintainers can change team settings, protection rules, the signer list and approved builds. Members can still change their own personal and device settings. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
 
+On a computer using Git, a verified maintainer can open **Team plugin builds** in Team settings. The confirmation lists the plugin ID and file digests. Only the final press calls `guard.approve-build` to replace or remove an approval. Neither action installs or uninstalls the plugin.
+
 Before applying a synced change to a roster, protected path, exception, approved build, team setting or lock, Orbit checks the device signature and the writer’s authority at the time. A verified Git roster takes precedence. If a check fails, the previous accepted value stays in effect. **Team**, under **Advanced**, shows the claimed author and the change Orbit refused, not its value.
 
 When **Enforce folder edit rules** is on in a team vault, arriving Git changes are also checked in `coming` against the rules that stood at each commit (replayed from that commit’s verified `Orbit-Ob/log/` tree, never commit timestamps) and against proven authorship (a device-signed Orbit push attestation bound to the commit parent and blob OIDs, or a verified SSH commit signature; never a raw Git email address). Unknown authors are shown as unknown and held only where a rule names people or locks the place. Unauthorized arriving edits, deletions and both ends of a restricted move stay held on disk without overwriting local text until someone who looks after the place compares them on the Sync page and takes them back or keeps them (recording a signed approval so every device converges). Solo vaults and teams with enforcement off never hold incoming changes for edit rules.
@@ -47,6 +49,8 @@ In “Files”, add vault-relative paths to “Excluded folders” (`document.ex
 ## Get a file back
 
 Orbit keeps the whole file on this device for 30 days before replacing it or merging other changes into your save. Saving only your own typing needs no copy, even when this space is full. No carrier takes these copies. If the device is full or the copies would exceed 512 MiB or 20,000 versions, the file stays as it is. Free space on the device or wait for older versions to expire. Expired versions are removed on the next listing or successful save. If the clock jumps by more than 30 days, nothing expires on that check. Copies dated in the future or implausibly far in the past get a fresh date.
+
+In **Maintenance** under **Local file copies**, choose **Browse**, then **Show copies**. Filter a page by path, or move to older copies. Opening a copy shows text when available, never rendered Markdown or embedded resources. **Restore** asks for confirmation of the path and version before restoring the complete file.
 
 Only a person can use these operations, each with a fresh confirmation:
 

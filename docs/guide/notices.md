@@ -2,35 +2,35 @@
 
 English | [简体中文](notices.zh-CN.md)
 
-When Obsidian is not in front, Orbit uses system banners to tell you what waits in your inbox, telling each matter once. When Obsidian is in front, Orbit shows a short notice inside the window instead, and stays silent if you already have that item or the inbox open. Every entry stays in your inbox either way.
+Orbit uses system banners when Obsidian is in the background on a computer. In the foreground, it shows a notice with an **Open** button instead, unless you’re already looking at the item or inbox. You can always check [your inbox](waiting.md) without a banner.
 
 ## Switch banners on, and test them
 
-On a computer, open Orbit in Obsidian inside Obsidian's settings and go to **Notifications**. **System banners** defaults to **Banners without the text**.
+On a computer, open Settings → Orbit in Obsidian → **Notifications**. **System banners** defaults to **Banners without the text**. The first time Orbit runs here, existing items count as already announced.
 
-1. Press **Send a test banner** under **Try a banner**, or run **Send a test banner** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). If the system has not decided yet whether Obsidian may send notifications, Orbit asks for permission first.
-2. Click the banner itself to confirm it appeared, or answer **I saw it** or **I didn’t see it** under **Try a banner**. Only your answer or click confirms visibility; if you did not see it, Orbit shows the steps for your system.
+1. In **Try a banner**, choose **Send a test banner**, or run that command from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). If permission is undecided, Orbit asks first.
+2. Click the banner or answer **I saw it** or **I didn’t see it** in settings. Only your click or answer confirms visibility. If you missed it, Orbit suggests what to check.
 
-The first time Orbit runs on a device, items that already existed count as told so old entries do not arrive as banners all at once.
-
-On a phone or tablet, the operating system shows no banners for Obsidian. **Try a banner** is not shown there; Orbit tells you inside Obsidian instead.
+On phones and tablets Orbit uses notices inside Obsidian. There’s no banner test.
 
 ## Choose what may disturb you
 
-Under **Notification events** in **Notifications**, turn off any kind you do not want to hear about: **Task updates**, **New comments**, **Review requests**, or **Agent status alerts**. Items that have two versions waiting for your choice always notify you.
+Under **Notification events**, [task due reminders](waiting.md#be-reminded-in-time), **Task updates**, **New comments**, **Review requests** and **Agent status alerts** start on. In a shared vault, more switches appear, and people who manage the vault can suggest or lock them. Turning one off silences its alerts without removing inbox entries, and turning it back on won’t replay items silenced while it was off.
 
-Choose how much appears on a locked screen with **System banners** on this device: **No banners**, **Banners without the text**, or **Banners with the text**. With **Banners without the text**, a banner names the item and who acted without showing written text. Private items show only that something private waits for you, even when **Banners with the text** is selected.
+Version conflicts bypass these switches, but still follow **System banners** and **Quiet hours** and stay silent while you’re already viewing the inbox or that item. Orbit can also notify you of activity such as a completed task or pull request update, skipping your own actions and duplicate inbox notices.
 
-Under **Advanced settings**, choose **Group repeated notifications** to set the interval from 5 to 240 minutes. The default is 30 minutes. For example, if you choose 15 minutes and your agent updates the same task again after 10 minutes, you won’t see another banner. Comments in a thread always use 5 minutes.
+For a locked screen, choose **No banners**, **Banners without the text** or **Banners with the text**. Even without text, a banner can show an item’s title or note location and who acted. A private item reveals only that something private is waiting, even with text enabled.
 
-Under **Advanced settings**, set **Quiet hours** to **None**, **From 10 pm to 8 am**, or **From 7 pm to 9 am and on weekends**. During quiet hours nothing pops up; once they end, one banner summarizes what arrived while the inbox keeps collecting items as usual.
+In **Advanced settings**, **Group repeated notifications** sets how long further updates to the same task by the same agent stay quiet; the default is 30 minutes. Comments in a thread are grouped for 5 minutes. Mentions and tasks given to you get separate alerts. Orbit may wait up to 2 minutes to combine an agent’s review request with its report.
+
+**Quiet hours** follow you across devices in local time. Choose **None** (default), **From 10 pm to 8 am** or **From 7 pm to 9 am and on weekends**. The inbox keeps collecting items. Orbit pauses notifications and summarizes what arrived when quiet hours end.
 
 ## When no banner comes
 
-If the system refuses a banner, Orbit shows a notice inside Obsidian explaining why and what to check, leaving every item in the inbox.
+If the system refuses a banner, Orbit explains why inside Obsidian. Choose **Open the notification settings of the system** if offered, or check manually.
 
-- On macOS, open System Settings → Notifications → Obsidian, turn on Allow notifications, choose Banners, and check Focus.
-- On Windows, open Settings → System → Notifications, enable Obsidian, and check Do not disturb.
-- On Linux, allow Obsidian in your system notification settings and check Do not disturb; Linux has no shared settings page to open directly.
+- On macOS, open System Settings → Notifications → Obsidian. Allow notifications, choose Banners and check Focus.
+- On Windows, open Settings → System → Notifications. Enable Obsidian and check Do not disturb.
+- On Linux, allow Obsidian in your system’s notification settings and check Do not disturb. There’s no single Linux settings page Orbit can open.
 
-After you allow notifications, run **Send a test banner** again. Once a banner works on this device, Orbit clears the refusal state and sends what could not be shown earlier.
+Run **Send a test banner** again. Once banners work, Orbit clears the refusal and summarizes missed items.

@@ -1,5 +1,5 @@
 import { noteTitle as pageName, withoutMarkdownExtension } from "../../shared/path.ts";
-import type { StartupEntry } from "../../contracts/layout.ts";
+import type { LayoutHost, StartupEntry } from "../../contracts/layout.ts";
 import type { ViewData } from "../../kernel/index.ts";
 import { viewType, type SketchPanel, type SketchSide, type Words } from "../../ui/index.ts";
 import { isObj, leafType, walkTree } from "./workspace.ts";
@@ -19,12 +19,20 @@ export interface Naming {
   readonly has: (path: string) => boolean;
 }
 
+export function panelNames(views: readonly { readonly id: string; readonly data: ViewData }[], host?: LayoutHost): Naming {
+  return {
+    own: new Map(views.flatMap(view => typesOf(view).map(type => [type, { name: [view.data.name.zh, view.data.name.en] as Words, icon: view.data.icon }] as const))),
+    called: type => host?.viewName?.(type) ?? null, has: path => host?.hasNote?.(path) ?? true,
+  };
+}
+
 type Declared = { readonly id: string; readonly data: Pick<ViewData, "place" | "type" | "input"> };
 export const typesOf = ({ id, data: { type } }: Declared): readonly string[] => [viewType(id), ...(type ? [type] : [])];
 /** Orbit's own panels beside the notes. They belong to the person, whatever the team's layout says. */
 const onSide = ({ data }: Declared) => data.place === "side";
 export const sideTabs = (views: readonly Declared[]): readonly string[] => views.filter(onSide).flatMap(typesOf);
-export const defaultSideTabs = (views: readonly Declared[]) => views.filter(one => onSide(one) && (!one.data.input || one.data.input.check({}).ok)).map(typesOf);
+export const opensEmpty = (one: Declared) => !one.data.input || one.data.input.check({}).ok;
+export const defaultSideTabs = (views: readonly Declared[]) => views.filter(one => onSide(one) && opensEmpty(one)).map(typesOf);
 
 const read = (leaf: unknown): Panel => {
   const type = leafType(leaf)!, state = isObj(leaf) && isObj(leaf.state) ? leaf.state : {}, inner = isObj(state.state) ? state.state : {};

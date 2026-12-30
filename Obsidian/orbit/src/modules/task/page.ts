@@ -8,13 +8,13 @@ import { archiveFolder, inArchive } from "../../contracts/lifecycle.ts";
 import { projects } from "../../contracts/project.ts";
 import { clipboard } from "../../contracts/services.ts";
 import {
-  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, splitTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Face } from "../../contracts/ui.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
-import { addDays, localDay } from "../../shared/day.ts";
+import { addDays, daysBetween, localDay } from "../../shared/day.ts";
 import type { Refusal as GraphRefusal } from "../../shared/graph/relations.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { rankKey } from "../../shared/rank.ts";
@@ -24,7 +24,8 @@ import { accepted, acceptorOf } from "../../shared/held.ts";
 import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
-import { report } from "./read.ts";
+import { report, shownPeople } from "./read.ts";
+import { splitSteps } from "./checkbox.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -61,7 +62,7 @@ const says = {
   orphan: { zh: "它的上级任务“{name}”已删除，所以它现在在最上层。", en: "Its parent “{name}” was deleted, so it now stands at the top level." }, orphanBelow: { zh: "它的上级任务“{name}”已删除，所以它现在归到“{up}”下面。", en: "Its parent “{name}” was deleted, so it now stands below “{up}”." },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
-  due: { zh: "{day}截止", en: "due {day}" }, finishedOn: { zh: "{day}完成", en: "finished {day}" }, canceledOn: { zh: "{day}取消", en: "canceled {day}" },
+  due: { zh: "{day}", en: "{day}" }, finishedOn: { zh: "{day}完成", en: "finished {day}" }, canceledOn: { zh: "{day}取消", en: "canceled {day}" },
   isArchived: { zh: "已归档，不再出现在列表里。", en: "Archived: it no longer stands in the lists." },
   overdue: { zh: "已逾期 {days} 天。", en: "{days} days overdue." }, late: { zh: "已逾期 1 天。", en: "1 day overdue." },
   waits: { zh: "等“{name}”完成后才能继续。", en: "It waits until {name} is finished." },
@@ -187,7 +188,6 @@ const actionOf: Readonly<Record<string, TaskAction>> = {
   title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", repeat: "repeat", prerequisites: "update", related: "update", files: "update",
   project: "move", parent: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", subtasks: "attach",
 };
-const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
 function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, overdue: boolean, again: boolean): Line[] {
   const lines: Line[] = [], waits = closed(row) ? [] : index.waiting(row.key), solo = work.context.workspace.kind === "solo";
@@ -311,6 +311,7 @@ export class Source {
     const { index, stay, work } = this, row = this.find(key);
     if (!row) { const fate = stay.fate(tasks, key); return { fate: fate === "on-its-way" ? fate : "unknown" }; }
     const held = this.held(row), solo = work.context.workspace.kind === "solo", project = index.project(key), projectName = this.name(project);
+    const people = shownPeople(work, stay, row, this.#identity);
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
     const closedAt = closed(row) ? writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
@@ -334,8 +335,8 @@ export class Source {
       }),
       item: seen(row), texts: text ? { description: text } : {},
       values: {
-        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
-        prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
+        title, project: row.project, parent: row.parent, assignees: people.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
+        prerequisites, related, askedBy: people.askedBy, acceptor: acceptorOf(people), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
       path: [...project && projectName ? [{ title: projectName, item: project }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },
@@ -385,7 +386,7 @@ export class Source {
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
-      ...(closed(row) ? (() => { const at = writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { words: says.due, with: { day: { day: due } } } } : {}),
+      ...(closed(row) ? (() => { const at = writtenAt(statusStamp(row, stay.wrote(tasks, key, "status"))); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { ...!row.archived && { of: "due" }, words: says.due, with: { day: { day: due } } } } : {}),
       ...(!readOnly && status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(!damaged(row) && may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
   }
@@ -538,8 +539,14 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
       return () => { over = true; stop(); };
     },
     parts: {
-      subtasks: rows((row, source, readOnly) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
-        source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
+      subtasks: {
+        ...rows((row, source, readOnly) => inOrder((source.index.children.get(row.key) ?? []).map(key => source.index.rows.get(key)!)).map(child =>
+          source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
+        split: {
+          name: splitTask.name, field: "description", limit: limits.members, steps: splitSteps,
+          act: (parent, into) => act(splitTask, { task: parent.key as TaskKey, into: [...into] }, [parent.revision]),
+        },
+      },
       prerequisites: rows((row, source, readOnly) => row.prerequisites.map(key => source.other(key, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}, readOnly))),
       dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
       related: rows((row, source, readOnly) => source.work.sources.related(row.key, source.stay, source.index.related.get(row.key)).map(key => source.other(key, !readOnly && row.related.includes(key) && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key] } } }, []) } } : {}, readOnly))),

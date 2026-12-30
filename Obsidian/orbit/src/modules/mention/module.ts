@@ -8,6 +8,7 @@ import { conversion } from "./convert/index.ts";
 import { mentionPart } from "./convert/part.ts";
 import type { FieldBox } from "./box.ts";
 import { buttons } from "./buttons.ts";
+import type { Row } from "./list.ts";
 import { Names, nowhere } from "./names.ts";
 import { openAskBoxOp } from "./note-box.ts";
 import { mentionFieldOps } from "./ops.ts";
@@ -27,7 +28,7 @@ const noPanels: NotePanelsCode = { watch: () => () => undefined };
 const emptyDraw: Draw = () => undefined;
 
 export interface Front extends Review {
-  readonly list: TriggerCode<any>;
+  readonly list: TriggerCode<Row>;
   readonly card: MentionReads["open"];
   readonly askBox?: Draw;
   everyone(): string;
@@ -55,14 +56,14 @@ export const createMentionModule = (
     },
     terms: () => only.terms(),
     line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
-    send: from => paying(from.key, from.press, () => only.send(from, review)).finally(() => box?.look()),
+    send: from => (from.publish ? only.send(from, front) : paying(from.key, from.press, () => only.send(from, review))).finally(() => box?.look()),
     again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal, review)).finally(() => box?.look()),
     discard: key => only.discard(key).finally(() => box?.look()),
     unfinished: () => only.unfinished(),
   });
   const asker = asAsker(), box = front?.box(asker);
   front?.by(asker);
-  const reads = reader(() => names.peek(), front?.card, places?.look(context));
+  const reads = reader(() => names.value, front?.card, places?.look(context), front?.everyone);
   const inbox = new NoteInbox(context, team, names);
   const lint = unclearLintCode(() => names.peek(), eye => places ? places.look(eye) : nowhere, tell => names.subscribe(() => tell(null)));
   const fieldOps = mentionFieldOps(context, asAsker(front), around);

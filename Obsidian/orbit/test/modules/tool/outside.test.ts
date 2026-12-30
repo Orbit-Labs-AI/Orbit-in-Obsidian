@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
 import { test } from "node:test";
+import { packGuide } from "../../../scripts/guide-pack.ts";
 import { secrets, type Secrets } from "../../../src/contracts/services.ts";
 import {
   accesses, createAccess, declineSteps, deleteAccess, localDoor, outside, plans, skillTexts, toolModule, viewAccess, type Outside,
@@ -8,7 +10,7 @@ import {
 import { agentEntry, contract, offer, type Context } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { createLocalDoor } from "../../../src/platform/desktop/local-door.ts";
-import { bundledSkillTexts } from "../../../src/platform/skills.ts";
+import { bundledSkills } from "../../../src/platform/skills.ts";
 import { add, drive, notes, start, trash, words } from "../../kernel/review/desk.ts";
 
 function rawHttp(
@@ -39,8 +41,13 @@ function rawHttp(
 test("tool.programs secures LocalDoor, serves MCP tools, enforces link/program boundaries, and supports Outside.open", { tags: ["tool.programs"] }, async () => {
   const door = createLocalDoor();
   const guardStop = new AbortController();
-  const { port: guardPort } = await door.listen(null, async () => ({ status: 200, body: JSON.stringify({ ok: true }) }), guardStop.signal);
+  const { port: guardPort } = await door.listen(null, async (_, signal) => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    return { status: 200, body: JSON.stringify({ aborted: signal.aborted }) };
+  }, guardStop.signal);
   try {
+    const complete = await rawHttp(guardPort, { body: "{}" });
+    assert.equal(JSON.parse(complete.body).aborted, false, "finishing an MCP upload must not cancel the pending decision");
     const withOrigin = await rawHttp(guardPort, { headers: { origin: "https://evil.example" }, body: "{}" });
     assert.equal(withOrigin.status, 403);
 
@@ -76,7 +83,7 @@ test("tool.programs secures LocalDoor, serves MCP tools, enforces link/program b
         ...(s.services ?? []),
         offer(secrets, secretsSvc),
         offer(localDoor, createLocalDoor()),
-        offer(skillTexts, bundledSkillTexts),
+        offer(skillTexts, bundledSkills(packGuide(join(import.meta.dirname, "../../../../..")))),
       ],
     };
   };

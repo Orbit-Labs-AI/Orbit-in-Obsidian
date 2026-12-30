@@ -24,6 +24,7 @@ import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
 import { Places } from "./places/index.ts";
+import { noteCalls } from "./note-calls.ts";
 import { drawAskBox } from "./note-box.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
@@ -83,7 +84,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
-  const paying = new Map<string, Gesture>();
+  const paying = new Map<string, { confirm: Gesture; local?: Gesture | undefined }>();
   let port: Requests | undefined, press: Gesture | undefined;
   const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
   const models = state<readonly Model[]>([]), payers = state<readonly Payer[]>([]);
@@ -111,9 +112,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     report: error => { context.work.once("terms", "now", () => { throw error; }); },
   });
   context.hear(identityChanged, () => { told.value += 1; offers.renew(); });
-  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
+  context.defer(context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); }));
   let sent: Map<RequestKey, Route> | undefined;
-  if (stay) context.modules(() => {
+  if (stay) context.defer(context.modules(() => {
     told.value += 1;
     if (!sent && context.isOn(deliveryModule)) {
       sent = new Map();
@@ -126,7 +127,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       context.defer(stay.live(rows, {}, () => offers.renew()));
     }
     offers.renew();
-  });
+  }));
   const madeIn = (source: Key): Known | "hidden" => {
     try {
       if (source.startsWith("turn:")) return turnStanding(context, source as Key<"turn">);
@@ -171,8 +172,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer,
     create(request, seal) {
-      press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
+      const presses = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       const to = request.ask.wish.at;
+      press = to ? presses?.confirm : presses?.local ?? presses?.confirm;
       if (to) {
         const by = press;
         press = undefined;
@@ -225,20 +227,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
   }
+  const hasAgent = state(false);
   let stopPrograms: (() => void) | undefined;
-  context.modules(() => {
-    if (context.isOn(agentModule)) {
-      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
-        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
-        offers.renew();
-      }, () => { programs.value = []; });
-    } else {
-      stopPrograms?.();
-      stopPrograms = undefined;
-      programs.value = [];
-    }
-  });
-  context.defer(() => stopPrograms?.());
   let stopModels: (() => void) | undefined, stopAccounts: (() => void) | undefined, stopStatus: (() => void) | undefined;
   const stopModelReads = (): void => {
     stopModels?.();
@@ -248,7 +238,18 @@ export function wireMention(context: Context): { readonly around: Around; readon
     models.value = [];
     payers.value = [];
   };
-  context.modules(() => {
+  context.defer(context.modules(() => {
+    const active = context.isOn(agentModule);
+    if (active) {
+      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
+        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
+        offers.renew();
+      }, () => { programs.value = []; });
+    } else {
+      stopPrograms?.();
+      stopPrograms = undefined;
+      programs.value = [];
+    }
     if (context.isOn(modelModule)) {
       if (!stopModels) {
         stopModels = stay.answer(listModels, {}, answer => {
@@ -262,8 +263,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       stopModelReads();
       offers.renew();
     }
-  });
-  context.defer(stopModelReads);
+    hasAgent.value = active;
+  }));
+  context.defer(() => { stopPrograms?.(); stopModelReads(); });
   const setUp = (): void => { context.emit(settingUp, null, stay); };
   const { going, strip, lines, wishLine, line, recipientLines, underLine, scope, end } = stripOf({
     host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp,
@@ -292,8 +294,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
     extra: ({ query, note, sends, signal, inside }) => sources.menuEntries(query, note || null, sends, signal, inside.flatMap(row => row.is === "entry" ? [row.entry] : [])),
   });
-  const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
-  context.modules(() => { hasAgent.value = context.isOn(agentModule); });
+  const seen = state<{ readonly draw: Draw } | undefined>(undefined), filed = state(0);
   let unfile: (() => void) | undefined;
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
@@ -301,7 +302,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const fileOf = async (path: string): Promise<FileKey> => {
     const known = register.peek()?.keyOf(path, stay);
     if (known) return known;
-    if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+    if (team && register.peek()?.privacy(path, stay) !== "shared") throw new Refusal("private", refusals.private);
     return (await stay.call(ensureFile, { path })).out.file;
   };
   context.defer(stay.live(putAway, {}, (_, change) => {
@@ -315,7 +316,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       });
     }
   }));
+  const calls = noteCalls(stay, ui, agents, () => { void filed.value; return register.value; });
   const waiting = new Waiting({
+    calls,
     host: ui.host, me: context.me, signal: context.signal, lines, setUp,
     lacks: ({ agent, choice }) => lacks(offers.of(agent, choice.wish).peek()),
     now: () => context.now(),
@@ -350,12 +353,11 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
   let boxAsker: import("../../contracts/mention.ts").Asker | undefined;
   const askBox = drawAskBox({
-    ui, me: context.me, team, agents,
+    ui, me: context.me, team, agents, calls,
     now: () => context.now(),
     asker: () => boxAsker,
     fileOf,
     wishLine,
-    look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
   });
   context.defer(ui.host.language.subscribe(() => waiting.again()));
   return { around, names, directory, places, sources, front: {
@@ -376,12 +378,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
     by: asker => { boxAsker = asker; waiting.by(asker); },
     box: asker => createBox(stay, asker, {
       host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, lines: recipientLines, scope,
+      ...team && { chat: { agents, names, enabled: () => context.isOn(deliveryModule) } },
     }),
     line: underLine,
     confirm: confirmRequest,
-    async paying(key, gesture, work) {
+    async paying(key, gesture, work, local) {
       if (!gesture || paying.has(key)) return await work();
-      paying.set(key, gesture);
+      paying.set(key, { confirm: gesture, local });
       try { return await work(); } finally { paying.delete(key); }
     },
   } };

@@ -1,6 +1,7 @@
 import { cannot, consents, startRequest, type Agreed, type Terms } from "../../contracts/agent.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Eye, type Item, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { watchItems } from "../../shared/points.ts";
 
 type Rule = (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed;
 interface Create<Seen> { look(request: NewRequest, eye: Eye): Promise<Seen>; do(tx: Tx, request: NewRequest, seen: Seen, agreed?: boolean): unknown }
@@ -11,10 +12,9 @@ const isSame = (a: Agreed, b: Agreed) => a.model === b.model && a.thinking === b
 
 /** A request without a press. Whoever calls proves nothing by it: the agreement is looked up by the module that keeps it. */
 export function starting<Seen extends { readonly terms: Terms }>(context: Context, create: Create<Seen>) {
-  let given: readonly Item<{ readonly of: string }, Rule>[] = [];
-  context.items(consents, all => { given = all; });
+  const given = watchItems<Item<{ readonly of: string }, Rule>>(context.signal, show => context.items(consents, show));
   const itemOf = (consent: Key) => {
-    const [one, more] = given.filter(({ data }) => consent.startsWith(`${data.of}:`));
+    const [one, more] = given.now.filter(({ data }) => consent.startsWith(`${data.of}:`));
     if (!one || more) throw notAgreed();
     return one;
   };

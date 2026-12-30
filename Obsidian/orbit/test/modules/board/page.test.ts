@@ -386,6 +386,12 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       count: Number(one.querySelector(".orbit-columns-count")!.textContent),
       cards: [...one.querySelectorAll<HTMLElement>("[role=row][data-id]")].map(card => [...board.keys].find(([, key]) => key === card.dataset["id"])![0]).sort(),
     }])))
+    for (const status of ["done", "canceled"]) {
+      const strip = `.orbit-columns-strip[data-lane="${status}"]`
+      strictEqual(await screen.run((strip: string) => document.querySelector(strip + " .orbit-columns-count")?.textContent, strip), "1")
+      await screen.click(await screen.at(strip))
+      await page.until("a closed task in its swimlane", (status: string) => document.querySelector(`.orbit-columns-band-cell[data-lane="${status}"] [role=row]`), status)
+    }
     deepStrictEqual(await bands(), {
       high: { count: 2, cards: ["proof", "send"] },
       low: { count: 1, cards: ["cover"] },
@@ -525,6 +531,17 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close })
     await page.more("board.trash")
     await page.until("the trash with both, the day and who did it", (names: { parent: string; child: string }, all: number) => { const words = document.body.innerText; return document.querySelector("h2")!.innerText === "Trash" && [names.parent, names.child, "today", `${all} deleted`].every(one => words.toLowerCase().includes(one.toLowerCase())) && document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.innerText.startsWith(names.parent) }, names, all)
+    for (const width of [280, 390, 768, 1280]) {
+      await page.screen.size(width, 900, width === 390 || width === 768)
+      await page.screen.rest(60)
+      const returns = await page.screen.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
+        .filter(button => button.textContent?.trim() === "Back to the tasks")
+        .map(button => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return button.closest(".orbit-page-actions") !== null && !button.disabled && button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        }))
+      deepStrictEqual(returns, [true], `one reachable return in the header at ${width} px`)
+    }
     await page.screen.run((title: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.startsWith(title))!.setAttribute("data-try", "") }, names.parent)
     const restore = await page.screen.at("[data-try] .orbit-unfolding-action")
     await Promise.all([page.screen.click(restore), page.screen.click(restore)])
@@ -803,17 +820,23 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const head = await page.screen.run(() => { const heads = document.querySelector<HTMLElement>(".orbit-list-heads"); return { shown: heads?.hasAttribute("data-unseen") === true, text: heads?.querySelector(".orbit-list-hidden")?.textContent ?? "" } })
     ok(head.shown, "the head announces the facts below the title")
     ok(/^Below the title: .*\bStatus\b/.test(head.text), `the head says which facts have no column: "${head.text}"`)
-    const row = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => [...one.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].some(word => word.innerText.trim() === "Todo"))?.dataset.id ?? "")
-    ok(row, "no row shows the status word Todo below the title")
-    await page.until("the status word below the title", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "Todo")
-    const todo = (await page.screen.run((row: string) => { const line = document.querySelector<HTMLElement>(`[data-id="${row}"]`)!, found = [...line.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].find(one => one.innerText.trim() === "Todo")!; const box = found.getBoundingClientRect(), words = line.querySelector(".orbit-list-words")!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, below: box.top >= words.bottom - 1 } }, row))!
-    ok(todo.below, "the status word stands below the title")
-    await page.screen.click(todo)
-    await page.press("Start", ".orbit-layer")
-    await page.until("the word says In progress", (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said), row, "In progress")
-    const short = await page.screen.run((row: string) => [...board.keys].find(([, key]) => key === row)?.[0] ?? "", row)
-    ok(short, `no id for row ${row}`)
-    await page.is(short, "status", "in-progress")
+    const shown = (status: string) => page.screen.run((status: string) => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")]
+      .map(line => [...board.keys].find(([, key]) => key === line.dataset["id"])?.[0]).find(id => id && board.get(id).status === status) ?? "", status)
+    const open = await shown("todo"), short = await shown("in-progress")
+    ok(open && short, "the list shows a task to do and one in progress")
+    const row = page.key(short), below = (row: string, said: string) => [...document.querySelectorAll<HTMLElement>(`[data-id="${row}"] .orbit-list-under .orbit-editable-word`)].some(one => one.innerText.trim() === said)
+    strictEqual(await page.screen.run(below, page.key(open), "Todo"), false, "the status that every task starts with takes no line of its own")
+    await page.until("the status word below the title", below, row, "In progress")
+    const word = await page.screen.run((row: string) => {
+      const line = document.querySelector<HTMLElement>(`[data-id="${row}"]`)!, found = [...line.querySelectorAll<HTMLElement>(".orbit-list-under .orbit-editable-word")].find(one => one.innerText.trim() === "In progress")!
+      const box = found.getBoundingClientRect()
+      const under = found.closest(".orbit-list-under")!.getBoundingClientRect(), words = line.querySelector(".orbit-list-words")!.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, below: under.top >= words.bottom - 1 }
+    }, row)
+    ok(word.below, "the status word stands below the title")
+    await page.screen.click(word)
+    await page.press("Done", ".orbit-layer")
+    await page.is(short, "status", "done")
     strictEqual(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, .orbit-list, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length), 0, "no sideways scroll at 1,024 px")
   }))
 

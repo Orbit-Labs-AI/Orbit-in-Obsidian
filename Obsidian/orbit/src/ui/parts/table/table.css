@@ -5,7 +5,7 @@
 
   /* The signs to collapse hang in the margin as in a list, inside of what scrolls. */
   .orbit-table-view {
-    margin-inline-start: calc(-1 * var(--orbit-gutter));
+    margin-inline-start: calc(-1 * min(var(--orbit-gutter), var(--orbit-page-edge, 0px)));
     overflow: auto;
     overflow-anchor: none;
   }
@@ -131,7 +131,7 @@
   }
 
   .orbit-table-cell {
-    padding: 3px 8px;
+    padding-inline: 8px;
   }
 
   .orbit-table-counts,
@@ -184,21 +184,21 @@
 
   /* The box to choose hangs in the margin, as in a list: the rows keep the edge of the page without a column of their own. */
   @media (hover: hover) {
-    @container orbit (inline-size >= 860px) {
-      .orbit-table-dense[data-picks] {
-        --orbit-pick: 0px;
-      }
+    .orbit-table-dense[data-picks] {
+      --orbit-pick: 0px;
+    }
 
-      .orbit-table-dense[data-picks] .orbit-stem-pick {
-        inset-inline-start: calc(var(--orbit-gutter) - 32px);
-        inline-size: 14px;
-        block-size: 14px;
-        inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 14px) / 2);
-      }
+    .orbit-table-dense[data-picks] .orbit-stem-pick {
+      inset-inline-start: 0;
     }
   }
 
   @media (hover: none) {
+    .orbit-table-cell .orbit-editable-word {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .orbit-table-edge {
       width: 28px;
     }

@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { mock, test } from "node:test";
 import {
   clipboard, net, processes, secrets, surroundings,
-  type Clipboard, type Net, type Processes, type Secrets, type Surroundings,
+  type Clipboard, type Net, type Processes, type Surroundings,
 } from "../../../src/contracts/services.ts";
 import {
-  isSideEffectFreeRead, localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
+  accesses, createAccess, declineSteps, deleteAccess, getSteps, isSideEffectFreeRead, localDoor, outside, plans, runSteps,
+  toolModule, tools, viewAccess, type LocalDoor, type Outside,
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, collection, contract, flag, implement, offer, operation, shape, text, writes, type Context, type Json, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { drive, start, words } from "../../kernel/review/desk.ts";
+import { add, drive, fetchTitle, hang, notes, send, stamp, start, words } from "../../kernel/review/desk.ts";
+import { createFakeSecrets } from "../../kit/services/secrets.ts";
+import { ActiveWorld } from "../../kit/world/world.ts";
 
 const entries = collection({
   id: "quay.entries", feature: "quay.log", key: { id: text(80) }, fields: { text: text(200) },
@@ -91,6 +95,9 @@ function parseToolResult(res: { status: number; body: string }): McpReply {
 }
 
 async function openQuay() {
+  // The browser's SHA-256 answers from a thread. On a busy machine the clock of the test would run past every time limit meanwhile.
+  const digest = mock.method(crypto.subtle, "digest", async (_: AlgorithmIdentifier, bytes: BufferSource) =>
+    new Uint8Array(createHash("sha256").update(new Uint8Array(ArrayBuffer.isView(bytes) ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes)).digest()).buffer);
   const toolPart = modules.find(({ of }) => of === toolModule);
   assert.ok(toolPart);
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
@@ -108,10 +115,8 @@ async function openQuay() {
     open: async () => { calls.net += 1; throw new Error("unexpected net open"); },
     streams: false, online: true,
   };
-  const secretsSvc: Secrets = {
-    get: async name => name === "gh" ? "tok-1" : undefined,
-    set: async () => {},
-  };
+  const { service: secretsSvc } = createFakeSecrets();
+  await secretsSvc.set("gh", "tok-1");
   const surroundingsSvc: Surroundings = {
     platform: "mac", system: "mac", form: "computer", macKeys: true,
     app: "1.15", language: "en", dark: false, fontSize: 13, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
@@ -150,7 +155,7 @@ async function openQuay() {
     toolPart,
     quayPart,
     drive(host, ctx => { context = ctx; return {}; }),
-  ]);
+  ], "ada", new ActiveWorld());
   await device.close();
   const baseSetup = device.setup.bind(device);
   device.setup = () => {
@@ -181,12 +186,12 @@ async function openQuay() {
       agent: { id: "mcp-outside", session: "mcp:o1" }, from, signal: stop.signal, bounds: () => ({ yes: true as const }),
     })));
   const opened = await world.finish(hub.open(run, stop.signal));
-  const mcp = async (toolName: "help" | "read" | "change", args: Record<string, Json>): Promise<McpReply> => {
+  const mcp = async (toolName: "help" | "read" | "change", args: Record<string, Json>, secret = opened.secret): Promise<McpReply> => {
     const active = doorTake;
     assert.ok(active, "local door is listening");
     const res = await world.finish(active(
       {
-        headers: { authorization: `Bearer ${opened.secret}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: toolName, arguments: args } }),
       },
       context.signal,
@@ -196,7 +201,7 @@ async function openQuay() {
   const take = (operationName: string, input: Json, extra: { key?: string; dry?: boolean } = {}, way: "program" | "command-line" | "link" = "command-line") =>
     world.finish(hub.take({ way, agent: "cli-test", session: "s-o1" }, { operation: operationName, input, ...extra }, context.signal));
 
-  return { world, device, context, hub, calls, clip, take, mcp, close: async () => { stop.abort(); await device.close(); } };
+  return { world, device, context, hub, calls, clip, take, mcp, close: async () => { stop.abort(); await device.close(); digest.mock.restore(); } };
 }
 
 test("an old operation name in replaces is refused as unknown in read, take and change", { tags: ["tool.programs"] }, async () => {
@@ -287,9 +292,10 @@ test("among agent-readable read operations in real contracts, outside read refus
   assert.deepEqual(refused, [
     "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
     "forge.auto-connect", "forge.copy-link", "identity.open", "identity.open-members", "mention.open-convert",
-    "mention.open-name", "mention.show-place", "property.open", "split.open-folder-picker", "split.open-history", "transfer.open",
+    "mention.open-name", "mention.show-place", "property.open", "split.open-folder-picker", "split.open-history", "split.open-reason",
+    "transfer.open",
   ]);
-  for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info"]) {
+  for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info", "split.inspect-path"]) {
     assert.ok(readable.some(op => op.id === id && isSideEffectFreeRead(op)), `${id} must stay callable through outside read`);
   }
 });
@@ -329,6 +335,104 @@ test("outside canonical ids keep authorization, never, silent, read-only and dry
     assert.equal(readUnknown.code, "unknown");
     assert.equal([...desk.device.orbit.me.all(entries)].length, 0);
   } finally {
+    await desk.close();
+  }
+});
+
+test("a late MCP decision can be checked by plan and a retry never repeats a completed step", { tags: ["tool.programs", "tool.changes"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { orbit } = desk.device;
+    const args = { steps: [
+      { operation: record.id, input: { text: "once" } },
+      { operation: send.id, input: { id: "dispatch" } },
+    ] };
+    const first = await desk.mcp("change", args);
+    const [waiting] = orbit.me.all(plans);
+    assert.equal(waiting?.state, "waits");
+    assert.equal((first.result as { plan?: string }).plan, waiting.plan);
+    const input = { plan: waiting.plan };
+    const check = () => desk.mcp("read", { operation: getSteps.id, input });
+    assert.equal(((await check()).result as { state: string }).state, "waits");
+    assert.equal((await desk.take(getSteps.id, input)).ok, false);
+    await desk.world.run(desk.world.now + 10 * 60_000);
+    const retry = await desk.mcp("change", args);
+    assert.equal((retry.result as { plan?: string }).plan, waiting.plan);
+    await desk.world.finish(orbit.me.call(declineSteps, input, { press: orbit.press() }));
+    assert.equal(((await check()).result as { state: string }).state, "declined");
+    await desk.world.run(desk.world.now + 60_000);
+    assert.equal(((await desk.mcp("change", args)).result as { state: string }).state, "declined");
+    assert.equal([...orbit.me.all(entries)].length, 1);
+    assert.equal([...orbit.me.all(plans)].length, 1);
+
+    await desk.world.run(desk.world.now + 86_400_000);
+    const tomorrow = await desk.mcp("change", args);
+    assert.equal([...orbit.me.all(entries)].length, 2, "the same script can start at request 1 again tomorrow");
+    const next = getSteps.input.check({ plan: (tomorrow.result as { plan: string }).plan }, "input");
+    assert.notEqual(next.plan, waiting.plan);
+    await desk.world.finish(orbit.me.call(declineSteps, next, { press: orbit.press() }));
+  } finally { await desk.close(); }
+});
+
+test("disconnect after an MCP deadline stops only that program's pending change", { tags: ["tool.programs", "tool.changes"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { world, device: { orbit } } = desk;
+    const { me } = orbit;
+    const connect = async (agent: string) => {
+      const { out } = await world.finish(me.call(createAccess, { agent, name: agent }, { press: orbit.press() }));
+      const { out: { secret } } = await world.finish(me.call(viewAccess, out, { press: orbit.press() }));
+      return {
+        secret,
+        disconnect: () => world.finish(me.call(deleteAccess, out, { expect: me.get(accesses, out.access)!.$.revision, press: orbit.press() })),
+      };
+    };
+    const north = await connect("north");
+    const south = await connect("south");
+    const { out: { id } } = await world.finish(me.call(add, { title: "Unstamped" }));
+    const args = { steps: [
+      { operation: record.id, input: { text: "once per program" } },
+      { operation: stamp.id, input: { id }, expect: [me.get(notes, id)!.$.revision] },
+    ] };
+    const wait = async (secret: string) => {
+      const reply = await desk.mcp("change", args, secret);
+      const result = reply.result as { state: string; plan: string };
+      assert.equal(result.state, "waits");
+      return getSteps.input.check({ plan: result.plan }, "input");
+    };
+    const first = await wait(north.secret);
+    const other = await wait(south.secret);
+    assert.equal((await wait(north.secret)).plan, first.plan, "a retry joins the pending change");
+    await north.disconnect();
+    assert.equal(me.get(plans, first.plan)?.state, "over");
+    assert.equal(me.get(plans, other.plan)?.state, "waits");
+    await world.finish(me.call(declineSteps, other, { press: orbit.press() }));
+    await south.disconnect();
+    assert.equal(me.get(plans, other.plan)?.state, "declined");
+    await connect("north");
+    assert.equal([...me.all(plans)].length, 2, "reconnecting does not repeat a change");
+    assert.equal([...me.all(entries)].length, 2, "completed steps stay and never run twice");
+  } finally { await desk.close(); }
+});
+
+test("an MCP deadline before the first plan directs the caller to Orbit, not to retry or look up a missing ID", { tags: ["tool.programs"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { me } = desk.device.orbit;
+    const { out: { id } } = await desk.world.finish(me.call(add, { title: "Slow preview" }));
+    hang.look = () => desk.world.pause(50_000).then(() => "Revised");
+    const reply = await desk.mcp("change", { steps: [
+      { operation: fetchTitle.id, input: { id }, expect: [me.get(notes, id)!.$.revision] },
+    ] });
+    assert.equal([...me.all(plans)].length, 0);
+    const result = reply.result as { plan?: string; note: string };
+    assert.equal(result.plan, undefined);
+    assert.match(result.note, /no plan/i);
+    assert.match(result.note, /Orbit/);
+    assert.match(result.note, /do not (?:send|resubmit|retry)/i);
+    assert.doesNotMatch(result.note, /tool\.get-steps/);
+  } finally {
+    hang.look = undefined;
     await desk.close();
   }
 });

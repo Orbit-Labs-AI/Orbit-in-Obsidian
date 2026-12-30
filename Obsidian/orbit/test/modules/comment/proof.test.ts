@@ -12,7 +12,8 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { cardOf, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import { reactionsOf } from "../../../src/modules/comment/read/match.ts";
 import type { CommentIdentity } from "../../../src/modules/comment/rules.ts";
-import { attachProof, isCreditedTo, threadProof, threadProofs } from "../../../src/modules/comment/proof.ts";
+import { attachProof, threadProof, threadProofs } from "../../../src/modules/comment/proof.ts";
+import { isCreditedTo } from "../../../src/shared/record-credit.ts";
 import { talks } from "../../../src/modules/comment/note/talks.ts";
 import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
@@ -207,7 +208,8 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     row: { thread: "thread:t1", first: { by: { name: "Somebody not known yet", person: null, agent: null } }, last: { at: null }, state: "open", on: NOTE_KEY, passages: [] },
     first: "words", passage: null, count: 1, last: { who: null, at: null }, state: null, proof: unproven,
   } as any;
-  const card = cardOf(talk, null, undefined, { solo: false, alone: () => false, draw: () => null, now: 0 });
+  const options = { solo: false, alone: () => false, draw: () => null };
+  const card = cardOf(talk, null, undefined, options);
   assert.ok(card.brief.mark, "unsigned margin card carries the quiet icon mark");
   const dom = domHost();
   try {
@@ -217,7 +219,7 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     dom.flushFrames();
     assert.ok(place.textContent?.includes(UNPROVEN_SENTENCE[1]), "tooltip carries the shared sentence");
     mounted.end();
-    const quiet = cardOf({ ...talk, proof: proven }, null, undefined, { solo: false, alone: () => false, draw: () => null, now: 0 });
+    const quiet = cardOf({ ...talk, proof: proven }, null, undefined, options);
     assert.ok(quiet.brief.mark, "proven card passes ProofMark which renders nothing");
     const mountedQ = mount(dom.host, place, () => quiet.brief.mark!);
     dom.flushFrames();

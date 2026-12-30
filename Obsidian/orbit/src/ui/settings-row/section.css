@@ -1,6 +1,6 @@
 @layer orbit.parts {
   .orbit-setting-section + .orbit-setting-section {
-    margin-block-start: 24px;
+    margin-block-start: 32px;
   }
 
   .orbit-setting-section-head {

@@ -2,57 +2,70 @@
 
 [English](update.md) | 简体中文
 
-以下步骤仅适用于可丢弃的测试仓库。如果你正在使用旧版的多个独立插件，操作前请先阅读[从旧版多插件迁移](#从旧版多插件迁移)。
+先在“设置 → 第三方插件”里看看仓库现在装的是什么：
+
+- 有 Orbit in Obsidian：[更新它](#更新单个插件)。
+- 有几个早期的 Orbit 插件，例如 Orbit Board：[换成单个插件](#从旧版多插件迁移)。
+- 想回到较早的版本，或者不再使用 Orbit：[回退或卸载](#回退或卸载)。
 
 > [!CAUTION]
-> 在所有测试设备上暂停同步并退出 Obsidian。将整个测试仓库连同 `.obsidian/` 一起复制到同步范围外的独立位置，保留原来的安装包。仓库副本不包含仅保存在设备上的草稿和密钥。需要保留的草稿请另行保存。
+> 这个开发版能不能完整接管已有的仓库，还没有得到证实。请在测试仓库里操作，或者把仓库完整复制一份再操作，存有真实笔记的仓库先不要动。
+
+## 开始之前
+
+在使用这个仓库的每台设备上暂停同步，退出 Obsidian。把整个仓库连同 `.obsidian/` 复制到不参与同步的地方，并留着现在这个版本的安装包。Orbit 存放在各台设备上、不在仓库里的内容，副本里没有，例如草稿、密钥和[共享仓库里的私密内容](privacy.zh-CN.md#数据存放位置)。还用得着的草稿，请先存成笔记。
 
 ## 更新单个插件
 
-1. [校验并解压](install.zh-CN.md#环境要求)新的 `orbit-installer.zip`，每次都使用新目录，不要混用不同版本的文件。如需先查看安装计划，请按[预演说明](install.zh-CN.md#预览修改或指定路径)操作。
-2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`。Linux 上在解压后的目录中运行 `bash ./install.sh`。核对已有测试仓库的路径后确认，或输入对应编号。安装程序会替换 `.obsidian/plugins/orbit/` 下的 `main.js`、`manifest.json` 和 `styles.css`，启用 `orbit`，保留 `data.json`。
-3. 重新打开仓库。在“设置 → 第三方插件”中核对版本，再打开看板，对照备份核对任务、评论和设置。恢复同步前请逐台检查设备。
+1. 把新的 `orbit-installer.zip` [核对并解压](install.zh-CN.md#核对下载的文件)到一个新文件夹，不同版本的文件不要混在一起。想先知道会改什么，可以[预演](install.zh-CN.md#预览修改或指定路径)一次。
+2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`，Linux 上运行 `bash ./install.sh`，然后选择仓库。安装程序会替换 `.obsidian/plugins/orbit/` 里的 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json` 里的设置。
+3. 打开仓库，在“设置 → 第三方插件”里核对版本，再对照副本检查任务、评论和设置。每台设备都检查过，再恢复同步。
 
-如果你[手动安装或从源码构建](install.zh-CN.md#手动安装)，请退出 Obsidian 后仅替换上述三个文件，保留插件文件夹和 `data.json`。导入记录前，请查看本次构建的[已知问题](release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)。
-
-### 记录如何迁移
-
-安装程序不会修改 `Orbit/` 或 `Orbit-Ob/`。新版插件启动时，会在每台设备上执行一次迁移，只将 `Orbit/` 中能确认为 Orbit 记录的文件复制到 `Orbit-Ob/`，并保留原件作为备份。不要给整个文件夹改名，`Orbit/` 中无关的笔记会留在原处。
-
-如果目标位置的文件内容不同，Orbit 会保留两个版本。共享前，请对照提示中的两条路径核对文件。如果记录无法读取，请恢复可读取的副本，重新加载 Orbit。如果私密文件暂未迁移，请确认 Git 和共享同步都已排除 `Orbit/private/` 和 `Orbit-Ob/private/`，再在电脑上重新加载 Orbit 重试。
+不用安装程序时，请在 Obsidian 关闭的情况下手动替换这三个文件，保留文件夹和 `data.json`。有几个下载包的版本号都是 `0.1.0-dev.24`，只有校验值能把它们区分开。
 
 ## 从旧版多插件迁移
 
-新的 `orbit` 插件取代了原协作版和个人版的多插件组合。安装插件不会自动转换所有历史数据，也不会替你切换同步服务。真实仓库请继续使用现有配置，等发布说明明确支持你的迁移方式后再操作。
+插件 `orbit` 取代了十个团队插件（`0.1.0-dev.20` 到 `0.1.0-dev.23`）和八个个人插件（到 `0.0.12` 为止）。只要其中一个还开着，Orbit 就保持休眠，新旧插件不会同时写入。旧插件、它们的设置和记录都原样保留，你可以随时换回去。切换要在电脑上做，手机和平板改不了插件列表。
 
-1. 要演练迁移，请使用只有虚构记录的隔离测试仓库。插件列表只保留在本机，断开测试仓库与共享远程仓库的连接。修改前，记下当前已启用的插件。
-2. 保持旧版 Orbit 插件启用（包括已安装的 `orbit-sync`），按上文运行安装程序：安装程序会安装并启用 `orbit`，不改动旧插件、旧插件文件夹、它们的 `data.json` 以及它们在 `community-plugins.json` 中的位置。打开 Obsidian，点击状态栏的**新版 Orbit 已暂停，查看切换方式**（手机上点击常驻提示）；如果团队通过 Orbit Sync 共享插件列表，安装程序会保持该共享列表不变并明确提示，请先停止共享启用中的插件列表（或由维护者统一推出 Orbit），再启用 Orbit。
-3. 如果安装程序识别出团队仓库，即使是预演也会停止。仅限维护者加上 `--team-vault` 或 `-TeamVault` 重新预演，并在正式安装时保留该参数。团队空间必须使用 Git，Obsidian Sync 仅供个人仓库使用。
-4. Orbit 启动后，如果命令面板中有“查看旧版插件”，请运行它。点“只检查”，核对数量，确定要继续时再点“导入旧记录”。在“需要核对”中查看无法读取或有冲突的记录。导入会保留源文件，不会跟踪旧插件后续的修改。如果找不到这些选项，请停下，不要手动搬移文件。
+安装程序认出这是团队的仓库时，会询问 `Install anyway? [y/N]`，预演时也一样，输入 `y` 或 `yes` 才会继续。加了 `--yes` 或 `-Yes` 就无法询问，它会停下来，除非同时加上 `--team-vault` 或 `-TeamVault`。只有维护者才应该同意，或者使用这个参数。
 
-### 旧版本
+1. 断开仓库副本与共享远程仓库的连接，记下哪些插件是开着的。每台电脑要有自己的插件列表：在 Obsidian Sync 里关掉“第三方插件启用情况”。只要这份列表还在共享，Orbit 就不会切换。
+2. 旧插件继续开着，像更新时一样运行安装程序。它会加入 `orbit`，不改动旧插件。如果团队通过 Git 共享 `.obsidian/community-plugins.json`，安装程序不会动这份列表，并会说明这一点；请先停止共享，或者由维护者给所有人统一安装 Orbit，然后再启用 `orbit`。
+3. 打开仓库，点状态栏的**新版 Orbit 已暂停，查看切换方式**。窗口**切换 Orbit 插件**会写明还缺什么；在团队里，可能要由维护者先切换。什么都不缺时，点**切换并重新加载**。旧插件和 Obsidian Git 随后在这台电脑上关闭，Orbit 开始工作。
+4. 如果以前由 Git 传送仓库，请在每台电脑的**同步与备份**里打开 **Git 同步**。切换以后它是关着的，打开之前不会发送也不会取回任何内容。
+5. 从命令面板运行**查看旧版插件**，点**只检查**，看过**需要核对**里的内容，再点**导入旧记录**；没有发出去的草稿，用**导入本机旧草稿**取回。在团队里，只有维护者能导入记录，为所有人导入一次。旧插件在这之后写的内容，Orbit 不会再读。
 
-旧的团队插件组合发布过 `0.1.0-dev.20` 至 `0.1.0-dev.23`（十个插件），旧的个人插件组合发布到 `0.0.12`（八个插件）；两者都由统一插件取代。多个下载包都标有 `0.1.0-dev.24`。请对照发布页的 `SHA256SUMS` 核对所下载的压缩包，再查看[测试构建](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)，确认实际测试了哪些内容。
+以前的决策和投票不会带过来，它们的文件留在原处，仍然可以读。[其他要注意的事](release-notes/0.1.0-dev.24.zh-CN.md#从-dev23-或个人版-0012-换过来)列在发布说明里；哪些内容会带过来、每条提示是什么意思，见[从旧版本换过来](guide/earlier.zh-CN.md)。
+
+### 记录如何迁移
+
+安装程序不动 `Orbit/` 和 `Orbit-Ob/`。Orbit 在一台设备上第一次启动时，会把 `Orbit/` 里能认出是自己的记录复制到 `Orbit-Ob/`，原件留作备份。这只做一次；没能读出来的，下次启动时再试。你放在 `Orbit/` 里的笔记留在原处，所以不要给这个文件夹改名。
+
+如果新位置上已经有一个内容不同的文件，Orbit 两个都保留，并写明两条路径；共享仓库之前，请先比较它们。如果有记录读不出来，请放回一份能读的副本，再重新加载 Orbit。如果私密文件没有复制过来，请确认 Git 和共享同步都不包含 `Orbit/private/` 和 `Orbit-Ob/private/`，再在电脑上重新加载 Orbit。
 
 ### Orbit 识别的旧版插件
 
-统一插件会识别以下旧插件 ID（见 `Obsidian/orbit/src/modules/transfer/plugins.ts`）：
-
-| 原先组合 | 插件 ID |
+| 原来的组合 | 插件 ID |
 | --- | --- |
-| 原协作版组合（`orbit-collab`） | `orbit-identity`、`orbit-board`、`orbit-decisions`、`orbit-comments`、`orbit-notify`、`orbit-sync`、`orbit-projects`、`orbit-tweet-card`、`orbit-split-explorer`、`orbit-diagrams` |
-| 原个人版组合（`orbit-personal`） | `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`，以及可选的 `orbit-projects` 和 `orbit-tweet-card` |
-| 已停用的更早 ID | `orbit-service`、`orbit-core-service` |
+| 团队（`orbit-collab`） | `orbit-identity`、`orbit-board`、`orbit-decisions`、`orbit-comments`、`orbit-notify`、`orbit-sync`、`orbit-projects`、`orbit-tweet-card`、`orbit-split-explorer`、`orbit-diagrams` |
+| 个人（`orbit-personal`） | `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`，以及可选的 `orbit-projects` 和 `orbit-tweet-card` |
+| 更早停用的 | `orbit-service`、`orbit-core-service` |
 
 ## 回退或卸载
 
-如果安装失败，请保持 Obsidian 关闭。安装程序会尝试还原它修改过的文件。如提示未能全部还原，请保留报错信息中列出的备份目录。这份临时备份不能替代完整的仓库备份。
+### 安装失败时
 
-要撤销已完成的升级，请将更新后的仓库单独保留，恢复升级前的仓库副本及配套插件。要回到旧版多插件组合，请使用该副本中原有的已启用插件列表。不要让旧插件读写新版记录。安装程序不会重新启用旧插件。
+不要打开 Obsidian。安装程序会尽量把改过的文件放回去。如果它说没有全部放回，请留着提示里写明的备份文件夹；里面只有这几个文件，不能代替仓库的副本。
 
-要安装较早版本的单个插件，请使用该版本已校验的离线安装包，在与其兼容的测试副本上操作。预演时加上 `--downgrade` 或 `-Downgrade`，核对版本后，仅去掉 `--dry-run` 或 `-DryRun` 再执行。降级参数允许用旧版程序文件替换新版文件，不能撤销数据迁移。
+### 回到以前的状态
 
-要卸载插件，请退出 Obsidian，在解压后的安装目录中，把示例路径换成测试仓库的路径并运行对应命令：
+把更新后的仓库放在一边，打开更新之前的副本和它配套的插件。如果是从几个插件换过来的，就启用当初记下的那些。不要让旧插件去处理新的记录。
+
+想用单个插件的较早版本，请拿那个版本的安装包，在与它相配的仓库副本上操作，预演时加上 `--downgrade` 或 `-Downgrade`。核对版本以后，去掉 `--dry-run` 或 `-DryRun` 再运行一次。这样只换回程序，已经转换过的记录不会变回去。
+
+### 卸载
+
+退出 Obsidian，在解压出来的安装文件夹里运行对应系统的命令，把路径换成你的仓库：
 
 ```sh
 bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
@@ -62,10 +75,13 @@ bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
 .\install.ps1 -Vault "C:\Vaults\Orbit Test" -Uninstall -DryRun
 ```
 
-核对移除清单后，仅去掉 `--dry-run` 或 `-DryRun` 再执行，即可删除三个程序文件，并从 `.obsidian/community-plugins.json` 中移除 `orbit`。`data.json` 中的设置、Markdown 笔记、`Orbit/` 和 `Orbit-Ob/` 都会保留。如果识别出团队仓库，即使加上 `--team-vault` 或 `-TeamVault`，安装程序也会拒绝卸载。请联系维护者管理该仓库的插件。
+核对清单以后，去掉 `--dry-run` 或 `-DryRun` 再运行一次。它会删除三个程序文件，并从 `.obsidian/community-plugins.json` 里去掉 `orbit`。笔记、`data.json` 里的设置、`Orbit/` 和 `Orbit-Ob/` 都会留下。遇到团队的仓库，即使加上 `--team-vault` 或 `-TeamVault`，安装程序也不会卸载，请找维护者处理。
 
-## 相关页面
+### 连同密钥和记录一起删除
 
-- [安装 Orbit in Obsidian](install.zh-CN.md) — 新建测试仓库安装步骤与校验值。
-- [故障排查](troubleshooting.zh-CN.md) — Orbit 在旧插件旁保持休眠时的处理方法。
-- [旧版多插件指南（归档参考）](guide/earlier.zh-CN.md) — 旧插件代码仍在仓库期间保留的历史参考。
+卸载以后，API 密钥还在 Obsidian 的密钥存储里，设备身份和 Orbit 放在仓库以外的私密内容也还在。要把它们也删掉：
+
+1. 卸载之前，在 Orbit 设置里打开 **Agent** → **模型和账号**，在每个账号上点**移除**并确认。密钥删不掉时，点**再移除一次**，直到这个账号消失。再到 **GitHub** 页点**断开连接**，并在 **Agent** → **高级设置** → **其他程序**里对每个程序点**断开**。如果某个密钥在别处也用过，请到服务商的网站上吊销它。
+2. 如果用 Pi 登录过订阅，请在同一处打开**其他 Agent 程序**，在终端里运行那里显示的退出命令。命令对应正在使用的档案；要退出另一个，先对它点**选择并检查**。登录信息在你的用户文件夹里，所在文件夹的名称以 `.orbit-pi-` 开头；退出以后可以删除这些文件夹。
+3. 卸载以后，删除 `.obsidian/plugins/orbit/`，设置就在里面；不再需要那些任务、评论和决策，就删除 `Orbit-Ob/`。如果仓库只是用来测试的，可以整个删除。
+4. 设备身份、草稿和仓库以外的私密内容，存放在 Obsidian 的数据库 `orbit:profile`（IndexedDB）里。删除它，用这个 Obsidian 打开的所有仓库都会失去这些内容。

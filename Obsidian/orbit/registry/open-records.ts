@@ -14,5 +14,6 @@ export const openRecords = [
   { id: "graph.places", zone: "work", why: "Any member may move a card in Free arrangement; it changes no task." },
   { id: "identity.groups", zone: "talk", why: "Any member may create, change or remove a shared mention group; it grants no rights or membership." },
   { id: "lifecycle.kept", zone: "core", why: "Only remembers that somebody kept a record without its note; the operation asks first when an agent decides." },
+  { id: "notify.subscriptions", zone: "talk", why: "Follow and mute choices are written only to the owner’s private log. The collection is never shared." },
   { id: "search.saved", zone: "agent", why: "Always written as private records, so nobody else receives them." },
 ] as const satisfies readonly OpenRecords[];

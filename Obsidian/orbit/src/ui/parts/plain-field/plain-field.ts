@@ -19,7 +19,9 @@ const DECIDES = ".orbit-field-frame-reset, .orbit-field-frame-changed-acts, .orb
 /** So much of the words that were not stored stands in the message about them; Copy gives them all. */
 const QUOTED = 60;
 
-export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
+const kinds = ["words", "literal", "url", "path", "secret", "number", "slider", "code", "multiline"] as const;
+export type PlainKind = typeof kinds[number];
+const multiline = (kind: PlainKind) => kind === "code" || kind === "multiline";
 
 /** What an editor in the place of the input shows, and how it says what is typed. The field keeps the draft, the checks and the way to be stored. */
 export interface Typing {
@@ -53,11 +55,11 @@ const saysOf = (error: unknown): Words | undefined => {
 export const PlainField = component({
   id: "plain-field",
   name: ["纯文本输入", "Plain field"],
-  purpose: ["输入数字、滑块、路径、网址、正则、密钥或代码片段等机器值；人类正文用富文本输入。", "Structured input for machine literals — numbers, sliders, paths, URLs, regexes, masked secrets, or raw code — never human prose."],
+  purpose: ["输入单行或多行纯文本、数字、路径、网址、正则表达式、密钥或代码片段。", "Plain text on one or more lines, numbers, paths, URLs, regular expressions, masked secrets or code snippets."],
   props: {
     label: s.words(),
     value: s.bound(s.text()),
-    kind: s.preset(s.choice("words", "literal", "url", "path", "secret", "number", "slider", "code"), "literal"),
+    kind: s.preset(s.choice(...kinds), "literal"),
     place: s.preset(s.choice("dialog", "settings", "cell", "slip"), "dialog"),
     note: s.optional(s.words()),
     placeholder: s.optional(s.words()),
@@ -65,6 +67,8 @@ export const PlainField = component({
     validate: s.optional(s.own<(value: string) => Words | undefined>()),
     /** Stores it. The event is the press, the key or the letters that asked for it, for an operation that only a person may start. */
     onCommit: s.optional(s.act<[value: string, event: Event | undefined]>()),
+    /** A compound draft accepts or discards all of its fields together, never one field on blur. */
+    onDraftKey: s.optional(s.own<(key: "Enter" | "Escape", at: Element) => boolean>()),
     /** While the slider is being dragged: what a view may show already, before it is let go and stored. */
     onSlide: s.optional(s.act<[value: string]>()),
     /** This value is stored and stands in the field, so a slip can close; nothing is said while newer words stand there. */
@@ -125,7 +129,7 @@ export const PlainField = component({
   role: "textbox",
   keys: [
     { press: "Enter", does: ["保存单行输入", "Commits a single-line value"] },
-    { press: "Mod+Enter", does: ["保存代码", "Commits code"] },
+    { press: "Mod+Enter", does: ["保存多行输入", "Commits a multiline value"] },
     { press: "Escape", does: ["撤销本次未提交的修改", "Reverts uncommitted edit before closing"] },
     { press: "ArrowUp", does: ["数值递增一步", "Steps number up"] },
     { press: "ArrowDown", does: ["数值递减一步", "Steps number down"] },
@@ -234,6 +238,10 @@ export const PlainField = component({
       return true;
     },
   };
+  const draftKey = (event: KeyboardEvent): boolean => {
+    const { onDraftKey, locked } = ui.props.peek(), at = inputRef.current;
+    return !writer && !locked && !!at && !event.repeat && (event.key === "Enter" || event.key === "Escape") && !!onDraftKey?.(event.key, at);
+  };
   const revertToStored = (): boolean => {
     /** Sentences are too dear for one Escape: in a form they stay, and the dialog keeps them. */
     if (!writer?.words.edit.peek() || own.props.editor && !own.props.onCommit) return false;
@@ -247,7 +255,7 @@ export const PlainField = component({
     if (event.key !== "Escape" || composing(event)) return false;
     const active = ui.ground.win.peek().document.activeElement;
     if (!active || !wrapBox.current?.contains(active) || atRisk() && ground !== wrapBox.current) return false;
-    return revertToStored();
+    return draftKey(event) || revertToStored();
   });
 
   /** The button at this place whose press decides about the field: one of its own, or one beside it in its slip, such as "Use default". */
@@ -324,7 +332,14 @@ export const PlainField = component({
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (composing(event)) return;
-    const { kind, locked } = ui.props.peek();
+    const { kind, locked, onDraftKey } = ui.props.peek();
+    if (!writer && onDraftKey) {
+      if (draftKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (event.key === "Escape") {
       if (revertToStored()) {
         event.preventDefault();
@@ -333,7 +348,7 @@ export const PlainField = component({
       return;
     }
     if (locked) return;
-    if (event.key === "Enter" && (kind !== "code" || event.metaKey || event.ctrlKey)) {
+    if (event.key === "Enter" && (!multiline(kind) || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       did = event;
       composes = null;
@@ -379,7 +394,7 @@ export const PlainField = component({
     const described = describedOf(ids, { note: shownNote, locked, problem: err });
     drawnText = { text: raw, locked: Boolean(locked), described, wrong: Boolean(err) };
     const isNum = kind === "number" || kind === "slider";
-    const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
+    const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret";
     const isSecret = kind === "secret";
     const inputType = isSecret ? (revealed.value ? "text" : "password") : kind === "url" ? "url" : "text";
     const inputMode = isNum ? (decimalsOf(step) > 0 ? "decimal" : "numeric") : kind === "url" ? "url" : undefined;
@@ -398,9 +413,10 @@ export const PlainField = component({
     const keychainLine = isSecret && keychain && place !== "cell" && createElement("p", ui.at("keychain"),
       createElement(Icon, { name: "key-round" }),
       createElement("span", { class: "orbit" }, ui.say(keychain)));
-    const inputEl = editor ? editor(typing) : kind === "code"
-      ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
-        createElement("div", ui.at("code-bar"),
+    const wrap = kind !== "code" || wrapped.value;
+    const inputEl = editor ? editor(typing) : multiline(kind)
+      ? createElement("div", ui.at("code-wrap", { wrap }),
+        kind === "code" && createElement("div", ui.at("code-bar"),
           createElement(UnfoldingAction, {
             icon: "wrap-text",
             label: ui.words(wrapped.value ? "nowrap" : "wrap"),
@@ -418,7 +434,7 @@ export const PlainField = component({
           ref: areaRef,
           id: ids.control,
           rows: 4,
-          wrap: wrapped.value ? "soft" : "off",
+          wrap: wrap ? "soft" : "off",
           value: raw,
           readOnly: Boolean(locked),
           spellcheck: false,
@@ -527,7 +543,7 @@ export const PlainField = component({
         back();
         return work;
       }),
-      framed: kind !== "code" && kind !== "slider" && !steps,
+      framed: !multiline(kind) && kind !== "slider" && !steps,
       invalid: Boolean(err),
       controlId: ids.control,
       labelId: ids.label,

@@ -8,6 +8,7 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
+export const MOD = process.platform === "darwin" ? 4 : 2;
 export const modulesIndex = /modules[\\/]index\.ts$/;
 
 /** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
@@ -224,19 +225,41 @@ export async function openOrbitMenu(hand: Hand): Promise<void> {
   await hand.until("the Orbit submenu stands", opened);
 }
 
-/** In a new vault "Orbit is ready" comes once. Whoever checks something else closes it, because Start opens the board. */
-export async function pastFirstPage(at: Hand | OrbitAppSession) {
+/** Only fresh installs owe the usage page. Other fixtures may be upgrades or retries; Close leaves their current view in place. */
+export async function pastFirstPage(at: Hand | OrbitAppSession, phase?: "install" | "restart") {
   const hand = at instanceof Hand ? at : new Hand((method, params) => at.host.cdp!.send(method, params));
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-  const comes = await hand.run(async () => {
-    const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-    if (!app.commands.commands["orbit:config.open"]) return false;
-    await orbit.still();
-    for (const end = Date.now() + 2000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if (document.querySelector(".orbit-setting-sheet")) return true;
-    return false;
-  });
-  if (!comes) return;
-  await hand.press("the first page", "Close").catch(() => hand.press("the first page", "关闭"));
+  const expectsUsage = phase === "install" && await hand.run(() =>
+    (window as any).app.plugins.plugins.orbit.running.orbit.parts().some(({ id }: { id: string }) => id === "telemetry"));
+  if (expectsUsage) {
+    await hand.until("Orbit is ready in the direct build", () => {
+      const page = document.querySelector<HTMLElement>(".orbit-dialog:has(.orbit-setting-sheet)");
+      return page && /Orbit is ready|Orbit 可以用了/.test(page.innerText);
+    });
+    const { zh, checked } = await hand.run(() => {
+      const page = document.querySelector<HTMLElement>(".orbit-dialog:has(.orbit-setting-sheet)")!;
+      const zh = page.innerText.includes("Orbit 可以用了");
+      const control = [...page.querySelectorAll<HTMLElement>("[role=switch]")].find(one =>
+        one.getClientRects().length && document.getElementById(one.getAttribute("aria-labelledby") ?? "")?.innerText === (zh ? "发送使用数据" : "Send usage data"));
+      return { zh, checked: control?.getAttribute("aria-checked") };
+    });
+    if (checked !== "false") throw new Error(`Send usage data must start off, got ${checked ?? "no labeled switch"}`);
+    await hand.press("start Orbit", zh ? "开始使用" : "Start");
+  } else {
+    const comes = await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      if (!app.commands.commands["orbit:config.open"]) return false;
+      await orbit.still();
+      for (const end = Date.now() + 2000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if (document.querySelector(".orbit-setting-sheet")) return true;
+      return false;
+    });
+    if (phase) {
+      if (comes || await hand.run(() => !!document.querySelector(".orbit-dialog"))) throw new Error(phase === "restart" ? "the first page came again" : "community install opened a first-start dialog");
+      return;
+    }
+    if (!comes) return;
+    await hand.press("the first page", "Close").catch(() => hand.press("the first page", "关闭"));
+  }
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 

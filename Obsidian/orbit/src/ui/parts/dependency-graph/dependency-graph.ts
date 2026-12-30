@@ -6,6 +6,7 @@ import { component, derived, state, type Child, type Live, type State } from "..
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, lastWord, type Row } from "../../entries.ts";
 import { filling } from "../../filling.ts";
+import { cutWords, hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { long } from "../../long.ts";
 import { byKeys, pressing, type Opens } from "../../press.ts";
@@ -235,7 +236,19 @@ export const DependencyGraph = component({
   const followGuard = followSize(measure), followBody = followSize(({ width }) => { bodyWidth.value = width; });
   let begun = false, handled: HTMLElement | null = null;
   ui.drawn(() => {
-    if (root.current && !begun) { begun = true; watch(); }
+    if (root.current && !begun) {
+      begun = true;
+      watch();
+      hint(ground, life, root.current, {
+        at: target => {
+          const fact = ".orbit-dependency-graph-fact", goal = ".orbit-dependency-graph-goal-title";
+          if (target.matches(".orbit-dependency-graph-item:focus-visible")) return [...target.querySelectorAll<HTMLElement>(fact)].find(cutWords) ?? null;
+          if (target.matches(".orbit-dependency-graph-change:focus-visible")) return target.querySelector<HTMLElement>(goal);
+          return target.closest<HTMLElement>(fact) ?? (byFinger() ? target.closest<HTMLElement>(goal) : null);
+        },
+        text: cutWords,
+      });
+    }
     followGuard(steps.before.current);
     followBody(rows.body.current);
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }

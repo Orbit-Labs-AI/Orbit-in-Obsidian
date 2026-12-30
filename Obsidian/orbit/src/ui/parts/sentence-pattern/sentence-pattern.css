@@ -1,6 +1,7 @@
 @layer orbit.parts {
   .orbit-sentence-pattern {
     max-inline-size: 47em;
+    overflow-wrap: break-word;
   }
 
   .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
@@ -47,11 +48,5 @@
   .orbit-sentence-pattern-place > .orbit-icon {
     inline-size: 16px;
     block-size: 16px;
-  }
-
-  @media (hover: none) {
-    .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
-      line-height: max(46px, 2.1em);
-    }
   }
 }

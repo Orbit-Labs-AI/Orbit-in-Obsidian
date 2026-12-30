@@ -448,7 +448,7 @@ No output.
 
 ### Inspect path file section (`split.inspect-path`)
 
-Explains which store root, property, place record, glob rule, hidden default, or parent decides a path's section and pane.
+Reports a file or folder’s section, kind, pane and visibility. Explains which assignment, rule, property, folder or default determines the section.
 
 | Property | Value |
 | --- | --- |
@@ -473,7 +473,7 @@ Explains which store root, property, place record, glob rule, hidden default, or
 | `pane` | `string (<= 80)` | Yes | Pane ID |
 | `visible` | `boolean` | Yes | — |
 | `hiddenBy` | `enum (7)` | Yes | — |
-| `summary` | `string (<= 400)` | Yes | — |
+| `summary` | `string (<= 1200)` | Yes | — |
 
 ### Record a move (`split.keep-move`)
 
@@ -751,6 +751,28 @@ Opens the Section History and snapshots dialog.
 #### Input
 
 No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `opened` | `boolean` | Yes | — |
+
+### Why this file section? (`split.open-reason`)
+
+Opens a window that explains which assignment, rule, property, folder or default puts a file or folder in its section.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `split.inspect-path` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | Yes | Path inside the vault; empty means its top |
 
 #### Answer
 

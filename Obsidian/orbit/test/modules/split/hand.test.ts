@@ -4,7 +4,7 @@ import type { App, TAbstractFile } from "obsidian";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { lifecycleModule, openPreview } from "../../../src/contracts/lifecycle.ts";
 import {
-  dialogMoveTo, openFolderPicker, splitHost, splitModule, updatePane,
+  dialogMoveTo, inspectPath, openFolderPicker, openReason, splitChangedSignal, splitHost, splitModule, updatePane, updateRules,
   type ExplorerItem, type ListHears, type ListPlace, type PaneId,
 } from "../../../src/contracts/split.ts";
 import {
@@ -25,7 +25,7 @@ import { dragPart } from "../../../src/platform/services/explorer-drag.ts";
 import type { OpenPane } from "../../../src/platform/services/explorer-parts.ts";
 import { createLinkHost } from "../../../src/platform/services/split-moves.ts";
 import { h, mount, screens, type Screens } from "../../../src/ui/index.ts";
-import { linesOf, type Offers } from "../../../src/ui/shell/ways.ts";
+import { goes, linesOf, type Offers } from "../../../src/ui/shell/ways.ts";
 import { createSurface } from "../../../src/ui/surface.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -154,6 +154,7 @@ async function setupHand(t: TestContext, options: {
 
   orbit = await world.finish(Orbit.open(device.host(), mods, {
     ...device.setup(),
+    language: () => dom.host.language.value,
     services: [
       offer(files, fs),
       offer(splitHost, makeHost()),
@@ -174,6 +175,44 @@ async function setupHand(t: TestContext, options: {
     resetRightsCalls: () => { rightsCalls = 0; },
   };
 }
+
+it("Why this file section? reads the selected file or folder, names its active rule and leaves both in place", { tags: ["split.inspect-path"] }, async t => {
+  const { orbit, dom, fs, world } = await setupHand(t);
+  await world.finish(orbit.me.call(updateRules, { scope: "device", patterns: [
+    { pattern: "/Desk/*.md", target: "agent", negated: false, foldersOnly: false },
+  ] }));
+  let allWays: Parameters<typeof linesOf>[1] = [];
+  orbit.me.items(ways, items => { allWays = items; })();
+  const offers: Offers = { orbit, note: "Desk/two.md", dialogs: [], open: async () => {} };
+  const lines = (at: string, about: Json) => linesOf(offers, allWays, at, about, async (way, input) => {
+    const go = goes(offers, way, input);
+    assert.equal(way.data.invokes.id, openReason.id);
+    assert.ok(typeof go === "function");
+    await go(orbit.press());
+  });
+  const path = "Desk/plan.md", inspect = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  const before = await inspect(), file = lines("file", { path }), folder = lines("folder", { path: "Desk" });
+  const why = file.find(line => line.label[1] === "Why this file section?");
+  assert.ok(why, "the file menu must explain the current section without switching it");
+  assert.ok(!why.direct && folder.some(line => line.id === why.id && !line.direct));
+  assert.ok(!lines("files-multi", { paths: [path, "Desk/two.md"] }).some(line => line.id === why.id));
+  const doc = dom.win.document;
+  assert.equal(!!doc.querySelector(".orbit-dialog"), false, "ordinary reads remain silent");
+  const changes: string[] = [];
+  orbit.me.on(splitChangedSignal, event => changes.push(event.reason));
+  await world.finish(Promise.resolve(why.onPress({ ground: dom.ground, at: doc.body, life: dom.life, event: new dom.win.Event("click") })));
+  dom.flushFrames();
+  assert.deepEqual(dom.errors.map(String), []);
+  const shown = doc.querySelector(".orbit-dialog")?.textContent ?? "";
+  assert.ok(shown.includes(path) && shown.includes(before.summary), shown);
+  assert.match(shown, /Agent section/);
+  assert.match(shown, /device/);
+  assert.match(shown, /\/Desk\/\*\.md/);
+  assert.doesNotMatch(shown, /two\.md/);
+  assert.deepEqual(await inspect(), before);
+  assert.equal(await world.finish(fs.read(path)), "# Plan");
+  assert.deepEqual(changes, []);
+});
 
 describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explorer-drag", {
   tags: ["split.drag-drop", "split.move-to-folder", "split.batch-actions", "split.section-history"],

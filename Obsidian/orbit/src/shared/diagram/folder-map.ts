@@ -1,3 +1,4 @@
+import { lazy } from "../memo.ts";
 import { orbitRoot, legacyOrbitRoot } from "../orbit-root.ts";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, PRINT_THEME, buildHeatmapPalette, mixHex, type RenderedSvg } from "./heatmap.ts";
 import { SVG_NS, escapeXml } from "./svg.ts";
@@ -5,7 +6,12 @@ import { SVG_NS, escapeXml } from "./svg.ts";
 export type FolderAgentMode = "top" | "none" | "all";
 export interface FolderMapOptions { readonly title: string; readonly root: string; readonly depth: number; readonly agent: FolderAgentMode }
 export interface FolderNode { readonly name: string; readonly path: string; readonly children?: readonly FolderNode[] }
-export interface FolderVaultLike { readonly name: string; readonly root: FolderNode | null; get(path: string): FolderNode | null }
+export interface FolderVaultLike {
+  readonly name: string;
+  readonly root: FolderNode | null;
+  canList?(path: string): boolean;
+  get(path: string): FolderNode | null;
+}
 export interface SplitViewLike {
   paneFolders?(): { readonly upper?: readonly string[]; readonly middle?: readonly string[]; readonly agent?: readonly string[] } | null;
   sectionOf?(path: string): "human" | "agent" | null;
@@ -22,8 +28,7 @@ const NEVER_MAPPED = new Set(["archive", "私有"]), AGENT_ROOTS = new Set(["mem
 export const isAgentFolderPath = (path: string): boolean => AGENT_ROOTS.has(String(path ?? "").split("/")[0]?.toLowerCase() ?? "");
 export const isNeverMappedPath = (path: string): boolean => { const p = String(path ?? "").split("/").filter(Boolean); return p.length > 0 && (p.some(s => s.startsWith(".")) || NEVER_MAPPED.has(p[0]!.toLowerCase())); };
 
-let cachedCollator: Intl.Collator | null = null;
-const collator = () => (cachedCollator ??= new Intl.Collator("zh-CN", { numeric: true }));
+const collator = lazy(() => new Intl.Collator("zh-CN", { numeric: true }));
 const mapLabel = (name: string) => String(name).replace(/"/g, "'").replace(/[<>]/g, "?").replace(/[\r\n]+/g, " ");
 const ask = <T>(fn: (() => T) | undefined): T | null => { try { return fn?.() ?? null; } catch { return null; } };
 const isMappable = (f: FolderNode | null | undefined, top: FolderNode | null): f is FolderNode =>
@@ -34,7 +39,7 @@ function folderHelpers(vault: FolderVaultLike, split: SplitViewLike | null) {
   return {
     top,
     isAgent: (f: FolderNode) => { const s = ask(() => split?.sectionOf?.(f.path)); return s === "agent" ? true : s === "human" ? false : isAgentFolderPath(f.path); },
-    subs: (f: FolderNode) => (f.children ?? []).filter((c): c is FolderNode => isMappable(c, top)).sort((a, b) => cmp.compare(a.name, b.name)),
+    subs: (f: FolderNode) => (f.children ?? []).filter((c): c is FolderNode => isMappable(c, top) && (!vault.canList || vault.canList(c.path))).sort((a, b) => cmp.compare(a.name, b.name)),
     resolveStart: (root: string) => { const s = root ? vault.get(root) : top; return s && Array.isArray(s.children) && !(s !== top && isNeverMappedPath(s.path)) ? s : null; },
   };
 }
@@ -97,7 +102,7 @@ export function findFolderByPath(root: FolderNode | null, path: string): FolderN
 
 export function folderMapMermaid(vault: FolderVaultLike, opts: FolderMapOptions, split: SplitViewLike | null, labels: FolderMapLabels): string {
   const { top, isAgent, subs, resolveStart } = folderHelpers(vault, split), start = resolveStart(opts.root);
-  if (!start) return `flowchart LR\n  f0["${mapLabel(opts.root || vault.name)} ?"]`;
+  if (!start) return `flowchart LR\n  f0["?"]`;
   const lines: string[] = opts.title ? ["---", `title: "${mapLabel(opts.title)}"`, "---", "flowchart LR"] : ["flowchart LR"];
   const edges: string[] = [], kinds: string[] = [], ids = new Map<string, string>();
   let seq = 0;
@@ -140,7 +145,7 @@ export function renderFolderMapSvg(vault: FolderVaultLike, opts: FolderMapOption
   const palette = buildHeatmapPalette(options.theme === "dark" ? DEFAULT_DARK_THEME : options.theme === "print" ? PRINT_THEME : DEFAULT_LIGHT_THEME);
   const { top, isAgent, subs, resolveStart } = folderHelpers(vault, options.split ?? null), start = resolveStart(opts.root);
   const rows: { readonly label: string; readonly depth: number; readonly agent: boolean }[] = [];
-  if (!start) rows.push({ label: `${opts.root || vault.name} ?`, depth: 0, agent: false });
+  if (!start) rows.push({ label: "?", depth: 0, agent: false });
   else {
     rows.push({ label: start === top ? vault.name : start.name, depth: 0, agent: false });
     const walk = (f: FolderNode, level: number, agBranch: boolean, limit: number) => {

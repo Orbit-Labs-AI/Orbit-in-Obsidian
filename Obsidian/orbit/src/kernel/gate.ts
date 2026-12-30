@@ -12,6 +12,8 @@ import { matches } from "./follow.ts";
 import { position } from "./store/directory.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
+import type { Doing, Eye, May, Plan } from "./doing.ts";
+export type { Plan } from "./doing.ts";
 
 type Opening = Parameters<AgentEntry["open"]>[0];
 interface AgentRun {
@@ -40,7 +42,6 @@ export interface Options {
   readonly dry?: boolean;
   readonly signal?: AbortSignal;
 }
-export interface Plan { readonly private?: true; readonly says: Words; readonly records: readonly Change[]; readonly destroys: boolean; readonly reaches: boolean; readonly exact: boolean; readonly changes: readonly { what: string; after: string }[]; readonly seal: string }
 export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?: ActId; readonly would?: readonly Change[]; readonly again?: true; readonly notice?: Words }
 
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
@@ -68,6 +69,9 @@ const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Check the plan before continuing.", zh: "请先确认方案再继续。" });
 }
+function unknownOperation(name: string): never {
+  throw new Refusal("unknown", `there is no operation "${name}"`);
+}
 const privateEvent = () => new Refusal("private", { en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。" });
 const onPages = ({ uses }: Operation): boolean => uses?.length === 1 && uses[0] === pages;
 const leaves = (operation: Operation): boolean => operation.does === "reach" && !onPages(operation);
@@ -75,26 +79,9 @@ const privateRunSays = { en: "This run read a private record and cannot share it
 const privateRun = () => new Refusal("private", privateRunSays);
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
-export interface Eye extends Look, Archive {
-  importProgress?(count: unknown): void;
-  readonly signal: AbortSignal;
-  readonly by: By;
-  /** What the gate would say to this caller now, the limits of its run included. It takes no input, so the answer tells nothing about a record. */
-  may(operation: Operation): May;
-}
 type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
-export interface Doing<I = any, O = any, P = any, S = any> {
-  checkUndo?(act: Act, eye: Eye): Promise<void>;
-  direct?(input: I): boolean;
-  prepare?(input: I): { operation: Operation; input: unknown } | undefined;
-  look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
-  do(tx: Tx, input: I, seen: S): O;
-}
-export type Looking<I, O, P> = Doing<I, O, P> & Required<Pick<Doing<I, O, P>, "look">>;
-export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Looking<I, O, P> => doing;
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[]; readonly past?: true }
-export type May = { readonly yes: true; readonly notice?: Words } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard {
   reads?(of: AnyCollection, sight?: true): readonly AnyCollection[];
   may(asked: Asked, visible?: Look): May;
@@ -339,9 +326,11 @@ export class Gate {
   }
 
   named(name: string): Operation {
-    const found = this.#homes.get(name)?.operation ?? this.#aliases.get(name);
-    if (!found) throw new Refusal("unknown", `there is no operation "${name}"`);
-    return found;
+    return this.#homes.get(name)?.operation ?? unknownOperation(name);
+  }
+
+  #recorded(name: string): Operation | undefined {
+    return this.#homes.get(name)?.operation ?? this.#aliases.get(name);
   }
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
@@ -507,7 +496,8 @@ export class Gate {
   }
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
-    const { lookUp, archive } = this.#store;
+    const store = this.#store, { lookUp, archive } = store;
+    const openRules = (name: string) => this.#openRules([{ in: name }]);
     const allowed = (of: AnyCollection, id: string, scope?: "shared") => {
       if (signal.aborted) return false;
       if (source && source === this.#judging) return this.#visible(by, of, id);
@@ -553,6 +543,31 @@ export class Gate {
           }];
         });
         return { acts, arrived: page.arrived, since: page.since, next: page.more && acts.length ? position(acts.at(-1)!.act) : null };
+      },
+      async *recordHistory(of, id) {
+        const name = of.id, personal = !by.agent && readPrivate();
+        const visible = () => sees(name, id, personal) && (!personal || readPrivate());
+        await openRules(name);
+        if (of.place === "device" || !visible()) {
+          yield { changes: [], coverage: "incomplete" };
+          return;
+        }
+        const batches = store.pastBatches({ records: [id], most: 100 }, personal,
+          targets => targets.some(([collection, key]) => collection === name && key === id));
+        let partial = false;
+        for await (const page of batches) {
+          await openRules(name);
+          if (!visible()) {
+            yield { changes: [], coverage: "incomplete" };
+            return;
+          }
+          const changes = page.acts.flatMap(({ act, stamp }) => {
+            const matches = !personal && store.privateEvent(act) ? [] : act.do.filter(c => c.in === name && c.id === id);
+            if (!matches.length || matches.some(c => c.redacted)) partial = true;
+            return matches.map(change => ({ stamp, change }));
+          });
+          yield { changes, coverage: page.more ? "more" : partial || page.since() ? "incomplete" : "complete" };
+        }
       },
       said: async (of, id, field) => {
         const personal = !by.agent && readPrivate();
@@ -880,7 +895,7 @@ export class Gate {
     if (operation.id !== "ops.undo" ? operation.id !== act.op : !("undoes" in act && act.undoes)) return false;
     const targets = "targets" in act ? act.targets : act.do;
     await this.#openRules(targets);
-    const effective = operation === undo ? undo : this.named(act.op);
+    const effective = operation === undo ? undo : this.#recorded(act.op) ?? unknownOperation(act.op);
     if (!this.may(caller, effective, input, "do" in act ? act.do : undefined, "past").yes || (operation !== effective && !this.may(caller, operation, input, undefined, "past").yes)) throw new Refusal("not-allowed", "this answer is private");
     if (this.#guards.length) for (const change of targets) {
       const of = this.#find(change.in);
@@ -1138,7 +1153,7 @@ export class Gate {
     const invoked = new Map<Operation, unknown[]>([[operation, [input]]]);
     const shown: [Operation, unknown][] = [];
     if (source) {
-      const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
+      const original = this.#recorded(source);
       if (undoing && by.agent && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent.id)) {
         throw new Refusal("person-only", { en: "An agent may only undo its own work.", zh: "Agent 只能撤销自己的修改。" });
       }
@@ -1211,7 +1226,7 @@ export class Gate {
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
       () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined,
-      via, (operation, input) => allow(this.may(caller, operation, input)));
+      via, (operation, input) => allow(this.may(caller, operation, input)), caller.importing);
     const { hasSeen, revisions } = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
@@ -1452,7 +1467,7 @@ export class Gate {
     await this.#store.commit({ by, via: "automatic", op: operation.id, do: [...obsolete, table.change(id, set, true)] }, signal);
   }
 
-  async #look(work: Promise<unknown> | AsyncGenerator<unknown, unknown, void>, call: Call<any, any>, alive?: () => void): Promise<unknown> {
+  async #look<O, P>(work: Promise<unknown> | AsyncGenerator<P, unknown, void>, call: Call<O, P>, alive?: () => void): Promise<unknown> {
     if (!work || typeof work !== "object" || !(Symbol.asyncIterator in work)) return work;
     for (;;) {
       const { done, value } = await work.next();

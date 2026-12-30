@@ -3,7 +3,7 @@ import { registeredFiles, registerChanged } from "../../contracts/document.ts";
 import { pageChanged } from "../../contracts/services.ts";
 import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
 import { makeNoteTask, updateCheckbox, type listCheckboxes } from "../../contracts/task-notes.ts";
-import { filesChanged, rereading, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
+import { filesChanged, Refusal, rereading, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
@@ -14,6 +14,8 @@ import { requireResolved, type Work } from "./work.ts";
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTask" | "checkboxes" | "listCheckboxes" | "updateCheckbox">;
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
 type Turn = Speaker & Eye;
+
+export const changedNote = () => new Refusal("changed", makeNoteTask.refuses!.changed!);
 
 export function peopleOfNote(path: string, text: string) {
   const read = readNote(path, text, "team"), first = read.tasks[0];
@@ -71,8 +73,13 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   }
   return {
     forget,
-    makeNoteTask: { async run({ file }, turn) {
+    makeNoteTask: { async run(request, turn) {
+      const { file, since } = request;
+      const checkVersion = (version: string) => {
+        if (since !== undefined && since !== version) throw changedNote();
+      };
       const notes = await open(), page = await notes.read({ file }, turn);
+      checkVersion(page.version);
       requireResolved(page.text);
       const target = work.requireScope(file, turn);
       const mine = target.scope === "private";
@@ -93,12 +100,13 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       await turn.call(createTask, input, { dry: true });
       if (marked.changed) await notes.write({
         file, key: turn.key, undo: "own step",
-        make({ text }) {
+        make({ text, version }) {
+          checkVersion(version);
           const now = work.requireScope(file, turn, target.scope);
-          if (now.file !== target.file || text !== page.text) throw different();
+          if (now.file !== target.file || text !== page.text) throw changedNote();
           return [minimalChange(text, next)];
         },
-      }, { operation: makeNoteTask, input: { file }, turn });
+      }, { operation: makeNoteTask, input: request, turn });
       const now = work.requireScope(file, turn, target.scope);
       if (now.file !== target.file) throw different();
       const { out } = await turn.call(createTask, input, { key: "document-task:" + target.file });

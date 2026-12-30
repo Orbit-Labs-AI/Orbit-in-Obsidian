@@ -617,6 +617,10 @@ describe("reference generator and stale/name checks", () => {
     assert.ok(fileList.includes("docs/reference/errors.md"));
     assert.ok(fileList.includes("docs/reference/renamed.md"));
     assert.ok(fileList.includes("docs/reference/words.md"));
+    for (const [file, label] of [["notify.md", "Automatic only"], ["notify.zh-CN.md", "仅限自动运行"]] as const) {
+      const section = gen.files.get(`docs/reference/${file}`)!.split("`notify.track-notes`")[1]!.split("\n### ")[0]!;
+      assert.ok(section.split("\n").some(line => line.startsWith("| ") && line.includes(label)), file);
+    }
     assert.deepEqual(pairSites(fileList, f => gen.files.get(f)!), []);
     assert.deepEqual(gen.missing.kernelRefusalsWithoutBilingualText, []);
     for (const file of ["docs/reference/errors.md", "docs/reference/errors.zh-CN.md"]) {
@@ -678,7 +682,7 @@ describe("reference generator and stale/name checks", () => {
     };
     const gen = await generateReference(repoRoot);
     const split = declared(splitModule as DeclaredContract);
-    assert.equal(split.ops.length, 37);
+    assert.equal(split.ops.length, 38);
     assert.equal(split.cmds.length, 13);
     assert.equal(split.sets.length, 12);
     const layout = declared(layoutModule as DeclaredContract);

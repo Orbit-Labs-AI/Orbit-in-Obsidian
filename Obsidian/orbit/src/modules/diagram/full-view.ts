@@ -141,19 +141,16 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
           const percent = state(100);
           const box = () => stage.getBoundingClientRect();
           const apply = () => { cloned.node.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; percent.value = Math.round(scale * 100); };
-          const place = (nextScale: number, user = true) => {
-            if (user) manual = true;
+          const place = (mode: "fit" | "actual") => {
+            manual = mode === "actual";
             const r = box();
-            scale = clampScale(nextScale);
+            const height = manual ? r.height : bar.getBoundingClientRect().top - r.top;
+            scale = !manual && r.width > 32 && height > 32
+              ? clampScale(Math.min((r.width - 32) / cloned.w, (height - 32) / cloned.h, 2))
+              : 1;
             x = (r.width - cloned.w * scale) / 2;
-            y = (r.height - cloned.h * scale) / 2;
+            y = (height - cloned.h * scale) / 2;
             apply();
-          };
-          const fitView = (user = false) => {
-            if (user) manual = false;
-            const r = box();
-            const target = r.width > 32 && r.height > 32 ? Math.min((r.width - 32) / cloned.w, (r.height - 32) / cloned.h, 2) : 1;
-            place(target, false);
           };
           const zoom = (factor: number, cx?: number, cy?: number) => {
             if (!Number.isFinite(factor) || factor <= 0) return;
@@ -209,8 +206,7 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
           });
           life.on(stage, "pointerup", end);
           life.on(stage, "pointercancel", end);
-          /** Between the real size and the whole picture. */
-          const turn = () => { if (Math.abs(scale - 1) < 0.01) fitView(true); else place(1, true); };
+          const turn = () => place(Math.abs(scale - 1) < 0.01 ? "fit" : "actual");
           life.on(stage, "dblclick", turn);
 
           life.on(form.layer.element, "keydown", e => {
@@ -219,8 +215,8 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
             if (tag === "input" || tag === "textarea" || tag === "select") return;
             if (e.key === "=" || e.key === "+") { e.preventDefault(); zoom(1.25); }
             else if (e.key === "-") { e.preventDefault(); zoom(0.8); }
-            else if (e.key === "0") { e.preventDefault(); fitView(true); }
-            else if (e.key === "1") { e.preventDefault(); place(1, true); }
+            else if (e.key === "0") { e.preventDefault(); place("fit"); }
+            else if (e.key === "1") { e.preventDefault(); place("actual"); }
           });
 
           const sourceSvg = () => (svg.isConnected ? svg : cloned.node);
@@ -273,8 +269,11 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
             h(UnfoldingAction, { key: "save", icon: FULL_VIEW_ICONS.save, label: DIAGRAM_WORDS.saveImage, words: "icon", tone: "quiet", onPress: onSave }),
           ]);
           life.own(controls.end);
-          life.size(stage, () => { if (!manual) fitView(false); });
-          life.frame(() => fitView(false));
+          const refit = () => { if (!manual) place("fit"); };
+          const sizes = life.sizes(refit);
+          sizes.add(stage);
+          sizes.add(bar);
+          life.frame(refit);
         },
       }),
     });

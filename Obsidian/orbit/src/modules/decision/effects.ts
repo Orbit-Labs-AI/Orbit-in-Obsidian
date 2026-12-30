@@ -100,15 +100,15 @@ export function effects(stay: Stay, life: Life, people: People, current: () => D
     /** The person has chosen that something happens to a task. */
     get changes() { void [steps.value, given.value, made.value, open.value]; return input() !== undefined; },
     /** One sentence says before the press what comes with it, and each of its words can be changed there. */
-    draw(row: Decision, again: State<string> | null, by?: Words): Child {
-      const value = says(row), day = again?.value, looks: Words = day ? [`${formatDay(day as Day, "zh")}复盘`, `look again on ${formatDay(day as Day, "en")}`] : ["不设复盘日期", "no day to look again"];
-      const what = value && h(EditableWord, { name: ["后续任务", "What follows"], value, change: { slip: () => slip(row) } });
-      const word = again && h(EditableWord, { name: pair(decisionFields.again), value: what ? looks : [looks[0], upper(looks[1])], change: { slip: (close: () => void) => dateSlip({ label: pair(decisionFields.again), value: day ?? "", onCommit: to => { again.value = to; close(); }, onClose: reason => { if (reason !== "done") close(); } }) } });
-      if (by && what && word) return sentence(["{who}拟好，{what}，{again}。", "{what}; {again}; prepared by {who}."], { who: by, what, again: word });
-      if (by && what) return sentence(["{who}拟好，{what}。", "{what}; prepared by {who}."], { who: by, what });
-      if (by && word) return sentence(["{who}拟好，{again}。", "{again}; prepared by {who}."], { who: by, again: word });
-      if (by) return sentence(["{who}拟好。", "Prepared by {who}."], { who: by });
-      return what && word ? sentence(["{what}，{again}。", "{what}; {again}."], { what, again: word }) : what ? sentence(["{what}。", "{what}."], { what }) : word && sentence(["{again}。", "{again}."], { again: word });
+    draw(row: Decision, deciding?: { again?: State<string>; by?: Words }): Child {
+      const value = says(row);
+      if (!value && !deciding) return null;
+      const { again, by } = deciding ?? {}, day = again?.value, looks: Words = day ? [`${formatDay(day as Day, "zh")}复盘`, `look again on ${formatDay(day as Day, "en")}`] : ["不设复盘日期", "no day to look again"];
+      const what = h(EditableWord, { name: ["后续任务", "What follows"], value: value ?? ["添加后续任务", "Add a follow-up task"], change: { slip: () => slip(row) } });
+      const word = again && h(EditableWord, { name: pair(decisionFields.again), value: looks, change: { slip: (close: () => void) => dateSlip({ label: pair(decisionFields.again), value: day ?? "", onCommit: to => { again.value = to; close(); }, onClose: reason => { if (reason !== "done") close(); } }) } });
+      if (by && word) return sentence(["{who}拟好，{what}，{again}。", "{what}; {again}; prepared by {who}."], { who: by, what, again: word });
+      if (by) return sentence(["{who}拟好，{what}。", "{what}; prepared by {who}."], { who: by, what });
+      return word ? sentence(["{what}，{again}。", "{what}; {again}."], { what, again: word }) : sentence(["{what}。", "{what}."], { what });
     },
     clear() { this.fill(); },
   };

@@ -23,7 +23,7 @@ import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
 import { fill, inLanguage, pair, type Words } from "../words.ts";
-import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
+import { blockEmbedAt, insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
 import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
@@ -66,7 +66,7 @@ export class Shell extends Component {
   readonly #fences = new Map<Declared, () => void>();
   readonly #offers = computed((): Offers | null => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value, shell = this;
-    return orbit && { orbit, note: this.#note().value?.path ?? null, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    return orbit && { orbit, note: this.#note().value?.path ?? null, notes: this.#notes, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
@@ -350,7 +350,11 @@ export class Shell extends Component {
     this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
       if (!file) return;
       const line = this.#linkLineOf(editor);
-      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.host.language, this.#choose);
+      const entries = this.#lines("editor", line ? { path: file.path, line } : { path: file.path });
+      const from = editor.getCursor("from"), marker = editor.getLine(from.line).indexOf("![[");
+      const at = marker >= 0 && from.line === editor.getCursor("to").line
+        ? blockEmbedAt(editor.getValue(), editor.posToOffset({ line: from.line, ch: marker })) : null;
+      intoMenu(menu, arrange(at ? [...entries, ...this.#lines("editor-embed", { file: file.path, at })] : entries), this.host.language, this.#choose);
     }));
   }
   override onunload() {
@@ -575,7 +579,7 @@ export class Shell extends Component {
   readonly #press: Press = async (way, about, event) => {
     const offers = this.#offersNow(true), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
-    await go(this.pressed(event));
+    await go(this.pressed(event), this.here);
   };
   #told(work: Promise<unknown>, context?: RefusalContext) {
     const { here } = this;

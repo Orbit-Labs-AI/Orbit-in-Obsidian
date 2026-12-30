@@ -7,8 +7,9 @@ import { ownPi, piModelOf, programPaths, type OwnPi } from "../../contracts/crew
 import { localEmbeddings, surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
+import { watchItems } from "../../shared/points.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
-import { localPanel, localView, spendingView, reader, picker } from "./dialogs.ts";
+import { localPanel, localView, serverView, spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import { available, inventory, localId, localOperations, localOption, localStatus } from "./local.ts";
@@ -63,16 +64,16 @@ export default implement(modelModule, async context => {
     const vectors = work === "ranking" ? vectorChoice(look) : undefined;
     return { choice: choiceRow(look, work)?.$.revision, ...(vectors && { finds: { revision: vectors.$.revision, local: vectors.model === localId } }) };
   };
-  let items: readonly Item<SupplyRole, Supply>[] = [];
-  await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
-  let piItems: readonly Item<Record<never, never>, OwnPi>[] = [];
-  await new Promise<void>(ready => { context.defer(context.items(ownPi, all => { piItems = all; ready(); })); });
+  const items = watchItems<Item<SupplyRole, Supply>>(context.signal, show => context.items(supplies, show));
+  await items.ready;
+  const piItems = watchItems<Item<Record<never, never>, OwnPi>>(context.signal, show => context.items(ownPi, show));
+  await piItems.ready;
   const piOf = async (): Promise<OwnPi | undefined> => {
-    if (piItems.length !== 1) return undefined;
-    const one = piItems[0]!;
+    const [one, more] = piItems.now;
+    if (!one || more) return undefined;
     return one.code ?? await one.load().catch(() => undefined);
   };
-  const canUsePi = () => context.use(surroundings).form === "computer" && piItems.length === 1 && !piItems[0]!.code?.blocked;
+  const canUsePi = () => context.use(surroundings).form === "computer" && piItems.now.length === 1 && !piItems.now[0]!.code?.blocked;
   let person: Stay | undefined;
   const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
   const panel = localPanel(() => me(context.use(screens)));
@@ -104,7 +105,7 @@ export default implement(modelModule, async context => {
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], servers: [], longest: 0 }).models()).ok);
 
   const sources = async (): Promise<readonly LoadedSupply[]> => {
-    const snapshot = items;
+    const snapshot = items.now;
     const settled = await Promise.allSettled(snapshot.map(item => Promise.resolve(item.code ?? item.load())));
     return snapshot.map((item, index): LoadedSupply => {
       const one = settled[index]!;
@@ -316,7 +317,7 @@ export default implement(modelModule, async context => {
         }
       },
     },
-    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined, canUsePi), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined, canUsePi), "model.server": serverView(ownServers), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door),

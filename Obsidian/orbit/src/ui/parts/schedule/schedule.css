@@ -12,47 +12,31 @@
     -webkit-user-select: none;
   }
 
-  .orbit-schedule-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 8px 16px;
-  }
-
+  .orbit-schedule-toolbar,
   .orbit-schedule-nav,
-  .orbit-schedule-filters {
+  .orbit-schedule-filters,
+  .orbit-schedule-controls {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 4px 8px;
-    min-inline-size: 0;
-  }
-
-  .orbit-schedule-filters {
+    gap: 8px;
     white-space: nowrap;
   }
 
-  .orbit-schedule-nav {
-    order: 1;
-    column-gap: 4px;
+  .orbit-schedule-toolbar {
+    flex-wrap: wrap;
   }
 
-  .orbit-schedule-range {
-    margin-inline-end: 8px;
+  .orbit-schedule-nav {
+    gap: 4px;
+    flex: none;
   }
 
   .orbit-schedule-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 18px;
-    min-inline-size: 0;
+    margin-inline-end: auto;
   }
 
-  .orbit-schedule-spacer {
-    flex: 1 1 0;
-    min-inline-size: 0;
+  .orbit-schedule[data-narrow] .orbit-schedule-nav {
+    margin-inline-start: auto;
   }
 
   .orbit-schedule-nav > .orbit-button {
@@ -75,13 +59,7 @@
     font-weight: 600;
     line-height: 1.35;
     font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-schedule[data-mode="narrow"] .orbit-schedule-toolbar > .orbit-filter-chip {
-    order: -1;
-    margin-inline-start: -8px;
-    color: var(--orbit-soft);
+    flex: none;
   }
 
   .orbit-schedule[data-mode="narrow"] .orbit-disclosure-word {
@@ -229,7 +207,9 @@
 
   .orbit-schedule-chip {
     display: grid;
-    gap: 2px;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 2px 4px;
     inline-size: 100%;
     min-inline-size: 24px;
     min-block-size: 24px;
@@ -328,22 +308,10 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-schedule-chip-head {
-    display: flex;
-    align-items: flex-start;
-    gap: 4px;
-    min-inline-size: 0;
-  }
-
   .orbit-schedule-chip-sign {
-    flex: none;
     display: inline-flex;
-    align-items: center;
+    align-self: start;
     padding-block-start: 1px;
-  }
-
-  .orbit-schedule-chip > .orbit-schedule-chip-sub {
-    padding-inline-start: calc(1.125em + 4px);
   }
 
   .orbit-schedule-chip-time {
@@ -353,8 +321,6 @@
   }
 
   .orbit-schedule-chip-title {
-    flex: 1 1 0;
-    min-inline-size: 0;
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
@@ -385,6 +351,7 @@
   }
 
   .orbit-schedule-chip-sub {
+    grid-column: 2;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -431,7 +398,7 @@
     align-items: center;
     gap: 1px;
     inline-size: 100%;
-    padding-block-start: 6px;
+    padding-block: 4px 9px;
     min-inline-size: 24px;
     min-block-size: 44px;
     border-radius: var(--radius-s);
@@ -448,7 +415,15 @@
     font-weight: 700;
   }
 
-  .orbit-schedule-day-btn[data-today],
+  .orbit-schedule-day-btn[data-today] .orbit-schedule-day-num {
+    display: grid;
+    place-items: center;
+    inline-size: 24px;
+    aspect-ratio: 1;
+    border-radius: var(--radius-s);
+  }
+
+  .orbit-schedule-day-btn[data-today] .orbit-schedule-day-num,
   .orbit-schedule-strip-day[data-selected] {
     background: var(--orbit-here);
     color: var(--orbit-ground);
@@ -465,6 +440,8 @@
   }
 
   .orbit-schedule-strip-dot {
+    position: absolute;
+    inset-block-end: 2px;
     inline-size: 5px;
     block-size: 5px;
     border-radius: 50%;
@@ -527,6 +504,7 @@
     flex: 1 1 0;
     min-inline-size: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
 
@@ -541,11 +519,10 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-schedule-under,
-  .orbit-schedule-time-text {
-    color: var(--orbit-soft);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
+  .orbit-schedule-under {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .orbit-schedule-day-pop {
