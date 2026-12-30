@@ -126,7 +126,7 @@ Orbit's records travel in `Orbit-Ob/log/`, so Git must not ignore the folder `Or
 | Role | What it may do |
 | --- | --- |
 | Member | Write, comment, vote and take on tasks, as far as the rules of a folder allow it, and decide who may edit a note of their own |
-| Maintainer | Also change what holds for everybody: team settings, folder rules, protected paths, the first page of the team and its repository on GitHub |
+| Maintainer | Also change what holds for everybody: team settings, folder rules, protected paths, the views that open first in a blank vault of the team, and its repository on GitHub |
 | Super administrator | One person, who also appoints and removes maintainers and can hand this role on |
 
 A maintainer cannot change what belongs to somebody else: personal settings, saved board views, or the verdict of a review. A team setting may suggest a value or lock it, and Orbit then says so beside the setting.
@@ -135,9 +135,9 @@ These roles hold inside Orbit. Who can read and write the repository is decided 
 
 ## What the others see, and what stays with you
 
-The others see the notes in shared folders, tasks, comments, decisions, reviews, shared memories, and what you send to the team chat. They don't see folders named `private`, `私有` or `私人`, private chats, your keys and your personal settings. [Private work in a team that uses Git](privacy.md#private-work-in-a-team-that-uses-git) says how Orbit makes sure of this, and when it refuses to write something private.
+The others see the notes in shared folders, tasks, comments, decisions, reviews, shared memories, and what you send to the team chat. Orbit's Git sync never sends them folders named `private`, `私有` or `私人`, private chats, your keys or your personal settings. If somebody commits such a folder with another Git program, they see it all the same. [Private work in a team that uses Git](privacy.md#private-work-in-a-team-that-uses-git) says how Orbit guards against this, and when it refuses to write something private.
 
-- A chat becomes visible only through you: **New team chat** begins one under your name, and **Send to team chat** passes on one question with its complete answer. Only you can continue your team chat. Earlier private chats are never added afterwards.
+- A chat becomes visible only through you: **New team chat** begins one under your name, and **Send to team chat** shows your question to the team at once. The answer follows when it is complete and contains no key; an answer that you stopped stays on your device. Only you can continue your team chat. Earlier private chats are never added afterwards.
 - What has once been shared stays in the history of Git, even if you delete it later.
 - If you ask a colleague's agent, it runs on the colleague's computer, under the colleague's name and account, and only if that person allows it. A device accepts 20 requests a day from other people unless its owner changes this ([Ask somebody else's agent](guide/others-agents.md)).
 
@@ -147,9 +147,9 @@ Nothing is lost while a change waits; Orbit keeps it on the computer where it wa
 
 | What waits | What has to happen |
 | --- | --- |
-| The requests of a new device to agents; its entries carry the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
-| A change in a folder where you may not edit | The person in charge allows it; **Ask to edit** creates a task for them ([When you may not edit](guide/together.md#when-you-may-not-edit)) |
+| Requests between agents on a new device and on other devices, which are refused until then; its entries carry the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
+| A change in a folder where you may not edit, if **Enforce folder edit rules** is on; otherwise the rules only remind you | The person in charge allows it. **Ask to edit** creates a task for them and gives no right by itself ([When you may not edit](guide/together.md#when-you-may-not-edit)) |
 | Two versions of the same passage | You choose; the other version is kept for 30 days ([Choose between two versions](guide/two-versions.md#choose-between-two-versions)) |
 | Many deletions at once, in either direction | A person looks at the list and restores or confirms them ([When many files are gone](guide/two-versions.md#when-many-files-are-gone-or-a-note-is-empty)) |
 
-One limit of this version: **Mass-deletion limit** is saved for your own devices, not for the team. Each member has to set it.
+One limit of this version: **Mass-deletion limit** is saved for you, on all your devices, and not for the team. A maintainer can only suggest a value.
