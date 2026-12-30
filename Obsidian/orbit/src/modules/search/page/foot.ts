@@ -1,6 +1,6 @@
 import { leftOut, type Answer, type searchStatus } from "../../../contracts/search.ts";
 import type { Of } from "../../../kernel/index.ts";
-import { asWritten, Button, counted, fill, FootLine, h, pair, popover, sentence, UnfoldingAction, type Host, type Words } from "../../../ui/index.ts";
+import { asWritten, Button, counted, fill, FootLine, h, pair, popover, sentence, UnfoldingAction, type Exit, type Host, type Words } from "../../../ui/index.ts";
 import { COMPUTER_BYTES, MOBILE_BYTES, OCR_FORMATS, OCR_PAGE_LIMIT } from "../files.ts";
 
 export type Meaning = NonNullable<Of<typeof searchStatus.output>["meaning"]>;
@@ -82,7 +82,7 @@ function attachmentScope({ form, platform }: Status) {
   ];
 }
 
-export function foot(answer: Answer | null, next: () => void, back: (() => void) | undefined, status: Status) {
+export function foot(answer: Answer | null, next: () => void, back: (() => void) | undefined, status: Status, setup?: Exit) {
   const details = popover({
     title: answer ? ["搜索范围", "What was searched"] : attachmentTitle,
     draw: () => [
@@ -98,6 +98,7 @@ export function foot(answer: Answer | null, next: () => void, back: (() => void)
   const label = answer.left.some(one => one.why !== "private") ? fill(["{read}，有内容没有查找", "{read}, some content was left out"], { read }) : read;
   return h(FootLine, {}, [
     h(Button, { label: known ? fill(["{label} · {known}", "{label} · {known}"], { label, known }) : label, onPress: details }),
+    setup && h(Button, { ...setup, tone: "quiet" }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),
     answer.next && h(UnfoldingAction, { label: ["下一页", "Next page"], icon: "chevron-right", words: "icon", onPress: next }),
   ]);
