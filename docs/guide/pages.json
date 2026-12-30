@@ -1646,6 +1646,7 @@
     {
       "id": "calendar",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "See your days",
       "zh": "按日期安排",
       "question": {
