@@ -945,7 +945,7 @@ export const taskItem = on.item({
     }),
   },
   creates: {
-    by: createTask, name: { zh: "新任务", en: "New task" }, needs: ["title"], asks: { zh: "要做什么？", en: "What needs doing?" }, missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
+    by: createTask, name: { zh: "新建任务", en: "New task" }, needs: ["title"], asks: { zh: "要做什么？", en: "What needs doing?" }, missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
     states: { field: "status", options: { todo: statuses.todo, backlog: statuses.backlog, "in-progress": statuses["in-progress"] }, normal: "todo" },
     private: true,
     act: (values: Of<typeof createTask.input>) => act(createTask, values, []), made: ({ tasks }: Written) => tasks[0]!,
@@ -955,7 +955,7 @@ export const taskItem = on.item({
 /** On the page of a project: how far it is, and what is next. */
 const ofProject = itemKind("project").part<"task">({
   name: { zh: "任务", en: "Tasks" }, place: "centre", order: 200, as: "rows",
-  add: { name: { zh: "新任务", en: "New task" }, typed: ({ key }, title) => act(createTask, { title, project: key }, []) },
+  add: { name: { zh: "新建任务", en: "New task" }, typed: ({ key }, title) => act(createTask, { title, project: key }, []) },
 });
 
 const metrics: readonly Metric[] = [

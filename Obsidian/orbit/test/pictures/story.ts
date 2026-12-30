@@ -145,13 +145,12 @@ interface Work {
 }
 
 /** What is still to be done before the report goes out, and what is done already. Without a team nobody is named, except AlphainO. */
-export async function work(stage: Stage, team?: Team, view: "board" | "calendar" = "board"): Promise<Work> {
-  const label = (zh: string, en: string, shortZh: string, shortEn: string) => view === "calendar" ? stage.say(shortZh, shortEn) : stage.say(zh, en);
+export async function work(stage: Stage, team?: Team): Promise<Work> {
   const at = paths(stage.language), tell = stage.say.bind(stage);
   const by = (who: Who) => team ? { assignees: [{ to: "person", person: team[who] }] } : {}, create = async (input: object): Promise<string[]> => (await stage.call("task.create", input)).tasks, task = async (input: object) => (await create(input))[0]!;
   const finish = async (key: string) => stage.call("task.finish", { tasks: [key] }, (await stage.call("task.get", { task: key })).revision);
   await stage.at("2026-10-09T10:10:00");
-  const { project } = await stage.call("project.create", { name: label("秋季报告", "Autumn report", "秋测", "Fall"), about: tell("两轮调查的结果，11 月 27 日前交给保护区。", "Both rounds, due at the reserve office on 27 November."), folders: [at.home] });
+  const { project } = await stage.call("project.create", { name: tell("秋季报告", "Autumn report"), about: tell("两轮调查的结果，11 月 27 日前交给保护区。", "Both rounds, due at the reserve office on 27 November."), folders: [at.home] });
   const finished = async (title: string, who: Who, due: string, done: string) => {
     const key = await task({ title, project, ...by(who), due });
     await stage.at(done);
@@ -161,36 +160,37 @@ export async function work(stage: Stage, team?: Team, view: "board" | "calendar"
     [tell("查 10 月的潮汐表", "Look up the October tides"), "mu", "2026-10-09", "15:20"], [tell("准备 48 个样方框", "Prepare 48 quadrat frames"), "yining", "2026-10-10", "16:05"],
     [tell("测完 A1", "Survey A1"), "yining", "2026-10-11", "17:10"], [tell("测完 B2", "Survey B2"), "yining", "2026-10-12", "18:00"], [tell("测完 C3", "Survey C3"), "mu", "2026-10-13", "18:35"],
     [tell("录入 10 月的样方", "Enter the October counts"), "mu", "2026-10-15", "17:20"], [tell("整理 10 月的照片", "Sort the October photographs"), "qing", "2026-10-19", "11:40"],
-    [label("大风后巡查 B2", "Check B2 after the gale", "巡礁", "Reef"), "yining", "2026-10-28", "18:05"], [label("整理大风后的 17 张照片", "Sort the 17 photographs of the gale", "照片", "Photos"), "qing", "2026-10-30", "10:15"],
-    [label("查 11 月的潮汐表", "Look up the November tides", "查潮汐", "Tides"), "mu", "2026-11-04", "09:30"], [label("校准盐度探头", "Check the salinity probe", "校准", "Probe"), "mu", "2026-11-09", "11:30"],
-    [label("复测 A1", "Survey A1 again", "测 A1", "A1"), "yining", "2026-11-10", "17:25"], [label("复测 B2", "Survey B2 again", "测 B2", "B2"), "yining", "2026-11-11", "18:10"], [label("复测 C3", "Survey C3 again", "测 C3", "C3"), "mu", "2026-11-12", "18:40"],
-    [label("录入 11 月的样方", "Enter the November counts", "录数据", "Counts"), "mu", "2026-11-13", "16:45"],
+    [tell("大风后巡查 B2", "Check B2 after gale"), "yining", "2026-10-28", "18:05"], [tell("整理大风后的 17 张照片", "Sort 17 gale photos"), "qing", "2026-10-30", "10:15"],
+    [tell("查 11 月的潮汐表", "Check Nov tides"), "mu", "2026-11-04", "09:30"], [tell("校准盐度探头", "Check the probe"), "mu", "2026-11-09", "11:30"],
+    [tell("复测 A1", "Survey A1 again"), "yining", "2026-11-10", "17:25"], [tell("复测 B2", "Survey B2 again"), "yining", "2026-11-11", "18:10"], [tell("复测 C3", "Survey C3 again"), "mu", "2026-11-12", "18:40"],
+    [tell("录入 11 月的样方", "Enter Nov counts"), "mu", "2026-11-13", "16:45"],
   ] as const) await finished(title, who, day, `${day}T${hour}:00`);
   await stage.at("2026-11-16T09:30:00");
   const files = [(await stage.call("document.ensure-key", { path: at.second })).file];
-  const [recount, found, counted, numbered] = await create({ title: label("重数 B2 的 7 个样方", "Recount B2 quadrats", "重数", "Count"), project, ...by("yining"), due: "2026-11-19", priority: "high", files,
+  const [recount, found, counted, numbered] = await create({ title: tell("重数 B2 的 7 个样方", "Recount B2 quadrats"), project, ...by("yining"), due: "2026-11-19", files,
     description: tell("低潮线有 7 个样方出现成片空斑。用 11 月 11 日的照片再数一遍，和现场的两遍计数比较。相差超过 5% 的，请周沐再数。", "Seven quadrats on the low shore have large bare patches. Count them again from the photographs of 11 November and compare. If a count differs by more than 5%, Mu counts it again."),
-    subtasks: [{ title: tell("10 月照片", "Oct photos") }, { title: tell("重数 11 月", "Nov tally") }, { title: tell("对编号", "Plot IDs") }] });
-  const tests = [
-    { title: label("核对水样", "Test water", "水样", "Water"), due: "2026-11-24", who: "mu" },
-    { title: label("写方法", "Methods", "写方法", "Draft"), due: "2026-11-23", who: "qing" },
+    subtasks: [{ title: tell("找出 10 月照片", "Find Oct photos") }, { title: tell("数 11 月照片", "Count Nov photos") }, { title: tell("核对样方编号", "Check plot IDs") }] });
+  const branches = [
+    { title: tell("画密度图", "Plot density"), due: "2026-11-20", who: "mu" },
+    { title: tell("核对水温和盐度", "Check water data"), due: "2026-11-24", who: "mu" },
+    { title: tell("写方法", "Write methods"), due: "2026-11-23", who: "qing" },
   ] as const;
   const checks: string[] = [];
-  for (const { title } of tests) checks.push(await task({ title, project, estimate: 1 }));
+  for (const { title } of branches) checks.push(await task({ title, project, estimate: 1 }));
   // The graph breaks ties between parallel branches by record key, which differs between the two vaults.
   checks.sort();
-  for (const [index, { title, due, who }] of tests.entries()) {
+  for (const [index, { title, due, who }] of branches.entries()) {
     const tasks = [checks[index]!];
     await stage.call("task.update", { tasks, set: { title, due } });
     if (team) await stage.call("task.assign", { tasks, add: [{ to: "person", person: team[who] }] });
   }
-  const water = checks[0]!, methods = checks[1]!;
-  const chart = await task({ title: label("画密度图", "Plot B2", "密度图", "Chart"), project, ...by("mu"), due: "2026-11-20", estimate: 1, prerequisites: [recount!] });
-  const goal = await task({ title: label("交秋季报告", "Submit the report", "交报告", "Report"), project, ...by("qing"), due: "2026-11-27", priority: "high", prerequisites: [chart, water, methods] });
+  const chart = checks[0]!, water = checks[1]!, methods = checks[2]!;
+  await stage.call("task.update", { tasks: [chart], set: { prerequisites: { add: [recount!] } } });
+  const goal = await task({ title: tell("交秋季报告", "Submit the report"), project, ...by("qing"), due: "2026-11-27", priority: "high", prerequisites: [chart, water, methods] });
   const me = await stage.hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
-  const merge = await task({ title: label("合并两轮的样方表", "Merge both tables", "合表", "Merge"), project, assignees: [{ to: "agent", person: me, agent: "alphaino" }], due: "2026-11-18" });
-  await task({ title: label("订冬季补测的船", "Book the boat", "订船", "Boat"), ...by("qing"), due: "2026-11-25" });
-  const battery = await task({ title: label("修 C3 水位计", "Fix C3 gauge", "修仪表", "Gauge"), ...by("yining"), due: "2026-11-26" });
+  const merge = await task({ title: tell("合并两轮的样方表", "Merge both tables"), project, assignees: [{ to: "agent", person: me, agent: "alphaino" }], due: "2026-11-18" });
+  await task({ title: tell("订冬季补测的船", "Book the boat"), ...by("qing"), due: "2026-11-17" });
+  const battery = await task({ title: tell("修 C3 水位计", "Fix C3 gauge"), ...by("qing"), due: "2026-11-26" });
   await task({ title: tell("申请采样许可", "Get a permit"), ...by("qing"), status: "backlog", due: null });
   await stage.at("2026-11-17T10:15:00");
   await stage.call("task.update", { tasks: [recount, counted, water, battery], status: "in-progress" });
