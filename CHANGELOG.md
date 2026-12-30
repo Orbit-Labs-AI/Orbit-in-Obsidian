@@ -26,6 +26,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
 - The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
 - On supported computers, you can open local search setup from the results and keep searching by words if you cancel.
+- **Who can edit** names the folder or note in its title and shows each rule in a row of its own. Agent settings say once which changes go ahead, which ask you first and what only people can do.
+- Somebody you haven’t confirmed appears with the name they gave, or as an unconfirmed device, and with your local time. The button that confirms devices is there from the start and says what is missing.
+- While a received change waits for your decision, its own action is the main one and **Sync now** becomes an icon.
+- Setting up a team workspace keeps the Git address on one line. While Orbit asks who uses a device, no notice repeats the question.
 
 ### Fixed
 

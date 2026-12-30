@@ -153,7 +153,7 @@ Agents can inspect and stop runs or subtasks, read held answers and split your a
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-Alone, only you and your devices ask your agents; other people’s names aren’t shown. **What agents may do** controls when local agents with tools can make reversible changes without asking. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including 0, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents; other people’s names aren’t shown. **When agents ask first** says which changes local agents make without asking and which wait for you. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including 0, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 
