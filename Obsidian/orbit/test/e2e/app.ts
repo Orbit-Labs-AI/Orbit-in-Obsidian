@@ -652,8 +652,10 @@ export class OrbitAppSession {
         commands: app.commands.listCommands().filter(({ id }) => id === "orbit" || id.startsWith("orbit:")).length,
       };
     }, budget);
-    assert.equal(state.loaded, true, "orbit plugin must finish loading on startup: " + JSON.stringify({ ...state, loadsSettled }));
-    assert.equal(state.running, true, "OrbitPlugin.ready must settle with plugin.running: " + JSON.stringify({ ...state, loadsSettled }));
+    const pageErrors = this.#host?.consoleErrors.slice(-8) ?? [];
+    const failureDetail = " " + JSON.stringify({ ...state, loadsSettled }) + (pageErrors.length ? " console: " + pageErrors.join(" || ") : "");
+    assert.equal(state.loaded, true, "orbit plugin must finish loading on startup:" + failureDetail);
+    assert.equal(state.running, true, "OrbitPlugin.ready must settle with plugin.running:" + failureDetail);
   }
 
   async keepStored(key: string): Promise<void> {

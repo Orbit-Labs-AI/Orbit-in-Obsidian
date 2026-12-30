@@ -130,6 +130,12 @@ try {
   log("role walk PASSED");
 } catch (error) {
   failure = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  if (session) {
+    try {
+      const logPath = join(session.root, "obsidian-1.log");
+      if (existsSync(logPath)) failure += "\nobsidian log:\n" + readFileSync(logPath, "utf8").slice(-4000);
+    } catch {}
+  }
   console.error("FOUND PEER FAILED (" + role + "): " + failure);
   if (session) {
     try { await new Hand((m, p) => session!.host.cdp!.send(m, p), outDir ? join(outDir, role + "-") : undefined).picture("failed-" + role); } catch {}
