@@ -1,7 +1,7 @@
 import { itemRules } from "./comment-items.ts";
 import { happened } from "./happened.ts";
 import { oldWriter } from "./old-records.ts";
-import { decisions as tellDecisions } from "./notify.ts";
+import { decisions as tellDecisions } from "./notify-kinds.ts";
 import { itemSources } from "./search.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";

@@ -53,6 +53,8 @@ interface Base<I, O, P> {
   readonly with?: readonly Operation[];
   readonly feature: Feature;
   readonly agent: "may" | "asks" | "never";
+  /** Presentation only: an automatic step is documented but not offered for direct calls. */
+  readonly catalogue?: "internal";
   readonly shown?: true;
   readonly refuses?: Readonly<Record<string, Words>>;
   readonly uses?: readonly Service[];
@@ -212,6 +214,7 @@ export interface Way {
   readonly hotkey?: string;
   /** Asked synchronously when a menu opens or a command runs; never cached, and says only whether the line is shown. */
   readonly fits?: (about: Json | undefined, look: Look) => boolean;
+  readonly checked?: (about: Json | undefined, look: Look) => boolean;
 }
 const surface = <Data, Code = Draw, const K extends string = string>(id: string, gives: K) => point<Data, Code, K>({ id, feature: `ui.${id}`, gives });
 export const views = surface<ViewData, Draw, "view">("views", "view");
@@ -278,6 +281,8 @@ export interface NetMove {
 }
 
 export interface FileChange {
+  /** The batch time is shared by the edit log and the mentions found when a note is scanned later. */
+  readonly at?: number;
   readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
   readonly moved: readonly NetMove[];
 }

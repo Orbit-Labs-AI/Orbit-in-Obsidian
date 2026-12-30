@@ -9,8 +9,8 @@ import { digest, Refusal, type Eye, type Implementation, type Key, type Look, ty
 import { authorLabel, authorOf, nameAuthor, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
-import { closed, type TaskIndex } from "../../shared/tasks.ts";
-import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
+import { closed, taskPeopleForDisplay, type TaskIndex } from "../../shared/tasks.ts";
+import { accepted, acceptorOf, concerns, heldOf } from "../../shared/held.ts";
 import { previewText, stripPreview } from "../../shared/whole-text.ts";
 import { taskPassageFiles, visiblePassages } from "./passages.ts";
 import { isCredited } from "../../shared/record-credit.ts";
@@ -145,6 +145,11 @@ export async function report(work: Work, key: Key, stay: Stay): Promise<Line | n
   };
 }
 
+export function shownPeople(work: Work, eye: Pick<Eye, "by" | "wrote">, row: Task, identity = work.identity) {
+  const who = taskPeopleForDisplay(eye.by.person, work.context.device, { workspace: work.context.workspace.kind, private: row.$.private, identity });
+  return heldOf(row, who, (field, member) => eye.wrote(tasks, row.key, field, member), nameOfAssignee);
+}
+
 async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfile> {
   const { task: key, part } = input;
   const row = need(eye, key);
@@ -158,7 +163,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   if (need(eye, key).$.revision !== row.$.revision || words && words.revision !== row.$.revision) throw changed();
   const index = work.index(eye, [], eye.by.person !== context.me ? "shared" : undefined);
   const { held, may } = rights(context, eye, eye.by, row, false, work.identity);
-  const acceptor = acceptorOf(held);
+  const people = shownPeople(work, eye, row), acceptor = acceptorOf(people);
   const path = index.parents(key);
   const missing = (task: Task) => index.missing.has(task.key) || !!index.project(task.key) && !belongs(task, index, eye)
     || task.prerequisites.some(link => link.startsWith("task:") ? !index.rows.has(link as TaskKey) && eye.fate(tasks, link as TaskKey) !== "deleted" : !work.other(link, eye))
@@ -183,10 +188,10 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     project: part ? null : belongs(row, index, eye),
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
     facts: part ? null : facts(row, index, work.today),
-    people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: held.askedBy, acceptor, editing: row.editing ?? "team" },
+    people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: people.askedBy, acceptor, editing: row.editing ?? "team" },
     ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, ownAssignees(held.assignees, eye.by), work)),
     tags: page(input, "tags", () => row.tags.map(row => ({ row, place: JSON.stringify(row) }))),
-    assignees: page(input, "assignees", () => held.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
+    assignees: page(input, "assignees", () => people.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
     subtasks: page(input, "subtasks", () => lines(index.children.get(key)), true),
     dependents: page(input, "dependents", () => lines(index.dependents.get(key)), true),
     waiting: page(input, "waiting", () => {
@@ -305,7 +310,7 @@ export function reads(work: Work): Reads {
         if (query && ![title, ...row.tags, descriptions?.get(key) ?? ""].some(value => fold(value).includes(query))) continue;
         const project = belongs(row, index, eye);
         const path = index.parents(key);
-        const { held } = rights(context, eye, eye.by, row, false, work.identity);
+        const held = shownPeople(work, eye, row);
         const details = facts(row, index, today);
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {

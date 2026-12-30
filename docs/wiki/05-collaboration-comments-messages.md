@@ -261,6 +261,8 @@ In **Notifications**, choose which events this device reports and when. With Obs
 
 **Notification events** covers **Task updates**, **New comments**, **Review requests** and **Agent status alerts**, including your agents’ work. A team adds **Mentions**, **Decisions and votes** and **Note edits by others**. Team policy can lock a switch and updates open settings immediately. A conflict between two versions still calls for your attention.
 
+In a team workspace, **Follow** and **Mute** in the menu of a note, task, project or decision apply only on this device. **Activity** explains why an update reached you. You can mute the item from that row or change your choice in **Followed and muted**. A direct request still reaches you once, even if you follow or mute its item. Following cannot grant access.
+
 **Group repeated notifications** suppresses repeats from the same person or agent about the same item for 5 to 240 minutes (default 30). Threads use 5 minutes. A review can wait up to 2 minutes for the same agent’s report so both appear together.
 
 Mentions and assignments bypass repeat grouping but still follow notification settings and **Quiet hours**. Choose **From 10 pm to 8 am** or **From 7 pm to 9 am and on weekends**. The Inbox keeps collecting entries. Orbit summarizes them when quiet hours end and can also combine more than three groups of alerts.

@@ -84,7 +84,11 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       : days.value === "365" && isFigure(one) ? known([...one.of, "metrics.notes", "metrics.active-days"]) : []);
     const listOf = <T extends string>(text: string) => text ? text.split(" ") as T[] : [];
     const ask = (span: number, to: Day, metrics: string, also: string): Asked | null => { again.value; return metrics || also ? { ...together && { who: who.value }, days: span, to, metrics: listOf<MetricId>(metrics), also: listOf<Part>(also) } : null; };
-    const answer = (input: () => Asked | null) => surface.answer<Answer, Asked>(listMetrics, input);
+    const answer = (input: () => Asked | null) => surface.answer<Answer, Asked>(listMetrics, () => {
+      identity.value;
+      revision.value;
+      return input();
+    });
     const roster = answer(() => allowed.value ? { who: "everyone", to: now.value as Day, days: Number(days.value), metrics: [], also: ["people"] } : null);
     const current = (answer: Answer | undefined) => answer?.who === who.value ? answer : undefined;
     const period = answer(() => ask(Number(days.value), now.value as Day, some.value, also.value));

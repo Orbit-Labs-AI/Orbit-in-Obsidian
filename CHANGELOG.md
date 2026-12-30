@@ -28,8 +28,11 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+- Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
+- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
@@ -95,6 +98,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
+- In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
