@@ -3,7 +3,7 @@ import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
-declare const orbit: Bench;
+declare const orbit: Bench & { wear(theme: string, size: string): void };
 
 async function size(screen: Screen, width: number, height: number, form: "tablet" | "phone") {
   await screen.size(width, height, true);
