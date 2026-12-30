@@ -2,8 +2,8 @@ import {
   commentRefusals, comments, listWordings, namesFit, said, threads, updateComment, visibleThread,
   type Comment, type CommentKey, type Said,
 } from "../../contracts/comment.ts";
-import { Refusal, resolveConflict, same, type By, type Change, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
-import { isCredited } from "../../shared/record-credit.ts";
+import { Refusal, resolveConflict, same, type By, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
+import { changeStamp, isCredited } from "../../shared/record-credit.ts";
 import type { destinations, Destination } from "./privacy.ts";
 import { threadReadable } from "./read/match.ts";
 import { authorToolsFor, commentStateOf, PrivateGate, writerOf } from "./read/scope.ts";
@@ -23,10 +23,6 @@ export function checkedWording(text: string, names: Said["names"]): Said {
 }
 
 const missing = () => new Refusal("missing", listWordings.refuses.missing);
-
-/** The words are the earlier author's; whoever brought them over answers for that with his key. */
-const broughtOver = ({ by: broughtBy, at: _, ...signed }: Stamp, { by, at, ...old }: NonNullable<Change["old"]>): Stamp =>
-  ({ ...signed, device: null, old: { ...old, ...broughtBy && { broughtBy } }, ...by && { by }, ...at && { at } });
 
 function visible(look: Pick<Look, "get" | "all">, id: CommentKey) {
   const row = look.get(comments, id);
@@ -100,8 +96,11 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
           if (!change) continue;
           const value = said.check(change.set.said);
           if (!value.ok) continue;
-          const told = change.old ? broughtOver(stamp, change.old) : stamp;
-          const credited = isCredited(told, { workspace: env.context.workspace.kind, private: row.$.private, identity });
+          const { old } = change;
+          const told: Stamp = old
+            ? { act: act.act, n: act.n, device: null, old, ...(old.by && { by: old.by }), ...(old.at && { at: old.at }) }
+            : stamp;
+          const credited = isCredited(changeStamp(stamp, old), { workspace: env.context.workspace.kind, private: row.$.private, identity });
           wordings.push({ by: writerOf(credited ? told : stamp, tools), at: told.at ?? null, text: value.value.text });
         }
         more = page.next;
