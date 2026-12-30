@@ -72,7 +72,7 @@ export interface DiagramLive {
   labels(): FolderMapLabels;
   heatmap(el: HTMLElement, source: string, reqHead: boolean, onRender?: (result: PeleRenderResult) => void): PeleHandle;
   mountHeatmap(el: HTMLElement, source: string, signal: AbortSignal): void;
-  mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal): void;
+  mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal, getVault: () => FolderVaultLike): void;
   trackedIn(doc: Document): boolean;
   destroyDisconnected(onlyDoc?: Document): void;
   destroyWindow(win: Window): void;
@@ -185,8 +185,9 @@ export function createLiveDiagrams(host: DiagramLiveHost): DiagramLive {
   class LiveFolderMap {
     readonly el: HTMLElement; readonly source: string; readonly #signal: AbortSignal; #onAbort: (() => void) | null = null;
     #text: string | null = null; #drawn: Component | null = null; #ver = 0; #dead = false;
-    constructor(el: HTMLElement, source: string, signal: AbortSignal) {
-      this.el = el; this.source = source; this.#signal = signal;
+    readonly #getVault: () => FolderVaultLike;
+    constructor(el: HTMLElement, source: string, signal: AbortSignal, getVault: () => FolderVaultLike) {
+      this.el = el; this.source = source; this.#signal = signal; this.#getVault = getVault;
       if (signal.aborted || !isLive()) { this.#dead = true; return; }
       el.classList.add("orbit-folder-map"); folderMaps.add(this); host.watchDocument(el.ownerDocument);
       this.#onAbort = () => this.destroy();
@@ -195,22 +196,24 @@ export function createLiveDiagrams(host: DiagramLiveHost): DiagramLive {
     changed(): void { if (this.#dead || !isLive()) return; if (!this.el.isConnected) { this.destroy(); return; } void this.draw(); }
     async draw(): Promise<void> {
       if (this.#dead || !isLive()) return;
-      const t0 = now(), vault = vaultLookup(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
+      const t0 = now(), vault = this.#getVault(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
       if (text === this.#text) return;
       const ver = ++this.#ver, existing = this.el.querySelector(".mermaid") as HTMLElement | null;
       if (this.#drawn && host.updateMermaid(existing, text)) { this.#text = text; perf("folder-map", t0); return; }
+      this.#drawn?.unload(); this.#drawn = null; this.#text = null; this.el.replaceChildren();
       if (typeof MarkdownRenderer?.render === "function") {
+        const current = () => !this.#dead && isLive() && ver === this.#ver;
         const body = this.el.ownerDocument.createElement("div"), comp = new Component();
         body.className = "orbit-folder-map-body"; comp.load();
         try {
           await MarkdownRenderer.render(app, `\`\`\`mermaid\n${text}\n\`\`\``, body, "", comp);
-          if (this.#dead || !isLive() || ver !== this.#ver) { comp.unload(); return; }
-          this.#drawn?.unload(); this.#drawn = comp; this.#text = text; this.el.replaceChildren(body); perf("folder-map", t0); return;
-        } catch { comp.unload(); }
+          if (!current()) { comp.unload(); return; }
+          this.#drawn = comp; this.#text = text; this.el.replaceChildren(body); perf("folder-map", t0); return;
+        } catch { comp.unload(); if (!current()) return; }
       }
       const svg = parseSvgNode(this.el.ownerDocument, renderFolderMapSvg(vault, opts, { theme: this.el.ownerDocument.body?.classList?.contains("theme-dark") ? "dark" : "light", split }).svg);
       if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.#text = text; this.el.replaceChildren(frame); host.syncTools(frame, true); perf("folder-map", t0); }
-      else if (!this.#drawn) { diag("warn", "folder-map-error"); host.tellWrong(this.el, words().mapError); }
+      else { diag("warn", "folder-map-error"); host.tellWrong(this.el, words().mapError); }
     }
     destroy(): void {
       if (this.#dead) return;
@@ -231,7 +234,7 @@ export function createLiveDiagrams(host: DiagramLiveHost): DiagramLive {
     labels: mapLabels,
     heatmap: (el, source, reqHead, onRender) => new LiveHeatmap(el, source, reqHead, onRender),
     mountHeatmap(el, source, signal) { el.classList.add("orbit-diagrams-frame"); new LiveHeatmap(el, source, false, undefined, signal); },
-    mountFolderMap(el, source, signal) { new LiveFolderMap(el, source, signal); },
+    mountFolderMap(el, source, signal, getVault) { new LiveFolderMap(el, source, signal, getVault); },
     trackedIn(doc) {
       for (const hm of heatmaps) if (hm.el.ownerDocument === doc) return true;
       for (const fm of folderMaps) if (fm.el.ownerDocument === doc) return true;

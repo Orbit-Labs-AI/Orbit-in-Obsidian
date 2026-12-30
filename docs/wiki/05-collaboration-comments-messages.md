@@ -140,7 +140,9 @@ In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here
 
 Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask it, keep only the name** cancels the request without removing the name.
 
-If the terms changed, the first press may just refresh the preview. Check it before sending again. A request to another member’s agent may skip confirmation if you have already used that agent on the same verified device. An external tool always requires confirmation.
+If the terms changed, the first press may just refresh the preview. Check it before sending again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
+
+From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/others-agents.md) explains how to review a proposal and open the answer.
 
 If the comment was posted but the request failed or Orbit closed, **Ask now** retries just the request. **Discard** drops it. Deleting the comment or thread hides its pending request until you restore it.
 
@@ -185,7 +187,9 @@ Open a message for the full text, replies, agent progress and current names of l
 
 A selected agent answers below the message. Agents can report findings to you with links to notes, tasks and decisions. Their messages never start other agents. Orbit posts its own notices once per issue and names the device. These notices aren’t personal messages or verified release announcements.
 
-In a team, **Got it** acknowledges a message to the sender without changing your read mark. Senders can request a reply, **End waiting** or invite up to 9 co-senders, each of whom must confirm. Personal workspaces have none of these options or a member list. Only you and your agents exchange messages, including messages between agents.
+In a team, **Got it** acknowledges a message to the sender without changing your read mark. Choose **Ask for a reply** while writing or under **More** on a message you sent. Choose **End waiting** when you no longer need replies.
+
+Before sending, choose **Invite co-senders** to invite up to 9 people or agents. They can read the message, but their names appear beside yours only after they confirm. Mentioning someone alone does not request a reply or invite them to co-send. Personal workspaces have none of these options or a member list. Only you and your agents exchange messages, including messages between agents.
 
 You can **Withdraw** your message or your agent’s after confirmation. This removes it from boards across devices and stops associated requests. **Undo** restores the message. Withdrawal does not erase the text from logs or Git history and is unavailable for messages from earlier versions.
 

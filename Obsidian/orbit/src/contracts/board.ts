@@ -503,8 +503,8 @@ export const refreshBoard = operation({
 
 export const createMemberNote = operation({
   id: "board.create-member-note", feature: "board.visit-view", does: "reach", agent: "may", uses: [files], when: { workspace: "team" },
-  name: { zh: "生成个人看板笔记", en: "Create personal board note" },
-  what: { zh: "为团队成员生成一篇包含看板链接与公开待办任务的笔记；绝不包含私密任务，从不覆盖已有文件。", en: "Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files." },
+  name: { en: "Create board note", zh: "新建看板笔记" },
+  what: { en: "Creates a note with a link to a team member’s board and up to 50 open shared tasks. It excludes private tasks and never overwrites a note.", zh: "新建一篇笔记，包含团队成员的看板链接和最多 50 项未完成的共享任务。不列出私有任务，也不覆盖已有笔记。" },
   input: shape({
     person: text(80, { zh: "成员编号", en: "Member identity" }),
     name: maybe(text(120, { zh: "显示名称", en: "Display name" })),
@@ -569,6 +569,7 @@ export const boardModule = contract({
     touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
+    give(cardLines, { id: "board.member-note", feature: "board.visit-view", when: createMemberNote.when, data: { opens: createMemberNote } }),
     give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     command(openBoard, { id: "board.open-about-note", needs: "note", input: {}, name: aboutNote, icon: "square-kanban" }),

@@ -8,7 +8,7 @@ import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } fr
 import { files, implement, Refusal, type Eye, type Json, type Of, type Speaker } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { fill, linkAddress, mount, pair, toast, type Words } from "../../ui/index.ts"
-import { openTasks } from "./card.ts"
+import { memberNote, openTasks } from "./card.ts"
 import { placed } from "./belongs.ts"
 import { tasksKindCode } from "./blocks.ts"
 import { drawKindBoard, type KindEntry } from "./kind.ts"
@@ -140,12 +140,21 @@ export default implement(boardModule, context => {
       listBoard: (input, eye) => read(eye, input),
       createMemberNote: {
         async run(input, eye) {
-          return runCreateMemberNote(context, input, eye)
+          const result = await runCreateMemberNote(context, input, eye)
+          if (!eye.by.agent && context.has(screens)) {
+            const ui = context.use(screens)
+            toast(ui.here, {
+              text: fill(["已新建笔记：{path}", "Created note: {path}"], { path: result.path }),
+              action: { label: ["打开笔记", "Open note"], onPress: () => ui.notes.show(result.path) },
+            })
+          }
+          return result
         },
       },
     },
     gives: {
       "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count, context.workspace.kind === "solo"),
+      "board.member-note": memberNote,
       "board.tasks-block": tasksKindCode,
       "board.old-views": oldViews,
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache, () => context.now())) },

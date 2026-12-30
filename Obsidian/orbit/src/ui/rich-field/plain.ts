@@ -395,7 +395,7 @@ export function plainCore(
         query: found.query,
         note: options.note(),
         where: options.shape,
-        sends: options.sends, ...options.asksAgents && { asksAgents: true },
+        sends: options.sends, ...options.asksAgents && { asksAgents: options.asksAgents },
         inside: [],
         signal: abort.signal,
       };

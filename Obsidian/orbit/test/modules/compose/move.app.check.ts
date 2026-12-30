@@ -8,7 +8,10 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 const { shots } = appCheckArgs();
 const old = "Plans/Delta.md", target = "Notes/Sea Level.md", other = "Review.md";
 const long = "Plans/Long.md", parts = ["Notes/One.md", "Notes/Two.md", "Notes/Three.md", "Notes/Four.md", "Notes/Five.md"];
+const reading = "Harbor log.md", source = "Notes/Tide table.md";
 const before = {
+  [reading]: "# Morning watch\n\n![[Notes/Tide table#^morning]]\n\nMeet at the pier.\n",
+  [source]: "# Tides\n\nHigh tide at **08:25**. ^morning\n\nLow tide in the afternoon.\n",
   [old]: "\uFEFF# Delta\r\n\r\nA bank of silt.[^s] ^bank\r\n\r\nThree waves.\r\n\r\n[^s]: Sample 4.\r\n",
   [target]: "# Sea Level\n\nThe shore.\n",
   [other]: "Read [[Delta#^bank|the sample]].\n",
@@ -93,7 +96,48 @@ async function looks(language: "en" | "zh") {
   await touch(false);
   await night(false);
 }
+async function editOriginal(language: "en" | "zh") {
+  await open(reading);
+  await hand.run(() => {
+    const { editor } = (window as any).app.workspace.activeLeaf.view;
+    editor.focus();
+    editor.setCursor({ line: 2, ch: 4 });
+  });
+  const line = () => {
+    const row = [...document.querySelectorAll<HTMLElement>(".markdown-source-view .cm-line")].find(one => one.textContent?.includes("#^morning") && one.getClientRects().length);
+    const box = row?.getBoundingClientRect();
+    return box && { x: box.left + 10, y: box.top + box.height / 2 };
+  };
+  await hand.until("the live embed at the cursor", line);
+  const point = (await hand.run(line))!;
+  await hand.click(point.x, point.y, "right");
+  await hand.press("edit the embedded block", language === "zh" ? "修改原文…" : "Edit original…");
+  await hand.until("the original in the note editor", () => document.querySelector(".orbit-dialog .orbit-writing-field .cm-content")?.textContent?.includes("High tide"));
+  assert.ok(await hand.run(source => document.querySelector(".orbit-dialog")?.textContent?.includes(source + "#^morning"), source));
+  for (const [width, height] of [[1100, 800], [390, 844]] as const) {
+    await shape(width, height, width < 500);
+    await settle();
+    assert.deepEqual(await stuck(), [], "original at " + width + " px");
+    await hand.picture(`${language}-light-${width}-original`);
+  }
+  await shape(1100, 800, false);
+  await hand.until("the original has focus", () => document.activeElement?.closest(".orbit-writing-field"));
+  await hand.type("Forecast: ");
+  if (language === "zh") {
+    await hand.press("cancel the edit", "取消");
+    await gone();
+    assert.equal(await onDisk(source), before[source]);
+  } else {
+    await hand.press("save the original", "Save original");
+    await gone();
+    assert.equal(await onDisk(source), before[source].replace("High tide", "Forecast: High tide"));
+    await undo();
+  }
+  assert.equal(await onDisk(reading), before[reading]);
+}
+
 async function proves(language: "en" | "zh") {
+  await editOriginal(language);
   for (const name of ["split", "join"] as const) {
     await shape(1100, 800, false);
     await touch(false);
@@ -122,7 +166,7 @@ async function proves(language: "en" | "zh") {
   await touch(false);
 }
 await walk(session, hand, "moving blocks", ready, [
-  ["the split and join dialogs stand at three sizes in both looks and both languages, the act names the count, the chosen order stands above the picker and nothing sticks out under a finger", async () => {
+  ["the editor menu saves or cancels a live edit in place; split and join keep their count and order at three sizes in both languages", async () => {
     await looks("en");
     await hand.run(() => { localStorage.setItem("language", "zh"); });
     await session.keepStored("language");
