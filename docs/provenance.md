@@ -2,7 +2,7 @@
 
 English | [简体中文](provenance.zh-CN.md)
 
-Survey `ag-origin`, 2026-12-29. Governing rules: `PLAN.md` §5 & §6, `USER.md` (2026-12-28 16:49 addition), `library/decisions.md` (00:50).
+Survey of 2026-12-29.
 Companion file-by-file manifest: [`provenance-manifest.csv`](provenance-manifest.csv) (**496 rows**: all **454** tracked files of `Alphainfix/AlphainO@0.0.4` and all **42** changed files of PR 23).
 
 ## Executive Verdict
@@ -11,7 +11,7 @@ Companion file-by-file manifest: [`provenance-manifest.csv`](provenance-manifest
 2. **173 files inside `plugin/shared/` MUST STAY OUT permanently** (141 byte-for-byte identical git blobs from `beaver-zotero@eed144cd`, 28 modified Beaver files at the same paths, 3 Beaver settings components relocated from `react/components/` with 50%–82% verbatim line overlap, and `src/i18n/zh-CN.ts` translating Beaver UI strings). Alphainfix cannot relicense Joscha Legewie's third-party AGPL-3.0 code under MIT.
 3. **42 remaining code files in `plugin/shared/`** (26 in `packages/agent-llm/`, 15 in `packages/agent-ui/`, 1 in `packages/agent-core/src/i18n/translate.ts`) were added by Alphainfix after the Beaver fork inside an AGPL-3.0 repo; **11 of them still import third-party Beaver files** and `TextareaComposer.tsx` shares 17 interface/handler lines with Beaver's `LexicalEditorInput.tsx`. Because Orbit builds on `@earendil-works/pi-durable` and its own UI kit, **all of `plugin/shared/` stays out** unless a file receives both founder clean-room attestation and written MIT consent plus full Beaver decoupling.
 4. **No AlphainO release artifact (`main.js`, `styles.css`) may ever be bundled, shipped, or loaded at runtime.** Every GitHub Release (`0.0.1`–`0.0.4`) bundles the 172 Beaver AGPL-3.0 code/CSS files into `main.js` (~1.43 MB) and `styles.css` (~201 KB).
-5. **104 self-contained first-party files** in `AlphainO@0.0.4` (`44` in `plugin/src/` outside `comments/`, `20` in `plugin/src/comments/`, `1` `plugin/styles/comments.css`, `39` in `plugin/tests/`) and **71 Beaver/AlphainZ-coupled first-party files** (`50` in `plugin/src/` outside `comments/`, `2` in `plugin/src/comments/`, `2` in `plugin/styles/`, `17` in `plugin/tests/`) were authored by founder `Alphainfix` (co-authored with user `ZyphingFHGS` on 8 of them) and published under `AGPL-3.0-or-later`. Per `PLAN.md` §5, founder-written files (after stripping any Beaver/AlphainZ imports) may be forked on the private `dev.24` branch **only if logged in §7 below**, and **written MIT relicensing consent from Alphainfix is a hard release gate before the repository becomes public or ships a release**.
+5. **104 self-contained first-party files** in `AlphainO@0.0.4` (`44` in `plugin/src/` outside `comments/`, `20` in `plugin/src/comments/`, `1` `plugin/styles/comments.css`, `39` in `plugin/tests/`) and **71 Beaver/AlphainZ-coupled first-party files** (`50` in `plugin/src/` outside `comments/`, `2` in `plugin/src/comments/`, `2` in `plugin/styles/`, `17` in `plugin/tests/`) were authored by founder `Alphainfix` (co-authored with user `ZyphingFHGS` on 8 of them) and published under `AGPL-3.0-or-later`. Founder-written files (after stripping any Beaver/AlphainZ imports) may be forked on the private `dev.24` branch **only if logged in §7 below**, and **written MIT relicensing consent from Alphainfix is a hard release gate before the repository becomes public or ships a release**.
 6. **9 of 10 files in `plugin/skills/` (and the identical 9 files in PR 23)** are byte-for-byte SHA-256 verified copies of `obsidianmd/obsidian-skills@9c9560a8` (v1.2.3, MIT, Copyright (c) 2026 Steph Ango) and are **reusable immediately under MIT** — prefer fetching directly from upstream `obsidianmd/obsidian-skills` (currently v1.2.4, `43d0e1fa`) and preserving `LICENSE`. Exclude the 10th file (`README.md`), which is AlphainO-specific AGPL documentation.
 7. **Only `@yhyfhgs` decides whether to close or merge PR #23** (`268481163`, 42 files). The PR as a whole is not cleared for reuse: `assistant-build.mjs` shares 48/97 normalized lines with the AGPL build script, and `assistant-host.js` loads the AGPL and Beaver bundle via `new Function`. The contributor’s written MIT consent covers three named helpers only (§6.1). Two adaptations are recorded in §7. Obtain the nine MIT skill files from upstream (§4.1).
 
@@ -27,7 +27,7 @@ Companion file-by-file manifest: [`provenance-manifest.csv`](provenance-manifest
 | **Obsidian Skills** | `AlphainO:plugin/skills/*` (10 files) and `PR23:.../assets/obsidian-skills/*` (10 files) | 2026-11-26 upstream, 2026-11-27 added | Steph Ango (`@kepano`); `README.md` by `ZyphingFHGS` | **9 files** (`LICENSE` + `json-canvas`, `obsidian-bases`, `obsidian-markdown` + references) are SHA-256 identical to `obsidianmd/obsidian-skills@9c9560a8` (v1.2.3, **MIT**). The 10th file (`README.md`) is AlphainO-specific text naming AGPL. | **9 files reusable now (MIT)** — prefer fetching fresh from `obsidianmd/obsidian-skills` (v1.2.4 `43d0e1fa`) with `LICENSE`. Drop `README.md`. |
 | **PR 23** | `Orbit in Obsidian` `origin/alphainfix/orbit-personal-alphaino` (`268481163537ea170f7be11055b4193f7185ead9`), 42 files (+4,214 / -16) | 2026-12-23 | `Alphainfix` (`Assisted-by: Antigravity:Gemini`) | Unmerged PR on MIT repo; **zero per-file licence headers**. `assistant-build.mjs` copies 49% (48/97 lines) verbatim from AGPL `esbuild.config.mjs` and compiles Beaver AGPL code; `assistant-host.js` runs that 1.4 MB bundle via `new Function`. | The owner decides PR #23. The MIT grant covers three helpers (§6.1), not the build or bundle. |
 
-*Out of scope by charter (`PLAN.md` §6):* Branch `origin/alphainfix/integrate-alphaino` (`5d49bf89`, 2026-12-21) modifies `Obsidian/orbit-team/` (`codex/orbit-team` 0.2.0). Per contract ("Inspect prior survey alphaino, not old codex code"), its source was **not** inspected and must not be reused.
+*Out of scope:* Branch `origin/alphainfix/integrate-alphaino` (`5d49bf89`, 2026-12-21) modifies `Obsidian/orbit-team/` (`codex/orbit-team` 0.2.0). Its source was **not** inspected and must not be reused.
 
 ---
 
@@ -40,14 +40,14 @@ All **9 commits** in `Alphainfix/AlphainO` (verified in fresh clone of `https://
 | `ce1b287` | 2026-11-26 | — | `Alphainfix` | Initial AGPL-3.0-or-later import: `plugin/src/`, `plugin/shared/` (copied from `AlphainZ`), `plugin/styles/`, `plugin/tests/`. |
 | `77dc572` | 2026-11-26 | `0.0.1` | `Alphainfix` | Restructured under `plugin/`, added `docs/benchmark/` (from AlphainZ synthetic papers), `docs/images/`, CI, READMEs. |
 | `712dac0` | 2026-11-26 | — | `Alphainfix` | Website link in `README.md` / `README.zh-CN.md`. |
-| `9e8663f` | 2026-11-27 | — | `ZyphingFHGS` | **PR #1** (user Haoyang Ye): added `plugin/skills/` (9 MIT files from `obsidian-skills@9c9560a` + `README.md`), `plugin/src/skills/{index.ts,markdown.d.ts}`, `plugin/tests/skills.test.ts`, small hooks in `main.ts`, `vaultTools.ts`, `parts.tsx`, `zh.ts`, `esbuild.config.mjs`, `vitest.config.ts`, `smoke.cjs`, `vaultTools.test.ts`. |
+| `9e8663f` | 2026-11-27 | — | `ZyphingFHGS` | **PR #1** (Haoyang Ye, the project owner): added `plugin/skills/` (9 MIT files from `obsidian-skills@9c9560a` + `README.md`), `plugin/src/skills/{index.ts,markdown.d.ts}`, `plugin/tests/skills.test.ts`, small hooks in `main.ts`, `vaultTools.ts`, `parts.tsx`, `zh.ts`, `esbuild.config.mjs`, `vitest.config.ts`, `smoke.cjs`, `vaultTools.test.ts`. |
 | `6ac63af` | 2026-12-02 | — | `Alphainfix` | Merged PR #1 from `yhyfhgs/feat/obsidian-skills`. |
 | `cfe3c25` | 2026-12-02 | `0.0.2` | `Alphainfix` | Added permissions (`permissions/*`), attachments (`files/*`), compaction (`agent/compaction.ts`), `keptSelection.ts`, Orbit Comments UI port (`comments/{controller,editorExtension,reading,ui/*}`, `styles/comments.css`), Zotero/MCP updates; updated `plugin/src/skills/index.ts` & `plugin/shared/` from `AlphainZ 0.1.82` (`2155a530`). |
 | `ce51a77` | 2026-12-02 | — | `Alphainfix` | Noted in README that Orbit Comments' MIT notice is preserved in released `styles.css`. |
 | `ae673f9` | 2026-12-05 | `0.0.3` | `Alphainfix` | Added `@` agent asks/inbox (`agents/{asks,inbox,requestTools,settingsSection}.ts`, `comments/{bodyAsks.ts,ui/agentStatus.ts,ui/mentions.ts}`, `clipboard.ts`, tests). |
 | `0b90227` | 2026-12-15 | `0.0.4` | `Alphainfix` | Bugfixes to Reading-view comment underlines (`comments/reading.ts`), `imageIndex.ts`, minor polish. |
 
-**External contributors in `AlphainO`:** None besides `Alphainfix` (Orbit founder) and `ZyphingFHGS` (Haoyang Ye, user/project owner) in git commits — **except** embedded third-party code from `jlegewie/beaver-zotero` (in `plugin/shared/`), `obsidianmd/obsidian-skills` (in `plugin/skills/`), and Orbit Labs' own MIT `Orbit Comments 0.1.0-dev.12` (in `plugin/src/comments/` and `plugin/styles/comments.css`).
+**External contributors in `AlphainO`:** None besides `Alphainfix` (Orbit founder) and `ZyphingFHGS` (Haoyang Ye, project owner) in git commits — **except** embedded third-party code from `jlegewie/beaver-zotero` (in `plugin/shared/`), `obsidianmd/obsidian-skills` (in `plugin/skills/`), and Orbit Labs' own MIT `Orbit Comments 0.1.0-dev.12` (in `plugin/src/comments/` and `plugin/styles/comments.css`).
 
 ---
 
@@ -89,11 +89,11 @@ Exact per-file paths, commits, authors, coupling, and notes live in [`provenance
 | Area | Count | Paths | Evidence & Rule |
 | --- | ---: | --- | --- |
 | Obsidian Skills (MIT) | 9 | `plugin/skills/{LICENSE,json-canvas/{SKILL.md,references/EXAMPLES.md},obsidian-bases/{SKILL.md,references/FUNCTIONS_REFERENCE.md},obsidian-markdown/{SKILL.md,references/{CALLOUTS,EMBEDS,PROPERTIES}.md}}` (identical 9 files in PR 23) | Verified SHA-256 identical to `obsidianmd/obsidian-skills@9c9560a8` (v1.2.3, Copyright (c) 2026 Steph Ango, MIT). **Prefer fetching upstream `obsidianmd/obsidian-skills` directly** (v1.2.4 `43d0e1fa`) and preserving its `LICENSE` file. |
-| Sole-user ambient declaration | 1 | `plugin/src/skills/markdown.d.ts` | 6 lines, authored solely by `ZyphingFHGS` in `9e8663f`, never edited by `Alphainfix`. |
+| Ambient declaration by the project owner alone | 1 | `plugin/src/skills/markdown.d.ts` | 6 lines, authored solely by `ZyphingFHGS` in `9e8663f`, never edited by `Alphainfix`. |
 
 ### 4.2 First-Party Founder-Written — Self-Contained (`reusable-with-founder-consent`: 104 files)
 
-Zero `@beaver/*` / `@alphainz/*` imports. Authored by `Alphainfix` (co-authored with `ZyphingFHGS` on `zh.ts` and `tests/smoke/smoke.cjs`). Currently published under `AGPL-3.0-or-later`. May be forked/adapted on private `dev.24` branches per `PLAN.md` §5 **only if recorded in §7**, and **blocked from public release until Alphainfix provides written MIT consent**:
+Zero `@beaver/*` / `@alphainz/*` imports. Authored by `Alphainfix` (co-authored with `ZyphingFHGS` on `zh.ts` and `tests/smoke/smoke.cjs`). Currently published under `AGPL-3.0-or-later`. May be forked/adapted on private `dev.24` branches **only if recorded in §7**, and **blocked from public release until Alphainfix provides written MIT consent**:
 
 - **`@` agent asks & outbox (6 files)**: `plugin/src/agents/{asks.ts,inbox.ts,settingsSection.ts}`, `plugin/src/comments/{bodyAsks.ts,ui/agentStatus.ts,ui/mentions.ts}` — highest-value reusable logic (CodeMirror syntax-tree `@` detection, line-completion idle timer, A2A ask state machine, push retry/withdrawal).
 - **Permissions & edit safety checks (2 files)**: `plugin/src/permissions/{checks.ts,policy.ts}` — risky-rewrite guards, claim/already-applied checks, policy resolution.
@@ -130,7 +130,7 @@ Authored by `Alphainfix` (co-authored with `ZyphingFHGS` on `main.ts`, `skills/i
 
 ---
 
-## 5. Practical Guidance for Zone `agent` Designers & Builders
+## 5. Practical Guidance for Contributors
 
 1. **Default to clean-room original code** for the kernel/worker (`pi-durable`), search/passage index (`ag-index`), UI (`ag-face` on Orbit's design system), and store — this avoids release-gate coupling altogether and fixes AlphainO's architectural defects (`survey/alphaino.md` §7).
 2. **Highest-value founder-written candidates if forking code** (all in §4.2 / type-decoupled §4.3, zero Beaver runtime):
@@ -139,23 +139,23 @@ Authored by `Alphainfix` (co-authored with `ZyphingFHGS` on `main.ts`, `skills/i
    - `plugin/src/context/{keptSelection,readingSelection}.ts` (kept selection highlight & Reading-view selection);
    - `plugin/src/zotero/{client,tools}.ts` (localhost-only AlphainZ MCP bridge with redirect refusal & read-only filter — decouple `ToolSchema`/`untilAborted`);
    - `plugin/src/tools/{vaultTools,createNote,noteMetaTools}.ts` (tool schemas & refusal wording — decouple 2 type imports);
-   - `plugin/src/skills/index.ts` (co-authored by user + Alphainfix — decouple 1 `ToolSchema` type; fetch the 9 MIT skills themselves straight from `obsidianmd/obsidian-skills`).
+   - `plugin/src/skills/index.ts` (co-authored by the project owner and Alphainfix — decouple 1 `ToolSchema` type; fetch the 9 MIT skills themselves straight from `obsidianmd/obsidian-skills`).
 3. **Hard boundary**: Any PR in `dev.24` that copies or adapts even one function from `AlphainO` MUST:
    - import **zero** symbols, types, CSS classes, or tokens from `plugin/shared/`, `@beaver/*`, `@alphainz/*`, or `beaver.css`;
    - record the exact source path, commit (`0b90227d`), target path in `Obsidian/orbit/`, and author in **§7 Adapted-File Ledger** of this document.
 
 ---
 
-## 6. Release Gate for Zone `repo` (`@coord-repo` / `coord-repo-2`)
+## 6. Release Gate
 
-**Blocking prerequisite before making `Orbit-Labs-AI/Orbit-in-Obsidian` public OR publishing any `0.1.0-dev.24` release artifact** (`PLAN.md` §5, GitHub issue `#42`):
+**Blocking prerequisite before making `Orbit-Labs-AI/Orbit-in-Obsidian` public OR publishing any `0.1.0-dev.24` release artifact** (GitHub issue `#42`):
 
 1. **Written MIT consent from Alphainfix (conditional on §7 Ledger being non-empty):**
    - If **any** file is recorded in §7 (adapted from `AlphainO` or PR 23's AlphainO-derived helpers), obtain a signed/archived written statement from **Alphainfix** (`github.com/Alphainfix`, `120306167+Alphainfix@users.noreply.github.com`) explicitly granting Orbit Labs permission to relicense and distribute under the **MIT License** every listed path from `Alphainfix/AlphainO` (citing commit `0b90227d`, and `PR #23` commit `268481163` if used) and confirming those files contain no third-party code owned by Joscha Legewie / Beaver.
-   - Store the consent record reference (e.g., PR/issue comment URL or signed commit/file approved by the user) in the release checklist for issue `#42`.
+   - Store the consent record reference (e.g., PR/issue comment URL or signed commit/file approved by the project owner) in the release checklist for issue `#42`.
    - **Archived written MIT consent (2026-12-29, PR #23 comment `#issuecomment-8173720791`):** `@Alphainfix` confirmed in `https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/23#issuecomment-8173720791` that `plugins/orbit-assistant/src/zotero-bridge.js`, `plugins/orbit-assistant/src/edit-review.js`, and `plugins/orbit-assistant/src/kept-selection.js` contain zero Beaver or other third-party code, granted Orbit Labs MIT license permission (use, modify, distribute, and adapted versions), agreed to modular migration into `next` (#24) with `Co-authored-by` attribution, and left PR #23 closing/merging to `@yhyfhgs`. *(Note: covers those 3 PR #23 files; any other AlphainO AGPL file adapted into `Obsidian/orbit/` still requires explicit consent + §7 entry.)*
    - **If written consent is NOT obtained before public release**, every file in §7 must be replaced with a clean-room implementation before flipping repository visibility or tagging a release.
-2. **Automated provenance guard checks (recommended for `repo/guards` or release verification):**
+2. **Automated provenance guard checks (recommended for the repository's checks or before a release):**
    - **Zero third-party AGPL contamination**: fail if `Obsidian/orbit/` or build scripts reference `@beaver/`, `@alphainz/`, `beaver.css`, `alphainz-root`, `ALPHAINZ_PACKAGES`, `ALPHAINO_DIR`, `assistant-runtime.js`, or load a plugin bundle via `new Function`.
    - **Zero AGPL/copyleft npm packages** in root `package-lock.json` (verify licenses on release).
    - **Third-party MIT attribution preserved**: if `obsidianmd/obsidian-skills` files are bundled in `Obsidian/orbit/`, verify Steph Ango's MIT `LICENSE` notice is shipped in source and preserved in the built output/notices.
@@ -186,7 +186,7 @@ Two adaptations from PR #23 are recorded below: `kept-selection.js` and `edit-re
   - Programmatic license audit of all 233 entries in `AlphainO/plugin/package-lock.json`.
 - **Gaps / what could not be proven from git alone**:
   1. `AlphainZ` release commits `26377dca` (`0.1.78`) and `47abf3d5` (`0.1.81`) are squashed commits; while git history proves the 42 post-fork files in `plugin/shared/` did not exist at those paths in `beaver-zotero@eed144cd`, git alone cannot prove zero lines were adapted from deleted Zotero-only Beaver files — hence all 42 remain `verify-before-reuse` (stays out).
-  2. Branch `origin/alphainfix/integrate-alphaino` (`5d49bf89`) targets `Obsidian/orbit-team/` and was intentionally not inspected per `PLAN.md` §6.
+  2. Branch `origin/alphainfix/integrate-alphaino` (`5d49bf89`) targets `Obsidian/orbit-team/` and was intentionally not inspected.
   3. Built `main.js` / `styles.css` release downloads were not downloaded; their composite AGPL+Beaver contents were proven directly from `plugin/esbuild.config.mjs` (which bundles `@beaver/*` and `beaver.css`) plus release asset metadata (1.43 MB / 201 KB).
   4. This is a technical provenance and license-boundary audit, not formal legal counsel.
 
@@ -194,7 +194,7 @@ Two adaptations from PR #23 are recorded below: `kept-selection.js` and `edit-re
 
 ## 9. Confirmation by the Project Owner
 
-On 2026-12-30 at 03:31 (UTC+8) the project owner confirmed this list. The question, as it was put to him in the conversation with coord-zone12-3: "**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。" (Before the repository becomes public, the list of where AlphainO's code comes from needs your signed confirmation.) His answer: "确认" (Confirmed). Entered by the coordinator of zone agent from the record of that conversation; the lead read the same words there (#22969).
+On 2026-12-30 at 03:31 (UTC+8) the project owner confirmed this list. He was asked: "**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。" (Before the repository becomes public, the list of where AlphainO's code comes from needs your signed confirmation.) His answer: "确认" (Confirmed). This entry was made from the record of that conversation. Since then only the form of dates, local folder names and references to internal notes were changed or removed on this page; the list itself is unchanged.
 
 It covers this list as it stood at that time, with the two adapted files of section 7. It does not cover two things:
 
