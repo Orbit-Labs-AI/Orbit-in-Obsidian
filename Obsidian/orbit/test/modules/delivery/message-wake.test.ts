@@ -497,7 +497,31 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
     };
   };
 
+  const draft = await openCompose("");
+  const area = draft.el.querySelector<HTMLTextAreaElement>("textarea")!;
+  area.value = "Unsent @Alice";
+  area.dispatchEvent(new bobUi.win.Event("input", { bubbles: true }));
+  const click = async (selector: string, text: string) => {
+    const control = [...bobUi.win.document.querySelectorAll<HTMLElement>(selector)].find(one => (one.querySelector(".orbit-person-mark-name") ?? one).textContent?.trim() === text);
+    assert.ok(control, text + ": " + bobUi.win.document.body.textContent?.slice(-350));
+    control.click();
+    await flush();
+  };
+  for (const action of ["Ask for a reply", "Invite co-senders"]) {
+    await click("button", action);
+    await click("[role=option]", "Alice");
+    await click("button", "Done");
+  }
+  assert.match(draft.el.textContent ?? "", /Ask Alice to reply/);
+  assert.match(draft.el.textContent ?? "", /Invite Alice to co-send/);
+  draft.close();
+  await flush();
+  assert.equal([...bob.orbit.me.all(messages)].length, 0);
+  assert.equal([...bob.orbit.me.all(letters)].length, 0);
+
   const d1 = await openCompose("Read this later without waking");
+  assert.match(d1.el.textContent ?? "", /Ask for a reply/);
+  assert.match(d1.el.textContent ?? "", /Invite co-senders/);
   assert.match(d1.el.textContent ?? "", /Readers:/);
   assert.doesNotMatch(d1.el.textContent ?? "", /Starts no agent/);
   const askSlot1 = d1.el.querySelector<HTMLElement>('[data-slot="ask"]');
@@ -513,6 +537,9 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
   await flush();
   assert.equal([...bob.orbit.me.all(messages)].length, 1, "message posted even after Leave out");
   assert.deepEqual([...bob.orbit.me.all(messages)][0]!.to, [{ to: "agent", person: alice.person, agent }], "agent remains in Who reads");
+  const reopened = [...bob.orbit.me.all(messages)][0]!;
+  assert.equal(reopened.askReply?.length ?? 0, 0);
+  assert.equal(reopened.coSenders?.length ?? 0, 0);
   assert.equal([...bob.orbit.me.all(letters)].length, 0, "Leave out sends zero remote letters");
   await alice.copy(bob);
   assert.equal(alice.program.runs.length, 0, "Alice agent not woken when left out");

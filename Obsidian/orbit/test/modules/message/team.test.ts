@@ -12,7 +12,7 @@ import {
   acknowledgeMessage, askPeople, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
-import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { createMember, identityReads, join, members, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
@@ -24,6 +24,7 @@ import { discoverSoloRecipients, discoverTeamRecipients, teamParticipants } from
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
+import { Mac } from "../delivery/pair.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
@@ -114,6 +115,79 @@ test("message note searches exclude moved private paths and mask a deleted note 
   for (const note of ["SalaryAudit", "Private/SalaryAudit.md", salary, "Layoffs2026", layoffs]) assert.equal(await search(note), 0, note);
   const { out } = await pi(getMessage, { message });
   assert.deepEqual(out.about.map(one => [one.path, one.title]), [[null, null], [null, null]]);
+});
+
+test("a person who joined under a listed name can confirm the invitation selected before any prior message", { tags: ["message.co-senders", "message.recipients"] }, async t => {
+  const writer = new Mac("Writer", 31), phone = new Mac("Phone", 32);
+  for (const mac of [writer, phone]) {
+    mac.messages = mac.signs = true;
+    await mac.open();
+    t.after(() => mac.orbit.close());
+  }
+  await phone.copy(writer);
+  await writer.copy(phone);
+  await phone.trust(writer);
+  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
+  assert.ok(key);
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  await phone.press(join, { as: key, name: "Lin" });
+  await writer.copy(phone);
+  await phone.copy(writer);
+  let roster: readonly Member[] = [];
+  const stop = writer.orbit.me.items(members, ([one]) => { roster = one?.code?.list() ?? []; });
+  await writer.rest();
+  stop();
+  assert.ok(roster.some(one => one.name === "Lin" && one.stands === "confirmed" && one.ids.includes(phone.person)));
+  const options = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster });
+  const lin = teamParticipants(options, writer.person, writer.identity).people.find(one => one.option.person?.name === "Lin");
+  assert.ok(lin);
+  const { message } = await writer.press(createMessage, {
+    text: "Can we send this together?", to: [{ to: "everyone" }], with: [lin.recipient],
+  });
+  await phone.copy(writer);
+  assert.equal((await phone.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, false);
+  assert.equal((await phone.press(confirmCoSender, { message })).confirmed, true);
+});
+
+test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
+  const world = new World(843), team = new WorkspaceDevice(world, "team", "gh-ada");
+  await team.open();
+  t.after(() => team.close());
+  const { person } = callers(team, world);
+  const { out: { message } } = await person("gh-lin")(createMessage, { to: [{ to: "everyone" }], text: "Before I leave" });
+  const choices = discoverTeamRecipients({
+    me: team.person, history: [team.orbit.me.get(messages, message)!],
+    members: [{ key: "gh-lin", name: "Lin", left: true }], nameOf: id => id === "gh-lin" ? "Lin" : id,
+  });
+  const { people, senders } = teamParticipants(choices, team.person);
+  assert.deepEqual([people.length, senders.length], [0, 0]);
+});
+
+test("the reply picker distinguishes namesakes who joined separately before sync", { tags: ["message.recipients"] }, () => {
+  const options = discoverTeamRecipients({
+    me: "gh-ada",
+    members: [{ key: "bob-one", name: "Bob", left: false }, { key: "bob-two", name: "Bob", left: false }],
+  });
+  const { people } = teamParticipants(options, "gh-ada");
+  assert.equal(people.length, 2);
+  assert.equal(new Set(people.map(({ option }) => option.person?.name)).size, 2, "both choices say Bob");
+});
+
+test("a picked mention and a completed reply are not signatures, even when the respondent was invited", { tags: ["message.ask-people", "message.co-senders"] }, async t => {
+  const world = new World(844), team = new WorkspaceDevice(world, "team", "gh-ada");
+  await team.open();
+  t.after(() => team.close());
+  const { person } = callers(team, world), writer = person(team.person), lin = person("gh-lin");
+  const { out: { message } } = await writer(createMessage, {
+    text: "@Jo shared the date.", names: [{ from: 0, to: 3, target: { to: "person", person: "gh-jo" } }],
+    to: [{ to: "everyone" }], with: [{ to: "person", person: "gh-lin" }], askReply: ["gh-lin"],
+  });
+  await lin(endWaiting, { message, person: "gh-lin", as: "replied" });
+  const { out } = await writer(getMessage, { message });
+  assert.deepEqual(out.waitingPeople, [{ person: "gh-lin", status: "replied" }]);
+  assert.deepEqual(out.coSenders, [{ sender: { to: "person", person: "gh-lin" }, confirmed: false }]);
+  await assert.rejects(() => person("gh-jo")(confirmCoSender, { message }), only("not-invited"));
 });
 
 test("message.co-senders: up to nine named co-senders join only after confirming for themselves; solo refuses co-senders", { tags: ["message.co-senders"] }, async t => {
