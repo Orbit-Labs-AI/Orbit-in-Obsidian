@@ -106,20 +106,28 @@ async function prepareBackdrop(stage: Stage, reportPath: string, homeFolder: str
     }
   }, reportPath, homeFolder, mobile);
   await stage.still();
-  await stage.hand.run(({ homeFolder, mobile }: { homeFolder: string; mobile: boolean }) => {
-    const { app } = window as any;
-    if (!mobile) {
-      for (const t of document.querySelectorAll<HTMLElement>(".nav-folder-title")) {
-        const p = t.getAttribute("data-path") ?? "", f = t.closest(".nav-folder");
-        if (!f) continue;
-        if (p === homeFolder && f.classList.contains("is-collapsed")) t.click();
-        else if (p.startsWith(homeFolder + "/") && !f.classList.contains("is-collapsed")) t.click();
-      }
+  if (!mobile) {
+    await untilLong(stage, "file explorer shows story folder", () => stage.hand.run((home: string) => [...document.querySelectorAll<HTMLElement>(".nav-folder-title")].some(t => t.getAttribute("data-path") === home), homeFolder).catch(() => false), 10_000);
+    for (let turn = 0; turn < 5; turn += 1) {
+      const tidy = await stage.hand.run((home: string) => {
+        let wrong = 0;
+        for (const t of document.querySelectorAll<HTMLElement>(".nav-folder-title")) {
+          const p = t.getAttribute("data-path") ?? "", f = t.closest(".nav-folder");
+          if (!f || !t.getClientRects().length) continue;
+          if (p === home && f.classList.contains("is-collapsed")) { t.click(); wrong++; }
+          else if (p.startsWith(home + "/") && !f.classList.contains("is-collapsed")) { t.click(); wrong++; }
+        }
+        return wrong;
+      }, homeFolder);
+      await stage.still();
+      if (tidy === 0) break;
     }
+  }
+  await stage.hand.run(() => {
     for (const el of document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view, .workspace-leaf.mod-active .cm-scroller")) el.scrollTop = 0;
     const view = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content");
     if (view) view.scrollTop = 0;
-  }, { homeFolder, mobile });
+  });
   await stage.still();
   await stage.hand.run(() => {
     for (const el of document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .markdown-preview-view, .workspace-leaf.mod-active .cm-scroller")) el.scrollTop = 0;
