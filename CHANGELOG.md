@@ -27,7 +27,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - Orbit has a look of its own, light and dark. Your theme stays until you choose Orbit's look under **General**.
 - Actions that can be taken back, such as deleting a task or a decision, happen at once and offer **Undo** in the corner.
 - Under **Features** you can switch off what you don't use. Its notes and records stay.
-- The community build contains nothing that sends usage data. A build made with `--usage` counts and sends only after it has shown [what is collected](docs/privacy.md#usage-data) and you have turned on **Send usage data**.
+- The community build contains nothing that sends usage data. A build made with `--usage` counts and sends only after it has shown [what is collected](docs/privacy.md#usage-data) and you have turned on **Send usage data**. Switching it off stops it at once and clears what has not been sent.
 
 #### AlphainO and other agents
 
@@ -43,7 +43,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - [Memory](docs/guide/memory.md) shows what your agents have noted, when, and from which source. You can correct an entry, take it back, keep it private, or check it and share it with the team; only its author can remove a shared entry.
 - For each run of an agent, Orbit keeps a log and shows where the work stands.
 - In a team workspace, your private chats can read your own private notes. Once an answer has read something private, it can no longer be put into a shared place.
-- **New team chat** shares new questions and complete answers under each member's name. Earlier chats, personal instructions, drafts and attachments stay private.
+- **New team chat** shares new questions and complete answers under each member's name. Sending again with the same key shows once, and only the member who started it can continue it or resolve conflicting copies. Text that holds a password, key or token is refused for a shared chat. Earlier chats, personal instructions, drafts and attachments stay private.
 - In a shared comment or message you can [ask a colleague's AlphainO](docs/guide/others-agents.md), with the model you choose and without the private quotes of a note. It runs on the colleague's device and account once they have allowed it; after 20 requests a day, the device asks before each further one.
 - Agents find 8 skills for working with Orbit and 3 for the formats of Obsidian: JSON Canvas, Bases and Obsidian Markdown.
 
@@ -59,30 +59,32 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - A [task](docs/guide/tasks.md) can repeat on a schedule. Its window shows title, state and dates first and keeps the rest folded; a new task is due in one week unless you choose another day.
 - The [dependency graph](docs/guide/plan.md) shows which tasks can start now, what each one waits for, and which chain of tasks decides when the goal is reached.
 - The [calendar](docs/guide/calendar.md) shows tasks and decisions by month or week, narrowed to one project if you like, and you can move them to another day there.
-- An [automation](docs/guide/automate.md) asks AlphainO each time a task is created, or posts a message when, for example, a task is done. It never approves anything in your place.
+- An [automation](docs/guide/automate.md) asks AlphainO each time you create a task, and it never approves anything in your place. Separate automatic rules, declared by a project lead or maintainer, post a message when their event happens, fire once per event and switch themselves off after three steps in a chain; a deadline only reminds and never approves.
 - A project can follow a flow template: finishing a task, closing the project or publishing a note then waits for the named approvals, and Orbit says what is missing. A member named for emergencies can grant an exception for a limited time.
-- Whoever asks for a [review](docs/guide/review.md) in a team can name seats, such as one person from development and one from maintenance. Each approval fills one seat, and a changed note has to be approved again.
+- Whoever asks for a [review](docs/guide/review.md) in a team can name seats, such as one person from development and one from maintenance, each filled by listed members, a group or the team's maintainers. Each approval fills one seat; the round's submitter, the person whose agent submitted it and agents fill no seat, and only people who can fill a waiting seat see the review in their inbox. A changed note has to be approved again, and reviews without seats keep the one-approval or everybody rule.
 - A team decision can name its own tie-breaker. Otherwise the one that a maintainer has set for the team applies.
 
 #### Notes, files and export
 
 - A note can hold [interactive blocks](docs/guide/live-parts.md) such as buttons, charts and forms, for example a form that adds rows to a table. On a phone, hold a block to open its controls.
+- A note can hold Mermaid diagrams, heatmaps and folder maps, with syntax checks that name the line and column of a mistake.
+- A link can be [turned into a card or back](docs/guide/cards.md), and note properties can be previewed and tidied in batches, with undo for recent runs.
 - A [template](docs/guide/templates.md) asks for what is to be filled in, shows a preview and creates the note together with its tasks. Any note can be saved as a template.
 - [Citations](docs/guide/cite.md) are Markdown footnotes with a formatted bibliography. Your references are searched offline; a lookup online or in Zotero on the same computer is optional.
 - **Check this note** finds [what is broken in a note](docs/guide/check-note.md), such as dead links and names that point to nobody, and proposes a repair. You can check a folder or the whole vault as well.
 - Tasks, comments, decisions and other windows use the same writing field as notes, with Live Preview, suggestions and formatting. The @ list offers team members, skills and tools.
 - In a personal workspace, a computer can now sync the vault with Git or use Git as a backup. Beside Obsidian Sync, Git serves as a backup only.
 - Orbit now also settles [conflicts](docs/guide/two-versions.md) from Obsidian Sync. If a note was moved on one device and edited on another, its comments follow it and you choose between the two versions.
-- **Erase for good…** in the **More** menu removes an item from Orbit's files, together with its comments and the passages that only they quote. Only a person can do this, it cannot be undone, and the window lists what Orbit cannot reach, such as Git history and copies on other devices.
+- **Erase for good…** in the **More** menu removes an item from Orbit's files, together with its comments and the passages that only they quote. Only a person can do this, it cannot be undone, and the window lists what Orbit cannot reach, such as Git history and copies on other devices. The store page also names any device that has not followed the erasure yet, with the kind of log and since when.
 - [Export](docs/guide/export.md) writes Word and Markdown as well as PDF, now in team workspaces too, with all tools in one line above the preview. In a narrow window you switch between **Preview** and **Options**.
 - When you work alone, you can export your own private notes, but inside the vault the file may only go into a private folder. In a team workspace, a private note cannot be exported.
 - If a link, embed or picture leads to something private or missing, the export leaves it out and lists it as left out, without its title or path.
 
 #### Team workspaces
 
-- On a computer, **Set up a team workspace** under **General** turns a personal workspace into a team workspace. The vault has to be a Git repository with a remote; the window says what is missing and what later members will see.
+- On a computer, **Set up a team workspace** under **General** turns a personal workspace into a team workspace. The vault has to be a Git repository with a remote; the window asks for the team name and your name, lets you choose an additional private folder, says what is missing and what later members will see, and refuses when Git is missing, unreachable or holds only part of its history, or when the repository already is a team workspace or holds private files. Confirming makes you the first super administrator and turns on Git sync.
 - Members [join](docs/guide/join.md) with an invitation link or from the guide and have their devices confirmed. One super administrator appoints the maintainers, and a lost device can be removed from the list of devices.
-- With **Enforce folder edit rules** on, a change that arrives through Git against the rules is held, and your file stays as it is. Whoever looks after the folder compares both versions and chooses **Take it back** or **Keep it**.
+- With **Enforce folder edit rules** on, rules are checked when you edit in the editor or on the board, resolve a conflict or publish, and on changes arriving through Git. Edits made on this device that break the rules are held on this device until permission changes; incoming changes that break them leave your file as it is until whoever looks after the folder compares both versions and chooses **Take it back** or **Keep it**.
 - In a team, devices sign the records they write. A record whose author cannot be confirmed stays readable and is marked **Unproven**, but it does not count as a colleague's own and gives nobody any rights.
 - Private content stays out of a team's Git, because Orbit excludes its private folders on each computer itself. Where it cannot confirm this, it refuses to save and says what to do; on phones, private content cannot be saved in a team workspace yet.
 - Maintainers can recommend a value for a setting with **Suggest for team** or fix it with **Lock for team**, right beside the setting. Not every setting can be locked.
@@ -96,6 +98,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - Orbit needs Obsidian `1.15.0` or later.
 - While an earlier Orbit plugin is enabled, the new Orbit stays asleep, so that the two never write at once. [Switch](docs/guide/earlier.md) from the status bar: the window names what is still missing before you press **Switch and reload**, and the earlier plugins stay installed.
 - **Import records** brings over tasks with their completion dates, projects, comments, reviews, messages, card positions, edit rules and the earlier daily counts of tasks and words, and **Import old drafts on this device** what you had not sent.
+- Earlier notices and their read marks come with **Import records**. Importing again adds no second entry and starts no agent; personal reports stay private, and only a confirmed recipient sees a late team notice in the inbox.
 - Old decisions and their votes are not imported yet; they stay readable in their old files. An earlier approval does not count for the current text of a note.
 - People named in earlier edit rules have to be confirmed before those rules give them access.
 - Your keyboard shortcuts and PDF settings come along, including your own CSS and the choice of export window.
@@ -127,6 +130,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 - **Sync and backup** shows Obsidian Sync, Git sync and Git backup separately and counts open conflicts as waiting for your decision.
 - Publishing to GitHub stops when Orbit cannot confirm that the note, its attachments, embeds and linked files are shared. Comments and reviews are checked for links into the vault before they are sent.
 - Where a team [project](docs/guide/projects.md) publishes can be changed only by a maintainer on a confirmed device, and an agent has to ask first.
+- A team [project](docs/guide/projects.md) can bind and publish to confirmed shared folders only, and its folder menu offers shared folders without checking whether a private folder exists or reading private content.
 - [Statistics](docs/guide/numbers.md) explains how each of its 36 figures is counted and says when one is incomplete instead of showing 0. A total for several people appears only when at least 4 of them count, and leaves out whoever has withdrawn their writing statistics.
 - **Forecast** estimates when open work will be done. Under **Metric pages** you put together pages of figures, which a maintainer can publish for the team.
 - All [settings](docs/guide/settings.md) are in one place with a search. Each has its explanation and can be set back to its default, and the rarely used ones are folded under **Advanced settings**.
