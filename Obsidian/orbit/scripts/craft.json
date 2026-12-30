@@ -16,10 +16,7 @@
     "src/shared/diagram/svg.ts": 1,
     "src/shared/markdown/place.ts": 2,
     "src/shared/markdown/yaml-errors.ts": 4,
-    "src/ui/charts.ts": 1,
-    "src/ui/guide-pack.ts": 2,
-    "src/ui/parts/columns/bands.ts": 2,
-    "src/ui/parts/schedule/schedule.ts": 2
+    "src/ui/charts.ts": 1
   },
   "circles": {
     "src/kernel/gate.ts": 1,
