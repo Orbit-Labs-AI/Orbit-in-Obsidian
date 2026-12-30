@@ -173,7 +173,7 @@ export class Store {
     },
   };
   #stampOf = (act: Act): Stamp => {
-    const key = this.log.signers.get(act);
+    const key = this.#team ? this.log.signers.get(act) : undefined;
     if (key !== undefined) return stampOf(act, { key });
     const group = this.log.groupSums.get(act);
     return group !== undefined ? stampOf(act, { group }) : stampOf(act);
