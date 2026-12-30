@@ -6,9 +6,10 @@ import { collection, contract, deviceSettings, questions, settings, text, type C
 import { modules } from "../../src/modules/index.ts";
 
 const yes = { yes: true } as const;
+const GLOBAL_GUARD_IDS = new Set([accessModule.id, "flow-gate"]);
 
 function undecided(all: readonly Contract[], open: readonly { readonly id: string }[]): string[] {
-  const errors = all.filter(of => of.guards === true && of.id !== accessModule.id).map(of => `${of.id} guards everything beside access`);
+  const errors = all.filter(of => of.guards === true && !GLOBAL_GUARD_IDS.has(of.id)).map(of => `${of.id} guards everything beside access`);
   for (const of of all) if (of.guards === "shared" && !of.collections?.length) errors.push(`${of.id} guards records of its own, but has none`);
   const listed = new Set(open.map(({ id }) => id)), rules = all.flatMap(of => of.gives?.filter(gift => gift.to === recordRules) ?? []);
   for (const { id, place } of all.flatMap(of => of.collections ?? [])) {
@@ -20,7 +21,7 @@ function undecided(all: readonly Contract[], open: readonly { readonly id: strin
   return [...errors, ...[...listed].map(id => `${id} is listed as open, but nobody declares it`)];
 }
 
-test("only access guards everything, and each shared collection has a rule or a reason why every member may change it", () => {
+test("only access and flow-gate guard everything, and each shared collection has a rule or a reason why every member may change it", () => {
   const kernel = contract({ id: "kernel", collections: [settings, deviceSettings, questions] });
   assert.deepEqual(undecided([kernel, ...modules.map(({ of }) => of)], openRecords), []);
 });
