@@ -431,7 +431,7 @@ test("a notice follows a silently moved root and a later migration hook fires ef
   }
 });
 
-test("mounted orbit-root survives window adoption without remounting its component state", { tags: ["ui.move-window"] }, () => {
+test("a moved root keeps its component state and the last window for late frames and cleanup after close", { tags: ["ui.move-window"] }, () => {
   const env = domHost(), other = domHost();
   try {
     let setupRuns = 0;
@@ -453,6 +453,7 @@ test("mounted orbit-root survives window adoption without remounting its compone
     const place = env.dom.document.createElement("div");
     env.dom.document.body.appendChild(place);
     const mounted = mount(env.host, place, () => h(Probe, {}));
+    const late: boolean[] = [];
     try {
       env.flushFrames();
       assert.equal(setupRuns, 1);
@@ -461,10 +462,19 @@ test("mounted orbit-root survives window adoption without remounting its compone
       env.flushFrames();
       assert.equal(setupRuns, 1, "adoption keeps component instance alive");
       assert.equal(mounted.element.textContent, "runs:1");
+
+      mounted.life.frame(() => { late.push(ground.win.peek() === other.win); });
+      mounted.life.own(() => { late.push(ground.win.value === other.win); });
+      other.win.dispatchEvent(new other.win.Event("pagehide"));
+      Object.defineProperty(other.dom.document, "defaultView", { configurable: true, value: null });
+      other.flushFrames();
     } finally {
       mounted.end();
     }
+    assert.deepEqual(env.errors.map(String), []);
+    assert.deepEqual(late, [true, true]);
   } finally {
+    Reflect.deleteProperty(other.dom.document, "defaultView");
     other.dispose();
     env.dispose();
   }
