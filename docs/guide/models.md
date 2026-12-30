@@ -26,7 +26,7 @@ Use **Edit** to change the address or **Remove** to forget it on this device. Re
 
 You need a computer with Pi installed. Orbit has been tested with Pi 1.12.
 
-1. Open **Advanced settings** and find **Run limits**. Press **Check again** beside **Agent programs on this computer**. Under **Add a Pi subscription**, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra.
+1. Open **Advanced settings** and find **Run limits**. Press **Check again** beside “Agent programs on this computer”. Under “Add a Pi subscription”, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra.
 2. Run the command shown for that profile in a terminal and sign in with Pi. In Orbit, press Check sign-in, read the notice and press Connect. Pi keeps the sign-in. Don’t paste it into Orbit.
 3. Choose a subscription model when asking `@Pi`, or look for “Included in your plan” under **Choose a model** for AlphainO. AlphainO uses it only for your own direct questions on this computer, not automations or Swarm subtasks. Usage counts against your plan, outside Orbit’s monthly estimate.
 

@@ -18,7 +18,7 @@ After restoring a backup, **Paused for other devices** means you need to **Confi
 
 ## Say what an agent may do alone
 
-In **Permissions**, **What agents may do** explains the limits. It doesn’t grant access. AlphainO answers where you asked. With tools enabled, **AlphainO** can make changes that can be undone right away on this device, including deletions. It asks before making changes that can’t be undone, sending data off the device or editing shared content after reading private notes. Only people can give approval or make final decisions. Check permissions separately for programs you connect.
+In **Permissions**, read **What agents may do**. Reading the description doesn’t grant access. AlphainO answers where you asked. With tools enabled, **AlphainO** can make changes that can be undone right away on this device, including deletions. It asks before making changes that can’t be undone, sending data off the device or editing shared content after reading private notes. Only people can give approval or make final decisions. Check permissions separately for programs you connect.
 
 - Orbit runs one request at a time on this device. Up to 5 more of your own wait and start in turn. Further requests are refused until space opens.
 - Expand **Advanced settings** and find **Run limits**. **Longest run** defaults to 60 minutes. Choose from 1 to 240 minutes. A run stops at the limit. Closing and reopening Obsidian won’t restart it. See [interrupted requests and saved previews](ask-agent.md#when-it-broke-off).
