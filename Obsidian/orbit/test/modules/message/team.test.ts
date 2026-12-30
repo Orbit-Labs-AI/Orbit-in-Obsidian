@@ -161,6 +161,56 @@ test("a person who joined under a listed name can confirm the invitation selecte
   assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
 });
 
+for (const joined of [false, true]) {
+  test(`a co-sender invited ${joined ? "after joining but before device confirmation" : "before joining"} can respond once confirmed under the listed key`, { tags: ["message.co-senders", "message.recipients"] }, async t => {
+    const writer = new Mac("Writer", 41), phone = new Mac("Phone", 42);
+    for (const mac of [writer, phone]) {
+      mac.messages = mac.signs = true;
+      await mac.open();
+      t.after(() => mac.orbit.close());
+    }
+    await phone.copy(writer);
+    await writer.copy(phone);
+    await phone.trust(writer);
+    const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
+    assert.ok(key);
+    await phone.copy(writer);
+    const enter = async () => {
+      await phone.press(join, { as: key, name: "Lin" });
+      await writer.copy(phone);
+    };
+    if (joined) await enter();
+
+    let roster: readonly Member[] = [];
+    const stop = writer.orbit.me.items(members, ([one]) => { roster = one?.code?.list() ?? []; });
+    await writer.rest();
+    stop();
+    const options = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster });
+    const lin = teamParticipants(options, writer.person, writer.identity).people.find(one => one.option.person?.name === "Lin");
+    assert.ok(lin);
+    assert.deepEqual(lin.recipient, { to: "person", person: key });
+    const { message } = await writer.press(createMessage, {
+      text: "Together?", to: [{ to: "everyone" }], with: [lin.recipient],
+    });
+    await phone.copy(writer);
+    if (!joined) await enter();
+    const confirmed = async (mac: Mac) => (await mac.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed;
+    await assert.rejects(phone.press(confirmCoSender, { message }), only("not-invited"));
+    assert.equal(await confirmed(phone), false);
+    assert.equal(await confirmed(writer), false);
+
+    await writer.trust(phone, key);
+    await phone.copy(writer);
+    assert.equal(writer.identity.owner(phone.address.key)?.person, key);
+    for (const confirm of [true, false]) {
+      assert.equal((await phone.press(confirmCoSender, { message, confirm })).confirmed, confirm);
+      await writer.copy(phone);
+      assert.equal(await confirmed(phone), confirm);
+      assert.equal(await confirmed(writer), confirm);
+    }
+  });
+}
+
 test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
   const world = new World(843), team = new WorkspaceDevice(world, "team", "gh-ada");
   await team.open();
