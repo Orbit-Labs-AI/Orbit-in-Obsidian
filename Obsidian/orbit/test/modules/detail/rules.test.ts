@@ -192,9 +192,14 @@ test("rowOf splits every sentence of task, decision, project and review in both 
     quiet: "请你在票数相同的选项中选定一个，不必过半数",
   });
   const taskEditable = new Set(Object.entries(taskItem.fields).filter(([, f]) => Boolean(f.write)).map(([k]) => k));
+  for (const item of taskItem.sentences.filter(one => one.for === "team")) {
+    const row = rowOf(item.words, "en", taskEditable);
+    deepStrictEqual(row.controls.find(one => one.field === "assignees")?.text, "Assigned to {assignees}");
+  }
+  deepStrictEqual(taskItem.fields["assignees"]?.empty?.en, "nobody assigned");
   const doneSentence = taskItem.sentences.find(s => s.for === "team" && s.has?.includes("finished"))!.words;
   deepStrictEqual(rowOf(doneSentence, "en", taskEditable), {
-    controls: [{ field: "state", text: "{state}" }, { field: "assignees", text: "Done by {assignees}" }],
+    controls: [{ field: "state", text: "{state}" }, { field: "assignees", text: "Assigned to {assignees}" }],
     quiet: "On {finished}",
   });
 });
