@@ -257,6 +257,7 @@ Refusal codes declared by the kernel and by module operations.
 | `details-changed` | [`memory.update`](memory.md) | The details have changed since they were read. Read them again |
 | `drag-in-progress` | [`layout.apply-team-layout`](layout.md) | A drag is in progress; change layout when it ends. |
 | `drag-in-progress` | [`layout.open-device-tabs`](layout.md) | A drag is in progress; change layout when it ends. |
+| `drag-in-progress` | [`layout.reset-sidebar-defaults`](layout.md) | A drag is in progress; change layout when it ends. |
 | `drag-in-progress` | [`layout.restore-previous-sidebars`](layout.md) | A drag is in progress; change layout when it ends. |
 | `duplicate` | [`mention.convert`](mention.md) | This mention is already linked to another task |
 | `duplicate-id` | [`docmodel.patch`](docmodel.md) | this ID occurs more than once, already belongs to another block, or the block already has a different ID. Check the existing IDs before choosing a new one. |
@@ -878,8 +879,8 @@ Refusal codes declared by the kernel and by module operations.
 | `not-trusted` | [`agent.stop-part`](agent.md) | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 | `not-trusted` | [`agent.stop-request`](agent.md) | Only the person of this device can stop a request |
 | `not-trusted` | [`agent.undo-proposal`](agent.md) | Only the person can undo a proposed change |
-| `not-trusted` | [`flow.disable-rule`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
-| `not-trusted` | [`flow.record-notice`](flow.md) | Rule notices and switch-offs are recorded only by the rule itself |
+| `not-trusted` | [`flow.disable-rule`](flow.md) | Only the rule itself can record its messages and why it switched off |
+| `not-trusted` | [`flow.record-notice`](flow.md) | Only the rule itself can record its messages and why it switched off |
 | `not-voting` | [`decision.apply`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.create`](decision.md) | It isn't open for votes |
 | `not-voting` | [`decision.object`](decision.md) | It isn't open for votes |
@@ -1158,6 +1159,7 @@ Refusal codes declared by the kernel and by module operations.
 | `same-option` | [`decision.update`](decision.md) | This option is there already |
 | `save-failed` | [`layout.apply-team-layout`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.open-device-tabs`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `save-failed` | [`layout.reset-sidebar-defaults`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `seat-empty` | [`review.reopen`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
 | `seat-empty` | [`review.submit`](review.md) | Each seat needs people, a group or the maintainers who may fill it. |
@@ -1396,6 +1398,7 @@ Refusal codes declared by the kernel and by module operations.
 | `unsaved` | [`review.send-back`](review.md) | This note has changes that aren’t saved yet. Wait a moment, then decide. |
 | `unsaved-draft` | [`layout.apply-team-layout`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.open-device-tabs`](layout.md) | Unsaved text is open outside a note; save or close it first. |
+| `unsaved-draft` | [`layout.reset-sidebar-defaults`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.restore-previous-sidebars`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unseen` | [`review.approve`](review.md) | You haven’t seen this version yet. Open the note first. |
 | `unseen` | [`review.send-back`](review.md) | You haven’t seen this version yet. Open the note first. |

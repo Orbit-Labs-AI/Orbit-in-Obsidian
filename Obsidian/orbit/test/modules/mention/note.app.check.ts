@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["ask", "still", "big", "line", "asked", "cut"] as const;
 const { part: which, shots } = appCheckArgs(appParts), NOTE = "Notes/Harbour.md";
@@ -13,7 +13,7 @@ const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000,
 await installWith(session.pluginDir, resolve(import.meta.dirname, ["line", "asked", "big", "cut"].includes(which) ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/note-${which}-`);
 
-const COMMAND = process.platform === "darwin" ? 4 : 2, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
 const enter = (modifiers = 0) => hand.key("Enter", "Enter", 13, modifiers);
 const text = () => hand.run(() => (window as any).app.workspace.activeEditor.editor.getValue() as string);
@@ -77,7 +77,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await states();
   }],
   ["Mod+Enter asks once, the name waits no more, and the answer stands below the paragraph", async () => {
-    await enter(COMMAND);
+    await enter(MOD);
     await states("working");
     await waits(0);
     await hand.picture("2-asked");
@@ -114,7 +114,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await pick("", "and on Sunday?");
     await waits(1);
     await lined();
-    await enter(COMMAND);
+    await enter(MOD);
     await states("answered", "answered", "working");
     await fail("provider");
     await states("answered", "answered", "failed");
@@ -137,7 +137,7 @@ const still: readonly (readonly [string, () => Promise<void>])[] = [
       await open();
       await hand.run((words: string) => (window as any).app.workspace.activeEditor.editor.setValue(words), body("A plain paragraph."));
       await caret(2);
-      await enter(COMMAND);
+      await enter(MOD);
       await wait(150);
       return text();
     };
@@ -266,7 +266,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
   ["terms that change unseen are shown first: nothing goes out, and the name waits again", async () => {
     await hand.run(() => { (window as any).standIn.account = "somebody"; });
     await caret(4);
-    await enter(COMMAND);
+    await enter(MOD);
     await hand.until("the reason", shows, "so nothing was sent. Look at them");
     await stripSays("the new terms", "stand-in", "on the account somebody · The words go to nowhere.example.");
     await waits(1);
@@ -279,7 +279,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.press("a model", "Large");
     await stripSays("the choice", "Large", "on the account somebody · The words go to nowhere.example.");
     await caret(4);
-    await enter(COMMAND);
+    await enter(MOD);
     await states("working");
     assert.deepEqual(await hand.run(() => (window as any).standIn.asked.map(({ ask }: any) => ask.wish.model)), ["sample/large"]);
   }],
@@ -287,7 +287,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("", "and who else?");
     await waits(1);
-    await enter(COMMAND);
+    await enter(MOD);
     await states("working", "waiting");
     await waits(0);
     await hand.until("the waiting line", shows, "Waiting in line");
@@ -306,7 +306,7 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await lined();
-    await enter(COMMAND);
+    await enter(MOD);
     await states("working");
     await say("Nine of the");
     await hand.until("the growing words", shows, "Nine of the");
@@ -350,7 +350,7 @@ const cut: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await lined();
-    await enter(COMMAND);
+    await enter(MOD);
     await states("working");
     await say("Nine of the");
     await hand.until("the growing words", shows, "Nine of the");
@@ -405,7 +405,7 @@ const cut: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("", "how many boats pay?");
     await lined();
-    await enter(COMMAND);
+    await enter(MOD);
     await states("failed", "working");
     await takeOut("@AlphainO ");
     await answer(ANSWER);

@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { Hand, modulesIndex } from "./hand.ts";
+import { Hand, MOD, modulesIndex } from "./hand.ts";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+test("Mod and Shift+Mod press and release Command on macOS and Control elsewhere", async () => {
+  const events: unknown[] = [];
+  const hand = new Hand(async (method, params) => {
+    events.push([method, params?.type, params?.key, params?.modifiers]);
+    return {};
+  });
+  await hand.key("Enter", "Enter", 13, MOD);
+  await hand.key("F", "KeyF", 70, MOD | 8);
+  await hand.key("K", "KeyK", 75, MOD | 8);
+  const expected = process.platform === "darwin" ? [4, 12, 12] : [2, 10, 10];
+  assert.deepEqual(events, ["Enter", "F", "K"].flatMap((key, i) =>
+    ["keyDown", "keyUp"].map(type => ["Input.dispatchKeyEvent", type, key, expected[i]])));
+});
 
 test("the sample stand-in filter matches esbuild paths with either separator", () => {
   assert.equal(modulesIndex.test("C:\\work\\src\\modules\\index.ts"), true);

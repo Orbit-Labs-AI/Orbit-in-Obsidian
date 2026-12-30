@@ -197,7 +197,7 @@ Switches a rule off when it runs round in a causal chain, leaving the reason.
 
 | Code | Meaning |
 | --- | --- |
-| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+| `not-trusted` | Only the rule itself can record its messages and why it switched off |
 
 ### Forget an old run (`flow.forget-run`)
 
@@ -287,7 +287,7 @@ No input.
 
 ### Post a rule message (`flow.record-notice`)
 
-Records a notice, deadline reminder or switch-off explanation from a rule; one ID is kept once.
+Records a message, deadline reminder or switch-off explanation from a rule; one ID is kept once.
 
 | Property | Value |
 | --- | --- |
@@ -299,7 +299,7 @@ Records a notice, deadline reminder or switch-off explanation from a rule; one I
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `notice` | `key(flow-notice)` | Yes | Notice ID |
+| `notice` | `key(flow-notice)` | Yes | Message ID |
 | `rule` | `key(flow-rule)` | No | — |
 | `project` | `key(project)` | No | Which project |
 | `why` | `enum: post \| deadline \| loop` | Yes | — |
@@ -316,7 +316,7 @@ Records a notice, deadline reminder or switch-off explanation from a rule; one I
 
 | Code | Meaning |
 | --- | --- |
-| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+| `not-trusted` | Only the rule itself can record its messages and why it switched off |
 
 ### Record a run (`flow.record-run`)
 
@@ -415,7 +415,7 @@ An approver sends a step back for changes; this step and later ones start a new 
 
 ### Set an automatic rule (`flow.set-rule`)
 
-The project lead or a maintainer declares a rule: when this happens, post this notice. A rule can only call a registered action, fires at most once per event, switches itself off with a notice after three steps in a chain, and a deadline only reminds and never approves.
+The project lead or a maintainer declares a rule: when this happens, post this message. A rule can only call a registered action, fires at most once per event, switches itself off with a message after three steps in a chain, and a deadline only reminds and never approves.
 
 | Property | Value |
 | --- | --- |
@@ -430,8 +430,8 @@ The project lead or a maintainer declares a rule: when this happens, post this n
 | `project` | `key(project)` | No | Which project |
 | `when` | `enum: task-created \| task-done \| subtasks-done \| notice-posted` | Yes | — |
 | `action` | `enum: post` | Yes | — |
-| `title` | `string (<= 120)` | Yes | Notice title |
-| `words` | `string (<= 400)` | Yes | Notice words |
+| `title` | `string (<= 120)` | Yes | Message title |
+| `words` | `string (<= 400)` | Yes | Message |
 | `deadline` | `date-time` | No | When to remind; reminds only, never approves |
 
 #### Answer
