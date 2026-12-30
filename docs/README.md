@@ -8,8 +8,8 @@ updated: 2026-12-30
 <!-- markdownlint-disable MD033 -->
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/orbit-o-gold-dark.svg">
-    <img src="assets/readme/orbit-o-gold.svg" alt="The golden O of Orbit" width="96">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/orbit-o-icon-night.svg">
+    <img src="assets/readme/orbit-o-icon.svg" alt="Orbit logo" width="96">
   </picture>
 </p>
 <!-- markdownlint-enable MD033 -->

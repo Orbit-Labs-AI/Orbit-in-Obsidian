@@ -39,14 +39,20 @@ Every note in this folder can be used as a template, falling back to the folder 
 
 ### Templates of folders (`template.for-folders`)
 
-An empty note that you make in one of these folders begins with its template. If the template has blanks, you are asked first.
+When you create an empty note in a folder, Orbit opens its template for you to preview and insert. Enter both paths from the vault root.
 
 | Property | Value |
 | --- | --- |
 | Normal | `{}` |
-| Type and limits | `json` |
+| Type and limits | Folder and template paths (up to 200 pairs) |
 | Who may set it | Team (maintainers) |
 | Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `{}` | Default templates apply to no folders. |
+| 1 item | A default template applies to 1 folder. |
+| Multiple items | Default templates apply to 3 folders. |
 
 ## Operations
 
