@@ -710,7 +710,7 @@ export const list: readonly Proof[] = [
         label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "tablet-rows", rows: ["a", "b"], id: row => row, name: row => row === "a" ? "核对十二月的盐度表" : "重画潮汐图",
         sign: () => createElement(orbit.StateMark, { state: "todo", words: "none" }),
         facts: [
-          { id: "status", name: ["状态", "Status"] as const, width: 150, beside: true, draw: () => ["待处理", "To do"] as const },
+          { id: "status", name: ["状态", "Status"] as const, width: 150, below: () => "omit" as const, draw: () => ["待处理", "To do"] as const },
           { id: "due", name: ["截止日期", "Due"] as const, width: 136, end: true, draw: () => ["1月4日周一", "Mon 4 Jan"] as const },
         ],
         actions, chosen, onOpen: () => {},

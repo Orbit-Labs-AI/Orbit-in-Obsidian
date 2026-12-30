@@ -284,15 +284,16 @@ export const Dialog = component({
     }
     layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    const style = { left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
+    const stack = page.value && (drawn != null || tools.length > 2);
+    const style = { "--orbit-tools": !tools.length ? 0 : sheet ? tools.length + 0.5 : undefined, left: px(left), ...sheet ? { bottom: "var(--orbit-room-bottom)", minHeight: px(Math.min(grown.value, most)) } : { top: px(top), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined }, width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
-          createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
+          createElement("header", { ...ui.at("head", { leads, stack }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
-            tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
+            tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: stack ? "start" : "end" })),
             createElement("div", ui.at("controls"),
               !page.value && layer.hands.value.keyboard === "keys" && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), words: room.value.width < 480 ? "icon" : "unfold", toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),

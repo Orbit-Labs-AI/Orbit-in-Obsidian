@@ -16,21 +16,21 @@ updated: 2026-12-30
 
 English | [简体中文](README.zh-CN.md)
 
-Orbit in Obsidian brings notes, tasks and boards, passage comments, human review and decisions, sync and note history, rich content and PDF, Word, and Markdown export, and the built-in AlphainO agent into one Obsidian plugin (`orbit`). This page is the reading map for using Orbit on your own. The repository overview stands in [README.md](../README.md).
+This is the way into everything that is written about Orbit for one person and their agents. If Orbit is new to you, begin with [Install Orbit](install.md) and [Start with Orbit](guide/start.md), or work through the [first fifteen minutes](wiki/tutorials.md). If you want to do something in particular, look for your question in the tables below. What Orbit is stands in the [overview](../README.md).
 
-These pages were written with the help of agents and checked against the current code. If something differs from what you see, please [tell us](../SUPPORT.md).
+These pages were written with the help of agents and checked against the current code. If you see something else, please [tell us](../SUPPORT.md).
 
-## Setup, privacy, and help
+## Set up, and when something is wrong
 
 | Page | What it answers |
 | --- | --- |
-| [Install Orbit](install.md) | Requirements, `1.15.0` minimum Obsidian version, installer verification, folder layout, and uninstall |
-| [Update and migrate](update.md) | Updating between preview packages and moving from earlier plugin suites |
-| [Privacy and data](privacy.md) | Where records, private files, IndexedDB state, and keys live; model consent; usage-data schema |
-| [Troubleshooting](troubleshooting.md) | Symptom-by-symptom checks and safe recovery steps |
-| [FAQ](faq.md) | Short answers on packaging, Markdown files, sync choices, subscriptions, and offline use |
-| [Support and platform status](../SUPPORT.md) | Help channels, bug and security reporting, platform matrix, and diagnostic report export |
-| [Release notes](release-notes/0.1.0-dev.24.md) and [release guide](releases.md) | What is in this build, verified known issues, version rules, and release checks |
+| [Install Orbit](install.md) | What do I need, and how does Orbit get into a vault, also on a phone? |
+| [Update and migrate](update.md) | How do I update, come from the earlier plugins, go back or uninstall? |
+| [Release notes](release-notes/0.1.0-dev.24.md) | What is new in this version, what was tested, and what does not work yet? |
+| [Frequently asked questions](faq.md) | Is it safe to try, what does it cost, and does my subscription work? |
+| [Privacy and data](privacy.md) | Where does my data lie, and what leaves this device? |
+| [Troubleshooting](troubleshooting.md) | I see a message, or something is missing: what do I do? |
+| [Support](../SUPPORT.md) | Where do I ask or report something, and how well is my system tested? |
 
 <!-- guide:start -->
 ## Start here
@@ -118,44 +118,27 @@ These pages were written with the help of agents and checked against the current
 | [Put a note on GitHub](guide/publish.md) | How do I publish a note, and what doesn't go along? |
 <!-- guide:end -->
 
-## Wiki, reference, and architecture
+## Understand how it works, or look up a name
 
-Start in the Wiki for the big picture across all modules, or use guides for step-by-step tasks and the reference pages for exact operation and setting declarations.
-
-| Section | Where to read | What it contains |
-| --- | --- | --- |
-| Documentation Wiki | [Wiki home](wiki/README.md), [Tutorials](wiki/tutorials.md), and [Architecture](wiki/01-architecture-kernel-store.md) | Module map across the feature catalog, role-based reading paths, end-to-end tutorials, and layered design |
-| Step-by-step guides | [Start with Orbit](guide/start.md) and the guide groups above | Task-oriented pages written against live interface labels, for the everyday features of one workspace |
-| Generated module reference | [Reference index](reference/README.md) | Declared operations, input shapes, agent permissions, settings and defaults, collections, commands, and refusal codes per module |
-| Platform matrix and error codes | [What works where](reference/platforms.md), [Error codes](reference/errors.md), and [Words](reference/words.md) | Generated feature-by-feature platform support, refusal codes, and shared interface vocabulary |
-| Source architecture | [Architecture](architecture.md) and [Kernel authoring guide](../Obsidian/orbit/src/kernel/README.md) | Source layers, allowed imports, module isolation, store layout, and declaring records and operations |
-| Contract and interface detail | [API and operations index](wiki/api-operations-index.md) | Operation IDs, event and signal names, permission levels (`may`, `asks`, `never`), revision checks, idempotency keys, and invocation layers |
-| Interface history | [Renamed names](reference/renamed.md) | Former command, setting, operation, record, view, and feature names and what replaced them |
-
-## For contributors
-
-| Page | What it tells you |
+| Page | What it is for |
 | --- | --- |
-| [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup from clone, pull request rules, agent attribution, and review flow |
-| [Checks and CI](contributing-checks.md) | Local hooks, verification commands, hosted checks, and label meanings |
-| [Roadmap](../ROADMAP.md) | Ordered work from unified integration to public beta and later maturity |
-| [Governance](../GOVERNANCE.md) | Decision authority, protected changes, design proposals, and pre-public gates |
-| [Changelog](../CHANGELOG.md) and [Changelog policy](releases.md#changelogs) | User-visible change log and version section format |
-| [Code of Conduct](../.github/CODE_OF_CONDUCT.md) and [Security Policy](../.github/SECURITY.md) | Community standards and private vulnerability reporting |
-| [License](../LICENSE) | MIT license text |
+| [Wiki](wiki/README.md) | What each module is for, how it works, and what it works with |
+| [Tutorials](wiki/tutorials.md) | Whole examples from beginning to end, with the result to compare |
+| [Reference](reference/README.md) | Every operation, setting, command and record of each module, generated from the code |
+| [What works where](reference/platforms.md), [Error codes](reference/errors.md), [Words](reference/words.md), [Renamed names](reference/renamed.md) | Differences between systems, refusal codes, the words of the interface, and what replaced an older name |
+| [Calling Orbit from agents and scripts](wiki/api-operations-index.md) | Connecting a program through MCP or the command line, permissions, revisions and refusals |
 
-## For coding agents
+## Work on Orbit itself
 
-| Page | What it tells you |
+| Page | What it is for |
 | --- | --- |
-| [AGENTS.md](../AGENTS.md) | Repository rules, boundaries, checks, and bilingual documentation rules for coding agents |
-| [Bundled skills](../Obsidian/orbit/skills/orbit.md) | Skill instructions for reading and changing vault content safely through Orbit operations (folder `Obsidian/orbit/skills/`) |
-| [API and operations index](wiki/api-operations-index.md) and [Reference index](reference/README.md) | Exact operation IDs, permission levels, input contracts, and refusal codes |
-| [Skills and MCP index](wiki/api-operations-index.md) | How `help`, `read`, and `change` map to operations and how approvals and revisions work |
+| [Contributing](../CONTRIBUTING.md), [Checks and CI](contributing-checks.md) | Set up the source, open a pull request, and know what is checked |
+| [Architecture](architecture.md), [Kernel guide](../Obsidian/orbit/src/kernel/README.md) | Layers and allowed imports, and how records and operations are declared |
+| [AGENTS](../AGENTS.md), [Skills of Orbit](../Obsidian/orbit/skills/orbit.md) | Rules for coding agents in this repository, and how an agent reads and changes a vault |
+| [Changelog](../CHANGELOG.md), [Releases](releases.md), [Roadmap](../ROADMAP.md) | What changed, how a version is made, and what comes next |
+| [Governance](../GOVERNANCE.md), [Code of Conduct](../.github/CODE_OF_CONDUCT.md), [Security Policy](../.github/SECURITY.md), [License](../LICENSE) | Who decides, how people treat each other, how to report a security problem, and the terms |
 
-## Archived and superseded pages
-
-Older pages from before the unified plugin (including former multi-plugin guides and design contracts) are preserved under `docs/archive/README.md`, indexed by date and replacement in the archive README. Current product behavior comes from the pages above and from declarations in `Obsidian/orbit/src/contracts/`, never from archived documents.
+## Older pages
 
 <!-- markdownlint-disable MD033 -->
 
@@ -165,4 +148,4 @@ Older pages from before the unified plugin (including former multi-plugin guides
 
 <!-- markdownlint-enable MD033 -->
 
-Older links to contract, diagram-checking, and development sections resolve to this page: for current contracts see [Architecture](architecture.md) and [Reference index](reference/README.md); for diagram behavior see [Diagrams](guide/diagrams.md); and for local checks see [Checks and CI](contributing-checks.md).
+Pages about the earlier plugins are kept unchanged; `docs/archive/README.md` lists them and says what to read instead. They describe the state of that time. If an older link brought you here, you will find the contracts under [Architecture](architecture.md), diagrams under [Draw diagrams and maps](guide/diagrams.md), and the local checks under [Checks and CI](contributing-checks.md).
