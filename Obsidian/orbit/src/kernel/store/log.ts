@@ -151,6 +151,7 @@ export class Log {
   checkWriter?: (act: Act) => boolean;
   /** Ranks copies of one act that share an ID: an admitted or proven copy never loses to an unproven or refused one. */
   admit?: (act: Act) => boolean | number;
+  taken?: (id: ActId) => boolean;
   #internKey(key: string): string {
     const kept = this.#internedKeys.get(key);
     if (kept !== undefined) return kept;
@@ -198,6 +199,10 @@ export class Log {
       }
       const limit = Math.min(LIMIT, this.#carried(writer) ? this.#host.carrier?.most ?? LIMIT : LIMIT);
       writer.name ||= this.#host.random(12);
+      for (let turn = 0; turn < 32 && this.taken?.(writer.name + "." + (writer.stored + 1)); turn++) {
+        writer.name = this.#host.random(12);
+        writer.stored = 0;
+      }
       const from = writer.stored + 1, batch: Act[] = [], raw: string[] = [];
       let size = 0, staged = "";
       try {
@@ -500,7 +505,7 @@ export class Log {
 
   async find(id: ActId): Promise<Act | undefined> { return (await this.findAll(new Set([id]))).get(id); }
 
-  async ownUnsignedGroups(person: string, allowUnowned = false): Promise<readonly string[]> {
+  async ownUnsignedGroups(person: string): Promise<readonly string[]> {
     const sums = new Set<string>();
     for (const name of [...this.files.keys()]) {
       if (!name.startsWith(`${this.shared.folder}/`)) continue;
@@ -522,7 +527,7 @@ export class Log {
         const owned = groupActs.every(act => {
           if (act.by.person !== person && act.by.person !== "me") return false;
           if (act.device !== fileDevice) return false;
-          return this.owns(act) || (allowUnowned && act.device === this.#device);
+          return this.owns(act);
         });
         if (owned) sums.add(seal.sum);
       }

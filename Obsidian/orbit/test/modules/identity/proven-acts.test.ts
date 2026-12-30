@@ -730,14 +730,15 @@ async function foundedFromSolo(t: TestContext, seed: number, planted: readonly {
 
   const plantedSums: string[] = [];
   for (const p of planted) {
+    const device = p.device === "own" ? host.id : p.device;
     const act = {
-      v: 1, act: p.writer + ".1", n: 1, at: AT, device: p.device, by: { person: p.person }, via: "window", op: "comment.create",
+      v: 1, act: p.writer + ".1", n: 1, at: AT, device, by: { person: p.person }, via: "window", op: "comment.create",
       do: [{ in: orbit.comment.comments.id, id: "c:planted-" + p.writer, made: true, seen: [], set: { said: { text: "Planted " + p.writer, names: [] } } }],
     };
     const line = JSON.stringify(act) + "\n";
     const sum = sha20(line);
     const body = line + JSON.stringify({ seal: "", of: 1, sum }) + "\n";
-    disk.data.set(`log/${p.device}/${p.writer}-1-1.${sha20(body)}.jsonl`, body);
+    disk.data.set(`log/${device}/${p.writer}-1-1.${sha20(body)}.jsonl`, body);
     plantedSums.push(sum);
   }
   if (!keepLocal) for (const name of [...local.data.keys()]) local.data.delete(name);
@@ -789,15 +790,16 @@ test("core-181: planted unsigned 32-hex-person group in a solo vault is not take
   assert.equal(founderId.author(planted.$.made), null, "nobody is credited for planted words");
 });
 
-test("core-181: foreign-device unsigned group with me or founder person is not brought without local origins, while the founder's own solo words are", async t => {
-  const { founder, founderId, key, plantedSums, realSum } = await foundedFromSolo(t, 6308, [
+test("core-181: without local origins no unsigned group is brought, whether foreign-device or planted under the founder's own device id", async t => {
+  const { founder, founderId, key, plantedSums } = await foundedFromSolo(t, 6308, [
     { writer: "evilwriter123", device: "evil-device-0001", person: "me" },
     { writer: "evilwriter456", device: "evil-device-0001", person: "admin" },
+    { writer: "evilwriter789", device: "own", person: "admin" },
   ], false);
   const brought = founder.me.get(orbit.identity.known, key)?.card?.brought ?? [];
-  assert.ok(brought.includes(realSum), "founder's own solo group on the founder's device is brought even with local origins dropped");
+  assert.equal(brought.length, 0, "no unsigned group is brought once the local origins are gone");
   for (const sum of plantedSums) assert.ok(!brought.includes(sum), "planted group is not in Card.brought");
-  for (const writer of ["evilwriter123", "evilwriter456"]) {
+  for (const writer of ["evilwriter123", "evilwriter456", "evilwriter789"]) {
     const row = founder.me.get(orbit.comment.comments, "c:planted-" + writer)!;
     assert.equal(row?.said.text, "Planted " + writer, "planted words stay readable");
     const proof = founderId.proof(row.$.made);
@@ -805,10 +807,10 @@ test("core-181: foreign-device unsigned group with me or founder person is not b
     assert.equal(founderId.author(row.$.made), null, writer + ": nobody is credited for planted words");
   }
   const real = founder.me.get(orbit.comment.comments, "c:solo-real")!;
+  assert.equal(real?.said.text, "Real solo words", "the founder's own solo words stay readable");
   const proof = founderId.proof(real.$.made);
-  assert.equal(proof.state, "proven");
-  assert.equal(proof.why, "before-team");
-  assert.equal(founderId.author(real.$.made), "admin");
+  assert.notEqual(proof.state, "proven", "own solo words without local origins are not before-team proven: " + JSON.stringify(proof));
+  assert.equal(founderId.author(real.$.made), null, "nobody is credited from unmarked unsigned words");
 });
 
 test("core-181: a signed solo record with person me keeps the founder's name on a colleague's computer", async t => {
@@ -909,4 +911,42 @@ test("core-181: a signed solo record with person me keeps the founder's name on 
   assert.equal(bob.idApi.author(bComment.$.made), "admin");
   assert.equal(bob.idApi.byline(bComment.$.made).person, "admin");
   assert.equal(bob.idApi.byline(bComment.$.made).name, "Alice");
+});
+
+test("core-181: an offline legitimate act supersedes a colleague's proven pre-squat on a third peer", async t => {
+  const net = new Net(6311);
+  const alice = await net.open(t, "alice", "Alice-1");
+  const bob = await net.open(t, "bob", "Bob-1");
+  const carol = await net.open(t, "carol", "Carol-1");
+  await net.trustAll(alice, bob, carol);
+  for (const s of [alice, bob, carol]) await s.load();
+  await net.syncAll(alice, bob, carol);
+
+  await alice.commit(orbit.comment.comments, "c:before", { said: { text: "Before", names: [] } }, "comment.create");
+  await net.syncAll(alice, bob, carol);
+  let writer = "", last = 0;
+  for (const [path] of alice.files()) {
+    if (!path.startsWith("log/" + alice.id() + "/")) continue;
+    const match = /\/([a-z0-9]+)-(\d+)-(\d+)\.[0-9a-f]{20}\.jsonl$/.exec(path);
+    if (match) { writer = match[1]!; last = Math.max(last, Number(match[3])); }
+  }
+  assert.ok(writer && last > 0);
+
+  await alice.commit(orbit.comment.comments, "c:after", { said: { text: "After offline", names: [] } }, "comment.create");
+  const nextId = writer + "." + (last + 1);
+  assert.ok(alice.files().some(([, text]) => text.includes(nextId)), "Alice's offline act took the next ActId");
+  const squat = {
+    v: 1, act: nextId, n: last + 1, at: AT, device: bob.id(), by: { person: "bob" },
+    via: "window", op: "comment.create",
+  };
+  const squatFile = await signedFile(bob, squat, {
+    in: orbit.comment.comments.id, id: "c:bob-squat", made: true, seen: [],
+    set: { said: { text: "Bob pre-squat", names: [] } },
+  });
+  await carol.receive([squatFile]);
+  assert.equal(carol.inst.me.get(orbit.comment.comments, "c:bob-squat")?.said.text, "Bob pre-squat", "the pre-squat lands on the third peer as unproven rank");
+
+  await carol.receive(alice.files());
+  const after = carol.inst.me.get(orbit.comment.comments, "c:after");
+  assert.equal(after?.said.text, "After offline", "Alice's offline act supersedes the colleague's pre-squat on the third peer");
 });

@@ -508,15 +508,16 @@ export function who(
   return (named.find(row => !isGone(list, me, row.source, admin)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
-const broughtSets = new WeakMap<readonly string[], ReadonlySet<string>>();
-
-const broughtSet = (brought: readonly string[]): ReadonlySet<string> => {
-  const held = broughtSets.get(brought);
-  if (held) return held;
-  const made = new Set(brought);
-  broughtSets.set(brought, made);
-  return made;
-};
+const broughtSet = (() => {
+  const cache = new WeakMap<readonly string[], ReadonlySet<string>>();
+  return (brought: readonly string[]): ReadonlySet<string> => {
+    const held = cache.get(brought);
+    if (held) return held;
+    const made = new Set(brought);
+    cache.set(brought, made);
+    return made;
+  };
+})();
 
 const broughtBy = (
   list: List,
