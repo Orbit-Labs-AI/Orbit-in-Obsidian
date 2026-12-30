@@ -40,6 +40,24 @@ await git(session.vault, "push", "-q", "-u", "origin", "main");
 const hand = makeHand(session, shots, "incoming-rights-", 12_000);
 const settle = () => still(hand);
 const ask = (name: string, input: unknown, press = true) => call(hand, name, input, press);
+let lastSyncNow: any = null, lastTeamStatus: any = null, relaunchDoneAt = 0;
+const diagnose = async (label: string, pushAt = 0) => {
+  const disk = await readFile(join(session.vault, "Finance/Budget.md"), "utf8").catch(error => "ERR: " + String(error));
+  const serverMain = await git(server, "show", "main:Finance/Budget.md").catch(error => "ERR: " + String(error));
+  const localHead = await git(session.vault, "rev-parse", "HEAD").catch(() => "ERR");
+  const localLog = await git(session.vault, "log", "-3", "--format=%h %ci %s", "HEAD").catch(() => "ERR");
+  const serverHead = await git(server, "rev-parse", "main").catch(() => "ERR");
+  const serverLog = await git(server, "log", "-3", "--format=%h %ci %s", "main").catch(() => "ERR");
+  const trackingHead = await git(session.vault, "rev-parse", "refs/remotes/origin/main").catch(() => "ERR");
+  const trackingLog = await git(session.vault, "log", "-3", "--format=%h %ci %s", "refs/remotes/origin/main").catch(() => "ERR");
+  const freshSync = await attempt(hand, "sync.now", {});
+  const freshTeam = await attempt(hand, "guard.team-status", {}, false);
+  console.log("INCOMING_DIAG " + JSON.stringify({
+    label, disk, serverMain, localHead, localLog, trackingHead, trackingLog, serverHead, serverLog,
+    lastSyncNow, freshSync, lastTeamStatus, freshTeam,
+    restartDoneToPushMs: pushAt && relaunchDoneAt ? pushAt - relaunchDoneAt : null, sincePushMs: pushAt ? Date.now() - pushAt : null,
+  }));
+};
 const activeText = () => hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body).innerText);
 
 async function syncNow(rounds = 16): Promise<any> {
@@ -51,10 +69,11 @@ async function syncNow(rounds = 16): Promise<any> {
     if (now?.phase === "settled") {
       await sleep(300);
       const again = await attempt(hand, "sync.now", {});
-      if (again.ok && again.out?.phase === "settled") return again.out;
+      if (again.ok && again.out?.phase === "settled") { lastSyncNow = again.out; return again.out; }
     }
     await sleep(400);
   }
+  lastSyncNow = now;
   return now;
 }
 
@@ -108,10 +127,12 @@ const steps: [string, () => Promise<void>][] = [
     await ask("config.update", { for: "device", set: { "sync.git": true } });
     await syncNow(10);
     let teamStatus = await ask("guard.team-status", {}, false);
+    lastTeamStatus = teamStatus;
     for (const end = Date.now() + 35_000; Date.now() < end && teamStatus?.canBegin !== true && teamStatus?.verified !== true; await sleep(700)) {
       await syncNow(1);
       await settle();
       teamStatus = await ask("guard.team-status", {}, false);
+      lastTeamStatus = teamStatus;
     }
     console.log("team status before begin: " + JSON.stringify({ verified: teamStatus?.verified, canBegin: teamStatus?.canBegin, maintainers: teamStatus?.maintainers, diverged: teamStatus?.diverged, founders: teamStatus?.founders, person: await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.person) }));
     if (teamStatus?.verified !== true) {
@@ -202,6 +223,7 @@ const steps: [string, () => Promise<void>][] = [
   }],
 
   ["Keep it adopts member's text and keeps the earlier version openable", async () => {
+    const pushAt = Date.now();
     await memberPush("Finance/Budget.md", M2, "bob changes budget again");
     let held: any[] = [];
     for (const end = Date.now() + 25_000; Date.now() < end; await sleep(500)) {
@@ -210,6 +232,7 @@ const steps: [string, () => Promise<void>][] = [
       if (held.some(row => row.path === "Finance/Budget.md")) break;
     }
     const row = held.find(item => item.path === "Finance/Budget.md");
+    if (!row) await diagnose("second unauthorized change held", pushAt);
     assert.ok(row, "second unauthorized change held");
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), ORIGINAL, "disk unchanged before Keep it");
 
