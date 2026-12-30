@@ -76,6 +76,11 @@ const names = {
   voters: ["谁可以投票", "Who may vote"], wait: ["任务等它关闭", "The task waits for it"], waiting: ["等它决定的任务", "Tasks waiting for it"], was: ["原来", "Before"], weekdays: ["星期", "Weekdays"], when: ["触发时间", "When"],
   where: ["放在前面还是后面", "Before or after"], whole: ["已写完", "Finished"], why: ["原因", "Reason"], width: ["宽度（像素）", "Width (pixels)"], with: ["共同发送", "Sent together with"], words: ["文字", "Words"],
   work: ["用途", "Used for"], zh: ["中文", "Chinese"],
+  alias: ["原来的登记", "Former entry"], away: ["收起", "Put away"], along: ["一起公开的文件", "Files made public too"], around: ["上下文", "Around it"], blanks: ["要填写的地方", "Blanks"], checkboxes: ["显示复选框", "Checkboxes"], choice: ["处理方式", "What happens"], col: ["列", "Column"], density: ["行距", "Density"],
+  example: ["示例", "Example"], foldersOnly: ["只匹配文件夹", "Folders only"], gone: ["来源已不在", "Source is gone"], key: ["本次修改的名称", "Name of this piece of work"], length: ["长度", "Length"], levels: ["层级", "Levels"], maintainers: ["维护者可以会签", "Maintainers may sign off"], metric: ["指标", "Metric"], mine: ["由连接的账号负责", "Assigned to the connected account"],
+  months: ["月数", "Months"], negated: ["排除", "Exception"], not: ["不包括", "Not"], now: ["现在的段落", "Passage now"], option: ["选项", "Option"], rank: ["手动排序", "Order by hand"], ready: ["可以审阅", "Ready for review"], ref: ["对象", "Which one"], rest: ["其余部分", "The rest"], ribbonHidden: ["功能区中隐藏的按钮", "Hidden in the ribbon"],
+  right: ["右侧边栏", "Right sidebar"], selection: ["选中的原文", "Words selected"], showArchived: ["显示已归档的", "Shows archived ones"], showCanceled: ["显示已取消的", "Shows canceled ones"], side: ["优点或缺点", "For or against"], swimlane: ["泳道", "Swimlane"], then: ["旧版本中的段落", "Passage in that version"],
+  tool: ["工具", "Tool"], type: ["文件类型", "File type"], weekly: ["周报文件夹", "Folder for weekly notes"], weeks: ["周数", "Weeks"], widget: ["形式", "Shown as"], x: ["横向位置", "Across"], y: ["纵向位置", "Down"],
 } as const satisfies Readonly<Record<string, Words>>;
 
 /** The same word means something else in these operations. */
@@ -85,25 +90,35 @@ const own: Readonly<Record<string, Words>> = {
   "cite.merge-references.drop": ["并入的文献", "Merged into it"], "cite.merge-references.keep": ["保留的文献", "Reference kept"], "document.create.path": ["位置", "Place"], "forge.record-publication.ticked": ["一起公开", "Also made public"],
   "message.create.days": ["显示天数", "Days shown"], "message.create-from-orbit.days": ["显示天数", "Days shown"], "metrics.run-count.again": ["从头统计", "Counts from the beginning"], "project.create.again": ["同名也新建", "Even if the name was used"],
   "search.save.question": ["搜索条件", "What is searched"], "split.expand-all.open": ["展开", "Expanded"], "component.add-row.head": ["表头", "Heads"],
+  "access.approve-incoming.after": ["之后的版本", "Version after"], "access.attest-push.before": ["之前的版本", "Version before"], "access.attest-push.after": ["之后的版本", "Version after"],
+  "anchor.create.before": ["前文", "Words before"], "anchor.create.after": ["后文", "Words after"], "anchor.create.headings": ["所在标题", "Headings above"], "cite.create-reference.id": ["编号", "Number"], "cite.create-reference.whole": ["全名", "Full name"], "cite.update-reference.whole": ["全名", "Full name"], "identity.update-folders.own": ["个人文件夹", "Personal folder"],
+  "inbox.update.read": ["已读", "Read"], "inbox.update.until": ["提醒时间", "Reminds at"], "memory.create.since": ["从哪天起", "Since"], "memory.replace.since": ["从哪天起", "Since"], "memory.update.since": ["从哪天起", "Since"],
+  "layout.publish-team-layout.id": ["布局方案", "Layout"], "layout.publish-team-layout.left": ["左侧边栏", "Left sidebar"],
+  "metrics.page-set.row": ["行", "Row"], "metrics.page-set.span": ["宽度（列数）", "Width (columns)"], "metrics.page-set.version": ["指标版本", "Metric version"],
 };
 
-/** What Orbit compares by itself, so that nothing newer is overwritten and nothing is written twice. A person learns that it is there; the sign itself tells him nothing. */
-const versions = new Set(["since", "sourceSince", "toSince", "seen", "seenVersion", "version", "expectedDigest", "descriptionDigest", "detailsDigest", "detailsDigests", "stamp", "if", "review", "wording", "base", "sum", "head"]);
-const signs = new Set(["key", "id", "turn", "sending", "receipt", "token", "ticket", "snapshotKey", "sourceKey", "round"]);
-/** Where in a note, as a program counts it. */
-const spots = new Set(["at", "block", "blocks", "position", "offset", "paragraph", "span"]);
+/** Fields in which Orbit gets back what it has given out, to compare it by itself, so that nothing newer is overwritten and nothing is written twice. Where the value is such a sign, a person learns that it is there; anything that he can read is shown to him (`isSign`). */
+const versions = new Set(["since", "sourceSince", "toSince", "seen", "seenVersion", "version", "expectedDigest", "descriptionDigest", "detailsDigest", "detailsDigests", "stamp", "if", "review", "wording", "base", "sum", "head", "expect",
+  "access.approve-incoming.after", "access.attest-push.before", "access.attest-push.after"]);
+const signs = new Set(["key", "id", "turn", "sending", "receipt", "token", "ticket", "snapshotKey", "sourceKey", "round", "entry", "commit", "connection", "schema"]);
+/** Where something is, as a program counts it. */
+const spots = new Set(["at", "block", "blocks", "position", "offset", "span", "rank", "now", "then"]);
 /** Fields that hold people by their ids. */
 const persons = new Set(["person", "people", "owners", "editors", "members", "voters", "tieBreaker", "lead", "acceptor", "askedBy", "askReply", "with", "authors", "reviewers"]);
 
 const words = {
   basis: ["依据", "Based on"], basisValue: ["读取时的版本", "The version that was read"],
-  sign: ["内部编号", "Internal reference"], signValue: ["由 Orbit 核对", "Checked by Orbit"], spot: ["笔记中选定的地方", "The chosen place in the note"],
+  sign: ["内部编号", "Internal reference"], signValue: ["由 Orbit 核对", "Checked by Orbit"], spot: ["选定的地方", "The chosen place"], spotIn: ["“{note}”中选定的地方", "The chosen place in “{note}”"],
   version: ["恢复的版本", "Version restored"], versionValue: ["所选的旧版本", "The earlier version that was chosen"],
   yes: ["是", "Yes"], no: ["否", "No"], none: ["无", "None"], empty: ["（空）", "(empty)"], everyone: ["所有人", "Everyone"],
   fromChange: ["来自“{what}”", "From “{what}”"], fromStep: ["来自前面的修改", "From an earlier change"],
-  gone: ["已删除或不在这台设备上的{kind}", "{kind}, deleted or not on this device"], somebody: ["一位成员", "A member"],
+  gone: ["已删除或不在这台设备上的{kind}", "{kind}, deleted or not on this device"], nameless: ["没有名称的{kind}", "{kind} without a name"], somebody: ["一位成员", "A member"],
   agentOf: ["{agent}（{person}）", "{agent} ({person})"], named: ["{name}：{value}", "{name}: {value}"],
 } as const satisfies Readonly<Record<string, Words>>;
+
+/** What a person can judge stands before what only Orbit compares. */
+const compared: ReadonlySet<Words> = new Set([words.basisValue, words.signValue, words.versionValue, words.spot]);
+const judgedFirst = <R extends { readonly value: Words }>(rows: readonly R[]): readonly R[] => [...rows.filter(({ value }) => !compared.has(value)), ...rows.filter(({ value }) => compared.has(value))];
 
 const kinds: Readonly<Record<string, Words>> = {
   task: names.task, decision: names.decision, file: names.file, thread: names.thread, comment: names.comment, project: names.project, review: names.review, reference: names.reference, view: names.view,
@@ -126,7 +141,7 @@ export function nameOfField(field: string, operation?: KnownOperation, team = fa
 
 const inner = (type: Type<unknown> | undefined): Type<unknown> | undefined => {
   let at = type;
-  while (at?.of && !at.fields && !at.either && at.json["type"] !== "array") at = at.of;
+  while (at?.of && ("maybe" in at || !at.fields && !at.either && at.json["type"] !== "array")) at = at.of;
   return at;
 };
 function fieldsOf(type: Type<unknown> | undefined, input: Readonly<Record<string, unknown>>): Readonly<Record<string, Type<unknown>>> {
@@ -136,11 +151,31 @@ function fieldsOf(type: Type<unknown> | undefined, input: Readonly<Record<string
   return at?.either?.reduce<Type<unknown> | undefined>((best, branch) => branch.fields && (!best || fits(branch) > fits(best)) ? branch : best, undefined)?.fields ?? {};
 }
 
-function recordName(key: string, { nameOf }: Reader): Words | undefined {
-  const name = nameOf?.(key as Key);
-  return name && name !== key ? asWritten(name) : undefined;
+const isKey = (value: string): boolean => /^[a-z-]+:[0-9a-z]{16,}$/.test(value);
+/** A number, a digest, the mark of a block or another sign that only a program reads. Words, a path, an address and the key of a record that has a name are none. */
+function isSign(value: unknown, key = ""): boolean {
+  if (typeof value === "number") return true;
+  if (typeof value !== "string") { const inside = Array.isArray(value) || isPlain(value) ? Object.values(value) : []; return inside.length > 0 && inside.every(one => isSign(one, key)); }
+  if (/[^\x21-\x7e]|:\/\/|\.[a-z]{2,6}$/i.test(value) || isKey(value) && kindOf(value)) return false;
+  return key === "rank" || versions.has(key) && /^[0-9a-z]{10}$/.test(value) || /^\/|^\d+$/.test(value)
+    || value.split(/[^0-9a-z]+/i).some(part => part.length > 5 && /\d/.test(part) && /[a-z]/i.test(part) || /^(\d{10,}|[0-9a-f]{16,})$/.test(part));
 }
-const missing = (key: string): Words => fill(words.gone, { kind: kindOf(key) ?? record });
+/** A place in a note, with the name of the note where its key stands before the mark. */
+const placeOf = (value: unknown, reader: Reader): Words => {
+  const note = typeof value === "string" ? recordName(value.split("/")[0]!, reader) : undefined;
+  return note ? fill(words.spotIn, { note }) : words.spot;
+};
+/** The name of a record. One that is called after another record, as a review is after its note, has the name of that one. */
+function recordName(key: string, reader: Reader): Words | undefined {
+  const name = reader.nameOf?.(key as Key);
+  return !name || name === key ? undefined : isKey(name) ? recordName(name, reader) : asWritten(name);
+}
+/** Records that never have a name, so its absence doesn't tell that one is gone. */
+const nameless = new Set(["comment", "thread", "anchor", "request"]);
+const missing = (key: string): Words => {
+  const kind = kindOf(key);
+  return fill(kind && !nameless.has(key.slice(0, key.indexOf(":"))) ? words.gone : words.nameless, { kind: kind ?? record });
+};
 
 function textValue(value: string, type: Type<unknown> | undefined, reader: Reader, person: boolean): Words {
   const at = inner(type), option = at?.options?.[value], format = at?.json["format"];
@@ -151,7 +186,7 @@ function textValue(value: string, type: Type<unknown> | undefined, reader: Reade
   if (at?.keys || kindOf(value)) {
     const name = recordName(value, reader);
     if (name) return name;
-    if (at?.keys || /^[a-z-]+:[0-9a-z]{16,}$/.test(value)) return missing(value);
+    if (at?.keys || isKey(value)) return missing(value);
   }
   if (!value.trim()) return words.empty;
   return person && (value === "me" || isOpaqueId(value)) ? reader.person?.(value) ?? words.somebody : asWritten(value);
@@ -182,11 +217,13 @@ function valueOf(value: unknown, type: Type<unknown> | undefined, operation: Kno
     return value.some(item => isPlain(item) && !addressee(item, reader)) ? joined(items, "\n", "\n") : joined(items, "、", ", ");
   }
   if (isPlain(value)) {
-    const known = addressee(value, reader), of = fieldsOf(type, value), entries = Object.entries(value).filter(([, one]) => one !== undefined);
-    return known ?? (entries.length ? joined(entries.map(([key, one]) => {
-      const row = pick(of, key) ? rowOf(key, one, of[key], operation, reader, person) : { label: asWritten(key), value: valueOf(one, undefined, operation, reader) };
-      return fill(words.named, { name: row.label, value: row.value });
-    }), "；", "; ") : words.none);
+    const known = addressee(value, reader), of = fieldsOf(type, value), entries = Object.entries(value).filter(([, one]) => one !== undefined), [only] = entries;
+    if (known) return known;
+    if (!only) return words.none;
+    if (entries.length === 1 && typeof only[1] === "string" && kindOf(only[1])) return valueOf(only[1], of[only[0]], operation, reader);
+    const rows = entries.map(([key, one]) => pick(of, key) ? rowOf(key, one, of[key], operation, reader, person) : { label: asWritten(key), value: valueOf(one, undefined, operation, reader) });
+    const lines = judgedFirst(rows).map(row => fill(words.named, { name: row.label, value: row.value }));
+    return joined(lines.filter(([zh], index) => lines.findIndex(line => line[0] === zh) === index), "；", "; ");
   }
   return asWritten(String(value));
 }
@@ -199,12 +236,13 @@ function mentioned(value: unknown, reader: Reader): Words | undefined {
 }
 
 function rowOf(key: string, value: unknown, type: Type<unknown> | undefined, operation: KnownOperation | undefined, reader: Reader, person = false): Omit<StepField, "id"> {
-  const at = inner(type), sent = value !== null && typeof value !== "boolean" && !isRef(value), label = nameOfField(key, operation, reader.team);
-  if (sent && !at?.keys && !at?.json["format"] && !pick(own, `${operation?.id}.${key}`)) {
+  const at = inner(type), full = `${operation?.id}.${key}`, kind = typeof value === "string" && isKey(value) ? kindOf(value) : undefined;
+  const label = kind && signs.has(key) ? kind : nameOfField(key, operation, reader.team);
+  if (!isRef(value) && !at?.json["format"] && (versions.has(full) || !pick(own, full)) && isSign(value, key)) {
     if (key === "version" && operation?.id === "history.restore") return { label: words.version, value: words.versionValue };
-    if (versions.has(key)) return { label: words.basis, value: words.basisValue };
+    if (versions.has(key) || versions.has(full)) return { label: words.basis, value: words.basisValue };
     if (signs.has(key)) return { label: words.sign, value: words.signValue };
-    if (spots.has(key)) return { label, value: words.spot };
+    if (spots.has(key)) return { label, value: placeOf(value, reader) };
   }
   const often = key === "repeat" ? repeat.check(value) : undefined;
   if (often?.ok) return { label, value: [repeatWords(often.value, "zh"), repeatWords(often.value, "en")] };
@@ -320,7 +358,7 @@ export function readChange(step: Step, operations: Operations, reader: Reader = 
     const inside = fieldsOf(type, value as Input);
     return parts.map(([part, one]) => ({ id: `set.${part}`, ...rowOf(part, one, inside[part], operation, reader) }));
   });
-  return { head: pair(shown), fields, also };
+  return { head: pair(shown), fields: judgedFirst(fields), also };
 }
 
 /** About three lines of the title; a longer sentence stands below it. */

@@ -185,22 +185,55 @@ test("a person reads names and days, never an id, a description for programs or 
   assert.deepEqual(read("model.choose", { model: "anthropic/one", work: "answers" }).fields.map(({ id }) => id).includes("work"), true, "a usual value that the sentence passes over stands below it");
 
   const comment = read("comment.create", { on: { item: "file:h8n3r0ye5qh8n3r0ye5q" }, text: "Look \"here\"" });
-  assert.deepEqual(comment.fields.map(({ label, value }) => [label[1], value[1]]), [["Place", "Item: Notes/Harbour study.md"], ["Text", "Look \"here\""]]);
+  assert.deepEqual(comment.fields.map(({ label, value }) => [label[1], value[1]]), [["Place", "Notes/Harbour study.md"], ["Text", "Look \"here\""]]);
+  assert.deepEqual(read("comment.delete", { comment: "comment:72a294ccff2e740bb22a" }).fields.map(({ value }) => value[1]), ["Comment without a name"], "a comment never has a name, so nothing says that it is gone");
 
   const cited = read("cite.add-citation", { file: "Notes/Harbour study.md", at: "b:9f86d081884c7d65", since: "9f86d081884c7d659a2feaa0c55ad015", references: ["reference:4fkqybubjm6xm96g0g3i"] });
-  assert.deepEqual(cited.fields.map(({ label, value }) => [label[1], value[1]]), [["Note", "Notes/Harbour study.md"], ["Place", "The chosen place in the note"], ["Based on", "The version that was read"]]);
+  assert.deepEqual(cited.fields.map(({ label, value }) => [label[1], value[1]]), [["Note", "Notes/Harbour study.md"], ["Place", "The chosen place"], ["Based on", "The version that was read"]]);
   const noticed = read("flow.record-notice", { notice: "n", rule: "r", project: "p", at: "2026-12-30T07:48:00Z", text: "x", why: "y" }).fields.find(({ id }) => id === "at");
   assert.equal(noticed?.value[1], stampText("2026-12-30T07:48:00Z", "en"), "a time is a time, in the clock of the person");
   const filled = read("template.create-note", { template: "Meeting notes", title: "Friday", answers: { constructor: "Lin", title: " " } }).fields.find(({ id }) => id === "answers");
   assert.equal(filled?.value[1], "constructor: Lin; title: (empty)", "names that a person has given stay as they are, and nothing is shown as nothing");
 
-  const unnamed = new Set<string>();
+});
+
+test("what stands inside a field is told in words too: which records, what happens to them, and nothing that isn't so", { tags: ["tool.changes", "agent.approval"] }, () => {
+  const ops = operationsMap(modules.map(({ of }) => ({ of }) as never)), named: Readonly<Record<string, string>> = { "task:k7m2q9xd4pk7m2q9xd4p": "Check the tide table", "decision:p2m2q9xd4pk7m2q9xd4p": "Which rope", "file:h8n3r0ye5qh8n3r0ye5q": "Notes/Harbour study.md", "review:r2m2q9xd4pk7m2q9xd4p": "file:h8n3r0ye5qh8n3r0ye5q" };
+  const nameOf = (key: Key) => named[key] ?? key, read = (operation: string, input: Record<string, unknown>) => Object.fromEntries(readChange(renderStepFor(ops, operation, input, nameOf as (id: string) => string), ops, { nameOf, team: true, person: () => ["陈思远", "Chen Siyuan"] }).fields.map(({ id, value }) => [id, value[1]]));
+
+  assert.equal(read("lifecycle.settle", { stamp: "9f86d081884c7d65", items: [{ id: "task:k7m2q9xd4pk7m2q9xd4p", choice: "delete" }, { id: "review:r2m2q9xd4pk7m2q9xd4p", choice: "keep" }, { id: "decision:p2m2q9xd4pk7m2q9xd4p", choice: "attach", to: "Notes/Other.md" }] })["items"],
+    ["Task: Check the tide table; What happens: Delete", "Review: Notes/Harbour study.md; What happens: Keep as it is", "Decision: Which rope; What happens: Move to another note; To: Notes/Other.md"].join("\n"), "a person learns which records are deleted before he allows it");
+  assert.equal(read("metrics.page-set", { page: "week", name: "Weekly", scope: "shared", items: [{ widget: "trend", metric: "task.done", version: 1, days: 30, col: 1, row: 0, span: 6 }] })["items"],
+    "Shown as: trend; Metric: task.done; Metric version: 1; Days: 30; Column: 1; Row: 0; Width (columns): 6", "a number that is no place and no version of a note stands there as it is");
+  assert.equal(read("decision.request", { path: "Notes/Harbour study.md", since: "9f86", at: 20, paragraph: "Which rope do we buy?" })["paragraph"], "Which rope do we buy?", "words that the agent sends are shown");
+  const from = (at: string) => read("memory.create", { text: "Rope is short", since: "2027-01-04", sources: [{ at, title: "Harbour study" }] })["sources"];
+  assert.deepEqual(["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "file:h8n3r0ye5qh8n3r0ye5q", "task:k7m2q9xd4pk7m2q9xd4p", "file:h8n3r0ye5qh8n3r0ye5q/k3f9x2ab~2.3abcd12efgh34", "comment:72a294ccff2e740bb22a", "the harbour office"].map(from),
+    ["https://harbour.example/fees/2027a1b2c3", "Notes/Harbour study.md", "Notes/k3f9x2ab01.md", "Notes/Harbour study.md", "Check the tide table", "The chosen place in “Notes/Harbour study.md”", "Comment without a name", "the harbour office"].map(place => `Place: ${place}; Title: Harbour study`), "where something comes from is said, whatever the field is called");
+  assert.equal(from("/k3f9x2ab"), "Title: Harbour study; Place: The chosen place", "the mark of a block says nothing by itself, and stands behind what a person can judge");
+  assert.deepEqual(["first draft of the fee note", "harbour-fee-2027", "k3f9x2ab01cd"].map(key => read("document.create", { path: "Notes/Fee.md", text: "x", key })["key"]), ["first draft of the fee note", "harbour-fee-2027", "Checked by Orbit"], "words that an agent writes are shown in every field");
+  assert.equal(read("detail.copy-link", { item: "task:k7m2q9xd4pk7m2q9xd4p", at: "comments" })["at"], "comments");
+  const revision = JSON.stringify(["decision.decisions", "decision:p2m2q9xd4pk7m2q9xd4p", { state: 3 }, "k3f9x2ab01cdk3f9x2ab"]);
+  assert.deepEqual([read("decision.start", { decision: "decision:p2m2q9xd4pk7m2q9xd4p", review: revision })["review"], read("template.insert", { file: "Notes/Harbour study.md", template: "Fees", since: "qwertzuiop" })["since"]], ["The version that was read", "The version that was read"]);
+  assert.equal(read("access.approve-incoming", { entries: [{ commit: "9f86d081884c7d65", path: "Notes/A.md", after: "9f86d081884c7d659a2f", target: "Notes" }] })["entries"], "Path: Notes/A.md; Target: Notes; Internal reference: Checked by Orbit; Based on: The version that was read");
+  assert.equal(read("cite.create-reference", { kind: "report", title: "Rope", authors: [{ whole: "World Harbour Office" }] })["authors"], "Full name: World Harbour Office");
+
+  /** Books that AlphainO keeps for itself while it answers and counts; no person is asked about them. */
+  const kept = new Set(["alphaino.keep-reading", "metrics.update-days"]), unnamed = new Set<string>(), untrue = new Set<string>();
+  const strip = (type: Type<unknown> | undefined): Type<unknown> | undefined => type && type.of && ("maybe" in type || !type.fields && !type.either) ? strip(type.of) : type;
+  const walk = (operation: AnyOperation, path: string, type: Type<unknown> | undefined): void => {
+    const at = strip(type);
+    for (const { fields } of at?.fields ? [at] : (at?.either ?? []).map(branch => strip(branch) ?? branch)) for (const [field, inside] of Object.entries(fields ?? {})) {
+      const name = nameOfField(field, operation, true), where = `${operation.id}:${path}${field}`;
+      if (name[0] === field) unnamed.add(where);
+      if (name[1] === "Based on" && strip(inside)?.json["format"]) untrue.add(where);
+      if (!["repeat", "names", "blocks"].includes(field)) walk(operation, `${path}${field}.`, inside);
+    }
+  };
   for (const operation of ops.values()) {
-    if (operation.agent === "never" || operation.does === "read" || operation.does === "write" && operation.silent || operation.id.startsWith("tool.")) continue;
-    for (const fields of operation.input.fields ? [operation.input.fields] : (operation.input.either ?? []).flatMap(({ fields }) => fields ? [fields] : []))
-      for (const field of Object.keys(fields)) if (nameOfField(field, operation)[0] === field) unnamed.add(`${operation.id}.${field}`);
+    if (operation.agent === "never" || operation.does === "read" || operation.does === "write" && operation.silent || operation.id.startsWith("tool.") || kept.has(operation.id)) continue;
+    walk(operation, "", operation.input);
   }
-  assert.deepEqual([...unnamed], [], "every field that an agent can send has a name for people, in the labels of its module or in view/fields.ts");
+  assert.deepEqual([[...unnamed], [...untrue]], [[], []], "every field that an agent can send has a name for people, in the labels of its module or in view/fields.ts, also inside another one");
 });
 
 test("reasons, rewrite mark, and target extraction work in both languages", { tags: ["tool.changes", "agent.approval", "tool.rewrite-warning"] }, () => {
@@ -527,6 +560,84 @@ test("unticking a step cascades to dependants and closing dialog decides nothing
     const became = await desk.world.finish(running);
     assert.deepEqual(became.steps.map(s => s.state), ["left-out", "left-out", "done"]);
     reopened.close();
+  } finally {
+    desk.dispose();
+  }
+});
+
+test("ticks may follow each other quickly: the last one counts, and nothing is allowed before it is kept", { tags: ["agent.approval"] }, async () => {
+  const desk = await openDesk();
+  try {
+    await desk.world.finish(desk.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: add.id } }, { press: desk.orbit.press() }));
+    const running = desk.entry.run({
+      run: desk.actor(), key: "k-quick", on: null,
+      steps: ["First", "Second", "Third"].map(title => ({ operation: add.id, input: { title } })),
+    }, new AbortController().signal);
+    await desk.pass();
+    const view = desk.mountDialog(desk.rows()[0]!.plan), checked = () => boxesOf(view.el).map(box => box.checked);
+    await desk.pass();
+    desk.dom.clock.pass(GUARD_MS);
+    desk.dom.flushFrames();
+
+    boxesOf(view.el)[0]!.click();
+    boxesOf(view.el)[1]!.click();
+    findButton(view.el, "Allow")!.click();
+    await settle(desk.dom.flushFrames);
+    assert.deepEqual(checked(), [false, false, true]);
+    assert.match(view.el.textContent!, /Updating what you are allowing/);
+    await desk.pass();
+    await settle(desk.dom.flushFrames);
+    assert.deepEqual([desk.rows()[0]?.state, desk.rows()[0]?.chosen], ["waits", [3]], "Allow didn’t take what the person had just taken out");
+    assert.deepEqual(checked(), [false, false, true]);
+    assert.doesNotMatch(view.el.textContent!, /Updating what you are allowing/, "what is over isn’t said any more");
+
+    desk.dom.clock.pass(GUARD_MS);
+    desk.dom.flushFrames();
+    findButton(view.el, "Allow 1 change")!.click();
+    await desk.pass();
+    assert.deepEqual((await desk.world.finish(running)).steps.map(step => step.state), ["left-out", "left-out", "done"]);
+    view.close();
+  } finally {
+    desk.dispose();
+  }
+});
+
+test("a person can say what to do instead, and Cancel leaves the question as it was", { tags: ["agent.approval"] }, async () => {
+  const desk = await openDesk();
+  try {
+    await desk.world.finish(desk.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: add.id } }, { press: desk.orbit.press() }));
+    const running = desk.entry.run({ run: desk.actor(), key: "k-instead", on: null, steps: [{ operation: add.id, input: { title: "Draft note" } }] }, new AbortController().signal);
+    await desk.pass();
+    const view = desk.mountDialog(desk.rows()[0]!.plan), acts = () => ["Allow", "Don’t allow", "Don’t allow, and send", "Cancel"].filter(label => findButton(view.el, label));
+    await desk.pass();
+    desk.dom.flushFrames();
+    const instead = async () => {
+      findButton(view.el, "More")!.click();
+      await settle(desk.dom.flushFrames);
+      [...desk.dom.win.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes("say what to do instead"))!.click();
+      await settle(desk.dom.flushFrames);
+      desk.dom.flushFrames();
+      const field = view.el.querySelector<HTMLTextAreaElement>(".orbit-writing-field textarea")!;
+      assert.equal(desk.dom.win.document.activeElement === field, true, "one can write at once");
+      assert.deepEqual(acts(), ["Don’t allow, and send", "Cancel"]);
+      return field;
+    };
+    await instead();
+    findButton(view.el, "Cancel")!.click();
+    await settle(desk.dom.flushFrames);
+    assert.deepEqual([acts(), desk.rows()[0]?.state], [["Allow", "Don’t allow"], "waits"]);
+
+    const field = await instead();
+    field.value = "Write it into {today}";
+    field.dispatchEvent(new desk.dom.win.Event("input", { bubbles: true }));
+    findButton(view.el, "Don’t allow, and send")!.click();
+    await desk.pass();
+    const became = await desk.world.finish(running);
+    assert.deepEqual([became.state, became.said], ["declined", "Write it into {today}"]);
+    desk.dom.flushFrames();
+    assert.match(view.el.textContent!, /You said: Write it into \{today\}/);
+    assert.equal(desk.dom.errors.length, 0, String(desk.dom.errors[0]));
+    view.close();
   } finally {
     desk.dispose();
   }

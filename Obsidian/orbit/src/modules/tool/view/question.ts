@@ -109,6 +109,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
       .finally(() => {
         if (wanted !== mine) return;
         wanted = null;
+        if (trouble.peek() === words.syncingQuestion) trouble.value = null;
         const latest = options.plan.peek();
         if (latest) tick(latest, latest.chosen);
       });
