@@ -6,7 +6,7 @@ This page covers what a maintainer sets up when sharing a vault with a team. For
 
 ## Start team setup
 
-Begin with your own vault, new or in use. A clone of a team’s repository and a vault from an earlier Team version open as team spaces when they contain the team records; for those, go on with [how the vault is shared](#choose-how-the-vault-is-shared).
+Begin with your own vault, new or in use. A clone of a team’s repository opens as a team space when it contains the team records; for that, go on with [how the vault is shared](#choose-how-the-vault-is-shared). The vault of a team that used an earlier Team version cannot be taken over yet. Set the team up anew in a new vault, and install Orbit freshly on every computer.
 
 On a computer, open Orbit's settings, go to **General** and press **Set up a team workspace** beside **Personal workspace**. The vault folder has to be the root of a Git repository with a remote. The window says whether Git is ready, and what to do if it isn't.
 

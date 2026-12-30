@@ -27,6 +27,9 @@ Without the installer, replace the same three files by hand while Obsidian is cl
 
 The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.23`) and the eight Personal plugins (up to `0.0.12`). As long as one of them is on, Orbit sleeps, so that old and new plugins never write at the same time. The old plugins, their settings and their records stay as they are, and you can go back to them. The switch is made on a computer; a phone or tablet cannot change the list of plugins.
 
+> [!WARNING]
+> A team that worked with `0.1.0-dev.23` cannot be taken over yet, because Orbit does not recognise its maintainer after the switch. Set the team up anew and install Orbit freshly on every computer. If you worked alone, follow the steps below.
+
 If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only if you answer `y` or `yes`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
 
 1. Disconnect the copy of the vault from shared remotes, and write down which plugins are on. Each computer needs a list of plugins of its own: in Obsidian Sync, turn off “Active community plugin list”. As long as the list is shared, Orbit does not switch.
