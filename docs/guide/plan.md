@@ -16,9 +16,9 @@ Press ArrowLeft and ArrowRight to step between what a task waits for and what wa
 
 ## Find what to do now
 
-The leftmost column lists every task you can start right away. The line under the goal heading counts how many steps remain and how many tasks can be done now.
+The leftmost column lists every task you can start right away. When something can start now, **Ready now** stands above that column; press it to pick those tasks out.
 
-When you want a ranked queue across projects, the board's **Today** view groups overdue, active, and ready work (see [Keep track of tasks](tasks.md)), and asking an agent what to do next returns the same ready tasks ordered by overdue status, due date, whether they decide the end, and how many tasks they unlock, each with its reason.
+When you want a ranked queue across projects, the board's **Today** view groups **Overdue**, **Go on with**, **Ready**, **Waiting** and **Backlog** work (see [Keep track of tasks](tasks.md)), and asking an agent what to do next returns the same ready tasks ordered by overdue status, due date, whether they decide the end, and how many tasks they unlock, each with its reason.
 
 ## See what a task holds up
 
