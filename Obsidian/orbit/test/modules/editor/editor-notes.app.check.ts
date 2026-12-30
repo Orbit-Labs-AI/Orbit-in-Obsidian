@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { openOrbitApp, sha256Of, type CleanupProof } from "../../e2e/app.ts";
-import { Hand, installWith, otherWindow, pastFirstPage } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, otherWindow, pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Note.md";
 const BIG_PATH = "Big.md";
@@ -254,8 +254,7 @@ export async function runEditorNotesAppCheck() {
       const view = (window as any).app.workspace.activeEditor?.editor?.cm;
       view?.focus();
     });
-    const modMask = process.platform === "darwin" ? 4 : 2;
-    await hand.key("Enter", "Enter", 13, modMask);
+    await hand.key("Enter", "Enter", 13, MOD);
     await hand.until("Mod+Enter in waiting paragraph opens Chinese panel", () =>
       Boolean(document.querySelector(".orbit-note-panel-body")?.textContent?.includes("默认模型")),
     );
@@ -279,8 +278,8 @@ export async function runEditorNotesAppCheck() {
     await hand.until("Vim normal mode fat cursor active", () => Boolean(document.querySelector(".cm-fat-cursor")));
     const runsBeforeVimNormal = await hand.run(() => (window as any).__orbitEditorNotesProbe.runs.length);
     const docBeforeVimNormal = await hand.run(() => (window as any).app.workspace.activeEditor?.editor?.cm?.state.doc.toString() ?? "");
-    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: modMask });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: modMask });
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: MOD });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: MOD });
     await new Promise(r => setTimeout(r, 120));
     const runsAfterVimNormal = await hand.run(() => (window as any).__orbitEditorNotesProbe.runs.length);
     assert.equal(runsAfterVimNormal, runsBeforeVimNormal, "Vim normal mode must block Mod+Enter");
@@ -300,8 +299,8 @@ export async function runEditorNotesAppCheck() {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "i", code: "KeyI", windowsVirtualKeyCode: 73, text: "i" });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "i", code: "KeyI", windowsVirtualKeyCode: 73 });
     await hand.until("Vim insert mode entered", () => !document.querySelector(".cm-fat-cursor"));
-    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: modMask });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: modMask });
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: MOD });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: MOD });
     await hand.until(
       "Vim insert mode allows Mod+Enter to open panel",
       (expectedRuns: number) =>

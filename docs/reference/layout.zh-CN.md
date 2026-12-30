@@ -320,6 +320,14 @@
 | `closedCoreTabs` | `integer (0..32)` | 是 | — |
 | `addedOrbitTabs` | `integer (0..32)` | 是 | — |
 
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `drag-in-progress` | 正在拖放中，请松手后再切换布局。 |
+| `save-failed` | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
+| `unsaved-draft` | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
+
 ### 恢复默认正文宽度 (`layout.reset-text-width`)
 
 通过 config.update 清除本机或个人层覆盖，回落到下一层默认值。

@@ -8,6 +8,7 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
+export const MOD = process.platform === "darwin" ? 4 : 2;
 export const modulesIndex = /modules[\\/]index\.ts$/;
 
 /** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */

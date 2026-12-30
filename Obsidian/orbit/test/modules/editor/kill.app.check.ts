@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { walk } from "../../e2e/hand.ts";
+import { MOD, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["phone", "tablet"] as const;
@@ -28,8 +28,8 @@ const shown = async (place: Pick<Place, "name" | "box">) => {
   await hand.until("the field of " + place.name, selector => !!document.querySelector(selector)?.getClientRects().length, place.box);
   await hand.run(selector => { document.querySelector<HTMLElement>(selector)!.focus(); }, place.box);
   await hand.until("the caret in " + place.name, selector => document.querySelector(selector)!.contains(document.activeElement), place.box);
-  await hand.key("End", "End", 35, process.platform === "darwin" ? 4 : 2);
-  if (process.platform === "darwin") await hand.key("ArrowDown", "ArrowDown", 40, 4);
+  await hand.key("End", "End", 35, MOD);
+  if (process.platform === "darwin") await hand.key("ArrowDown", "ArrowDown", 40, MOD);
 };
 const words = (place: Pick<Place, "box">) => hand.run(selector => {
   const copy = document.querySelector(selector)?.cloneNode(true) as HTMLElement | undefined;

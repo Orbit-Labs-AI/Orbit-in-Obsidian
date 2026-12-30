@@ -15,6 +15,7 @@ import { layoutFeedback } from "./feedback.ts";
 import { availableOffers, drawLayoutOffers, layoutNotice, localTabs, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
 import { defaultSideTabs, sideTabs } from "./panels.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
+import { drawWindow, windowRows } from "./window.ts";
 import { widthSlip } from "./width-slip.ts";
 import {
   applyTeamToLayout, captureSidebars, closedCoreTabs, forTeam, hasGhostLeaf, keptAfterActive,
@@ -334,6 +335,7 @@ export default implement(layoutModule, (context, caller) => {
       },
       resetSidebarDefaults: {
         run: async (_input, turn) => {
+          await checkGuards();
           const layout = host?.getWorkspaceLayout?.() ?? null, { seededRightTabs, keptCoreTabs } = readDevice();
           const result = await applySidebarDefaults(true, turn);
           changed(["已重置侧边栏。", "Reset the sidebar."], layout, { seededRightTabs, keptCoreTabs });
@@ -415,9 +417,10 @@ export default implement(layoutModule, (context, caller) => {
       },
     },
     gives: {
-      [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, carriesTabs, filterTabs: visibleHandoffs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
+      [dialogOffers.id]: drawWindow(host, startupOf, drawLayoutOffers({ device: context.device, host, carriesTabs, filterTabs: visibleHandoffs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } })),
       [offersPart.id]: (stay, show) => {
         const tell = () => show([
+          ...windowRows(stay, desktop),
           {
             kind: "row", id: openOffers.id, name: dialogOffers.name,
             what: inTeam

@@ -402,24 +402,29 @@ try {
       skipped.push({ page: "dialog/drafts", size: sz.name, reason: "command orbit:editor.open-drafts unavailable" });
     }
 
-    if (await hasCommand("orbit:export.run-pdf")) {
-      await recordDialog(
-        "dialog/export-pdf",
-        "content",
-        async () => {
-          await ensureGuideActive();
-          await execCommand("orbit:export.run-pdf");
-        },
-        ".orbit-dialog:has(.orbit-export-pages canvas)",
-        [".orbit-dialog:has(.orbit-export-pages)"],
-        () => hand.until("pdf preview settled", () => Boolean(
-          document.querySelector(".orbit-dialog .orbit-export-page canvas")
-          && !document.querySelector(".orbit-dialog .orbit-loading-state"),
-        )),
-      );
-    } else {
-      skipped.push({ page: "dialog/export-pdf", size: sz.name, reason: "command orbit:export.run-pdf unavailable on this form factor" });
-    }
+    assert.ok(await hasCommand("orbit:export.open"), `missing command orbit:export.open at ${sz.name}`);
+    const pdf = await hand.run(() => (window as any).app.plugins.plugins.orbit.exportModule.canPrint);
+    assert.ok(pdf || sz.touch, "desktop PDF preview unavailable");
+    const preview = pdf
+      ? ".orbit-dialog:has(.orbit-export-page :is(canvas, iframe.orbit-export-frame))"
+      : ".orbit-dialog:has(.orbit-export-sheet)";
+    await recordDialog(
+      pdf ? "dialog/export-pdf" : "dialog/export-pdf-unavailable",
+      "content",
+      async () => {
+        await ensureGuideActive();
+        await call("export.open", { path: "Guide.md", format: "pdf" });
+      },
+      preview, [preview],
+      pdf ? undefined : async () => {
+        await hand.press("export options", "Options");
+        await hand.until("mobile PDF requirement explained", () =>
+          document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("1.16"));
+        await hand.press("export preview", "Preview");
+        await hand.until("export sheet returns", () => document.querySelector(".orbit-dialog .orbit-export-sheet"));
+      },
+    );
+    console.log(`PDF ${sz.name}: ${pdf ? "preview measured" : "mobile print unavailable; explanation measured"}`);
 
     if (await hasCommand("orbit:export.run-word")) {
       await recordDialog(
@@ -540,10 +545,14 @@ try {
       });
     }
 
+    const solo = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind === "solo");
     for (const expectedId of Object.keys(SETTINGS_OWNERS)) {
-      if (!activeSettingsPages.includes(expectedId)) {
-        skipped.push({ page: "settings/" + expectedId, size: sz.name, reason: "page not populated in current build" });
+      if (activeSettingsPages.includes(expectedId)) continue;
+      if (expectedId === "team" && solo) {
+        console.log(`settings/team ${sz.name}: solo profile; team page checked by test/modules/guard/found-team.app.check.ts`);
+        continue;
       }
+      skipped.push({ page: "settings/" + expectedId, size: sz.name, reason: "page not populated in current build" });
     }
   };
 
@@ -568,7 +577,11 @@ try {
     readFileSync(new URL("./centre-baseline.json", import.meta.url), "utf8"),
   ) as BaselineEntry[];
   const appBaseline = baselineAll.filter(entry => !entry.page.startsWith("gallery/"));
-  for (const skip of skipped) console.log("SKIP " + skip.page + " " + skip.size + ": " + skip.reason);
+  for (const skip of skipped) {
+    const message = `${skip.page} ${skip.size}: ${skip.reason}`;
+    if (skip.size === CENTRE_SIZES[0].name) failureIssues.push("missing desktop entry " + message);
+    else console.log("SKIP " + message);
+  }
   sweep?.verify();
   assert.equal(failureIssues.length, 0, failureIssues.join("\n"));
   const diff = checkBaseline(measured, appBaseline);

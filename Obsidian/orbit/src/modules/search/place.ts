@@ -5,6 +5,7 @@ import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { isOcrPicture } from "./files.ts";
 
 type Target = Of<typeof openPlace.input>;
 
@@ -26,11 +27,11 @@ export async function showPlace(context: Context, target: Target, closed: (path:
   if (!info || info.folder) throw new Refusal("no-file", openPlace.refuses["no-file"]);
   const ui = context.use(screens);
   const page = at && /\.pdf$/i.test(file) && /^page=[1-9]\d{0,6}$/.test(at) ? Number(at.slice(5)) : undefined;
-  const picturePage = at === "page=1" && /\.(?:png|jpe?g|webp|heic)$/i.test(file) ? 1 : undefined;
+  const picturePage = at === "page=1" && isOcrPicture(file);
   const text = at && /\.md$/i.test(file) ? await ui.notes.text(file) : null;
   const span = text === null ? null : location(text, target);
   if (closed(file)) throw new Refusal("no-file", openPlace.refuses["no-file"]);
-  let exact = !at || !!page || !!picturePage || !!span;
+  let exact = !at || !!page || picturePage || !!span;
   ui.host.clearDrawers?.(ui.here.win.peek());
   await ui.notes.show(file, span ?? undefined, text === null ? undefined : now => {
     if (new FileText(now).text !== new FileText(text).text) exact = false;

@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
 
 export const appParts = ["en", "zh"] as const;
@@ -199,7 +199,7 @@ const pageHas = (label: string, words: string) =>
   hand.until(label, text => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(text), words);
 
 const typeOver = async (words: string) => {
-  const all = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: process.platform === "darwin" ? 4 : 2, commands: ["selectAll"] };
+  const all = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: MOD, commands: ["selectAll"] };
   for (const type of ["keyDown", "keyUp"]) await session.host.cdp!.send("Input.dispatchKeyEvent", { type, ...all });
   if (words) await hand.type(words);
   else await hand.key("Backspace", "Backspace", 8);

@@ -320,6 +320,14 @@ No input.
 | `closedCoreTabs` | `integer (0..32)` | Yes | — |
 | `addedOrbitTabs` | `integer (0..32)` | Yes | — |
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `drag-in-progress` | A drag is in progress; change layout when it ends. |
+| `save-failed` | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `unsaved-draft` | Unsaved text is open outside a note; save or close it first. |
+
 ### Reset text width (`layout.reset-text-width`)
 
 Clears device or person override via config.update so the next layer takes effect.
