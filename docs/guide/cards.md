@@ -12,17 +12,17 @@ Use `"nocard"` instead for a plain link. Links in code, math, Markdown comments 
 
 ## Which links can be cards
 
-Use a public `https` address of up to 8,192 characters, without a custom port or login details. GitHub cards cover repositories, issues, pull requests and commits. Private repositories use your GitHub connection on a computer, without a disk cache.
+Use a public `https` address without a custom port or login details. GitHub cards cover repositories, issues, pull requests and commits. Private repositories use your GitHub connection on a computer, without a disk cache.
 
 An X card can show the post, up to four uncropped photos, inline video, quoted posts, link previews, articles, community notes and activity counts.
 
-When a card loads online, the site sees your network address (IP). On a computer, Orbit checks for public addresses through Cloudflare, then AliDNS if needed. They see the domain, not the page or your note. Orbit verifies TLS certificates and refuses private, reserved and local subnet addresses and unsafe redirects. A proxy connects by name; on fake-IP TUN networks Orbit uses the system’s address for that name.
+When a card loads, the site sees your network address (IP). On a computer, Orbit first asks Cloudflare whether the address is public, or AliDNS if Cloudflare doesn’t answer. These services see the domain, not the page or your note. Orbit refuses private, reserved and local addresses, unsafe redirects and invalid certificates. Behind a proxy it connects by name; in a TUN network with fake IP addresses it uses the address that the system gives for that name.
 
 Phones and tablets can’t check addresses and redirects in advance. Tap each uncached card or picture to load it, even with online fetching enabled.
 
 ## Change its size, or make it a link again
 
-Point at a card on a computer, or press and hold or tap its menu on a phone or tablet. Open or copy the link, refresh the card, change its width or switch back to a link. With edit access, you can also drag a side handle on a computer. Widths from 320 to 800 px in steps of 10 (default 550) are stored in the link text, as in `[Field guide|440](https://example.org/)`.
+Point at a card on a computer, or press and hold it or tap its menu on a phone or tablet. You can open or copy the link, refresh the card, change its width or switch back to a link. With edit access, you can also drag a side handle on a computer. The width, from 320 to 800 px, is stored in the link text, as in `[Field guide|440](https://example.org/)`.
 
 ## Choose how cards look
 
@@ -33,6 +33,6 @@ In **Writing and export**, set **Paste links as cards** and **Fetch link cards o
 
 ## When a card stays empty
 
-Online fetching starts off. Press uncached cards to load them. Once enabled on a computer, cards within 600 px of the view load after a 300 ms pause, up to four at once. After a 20-second timeout, choose **Retry**.
+Online fetching starts off, so press an uncached card to load it. Once fetching is on, a computer loads cards by itself as you scroll near them. If a card takes too long, choose **Retry**.
 
 Check your connection. Search [settings](settings.md#say-what-is-wrong-or-find-a-setting) for **Link cards don't appear** to check display and loading options, link placement and site refusals. Archived notes hide cards by default. Run **Renew the link cards of this note** to try again. On a phone or tablet this only marks cards for renewal; tap each to refresh it.

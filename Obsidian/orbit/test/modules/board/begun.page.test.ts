@@ -396,13 +396,17 @@ ${expandedText}`)
       // Columns card direct in-place edit (due word on card) + card menu (priority)
       await screen.run(() => board.show({ view: { layout: "columns", order: [{ field: "title", direction: "asc" }] } }))
       await until(screen, "columns card ready", () => Boolean(document.querySelector(".orbit-columns-entry .orbit-editable-word")))
-      const cardId = await screen.run(() => [...board.keys].find(([raw, key]) => {
-        const row = board.get(raw)
-        return row.status === "todo" && row.priority !== "urgent" && document.querySelector(`[data-id="${key}"] .orbit-columns-fact[data-end] .orbit-editable-word`)
-      })![0])
+      const { id: cardId, at: dueAt } = await screen.run(() => {
+        for (const [raw, key] of board.keys) {
+          const row = board.get(raw), words = [...document.querySelectorAll(`[data-id="${key}"] .orbit-columns-fact .orbit-editable-word`)]
+          const at = words.findIndex(word => word.closest(".orbit-columns-fact")!.querySelector(".orbit-columns-fact-name")!.textContent!.trim() === "Due date")
+          if (row.status === "todo" && row.priority !== "urgent" && at >= 0) return { id: raw, at }
+        }
+        throw new Error("No open card offers its due date in place")
+      })
       const cardSel = lineOf(keys.get(cardId)!)
       const cardDueBefore = await screen.run((id: string) => board.get(id).due, cardId)
-      await screen.click(await screen.at(`${cardSel} .orbit-columns-fact[data-end] .orbit-editable-word`))
+      await screen.click(await screen.at(`${cardSel} .orbit-columns-fact .orbit-editable-word`, dueAt))
       await press(screen, "Next week", ".orbit-layer")
       await until(screen, "card due changed in place", (id: string, prev: string | null) => board.get(id).due !== prev && !document.querySelector('.orbit-layer[data-kind="popover"]'), cardId, cardDueBefore)
       await screen.click(await screen.at(`${cardSel} .orbit-unfolding-action`))

@@ -66,94 +66,57 @@ function replaceOutsideCode(line: string, transform: (segment: string) => string
   return parts.map((part, idx) => idx % 2 === 1 ? part : transform(part)).join("");
 }
 
-function resolveKey(rawMac: string, rawOther: string, platform: GuidePlatform, hotkeys?: GuideDeviceHotkeys, commandId?: string): string {
-  if (commandId && hotkeys) {
-    const custom = hotkeys.forCommand(commandId);
-    if (custom) return custom;
-  }
-  return platform === "mac" ? formatDeviceKey(true, rawMac) : formatDeviceKey(false, rawOther);
+function keyHint(language: GuideLanguage, key: string): string {
+  return language === "zh" ? `（${key}）` : ` (${key})`;
 }
 
-function adaptLine(text: string, { language, platform, hotkeys }: AdaptGuideOptions): string {
-  const isPhone = platform === "phone";
-  const isMac = platform === "mac";
-  let out = text;
+function withoutInlineKey(before: string, after: string, language: GuideLanguage): string {
+  const main = before.replace(/(?:,? (?:or(?: use| press)?|with)|，?或(?:者)?按)\s*$/, "");
+  if (main !== before) return main;
+  if (language === "zh" && after.startsWith("打开")) return before.replace(/按\s*$/, "");
+  // When the shortcut itself is the subject, keep the reference for the sentences that follow.
+  const noun = { en: "a keyboard shortcut", zh: "快捷键" };
+  return before.replace(/按\s*$/, "用").replace(/\bPress $/, "Use ") + noun[language];
+}
 
-  // 1. Named command followed by first-shortcut parenthetical (English & Chinese)
-  out = out.replace(
-    /\*\*([^*\r\n]+)\*\*\s*\(its first shortcut is ([A-Za-z0-9+._-]+) on macOS,\s*([A-Za-z0-9+._-]+) on Windows and Linux\)/g,
-    (_, cmd: string, macKey: string, winKey: string) => {
-      if (isPhone) return `**${cmd}**`;
-      const custom = hotkeys?.forCommand(cmd);
-      if (custom === "") return `**${cmd}**`;
-      const shown = custom ?? formatDeviceKey(isMac, isMac ? macKey : winKey);
-      return `**${cmd}** (${shown})`;
-    },
-  );
-  out = out.replace(
-    /\*\*([^*\r\n]+)\*\*\s*（最初设定的快捷键在 macOS 上是 ([A-Za-z0-9+._-]+)，在 Windows 和 Linux 上是 ([A-Za-z0-9+._-]+)）/g,
-    (_, cmd: string, macKey: string, winKey: string) => {
-      if (isPhone) return `**${cmd}**`;
-      const custom = hotkeys?.forCommand(cmd);
-      if (custom === "") return `**${cmd}**`;
-      const shown = custom ?? formatDeviceKey(isMac, isMac ? macKey : winKey);
-      return `**${cmd}**（${shown}）`;
-    },
-  );
+function adaptLine(text: string, options: AdaptGuideOptions): string {
+  const { language, platform } = options;
+  const hotkeys = platform === "phone" ? undefined : options.hotkeys;
+  const mac = platform === "mac";
+  let out = "";
+  let start = 0;
+  // The Mac key can be in the parentheses, immediately before them, or repeated there after Mod+…
+  for (const match of text.matchAll(/(?:(?:Cmd|Mod)\+[\w+.-]+\s*)?[（(][^()（）]*[）)]/g)) {
+    const hint = match[0];
+    const cmd = /\bCmd\+([\w+.-]+)/.exec(hint);
+    const ctrl = /\bCtrl\+([\w+.-]+)/.exec(hint);
+    if (!cmd || !ctrl || cmd[1] !== ctrl[1]) continue;
 
-  // 2. Command palette open phrases
-  const paletteKey = resolveKey("Cmd+P", "Ctrl+P", platform, hotkeys, "command-palette:open");
-  if (isPhone) {
-    out = out
-      .replace(/Open the command palette with Cmd\+P \(Ctrl\+P on Windows and Linux\) and /g, "Open the command palette and ")
-      .replace(/\s*\(Cmd\+P on macOS,\s*Ctrl\+P on Windows and Linux\)/g, "")
-      .replace(/按 Cmd\+P（Windows 和 Linux 按 Ctrl\+P）打开命令面板/g, "打开命令面板");
-  } else {
-    out = out
-      .replace(/Cmd\+P \(Ctrl\+P on Windows and Linux\)/g, paletteKey)
-      .replace(/\(Cmd\+P on macOS,\s*Ctrl\+P on Windows and Linux\)/g, `(${paletteKey})`)
-      .replace(/Cmd\+P（Windows 和 Linux 按 Ctrl\+P）/g, paletteKey);
+    const before = text.slice(start, match.index);
+    start = match.index + hint.length;
+    const inline = !/^[（(]/.test(hint);
+    const command = !inline && /\*\*([^*]+)\*\*\s*$/.exec(before)?.[1];
+    const custom = (command ? hotkeys?.forCommand(command) : undefined)
+      ?? (cmd[0] === "Cmd+P" ? hotkeys?.forCommand("command-palette:open") : undefined);
+    const key = platform === "phone" ? "" : custom ?? formatDeviceKey(mac, mac ? cmd[0] : ctrl[0]);
+    if (inline) {
+      const after = text.slice(start);
+      out += key
+        ? before + key + (language === "zh" && /^\p{Script=Han}/u.test(after) ? " " : "")
+        : withoutInlineKey(before, after, language);
+    } else {
+      const alternative = /^\(or\b/.test(hint) ? "or " : /^（或/.test(hint) ? "或者按 " : "";
+      out += before.trimEnd() + (key ? keyHint(language, alternative + key) : "");
+    }
   }
+  out += text.slice(start);
 
-  // 3. Generic OS-paired shortcut expressions (Cmd+X ... Ctrl+X ...)
-  if (isPhone) {
-    out = out
-      .replace(/\s*\((?:or\s+)?Cmd\+[A-Za-z0-9+._-]+ on macOS,\s*Ctrl\+[A-Za-z0-9+._-]+ on Windows and Linux\)/g, "")
-      .replace(/\s*or Cmd\+[A-Za-z0-9+._-]+ \(Ctrl\+[A-Za-z0-9+._-]+ on Windows and Linux\)/g, "")
-      .replace(/\s*（(?:或者在 macOS 上按 )?Cmd\+[A-Za-z0-9+._-]+，(?:在 )?Windows 和 Linux (?:上)?按 Ctrl\+[A-Za-z0-9+._-]+）/g, "")
-      .replace(/，或按 Cmd\+[A-Za-z0-9+._-]+（Windows 和 Linux 按 Ctrl\+[A-Za-z0-9+._-]+）/g, "");
-  } else {
-    out = out
-      .replace(
-        /\((or\s+)?(Cmd\+[A-Za-z0-9+._-]+) on macOS,\s*(Ctrl\+[A-Za-z0-9+._-]+) on Windows and Linux\)/g,
-        (_, orWord: string | undefined, macKey: string, winKey: string) =>
-          `(${orWord ?? ""}${formatDeviceKey(isMac, isMac ? macKey : winKey)})`,
-      )
-      .replace(
-        /(Cmd\+[A-Za-z0-9+._-]+) \((Ctrl\+[A-Za-z0-9+._-]+) on Windows and Linux\)/g,
-        (_, macKey: string, winKey: string) => formatDeviceKey(isMac, isMac ? macKey : winKey),
-      )
-      .replace(
-        /（(或者)?在 macOS 上按 (Cmd\+[A-Za-z0-9+._-]+)，在 Windows 和 Linux 上按 (Ctrl\+[A-Za-z0-9+._-]+)）/g,
-        (_, orWord: string | undefined, macKey: string, winKey: string) =>
-          `（${orWord ? "或者按 " : ""}${formatDeviceKey(isMac, isMac ? macKey : winKey)}）`,
-      )
-      .replace(
-        /(Cmd\+[A-Za-z0-9+._-]+)（Windows 和 Linux 按 (Ctrl\+[A-Za-z0-9+._-]+)）/g,
-        (_, macKey: string, winKey: string) => formatDeviceKey(isMac, isMac ? macKey : winKey),
-      );
-  }
-
-  // 4. Bold commands with a custom hotkey set on this desktop device (when not already followed by one)
-  if (!isPhone && hotkeys) {
-    out = out.replace(/\*\*([^*\r\n]+)\*\*(?!\s*[（(])/g, (full, cmd: string) => {
-      const bound = hotkeys.forCommand(cmd);
-      if (!bound) return full;
-      return language === "zh" ? `**${cmd}**（${bound}）` : `**${cmd}** (${bound})`;
-    });
-  }
-
-  return out;
+  if (!hotkeys) return out;
+  return out.replace(/\*\*([^*\r\n]+)\*\*(\s*[（(])?/g, (full, cmd: string, hasHint: string | undefined) => {
+    if (hasHint) return full;
+    const bound = hotkeys.forCommand(cmd);
+    return bound ? full + keyHint(language, bound) : full;
+  });
 }
 
 export function adaptGuideMarkdown(markdown: string, options: AdaptGuideOptions): string {

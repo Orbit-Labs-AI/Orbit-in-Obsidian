@@ -20,7 +20,9 @@ The **Acceptor** defaults to **Asked by**, or to the creator when that is unknow
 
 ## Make a task of a mention
 
-Orbit can make a task from a mention in a team note. Review the passage and task title first; you can choose to create a task or attach the mention to an existing task. The passage is kept even in a read-only note, and the note text is not rewritten. Orbit reuses the same task for the same person and passage across devices, and linking removes the pending mention reminder. Detach the mention from the task details to restore the reminder without deleting the task. Deleting the task or its passage also clears the link and restores the reminder.
+Orbit can make a task from a mention in a team note. Check the passage and task title first; then create a task or attach the mention to an existing one. The note text is not rewritten, so this works in a read-only note too. The same person and passage lead to the same task on every device.
+
+Linking removes the reminder of the mention. If you detach the mention in the task details, the reminder returns and the task stays. Deleting the task or its passage also brings the reminder back.
 
 ## See who does what
 
@@ -44,10 +46,12 @@ In a team, only maintainers can link folders or add, remove or reorder GitHub re
 
 ## Pass a project gate
 
-Only a maintainer writes flow templates. The project lead or a maintainer binds a template to a project or explicitly upgrades its bound version. Steps run in order or side by side. If Development and Maintenance must both approve the same stage, one person cannot sign for both. Separation of duties counts whoever did the work across every guarded action in the template. Sending back a step starts a new approval round for the entire stage, including parallel steps, and for all later stages. Approving or sending back a step whose earlier steps are not done is refused.
+Only a maintainer writes flow templates. The project lead or a maintainer binds a template to a project or upgrades the bound version. Steps run in order or side by side. A step can be approved or sent back only when the steps before it are done. Sending a step back starts a new approval round for its whole stage, including parallel steps, and for all later stages.
 
-A template also guards note publishing when it names that action. Tasks finished directly or created as done subtasks, archived projects and notes matched by folder or listed file must pass the bound gate. Switching off the flow module hides its pages without opening a project gate that was set, and folder or file matching works whatever letter case or leading slash a path has.
+If Development and Maintenance must both approve the same stage, one person cannot sign for both. Where a template separates duties, this covers everybody who worked on any of the actions it guards.
 
-Only the person in the window may approve a step or grant an exception; agents are always refused. The emergency person named in a template may grant a time-limited exception with a required reason, an expiry and an automatic follow-up task. A template with any human-only step or any step decided by a review or decision can never be waived, even by an earlier exception kept after an upgrade. Open data conflicts on the project, its tasks, its flow records, its reviews or its decisions, and open decision objections, stop both granting and using an exception.
+A template can also guard publishing a note. A bound gate holds for every way to the same result: finishing a task directly, creating a subtask as done, archiving the project, or publishing a note that matches the folders or files in the template. Switching off the flow module hides its pages but opens no gate.
 
-A rule fires only while its setter still has lead or maintainer rights and has not left the team. Only the rule itself can record a notice or switch itself off. Even a maintainer can’t write those records directly. A rule switches itself off with a notice after three steps in a chain, and disabled rules never post deadline reminders. A deadline only reminds and never approves.
+Only a person can approve a step or grant an exception; agents are always refused. The emergency person named in a template may grant an exception for a limited time. It needs a reason and an expiry, and Orbit creates a follow-up task. A template with a human-only step, or a step decided by a review or decision, allows no exception, not even one granted before an upgrade. Unresolved conflicts in the project, its tasks, flow records, reviews or decisions, and open objections to a decision, also stop exceptions.
+
+A rule fires only while the person who set it still has lead or maintainer rights and belongs to the team. After three steps in a chain, a rule switches itself off with a notice and posts no more reminders. A deadline only reminds and never approves.

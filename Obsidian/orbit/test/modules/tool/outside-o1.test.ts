@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { mock, test } from "node:test";
 import {
   clipboard, net, processes, secrets, surroundings,
   type Clipboard, type Net, type Processes, type Surroundings,
@@ -94,6 +95,9 @@ function parseToolResult(res: { status: number; body: string }): McpReply {
 }
 
 async function openQuay() {
+  // The browser's SHA-256 answers from a thread. On a busy machine the clock of the test would run past every time limit meanwhile.
+  const digest = mock.method(crypto.subtle, "digest", async (_: AlgorithmIdentifier, bytes: BufferSource) =>
+    new Uint8Array(createHash("sha256").update(new Uint8Array(ArrayBuffer.isView(bytes) ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes)).digest()).buffer);
   const toolPart = modules.find(({ of }) => of === toolModule);
   assert.ok(toolPart);
   const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
@@ -197,7 +201,7 @@ async function openQuay() {
   const take = (operationName: string, input: Json, extra: { key?: string; dry?: boolean } = {}, way: "program" | "command-line" | "link" = "command-line") =>
     world.finish(hub.take({ way, agent: "cli-test", session: "s-o1" }, { operation: operationName, input, ...extra }, context.signal));
 
-  return { world, device, context, hub, calls, clip, take, mcp, close: async () => { stop.abort(); await device.close(); } };
+  return { world, device, context, hub, calls, clip, take, mcp, close: async () => { stop.abort(); await device.close(); digest.mock.restore(); } };
 }
 
 test("an old operation name in replaces is refused as unknown in read, take and change", { tags: ["tool.programs"] }, async () => {
@@ -288,10 +292,10 @@ test("among agent-readable read operations in real contracts, outside read refus
   assert.deepEqual(refused, [
     "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
     "forge.auto-connect", "forge.copy-link", "identity.open", "identity.open-members", "mention.open-convert",
-    "mention.open-name", "mention.show-place", "property.open", "split.inspect-path", "split.open-folder-picker", "split.open-history",
+    "mention.open-name", "mention.show-place", "property.open", "split.open-folder-picker", "split.open-history", "split.open-reason",
     "transfer.open",
   ]);
-  for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info"]) {
+  for (const id of ["forge.read", "forge.get-pull", "forge.get-head", "forge.get-repository", "forge.check-note", "forge.retry-connection", "model.local-info", "split.inspect-path"]) {
     assert.ok(readable.some(op => op.id === id && isSideEffectFreeRead(op)), `${id} must stay callable through outside read`);
   }
 });

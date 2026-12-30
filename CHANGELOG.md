@@ -9,7 +9,7 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to Orbit in Obsidian are recorded here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version rules and publishing steps live in [docs/releases.md](docs/releases.md).
 
-Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). Changelogs of the earlier separate plugins stay linked under [Earlier release lines](#earlier-release-lines) and are not copied here.
+Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs of the separate plugins before it are linked under [Earlier release lines](#earlier-release-lines).
 
 ## [Unreleased]
 
@@ -29,79 +29,104 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- On a narrow screen, you can undo a sidebar reset without closing Settings.
+- Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
+- In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+#### Tasks, projects and lists
+
 - Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
-- You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
-- In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
-- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
-- You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
-- Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
-- If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
-- The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
 - Lists of more than 60 people, projects, notes and other vault items open in a searchable picker. You can reach the last result without waiting for every row to appear.
-- After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - In portrait view, the dependency graph gives each task the width below its step heading. In task and project dialogs, the state sign also lets you finish or reopen a task, and overdue days read as in the list.
 - Trash has one “Back to the tasks” button in the header. The footer still shows the deleted task count and lets you load older tasks.
-- On phones, badge icons in Reading view no longer make the line taller.
-- Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
-- The question box now shows how to connect a model account before prompting you to select a passage or write a question.
-- On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
-- Before the installer asks whether to install into a team's vault, it now names the vault.
-- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
-- Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
 - In task lists, long names stay on one line, and unassigned tasks no longer reserve an empty line. The day and the person stay close to the task title, even on a tablet, and a group heading adds no indentation.
-- A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
-- Importing again no longer shows the person who reacted to a comment as the one who wrote it.
-- In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
-- When two devices import the same shared note from dev.23 before syncing, Orbit no longer creates duplicate reviews and access rules or reports conflicts just because each device assigned a different note key.
 - Phone dialogs show one or two tools beside the title unless the title is an editable field.
 - If a list would open with only folded headings, it shows the first group you have not closed yourself.
 - Today and List keep a task on one line when only its default status, date placeholder or normal priority would wrap.
 - Move, Close and the other dialog tools now line up at different text sizes, with one button’s width between icon centers.
 - When task details wrap on a phone, Add stays beside the last detail.
-- An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
-- Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
-- Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
+- Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
+- You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
+- In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
+- From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
+
+#### Comments, messages, decisions and reviews
+
+- Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
+- Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
 - When a teammate joins under a name already on the team list and confirms a co-sender invitation, both the writer and the invitee now see the confirmation.
-- When teammates choose different versions of a file, Orbit now names each person only if their choice can be attributed to them.
-- In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
-- Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
-- A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
-- If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
-- Orbit remembers the words you selected in reading view when you run a command from the command palette.
-- A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
-- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
-- When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
-- Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
+- You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
+- You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
+- In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
+- Opening the list of notes awaiting review no longer freezes Obsidian.
+
+#### Notes, writing and export
+
+- The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
+- You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
+- Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
+- On phones, badge icons in Reading view no longer make the line taller.
+- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
+- An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
+- A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
+- Orbit remembers the words you selected in reading view when you run a command from the command palette.
+- In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
+- Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
+- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
+
+#### AlphainO, agents and connected programs
+
+- You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
+- The question box now shows how to connect a model account before prompting you to select a passage or write a question.
+- Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
+- If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
+- When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
+- Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
 - The model settings row and its dialog now share the name “This month’s usage”, and the action for editing a limit is “Change limit”.
-- Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - Agent permissions now explain which changes local tools can make immediately, when they ask first and which decisions only people can make.
 - With Daily remote requests set to 0, Orbit now explains that every request from a colleague needs your approval, even from a trusted device.
 - The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 - Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
-- You can again edit your own comments, read earlier versions, and like or dislike a comment directly in the thread.
-- In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
-- Live folder maps now hide private folders and folders whose sharing status is unknown, even when you choose one as the starting folder.
-- You can now turn automatic folding of margin comments on or off for this device in **Writing and export**.
-- You can now find **Templates of folders** in Settings and choose which template opens for new empty notes in each folder.
-- Project leads and maintainers can now create a message rule beside **Automatic rules**, with a chosen event and an optional reminder.
-- You can now edit approval stages, choose or upgrade a project’s template, approve or return a step and grant a permitted emergency exception with a reason and an expiry.
 - An open answer now updates its change count and button after an undo or redo in history, whether made here or synced from another device.
 - On a computer, you can now add, check, edit and remove your own model servers in **Model and accounts** without connecting a hosted account.
-- In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
-- From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
+
+#### Working in a team
+
+- Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
+- In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
+- A team set up in Orbit keeps its administrator and maintainers when an older settings file arrives later through Git.
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
-- In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
-- Opening the list of notes awaiting review no longer freezes Obsidian.
 - In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
+
+#### Sync, devices and moving from an earlier version
+
+- If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.
+- The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
+- Before the installer asks whether to install into a team's vault, it now names the vault.
+- Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
+- A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
+- Importing again no longer shows the person who reacted to a comment as the one who wrote it.
+- In a team, when Orbit has started your device anew after a restored backup or a copied vault, **Identity and devices** lets you confirm your former device. The rules you made there apply again and the comments of your notes come back. Before, no page offered this.
+- When two devices import the same shared note from dev.23 before syncing, Orbit no longer creates duplicate reviews and access rules or reports conflicts just because each device assigned a different note key.
+- When teammates choose different versions of a file, Orbit now names each person only if their choice can be attributed to them.
+- If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
+
+#### Statistics, activity and settings
+
+- Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+- In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
+- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
+- After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
+- Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
 - [Activity](docs/guide/done.md) now adds Git history to local entries without reporting a false error. If the read times out, you can retry on the same page.
 
@@ -251,8 +276,8 @@ The [release notes](docs/release-notes/0.1.0-dev.24.md) say what does not work y
 
 ## Earlier release lines
 
-Historical changes from before the unified `0.1.0-dev.24` plugin remain in their original files:
+Changes from before `0.1.0-dev.24` are in the files of that time:
 
 - **Earlier Team suite (`orbit-collab`, 10 plugins)**: [Obsidian/orbit-collab-core/CHANGELOG.md](Obsidian/orbit-collab-core/CHANGELOG.md) (through `0.1.0-dev.23`, 2026-12-23), [0.0.1 to 0.0.9](Obsidian/orbit-collab-core/CHANGELOG-0.0.md), and the [0.1.0-dev.23 defect repair list](Obsidian/orbit-collab-core/CHANGELOG-0.1.0-dev.23.md).
 - **Individual legacy plugins**: [Identity](Obsidian/orbit-identity/CHANGELOG.md), [Board](Obsidian/orbit-board/CHANGELOG.md), [Decisions](Obsidian/orbit-decisions/CHANGELOG.md), [Comments](Obsidian/orbit-comments/CHANGELOG.md), [Notify](Obsidian/orbit-notify/CHANGELOG.md), [Sync](Obsidian/orbit-sync/CHANGELOG.md), [Projects](Obsidian/orbit-projects/CHANGELOG.md), [Split View](Obsidian/split-explorer/CHANGELOG.md), [Diagrams](Obsidian/diagrams/CHANGELOG.md), and [Tweet Card](Obsidian/tweet-card/CHANGELOG.md).
-- **Earlier Personal line (`orbit-personal`, 8 plugins)**: [Obsidian/orbit-personal/CHANGELOG.md](Obsidian/orbit-personal/CHANGELOG.md) (snapshot on this branch through `0.0.8`; `0.0.12` dated 2026-12-23 and `CHANGELOG-0.0.md` (with `CHANGELOG-0.0.zh-CN.md`) are preserved on the [`orbit-personal` branch](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/CHANGELOG.md)).
+- **Earlier Personal line (`orbit-personal`, 8 plugins)**: [Obsidian/orbit-personal/CHANGELOG.md](Obsidian/orbit-personal/CHANGELOG.md) ends with `0.0.8` here. The entries up to `0.0.12` of 2026-12-23 and the earliest ones in `CHANGELOG-0.0.md` are on the [`orbit-personal` branch](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-personal/Obsidian/orbit-personal/CHANGELOG.md).
