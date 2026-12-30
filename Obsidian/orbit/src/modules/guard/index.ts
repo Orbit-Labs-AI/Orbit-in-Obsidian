@@ -355,9 +355,10 @@ export default implement(guardModule, (context, caller) => {
     }
     if (direction === "coming" && expectsAccess && rules.team) {
       const shared = files.filter(file => !held.has(file.path));
-      const { against, pending } = await going?.receive?.(shared, signal)
-        ?? { against: [], pending: shared.flatMap(({ path, incoming }) => incoming ? [path] : []) };
+      const { against, pending, unread } = await going?.receive?.(shared, signal)
+        ?? { against: [], pending: shared.flatMap(({ path, incoming }) => incoming === undefined ? [] : [path]), unread: [] };
       for (const path of pending) hold(path, "rights-pending");
+      for (const path of unread) hold(path, "rights-unread");
       for (const { path } of against) hold(path, "incoming-rights");
     }
     for (const file of files) moves.consider(file, direction, held.get(file.path));

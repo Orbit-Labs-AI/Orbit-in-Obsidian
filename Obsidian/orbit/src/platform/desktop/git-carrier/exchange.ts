@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
-import type { Guard, IncomingHoldInfo, IncomingProof, Moving } from "../../../contracts/guard.ts";
+import type { Guard, IncomingHoldInfo, IncomingProof, Moving, RuleRecord } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, IncomingComparison, Piece } from "../../../contracts/sync.ts";
 import { versions } from "./joins.ts";
 import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
@@ -100,6 +100,11 @@ function sharesCaseRename(from: string, to: string): boolean {
   return false;
 }
 
+interface Origin {
+  readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null;
+  readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[];
+}
+
 export class Exchange {
   readonly held = new Map<string, HeldWhy>();
   readonly #is: Parts;
@@ -140,7 +145,8 @@ export class Exchange {
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
   readonly #picks = new Map<string, { version: string; action: HeldAction; why?: HeldWhy; applied: boolean; group: readonly string[] }>();
-  readonly #origins = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] }>();
+  /** Null: no commit explains the change that arrives. */
+  readonly #origins = new Map<string, Origin | null>();
   readonly #logTrees = new Map<string, string | null>();
   readonly #sshAuthors = new Map<string, string | null>();
   readonly #sending = new Set<string>();
@@ -519,7 +525,7 @@ export class Exchange {
     commitId: string,
     priorLogs: readonly { readonly path: string; readonly oid: string }[],
     signal: AbortSignal,
-  ): Promise<ReadonlyMap<string, string>> {
+  ): Promise<RuleRecord> {
     const { repo } = this.#is;
     const entries: { path: string; oid: string }[] = [];
     const currentOids = new Map<string, string>();
@@ -530,13 +536,15 @@ export class Exchange {
       }
     }
     const files = new Map<string, string>();
+    if (!entries.length && !priorLogs.length) return { files, isWhole: !await this.#hadLog(commitId, signal) };
+    let isWhole = true;
     if (entries.length) {
       let index = 0;
       for await (const object of repo.objects(entries.map(entry => ({ oid: entry.oid })), { signal, maxBytes: 5_000_000 })) {
         const entry = entries[index++]!;
         if (object && !object.truncated && isUtf8(object.bytes)) {
           files.set(entry.path.slice(orbitFolder.length), object.bytes.toString());
-        }
+        } else isWhole = false;
       }
     }
     const extras = priorLogs.filter(item => currentOids.get(item.path) !== item.oid);
@@ -545,7 +553,7 @@ export class Exchange {
       let extraIndex = 0;
       for await (const object of repo.objects(extras.map(item => ({ oid: item.oid })), { signal, maxBytes: 5_000_000 })) {
         const item = extras[index++]!;
-        if (!object || object.truncated || !isUtf8(object.bytes)) continue;
+        if (!object || object.truncated || !isUtf8(object.bytes)) { isWhole = false; continue; }
         const priorText = object.bytes.toString();
         const rel = item.path.slice(orbitFolder.length);
         const existing = files.get(rel);
@@ -560,12 +568,32 @@ export class Exchange {
         }
       }
     }
-    return files;
+    return { files, isWhole };
   }
 
-  async #originOf(path: string, signal: AbortSignal): Promise<{ readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] } | null> {
+  /** Whether there was a log at or before this commit. Before the first one there were no rules. */
+  async #hadLog(commitId: string, signal: AbortSignal) {
+    return !!(await this.#is.repo.process.text(["rev-list", "--full-history", "-1", commitId, "--", logFolder.slice(0, -1)], { signal })).trim();
+  }
+
+  async #originOf(path: string, signal: AbortSignal): Promise<Origin | null> {
     const cached = this.#origins.get(path);
-    if (cached) return cached;
+    if (cached !== undefined) return cached;
+    const found = await this.#lastChange(path, signal), origin = found && await this.#wasHere(path, found.commit, signal) ? null : found;
+    this.#origins.set(path, origin);
+    return origin;
+  }
+
+  /** Whether this commit had arrived before: a later one still has the version that was last agreed on. */
+  async #wasHere(path: string, commitId: string, signal: AbortSignal) {
+    const agreed = this.#apart.get(path);
+    if (agreed === undefined) return false;
+    for await (const { diffs } of this.#is.repo.history(this.#tip, { after: commitId, paths: [path], signal }))
+      if (diffs.some(({ changes }) => changes.some(change => change.path === path && change.after === agreed))) return true;
+    return false;
+  }
+
+  async #lastChange(path: string, signal: AbortSignal): Promise<Origin | null> {
     if (!this.#tip) return null;
     for await (const commit of this.#is.repo.history(this.#tip, { firstParent: true, paths: [path], limit: 1, signal })) {
       const diff = commit.diffs[0];
@@ -574,21 +602,9 @@ export class Exchange {
       const at = Number.isFinite(commit.author.at) ? commit.author.at : this.#is.now();
       for (const { path: current, oldPath, status, before, after } of diff.changes) {
         if (status === "R") {
-          if (current === path) {
-            const origin = { commit: commit.oid, parent, at, before: null, after, from: oldPath };
-            this.#origins.set(path, origin);
-            return origin;
-          }
-          if (oldPath === path) {
-            const origin = { commit: commit.oid, parent, at, before, after: null };
-            this.#origins.set(path, origin);
-            return origin;
-          }
-        } else if (current === path) {
-          const origin = { commit: commit.oid, parent, at, before, after };
-          this.#origins.set(path, origin);
-          return origin;
-        }
+          if (current === path) return { commit: commit.oid, parent, at, before: null, after, from: oldPath };
+          if (oldPath === path) return { commit: commit.oid, parent, at, before, after: null };
+        } else if (current === path) return { commit: commit.oid, parent, at, before, after };
       }
     }
     return null;
@@ -644,6 +660,7 @@ export class Exchange {
         const priorLogs = priorAt.get(origin.commit);
         this.#origins.set(path, priorLogs ? { ...origin, priorLogs } : { ...origin, priorLogs: [] });
       }
+      for (const path of changes.keys()) if (!seen.has(path)) this.#origins.set(path, null);
     }
     for (const [path, { mode, before, after }] of changes) {
       if (!this.#set(path, mode, after)) continue;
@@ -981,12 +998,12 @@ export class Exchange {
     const renameFrom = new Map<string, string>();
     if (way === "coming") for (const [oldPath, newPath] of this.#renames) renameFrom.set(newPath, oldPath);
     const active = list.filter(path => !this.held.has(path));
-    const proofs = new Map<string, { readonly proof: IncomingProof; readonly from?: string }>();
+    const proofs = new Map<string, { readonly proof: IncomingProof | null; readonly from?: string }>();
     if (way === "coming" && guard.incomingInfo) {
       for (const path of active) {
         if (path.startsWith(logFolder) || neverMoves(path)) continue;
-        const origin = await this.#originOf(path, signal);
-        if (!origin) continue;
+        const origin = await this.#originOf(path, signal), from = origin?.from ?? renameFrom.get(path);
+        if (!origin) { proofs.set(path, { proof: null, ...(from && { from }) }); continue; }
         const [rawLogTree, sshAuthor, priorLogs] = await Promise.all([
           this.#logTreeOf(origin.commit, signal),
           this.#verifySshAuthor(origin.commit, signal, this.#tip || undefined),
@@ -995,7 +1012,6 @@ export class Exchange {
         const logTree = priorLogs.length
           ? (rawLogTree ?? "none") + "+" + priorLogs.map(item => item.path + ":" + item.oid).sort().join(",")
           : rawLogTree;
-        const from = origin.from ?? renameFrom.get(path);
         proofs.set(path, {
           proof: {
             commit: origin.commit,
@@ -1022,7 +1038,7 @@ export class Exchange {
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
         ...(way === "going" && revisions(repo, signal, path, there, here, folder)),
-        ...(way === "coming" && incomingData && revisions(repo, signal, path, incomingData.proof.commitBefore ?? base, incomingData.proof.commitAfter ?? there)),
+        ...(way === "coming" && incomingData && revisions(repo, signal, path, incomingData.proof?.commitBefore ?? base, incomingData.proof?.commitAfter ?? there)),
         ...(way === "coming" && incomingData?.from && { from: incomingData.from }),
         ...(way === "coming" && incomingData && { incoming: incomingData.proof }),
         ...(way === "coming" && this.#tip && { tip: this.#tip }),

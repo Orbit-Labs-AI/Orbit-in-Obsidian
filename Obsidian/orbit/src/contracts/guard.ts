@@ -16,6 +16,8 @@ import {
 
 export { guardReasons, type GuardReason };
 
+/** What a commit says about the rules of its time. Not whole: some of it is missing or can't be read, so what it doesn't forbid isn't allowed yet. */
+export interface RuleRecord { readonly files: ReadonlyMap<string, string>; readonly isWhole: boolean }
 export interface IncomingProof {
   readonly commit: string;
   readonly parent: string | null;
@@ -24,7 +26,7 @@ export interface IncomingProof {
   readonly commitBefore: string | null;
   readonly commitAfter: string | null;
   readonly sshAuthor: string | null;
-  readonly readLogs: () => Promise<ReadonlyMap<string, string>>;
+  readonly readLogs: () => Promise<RuleRecord>;
 }
 export interface IncomingHoldInfo {
   readonly path: string;
@@ -47,7 +49,8 @@ export type Moving = Readonly<{
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
   previous?: string; from?: string;
   before?: () => Promise<string | null>; after?: () => Promise<string | null>;
-  incoming?: IncomingProof; takingBack?: true; revertsToBase?: true;
+  /** Null: it arrives, but no commit explains it. */
+  incoming?: IncomingProof | null; takingBack?: true; revertsToBase?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 

@@ -6,9 +6,9 @@ import {
   approveIncoming, enforceRules, listCrossings, protectPlace, updateRule,
 } from "../../../src/contracts/access.ts";
 import {
-  keptVersions, listKept, privateFolder, type KeptVersions, type Version,
+  guardReasons, keptVersions, listKept, privateFolder, type KeptVersions, type Version,
 } from "../../../src/contracts/guard.ts";
-import { guardGit } from "../../../src/contracts/guard-team.ts";
+import { guardGit, type GitMaintainerSnapshot } from "../../../src/contracts/guard-team.ts";
 import { devices, trustDevice } from "../../../src/contracts/identity.ts";
 import {
   gitCarries, syncChoose, syncCompareHeld, syncHeld, syncStatus, transport,
@@ -149,6 +149,8 @@ interface Seat {
   remove(path: string): Promise<void>;
   sync(): Promise<void>;
   onNextBuild(work: () => Promise<void>): void;
+  /** What the signed commits prove from the next start on, in place of what the unsigned ones of this kit do. */
+  prove(roster: GitMaintainerSnapshot): void;
   /** Starts again on the same disk. What is named in `late`, a module or the `roster` read from Git, is there only once its promise is kept. */
   restart(late?: Readonly<Record<string, Promise<void>>>, opened?: (orbit: Orbit) => void): Promise<void>;
   press<I, O>(operation: Operation<I, O, never>, input: NoInfer<I>, options?: Options): Promise<O>;
@@ -269,11 +271,12 @@ async function openTeamWorld(
     await firstOrbit.store.log.settle();
     await firstOrbit.close();
 
+    let proven: GitMaintainerSnapshot | undefined;
     async function begin(late: Readonly<Record<string, Promise<void>>> = {}, opened?: (orbit: Orbit) => void) {
       const life = new AbortController();
       const carrier = newCarrier(), { team } = carrier;
       const replay = team.replayMaintainers.bind(team);
-      team.replayMaintainers = async signal => { await late["roster"]; return replay(signal); };
+      team.replayMaintainers = async signal => { await late["roster"]; return proven ?? replay(signal); };
       const carrierRun = carrier.start({
         brought(list) {
           void diskFiles.refresh();
@@ -349,6 +352,7 @@ async function openTeamWorld(
         live.carrier.touched(path, { deleted: true });
       },
       onNextBuild(work) { beforePush = work; },
+      prove(roster) { proven = roster; },
       async restart(late, opened) {
         await live.close();
         await diskFiles.refresh();
@@ -893,3 +897,136 @@ for (const [whose, proof] of [["the owner's", "identity"], ["a member's", "roste
     assert.equal(seat.carrier.place(locked)?.why, "incoming-rights");
   });
 }
+const kept = "Text of this device\n";
+
+/** The text of this device stays, and the Sync page says why the version from elsewhere waits. */
+async function assertWaits(seat: Seat, path: string, why: "incoming-rights" | "rights-unread") {
+  assert.equal(await seat.read(path), kept);
+  const row = (await seat.press(syncHeld, {})).files.find(one => one.path === path);
+  assert.deepEqual([row?.why, row?.says], [why, guardReasons[why]]);
+}
+
+test("a change that no commit on the main line explains waits, also after a restart", {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const older = "Finance/Budget.md", newer = "Finance/Plan.md";
+  const { world, alice } = await setupTeam(t, { [older]: "First draft\n" });
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+  const fork = (await alice.git("ls-remote", "origin", "refs/heads/main")).split("\t")[0]!;
+  await alice.write(older, kept);
+  await alice.write(newer, kept);
+  await alice.sync();
+  assert.equal(await world.there(newer), kept.trim());
+
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async (dir, runGit) => {
+    await runGit("branch", "-m", "main", "theirs");
+    await runGit("checkout", "-q", "-b", "main", fork);
+    await writeFile(join(dir, "Side.md"), "Written beside it\n", "utf8");
+    await runGit("add", "-A");
+    await runGit("commit", "-qm", "side");
+    await runGit("merge", "-q", "--no-ff", "--no-commit", "theirs");
+    await runGit("checkout", "-q", fork, "--", older);
+    await runGit("rm", "-qf", newer);
+  });
+  assert.equal(await world.there(newer), null);
+  await alice.sync();
+  for (const path of [older, newer]) await assertWaits(alice, path, "rights-unread");
+  await alice.restart();
+  await alice.sync();
+  for (const path of [older, newer]) await assertWaits(alice, path, "rights-unread");
+});
+
+for (const [state, spoil] of [
+  ["missing", (file: string) => rm(file)],
+  ["too large to read", async (file: string) => writeFile(file, await readFile(file, "utf8") + " ".repeat(5_000_000) + "\n")],
+  ["not text", (file: string) => writeFile(file, Uint8Array.of(0xff, 0xfe, 0xff))],
+] as const) test("an arriving edit waits while the record of the rules at its commit is " + state, {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const path = "Finance/Budget.md";
+  const { world, alice } = await setupTeam(t, { [path]: kept });
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+  const intact = (await alice.git("ls-remote", "origin", "refs/heads/main")).split("\t")[0]!;
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+    for (const file of await readdir(join(dir, "Orbit-Ob/log"), { recursive: true }))
+      if (file.endsWith(".jsonl") && (state === "missing" || (await readFile(join(dir, "Orbit-Ob/log", file), "utf8")).includes('"in":"access.places"')))
+        await spoil(join(dir, "Orbit-Ob/log", file));
+  });
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+    await writeFile(join(dir, path), "Arrived\n", "utf8");
+  });
+  await alice.sync();
+  await assertWaits(alice, path, "incoming-rights");
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async (_dir, runGit) => {
+    await runGit("checkout", "-q", intact, "--", "Orbit-Ob/log");
+  });
+  await alice.sync();
+  await assertWaits(alice, path, "incoming-rights");
+  await alice.restart();
+  await alice.sync();
+  await assertWaits(alice, path, "rights-unread");
+});
+
+test("an arriving edit is judged by the rules that a former maintainer switched on, though his part can't be proven any more", {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const path = "Finance/Budget.md", open = "Open/Note.md";
+  const world = await openTeamWorld(t, { [path]: kept, [open]: "Before\n" }, { maintainers: ["alice", "carol"] });
+  const alice = await world.addSeat("Alice", "alice");
+  await world.waitRole(alice, "maintainer");
+  await alice.press(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } });
+  await alice.sync();
+  const carol = await world.addSeat("Carol", "carol"), dana = await world.addSeat("Dana", "dana");
+  await world.connectAndTrust([alice, carol, dana]);
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+  await carol.sync();
+  await dana.sync();
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
+    await writeFile(join(dir, path), "Arrived\n", "utf8");
+    await writeFile(join(dir, open), "After\n", "utf8");
+  });
+  const left = await world.rawPush("Carol", "1+carol@users.noreply.github.com", async dir => {
+    await writeFile(join(dir, "Handover.md"), "Alice hands over to Carol\n", "utf8");
+  });
+  const roster = { verified: true, genesis: null, maintainers: ["carol"], diverged: false, terms: [{ commit: left, roles: { alice: true } }] };
+  await carol.sync();
+  carol.prove(roster);
+  await carol.restart();
+  await world.waitRole(carol, "maintainer");
+  await carol.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
+  await carol.sync();
+  await dana.sync();
+  await assertWaits(dana, path, "incoming-rights");
+  dana.prove(roster);
+  await dana.restart();
+  await dana.sync();
+  assert.equal(dana.orbit.me.setting(enforceRules), true);
+  await assertWaits(dana, path, "incoming-rights");
+  assert.equal(await dana.read(open), "After\n");
+});
+
+test("an edit from before the team kept any record doesn't wait, though it arrives after the rules", {
+  tags: ["access.enforce", "sync.skipped-files"],
+}, async t => {
+  const path = "Finance/Budget.md";
+  const { world, alice } = await setupTeam(t, { [path]: "Before\n" });
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+  const first = (await alice.git("rev-list", "--max-parents=0", "HEAD")).trim();
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async (dir, runGit) => {
+    await runGit("branch", "-m", "main", "theirs");
+    await runGit("checkout", "-q", "-b", "main", first);
+    await writeFile(join(dir, path), "After\n", "utf8");
+    await runGit("commit", "-qam", "early edit");
+    await runGit("merge", "-q", "--no-ff", "--no-commit", "theirs");
+  });
+  await alice.sync();
+  assert.equal(await alice.read(path), "After\n");
+});

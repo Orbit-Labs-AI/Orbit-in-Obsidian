@@ -782,7 +782,7 @@
 | `obsidianSync` | `object` | 是 | — |
 | `none` | `object` | 是 | — |
 | `held` | `array<object> (<= 200)` | 是 | — |
-| `counts` | `array<object> (<= 16)` | 是 | — |
+| `counts` | `array<object> (<= 17)` | 是 | — |
 | `setup` | `object \| null` | 是 | — |
 | `waiting` | `array<object> (<= 2)` | 是 | — |
 

@@ -399,6 +399,8 @@ export interface IncomingCheck {
   readonly against: readonly IncomingHoldInfo[];
   /** Whose rules count isn't proven on this device yet, so these can't be judged. That never counts as allowed. */
   readonly pending: readonly string[];
+  /** Nothing readable forbids these, but the record of the rules at their commit is missing or can't be read. That never counts as allowed either. */
+  readonly unread: readonly string[];
 }
 export interface Going {
   send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;

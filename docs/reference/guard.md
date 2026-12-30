@@ -782,7 +782,7 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `obsidianSync` | `object` | Yes | — |
 | `none` | `object` | Yes | — |
 | `held` | `array<object> (<= 200)` | Yes | — |
-| `counts` | `array<object> (<= 16)` | Yes | — |
+| `counts` | `array<object> (<= 17)` | Yes | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 
