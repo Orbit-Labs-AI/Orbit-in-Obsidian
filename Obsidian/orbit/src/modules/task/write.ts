@@ -1,6 +1,6 @@
 import { createAnchor, passages as anchorPassages, quoteOf, type AnchorKey, type Evidence, type FileKey, type PersonId } from "../../contracts/anchor.ts";
 import {
-  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, taskKeyForCreation, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, nameOfAssignee, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, taskKeyForCreation, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister } from "../../contracts/document.ts";
@@ -8,14 +8,14 @@ import { writeLine } from "../../contracts/task-notes.ts";
 import { Homes } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
-import { Refusal, type Day, type Eye, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Day, type Eye, type Implementation, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
 import { mentionTaskKey } from "./passages.ts";
-import { proofWho } from "../../shared/record-credit.ts";
+import { proofOf, proofWho } from "../../shared/record-credit.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -174,6 +174,18 @@ export function writes(work: Work): Writes {
     });
   }
 
+  function waitingToInherit(look: Look, parent: Task, input: Draft): boolean {
+    if (!parent.$ || solo || parent.$.private) return false;
+    const assignees = input.assignees === undefined && parent.assignees.length > 0;
+    const editors = input.editing === undefined && input.editors === undefined && parent.editors.length > 0;
+    if (!assignees && !editors) return false;
+    if (!work.knowsPeople(parent)) return true;
+    const loading = (field: "assignees" | "editors", id: string) =>
+      proofOf(look.wrote(tasks, parent.key, field, id), { workspace: context.workspace.kind, identity: work.identity }).why === "loading";
+    return assignees && parent.assignees.some(one => loading("assignees", nameOfAssignee(one)))
+      || editors && parent.editors.some(id => loading("editors", id));
+  }
+
   function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, attached?: { readonly passages: readonly Passage[]; readonly askedBy: PersonId | null; readonly key?: TaskKey }, fixed?: TaskKey) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
@@ -183,6 +195,7 @@ export function writes(work: Work): Writes {
     if (input.repeat) checkRepeat(input.repeat);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
+    if (parent && waitingToInherit(tx, parent, input)) throw changed();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent, false, work.identity).held : parent;
     const offered = assignees ?? (!solo ? (inherited?.assignees ?? []) : (inherited?.assignees.length === 1 ? inherited.assignees : []));
     const assigneesToStore = assignments([], whoFor(), () => null, solo).change(context.device, offered).add;
@@ -249,6 +262,7 @@ export function writes(work: Work): Writes {
       },
       direct: input => !input.passages?.length && input.mention === undefined,
       async look(input, eye) {
+        if (input.parent && waitingToInherit(eye, need(eye, input.parent), input)) await work.identified();
         if (!input.passages?.length) {
           if (input.mention !== undefined) refuse("mention-missing");
           return null;
@@ -339,8 +353,9 @@ export function writes(work: Work): Writes {
     splitTask: {
       async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
       async look({ task, into }, eye) {
+        const parent = need(eye, task);
+        if (into.some(part => waitingToInherit(eye, parent, part))) await work.identified();
         if (into.every(part => part.step === undefined)) return null;
-        need(eye, task);
         return eye.text(tasks, task, "description");
       },
       do(tx, { task, into }, read: { text: string; revision: string } | null) {
