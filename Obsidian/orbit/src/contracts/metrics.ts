@@ -393,7 +393,7 @@ export const byMember = setting({
 });
 export const shareWriting = setting({
   id: "metrics.share-writing", feature: "metrics.member-scope", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", at: "general/work", order: 50, when: { workspace: "team" },
-  name: { zh: "写作计入团队统计", en: "Include my writing in team stats" }, what: { zh: "将每天的写作字数计入团队合计，不包含笔记路径、标题、正文内容或具体时段。停用后仅影响之后的日期，历史合计保持不变。", en: "Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Disabling applies from that point onward." },
+  name: { zh: "写作计入团队统计", en: "Include my writing in team stats" }, what: { zh: "将每天的写作字数计入团队合计，不包含笔记路径、标题、正文内容或具体时段。停用后，已保存和尚未发送的字数都会从团队合计中撤回，你自己的统计仍然保留；重新启用后只计入之后的写作。", en: "Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Disabling withdraws your already stored and unsent counts from team totals while keeping your own view; enabling it again counts only later writing." },
   says: { on: { zh: "我的写作字数{计入团队合计}。", en: "My words {count for the team}." }, off: { zh: "我的写作字数{只有自己能看到}。", en: "My words {are seen by nobody else}." } },
   words: [{ zh: "隐私 字数 写作统计 不公开", en: "privacy word count hide my writing" }],
 });
