@@ -118,7 +118,7 @@ export class Rows {
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
       ...ancestors.map(one => ({ id: one.key, name: asWritten(one.title), ...!board.phone?.value && { onOpen: (beside: boolean) => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found, beside) } } })),
     ]
-    return steps.length > 0 && h(Path, { steps, ...(clamped || slim) && { most: 1 }, line: layout !== "columns" })
+    return steps.length > 0 && h(Path, { steps, ...(clamped || slim) && { most: 1 }, line: true })
   }
   about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")

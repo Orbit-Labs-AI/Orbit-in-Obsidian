@@ -12,7 +12,7 @@ import { WORDS } from "./view-words.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
-  LoadingState, menu, mount, Page, PersonMark, state, Time, toast, UnfoldingAction,
+  LoadingState, choiceMenu, mount, Page, PersonMark, state, Time, toast, UnfoldingAction,
   type Decision, type Line, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, restorePassage, type RestorePassage } from "./place.ts";
@@ -462,9 +462,9 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
 
         /** One of several, chosen in a menu of its own; what is chosen stands beside the ways to compare. */
         const choice = (id: string, label: Words, options: readonly (readonly [string | null, Words])[], chosen: () => string | null, pick: (value: string | null) => void): Line => ({
-          id: "history." + id, label, section: "change", onPress: menu(() => options.map(([value, words], order) => ({
+          id: "history." + id, label, section: "change", onPress: choiceMenu(label, options, ([value, words], order) => ({
             id: "history." + id + "." + (value ?? "all"), label: words, order, checked: chosen() === value, onPress: () => { pick(value); },
-          }))),
+          })),
         });
         const personOf = (key: string) => asWritten(people.value.find(p => p.key === key)?.label ?? key);
         const more = (): readonly Line[] => [
@@ -473,7 +473,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           ...isNarrow && mobileView.value === "detail" && activeText !== undefined ? [{ id: "history.open-as-new", icon: "file-plus-2", label: WORDS.openAsNew, section: "open" as const, onPress: () => void runOpenAsNew() }] : [],
           { id: "history.refresh", icon: "refresh-cw", label: WORDS.refresh, section: "open", onPress: () => void loadList(false) },
           choice("range", WORDS.timeCol, (Object.keys(rangeWords) as TimeRange[]).map(id => [id, rangeWords[id]]), () => range.value, id => { range.value = id as TimeRange; }),
-          ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key }) => [key, personOf(key)] as const)], () => person.value, id => { person.value = id; })] : [],
+          ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key, label }) => [key, asWritten(label)] as const)], () => person.value, id => { person.value = id; })] : [],
           ...visibleSources.value.length >= 2 ? [choice("source", WORDS.sourceCol, [[null, WORDS.allSources], ...visibleSources.value.map(({ source }) => [source, pair(sources[source])] as const)], () => sourceFilter.value, id => { sourceFilter.value = id as SourceId | null; })] : [],
         ];
         const counts = [

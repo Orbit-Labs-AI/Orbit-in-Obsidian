@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { keyRanges, listKeys } from "../../../platform/host/profile.ts";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -221,17 +222,7 @@ function fakeIndexedDB(t: TestContext) {
     put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
     delete: (key: string) => { rows.delete(key); },
     transaction: { commit() {} },
-    openKeyCursor(start: string) {
-      const keys = [...rows.keys()].filter(key => key >= start).sort();
-      const one: { result: unknown; onsuccess?: () => void } = { result: null };
-      const step = () => {
-        const key = keys.shift();
-        one.result = key === undefined ? null : { key, continue: () => queueMicrotask(step) };
-        one.onsuccess?.();
-      };
-      queueMicrotask(step);
-      return one;
-    },
+    getAllKeys: listKeys(rows),
   };
   const db = {
     close() {}, createObjectStore() {},
@@ -241,7 +232,7 @@ function fakeIndexedDB(t: TestContext) {
       return tx;
     },
   };
-  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: { lowerBound: (key: string) => key } });
+  Object.assign(globalThis, { indexedDB: { open: () => request(db) }, IDBKeyRange: keyRanges });
   t.after(() => { Reflect.deleteProperty(globalThis, "indexedDB"); Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
   return rows;
 }

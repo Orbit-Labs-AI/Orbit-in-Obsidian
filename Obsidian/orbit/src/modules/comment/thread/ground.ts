@@ -5,7 +5,7 @@ import { comments, discussionPrivacy, threads, type Comment, type CommentPassage
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads, type RecordProof } from "../../../contracts/identity.ts";
-import type { Asker } from "../../../contracts/mention.ts";
+import type { Asker, MentionReads } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
@@ -17,7 +17,8 @@ import {
   type Child, type Ground, type Host, type KernelScreen, type Life, type Live, type Surface, type ThreadAuthor, type Words,
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
-import { proofNeedsSign, proofOf as proofOfStamps, type ProofContext } from "../proof.ts";
+import { proofNeedsSign } from "../../../shared/record-proof.ts";
+import { proofOf as proofOfStamps, type CreditContext as ProofContext } from "../../../shared/record-credit.ts";
 import {
   canRestoreComment, commentAuthor, creditFor, resolveIdentity,
   type AuthorCredit, type CommentIdentity, type IdentitySource,
@@ -44,6 +45,7 @@ export interface Around {
   readonly host: Host;
   readonly fields: FieldsService;
   readonly asker: Live<Asker | null>;
+  readonly mentions?: Live<MentionReads | undefined>;
   fileOf(path: string): Promise<Key<"file">>;
   about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[]; readonly scope: ReturnType<CurrentPrivacy> } | null;
   readonly privacy: CurrentPrivacy;
@@ -54,6 +56,11 @@ export interface Around {
 }
 
 export const both = ({ zh, en }: Name): Words => [zh, en];
+export const previewFor = ({ host, mentions }: Around) => (text: string) => {
+  const lang = host.language.value === "zh" ? 0 : 1;
+  return firstWords(mentions?.value?.withDisplayNames(text) ?? text, { picture: words.picture[lang], formula: words.formula[lang] });
+};
+
 export const writeKey = (about: Around["about"], on: Key, eye?: Look): Key => about(on, eye)?.key ?? on;
 
 export function displayModel(id: string, known: ReadonlyMap<string, string>): string {
@@ -276,7 +283,7 @@ export function createCommentEnv(
   const away = (work: () => Promise<void>) => attempt(async () => { await work(); screen.close(); });
   const trouble = (): Child => problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value });
   const path = () => note.peek()?.path ?? "";
-  const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
+  const previewOf = previewFor(around);
   const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
 
   const typing = state(false);

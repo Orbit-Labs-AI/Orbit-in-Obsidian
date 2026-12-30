@@ -1,3 +1,17 @@
+export const keyRanges = {
+  bound(lower: string, upper: string, lowerOpen = false, upperOpen = false) {
+    return { includes: (key: string) => (lowerOpen ? key > lower : key >= lower) && (upperOpen ? key < upper : key <= upper) };
+  },
+};
+
+export function listKeys(rows: ReadonlyMap<string, unknown>) {
+  return (range: IDBKeyRange) => {
+    const req = { result: [...rows.keys()].filter(key => range.includes(key)).sort(), onsuccess: undefined as undefined | (() => void) };
+    queueMicrotask(() => req.onsuccess?.());
+    return req;
+  };
+}
+
 export function memoryProfile() {
   const db = new Map<string, unknown>();
   return (prefix: string) => ({

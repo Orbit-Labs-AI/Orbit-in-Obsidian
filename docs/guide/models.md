@@ -48,11 +48,11 @@ Under **Answers and spending** on **Agents**, set **Monthly cost limit (estimate
 
 If a provider’s price is unknown, Orbit leaves that cost out of the estimate. Reaching your limit still stops requests to that model. The limit does not apply to a server of your own.
 
-When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has spent tokens this month, click the cost in the summary sentence to open **What models used this month**, grouped by model and account, including how many requests stand at their highest estimate.
+When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has used tokens, click the cost on the **This month’s usage** row. The dialog shows estimated cost, token counts and how many requests used the highest estimate, grouped by model and account.
 
 ## When a model can't be used
 
-Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change the limit**, **Choose a model**, or Pay with.
+Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change limit**, **Choose a model**, or Pay with.
 
 ## Remove an account and its key
 

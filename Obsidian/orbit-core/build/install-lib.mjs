@@ -35,13 +35,9 @@ async function readManifest(file, label) {
   catch (error) { throw new Error(`This vault may hold an unsupported Personal 0.0.1, but ${label} cannot be read as JSON (${error.message}). Repair or remove it, then run the installer again. Nothing was installed.`); }
 }
 
-async function unsupportedV001Marker(vault, configDirName) {
+async function unsupportedPersonalMarker(vault, pluginsPath) {
   for (const marker of ["Orbit/store-v1.json", ".orbit-personal-v1"]) {
     if (await statOrNull(path.join(vault, ...marker.split("/")))) return marker;
-  }
-  const pluginsPath = path.join(vault, configDirName, "plugins");
-  for (const id of ["orbit-service", "orbit-core-service"]) {
-    if (await statOrNull(path.join(pluginsPath, id))) return `plugins/${id}`;
   }
   const personalFile = path.join(pluginsPath, "orbit-personal", "manifest.json");
   const personalSt = await statOrNull(personalFile);
@@ -255,9 +251,13 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
     `The vault config directory ${configDirName} must already exist and must not be a symlink.`,
     vault, "Vault config directory escaped vault root.",
   );
+  const pluginsPath = path.join(config, "plugins");
   if (refuseV001) {
-    const marker = await unsupportedV001Marker(vault, configDirName);
-    if (marker) throw new Error(`This vault runs an unsupported Personal 0.0.1 with its old store (${marker}). Upgrade to Orbit Personal 0.0.9 or later, open Obsidian once, and run the installer again. Nothing was installed.`);
+    for (const id of ["orbit-service", "orbit-core-service"]) {
+      if (await statOrNull(path.join(pluginsPath, id))) throw new Error(`Orbit cannot migrate this Team 0.0.1 vault directly (plugins/${id}). Keep the original vault intact and ask a maintainer to plan the upgrade using a full backup. Nothing was installed.`);
+    }
+    const marker = await unsupportedPersonalMarker(vault, pluginsPath);
+    if (marker) throw new Error(`This vault runs an unsupported Personal 0.0.1 with its old store (${marker}). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run the installer again. Nothing was installed.`);
   }
   const sharedList = sharedListGuard ? await oldSyncSharesList(vault, configDirName) : false;
   const enabledState = await readEnabledList(config);
@@ -265,7 +265,6 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
     const blocked = enabledState.list.find(id => refuseEnabled.match(id));
     if (blocked) throw new Error(refuseEnabled.message(blocked));
   }
-  const pluginsPath = path.join(config, "plugins");
   const directories = [];
   if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vault, "Plugins directory escaped vault root.");
   else directories.push(pluginsPath);
