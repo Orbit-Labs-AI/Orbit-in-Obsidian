@@ -9,7 +9,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md), [Ma
 1. Clone the team’s Git repository on your computer and open the folder in Obsidian. Orbit recognizes the team records and opens the vault as a team workspace. Your theme stays as it is.
 2. If Orbit asks who is using this device, choose **Somebody new** and press **Continue**. When the welcome window appears, press **Start**.
 3. Run **Open identity and devices**. Beside **My name in this team**, press **Join the team**, enter your name and press **Join the team** again.
-4. Confirm the inviter’s device first, as described below. In Orbit settings, open **Sync and backup** and turn on **Git sync**. After both computers have synced, ask the inviter to confirm your device.
+4. Confirm the inviter’s device first, as described below. In Orbit settings, open **Sync and backup** and [turn on Git sync](lead-start.md#choose-how-the-vault-is-shared). After both computers have synced, ask the inviter to confirm your device.
 
 For installing Orbit, see [Start with Orbit](start.md#install-orbit).
 
@@ -20,7 +20,7 @@ Until a device is confirmed, you can write as usual and everything you write sta
 Run **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the status bar prompt. On a phone, open **Identity and devices** in Orbit settings and press **Manage** beside **Names and device checks**. You can also use the menu under an Orbit page title (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
 
 1. Ask the other person to expand **Advanced settings** and read the code under **Local diagnostics**. On your device, open **Check devices** and compare the code beside their device with the one they read to you.
-2. If the codes match, select that device. For a colleague’s device, press the confirmation button with their name or device name, such as **Confirm as devices of Mac**. Choose **Confirm as my devices** only for your own devices. If the codes differ, leave the device unconfirmed.
+2. If the codes match, select that device. For a colleague’s device, press the confirmation button that shows their name or device name. Choose **Confirm as my devices** only for your own devices. If the codes differ, leave the device unconfirmed.
 
 Under **My devices**, you can also use **It’s mine** for your own device or **Confirm as their device** for a colleague’s when offered. If a device listed as yours isn’t yours, choose **Not mine**. To remove a waiting device, open **More** on its row and choose **Remove**.
 
