@@ -28,6 +28,10 @@ You can also type conditions into the search field:
 - `links:Ferry` finds notes with a link to Ferry.
 - `linked-from:"Trips/Ferry.md"` goes the other way: it finds the notes that Trips/Ferry.md links to.
 
+## Find what means the same
+
+On a supported computer, type a few words and choose **Find by meaning on this device** below the results. Review the [local model](models.md) licence, download size and free space. Only **Agree and download** starts the download and local indexing. Choose **Cancel** to keep your query and continue searching by words.
+
 ## Open the place
 
 Choose a matching passage to open it in context. To leave your current tab open, choose **Open in a new tab** from a file result’s menu. If the text has changed, Orbit opens the file without a highlight and tells you why. Search again for the current wording.

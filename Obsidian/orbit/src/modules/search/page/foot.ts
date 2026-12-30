@@ -1,6 +1,6 @@
 import { leftOut, type Answer, type LeftOut, type searchStatus } from "../../../contracts/search.ts";
 import type { Of } from "../../../kernel/index.ts";
-import { asWritten, Button, counted, fill, FootLine, h, pair, popover, sentence, UnfoldingAction, type Host, type Words } from "../../../ui/index.ts";
+import { asWritten, Button, counted, fill, FootLine, h, pair, popover, sentence, UnfoldingAction, type Exit, type Host, type Words } from "../../../ui/index.ts";
 
 export type Meaning = NonNullable<Of<typeof searchStatus.output>["meaning"]>;
 type Form = Host["hands"]["value"]["form"];
@@ -43,7 +43,7 @@ export function meaningNote({ model, ready, all, waits }: Meaning): Words {
   return waits ? fill(["{base} · {why}", "{base} · {why}"], { base, why: pair(waits) }) : base;
 }
 
-export function foot(answer: Answer, next: () => void, back?: () => void, status?: Status) {
+export function foot(answer: Answer, next: () => void, back?: () => void, status?: Status, setup?: Exit) {
   const known = status ? meaningLabel(status.form, status.meaning) : null;
   const details = popover({
     title: ["搜索范围", "What was searched"],
@@ -57,6 +57,7 @@ export function foot(answer: Answer, next: () => void, back?: () => void, status
   const label = answer.left.some(one => one.why !== "private") ? fill(["{read}，有内容没有查找", "{read}, some content was left out"], { read }) : read;
   return h(FootLine, {}, [
     h(Button, { label: known ? fill(["{label} · {known}", "{label} · {known}"], { label, known }) : label, onPress: details }),
+    setup && h(Button, { ...setup, tone: "quiet" }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),
     answer.next && h(UnfoldingAction, { label: ["下一页", "Next page"], icon: "chevron-right", words: "icon", onPress: next }),
   ]);
