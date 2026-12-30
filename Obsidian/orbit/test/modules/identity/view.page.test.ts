@@ -188,9 +188,13 @@ describe("the page Identity and devices in a window, on real kernels with real s
       ["12-new", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /当作新设备|counts this device as a new one/],
       ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /被识别为新设备之前|before this device was treated as a new one/],
     ],
+    remembered: [
+      ["14-remembered", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /笔记的评论也会重新列出|the comments of your notes are listed again/],
+      ["15-confirmed", async () => { const former = (await identity.rows("Mac")).find(row => row.remembered)!; await identity.press("Mac", "trust", { key: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /已确认。这些记录算作你写的|Confirmed\. These records count as yours/],
+    ],
   };
   for (const [story, steps] of Object.entries(scenes)) for (const language of ["zh", "en"] as const) test(`${story}: each state says what holds, and no words are squeezed at 1100 and 360 px (${language})`, { timeout: 60_000, tags: ["identity.overview", "identity.devices"] }, async t => {
-    const page = await Page.open(t, language), { screen } = page;
+    const page = await Page.open(t, language, story === "remembered" ? "&team" : ""), { screen } = page;
     for (const [name, act, says] of steps) {
       await screen.run(act);
       await page.until(name, (source: string, flags: string) => new RegExp(source, flags).test(document.querySelector<HTMLElement>("#view")!.innerText), says.source, says.flags);
