@@ -412,114 +412,45 @@ export function notMappingError(kind: "list" | "scalar" | "null", source: string
   );
 }
 
-function isUnclosedDoubleQuoteToken(tok: string): boolean {
-  if (tok.length < 2 || tok.charCodeAt(0) !== 34) return false;
-  for (let i = 1; i < tok.length; i++) {
-    const ch = tok.charCodeAt(i);
-    if (ch === 92) {
-      i++;
-      continue;
-    }
-    if (ch === 34) {
-      return i !== tok.length - 1;
-    }
+function unclosedQuote(token: string): boolean {
+  const quote = token[0];
+  if (quote !== '"' && quote !== "'") return false;
+  for (let i = 1; i < token.length; i++) {
+    if (quote === '"' && token[i] === "\\") i++;
+    else if (quote === "'" && token[i] === "'" && token[i + 1] === "'") i++;
+    else if (token[i] === quote) return i !== token.length - 1;
   }
   return true;
 }
 
-function isUnclosedSingleQuoteToken(tok: string): boolean {
-  if (tok.length < 2 || tok.charCodeAt(0) !== 39) return false;
-  for (let i = 1; i < tok.length; i++) {
-    if (tok.charCodeAt(i) === 39) {
-      if (tok.charCodeAt(i + 1) === 39) {
-        i++;
-        continue;
-      }
-      return i !== tok.length - 1;
-    }
-  }
-  return true;
-}
-
-function findUnclosedQuoteStart(
-  source: string,
-  errOffset: number,
-  lineCounter: LineCounter,
-): { readonly line: number; readonly col: number } | null {
-  let offset = 0;
-  let prevScalarMarker = false;
-  let foundOffset: number | null = null;
-  for (const tok of new Lexer().lex(source)) {
-    if (tok === "\u0002" || tok === "\u0018") {
-      prevScalarMarker = false;
+function openingOffset(source: string, through: number, expected: "quote" | "[" | "{" | null): number | undefined {
+  let offset = 0, scalar = false, quote: number | undefined;
+  const brackets: number[] = [], braces: number[] = [];
+  for (const token of new Lexer().lex(source)) {
+    // YAML control tokens take no space in the source. A scalar's text is never punctuation.
+    if (token === "\u0002" || token === "\u0018" || token === "\u001f") {
+      scalar = token === "\u001f";
       continue;
     }
-    if (tok === "\u001f") {
-      prevScalarMarker = true;
+    if (offset > through) break;
+    const start = offset;
+    offset += token.length;
+    if (scalar) {
+      scalar = false;
       continue;
     }
-    const isScalar = prevScalarMarker;
-    prevScalarMarker = false;
-    const tokStart = offset;
-    offset += tok.length;
-    if (tokStart > errOffset) break;
-    if (!isScalar) {
-      const first = tok.charCodeAt(0);
-      if (
-        (first === 34 && (tok.length === 1 || isUnclosedDoubleQuoteToken(tok))) ||
-        (first === 39 && (tok.length === 1 || isUnclosedSingleQuoteToken(tok)))
-      ) {
-        foundOffset = tokStart;
-      }
-    }
+    if (expected === "quote") {
+      if (unclosedQuote(token)) quote = start;
+    } else if (token === "[") brackets.push(start);
+    else if (token === "{") braces.push(start);
+    else if (token === "]") brackets.pop();
+    else if (token === "}") braces.pop();
   }
-  return foundOffset !== null ? lineCounter.linePos(foundOffset) : null;
-}
-
-function findUnclosedCollectionStart(
-  source: string,
-  errOffset: number,
-  expectedOpen: "[" | "{" | null,
-  lineCounter: LineCounter,
-): { readonly line: number; readonly col: number } | null {
-  let offset = 0;
-  let prevScalarMarker = false;
-  const openStack: Array<{ readonly ch: "[" | "{"; readonly offset: number }> = [];
-  for (const tok of new Lexer().lex(source)) {
-    if (tok === "\u0002" || tok === "\u0018") {
-      prevScalarMarker = false;
-      continue;
-    }
-    if (tok === "\u001f") {
-      prevScalarMarker = true;
-      continue;
-    }
-    const isScalar = prevScalarMarker;
-    prevScalarMarker = false;
-    const tokStart = offset;
-    offset += tok.length;
-    if (tokStart > errOffset) break;
-    if (!isScalar) {
-      if (tok === "[" || tok === "{") {
-        openStack.push({ ch: tok, offset: tokStart });
-      } else if (tok === "]" || tok === "}") {
-        const want = tok === "]" ? "[" : "{";
-        for (let i = openStack.length - 1; i >= 0; i--) {
-          if (openStack[i]!.ch === want) {
-            openStack.splice(i, 1);
-            break;
-          }
-        }
-      }
-    }
-  }
-  for (let i = openStack.length - 1; i >= 0; i--) {
-    const entry = openStack[i]!;
-    if (expectedOpen === null || entry.ch === expectedOpen) {
-      return lineCounter.linePos(entry.offset);
-    }
-  }
-  return null;
+  if (expected === "quote") return quote;
+  const bracket = brackets.at(-1), brace = braces.at(-1);
+  if (expected === "[") return bracket;
+  if (expected === "{") return brace;
+  return brace === undefined || bracket !== undefined && bracket > brace ? bracket : brace;
 }
 
 function adjustLineForTrailingEof(source: string, line: number, column: number): { readonly line: number; readonly column: number } {
@@ -578,41 +509,22 @@ export function classifyParseErrors(
       rawMessage,
     );
   }
-  if ((code === "MISSING_CHAR" && /Missing closing ["']quote/i.test(rawMessage)) || /Missing closing ["']quote/i.test(rawMessage)) {
-    const opened = findUnclosedQuoteStart(source, errOffset, lineCounter);
-    const adj = opened
-      ? { line: opened.line, column: opened.col }
-      : line !== null && column !== null
-        ? adjustLineForTrailingEof(source, line, column)
-        : { line, column };
+  const quote = /Missing closing ["']quote/i.test(rawMessage);
+  const collection = (code === "BAD_INDENT" || code === "MISSING_CHAR") &&
+    /end with a [\]}]|Missing closing [\]}]|Expected flow (?:sequence|map) to end/i.test(rawMessage);
+  if (quote || collection) {
+    const expected = quote ? "quote" : rawMessage.includes("]") ? "[" : rawMessage.includes("}") ? "{" : null;
+    const offset = openingOffset(source, errOffset, expected);
+    const opened = offset === undefined ? null : lineCounter.linePos(offset);
+    const adj = opened ? { line: opened.line, column: opened.col }
+      : line !== null && column !== null ? adjustLineForTrailingEof(source, line, column) : { line, column };
     const p = linePrefix(adj.line);
     return makeError(
-      "unclosed-quote",
+      quote ? "unclosed-quote" : "unclosed-collection",
       adj.line,
       adj.column,
-      `${p.en} has an unclosed quote.`,
-      `${p.zh}存在未闭合的引号。`,
-      rawMessage,
-    );
-  }
-  if (
-    (code === "BAD_INDENT" || code === "MISSING_CHAR") &&
-    /end with a [\]}]|Missing closing [\]}]|Expected flow (?:sequence|map) to end/i.test(rawMessage)
-  ) {
-    const expectedOpen = rawMessage.includes("]") ? "[" : rawMessage.includes("}") ? "{" : null;
-    const opened = findUnclosedCollectionStart(source, errOffset, expectedOpen, lineCounter);
-    const adj = opened
-      ? { line: opened.line, column: opened.col }
-      : line !== null && column !== null
-        ? adjustLineForTrailingEof(source, line, column)
-        : { line, column };
-    const p = linePrefix(adj.line);
-    return makeError(
-      "unclosed-collection",
-      adj.line,
-      adj.column,
-      `${p.en} has an unclosed bracket or brace.`,
-      `${p.zh}存在未闭合的方括号或花括号。`,
+      quote ? `${p.en} has an unclosed quote.` : `${p.en} has an unclosed bracket or brace.`,
+      quote ? `${p.zh}存在未闭合的引号。` : `${p.zh}存在未闭合的方括号或花括号。`,
       rawMessage,
     );
   }
