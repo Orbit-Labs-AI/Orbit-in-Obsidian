@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Changed
 
+- Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
 - Search shows which attachments it can read on this device and now finds text in BMP images on macOS and Windows.
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
