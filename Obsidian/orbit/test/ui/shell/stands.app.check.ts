@@ -165,6 +165,7 @@ await walk(session, hand, "the controls of each tab", ready, [["what each view k
     console.log("checking " + type);
     await open(type);
     await tryControls(type);
+    await shows(type);
     const expected = await snapshot(type);
     console.log(type, JSON.stringify(expected));
     await hand.picture(type);
