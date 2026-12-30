@@ -1,7 +1,7 @@
 import { BUILT_IN, cannot, type Terms } from "../../contracts/agent.ts";
 import { without } from "../../contracts/agent-state.ts";
 import type { Wish } from "../../contracts/ask.ts";
-import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
+import { crewLimits, piModelOf, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
 import { workers, type WorkerChannel } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
@@ -15,6 +15,10 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
+const SWARM_NEEDS_API = new Refusal("not-allowed", {
+  zh: "Swarm 子任务不能使用你在 Pi 中登录的订阅；请为 AlphainO 改选 API 模型后再拆分任务。",
+  en: "Swarm subtasks can’t use a subscription signed in to Pi. Choose an API model for AlphainO before starting subtasks.",
+});
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -89,8 +93,10 @@ function spent(was: CostRecord | null, one: CostRecord): CostRecord {
  */
 export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWorker {
   const permits = (input: Assignment): boolean => {
+    if (input.agent !== BUILT_IN) return false;
     const terms = gate.terms(), model = terms ? terms.model : wish.model, thinking = terms ? terms.thinking : wish.thinking;
-    return input.agent === BUILT_IN && sound(input.title) && sound(input.prompt)
+    if (piModelOf(input.model ?? model)) throw SWARM_NEEDS_API;
+    return sound(input.title) && sound(input.prompt)
       && (input.model == null || input.model === model) && (input.thinking == null || input.thinking === thinking);
   };
   return { owner: context.me, permits, work: part => answer(context, gate, part) };
@@ -125,6 +131,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
   if (!(await gate.may(part))) throw cannot("rule");
   const terms = gate.terms();
   if (!terms) throw cannot("rule");
+  if (piModelOf(terms.model)) throw SWARM_NEEDS_API;
   const model = await gate.door();
   const activity = `Answering with ${terms.model}`.slice(0, crewLimits.maxActivity);
   const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {

@@ -128,7 +128,10 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
       if (!parsed) return { why: "changed" };
       const program = known.about("pi", context), details = known.piDetails(context);
       if (!details || !program.connected || !program.executable || details.profile.slot !== parsed.slot) return { why: "changed" };
-      if (sealOf(program, parsed.slot, parsed.model, terms.thinking) !== terms.seal) return { why: "changed" };
+      if (program.signIn === "out") return { why: "signed-out" };
+      const chosen = program.models.find(one => one.model === parsed.model);
+      if (!chosen || chosen.blocked || sealOf(program, parsed.slot, parsed.model, terms.thinking) !== terms.seal) return { why: "changed" };
+      if (errand.pictures && !chosen.sees) return { why: "pictures" };
       const folder = await known.preparePi(program.executable, signal);
       if (folder === null) return { why: "signed-out" };
       const launch: Launch = {
@@ -141,7 +144,7 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
       };
       const stands = (): boolean => {
         const now = known.about("pi", context), nowDetails = known.piDetails(context);
-        return now.connected && now.executable === launch.executable
+        return now.connected && now.signIn !== "out" && now.executable === launch.executable
           && !!nowDetails && nowDetails.profile.slot === parsed.slot && nowDetails.folder === folder
           && piAccount(now.notice.id) === terms.account
           && now.models.some(model => model.model === parsed.model);
@@ -153,7 +156,12 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
         starts,
         may,
         stands,
-        question,
+        question: async () => {
+          const asked = await question();
+          if ("why" in asked) return asked;
+          if (asked.pictures?.length && !chosen.sees) return { why: "pictures" };
+          return asked;
+        },
         say,
       });
       return heard.kind === "failed" ? { why: heard.why } : { text: heard.text };

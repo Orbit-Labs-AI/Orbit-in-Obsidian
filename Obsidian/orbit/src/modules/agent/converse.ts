@@ -51,7 +51,7 @@ export async function converse(context: Context, { handoff, launch, harness, sta
   } catch (error) {
     if (signal.aborted) return { kind: "failed", why: "interrupted" };
     if (error instanceof TooMuch) return { kind: "failed", why: "cut" };
-    if (!(error instanceof Refusal)) report(context, error);
+    if (!cut.signal.aborted) report(context, error);
     return { kind: "failed", why: cut.signal.aborted ? "changed" : "program" };
   } finally {
     unwatch();

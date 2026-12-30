@@ -646,6 +646,7 @@ export interface PiErrand {
   readonly handoff: Handoff;
   readonly says: string;
   readonly tools: PiTools | null;
+  readonly pictures?: number;
   may(me: Speaker): boolean;
   question(): Promise<{ readonly text: string; readonly pictures?: readonly PiPicture[] } | { readonly why: Why }>;
   say(whole: string): void;

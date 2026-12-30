@@ -90,7 +90,7 @@ export class ProgramDriver implements Driver {
       return reading.isCurrent() ? reading : { why: "changed" } as const;
     };
     const ready = () => work.run({ lane: "now", signal }, compose).catch((error: unknown) => {
-      if (!(error instanceof Refusal)) report(this.#context, error);
+      if (!signal.aborted) report(this.#context, error);
       return { why: whyRefused(error) };
     });
     let draft: Draft | undefined, shared: Set<string> | undefined;
