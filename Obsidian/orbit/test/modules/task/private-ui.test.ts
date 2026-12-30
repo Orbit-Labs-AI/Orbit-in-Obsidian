@@ -100,15 +100,25 @@ test("team Blank exposes Only for me with first-use Obsidian Sync notice, parent
   walkTree(team.blankView(firstBlank).body(), el => { if (el.key === "private") firstSwitch = el.props; });
   ok(firstSwitch, "team new-task dialog renders Only for me switch");
   deepStrictEqual(firstSwitch!["label"], [privateWords.onlyForMe.zh, privateWords.onlyForMe.en]);
-  deepStrictEqual(firstSwitch!["note"], [privateWords.firstNote.zh, privateWords.firstNote.en]);
+  strictEqual(firstSwitch!["note"], undefined, "the first-use notice is absent until the private switch is on");
 
   ok(firstBlank.change("title", "First personal task"));
   ok(firstBlank.change("private", true));
+  const firstNotice = () => {
+    let note: unknown;
+    walkTree(team.blankView(firstBlank).body(), el => { if (el.key === "private") note = el.props?.["note"]; });
+    return note;
+  };
+  ok(firstBlank.change("private", false));
+  strictEqual(firstNotice(), undefined);
+  ok(firstBlank.change("private", true));
+  deepStrictEqual(firstNotice(), [privateWords.firstNote.zh, privateWords.firstNote.en]);
   const firstKey = (await team.world.finish(firstBlank.create("click"))) as TaskKey;
   ok(firstKey && team.me.get(tasks, firstKey)?.$.private === true);
   strictEqual(team.code.hasPrivate!(team.stay), true);
 
   const secondBlank = await team.openNew();
+  ok(secondBlank.change("private", true));
   let secondSwitch: Record<string, unknown> | undefined;
   walkTree(team.blankView(secondBlank).body(), el => { if (el.key === "private") secondSwitch = el.props; });
   ok(secondSwitch && !secondSwitch["note"], "first-use Sync note hides after the first private task exists");

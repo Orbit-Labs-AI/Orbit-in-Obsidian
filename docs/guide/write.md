@@ -44,7 +44,9 @@ Run **Split at headings…** and choose a heading level. Orbit checks all sectio
 
 Choose **Join notes…** in the command palette or file menu. Put the destination first, then add the other notes in reading order. Fix unfinished Markdown such as unclosed code blocks first. Orbit keeps the destination’s properties, combines tags and other names, saves the result and checks each source before moving it to the trash. Undo restores the sources first. If a name is taken, both the new note and the combined text remain.
 
-Select a passage and choose **Show in another note…** in the editor menu. A live embed lets anyone with edit access change the same original. Orbit adds a block ID if needed. A dated copy links back to the source, but editing it leaves the original untouched.
+Select a passage and choose **Show in another note…** in the editor menu. A **Live embed** keeps a single original. Private originals can’t be edited from an embed. Orbit adds a block ID if needed. A **Dated copy** links back to the source, but editing it leaves the original untouched.
+
+To edit the original, put the cursor in a standalone live embed and choose **Edit original…** from the editor menu. Check the source path and block ID above the text before you press **Save original**. Orbit checks the original’s identity and both notes for changes. If it detects a change or you can’t edit the source, the dialog keeps your words so you can copy them. Saving unchanged text creates no undo step.
 
 ## Show a task, decision or message in the text
 

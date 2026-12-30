@@ -1,4 +1,4 @@
-import { nameProblems, type FileRegister } from "../../contracts/document.ts";
+import { nameProblems, noteName, type FileRegister } from "../../contracts/document.ts";
 import { files, filesChanged, type Context, type Eye, type Files } from "../../kernel/index.ts";
 import { parentOf } from "../../shared/paths.ts";
 import type { ScopeController } from "./scope.ts";
@@ -35,8 +35,8 @@ export function noteNames(context: Context, scope: ScopeController, register: Fi
 
   return async ({ title, path: place = "" }: { title: string; path?: string | undefined }, eye: Eye, retry = false) => {
     const no = (problem: Problem) => ({ path: null, problem });
-    const stem = title.replace(/\.md$/i, "").normalize("NFC");
-    const why = problem(stem);
+    const name = noteName(title);
+    const why = problem(name.stem);
     if (why) return no(why);
     const vault = context.use(files);
     let folder = place.replace(/\/$/, "");
@@ -47,7 +47,7 @@ export function noteNames(context: Context, scope: ScopeController, register: Fi
       if (!entry) return no("no-folder");
       folder = entry.folder ? entry.path : parentOf(entry.path);
     }
-    const path = (folder ? folder + "/" : "") + stem + ".md";
+    const path = name.at(folder);
     if (path.length > 1_000) return no("long");
     if (!scope.check(path, eye).reads || (register.privacy(path, eye) !== "shared" && !eye.readPrivate())) return no("left-alone");
     let index: Map<string, string>;

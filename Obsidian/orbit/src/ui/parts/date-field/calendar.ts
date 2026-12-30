@@ -1,4 +1,4 @@
-import { addDays, addMonths, daysBetween, isDay, localDay, saysYear, weekday, type Day } from "../../../shared/day.ts";
+import { addDays, addMonths, dateText, daysBetween, isDay, localDay, monthText, weekday, type Day } from "../../../shared/day.ts";
 import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, describeRecurrence, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
 import type { Language, Words } from "../../words.ts";
 
@@ -109,45 +109,24 @@ export function parseNaturalDate(input: string, base: Day = localDay(Date.now())
   return { error: "unrecognized" };
 }
 
-const ZH_WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const EN_WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const EN_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-const NEAR = 7;
-/** The one short way to write a day in a list: Today, Thu 31 Dec, 5 Jan, and the year only where it could be mistaken. */
-export function dayWords(day: string, today: string = localDay(Date.now()), weekday = true): Words {
-  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = saysYear(day, today);
-  if (Math.abs(away) < 2) return [formatDay(day as Day, "zh", { base: today as Day }), formatDay(day as Day, "en", { base: today as Day })];
-  const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...weekday && away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at);
-  return [say("zh-CN"), say("en-GB")];
+export function dayWords(day: Day, today: Day = localDay(Date.now()), weekday = true): Words {
+  const away = daysBetween(today, day), how = { base: today, withWeekday: weekday && away > 0 && away < 7 };
+  return [formatDay(day, "zh", how), formatDay(day, "en", how)];
 }
 
-export function formatDay(day: Day, lang: Language, { relative = true, base = localDay(Date.now()) } = {}): string {
+export function formatDay(day: Day, lang: Language, { relative = true, base = localDay(Date.now()), withWeekday = true } = {}): string {
   if (!isDay(day)) return day;
-  const p = parseDayParts(day);
-  const diff = daysBetween(base, day);
-  if (relative && Math.abs(diff) <= 1) {
-    const labels: readonly Words[] = [["昨天", "Yesterday"], ["今天", "Today"], ["明天", "Tomorrow"]];
-    return labels[diff + 1]![lang === "zh" ? 0 : 1];
-  }
-  const wd = mondayIndex(day), year = saysYear(day, base);
-  if (lang === "zh") return `${year ? `${p.year}年` : ""}${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`;
-  return `${EN_WEEKDAYS[wd]}, ${EN_MONTHS[p.month - 1]} ${p.day}${year ? `, ${p.year}` : ""}`;
+  if (relative && Math.abs(daysBetween(base, day)) <= 1) return formatRelativeOffset(day, base, lang);
+  return dateText(day, lang, { base, withWeekday });
 }
 
 export function formatSpokenDay(day: Day, lang: Language): string {
-  if (!isDay(day)) return day;
-  const p = parseDayParts(day);
-  const wd = mondayIndex(day);
-  return lang === "zh"
-    ? `${p.year}年${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`
-    : `${EN_WEEKDAYS[wd]}, ${EN_MONTHS_LONG[p.month - 1]} ${p.day}, ${p.year}`;
+  return isDay(day) ? dateText(day, lang, { year: true, withWeekday: true, long: true }) : day;
 }
 
-export function formatMonthTitle(monthDay: Day, lang: Language): string {
-  const p = parseDayParts(monthDay);
-  return lang === "zh" ? `${p.year}年${p.month}月` : `${EN_MONTHS_LONG[p.month - 1]} ${p.year}`;
+export function formatMonthTitle(monthDay: Day, lang: Language, year = true): string {
+  const p = parseDayParts(monthDay), month = monthText(p.month, lang, year);
+  return !year ? month : lang === "zh" ? `${p.year}年${month}` : `${month} ${p.year}`;
 }
 
 export function formatRelativeOffset(day: Day, base: Day, lang: Language): string {

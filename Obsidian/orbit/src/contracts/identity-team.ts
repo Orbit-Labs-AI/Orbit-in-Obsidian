@@ -400,7 +400,7 @@ export const cardDialog = dialog({
 
 /** One line on a card from the module that owns the matter: what there is, in words, and the input with which its operation shows it. Null where there is nothing. */
 export interface CardLine {
-  line(of: { readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly input: Json } | null>;
+  line(of: { readonly person: PersonId; readonly name: string; readonly ids: readonly PersonId[]; readonly agent: AgentId | null }, eye: Eye): Promise<{ readonly says: Words; readonly input: Json } | null>;
 }
 export interface CardLineData { readonly opens: AnyOperation }
 export const cardLines = point<CardLineData, CardLine>({

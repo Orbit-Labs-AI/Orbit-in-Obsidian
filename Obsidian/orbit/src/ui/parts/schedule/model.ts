@@ -1,4 +1,4 @@
-import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day, type Weekday } from "../../../shared/day.ts";
+import { addDays, addMonths, dateText, daysBetween, isDay, localDay, weekday, weekdayText, type Day, type Weekday } from "../../../shared/day.ts";
 import { giveWay } from "../../widths.ts";
 import { fill, type Language, type Words } from "../../words.ts";
 import {
@@ -151,9 +151,6 @@ export type MovePlan =
   | { readonly change: ScheduleMove; readonly verdict: Words }
   | { readonly refused: Words };
 
-const ZH_WD_SHORT = ["一", "二", "三", "四", "五", "六", "日"] as const;
-const EN_WD_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-const EN_MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 
 const RANGE_REFUSED: Words = ["日期超出 2000 至 2100 年范围", "Date is outside 2000–2100"];
 const SAME_DAY_NOTE: Words = ["保持在同一天", "Stays on the same day"];
@@ -173,9 +170,7 @@ export function weekdayOrder(weekStart: Weekday = 1): readonly Weekday[] {
   return Array.from({ length: 7 }, (_, i) => (((first - 1 + i) % 7) + 1) as Weekday);
 }
 
-export function weekdayHeader(wd: Weekday, lang: Language): string {
-  return lang === "zh" ? ZH_WD_SHORT[wd - 1]! : EN_WD_SHORT[wd - 1]!;
-}
+export { weekdayText as weekdayHeader };
 
 export function isWeekend(day: Day): boolean {
   const wd = weekdayOf(day);
@@ -226,22 +221,19 @@ export function stepAnchor(anchor: Day, mode: ScheduleMode, delta: number): Day 
   return clampDay(next);
 }
 
-export function formatRangeTitle(mode: ScheduleMode, from: Day, to: Day, lang: Language): string {
-  if (mode === "month") return formatMonthTitle(from, lang);
+export function formatRangeTitle(mode: ScheduleMode, from: Day, to: Day, lang: Language, today = todayDay(), compact = false): string {
   const a = parseIsoParts(from)!, b = parseIsoParts(to)!;
-  if (lang === "zh") {
-    if (a.year !== b.year) return `${a.year}年${a.month}月${a.day}日 – ${b.year}年${b.month}月${b.day}日`;
-    if (a.month !== b.month) return `${a.year}年${a.month}月${a.day}日 – ${b.month}月${b.day}日`;
-    return `${a.year}年${a.month}月${a.day}日 – ${b.day}日`;
-  }
-  if (a.year !== b.year) return `${EN_MONTH_SHORT[a.month - 1]} ${a.day}, ${a.year} – ${EN_MONTH_SHORT[b.month - 1]} ${b.day}, ${b.year}`;
-  if (a.month !== b.month) return `${EN_MONTH_SHORT[a.month - 1]} ${a.day} – ${EN_MONTH_SHORT[b.month - 1]} ${b.day}, ${b.year}`;
-  return `${EN_MONTH_SHORT[a.month - 1]} ${a.day}–${b.day}, ${b.year}`;
+  const cross = a.year !== b.year, year = !compact && (cross || from.slice(0, 4) !== today.slice(0, 4));
+  if (mode === "month") return formatMonthTitle(from, lang, year);
+  const sameMonth = !cross && a.month === b.month;
+  const start = dateText(from, lang, { year: year && (cross || lang === "zh") });
+  const end = dateText(to, lang, { year: year && (cross || lang === "en") });
+  if (!sameMonth) return `${start} – ${end}`;
+  return lang === "zh" ? `${start} – ${b.day}日` : `${a.day}–${end}`;
 }
 
 export function formatShortDay(day: Day, lang: Language): string {
-  const p = parseIsoParts(day)!;
-  return lang === "zh" ? `${p.month}/${p.day}` : `${EN_MONTH_SHORT[p.month - 1]} ${p.day}`;
+  return dateText(day, lang, { year: false });
 }
 
 function validDay(value: string | null | undefined): Day | null {
