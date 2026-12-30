@@ -6,7 +6,9 @@ import {
 } from "../../../src/contracts/metrics.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
-import { updateSettings, type Day, type Of } from "../../../src/kernel/index.ts";
+import { undo, updateSettings, type By, type Change, type Day, type Of } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { verifiedGit } from "../guard/team-fixtures.ts";
 import { metricCatalog } from "../../../src/modules/metrics/catalog.ts";
 import { reviewResponses, reviewRounds, type ReviewLike } from "../../../src/modules/metrics/query.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -134,6 +136,20 @@ test("a team total stays hidden for one, two and three people, is known for four
     return all;
   })();
   assert.equal(four.value, 150);
+  const fourNames = ["ann", "bob", "carol", "dan"], fourGroup = await group(fourNames);
+  for (const orbit of fourGroup.orbits) await fourGroup.world.finish(orbit.me.call(updateDays, { days: [story(10)] }));
+  await fourGroup.meet();
+  const fullFour = (await fourGroup.world.finish(fourGroup.orbits[0]!.me.call(queryMetric, q))).out;
+  assert.deepEqual([fullFour.state, fullFour.value], ["known", 40]);
+  await fourGroup.world.finish(fourGroup.orbits[1]!.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: fourGroup.orbits[1]!.press() }));
+  await fourGroup.meet();
+  for (const metric of ["writing.memberWords", "writing.netWords"] as const) {
+    const threeLeft = (await fourGroup.world.finish(fourGroup.orbits[0]!.me.call(queryMetric, { ...q, metric }))).out;
+    assert.equal(threeLeft.state, "unknown");
+    assert.equal(threeLeft.value, null);
+    assert.notEqual(threeLeft.value, 0);
+  }
+  await fourGroup.close();
   await assert.rejects(world.finish(orbits[0]!.me.call(queryMetric, { ...q, who: "bob" })), { code: "only-self" });
   await assert.rejects(world.finish(orbits[0]!.me.call(explainMetric, { ...q, who: "bob" })), { code: "only-self" });
   await close();
@@ -218,6 +234,63 @@ test("personal pages belong to their owner, shared pages need a maintainer, and 
   const bobOwn = (await teamWorld.finish(orbits[1]!.me.call(setPage, { name: "Bob only", scope: "mine", items: [item] }, { press: orbits[1]!.press() }))).out;
   await assert.rejects(teamWorld.finish(orbits[0]!.me.call(getPage, { page: bobOwn.page })), { code: "no-page" });
   await close();
+});
+
+test("shared pages refuse non-maintainer record writes in access recordRules and keep agent asks and if revisions", { tags: ["metrics.metric-pages", "access.check"] }, async () => {
+  const item: PageItem = { widget: "figure", metric: "writing.memberWords", version: 1, days: 30, col: 1, row: 0, span: 4 };
+  const world = new World(22), hub = new Hub(world);
+  const installed = [modules.find(m => m.of.id === "access")!, modules.find(m => m.of.id === "metrics")!];
+  const devices = ["ann", "bob"].map(name => new TeamDevice(world, installed, name));
+  for (const device of devices) device.setup = () => ({ person: device.person, workspace: { kind: "team", name: "Harbour" }, services: [verifiedGit(device.person)] });
+  const orbits = [];
+  for (const device of devices) {
+    const orbit = await device.open();
+    await world.finish(orbit.part("access").start());
+    await world.finish(orbit.part("metrics").start());
+    orbits.push(orbit);
+  }
+  const meet = async () => { for (let round = 0; round < 2; round++) for (const device of devices) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  await meet();
+  orbits[0]!.setRole("maintainer");
+  const may = (by: By, set: Change["set"], options: { readonly made?: true; readonly operation?: typeof setPage | typeof undo } = {}) =>
+    orbits[0]!.part("access").living!.guard!.may({
+      operation: options.operation ?? setPage, by, via: "sync", input: {},
+      changes: [{ in: pages.id, id: made.page, seen: [], set, ...(options.made ? { made: true as const } : {}) }],
+    });
+
+  const made = (await world.finish(orbits[0]!.me.call(setPage, { name: "Team delivery", scope: "shared", items: [item] }, { press: orbits[0]!.press() }))).out;
+  await meet();
+  assert.equal(orbits[1]!.me.get(pages, made.page as never)?.name, "Team delivery");
+  assert.equal(setPage.agent, "asks");
+
+  const row = orbits[0]!.me.get(pages, made.page as never)!;
+  await assert.rejects(world.finish(orbits[0]!.me.call(setPage, { page: made.page, name: "Stale write", scope: "shared", items: [item], if: "0" }, { press: orbits[0]!.press() })), { code: "stale" });
+  const updated = (await world.finish(orbits[0]!.me.call(setPage, { page: made.page, name: "Team delivery v2", scope: "shared", items: [item], if: String(row.$.revision) }, { press: orbits[0]!.press() }))).out;
+  assert.equal(updated.page, made.page);
+  await assert.rejects(world.finish(orbits[0]!.me.call(setPage, { page: made.page, name: "Replayed v2", scope: "shared", items: [item], if: String(row.$.revision) }, { press: orbits[0]!.press() })), { code: "stale" });
+
+  const bob: By = { person: "bob" }, ann: By = orbits[0]!.me.by, agent: By = { person: "ann", agent: { id: "alphaino" } };
+  for (const [by, expected] of [[bob, false], [ann, true]] as const) {
+    const set = { name: "From " + by.person, items: [item] };
+    assert.equal(may(by, set, { made: true }).yes, expected, by.person + " create");
+    assert.equal(may(by, { name: "Edited by " + by.person }).yes, expected, by.person + " change");
+    assert.equal(may(by, { $gone: true }).yes, expected, by.person + " delete");
+    assert.equal(may(by, { $gone: null }).yes, expected, by.person + " restore");
+    assert.equal(may(by, { $gone: true }, { operation: undo }).yes, expected, by.person + " undo");
+  }
+  assert.equal(may(agent, { name: "Agent create", items: [item] }, { made: true }).yes, false);
+  assert.equal(may(agent, { name: "Agent edit" }).yes, false);
+  assert.equal(may(agent, { $gone: true }).yes, false);
+
+  await assert.rejects(world.finish(orbits[1]!.me.call(setPage, { name: "Bob shared", scope: "shared", items: [item] }, { press: orbits[1]!.press() })), { code: "not-maintainer" });
+  assert.equal((await world.finish(orbits[1]!.me.call(listPages, { scope: "shared" }))).out.pages.length, 1);
+
+  const agentCaller = orbits[0]!.as(agent, "agent");
+  await assert.rejects(world.finish(agentCaller.call(setPage, { name: "Agent shared", scope: "shared", items: [item] })), { code: "not-allowed" });
+  await assert.rejects(world.finish(agentCaller.call(setPage, { name: "Agent approved", scope: "shared", items: [item] }, { press: orbits[0]!.press() })), { code: "not-allowed" });
+  assert.equal((await world.finish(orbits[0]!.me.call(listPages, { scope: "shared" }))).out.pages.length, 1);
+  assert.equal(orbits[0]!.me.get(pages, made.page as never)?.name, "Team delivery v2");
+  for (const device of devices) await device.close();
 });
 
 test("writing rows sync through days records and task module off takes its numbers along", { tags: ["metrics.measure"] }, async () => {

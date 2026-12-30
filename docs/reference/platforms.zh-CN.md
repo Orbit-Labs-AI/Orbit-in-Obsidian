@@ -51,7 +51,7 @@
 | [`memory`](memory.zh-CN.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.zh-CN.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.zh-CN.md) | 21 | 21 | 0 | 0 |
-| [`metrics`](metrics.zh-CN.md) | 40 | 37 | 3 | 0 |
+| [`metrics`](metrics.zh-CN.md) | 42 | 39 | 3 | 0 |
 | [`model`](model.zh-CN.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.zh-CN.md) | 20 | 14 | 6 | 0 |
 | [`obsidian-sync`](obsidian-sync.zh-CN.md) | 4 | 4 | 0 | 0 |
@@ -71,7 +71,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
-| 合计 | 1066 | 880 | 186 | 0 |
+| 合计 | 1068 | 882 | 186 | 0 |
 
 ## 各模块平台差异
 

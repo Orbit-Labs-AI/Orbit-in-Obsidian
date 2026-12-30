@@ -60,7 +60,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`memory`](memory.md) | Memory | Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask. | [`detail`](detail.md) | Optional | 15 all |
 | [`mention`](mention.md) | Mention | Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents. | [`docmodel`](docmodel.md), [`identity`](identity.md) | Optional | 16 all, 1 different |
 | [`message`](message.md) | Message board | What you and your agents write to each other. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md), [`inbox`](inbox.md) | Optional | 21 all |
-| [`metrics`](metrics.md) | Statistics | Counts writing, tasks, comments, decisions and reviews, each number with its definition. | `events`, [`store`](store.md), [`ui`](ui.md) | Optional | 37 all, 3 different |
+| [`metrics`](metrics.md) | Statistics | Counts writing, tasks, comments, decisions and reviews, each number with its definition. | `events`, [`store`](store.md), [`ui`](ui.md) | Optional | 39 all, 3 different |
 | [`model`](model.md) | Models | Says which model is used, through which account and within which limits. | [`auth`](auth.md), `host` | Optional | 8 all, 2 different |
 | [`notify`](notify.md) | Notifications | Tells you with a banner of the system what waits for you while you aren’t looking at Obsidian, and each thing only once. | `events`, [`inbox`](inbox.md) | Optional | 14 all, 6 different |
 | [`obsidian-sync`](obsidian-sync.md) | Obsidian Sync | Shows Obsidian Sync status and limits on this device. | `host`, [`sync`](sync.md) | Optional; Personal space | 4 all |

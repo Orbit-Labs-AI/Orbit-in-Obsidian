@@ -51,7 +51,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`memory`](memory.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.md) | 21 | 21 | 0 | 0 |
-| [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
+| [`metrics`](metrics.md) | 42 | 39 | 3 | 0 |
 | [`model`](model.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.md) | 20 | 14 | 6 | 0 |
 | [`obsidian-sync`](obsidian-sync.md) | 4 | 4 | 0 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1066 | 880 | 186 | 0 |
+| Total | 1068 | 882 | 186 | 0 |
 
 ## Differences by module
 

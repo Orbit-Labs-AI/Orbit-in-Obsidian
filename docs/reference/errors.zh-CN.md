@@ -30,7 +30,7 @@
 | `plan-changed` | 方案已修改或过期，请重新确认。 | 0 |
 | `private` | Orbit 无法重新核实访问权限。请直接修改记录，不要撤销此操作。 | 48 |
 | `reused` | 另一个请求已使用此键。 | 5 |
-| `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 15 |
+| `stale` | 操作依据的状态已过期。请核对最新版本后重试。 | 16 |
 | `too-large` | 这个文件超过 20 MB，无法附加。 | 3 |
 | `too-long` | 操作超时。 | 5 |
 | `too-many` | 本次运行已达到私密提议的数量上限。 | 18 |
@@ -244,6 +244,8 @@
 | `denied` | [`forge.update-item`](forge.zh-CN.md) | GitHub 不允许这个账号在此执行这项操作。 |
 | `denied` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 只有已验证的超级管理员可以任免维护者。 |
 | `denied` | [`guard.keep-erases`](guard.zh-CN.md) | 只有已验证的维护者可以续签已接受的抹除清单。 |
+| `denied` | [`metrics.page-get`](metrics.zh-CN.md) | 个人的指标页面只有本人可以查看。 |
+| `denied` | [`metrics.page-set`](metrics.zh-CN.md) | 个人的指标页面只有本人可以查看。 |
 | `denied` | [`sync.resolve-conflict`](sync.zh-CN.md) | 你没有修改这个文件的权限。两个版本都已保留。 |
 | `depth-limit` | [`agent.start-part`](agent.zh-CN.md) | Swarm 最多嵌套两层，不能继续向下拆分。 |
 | `details-changed` | [`memory.merge`](memory.zh-CN.md) | 说明在读过之后又改了，请重新读一遍 |
@@ -558,7 +560,10 @@
 | `no-kind` | [`board.open`](board.zh-CN.md) | 没有启用能显示它的模块 |
 | `no-label` | [`forge.update-item`](forge.zh-CN.md) | 这个 GitHub 仓库里没有这个标签。 |
 | `no-link` | [`card.update`](card.zh-CN.md) | 这一行不是单独成行的链接。 |
+| `no-metric` | [`metrics.explain`](metrics.zh-CN.md) | 指标字典里没有这个指标，请先用 metrics.list-definitions 查看。 |
+| `no-metric` | [`metrics.forecast`](metrics.zh-CN.md) | 指标字典里没有这个指标，请先用 metrics.list-definitions 查看。 |
 | `no-metric` | [`metrics.list`](metrics.zh-CN.md) | 没有这个指标，请先用 metrics.list-definitions 查看。 |
+| `no-metric` | [`metrics.query`](metrics.zh-CN.md) | 指标字典里没有这个指标，请先用 metrics.list-definitions 查看。 |
 | `no-name` | [`auth.create-account`](auth.zh-CN.md) | 请给账号起一个名字。 |
 | `no-name` | [`auth.update-account`](auth.zh-CN.md) | 请给账号起一个名字。 |
 | `no-name` | [`memory.create`](memory.zh-CN.md) | 请写下归在哪里 |
@@ -635,6 +640,8 @@
 | `no-option` | [`decision.vote`](decision.zh-CN.md) | 找不到这个选项 |
 | `no-own-words` | [`decision.vote`](decision.zh-CN.md) | 这次投票不能写别的答案 |
 | `no-page` | [`detail.open-new`](detail.zh-CN.md) | 这个操作没有对应的详情页 |
+| `no-page` | [`metrics.page-get`](metrics.zh-CN.md) | 找不到这个指标页面。 |
+| `no-page` | [`metrics.page-set`](metrics.zh-CN.md) | 找不到这个指标页面。 |
 | `no-passage` | [`comment.add-passage`](comment.zh-CN.md) | 所选的原文已不在这台设备上，请重新选择 |
 | `no-passage` | [`comment.create`](comment.zh-CN.md) | 所选的原文已不在这台设备上，请重新选择 |
 | `no-person` | [`memory.create`](memory.zh-CN.md) | 找不到这个人。没有账号的人写成 people/名字 |
@@ -689,6 +696,7 @@
 | `no-run` | [`property.get-run`](property.zh-CN.md) | 这台设备上没有这次整理的记录 |
 | `no-run` | [`property.undo-tidy`](property.zh-CN.md) | 这台设备上没有这次整理的记录 |
 | `no-run` | [`template.undo`](template.zh-CN.md) | 这台设备上没有这次套用的记录。 |
+| `no-samples` | [`metrics.forecast`](metrics.zh-CN.md) | 没有可供预测的完工记录。 |
 | `no-selection` | [`task.from-selection`](task.zh-CN.md) | 先在笔记里选中一段文字 |
 | `no-source` | [`memory.create`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
 | `no-source` | [`memory.replace`](memory.zh-CN.md) | 请写明来源，并照抄那里的原话 |
@@ -713,6 +721,8 @@
 | `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.update`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-user` | [`forge.update-item`](forge.zh-CN.md) | GitHub 上没有这个用户。没有发出任何请求。 |
+| `no-version` | [`metrics.explain`](metrics.zh-CN.md) | 这个指标没有这个口径版本。 |
+| `no-version` | [`metrics.query`](metrics.zh-CN.md) | 这个指标没有这个口径版本。 |
 | `no-view` | [`board.list`](board.zh-CN.md) | 找不到这个视图 |
 | `no-view` | [`board.open`](board.zh-CN.md) | 找不到这个视图 |
 | `no-view` | [`detail.open`](detail.zh-CN.md) | 没有启用能打开它的模块 |
@@ -720,6 +730,7 @@
 | `no-way-back` | [`property.tidy`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
 | `no-way-back` | [`property.tidy-all`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
 | `no-way-back` | [`property.undo-tidy`](property.zh-CN.md) | 没能保存撤销所需的内容，因此没有修改任何笔记 |
+| `no-window` | [`metrics.forecast`](metrics.zh-CN.md) | 采样窗只能是 28 天或 56 天。 |
 | `no-words` | [`forge.review-pull`](forge.zh-CN.md) | 请写明要修改什么。 |
 | `no-work` | [`compose.undo`](compose.zh-CN.md) | 这台设备上没有这一次的记录。 |
 | `nobody` | [`access.ask`](access.zh-CN.md) | 这里没有负责人，也不知道维护者是谁。 |
@@ -788,6 +799,7 @@
 | `not-in-note` | [`card.get`](card.zh-CN.md) | Agent 只能加载所指笔记里已有的链接。 |
 | `not-invited` | [`message.confirm-co-sender`](message.zh-CN.md) | 你没有被列为这条消息的共同发送者 |
 | `not-looked` | [`activity.mark-seen`](activity.zh-CN.md) | 只有本人看过的才算已看 |
+| `not-maintainer` | [`metrics.page-set`](metrics.zh-CN.md) | 共享页面由维护者发布。 |
 | `not-moved` | [`memory.end-copy`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-moved` | [`memory.share`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
 | `not-moved` | [`memory.unshare`](memory.zh-CN.md) | 另一份还没有写好，这一份先留着 |
@@ -811,6 +823,7 @@
 | `not-several` | [`memory.merge`](memory.zh-CN.md) | 请选两条以上，并且都是只给自己的，或都是共享的 |
 | `not-shared` | [`board.create-view`](board.zh-CN.md) | 个人空间没有团队共享视图 |
 | `not-shared` | [`layout.set-startup-views`](layout.zh-CN.md) | Orbit 还无法确认团队能看到这些笔记，所以没有保存团队的启动列表。 |
+| `not-shared` | [`metrics.page-set`](metrics.zh-CN.md) | 个人空间没有共享指标页面。 |
 | `not-there` | [`identity.delete-member`](identity.zh-CN.md) | 名单里没有这个人，或者记录还没有到。 |
 | `not-there` | [`identity.join`](identity.zh-CN.md) | 名单里没有这个人，或者记录还没有到。 |
 | `not-there` | [`identity.take-folder`](identity.zh-CN.md) | 请先加入团队。 |
@@ -858,6 +871,7 @@
 | `not-yours` | [`message.ask-people`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
 | `not-yours` | [`message.end-waiting`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
 | `not-yours` | [`message.withdraw`](message.zh-CN.md) | 只有作者可以撤回，自己 Agent 写的也可以；旧版的消息只能阅读 |
+| `not-yours` | [`metrics.page-set`](metrics.zh-CN.md) | 这个个人页面属于别人。 |
 | `not-yours` | [`property.continue-tidy`](property.zh-CN.md) | 只有维护者可以整理所有笔记 |
 | `not-yours` | [`property.hand-over`](property.zh-CN.md) | 只有所有者或维护者可以转交这篇笔记 |
 | `not-yours` | [`property.tidy`](property.zh-CN.md) | 整理会改变笔记的转交权限，请让维护者亲自整理。 |
@@ -910,6 +924,9 @@
 | `on-its-way` | [`review.submit`](review.zh-CN.md) | 这篇笔记还在同步中，请稍后再试。 |
 | `one-answer` | [`decision.vote`](decision.zh-CN.md) | 只能选一个 |
 | `only-pull` | [`forge.update-item`](forge.zh-CN.md) | 只有拉取请求可以这样做。 |
+| `only-self` | [`metrics.explain`](metrics.zh-CN.md) | 个人的指标只有本人可以查看；团队合计请用“全体”。 |
+| `only-self` | [`metrics.forecast`](metrics.zh-CN.md) | 个人的指标只有本人可以查看；团队合计请用“全体”。 |
+| `only-self` | [`metrics.query`](metrics.zh-CN.md) | 个人的指标只有本人可以查看；团队合计请用“全体”。 |
 | `open` | [`mention.ask`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
 | `open` | [`mention.delete-sending`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
 | `open` | [`mention.settle-sending`](mention.zh-CN.md) | 还有请求没有结果，不能清除 |
@@ -1142,6 +1159,7 @@
 | `stale` | [`docmodel.get`](docmodel.zh-CN.md) | 读第一页之后笔记已有修改。 |
 | `stale` | [`guard.deletions`](guard.zh-CN.md) | 待确认的删除已变化，请重新核对。 |
 | `stale` | [`message.list`](message.zh-CN.md) | 分页位置已失效，请重新从头列出消息 |
+| `stale` | [`metrics.page-set`](metrics.zh-CN.md) | 这个页面刚被别人改过，请重新打开后再保存。 |
 | `stale` | [`store.erase`](store.zh-CN.md) | 预览之后内容已有修改，请重新核对后再彻底抹除。 |
 | `stale` | [`store.schedule-erase`](store.zh-CN.md) | 预览之后内容已有修改，请重新核对后再彻底抹除。 |
 | `stale` | [`sync.resolve-conflict`](sync.zh-CN.md) | 这段内容已变，请重新核对后再选择。 |
@@ -1297,6 +1315,7 @@
 | `unnamed` | [`board.create-view`](board.zh-CN.md) | 请写名称 |
 | `unnamed` | [`board.update-view`](board.zh-CN.md) | 请写名称 |
 | `unnamed` | [`graph.create-canvas`](graph.zh-CN.md) | 请写名称 |
+| `unnamed` | [`metrics.page-set`](metrics.zh-CN.md) | 请写页面名称。 |
 | `unplaced` | [`agent.confirm-answer`](agent.zh-CN.md) | 没有写入，回答仍为你保留 |
 | `unplaced` | [`agent.drop-answer`](agent.zh-CN.md) | 没有写入，回答仍为你保留 |
 | `unplaced` | [`agent.place-answer`](agent.zh-CN.md) | 没有写入，回答仍为你保留 |
