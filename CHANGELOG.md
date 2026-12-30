@@ -21,8 +21,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
-- In **Subtasks**, you can now create several subtasks at once from typed titles and selected checklist steps, leaving the other steps in the description.
-- From the editor menu or command palette, you can now make a whole note a task or review an untick and a title change together on a linked task line.
+- In **Subtasks**, you can now create several subtasks at once from typed titles and selected open checklist steps, leaving completed and unselected steps in the description.
+- From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
 - If a device will never sync again, you can now choose **Stop waiting** on the affected item and confirm. Later changes appear on all devices, and the item stays marked incomplete.

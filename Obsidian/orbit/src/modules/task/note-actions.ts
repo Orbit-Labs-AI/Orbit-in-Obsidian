@@ -1,10 +1,13 @@
+import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { statuses } from "../../contracts/task.ts";
 import { makeNoteTask, readSource, takeLine } from "../../contracts/task-notes.ts";
 import { Refusal, type Draw, type Gesture, type Stay } from "../../kernel/index.ts";
 import { ActionRow, AlertBar, Button, asWritten, h, mount, pair, screens, sentence, state, type Child, type Screens, type Words } from "../../ui/index.ts";
+import { FileText } from "../../shared/markdown/text.ts";
 import { boxes, different } from "./checkbox.ts";
 import { lineChange } from "./lines.ts";
+import { changedNote } from "./notebook.ts";
 import { need, requireResolved, type Work } from "./work.ts";
 
 interface Review {
@@ -13,9 +16,7 @@ interface Review {
   apply(press: Gesture | undefined): Promise<void>;
 }
 
-const changedNote = () => new Refusal("changed", { en: "The note changed. Review it again.", zh: "笔记已更改，请重新核对。" });
-
-async function wholeNote(work: Work, ui: Screens, path: string, stay: Stay): Promise<Review> {
+async function wholeNote(work: Work, ui: Screens, path: string, stay: Stay, read: ManagedNotes["read"]): Promise<Review> {
   const text = await ui.notes.text(path);
   if (text === null) throw changedNote();
   requireResolved(text);
@@ -25,6 +26,8 @@ async function wholeNote(work: Work, ui: Screens, path: string, stay: Stay): Pro
     en: "Check how this note is shared before making it a task.", zh: "请先确认这篇笔记的共享范围，再将它转为任务。",
   });
   const known = work.register?.keyOf(path, stay);
+  const { path: source, text: reviewed, version: since } = await read({ file: path }, stay);
+  if (source !== path || reviewed !== new FileText(text).text) throw changedNote();
   return {
     summary: [
       sentence(["{path}", "{path}"], { path: asWritten(path) }),
@@ -37,7 +40,7 @@ async function wholeNote(work: Work, ui: Screens, path: string, stay: Stay): Pro
     async apply(press) {
       if (await ui.notes.text(path) !== text || work.register?.privacy(path, stay) !== scope || work.register?.keyOf(path, stay) !== known) throw changedNote();
       const file = known ?? (await stay.call(ensureFile, { path })).out.file;
-      await stay.call(makeNoteTask, { file }, { press });
+      await stay.call(makeNoteTask, { file, since }, { press });
     },
   };
 }
@@ -71,14 +74,14 @@ async function reviewLine(work: Work, ui: Screens, path: string, stay: Stay): Pr
   };
 }
 
-export function noteActions(work: Work) {
+export function noteActions(work: Work, read: ManagedNotes["read"]) {
   const draw = (prepare: typeof wholeNote): Draw => async (screen, stay) => {
     const ui = work.context.use(screens), path = (screen.input as { path?: string }).path ?? ui.note.value?.path;
     const problem = state<Words | null>(null);
     let review: Review | undefined;
     try {
       if (!path || !/\.md$/i.test(path)) throw new Refusal("missing", { en: "Open a note first.", zh: "请先打开一篇笔记。" });
-      review = await prepare(work, ui, path, stay);
+      review = await prepare(work, ui, path, stay, read);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       problem.value = pair(error.says);

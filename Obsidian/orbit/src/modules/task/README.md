@@ -12,7 +12,7 @@ Private tasks carry a quiet lock badge in lists, tables, cards and dialogs, and 
 
 ## Split a task
 
-In **Subtasks**, choose **Split into subtasks**. Type one title per line, select steps to move from the description, or do both. Confirming sends one `task.split` with the parent revision. Unselected steps stay in the description.
+In **Subtasks**, choose **Split into subtasks**. Type one title per line, select unchecked steps to move from the description, or do both. Confirming sends one `task.split` with the parent revision. Unselected steps stay in the description.
 
 ## A line or a whole note
 
@@ -26,7 +26,7 @@ Before marking a note or promoting one of its checkboxes, Orbit confirms the not
 - Give `file` and `at` back to `task.update-checkbox` to tick or reword the exact line. Pass `position` too to require the same location. For Undo after a tick, use `flipped` as `at` with that same `position`. A line whose words or signs changed is never rewritten. Only the Tasks plugin handles a box marked 🔁.
 - `task.promote-checkbox` gives a box a day, priority, assignee or subtask. It checks both permissions first. After a restart, the same unique line receives the same task ID. If the words changed first, Orbit takes back the task and leaves the note alone. Pass the returned `undo` value as `act` to `ops.undo` to take back the task and restore the original line in one step.
 - Ticking a line submits the task for acceptance. A title changed with that tick travels with it. Both changes use the writer’s rights and name. Task signs within a title remain words. For an untick or a separate title change, read `task.open-source` and `task.get`, then use `task.take-line` with the line’s `at`, the task’s `revision` and a fresh press. A missing or duplicated ID stops just that line.
-- `task.make-note` sets `orbit_kind: document-task` using the shared YAML editor. The body stays in the note. A first nonblank body line consisting only of names assigns the task. In a personal workspace only local agents count, both here and in checkboxes. Promoting a checklist step makes a subtask.
+- `task.make-note` sets `orbit_kind: document-task` using the shared YAML editor. The dialog passes the reviewed version as `since`. If the note has changed, Orbit adds neither a marker nor a task. The body stays in the note. A first nonblank body line consisting only of names assigns the task. In a personal workspace only local agents count, both here and in checkboxes. Promoting a checklist step makes a subtask.
 - `task.get` lists linked files in their chosen order. Use the `file` filter of `task.list` for tasks linked to or living in a note. A note that moves keeps its key. When the register records its deletion, its own tasks disappear from the list and board until it returns.
 
 ## Reading without Orbit

@@ -45,7 +45,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.item": item,
         "task.marks": options.marks ?? { watch: () => () => {} },
         "task.notes": notebook.receive,
-        ...noteActions(work),
+        ...noteActions(work, notebook.read),
         "task.of-project": ofProject(sources.of),
         "task.old": oldTasks(context),
         "task.passages-dialog": options.drawPassages ?? (() => {}),

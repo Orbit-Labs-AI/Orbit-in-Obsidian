@@ -11,7 +11,7 @@
 | `ask-first` | 请先在 Orbit 中确认要执行的操作。 | 0 |
 | `busy` | 有多项任务正在运行，请在其中一项结束后重试。 | 18 |
 | `cancelled` | 请求在开始前或执行中被取消。 | 0 |
-| `changed` | 记录或所选版本在你查看后发生了变化。 | 41 |
+| `changed` | 记录或所选版本在你查看后发生了变化。 | 42 |
 | `conflict` | 请先处理相互冲突的内容，再确认这条记录。 | 3 |
 | `erased` | 这条记录已彻底抹除，无法恢复。 | 1 |
 | `failed` | Orbit 无法保存这个私密文件。 | 4 |
@@ -166,6 +166,7 @@
 | `changed` | [`property.update-people`](property.zh-CN.md) | 这篇笔记刚有修改，请再试一次 |
 | `changed` | [`review.approve`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
 | `changed` | [`review.send-back`](review.zh-CN.md) | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
+| `changed` | [`task.make-note`](task.zh-CN.md) | 笔记已更改，请重新核对。 |
 | `changed` | [`template.insert`](template.zh-CN.md) | 笔记在读取之后有修改，什么也没有写。 |
 | `changed` | [`tool.allow-steps`](tool.zh-CN.md) | 你查看后内容已有修改，请重新确认 |
 | `changed-by-person` | [`comment.update`](comment.zh-CN.md) | 有人改过这条评论的文字，Agent 不能再改 |

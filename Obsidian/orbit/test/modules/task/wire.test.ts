@@ -94,6 +94,7 @@ test("the editor menu does not convert a replacement that arrives as the operati
   };
   await dialog.click("Make task");
   assert.ok(changed);
+  assert.match(dialog.el.textContent!, /The note changed/);
   assert.deepEqual({ text: text(), tasks: [...me.all(tasks)].length, closed: dialog.closed.aborted },
     { text: replacement, tasks: 0, closed: false });
 });

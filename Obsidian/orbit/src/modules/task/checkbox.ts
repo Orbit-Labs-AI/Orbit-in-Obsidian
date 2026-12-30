@@ -72,11 +72,11 @@ export function boxes(text: string) {
   return found;
 }
 
-export const isStep = (line: string) => /^\s*[-*+] +\[[ xX]\] /.test(line);
+export const isOpenStep = (line: string) => /^\s*[-*+] +\[ \] /.test(line);
 
 export function splitSteps(text: string) {
   const counts = new Map<string, number>();
-  for (const line of text.split(/\r?\n/)) if (isStep(line)) counts.set(line, (counts.get(line) ?? 0) + 1);
+  for (const line of text.split(/\r?\n/)) if (isOpenStep(line)) counts.set(line, (counts.get(line) ?? 0) + 1);
   return boxes(text).flatMap(({ raw, body, id, task, repeats }) => {
     const title = raw.slice(body).trim();
     return title && !id && !task && !repeats && counts.get(raw) === 1 ? [{ title, step: raw }] : [];

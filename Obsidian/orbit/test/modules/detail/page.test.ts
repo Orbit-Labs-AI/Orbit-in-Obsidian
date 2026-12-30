@@ -779,6 +779,12 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const labels = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-checkbox")].filter(el => el.getClientRects().length).map(el => el.innerText.trim()));
     ok(labels.some(text => text.includes("Deliver")));
     strictEqual(new Set(labels).size, labels.length, JSON.stringify(labels));
+    deepStrictEqual(labels, ["Deliver"]);
+    await screen.click(await screen.at(".orbit-checkbox label"));
+    await press("Create 1 subtask");
+    await until(() => document.querySelector('.orbit-dialog [data-fold="subtasks"]')?.textContent?.includes("0/1") === true);
+    strictEqual(await screen.run(async (key: TaskKey) => (await detail.me.text(detail.tasks, key, "description")).text, key!), "- [x] Deliver");
+    deepStrictEqual(await screen.run((parent: TaskKey) => detail.all().map(id => detail.get(id)!).filter(row => row.parent === parent).map(row => [row.title, row.status]), key!), [["Deliver", "todo"]]);
   }));
 
   test("Subtasks previews typed titles and only the chosen checklist steps, then splits once", { tags: ["task.split", "detail.subtasks"] }, t => use(t, async ({ screen, make, open, press, until }) => {

@@ -381,10 +381,10 @@ export const taskFromMention = mentionCreation.create;
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",
   name: { zh: "拆成子任务", en: "Split into subtasks" },
-  what: { zh: "一次建好多个子任务。优先级、权限和唯一的负责人不写就同父任务。", en: "Makes several subtasks in one step. Priority, permission and a single assignee are those of the parent unless you say otherwise." },
+  what: { zh: "一次建好多个子任务。只能移出说明中未勾选的清单行。优先级、权限和唯一的负责人不写就同父任务。", en: "Makes several subtasks in one step. Only unchecked checklist lines can be moved from the description. Priority, permission and a single assignee are those of the parent unless you say otherwise." },
   input: shape({
     task: key("task", { zh: "拆哪一个", en: "Which one" }),
-    into: list(shape({ ...draft, step: maybe(text(limits.passage, { zh: "由清单里的这一步而来；说明中的这一行随之去掉", en: "The step of the checklist that it is made from; its line leaves the description" })) }), limits.members, { zh: "子任务", en: "The subtasks" }),
+    into: list(shape({ ...draft, step: maybe(text(limits.passage, { zh: "要转成子任务的未勾选清单行；这一行会从任务说明中移出", en: "The unchecked checklist line to move from the description into a subtask" })) }), limits.members, { zh: "子任务", en: "The subtasks" }),
   }),
   output: written,
   writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],

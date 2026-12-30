@@ -10,7 +10,7 @@ A checkbox in a note is a line such as `- [ ] call the harbour office`. Ticking 
 
 You can also select words, a sentence or several passages in a note and turn them into a task, or attach them to an existing task, from the command palette, the selection menu or the task dialog. A selected checkbox line is handed to checkbox promotion instead. A task keeps the passage it came from and opens it again after the passage or its note moves or changes.
 
-If the whole note describes one task, choose **Make the whole note a task** in the editor menu or command palette. Check the note name and confirm. The body, properties and checkboxes stay in the note. Running the command again does not create another task.
+If the whole note describes one task, choose **Make the whole note a task** in the editor menu or command palette. Check the note name and confirm. If the note has changed since you opened the dialog, Orbit stops without adding a marker or creating a task. Review the note again before retrying. The body, properties and checkboxes stay in the note. Running the command again does not create another task.
 
 ## Write day, priority and agent into the line
 
