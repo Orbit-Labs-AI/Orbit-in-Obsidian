@@ -97,7 +97,11 @@ Find **Window layout and tabs** under **General** in **Advanced settings**. On a
 
 The status bar lists enabled modules’ actions in order and puts overflow under **More**. In **General**, use the advanced **Status bar items** setting to hide entries on this device. Their commands remain available in the command palette. Disabling a module removes its ribbon icons. The status bar still works with a keyboard if Window layout is off.
 
-Your startup list opens the notes and views you choose. In a team workspace, your list stays on this device. A maintainer sets the team list, while your personal startup list still opens independently. The team list opens automatically only if Obsidian has not saved a layout for the vault. Otherwise, open it from **Window layout and tabs**. On a computer without a saved layout, Orbit also adds right sidebar views that need no input once. You can undo a sidebar reset.
+In **General**, expand **Advanced settings** and find **Window**. Under **My startup views and notes**, choose which notes and views open at startup, in what order and where. In a team workspace, your list stays on this device.
+
+Only maintainers can edit **Team startup recommendation**. Your personal startup list still opens independently. The team list opens automatically only on first use if Obsidian has not saved a layout for the vault. Otherwise, open the team list in **Window**, alongside **Window layout and tabs**.
+
+On a computer without a saved layout, Orbit also adds right sidebar views that need no input once. **Default right sidebar tabs** lets you review and reset the default tabs. You can undo this reset without applying a previous layout.
 
 ### Team layouts and personal tabs
 
