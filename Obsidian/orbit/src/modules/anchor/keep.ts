@@ -194,6 +194,13 @@ export function keepPlaces(
       listen();
       for (const entry of watching.values()) refresh(entry);
     },
+    forget(keys: readonly AnchorKey[]) {
+      const drop = new Set(keys);
+      for (const [file, batch] of pending) {
+        for (const anchor of drop) batch.delete(anchor);
+        if (!batch.size) pending.delete(file);
+      }
+    },
     watch(file: FileKey, show: Show): Stop {
       let entry = watching.get(file);
       if (!entry) {

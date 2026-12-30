@@ -1,6 +1,6 @@
 import { VIEW, type Stage } from "../kit.ts";
 import { gather, paths, question, talk, TODAY, work, type Who } from "../story.ts";
-import { INNER } from "../plates.ts";
+import { EDGE, GAP, HIGHEST, INNER } from "../plates.ts";
 
 const INBOX = '.workspace-leaf-content[data-type="orbit-inbox.main"] .view-content', LIST = ".suggestion-container", MAIN = 700, SIDE = 440;
 
@@ -22,17 +22,73 @@ export default async function inboxMessages(stage: Stage): Promise<void> {
   await stage.as("qing");
   await stage.at(TODAY);
 
+  const mentionHeight = await mentioning(stage, at.report);
+  const maxRowH = HIGHEST - 2 * EDGE - GAP - mentionHeight;
+
   await stage.call("inbox.open", {});
-  const { height } = await stage.side(INBOX, SIDE, 510);
-  await stage.shot("inbox-messages-inbox", await stage.rect(INBOX));
+  await stage.side(INBOX, SIDE, 510);
+  const inboxClean = await cleanHeights(stage, INBOX, maxRowH);
+  await stage.call("message.open", {});
+  await stage.bare();
+  await stage.fit(VIEW, MAIN, Math.min(maxRowH, 600));
+  const boardClean = new Set(await cleanHeights(stage, VIEW, maxRowH));
+  const shared = inboxClean.filter(h => boardClean.has(h));
+  if (!shared.length) throw new Error("no shared clean height for inbox and board under " + maxRowH);
+  const height = shared[shared.length - 1]!;
+
+  await stage.call("inbox.open", {});
+  let wide = SIDE;
+  for (let turn = 0; turn < 5; turn += 1) {
+    await stage.size(SIDE + 700, height + 100);
+    await stage.hand.run((sz: number) => { const { rightSplit } = (window as any).app.workspace; rightSplit.expand(); rightSplit.setSize(sz); }, wide);
+    await stage.still();
+    const at = await stage.rect(INBOX);
+    if (at.width === SIDE) break;
+    wide += SIDE - at.width;
+  }
+  const inboxRect = await stage.fit(INBOX, SIDE, height);
+  await stage.hand.run((sel: string) => { const el = document.querySelector<HTMLElement>(sel); if (el) el.scrollTop = 0; }, INBOX);
+  await stage.still();
+  await stage.shot("inbox-messages-inbox", inboxRect);
+
   await stage.call("message.open", {});
   await stage.bare();
   await stage.shot("inbox-messages-board", await stage.fit(VIEW, MAIN, height));
-  await mentioning(stage, at.report);
 }
 
 /** 林青 writes a comment on the whole report and has just typed @. The list opens below the cursor. */
-async function mentioning(stage: Stage, path: string): Promise<void> {
+async function cleanHeights(stage: Stage, selector: string, maxH: number): Promise<number[]> {
+  return stage.hand.run(({ selector, maxH }: { selector: string; maxH: number }) => {
+    const place = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).at(-1)!;
+    const top = Math.round(place.getBoundingClientRect().top), left = place.getBoundingClientRect().left, right = place.getBoundingClientRect().right;
+    const bad = new Set<number>();
+    const walker = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || !node.textContent.trim()) continue;
+      const p = node.parentElement;
+      if (!p || !p.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(p.tagName)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0 || r.height <= 0 || r.right <= left || r.left >= right) continue;
+        if (r.bottom - top <= 1 || r.top - top >= maxH + 1) continue;
+        for (let h = Math.max(440, Math.floor(r.top - top) + 1); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 1); h += 1) bad.add(h);
+      }
+    }
+    for (const el of place.querySelectorAll<HTMLElement>("[role='row'], .orbit-list-line, .orbit-card")) {
+      if (!el.getClientRects().length) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      for (let h = Math.max(440, Math.floor(r.top - top) + 2); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 2); h += 1) bad.add(h);
+    }
+    const out: number[] = [];
+    for (let h = Math.max(440, Math.ceil(maxH) - 120); h <= maxH; h += 1) if (!bad.has(h)) out.push(h);
+    return out;
+  }, { selector, maxH });
+}
+
+async function mentioning(stage: Stage, path: string): Promise<number> {
   await stage.size(INNER, 640);
   await stage.openNote(path);
   await stage.bare();
@@ -45,4 +101,5 @@ async function mentioning(stage: Stage, path: string): Promise<void> {
   const list = await stage.rect(LIST), height = await stage.clear(INNER, list.y + list.height + 16);
   await stage.size(INNER, height);
   await stage.shot("inbox-messages-mention", { x: 0, y: 0, width: INNER, height }, true);
+  return height;
 }

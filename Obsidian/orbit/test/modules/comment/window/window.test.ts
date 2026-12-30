@@ -308,20 +308,33 @@ test("read-only task offers no refused exits and Back names the task when opened
     const standalone = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads"));
+      await standalone.clickButton("More", standalone.root.querySelector(".orbit-thread-foot-extra")!);
+      await standalone.clickButton("All threads", dom.win.document);
+      await settle(world, dom);
+      assert.equal(standalone.root.querySelector(".orbit-thread-foot-extra"), null, "All threads in the foot menu returns to the list");
+    } finally {
+      standalone.dispose();
+    }
+
+    const standaloneZh = mountWindow(world, dom, device, { thread: tLive.thread });
+    try {
       (dom.host.language as ReturnType<typeof state<string>>).value = "zh";
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "全部讨论"));
+      await standaloneZh.clickButton("更多", standaloneZh.root.querySelector(".orbit-thread-foot-extra")!);
+      assert.ok([...dom.win.document.querySelectorAll('[role="menuitem"]')].some(b => b.textContent?.trim() === "全部讨论"), "Back named 全部讨论 in the foot menu in Chinese");
+      await standaloneZh.clickButton("全部讨论", dom.win.document);
       (dom.host.language as ReturnType<typeof state<string>>).value = "en";
       await settle(world, dom);
     } finally {
-      standalone.dispose();
+      standaloneZh.dispose();
     }
 
     const embedded = mountWindow(world, dom, device, { on: item, thread: tLive.thread, embedded: true });
     try {
       await settle(world, dom);
-      assert.ok([...embedded.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads"));
+      await embedded.clickButton("More", embedded.root.querySelector(".orbit-thread-foot-extra")!);
+      assert.ok([...dom.win.document.querySelectorAll('[role="menuitem"]')].some(b => b.textContent?.trim() === "All threads"));
+      await embedded.clickButton("All threads", dom.win.document);
     } finally {
       embedded.dispose();
     }
@@ -332,11 +345,14 @@ test("read-only task offers no refused exits and Back names the task when opened
     const deletedLive = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      const labels = [...deletedLive.root.querySelectorAll("button")].map(b => b.textContent?.trim() || b.getAttribute("aria-label"));
-      assert.ok(labels.includes("All threads"), "the way to all threads says the same for a task as for a note");
+      await deletedLive.clickButton("More", deletedLive.root.querySelector(".orbit-thread-foot-extra")!);
+      const menuLabels = [...dom.win.document.querySelectorAll('[role="menuitem"]')].map(b => b.textContent?.trim() || b.getAttribute("aria-label"));
+      assert.ok(menuLabels.includes("All threads"), "the way to all threads says the same for a task as for a note");
+      const labels = [...deletedLive.root.querySelectorAll("button")].map(b => b.textContent?.trim() || b.getAttribute("aria-label")), allLabels = [...labels, ...menuLabels];
       for (const forbidden of ["Restore", "Restore thread", "Keep it", "Resolve", "Reopen", "Delete comment", "Delete thread"]) {
-        assert.equal(labels.includes(forbidden), false, "read-only task must not offer " + forbidden);
+        assert.equal(allLabels.includes(forbidden), false, "read-only task must not offer " + forbidden);
       }
+      await deletedLive.clickButton("All threads", dom.win.document);
       assert.equal(deletedLive.root.querySelector(".orbit-composer"), null, "read-only task must not render reply composer");
     } finally {
       deletedLive.dispose();
@@ -367,4 +383,44 @@ test("read-only task offers no refused exits and Back names the task when opened
     await device.close();
     dom.dispose();
   }
+});
+
+
+test("the back sign stands in the foot menu instead of beside the facts, and long-pressing a comment opens its action menu", { timeout: 45_000, tags: ["comment.write"] }, async () => {
+  const dom = domHost();
+  const world = new World(57);
+  const commentMod: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
+  const device = new Device(world, [commentMod], "me");
+  await device.open();
+  try {
+    await world.finish(device.orbit.part(commentModule.id).start());
+    const made = await world.finish(device.orbit.me.call(createComment, { on: { item: NOTE_KEY }, text: "Check the berth lines" }));
+    const thread = made.out.thread;
+    const win = mountWindow(world, dom, device, { on: NOTE_KEY, thread });
+    try {
+      await settle(world, dom);
+      const headTools = win.root.querySelector(".orbit-thread-head-tools")!;
+      assert.ok(headTools, "thread head tools exist");
+      assert.equal([...headTools.querySelectorAll("button")].some(b => /All threads|全部讨论/.test(b.textContent ?? "")), false, "no back sign beside 2 条评论 · 关于整篇笔记");
+      await win.clickButton("More", win.root.querySelector(".orbit-thread-foot-extra")!);
+      await win.clickButton("All threads", dom.win.document);
+      await settle(world, dom);
+      assert.equal(win.root.querySelector(".orbit-thread-foot-extra"), null, "choosing All threads in the foot menu leaves the thread view");
+    } finally { win.dispose(); }
+
+    const win2 = mountWindow(world, dom, device, { on: NOTE_KEY, thread });
+    try {
+      await settle(world, dom);
+      const entryEl = win2.root.querySelector<HTMLElement>("[data-entry]");
+      assert.ok(entryEl, "comment entry drawn");
+      entryEl!.dispatchEvent(new dom.win.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }));
+      await settle(world, dom);
+      const menus = [...dom.win.document.querySelectorAll('[role="menu"]')].filter(el => (el.textContent ?? "").length > 0);
+      assert.ok(menus.length > 0, "long-press on a comment opens a menu");
+      const menu = menus.at(-1)!;
+      const labels = [...menu.querySelectorAll('[role="menuitem"]')].map(el => (el.textContent ?? "").trim());
+      assert.ok(labels.some(l => /Copy|复制/.test(l)), "menu offers Copy: " + labels.join(", "));
+      assert.ok(labels.some(l => /Delete comment|删除评论/.test(l)), "menu offers Delete comment: " + labels.join(", "));
+    } finally { win2.dispose(); }
+  } finally { await device.close(); }
 });

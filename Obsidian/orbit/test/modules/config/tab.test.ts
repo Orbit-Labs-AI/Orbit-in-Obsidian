@@ -1030,5 +1030,5 @@ test("firstStart closes its dialog and does not invoke finishStart after stay.si
 test("config module skill text names only declared operations (ui-90)", () => {
   const text = `${configContract.skill?.zh ?? ""} ${configContract.skill?.en ?? ""}`;
   assert.doesNotMatch(text, /\bconfig\.(list|explain)\b/);
-  assert.match(text, /\bconfig\.open\b/);
+  assert.match(text, /\bconfig\.update\b/);
 });
