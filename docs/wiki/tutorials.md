@@ -48,12 +48,12 @@ For filters and saved views, see [Arrange the board](../guide/board.md). For the
 
 ## 2. Check an AlphainO answer against its sources
 
-Use only text you are willing to send to the provider. These steps use an API key. On a computer you can instead add your own model server by address or [connect a Pi subscription](../guide/models.md). Subscription use is separate from the estimated monthly limit.
+Use only text you are willing to send to the provider. These steps use an API key. On a computer you can instead add your own model server or [connect a Pi subscription](../guide/models.md), which does not count toward the estimated monthly limit.
 
 1. Run **Find in settings**, open **Agents** and look under **Model and accounts**. Press **Connect an account**, choose a **Provider**, enter your **API key**, then press **Connect**. Never enter a subscription login or token in the key field. Orbit generates an account name that you can change later with **Rename**.
-2. Orbit stores the key in Obsidian Secret Storage and checks it with the provider. If a check does not finish, **Check again** on the account row retries the stored key; it does not check a replacement key. To replace a rejected key, choose **Enter another key**, enter the new **API key**, then press **Save and check**. This check is separate from agreeing to send note content.
+2. Orbit stores the key in Obsidian Secret Storage and checks it with the provider. If the check does not finish, choose **Check again** on the account row. If the key is rejected, choose **Enter another key**, enter the new **API key**, then press **Save and check**. Checking a key does not yet allow Orbit to send note content.
 3. Press **Choose a model**, pick a model and press the button showing its name. Before a choice, that button reads **Use this model**. The summary tells you whether agents can answer.
-4. Under **Answers and spending**, set **Monthly cost limit (estimated)**. The default is 20 US dollars per device; 0 removes the limit. Orbit can count an interrupted request or one with incomplete usage data at its highest estimate. The provider's bill may differ.
+4. Under **Answers and spending**, set **Monthly cost limit (estimated)**. The default is 20 US dollars per device; 0 removes the limit. If a request is interrupted or its usage data is incomplete, Orbit may count the highest estimate. The provider's bill may differ.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: agent-collaboration-flow -->

@@ -240,9 +240,12 @@ export const DependencyGraph = component({
       begun = true;
       watch();
       hint(ground, life, root.current, {
-        at: target => target.matches(".orbit-dependency-graph-change:focus-visible")
-          ? target.querySelector<HTMLElement>(".orbit-dependency-graph-goal-title")
-          : byFinger() ? target.closest<HTMLElement>(".orbit-dependency-graph-goal-title") : null,
+        at: target => {
+          const fact = ".orbit-dependency-graph-fact", goal = ".orbit-dependency-graph-goal-title";
+          if (target.matches(".orbit-dependency-graph-item:focus-visible")) return [...target.querySelectorAll<HTMLElement>(fact)].find(cutWords) ?? null;
+          if (target.matches(".orbit-dependency-graph-change:focus-visible")) return target.querySelector<HTMLElement>(goal);
+          return target.closest<HTMLElement>(fact) ?? (byFinger() ? target.closest<HTMLElement>(goal) : null);
+        },
         text: cutWords,
       });
     }

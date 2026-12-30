@@ -4,17 +4,15 @@ English | [简体中文](board.zh-CN.md)
 
 The board shows the same tasks in **Today**, **List**, **Table**, and **Columns**. Choose the layout that fits what you are doing, then keep that arrangement as a saved view. For creating, editing, and archiving tasks, see [Keep track of tasks](tasks.md).
 
-On a wide board, hover over the magnifying glass to reveal the search box. Click it, tab to it, or press `/` to start typing. The box stays highlighted while a search is active. If the view name needs more room, the search box folds into the magnifying glass. **Filter**, **Display** and **Inbox** are icons; point at one, reach it by keyboard or hold it to see its name. Click or tap the glass to search across the whole toolbar. If the icon is hidden, open **More** and choose **Search tasks**.
-
-Type words from the task title, tags, or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box.
+To search, press `/` or select the magnifying glass at the top. If you don’t see it, open **More** and choose **Search tasks**. Type words from the task title, tags or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box. **Filter**, **Display** and **Inbox** are icons in the same bar; point at one, reach it by keyboard or hold it to see its name.
 
 ## Use the table
 
-Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 37 em, about 592 px at a text size of 16 px), and **Columns** shows one column at a time with the others as tabs above it. In the table, long names end in an ellipsis. With a pointer, use the margin beside a task to select it or fold its subtasks.
+Use **Table** to compare tasks side by side, one line for each. Run **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically, and **Columns** shows one column at a time with the others as tabs above it. With a pointer, use the margin beside a task to select it or fold its subtasks.
 
-Open **Display** to choose what appears under **Fields** and other display switches. Press **Add field** to show a hidden common field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. **Subtask levels** and **Compact rows** are switches in the upper part of **Display**, not under **Advanced settings**. The **Advanced settings** fold under **Fields** holds less-common field toggles (plus **Swimlane** in **Columns** where offered). **Reset display** clears your overrides for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** by default. You can add it back under **Fields**.
+Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down** and **Hide** beside an active one. The order applies across **Table**, **List** and **Columns**. Less common fields are under **Advanced settings** there, as is **Swimlane** for **Columns**. **Subtask levels** and **Compact rows** are switches in the upper part of **Display**. **Reset display** clears your changes for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** until you add it under **Fields**.
 
-Drag the line after any column header (including the title) left or right to resize it; the title stays in sight and the table scrolls sideways while other columns keep their width. Drag a field header left or right to reorder columns. With the keyboard on a column header, press Shift+ArrowLeft or Shift+ArrowRight to resize, Shift+Enter to fit the content, and Alt+ArrowLeft or Alt+ArrowRight to reorder.
+To resize a column, drag the line after its header. The title stays in sight and the table scrolls sideways. To reorder columns, drag a field header left or right. With the keyboard on a column header, press Shift+ArrowLeft or Shift+ArrowRight to resize, Shift+Enter to fit the content, and Alt+ArrowLeft or Alt+ArrowRight to reorder.
 
 ## Group, sort and order by hand
 
@@ -47,6 +45,6 @@ Use these keys on a computer (or a tablet with a physical keyboard) when focus i
 - On a focused task row, press `s` to change **Status**, `d` for **Due date**, or `p` for **Project**. Press `a` for **Agent** if you work alone and have agents.
 - Press `m` to open **Move to…**. Alt+ArrowUp and Alt+ArrowDown move a row among its siblings; the first press in an automatic order switches to **Manual order** and asks you to press again. Alt+ArrowLeft moves a row out one level, and Alt+ArrowRight nests it under the previous row (or moves a focused column header right in **Table**).
 - In **Table** and **Columns**, Shift+ArrowLeft and Shift+ArrowRight resize the focused column; Shift+Enter fits the column in **Table** or resets paired column widths in **Columns**.
-- Press Mod+Z (Cmd+Z on macOS, Ctrl+Z on Windows and Linux) to undo your last edit. In the trash view, press Escape to return to the task list.
+- Press Cmd+Z (Ctrl+Z on Windows and Linux) to undo your last edit. In the trash view, press Escape to return to the task list.
 
 Screen readers hear each row's level, position, group size, and every move warning or refusal notice shown on screen.

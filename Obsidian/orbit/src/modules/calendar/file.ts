@@ -2,12 +2,13 @@ import {
   exportCalendar, exportDialog, exportScopes, listDated,
   type ExportPlace, type ExportScope, type Listed,
 } from "../../contracts/calendar.ts";
+import { checkCreation } from "../../contracts/access.ts";
 import { listProjects, projectModule, projects } from "../../contracts/project.ts";
 import type { StoredRepeat } from "../../contracts/repeat.ts";
 import { saveAs, surroundings } from "../../contracts/services.ts";
 import {
   files, Refusal,
-  type Context, type Day, type Draw, type Files, type Key, type Of, type Reach, type Stay,
+  type Context, type Day, type Draw, type Key, type Of, type Reach, type Speaker, type Stay,
 } from "../../kernel/index.ts";
 import { Bindings } from "../../shared/points.ts";
 import { addDays, type Weekday } from "../../shared/day.ts";
@@ -149,10 +150,12 @@ export function exportFileName(scope: ExportScope, projectName?: string | null):
   return "orbit-calendar.ics";
 }
 
-export async function writeVaultFile(vault: Files, fileName: string, content: string): Promise<string> {
+async function writeVaultFile(context: Context, turn: Speaker, fileName: string, content: string): Promise<string> {
+  const vault = context.use(files, turn);
   const base = fileName.replace(/\.ics$/i, "");
   for (let n = 1; n <= MAX_VAULT_ATTEMPTS; n++) {
     const candidate = n === 1 ? base + ".ics" : base + " " + n + ".ics";
+    checkCreation(context, candidate, turn.by);
     if (await vault.write(candidate, null, content)) return candidate;
   }
   throw new Refusal("not-written", exportCalendar.refuses!["not-written"]!);
@@ -225,8 +228,7 @@ export function calendarExporter(context: Context, dates: Dates) {
         };
       }
 
-      const vault = context.use(files, turn);
-      const vaultPath = await writeVaultFile(vault, fileName, ics);
+      const vaultPath = await writeVaultFile(context, turn, fileName, ics);
       return {
         saved: true,
         place: "vault" satisfies ExportPlace,

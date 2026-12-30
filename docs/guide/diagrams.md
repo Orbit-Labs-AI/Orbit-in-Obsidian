@@ -14,7 +14,7 @@ flowchart LR
   B --> D[Blocked]:::crit --> E[Later]:::muted
 ```
 
-Use `accent` for the theme color, `ok` for green, `warn` for yellow, `crit` for red and `muted` for a dashed gray outline. Data series use eight colors.
+Use `accent` for the theme color, `ok` for green, `warn` for yellow, `crit` for red and `muted` for a dashed gray outline.
 
 In **Writing and export**, open **Advanced settings**, then **Diagrams**. **Use Orbit theme for diagrams** follows light and dark themes. Turn it off for each diagram’s default colors. You can also set **Diagram full-size button** and, where available, **Scale diagrams to fit width**. The arrow beside a setting restores its default. Diagrams redraw automatically. To refresh all open diagrams without changing these settings, press **Redraw**.
 
@@ -48,7 +48,7 @@ Set `agent` to `top`, `all` or `none`. The last hides agent folders, so you can�
 
 ## Enlarge and copy
 
-Tap a diagram to enlarge it. The window uses its title or the heading above it. Drag to pan. Zoom from 10% to 800% with the wheel, a pinch, the buttons or `+` and `-`. Press `0` to fit or `1` for actual size. Press the scale or double-click the diagram to switch between them. On a phone, drag with one finger, pinch or use the bottom controls.
+Tap a diagram to enlarge it. The window uses its title or the heading above it. Drag to pan. Zoom with the wheel, a pinch, the buttons or `+` and `-`. Press `0` to fit or `1` for actual size; pressing the scale or double-clicking the diagram switches between the two. On a phone, drag with one finger, pinch or use the bottom controls.
 
 Choose **Copy image** or **Save image**. On a computer, point at the diagram in the note for **Copy image** and the enlarge button. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian’s image menu converts it to PNG.
 
