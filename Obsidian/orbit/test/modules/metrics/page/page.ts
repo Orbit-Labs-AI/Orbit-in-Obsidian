@@ -50,7 +50,7 @@ export async function start() {
   const today = localDay(Date.now()) as Day, ago = (days: number) => addDays(today, -days) as Day, place = document.querySelector<HTMLElement>("#place")!, questions: Asked[] = [], off = (asked.get("off") ?? "").split(",");
   const vaults: Readonly<Record<string, Vault>> = {
     year: { since: ago(420), history: "read" }, first: { since: today }, empty: { since: ago(420), empty: true }, half: { since: ago(20), missing: [ago(9), ago(8)] },
-    old: { since: ago(200), estimated: Array.from({ length: 90 }, (_, at) => ago(290 - at)) }, failed: { since: ago(45), history: "failed" },
+    old: { since: ago(200), estimated: Array.from({ length: 90 }, (_, at) => ago(290 - at)) }, failed: { since: ago(45), history: "failed" }, "no-git": { since: ago(45), history: "none" },
   };
   let vault = vaults[asked.get("vault") ?? "year"]!, broken = false, shown: AbortController | undefined, look: unknown = JSON.parse(asked.get("look") ?? "null") ?? undefined, orbit!: Orbit, asking = new Set<() => void>(), recount = () => {};
   const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined;

@@ -41,6 +41,7 @@ export const updateCheckbox = operation({
   what: { zh: "只改一个普通复选框的勾选或文字。重复项交给 Tasks 插件。", en: "Tick or reword one plain checkbox. The Tasks plugin alone handles repetition." },
   input: shape({ file, at, position: maybe(position), ticked: maybe(flag()), words: maybe(text(2_000)) }),
   says: ({ file, words }, language, name) => (language === "zh" ? "修改复选框：" : "Change a checkbox in ") + name(file) + (words ? ": " + words : ""),
+  saysField: "words",
 });
 const task = key("task");
 export const writeLine = operation({

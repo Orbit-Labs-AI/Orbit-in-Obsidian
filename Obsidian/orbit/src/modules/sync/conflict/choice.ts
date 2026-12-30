@@ -4,7 +4,7 @@ import {
 } from "../../../contracts/conflict.ts";
 import type { ManagedNotes } from "../../../contracts/docmodel.ts";
 import { accessReads, type AccessReads } from "../../../contracts/access.ts";
-import { transferGuard, type Guard } from "../../../contracts/guard.ts";
+import { askingAgain, livePrivacy, transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type Reach, type Values } from "../../../kernel/index.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { canonical } from "../../../shared/old.ts";
@@ -45,8 +45,13 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
     };
     const inspectFile = async (name: string) => {
       check();
-      const privacy = rule.privacy(name);
-      if (privacy === "unknown" || !personal && privacy !== "shared") throw denied();
+      let privacy = rule.privacy(name);
+      if (privacy === "unknown") {
+        privacy = await livePrivacy(rule, name, eye.signal);
+        check();
+      }
+      if (privacy === "unknown") throw new Refusal("denied", askingAgain(conflictHelp.denied));
+      if (!personal && privacy !== "shared") throw denied();
       const file = await files.inspect(name, eye.by, eye.signal);
       if (file.bytes && await checksum(file.bytes) !== file.sum) throw stale();
       check();

@@ -1,5 +1,6 @@
 import { watchItems } from "../../shared/points.ts";
-import { counted, written, type Counted, type CountedSource, type Metric, type Standing } from "../../contracts/metrics.ts";
+import { counted, written, type Counted, type CountedSource, type Metric, type MetricId, type Standing } from "../../contracts/metrics.ts";
+import { metricCatalog } from "./catalog.ts";
 import { Refusal, type Context, type Day, type Eye, type Item } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 
@@ -29,6 +30,17 @@ export class Sources {
 
   async definitions() {
     return (await this.metrics()).map(({ id, name, unit, how, now = false }) => ({ metric: id, name, unit: { zh: unit.zh, en: unit.en }, how, now }));
+  }
+
+  /** The 36 standard definitions, declared once in the dictionary. */
+  async catalog() {
+    return metricCatalog;
+  }
+
+  /** Whether a module that is switched on still tells this number. A module that is off takes its numbers along. */
+  async provides(metric: MetricId): Promise<boolean> {
+    await this.#sources.ready;
+    return written.some(one => one.id === metric) || this.#sources.now.some(item => item.data.metrics.some(one => one.id === metric));
   }
 
   /** All that was done, and how things stand. A source that can't be read is named, and the others stay. */

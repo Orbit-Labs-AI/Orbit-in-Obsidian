@@ -1,7 +1,7 @@
 import { conclude, createDecision, decisionModule, decisions, getDecision, objectToDecision, propose, reword, startVote, vote, type DecisionKey } from "../../../../src/contracts/decision.ts";
 import { openItem } from "../../../../src/contracts/detail.ts";
 import { fields, type FieldsService } from "../../../../src/contracts/editor.ts";
-import { identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
+import { identityReads, members, type IdentityReads, type Member, type Members } from "../../../../src/contracts/identity.ts";
 import { createTask, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { contract, give, implement, offer, Orbit, type Disk, type Module, type Of } from "../../../../src/kernel/index.ts";
 import { screens, state } from "../../../../src/ui/index.ts";
@@ -35,9 +35,13 @@ export async function start() {
     const of = contract({ id: "names", name: { zh: "姓名", en: "Names" }, gives: [give(identityReads, { id: "names.reads", feature: "identity.me", data: {} })] });
     const byline: IdentityReads["byline"] = ({ by }) => ({ you: by?.person === person, name: NAMES[by?.person ?? ""] ?? "", person: (by?.person ?? null) as never, agent: null, sure: "known" });
     const names: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "names.reads": { byline, here: () => ({ device: null, called: "" }), mine: () => [person], places: () => [], localAgents: () => [] } as unknown as IdentityReads } })) }) };
+    const list: readonly Member[] = Object.entries(NAMES).map(([key, name], hue) => ({ key, name, also: [], ids: [key], hue, me: false, left: false, stands: "confirmed" }));
+    const everyone: Members = { list: () => list, of: id => list.find(one => one.ids.includes(id)) ?? null, groups: () => [], folder: () => null };
+    const rosterOf = contract({ id: "roster", name: { zh: "名单", en: "Roster" }, points: [members], gives: [give(members, { id: "roster.members", feature: "identity.members", data: {} })] });
+    const roster: Module = { of: rosterOf, load: async () => ({ default: implement(rosterOf, () => ({ gives: { "roster.members": everyone } })) }) };
     const base = kernel();
     const orbit: Orbit = await Orbit.open({ ...base, disk, privacy: { tell() {} }, clock: { ...base.clock, now: () => Date.now() + ahead, woke: (run, signal) => { wakes.add(run); signal.addEventListener("abort", () => wakes.delete(run), { once: true }); } } },
-      [...modules, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") }, names], {
+      [...modules, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") }, names, roster], {
         person, language: host.language.value, workspace: { kind: team ? "team" : "solo", name: "Press" },
         services: [
           offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }),
