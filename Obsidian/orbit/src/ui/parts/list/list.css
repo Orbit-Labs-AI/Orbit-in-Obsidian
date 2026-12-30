@@ -347,17 +347,19 @@
   }
 
   @media (hover: hover) {
-    @container orbit (inline-size >= 510px) {
-      .orbit-page-body .orbit-list[data-picks],
-      .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
-        --orbit-pick: 0px;
-      }
+    .orbit-page-body .orbit-list[data-picks],
+    .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
+      --orbit-pick: 0px;
+    }
 
-      .orbit-page-body .orbit-list .orbit-stem-pick {
-        inset-inline-start: -32px;
-        inline-size: 14px;
-        block-size: 14px;
-      }
+    .orbit-page-body .orbit-list .orbit-stem-pick {
+      inset-inline-start: calc(-1 * var(--orbit-page-edge));
+      inline-size: 14px;
+      block-size: 14px;
+    }
+
+    .orbit-page:has(.orbit-list[data-folds][data-picks]) {
+      --orbit-page-edge: 32px;
     }
 
     .orbit-list-counts > .orbit-button {

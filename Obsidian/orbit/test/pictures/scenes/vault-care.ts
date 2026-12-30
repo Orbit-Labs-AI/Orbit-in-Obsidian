@@ -1,11 +1,10 @@
-import { checkPageEnd, closeModals, DIALOG, openSettingsPage, pageRows, snapClip, untilLong, type Rect, type Stage } from "../kit.ts";
+import { checkPageEnd, closeModals, DIALOG, openSettingsPage, pageRows, snapBox, snapClip, stationRepository, untilLong, type Rect, type Stage } from "../kit.ts";
 import { targetOf } from "../plates.ts";
 import { paths, gatherSolo } from "../story.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const BOARD_VIEW = '.workspace-leaf-content[data-type="orbit-board.main"] .view-content';
-const LOGS_VIEW = '.workspace-leaf-content[data-type="orbit-logs.page"] .view-content';
 const SETTINGS_ROOT = ".modal.mod-settings";
 
 async function capture(stage: Stage, pane: string, rect: Rect, rootSelector: string): Promise<void> {
@@ -31,6 +30,7 @@ async function trashAndTransfer(stage: Stage, count: number): Promise<void> {
     const fold = dialog.querySelector<HTMLElement>('[data-fold="plugins"]')!;
     if (fold.getAttribute("aria-expanded") !== "true") fold.click();
   }, width, minimum);
+  await stage.hand.until("running sync shown in switch dialog", () => /新版同步正在运行|Orbit sync is running/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
   await stage.hand.until("legacy plugin details", () => {
     const fold = document.querySelector<HTMLElement>('.orbit-dialog [data-fold="plugins"][aria-expanded="true"]');
     return !!document.getElementById(fold?.getAttribute("aria-controls") ?? "")?.querySelector("dd");
@@ -50,17 +50,9 @@ async function trashAndTransfer(stage: Stage, count: number): Promise<void> {
   await capture(stage, "trash", trash, BOARD_VIEW);
 }
 
-async function maintenanceAndLogs(stage: Stage): Promise<void> {
-  const { width, height } = targetOf("vault-care", "diagnostics");
+async function maintenanceAndArchive(stage: Stage, path: string): Promise<void> {
+  const { width } = targetOf("vault-care", "archive");
   await stage.bare();
-  await stage.size(820, 1200);
-  await stage.command("orbit:logs.open");
-  await untilLong(stage, "log entries", () => stage.hand.run((sel: string) =>
-    document.querySelectorAll(sel + ' [role="row"][data-id]').length >= 10, LOGS_VIEW), 25_000);
-  await stage.quiet();
-  await stage.fit(LOGS_VIEW, width, height);
-  const logs = await pageRows(stage, LOGS_VIEW);
-
   await stage.size(820, 1200);
   await openSettingsPage(stage, ["maintenance"]);
   await stage.hand.until("maintenance actions", () => !!document.querySelector(".modal.mod-settings .orbit-settings-advanced"));
@@ -73,17 +65,10 @@ async function maintenanceAndLogs(stage: Stage): Promise<void> {
     content.scrollTop = 0;
     const group = content.querySelector<HTMLElement>(".setting-page-content .orbit-settings:not(.orbit-settings-plain, .orbit-settings-advanced)");
     if (!group?.querySelector("button")) throw new Error("missing maintenance actions");
-    return { bottom: group.getBoundingClientRect().bottom - content.getBoundingClientRect().top, padding: parseFloat(getComputedStyle(content).paddingTop) };
+    return group.getBoundingClientRect().bottom - content.getBoundingClientRect().top;
   }, width);
 
-  const last = logs.rows.filter(row => row.bottom + logs.inset <= settings.bottom + 0.5).at(-1);
-  if (!last) throw new Error("no complete log entry beside maintenance");
-  const spare = Math.round(settings.bottom) - Math.round(last.bottom + logs.inset);
-  const trim = spare <= settings.padding / 2 ? spare : 0;
-  const common = Math.round(settings.bottom) - trim;
-  await stage.hand.run((pad: number) => {
-    document.querySelector<HTMLElement>(".modal.mod-settings .vertical-tab-content")!.style.paddingTop = pad + "px";
-  }, settings.padding - trim);
+  const common = Math.ceil(settings);
   await stage.still();
   const content = await stage.rect(SETTINGS_ROOT + " .vertical-tab-content");
   await stage.hand.run((edge: number) => {
@@ -95,15 +80,29 @@ async function maintenanceAndLogs(stage: Stage): Promise<void> {
   await capture(stage, "maintenance", { ...content, height: common }, SETTINGS_ROOT);
   await closeModals(stage);
 
-  const rect = await stage.fit(LOGS_VIEW, width, common);
-  const fitted = await pageRows(stage, LOGS_VIEW);
-  const shown = fitted.rows.slice(0, 11).filter(row => row.bottom <= fitted.end + 0.5).at(-1);
-  if (!shown) throw new Error("no whole log rows in the final window");
-  await stage.hand.run((selector: string, height: number) => {
-    document.querySelector<HTMLElement>(selector + " .orbit-page-body")!.style.maxHeight = height + "px";
-  }, LOGS_VIEW, shown.bottom - fitted.top);
-  await checkPageEnd(stage, LOGS_VIEW, shown.id);
-  await capture(stage, "diagnostics", rect, LOGS_VIEW);
+  const impact = await stage.call("lifecycle.impact", { action: "archive", path });
+  if (!impact.records.length) throw new Error("no tasks linked to the report in the archive preview");
+  await stage.call("lifecycle.open", { action: "archive", path });
+  await stage.hand.until("archive includes the linked tasks", () => !!document.querySelector('.orbit-dialog [data-fold="along"]'));
+  await stage.hand.run(() => {
+    const fold = document.querySelector<HTMLElement>('.orbit-dialog [data-fold="along"]')!;
+    if (fold.getAttribute("aria-expanded") !== "true") fold.click();
+  });
+  await stage.hand.until("task choices visible", () => document.querySelectorAll('.orbit-dialog [role="checkbox"], .orbit-dialog input[type="checkbox"], .orbit-dialog .orbit-checkbox').length >= 3);
+  const archive = await snapBox(stage, "vault-care", "archive", DIALOG, common);
+  if (archive.height !== common || archive.cutY || archive.notices) throw new Error("archive preview does not fit " + JSON.stringify({ common, archive }));
+  await closeModals(stage);
+}
+
+async function confirmSync(stage: Stage, note: string): Promise<void> {
+  const { vault, root } = stage.session;
+  const { git } = await stationRepository(stage, root);
+  await git(vault, ["add", "--", note]);
+  await git(vault, ["commit", "-qm", stage.say("秋季报告", "Autumn report")], "2026-11-18T09:12:00+0800");
+  await git(vault, ["push", "-qu", "origin", "main"]);
+  await stage.call("config.update", { for: "device", set: { "sync.git": true } });
+  await stage.call("sync.now", {});
+  await untilLong(stage, "Orbit confirms sync", async () => (await stage.call("transfer.inspect")).carrierRunning);
 }
 
 export default async function vaultCare(stage: Stage): Promise<void> {
@@ -120,15 +119,15 @@ export default async function vaultCare(stage: Stage): Promise<void> {
     about: tell("11 月 27 日前交给保护区。", "Due at the reserve office on 27 November."),
     folders: [at.home],
   });
-  await stage.at("2026-10-20T10:00:00");
-  const water = await mkTask(tell("核对水样", "Test water"), "2026-11-20");
-  const chart = await mkTask(tell("画密度图", "Plot density"), "2026-11-20");
-  await stage.at("2026-10-21T11:00:00");
-  const finishA = await mkTask(tell("录入 10 月计数", "Enter Oct counts"), "2026-11-15");
-  const battery = await mkTask(tell("换 C3 电池", "Fit C3 battery"), "2026-11-19");
-  const finishB = await mkTask(tell("校准探头", "Check probe"), "2026-11-16");
-  await stage.at("2026-10-22T09:30:00");
-  await stage.call("task.update", { tasks: [water], status: "in-progress" });
+  const { file } = await stage.call("document.ensure-key", { path: at.report });
+  const tasks = [
+    tell("重数 B2 的 7 个样方", "Recount B2 quadrats"),
+    tell("核对水温和盐度", "Check water data"),
+    tell("画密度图", "Plot density"),
+    tell("写方法", "Write methods"),
+    tell("交秋季报告", "Submit the report"),
+  ];
+  for (const title of tasks) await stage.call("task.create", { title, files: [file], due: "2026-11-27" });
 
   const dels = [
     { title: tell("誊抄 9 月盐度原始表", "Transcribe September salinity sheet"), status: "open", at: "2026-10-29T15:30:00" },
@@ -146,28 +145,8 @@ export default async function vaultCare(stage: Stage): Promise<void> {
     await stage.call("task.delete", { tasks: [k] }, await rev(k));
   }
 
-  const logSteps: Array<[string, () => Promise<unknown>]> = [
-    ["2026-11-18T08:15:00", () => stage.call("cite.create-reference", { kind: "article", label: "paine1981", title: "Intertidal Landscapes: Disturbance and the Dynamics of Pattern", authors: [{ family: "Paine", given: "R. T." }, { family: "Levin", given: "Simon A." }], issued: "1981", container: "Ecological Monographs", volume: "51", issue: "2", pages: "145-178", doi: "10.2307/2937261" })],
-    ["2026-11-18T08:23:00", () => stage.agent("task.create", { title: tell("整理 17 张大风光斑照片", "Sort the 17 gale bare-patch photographs"), due: "2026-11-19" }, "")],
-    ["2026-11-18T08:31:00", () => stage.call("project.create", { name: tell("冬季补测准备", "Winter resurvey preparation"), about: tell("十二月大潮前完成。", "Finish before the December spring tide.") })],
-    ["2026-11-18T08:39:00", () => stage.call("task.update", { tasks: [chart], set: { due: "2026-11-23", priority: "high" } })],
-    ["2026-11-18T08:47:00", () => stage.agent("task.create", { title: tell("查 11 月潮汐", "Check Nov tides"), due: "2026-11-22" }, "")],
-    ["2026-11-18T08:55:00", async () => stage.agent("task.update", { tasks: [battery], status: "in-progress" }, await rev(battery))],
-    ["2026-11-18T09:04:00", () => stage.call("decision.create", { question: tell("要提前复测吗？", "Recount early?"), options: [{ words: tell("下一个大潮复测", "Recount on the next spring tide") }, { words: tell("等十二月船期", "Wait for the December boat") }] })],
-    ["2026-11-18T09:12:00", async () => stage.call("task.finish", { tasks: [finishA] }, await rev(finishA))],
-    ["2026-11-18T09:21:00", () => stage.agent("cite.create-reference", { kind: "report", label: "coast2025", title: tell("断面规范", "Field guide"), authors: [{ whole: tell("近岸生态监测中心", "Coastal Ecology Centre") }], issued: "2025" }, "")],
-    ["2026-11-18T09:29:00", () => stage.call("task.update", { tasks: [water], set: { estimate: 2 } })],
-    ["2026-11-18T09:38:00", async () => stage.call("task.finish", { tasks: [finishB] }, await rev(finishB))],
-    ["2026-11-18T09:47:00", () => stage.agent("task.create", { title: tell("发送日程", "Send survey dates"), due: "2026-11-24" }, "")],
-    ["2026-11-18T09:56:00", () => stage.agent("cite.create-reference", { kind: "report", label: "map2026", title: tell("B2 样方图", "B2 plot map"), authors: [{ whole: tell("潮间带观测站", "Intertidal station") }], issued: "2026" }, "")],
-    ["2026-11-18T10:06:00", () => stage.call("decision.create", { question: tell("加测 A3 吗？", "Include A3?"), options: [{ words: tell("加测 A3 泥滩", "Add A3 mudflat") }, { words: tell("保持三个断面", "Keep three transects") }] })],
-    ["2026-11-18T10:15:00", async () => stage.agent("task.update", { tasks: [chart], status: "in-progress" }, await rev(chart))],
-  ];
-  for (const [t, fn] of logSteps) {
-    await stage.at(t);
-    await fn();
-  }
   await stage.at("2026-11-18T10:24:00");
+  await confirmSync(stage, at.report);
 
   await closeModals(stage);
   await stage.call("board.open", { view: { layout: "list" } });
@@ -204,7 +183,8 @@ export default async function vaultCare(stage: Stage): Promise<void> {
   await stage.hand.run(async () => { await (window as any).app.plugins.loadManifests(); });
   try {
     await trashAndTransfer(stage, dels.length);
-    await maintenanceAndLogs(stage);
+    await stage.call("config.update", { for: "device", set: { "sync.git": false } });
+    await maintenanceAndArchive(stage, at.report);
   } finally {
     await writeFile(join(stage.session.vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"]));
     for (const [id] of legacy) await rm(join(pluginsDir, id), { recursive: true, force: true });

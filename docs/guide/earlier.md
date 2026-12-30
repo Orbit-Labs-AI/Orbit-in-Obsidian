@@ -4,7 +4,7 @@ English | [简体中文](earlier.zh-CN.md)
 
 Switch plugins on a computer. Phones and tablets can show the checks but cannot change the plugin list. Back up the test vault outside sync and plan to switch all its devices on the same day.
 
-The steps below are for a vault that only you used. A vault that several people shared through the earlier plugins cannot be taken over yet: install Orbit freshly on every computer and begin anew.
+The steps below are for a vault that only you used. A vault that several people shared through the earlier plugins cannot be taken over yet. Stay with those plugins until a later version can do it, or install Orbit freshly on every computer and begin anew.
 
 ## Before you change over
 
@@ -13,7 +13,7 @@ Before opening its views or writing records, Orbit checks which plugins are enab
 Orbit cannot migrate the earliest Personal release or installations identified by `orbit-service`, `orbit-core-service`, `Orbit/store-v1.json` or `.orbit-personal-v1`.
 
 1. Select **Orbit is asleep. Check the switch** in the status bar to open **Switch Orbit plugins**. On a phone, use the persistent notice. If Orbit is already running, use **Review legacy plugins** in the command palette.
-2. Open **Details**. Check **Legacy edition**, **Settings and drafts**, sync methods and devices awaiting an update. If someone else must switch first, the dialog tells you who.
+2. Expand the row showing the number of legacy plugins. Check **Legacy edition**, **Settings and drafts** and the sync methods. If other devices still need an update, check the device list. The dialog names anyone who must switch first.
 3. Keep `community-plugins.json` local to each computer. Don’t commit the list to Git. In Obsidian Sync, turn off “Active community plugin list” and check how “Installed community plugins” is set.
 4. Save all edits, send pending changes and wait for sync to finish. If Orbit cannot read an older format yet or reports a sync problem, keep using the old plugins.
 5. When the checks pass, choose **Switch and reload**. This turns off the earlier Orbit plugins and Obsidian Git on this computer, then reloads Obsidian. The old plugins stay installed.
@@ -22,8 +22,8 @@ Orbit cannot migrate the earliest Personal release or installations identified b
 
 After the switch, run **Review legacy plugins** again.
 
-1. Choose **Check only**, check the counts, then **Import records**. Use **Stop import** to pause. Repeating the import skips duplicates and keeps both versions of conflicting records.
-2. Choose **Import old drafts on this device** to recover missing comment, reply and personal drafts for this account. Orbit won’t overwrite newer drafts, bring back deleted ones or send queued items. The window lists settings, layouts, tabs and unsent items left in the old files.
+1. If Orbit finds a supported legacy store, choose **Check only**, check the counts, then choose **Import records**. Use **Stop import** to pause. Repeating the import skips duplicates and keeps both versions of conflicting records.
+2. If available, choose **Import old drafts on this device** to recover missing comment, reply and personal drafts for this account. Orbit won’t overwrite newer drafts, bring back deleted ones or send queued items. The window lists settings, layouts, tabs and unsent items left in the old files.
 
 Orbit copies the records it recognizes from `Orbit/` to `Orbit-Ob/` once. The originals and unrelated notes stay in place. It reports conflicts and keeps both copies.
 
@@ -38,7 +38,7 @@ If you import a shared note on more than one device, keep it at the same path un
 
 ## What needs you
 
-In **Details**, check shortcuts without a matching command and any clashes. Orbit shows where an action moved when known, which command ID is affected and whether shortcuts will be combined or kept.
+If a row shows how many shortcuts need to be set again, expand it to check for missing commands and conflicts. Orbit shows where an action moved when known, which command ID is affected and whether shortcuts will be combined or kept.
 
 After checking or importing, open **Needs review**. Find unreadable or conflicting entries by path and line. Choose **Reviewed, leave unchanged** to dismiss one without changing its file.
 

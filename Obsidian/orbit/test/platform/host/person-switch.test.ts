@@ -913,7 +913,7 @@ test("rule 8: storage loss requires an explicit choice even with one solo author
   solo1Profile.rows.clear();
   const recovered1 = await openSeat(t, solo1Adapter, ipad);
   assert.equal(recovered1.orbit.person, "unclaimed", "A sole author is not proof of who is here");
-  assert.ok(recovered1.said.some(line => line.includes("Local drafts may be missing")));
+  assert.deepEqual(recovered1.said.filter(line => line.includes("Local drafts may be missing")), [], "the question itself says it, and no notice beside it");
   assert.equal(await recovered1.listNotes(), "Solo task 1");
   assert.deepEqual(recovered1.pending?.candidates.map(person => person.id), [ada1Id]);
   assert.equal([...solo1Profile.rows.keys()].some(k => !k.startsWith("folders/")), false);
@@ -991,7 +991,7 @@ test("rule 8: storage loss requires an explicit choice even with one solo author
   await assert.rejects(unclaimedTeam.change({ kind: "signIn", name: "ada" }), /Choose who you are/);
   assert.equal(askedTeam.candidates[0]!.id, "ada", "Named most-recent team author stands first as default choice");
   assert.equal(askedTeam.candidates[0]!.name, "Ada Team");
-  assert.ok(unclaimedTeam.said.some(line => line.includes("Local drafts may be missing")));
+  assert.deepEqual(unclaimedTeam.said.filter(line => line.includes("Local drafts may be missing")), [], "the question itself says it, and no notice beside it");
   assert.equal(await unclaimedTeam.listNotes(), "Team task by Ada");
   await assert.rejects(
     async () => { await unclaimedTeam.orbit.me.call(writeNote, { title: "Blocked before answer", secret: false }, { press: unclaimedTeam.orbit.press() }); },

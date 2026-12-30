@@ -4,13 +4,13 @@ English | [简体中文](board.zh-CN.md)
 
 The board shows the same tasks in **Today**, **List**, **Table**, and **Columns**. Choose the layout that fits what you are doing, then keep that arrangement as a saved view. For creating, editing, and archiving tasks, see [Keep track of tasks](tasks.md).
 
-To search, press `/` or select the magnifying glass at the top. If you don’t see it, open **More** and choose **Search tasks**. Type words from the task title, tags or project. Only tasks matching every word remain. Press Escape to clear the search, then Escape again to leave the box. **Filter**, **Display** and **Inbox** are icons in the same bar; point at one, reach it by keyboard or hold it to see its name.
+To search, press `/` or select the magnifying glass at the top. If you don’t see it, open **More** and choose **Search tasks**. Type words from the task title, tags or project. Only tasks matching every word remain. Use the cross in the search field or press Escape to clear the words. Repeat to close the field. **Filter**, **Display** and **Inbox** are icons in the same bar; point at one, reach it by keyboard or hold it to see its name.
 
 ## Use the table
 
 Use **Table** to compare tasks side by side, one line for each. Run **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically, and **Columns** shows one column at a time with the others as tabs above it. With a pointer, use the margin beside a task to select it or fold its subtasks.
 
-Open **Display** to choose what appears under **Fields**. Press **Add field** to show a hidden field, or use **Move up**, **Move down** and **Hide** beside an active one. The order applies across **Table**, **List** and **Columns**. Less common fields are under **Advanced settings** there, as is **Swimlane** for **Columns**. **Subtask levels** and **Compact rows** are switches in the upper part of **Display**. **Reset display** clears your changes for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** until you add it under **Fields**.
+Open **Display**. Under **Add field**, choose a field by name to show it. Use **Move up**, **Move down** and **Hide** beside a visible field to change the layout. The order applies across **Table**, **List** and **Columns**. Less common fields are under **Advanced settings** there, as is **Swimlane** for **Columns**. **Subtask levels** and **Compact rows** are switches in the upper part of **Display**. **Reset display** clears your changes for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** until you add it under **Fields**.
 
 To resize a column, drag the line after its header. The title stays in sight and the table scrolls sideways. To reorder columns, drag a field header left or right. With the keyboard on a column header, press Shift+ArrowLeft or Shift+ArrowRight to resize, Shift+Enter to fit the content, and Alt+ArrowLeft or Alt+ArrowRight to reorder.
 

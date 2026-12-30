@@ -83,7 +83,7 @@ export class DesktopGuard implements GuardGit {
     if (!source || !head) throw new GitError("not-repository");
     const revision = source.revision;
     if (head === this.#last?.head && revision === this.#last.revision) return this.#last;
-    const ledger = await repo.signing.ledger(head, signal);
+    const ledger = await repo.signing.ledger(head, signal, source.readRoster);
     const team = await source.inspect(ledger);
     if (source !== this.#source || revision !== source.revision || !tip && head !== await repo.head(signal)) throw new GitError("cancelled");
     return this.#last = { head, revision, team };

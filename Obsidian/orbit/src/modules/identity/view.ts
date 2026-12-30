@@ -51,6 +51,7 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
+import { localDay, stampText } from "../../shared/day.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
 import { joining } from "./team/join/view.ts";
 import { W as joinWords } from "./team/join/words.ts";
@@ -91,6 +92,12 @@ const dayLabel = (day: string, nowMs: number): Words => {
     year !== currentYear ? `${year}年${month}月${date}日` : `${month}月${date}日`,
     year !== currentYear ? `${date} ${MONTHS_EN[month - 1]} ${year}` : `${date} ${MONTHS_EN[month - 1]}`,
   ];
+};
+
+/** The name that an act which doesn't count gives to its own author: his word, and nobody's proof. */
+const saidName = ({ do: changes }: Unconfirmed["act"]): string | undefined => {
+  const name = changes.map(({ set }) => set["name"]).find(value => typeof value === "string")?.trim();
+  return name && !isOpaqueId(name) ? name : undefined;
 };
 
 const sourceOf = (input: unknown): Source | null =>
@@ -453,8 +460,9 @@ const IdentityPage = component(
           page.otherDevices.map(line => lineOf(line, info, page.leads))),
         (unconfirmed?.read() ?? []).length > 0 && h(SettingGroup, { key: "unconfirmed", name: W.unconfirmed },
           (unconfirmed?.read() ?? []).map(({ act, reason, signer }) => {
-            const who = team?.members.of(act.by.person)?.name ?? act.by.person;
-            const at = Number.isNaN(Date.parse(act.at)) ? act.at : new Date(act.at).toISOString().slice(0, 16).replace("T", " ");
+            const member = team?.members.of(act.by.person), said = member?.name || (act.op === "identity.join" ? saidName(act) : undefined);
+            const who = !said ? W.unconfirmedSomeone : member?.stands === "confirmed" ? asWritten(said) : fill(W.unconfirmedSaid, { name: said });
+            const today = localDay(nowMs), at: Words = [stampText(act.at, "zh", today), stampText(act.at, "en", today)];
             const kind = act.op === "review.approve" ? W.unconfirmedApprove
               : act.op === "review.send-back" ? W.unconfirmedSendBack
                 : act.op === "decision.vote" || act.op === "decision.withdraw-vote" ? W.unconfirmedBallot
@@ -467,7 +475,7 @@ const IdentityPage = component(
                               : W.unconfirmedOther;
             return h(SettingItemRow, {
               key: "unconfirmed:" + act.act, id: "unconfirmed:" + act.act, icon: "shield-check", name: kind,
-              beside: fill(W.unconfirmedWho, { who: asWritten(who), at }),
+              beside: fill(W.unconfirmedWho, { who, at }),
               notes: [reason === "signature" ? W.unconfirmedSignature : W.unconfirmedDevice],
             }, reason === "device" && signer ? h(ActionRow, { label: W.unconfirmed },
               h(Button, { label: W.unconfirmedDeviceLink, tone: "quiet", onPress: async () => { await stay.call(openIdentity, { source: signer }); } })) : null);

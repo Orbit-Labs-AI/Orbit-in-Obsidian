@@ -6,7 +6,7 @@ The dependency graph arranges your open tasks into the way to one goal, so you s
 
 ## Read the map
 
-Run **Open the dependency graph** from the command palette, or open the board with **Open the board** and switch to **Dependency graph**. If no tasks are connected yet, the empty view offers **Show the list**.
+Run **Open the dependency graph** from the command palette, or open the board with **Open the board** and switch to **Dependency graph**. With no tasks, type the first title and press Enter. If you have tasks but no links yet, choose **Show the list** to [add a prerequisite](tasks.md).
 
 Tasks run from left to right: what can start now stands at the left, the goal at the right. Each column is one step, and tasks that can move forward together share a column. A parent task on the way is one card with the number of its open subtasks; open it to go one level down, and press the parent name above the heading to return. Three or more parallel tasks with the same prerequisites that lead straight to the goal share one card with their count.
 
@@ -24,7 +24,7 @@ If you ask an agent what to do next, it answers from the same map: the tasks tha
 
 Select a card to open its explanation beside the map (or below it in a narrower window). It names what the task waits for, including prerequisites inherited through a parent task, when a future start date holds it back, and which tasks wait for it directly or wait for its subtasks.
 
-Open **Step, impact and goal** to read its step number, how many tasks wait for it directly, how many become ready at once, how many open tasks it affects in the end, where the chain begins, which parent task it belongs to, and which goal it leads to. Press **Open task** to edit it, or **Open subtasks** on a collapsed parent card to step inside. Press **Close the explanation** to dismiss the panel.
+Press the step number at the bottom of the explanation to see how many tasks wait for it directly, how many become ready at once, how many open tasks it affects in the end, where the chain begins, which parent task it belongs to, and which goal it leads to. Press **Open task** to edit it, or **Open subtasks** on a collapsed parent card to step inside. Press **Close the explanation** to dismiss the panel.
 
 ## See which chain decides the end
 

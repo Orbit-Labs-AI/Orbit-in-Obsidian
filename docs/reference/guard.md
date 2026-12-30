@@ -782,7 +782,7 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `obsidianSync` | `object` | Yes | — |
 | `none` | `object` | Yes | — |
 | `held` | `array<object> (<= 200)` | Yes | — |
-| `counts` | `array<object> (<= 15)` | Yes | — |
+| `counts` | `array<object> (<= 16)` | Yes | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 
@@ -815,6 +815,7 @@ No input.
 | `verified` | `boolean \| null` | Yes | — |
 | `administrator` | `string (<= 120) \| null` | Yes | Person ID or confirmed GitHub login |
 | `canBegin` | `boolean` | No | — |
+| `waitingForRoster` | `enum: team \| takeover` | No | — |
 | `founders` | `array<string (<= 120)> (<= 100)` | No | — |
 | `maintains` | `boolean \| null` | Yes | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | Yes | — |

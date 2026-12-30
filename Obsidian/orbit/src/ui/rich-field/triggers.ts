@@ -41,6 +41,7 @@ interface Place {
   readonly at: Pick<Asking, "where" | "note" | "sends" | "asksAgents">;
   readonly main: EditorView;
   readonly signal?: AbortSignal;
+  deferred?: Promise<Row[]>;
 }
 
 const fallbackTriggers = new WeakMap<App, Triggers>();
@@ -249,7 +250,8 @@ export class Triggers extends EditorSuggest<Row> {
   readonly all = new Set<Trigger>();
   #asked = new AbortController();
   #openLife: Life | undefined;
-  #wayLife: Life | undefined;
+  #menuLife: Life | undefined;
+  #pressed: Promise<void> | undefined;
   #open: Open | null = null;
   #inside: (Pick<Open, "trigger" | "view" | "from"> & { readonly items: readonly unknown[] }) | null = null;
   #way: HTMLElement | null = null;
@@ -306,8 +308,8 @@ export class Triggers extends EditorSuggest<Row> {
 
   override close(): void {
     this.#abortAsked();
-    this.#wayLife?.end();
-    this.#wayLife = undefined;
+    this.#menuLife?.end();
+    this.#menuLife = undefined;
     this.#way?.remove();
     this.#way = null;
     this.#lookLabel?.remove();
@@ -324,16 +326,26 @@ export class Triggers extends EditorSuggest<Row> {
     };
   }
 
-  #wayEl(doc: Document): HTMLElement {
+  #wayEl(menu: HTMLElement): HTMLElement {
+    const doc = menu.ownerDocument;
     if (!this.#way || this.#way.ownerDocument !== doc) {
-      this.#wayLife?.end();
+      this.#menuLife?.end();
       this.#way?.remove();
       const way = doc.createElement("div");
       way.className = "orbit-suggest-way";
-      this.#wayLife = fieldLife(way);
-      this.#wayLife.on(way, "click", () => {
-        this.#back();
-      });
+      const life = this.#menuLife = fieldLife(menu);
+      life.on(way, "click", () => { this.#back(); });
+      life.on(menu, "pointerdown", event => {
+        if (this.#pressed || !event.isPrimary || event.button !== 0 || !(event.target as Element).closest(".suggestion-item")) return;
+        const press = life.child(), { promise, resolve } = Promise.withResolvers<void>();
+        this.#pressed = promise;
+        press.own(() => { this.#pressed = undefined; resolve(); });
+        const end = () => press.end();
+        // Obsidian replaces the pressed node on every redraw. The native click follows pointerup.
+        press.on(doc, "pointerup", up => { if (up.pointerId === event.pointerId) press.frame(end); }, { capture: true });
+        press.on(doc, "pointercancel", cancel => { if (cancel.pointerId === event.pointerId) end(); }, { capture: true });
+        if (doc.defaultView) press.on(doc.defaultView, "blur", end);
+      }, { capture: true });
       this.#way = way;
     }
     return this.#way;
@@ -489,6 +501,9 @@ export class Triggers extends EditorSuggest<Row> {
           yielded = true;
           await Promise.resolve();
         }
+        // Let the host install the replacement search before appending its later batches.
+        if (open.place.deferred) await open.place.deferred;
+        if (this.#pressed) await this.#pressed;
         apply(batch);
       };
       try {
@@ -586,7 +601,7 @@ export class Triggers extends EditorSuggest<Row> {
     const { trigger, asking, found } = open;
     const suggestEl = this.#list.suggestEl;
     if (suggestEl?.ownerDocument) {
-      const way = this.#wayEl(suggestEl.ownerDocument);
+      const way = this.#wayEl(suggestEl);
       way.empty();
       for (const item of asking.inside) {
         this.#calls.run(trigger.id, "show", () => trigger.show(item, way.createDiv("orbit-suggest-way-step")));
@@ -599,8 +614,14 @@ export class Triggers extends EditorSuggest<Row> {
         ? [{ command: Platform.isMacOS ? "\u2318 \u21b5" : "Ctrl \u21b5", purpose: trigger.now }]
         : [],
     );
-    if (isProgressiveFound(found)) return this.#progressive(open, found);
-    return found instanceof Promise ? this.#settle(open, found) : rowsFor(open, found);
+    const rows = isProgressiveFound(found) ? this.#progressive(open, found)
+      : found instanceof Promise ? this.#settle(open, found) : rowsFor(open, found);
+    if (!this.#pressed && !(rows instanceof Promise)) return rows;
+    open.place.deferred = Promise.resolve(rows).then(async ready => {
+      if (this.#pressed) await this.#pressed;
+      return this.#open?.place === open.place ? ready : [];
+    });
+    return open.place.deferred;
   }
 
   override renderSuggestion(row: Row, el: HTMLElement): void {

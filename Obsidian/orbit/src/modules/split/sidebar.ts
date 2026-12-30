@@ -10,6 +10,7 @@ import type { SplitEngine } from "./engine.ts";
 import { hearsOf } from "./hears.ts";
 import { revealKey, visibilityOf } from "./hidden.ts";
 import { membership } from "./membership.ts";
+import { dateKey } from "./newest.ts";
 import { keyboardResizeDelta, moveBoundary, toPercentWeights } from "./panes.ts";
 import { foldersOf, PaneHead, sortMenu, type HeadShows } from "./strip.ts";
 import { WaitingMoves } from "./waiting.ts";
@@ -176,13 +177,14 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         const resolved = engine.resolve(context), vis = engine.visibility(context, resolved);
         const panes = resolved.visible;
         const ids = panes.map(p => p.id);
+        const byDate = context.setting(settingNewestFirst);
         let first: Set<string> | undefined = new Set([""]);
         const next = membership(ids, ({ path, children }) => {
           const folder = !!children, section = classifier.sectionOf(path, folder), kind = folder ? null : classifier.kindOf(path);
           if (!folder) classifier.forgetPath(path);
           const id = resolved.paneFor(path, section, folder);
           const owner = visibilityOf(path, folder, section, kind, id, vis).visible ? id : null;
-          if (owner !== resolved.catchAllId) first?.add(parentOf(path));
+          if (first && (owner !== resolved.catchAllId || byDate && dateKey(path.slice(path.lastIndexOf("/") + 1)))) first.add(parentOf(path));
           return owner;
         });
         if (!await next.scan(source.root, breathe) || ended) return;

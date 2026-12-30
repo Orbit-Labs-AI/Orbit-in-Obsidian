@@ -421,6 +421,9 @@ test("Cite dialog keeps one title, an open focused search field and a quiet Add 
   assert.ok(search, "the search field stays open");
   assert.ok(search.hasAttribute("data-first"), "the dialog puts the caret into the search field when it opens");
   assert.equal(search.placeholder, "Title, author or identifier");
+  const label = dialog.el.querySelector(`[id="${search.getAttribute("aria-labelledby")}"]`);
+  assert.equal(label?.textContent, "Search");
+  assert.ok(label?.closest("[data-unseen]"), "the field is named without a second visible Search");
   search.value = "Estuary";
   search.dispatchEvent(new dialog.dom.win.Event("input", { bubbles: true }));
   await dialog.settle(1024);

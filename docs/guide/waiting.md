@@ -10,7 +10,7 @@ You can also use the ribbon icon, the page title menu or the count in **Today** 
 
 Dated entries come first, earliest due first. Undated ones follow, longest wait first. Each row shows who needs what, the note for a comment, and the due date or when the wait began. A dot means unread.
 
-Point to a row or focus it to see its next action, then **Snooze** and **Put away**. On a phone, use **More**. It also holds actions that don’t fit on a computer.
+Point to a row or focus it to see its next action, then **Snooze** and **Put away**. On a phone, press and hold the row to see its actions. On a computer, open **More** for actions that don’t fit.
 
 ## What stands there, and when it goes
 

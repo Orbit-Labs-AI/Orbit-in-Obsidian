@@ -33,7 +33,7 @@ Run **Show the state of sync** from the command palette. With Git, **Sync now** 
 
 When syncing through Git, Orbit skips folders named `private`, `私有` or `私人`, as well as `Orbit-Ob/private` (and legacy `Orbit/private`). Git sync also skips hidden files and folders starting with `.`, Git-ignored files, files larger than 50 MB, and files converted by Git LFS or Git filters. Obsidian Sync uses its own exclusions: exclude private folders there on every device. Excluding a folder won't erase copies already sent.
 
-On the sync page, expand **Files that aren't in step** to see which files are waiting and which stay here. Each path has a reason.
+On the sync page, expand the count of files waiting or the count of files kept only on this device. Each list gives the path and the reason. A count appears only when that list has files.
 
 ## Pause, and work offline
 

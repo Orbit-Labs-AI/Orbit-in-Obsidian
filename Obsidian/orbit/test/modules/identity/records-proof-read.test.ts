@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { Device as KitDevice, World, type Device } from "../../kit/world/world.ts";
+import { Device as KitDevice, type Device } from "../../kit/world/world.ts";
+import { SigningWorld as TestWorld } from "../../kit/world/signing-world.ts";
 import { carrier } from "../../kit/world/carriers.ts";
 import { device as platformDevice, logKeys, person as personOf, random as hexRandom, type ThisDevice } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -15,15 +16,6 @@ import { messageModule, createMessage, acknowledgeMessage, acknowledgements, ack
 import type { Keys, Module } from "../../../src/kernel/index.ts";
 
 const sha20 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
-
-class TestWorld extends World {
-  override async finish<T>(work: PromiseLike<T>): Promise<T> {
-    let done = false; const end = () => { done = true; };
-    void work.then(end, end);
-    for (let turn = 0; turn < 2000; turn++) { await this.run(this.now + 10); if (done) return work; }
-    throw new Error("a change did not settle");
-  }
-}
 
 interface Seat {
   readonly name: string;
@@ -83,12 +75,11 @@ async function seat(world: TestWorld, name: string, called: string, options: Sea
     };
   };
   const orbit = await device.open();
-  let identity: IdentityReads | undefined;
-  orbit.me.items(identityReads, items => { const item = items[0] as { code?: IdentityReads } | undefined; if (item?.code) identity = item.code; });
-  await world.finish(orbit.still());
-  assert.ok(identity, "identity reads are present for " + name);
+  const reads = Promise.withResolvers<IdentityReads>();
+  const stop = orbit.me.items(identityReads, ([item]) => { if (item?.code) reads.resolve(item.code); });
+  const identity = await world.finish(reads.promise).finally(stop);
   assert.ok(keys, "a signed seat has real Ed25519 log keys");
-  return { name, device, orbit, authority, person, keys: keys!, identity: identity!, secrets };
+  return { name, device, orbit, authority, person, keys, identity, secrets };
 }
 
 async function settle(world: TestWorld, ...seats: Seat[]) {

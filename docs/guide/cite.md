@@ -4,7 +4,7 @@ English | [简体中文](cite.zh-CN.md)
 
 ## Cite while you write
 
-Place the cursor after the claim, run **Cite…** and type part of a title or author. You can also type `[^` in the note. If Obsidian offers only a new footnote, remove the unfinished marker and use **Cite…**. Choose a source to insert both the footnote mark and its entry. Undo once to remove both. Repeated citations share one entry.
+Place the cursor after the claim, run **Cite…** and type a title, author or identifier in the field beside the magnifier. You can also type `[^` in the note body, then enter part of a title or author’s name to see suggestions. If Obsidian offers only a new footnote, remove the unfinished marker and use **Cite…**. Choose a source to insert both the footnote mark and its entry. Undo once to remove both. Repeated citations share one entry.
 
 When you paste a DOI, ISBN, PubMed or arXiv identifier or a BibTeX entry, choose **Cite this work** to replace it. For BibTeX, check the title on the button and press it to add the entry. Until you choose, the pasted text stays in the note.
 

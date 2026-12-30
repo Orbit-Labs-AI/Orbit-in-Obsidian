@@ -12,7 +12,7 @@ import {
   acknowledgeMessage, askPeople, coSenderConfirms, confirmCoSender, createMessage, endWaiting, getMessage, listMessages, markedAs, messageModule, messages, messageWithdrawn, withdrawMessage,
   type CoSender, type Message,
 } from "../../../src/contracts/message.ts";
-import { createMember, identityReads, join, members, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
+import { identityReads, join, members, removeDevice, type IdentityReads, type Member } from "../../../src/contracts/identity.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, updateSettings, type Context, type Eye, type Module, type Operation, type Options, type Setup, type Speaker } from "../../../src/kernel/index.ts";
@@ -24,7 +24,7 @@ import { discoverSoloRecipients, discoverTeamRecipients, somebodies, teamPartici
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "../../../src/modules/message/rules.ts";
 import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { World } from "../../kit/world/world.ts";
-import { Mac } from "../delivery/pair.ts";
+import { listedPair, type Mac } from "../delivery/pair.ts";
 import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
 
 const extraModules: readonly Module[] = [
@@ -118,17 +118,7 @@ test("message note searches exclude moved private paths and mask a deleted note 
 });
 
 test("a person who joined under a listed name can confirm the invitation selected before any prior message", { tags: ["message.co-senders", "message.recipients"] }, async t => {
-  const writer = new Mac("Writer", 31), phone = new Mac("Phone", 32);
-  for (const mac of [writer, phone]) {
-    mac.messages = mac.signs = true;
-    await mac.open();
-    t.after(() => mac.orbit.close());
-  }
-  await phone.copy(writer);
-  await writer.copy(phone);
-  await phone.trust(writer);
-  const { added: [key] } = await writer.press(createMember, { members: [{ name: "Lin", username: "lin" }] });
-  assert.ok(key);
+  const { writer, phone, key } = await listedPair(t);
   await writer.trust(phone, key);
   await phone.copy(writer);
   await phone.press(join, { as: key, name: "Lin" });
@@ -160,6 +150,107 @@ test("a person who joined under a listed name can confirm the invitation selecte
   assert.equal(confirmation?.$.made.by?.person, phone.person);
   assert.equal((await writer.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed, true, "the writer should see Lin’s confirmed signature");
 });
+
+test("one listed person under both keys has one invitation, request and Inbox entry", { tags: ["message.recipients", "message.co-senders", "message.ask-people"] }, async t => {
+  const { writer, phone, key } = await listedPair(t);
+  const names = [key, phone.person], to = names.map(person => ({ person, to: "person" as const }));
+  const { message } = await writer.press(createMessage, { text: "One copy", to, with: to, askReply: names });
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  const read = async (mac: Mac) => (await mac.orbit.me.call(getMessage, { message })).out;
+  for (const mac of [writer, phone]) {
+    const row = await read(mac);
+    assert.deepEqual([row.message.to.length, row.coSenders.length, row.waitingPeople.length], [1, 1, 1]);
+  }
+  const count = async () => (await phone.orbit.me.call(listWaiting, {})).out.entries.filter(e => e.entry === markedAs(message).entry).length;
+  assert.equal(await count(), 1);
+  await phone.press(updateEntries, { entries: [markedAs(message)], set: { read: true } });
+  await phone.press(endWaiting, { message });
+  await phone.press(confirmCoSender, { message });
+  assert.equal(await count(), 0);
+  await writer.copy(phone);
+  for (const mac of [writer, phone]) {
+    const row = await read(mac);
+    assert.deepEqual(row.coSenders.map(one => one.confirmed), [true]);
+    assert.deepEqual(row.waitingPeople.map(one => one.status), ["replied"]);
+  }
+});
+
+test("a message to a listed person appears only while the writer confirms that device", { tags: ["message.recipients", "message.in-inbox"] }, async t => {
+  const { writer, phone, key } = await listedPair(t);
+  const { message } = await writer.press(createMessage, { text: "Welcome, Lin", to: [{ to: "person", person: key }] });
+  const read = async () => phone.orbit.me.call(getMessage, { message });
+  await phone.copy(writer);
+  await assert.rejects(read, only("missing"));
+  await writer.trust(phone, key);
+  await phone.copy(writer);
+  assert.equal((await read()).out.text, "Welcome, Lin");
+  assert.ok((await phone.orbit.me.call(listWaiting, {})).out.entries.some(e => e.entry === markedAs(message).entry));
+  await writer.press(removeDevice, { key: phone.address.key });
+  await phone.copy(writer);
+  await assert.rejects(read, only("missing"));
+});
+
+for (const later of [false, true]) {
+  test(`a reply requested ${later ? "after sending" : "when sending"} under a listed name stays in the Inbox until answered`, { tags: ["message.ask-people", "message.in-inbox"] }, async t => {
+    const { writer, phone, key } = await listedPair(t);
+    const { message } = await writer.press(createMessage, {
+      text: "Can you check?", to: [{ to: "person", person: writer.person }], ...!later && { askReply: [key] },
+    });
+    if (later) await writer.press(askPeople, { message, people: [key] });
+    await phone.copy(writer);
+    await assert.rejects(() => phone.press(endWaiting, { message }), only("missing"));
+    await writer.trust(phone, key);
+    await phone.copy(writer);
+    const inInbox = async () => (await phone.orbit.me.call(listWaiting, {})).out.entries.filter(e => e.entry === markedAs(message).entry).length;
+    assert.equal(await inInbox(), 1);
+    await phone.press(updateEntries, { entries: [markedAs(message)], set: { read: true } });
+    assert.equal(await inInbox(), 1);
+    await phone.press(endWaiting, { message });
+    assert.equal(await inInbox(), 0);
+    await writer.copy(phone);
+    assert.deepEqual((await writer.orbit.me.call(getMessage, { message })).out.waitingPeople, [{ person: key, status: "replied" }]);
+  });
+}
+
+for (const joined of [false, true]) {
+  test(`a co-sender invited ${joined ? "after joining but before device confirmation" : "before joining"} can respond once confirmed under the listed key`, { tags: ["message.co-senders", "message.recipients"] }, async t => {
+    const { writer, phone, key } = await listedPair(t);
+    const enter = async () => {
+      await phone.press(join, { as: key, name: "Lin" });
+      await writer.copy(phone);
+    };
+    if (joined) await enter();
+
+    let roster: readonly Member[] = [];
+    const stop = writer.orbit.me.items(members, ([one]) => { roster = one?.code?.list() ?? []; });
+    await writer.rest();
+    stop();
+    const options = discoverTeamRecipients({ me: writer.person, identity: writer.identity, members: roster });
+    const lin = teamParticipants(options, writer.person, writer.identity).people.find(one => one.option.person?.name === "Lin");
+    assert.ok(lin);
+    assert.deepEqual(lin.recipient, { to: "person", person: key });
+    const { message } = await writer.press(createMessage, {
+      text: "Together?", to: [{ to: "everyone" }], with: [lin.recipient],
+    });
+    await phone.copy(writer);
+    if (!joined) await enter();
+    const confirmed = async (mac: Mac) => (await mac.orbit.me.call(getMessage, { message })).out.coSenders[0]?.confirmed;
+    await assert.rejects(phone.press(confirmCoSender, { message }), only("not-invited"));
+    assert.equal(await confirmed(phone), false);
+    assert.equal(await confirmed(writer), false);
+
+    await writer.trust(phone, key);
+    await phone.copy(writer);
+    assert.equal(writer.identity.owner(phone.address.key)?.person, key);
+    for (const confirm of [true, false]) {
+      assert.equal((await phone.press(confirmCoSender, { message, confirm })).confirmed, confirm);
+      await writer.copy(phone);
+      assert.equal(await confirmed(phone), confirm);
+      assert.equal(await confirmed(writer), confirm);
+    }
+  });
+}
 
 test("message history cannot put a departed colleague back in the reply or co-sender picker", { tags: ["message.recipients"] }, async t => {
   const world = new World(843), team = new WorkspaceDevice(world, "team", "gh-ada");
@@ -202,22 +293,24 @@ test("a picked mention and a completed reply are not signatures, even when the r
   await assert.rejects(() => person("gh-jo")(confirmCoSender, { message }), only("not-invited"));
 });
 
-test("only somebody with a confirmed device can be picked in To, for a reply or as a co-sender; the others stand there with the reason", { tags: ["message.co-senders", "message.recipients"] }, () => {
+test("To, reply requests and invitations allow a listed name and explain when it reaches them", { tags: ["message.co-senders", "message.recipients"] }, () => {
   const listed = (key: string, name: string, stands: Member["stands"]) => ({ key, name, left: false, stands, ids: [key] });
   const choices = discoverTeamRecipients({ me: "gh-ada", members: [
     listed("gh-ada", "Ada", "confirmed"), listed("gh-bo", "Bo", "confirmed"), listed("gh-lin", "Lin", "nobody"), listed("gh-mei", "Mei", "says-so"), listed("gh-noor", "Noor", "in-a-note"),
   ] });
-  const why = "No confirmed device yet. Confirm it first, or write to everyone.";
-  assert.deepEqual(choices.map(one => [one.id === "everyone" ? "everyone" : (one.recipient as { person: string }).person, one.option.refused?.[1] ?? null]), [
+  const why = "No confirmed device yet. It reaches them once you confirm one.";
+  assert.ok(choices.every(one => !one.option.refused));
+  assert.deepEqual(choices.map(one => [one.id === "everyone" ? "everyone" : (one.recipient as { person: string }).person, one.option.note?.[1] ?? null]), [
     ["everyone", null], ["gh-ada", null], ["gh-bo", null], ["gh-lin", why], ["gh-mei", why], ["gh-noor", why],
   ]);
   const shown = somebodies(teamParticipants(choices, "gh-ada").senders, one => one.person);
-  assert.deepEqual(shown.map(one => [one.name, one.refused?.en ?? null]), [
+  assert.ok(shown.every(one => !one.refused));
+  assert.deepEqual(shown.map(one => [one.name, one.note?.en ?? null]), [
     ["gh-bo", null], ...["gh-lin", "gh-mei", "gh-noor"].map(name => [name, why]),
   ]);
-  assert.ok(shown.slice(1).every(one => one.refused?.zh === "设备尚未确认。请先确认设备，或发给所有人。"));
+  assert.ok(shown.slice(1).every(one => one.note?.zh === "设备尚未确认，确认后就能收到。"));
   const unknown = discoverTeamRecipients({ me: "gh-ada", members: [{ key: "gh-bo", name: "Bo", left: false }] });
-  assert.equal(somebodies(teamParticipants(unknown, "gh-ada").senders, one => one.person)[0]?.refused, undefined, "without a standing nothing is held against anybody");
+  assert.equal(somebodies(teamParticipants(unknown, "gh-ada").senders, one => one.person)[0]?.note, undefined, "an unknown standing says nothing");
 });
 
 test("message.co-senders: up to nine named co-senders join only after confirming for themselves; solo refuses co-senders", { tags: ["message.co-senders"] }, async t => {
@@ -560,6 +653,13 @@ test("message access record rules enforce immutability, author withdrawal, and s
 
   assert.equal(mayChangeCoSenderConfirm({ is: "create", key: "message:m1/person:gh-bob", set: { message: msgRow.message, sender: { to: "person", person: "gh-bob" }, confirmed: true, at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bob).yes, true);
   assert.equal(mayChangeCoSenderConfirm({ is: "create", key: "message:m1/person:gh-bob", set: { message: msgRow.message, sender: { to: "person", person: "gh-bob" }, confirmed: true, at: "2026-12-29T10:01:00.000Z" }, other: other as never }, alice).yes, false);
+  const named = (agent: boolean) => mayChangeCoSenderConfirm({
+    is: "create", key: "message:m1/person:gh-bob",
+    set: { message: msgRow.message, sender: { to: "person", person: "gh-bob" }, confirmed: true, at: "2026-12-29T10:01:00.000Z" },
+    other: other as never,
+  }, { ...actor("Phone", agent ? { agent: { id: "pi" } } : {}), listed: () => new Map([["gh-bob", "Phone"]]) }).yes;
+  assert.equal(named(false), true);
+  assert.equal(named(true), false, "an agent cannot confirm a person's invitation");
 
   assert.equal(mayChangeAcknowledgement({ is: "create", key: "message:m1/gh-bob", set: { message: msgRow.message, person: "gh-bob", at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bob).yes, true);
   assert.equal(mayChangeAcknowledgement({ is: "create", key: "message:m1/gh-bob", set: { message: msgRow.message, person: "gh-bob", at: "2026-12-29T10:01:00.000Z" }, other: other as never }, bobAgent).yes, false);

@@ -317,7 +317,7 @@ export const addTaskPassages = operation({
 export const openFromSelection = operation({
   id: "task.from-selection", feature: "task.open-source", does: "read", agent: "may",
   name: { zh: "从所选原文新建任务", en: "Create a task from selection" },
-  what: { zh: "打开窗口，把笔记里选中的一处或多处原文建为新任务，或补充到已有任务中；复选框行会交给复选框转任务。", en: "Opens a dialog to turn one or more selected passages into a new task or attach them to an existing task; a checkbox line delegates to checkbox promotion." },
+  what: { zh: "打开窗口，把笔记里选中的一处或多处原文建为新任务，或补充到已有任务中。普通复选框请在看板上处理。", en: "Opens a dialog to make a task from selected passages or attach them to an existing task. Use the board for plain checkboxes." },
   input: shape({
     task: maybe(key("task", { zh: "补充到哪项任务", en: "Attach to this task" })),
     path: maybe(text(1_000, { zh: "当前笔记路径", en: "Path of the open note" })),
@@ -328,7 +328,7 @@ export const openFromSelection = operation({
     "no-selection": { zh: "先在笔记里选中一段文字", en: "Select a passage in the note first" },
     private: privatePassage,
     "anchors-off": anchorsOff,
-    "checkbox-line": { zh: "这一行是普通复选框，请用“把复选框变成任务”。", en: "This line is a plain checkbox. Use “Turn a checkbox into a task”." },
+    "checkbox-line": { zh: "这是普通复选框。请在看板的列表中展开“笔记中的复选框”，给这一行安排日期。", en: "This is a plain checkbox. In List on the board, expand “Checkboxes in notes” and give this line a date." },
   },
 });
 

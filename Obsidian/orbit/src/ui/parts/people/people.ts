@@ -25,11 +25,11 @@ export function choices<Value>(spec: PeopleSpec<Value>, workspace: Workspace) {
       options.push({ id, label: asWritten(spec.nameOf(chosen.get(id)!)), note: pair(uiWords.unknown) });
       continue;
     }
-    const { name, face, refused } = person;
+    const { name, face, note, refused } = person;
     options.push({
       id, label: asWritten(name), keywords: face.also,
       person: { name, kind: face.kind, behalf: face.of, left: face.stands === "left" },
-      note: face.stands === "not-joined" ? pair(uiWords["not-joined"]) : face.also?.[0] ? fill(["也叫 {name}", "also known as {name}"], { name: face.also[0] }) : undefined,
+      note: note ? pair(note) : face.stands === "not-joined" ? pair(uiWords["not-joined"]) : face.also?.[0] ? fill(["也叫 {name}", "also known as {name}"], { name: face.also[0] }) : undefined,
       refused: refused && pair(refused),
     });
   }

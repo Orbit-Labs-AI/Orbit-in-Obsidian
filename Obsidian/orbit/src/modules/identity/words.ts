@@ -168,6 +168,8 @@ export const W = {
   unconfirmedSignature: ["没有有效签名", "No valid signature"],
   unconfirmedDevice: ["来自尚未确认的设备，确认后计入", "From a device nobody has confirmed; it counts once you confirm it"],
   unconfirmedWho: ["{who}，{at}", "{who}, {at}"],
+  unconfirmedSaid: ["自称“{name}”", "gives the name “{name}”"],
+  unconfirmedSomeone: ["一台未确认的设备", "an unconfirmed device"],
   unconfirmedDeviceLink: ["查看设备", "Show the device"],
   unconfirmedApprove: ["通过了审阅", "Approved a review"],
   unconfirmedSendBack: ["要求修改审阅", "Asked for changes in a review"],
