@@ -18,7 +18,7 @@ export const pages: readonly Proof[] = [
   } },
   { name: "counts without views fit before the signs, move below only when needed and return on widening", async run({ screen }) {
     await screen.run(() => {
-      const { createElement: e, Page, FilterChip, state } = orbit, active = state(true);
+      const { createElement: e, Page, FilterChip, state } = orbit, active = state(false);
       orbit.stand("references", () => e(Page, {
         title: ["文献", "References"], counts: e(FilterChip, { label: ["有待进一步核实", "Still to confirm"], on: active, count: 2 }),
         tools: [{ id: "lookup", label: ["查询", "Lookup"], icon: "globe", onPress: () => {} }],
@@ -37,6 +37,8 @@ export const pages: readonly Proof[] = [
     assert.equal(await look(900), "beside");
     assert.equal(await look(320), "below");
     assert.equal(await look(900), "beside");
+    await screen.size(390, 844, true);
+    assert.equal(await look(320), "below", "the phone can still select an inactive filter");
   } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
