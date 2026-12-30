@@ -1,9 +1,11 @@
 import { isActive, requests, startRequest, type Agreed } from "../../contracts/agent.ts";
 import {
   agreementOf, approveStep, automations, bindTemplate, changeAutomation, disableRule, flowActions, flowBindings, flowExceptions, flowNotices, flowRules, flowTemplates,
-  flowModule, forgetRun, gateStateOf, grantException, isOn, PER_DAY, recordNotice, recordRun, requestOf, runs, saveTemplate, sendBackStep, setRule, startOf,
+  flowModule, forgetRun, gateDoersOf, gateStateOf, grantException, isOn, PER_DAY, recordNotice, recordRun, requestOf, runs, saveTemplate, sendBackStep, setRule, startOf,
   templateKeyOf, turnOn, untilOf, type FlowRule, type Run, type Skip,
 } from "../../contracts/flow.ts";
+import { members, type Members } from "../../contracts/identity-team.ts";
+import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
 import { canonical, type NewRequest } from "../../contracts/mention.ts";
 import { projects, type ProjectKey } from "../../contracts/project.ts";
 import { createTask, tasks, type TaskKey } from "../../contracts/task.ts";
@@ -36,6 +38,9 @@ const actionKeyOf = (project: ProjectKey, step: string, kind: "approve" | "send-
   `flow-action:${digest(JSON.stringify([project, step, kind, person, round]))}` as Key<"flow-action">;
 
 const noticeKeyOf = (...parts: readonly unknown[]): Key<"flow-notice"> => `flow-notice:${digest(JSON.stringify(parts))}` as Key<"flow-notice">;
+const noticeToken = (notice: string, rule: string | undefined, project: string | undefined, why: string, at: string, text: string): string =>
+  JSON.stringify([notice, rule ?? null, project ?? null, why, at, text]);
+const ruleToken = (rule: string, why: string, at: string): string => JSON.stringify([rule, why, at]);
 
 export default implement(flowModule, context => {
   const { own, work, me } = context;
@@ -94,21 +99,49 @@ export default implement(flowModule, context => {
     return { found, state: gateStateOf(tx, project, kind, context.now()) } as const;
   };
 
+  let roster: Maintainers | undefined, directory: Members | undefined;
+  context.defer(context.items(maintainers, ([item]) => { roster = item?.code; }));
+  context.defer(context.items(members, ([item]) => { directory = item?.code; }));
+  const isMaintainerPerson = (person: string): boolean =>
+    (person === context.me && context.role() === "maintainer") || roster?.maintains(person) === true;
+  const ruleAuthorAllowed = (rule: FlowRule): boolean => {
+    if (context.workspace.kind !== "team") return rule.setBy === context.me;
+    if (directory?.of(rule.setBy)?.left) return false;
+    if (isMaintainerPerson(rule.setBy)) return true;
+    if (rule.project) return context.get(projects, rule.project)?.lead === rule.setBy;
+    return false;
+  };
+
+  const allowedNotices = new Set<string>(), allowedDisables = new Set<string>();
+  const postNotice = async (
+    caller: Speaker,
+    input: { notice: Key<"flow-notice">; rule: Key<"flow-rule">; project?: ProjectKey; why: "post" | "deadline" | "loop"; at: string; text: string },
+  ): Promise<void> => {
+    const token = noticeToken(input.notice, input.rule, input.project, input.why, input.at, input.text);
+    allowedNotices.add(token);
+    try { await caller.call(recordNotice, input); } finally { allowedNotices.delete(token); }
+  };
+  const switchOffRule = async (caller: Speaker, input: { rule: Key<"flow-rule">; why: "loop"; at: string }): Promise<void> => {
+    const token = ruleToken(input.rule, input.why, input.at);
+    allowedDisables.add(token);
+    try { await caller.call(disableRule, input); } finally { allowedDisables.delete(token); }
+  };
+
   const fireRules = async (event: FlowRule["when"], changed: { readonly project: ProjectKey | null; readonly task?: TaskKey | null }, source: { readonly at: string; readonly hops: number; readonly act: string }, caller: Speaker): Promise<void> => {
     for (const rule of context.all(flowRules)) {
-      if (rule.disabled || rule.when !== event) continue;
+      if (rule.disabled || rule.when !== event || !ruleAuthorAllowed(rule)) continue;
       if (rule.project && rule.project !== changed.project) continue;
       const notice = noticeKeyOf(rule.rule, source.act);
       if (source.hops >= 3) {
-        if (!rule.disabled) await caller.call(disableRule, { rule: rule.rule, why: "loop", at: source.at });
+        await switchOffRule(caller, { rule: rule.rule, why: "loop", at: source.at });
         const loopNotice = noticeKeyOf(rule.rule, source.act, "loop");
-        if (!context.get(flowNotices, loopNotice)) await caller.call(recordNotice, {
+        if (!context.get(flowNotices, loopNotice)) await postNotice(caller, {
           notice: loopNotice, rule: rule.rule, ...(rule.project ? { project: rule.project } : {}), why: "loop", at: source.at,
           text: `Rule “${rule.title}” switched itself off after three steps in a chain.`,
         });
         continue;
       }
-      if (!context.get(flowNotices, notice)) await caller.call(recordNotice, {
+      if (!context.get(flowNotices, notice)) await postNotice(caller, {
         notice, rule: rule.rule, ...(rule.project ? { project: rule.project } : {}), why: "post", at: source.at,
         text: rule.title ? `${rule.title}: ${rule.words}` : rule.words,
       });
@@ -122,9 +155,11 @@ export default implement(flowModule, context => {
       const notice = noticeKeyOf(rule.rule, "deadline", deadline);
       work.at(deadline, `flow-rule:${rule.rule}:${deadline}`, async caller => {
         if (context.get(flowNotices, notice)) return;
-        await caller.call(recordNotice, {
-          notice, rule: rule.rule, ...(rule.project ? { project: rule.project } : {}), why: "deadline", at: deadline,
-          text: rule.title ? `Reminder: ${rule.title} — ${rule.words}` : `Reminder: ${rule.words}`,
+        const current = context.get(flowRules, rule.rule);
+        if (!current || current.disabled || !ruleAuthorAllowed(current)) return;
+        await postNotice(caller, {
+          notice, rule: current.rule, ...(current.project ? { project: current.project } : {}), why: "deadline", at: deadline,
+          text: current.title ? `Reminder: ${current.title} — ${current.words}` : `Reminder: ${current.words}`,
         });
       }, "every-device");
     }
@@ -251,7 +286,7 @@ export default implement(flowModule, context => {
         if (!step) throw new Refusal("no-step", approveStep.refuses!["no-step"]!);
         if (step.by !== "approval") throw new Refusal("not-approval-step", approveStep.refuses!["not-approval-step"]!);
         if (!step.approvers.includes(tx.by.person)) throw new Refusal("not-approver", approveStep.refuses!["not-approver"]!);
-        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now())!;
+        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now(), gateDoersOf(tx, project, template.guards))!;
         const stageIndex = template.stages.findIndex(stage => stage.some(one => one.id === stepId));
         const stepState = state.stages[stageIndex]?.find(one => one.id === stepId);
         if (step.separation && stepState && !stepState.eligible.includes(tx.by.person)) throw new Refusal("separation", approveStep.refuses!.separation!);
@@ -269,7 +304,7 @@ export default implement(flowModule, context => {
         if (!step) throw new Refusal("no-step", sendBackStep.refuses!["no-step"]!);
         if (step.by !== "approval") throw new Refusal("not-approval-step", sendBackStep.refuses!["not-approval-step"]!);
         if (!step.approvers.includes(tx.by.person)) throw new Refusal("not-approver", sendBackStep.refuses!["not-approver"]!);
-        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now())!;
+        const state = gateStateOf(tx, project, template.guards[0] ?? "task-done", context.now(), gateDoersOf(tx, project, template.guards))!;
         const stageIndex = template.stages.findIndex(stage => stage.some(one => one.id === stepId));
         const stepState = state.stages[stageIndex]?.find(one => one.id === stepId);
         if (step.separation && stepState && !stepState.eligible.includes(tx.by.person)) throw new Refusal("separation", sendBackStep.refuses!.separation!);
@@ -312,10 +347,12 @@ export default implement(flowModule, context => {
         return { rule: key };
       },
       recordNotice(tx, { notice, rule, project, why, at, text }) {
+        if (!allowedNotices.has(noticeToken(notice, rule, project, why, at, text))) throw new Refusal("not-trusted", recordNotice.refuses!["not-trusted"]!);
         if (!tx.get(flowNotices, notice)) tx.create(flowNotices, { ...(rule != null ? { rule } : {}), ...(project != null ? { project } : {}), why, at, text }, { key: notice });
         return { notice };
       },
       disableRule(tx, { rule, why, at }) {
+        if (!allowedDisables.has(ruleToken(rule, why, at))) throw new Refusal("not-trusted", disableRule.refuses!["not-trusted"]!);
         const row = tx.get(flowRules, rule);
         if (row && !row.disabled) tx.change(flowRules, rule, { disabled: { why, at } });
         return { rule };

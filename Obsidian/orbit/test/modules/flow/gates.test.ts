@@ -427,7 +427,7 @@ test("agents and non-leads cannot disable rules or forge notices, and record rul
 
   await assert.rejects(at.world.finish(agent.call(disableRule, { rule, why: "loop", at: atTime })), { code: "not-trusted" });
   await assert.rejects(at.world.finish(charlie.call(disableRule, { rule, why: "loop", at: atTime }, { press: at.orbit.press() })), { code: "not-trusted" });
-  assert.equal(at.me.get(flowRules, rule)?.disabled, undefined);
+  assert.ok(!at.me.get(flowRules, rule)?.disabled);
 
   for (const caller of [agent, charlie]) {
     const notice = "flow-notice:forged-" + caller.via as never;
@@ -463,29 +463,33 @@ test("a rule stops firing when its setter loses lead rights, and disabled or sta
   at.orbit.setRole("maintainer");
   const bobWindow = at.orbit.as({ person: "bob" }, "window");
   const bobProject = (await at.world.finish(bobWindow.call(createProject, { name: "Bob owned" }, { press: at.orbit.press() }))).out.project as ProjectKey;
+  const deadlineAt = new Date(at.world.now + 86_400_000).toISOString();
   const bobRule = (await at.world.finish(bobWindow.call(setRule, {
-    project: bobProject, when: "task-done", action: "post", title: "BobRule", words: "Bob rule fired",
-    deadline: new Date(at.world.now + 60_000).toISOString(),
+    project: bobProject, when: "task-done", action: "post", title: "BobRule", words: "Bob rule fired", deadline: deadlineAt,
   }, { press: at.orbit.press() }))).out.rule;
-  await at.call(setRule, {
-    when: "notice-posted", action: "post", title: "LoopTimer", words: "Loop timer fired",
-    deadline: new Date(at.world.now + 60_000).toISOString(),
-  });
+  const loopRuleId = (await at.call(setRule, {
+    when: "notice-posted", action: "post", title: "LoopTimer", words: "Loop timer fired", deadline: deadlineAt,
+  })).out.rule;
+  const keepRuleId = (await at.call(setRule, {
+    when: "subtasks-done", action: "post", title: "KeepTimer", words: "Keep timer fired", deadline: deadlineAt,
+  })).out.rule;
 
   const first = await at.task("Bob task one", { project: bobProject });
   await finish(at, first);
   await at.world.run(at.world.now + 5_000);
-  const countBob = () => [...at.me.all(flowNotices)].filter(one => one.text.includes("Bob rule fired") && one.why === "post").length;
+  const countBob = () => [...at.me.all(flowNotices)].filter(one => one.rule === bobRule && one.why === "post").length;
   assert.equal(countBob(), 1);
-  const loopRule = [...at.me.all(flowRules)].find(one => one.title === "LoopTimer")!;
-  assert.equal(loopRule.disabled?.why, "loop");
+  assert.equal(at.me.get(flowRules, loopRuleId)?.disabled?.why, "loop");
 
   await at.call(setPeople, { project: bobProject, set: { lead: null } });
   const second = await at.task("Bob task two", { project: bobProject });
   await finish(at, second);
-  await at.world.run(at.world.now + 120_000);
+  await at.world.run(Date.parse(deadlineAt) + 60_000);
   assert.equal(countBob(), 1);
-  assert.equal(at.me.get(flowRules, bobRule)?.disabled, undefined);
-  assert.equal([...at.me.all(flowNotices)].some(one => one.why === "deadline" && (one.text.includes("Bob rule fired") || one.text.includes("Loop timer fired"))), false);
+  assert.ok(!at.me.get(flowRules, bobRule)?.disabled);
+  const deadlineRules = [...at.me.all(flowNotices)].filter(one => one.why === "deadline").map(one => one.rule);
+  assert.ok(!deadlineRules.includes(bobRule));
+  assert.ok(!deadlineRules.includes(loopRuleId));
+  assert.ok(deadlineRules.includes(keepRuleId));
 });
 

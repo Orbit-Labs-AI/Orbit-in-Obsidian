@@ -17,9 +17,7 @@ The sequence is fixed: creating a task starts one request per rule. AlphainO rea
 
 Private tasks, undoing a change, and tasks made by an agent or another automation don’t start a request. Each rule can start at most 20 requests in 24 hours. A request that can’t start within a day is skipped.
 
-A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvers and separation of duties, so whoever did the work cannot approve it. A used template keeps its version; later changes count for new projects or when a project explicitly upgrades. With a template, finishing a task, closing the project or publishing a note waits at a gate that says in one sentence what is missing and who can approve it. Only a maintainer writes templates, and switching the flow module off hides its pages without opening a gate a team has set.
-
-Rules of the form “when all subtasks are done, post a message” are declared by the project lead: they run through the ordinary gate with the setter’s rights, fire at most once per event, and switch themselves off with a message after three steps in a chain. A deadline only reminds and never approves. The emergency member named in a template may grant one time-limited exception with a required reason and an expiry, which makes a follow-up task; basic rights, human-only steps, open conflicts and agents are refused.
+A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version; later changes count for new projects or when a project explicitly upgrades. With a template bound, finishing a task, closing the project or publishing a note waits at a gate that says in one sentence what is missing and who can approve it. Templates with steps only a person may approve, or steps decided by a review or a decision, cannot be waived by an exception.
 
 ## Keep a yes for yourself
 

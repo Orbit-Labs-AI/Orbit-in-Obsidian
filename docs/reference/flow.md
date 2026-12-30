@@ -7,7 +7,7 @@ Versioned flow templates with approval gates, emergency exceptions and declarati
 | Property | Value |
 | --- | --- |
 | Module | `flow` |
-| Needs | [`agent`](agent.md), [`task`](task.md) |
+| Needs | [`access`](access.md), [`agent`](agent.md), [`task`](task.md) |
 | Availability | Can be switched off |
 | Platforms | 6 all |
 
@@ -193,6 +193,12 @@ Switches a rule off when it runs round in a causal chain, leaving the reason.
 | --- | --- | --- | --- |
 | `rule` | `key(flow-rule)` | Yes | — |
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+
 ### Forget an old run (`flow.forget-run`)
 
 Done only by automations themselves: the newest runs are kept.
@@ -306,6 +312,12 @@ Records a notice, deadline reminder or switch-off explanation from a rule; one I
 | --- | --- | --- | --- |
 | `notice` | `key(flow-notice)` | Yes | — |
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+
 ### Record a run (`flow.record-run`)
 
 Recorded only by automations themselves: what started one and how far it came.
@@ -398,6 +410,7 @@ An approver sends a step back for changes; this step and later ones start a new 
 | `no-template` | There is no such flow template |
 | `not-approval-step` | This step is decided by a review or a decision; it cannot be approved directly |
 | `not-approver` | You are not among the approvers of this step |
+| `not-open` | Earlier steps are not done yet; finish them first |
 | `separation` | Whoever did it cannot approve this step |
 
 ### Set an automatic rule (`flow.set-rule`)

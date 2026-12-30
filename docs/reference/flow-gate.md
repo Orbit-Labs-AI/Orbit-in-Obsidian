@@ -9,4 +9,4 @@ Keeps task completion, project close and note publishing guarded on projects bou
 | Module | `flow-gate` |
 | Needs | — |
 | Availability | Always on |
-| Platforms | — |
+| Platforms | 1 all |

@@ -3,8 +3,10 @@ import {
   type Event, type Key, type Moment, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import type { AnyCollection, FieldOf, KeyOf, Stamp } from "../kernel/index.ts";
+import { accessModule, recordAccess, recordRule } from "./access.ts";
 import { agentModule, BUILT_IN, consents, createRequest, requests, type Agreed } from "./agent.ts";
 import { decisions } from "./decision.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 import { asks, type NewRequest } from "./mention.ts";
 import { projects } from "./project.ts";
 import { reviews } from "./review.ts";
@@ -331,23 +333,41 @@ export function evaluateGate(facts: GateFacts): GateState {
   const exceptions = facts.exceptions.filter(one => one.project === project && one.kind === kind)
     .toSorted((a, b) => a.expiresAt < b.expiresAt ? -1 : a.expiresAt > b.expiresAt ? 1 : a.exception < b.exception ? -1 : 1);
   const expired = exceptions.some(one => Date.parse(one.expiresAt) <= now);
-  const active = [...exceptions].reverse().find(one => Date.parse(one.expiresAt) > now && !!template.emergency && one.grantedBy === template.emergency && conflicts.length === 0) ?? null;
-  const stages = template.stages.map(stage => stage.map((step): GateStepState => {
-    const forStep = actions.filter(action => action.step === step.id);
-    const sends = forStep.filter(action => action.kind === "send-back");
-    const round = 1 + sends.length;
-    const eligible = step.approvers.filter(person => !step.separation || !doers.has(person)).toSorted();
-    let approved: string[] = [];
-    if (step.by === "approval") approved = forStep.filter(action => action.kind === "approve" && action.round === round).map(action => action.person);
-    else if (step.by === "review") approved = (facts.reviews ?? []).filter(review => review.project === project && review.state === "approved").flatMap(review => review.approvedBy);
-    else approved = (facts.decisions ?? []).filter(decision => decision.project === project && decision.concluded).flatMap(decision => decision.people);
-    approved = [...new Set(approved.filter(person => eligible.includes(person)))].toSorted();
-    const match = matchSeats([{ id: step.id, count: step.need, qualified: eligible }], approved);
-    return {
-      id: step.id, name: step.name, by: step.by, need: step.need, have: match.filled, satisfied: match.complete,
-      eligible, approved: match.seats[0]?.people ?? [], sentBack: sends.length > 0, round,
-    };
-  }));
+  const waivable = !template.stages.flat().some(step => step.humanOnly === true || step.by !== "approval");
+  const active = waivable ? ([...exceptions].reverse().find(one => Date.parse(one.expiresAt) > now && !!template.emergency && one.grantedBy === template.emergency && conflicts.length === 0) ?? null) : null;
+  const byStep = new Map<string, GateActionFact[]>();
+  for (const action of actions) {
+    const list = byStep.get(action.step);
+    if (list) list.push(action); else byStep.set(action.step, [action]);
+  }
+  let priorSends = 0;
+  const stages: GateStepState[][] = [];
+  for (const stage of template.stages) {
+    const stageSends = stage.reduce((sum, step) => sum + (byStep.get(step.id) ?? []).filter(action => action.kind === "send-back").length, 0);
+    const round = 1 + priorSends + stageSends;
+    priorSends += stageSends;
+    const candidates = stage.map(step => {
+      const forStep = byStep.get(step.id) ?? [];
+      const eligible = step.approvers.filter(person => !step.separation || !doers.has(person)).toSorted();
+      let approved: string[] = [];
+      if (step.by === "approval") approved = forStep.filter(action => action.kind === "approve" && action.round === round).map(action => action.person);
+      else if (step.by === "review") approved = (facts.reviews ?? []).filter(review => review.project === project && review.state === "approved").flatMap(review => review.approvedBy);
+      else approved = (facts.decisions ?? []).filter(decision => decision.project === project && decision.concluded).flatMap(decision => decision.people);
+      return { step, forStep, eligible, candidates: [...new Set(approved.filter(person => eligible.includes(person)))].toSorted() };
+    });
+    const match = matchSeats(
+      candidates.map(one => ({ id: one.step.id, count: one.step.need, qualified: one.candidates })),
+      [...new Set(candidates.flatMap(one => one.candidates))],
+    );
+    stages.push(candidates.map((one, index): GateStepState => {
+      const people = match.seats[index]?.people ?? [];
+      return {
+        id: one.step.id, name: one.step.name, by: one.step.by, need: one.step.need, have: people.length,
+        satisfied: people.length >= one.step.need, eligible: one.eligible, approved: people,
+        sentBack: round > 1, round,
+      };
+    }));
+  }
   const missing = stages.flat().filter(step => !step.satisfied);
   const allSatisfied = !missing.length;
   const waived: GateWaiver | null = !allSatisfied && active ? { reason: active.reason, expiresAt: active.expiresAt, grantedBy: active.grantedBy, followUp: active.followUp } : null;
@@ -363,6 +383,43 @@ interface LookLike {
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }
 
+export function gateDoersOf(look: GateLook, project: Key<"project">, kinds: readonly FlowGuardKind[], extraDoers: readonly string[] = []): string[] {
+  const doers = new Set<string>(extraDoers), projectRow = look.get(projects, project);
+  if (projectRow) {
+    if (projectRow.lead) doers.add(projectRow.lead);
+    if (projectRow.$.made.by?.person) doers.add(projectRow.$.made.by.person);
+  }
+  if (kinds.includes("task-done")) {
+    const taskRows = [...look.all(tasks)], taskByKey = new Map(taskRows.map(task => [task.key, task]));
+    const projectOf = (key: Key<"task">, depth = 0): Key<"project"> | null => {
+      const task = taskByKey.get(key);
+      if (!task || depth > 8) return null;
+      return task.project ?? (task.parent ? projectOf(task.parent, depth + 1) : null);
+    };
+    for (const task of taskRows) {
+      if (projectOf(task.key) !== project) continue;
+      for (const assignee of task.assignees) if (assignee.person) doers.add(assignee.person);
+      if (task.$.made.by?.person) doers.add(task.$.made.by.person);
+      if (task.oldFinish?.person) doers.add(task.oldFinish.person);
+    }
+  }
+  return [...doers].sort();
+}
+
+const cleanFolderKey = (path: string): string =>
+  path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").replace(/\/{2,}/g, "/").normalize("NFC").toLowerCase();
+
+const inProjectFolders = (path: string, folders: Readonly<Record<string, string>>): boolean => {
+  const whole = cleanFolderKey(path), keys = new Set(Object.values(folders).map(cleanFolderKey));
+  let end = whole.length;
+  for (;;) {
+    if (keys.has(whole.slice(0, end))) return true;
+    if (end === 0) return false;
+    const slash = whole.lastIndexOf("/", end - 1);
+    end = slash < 0 ? 0 : slash;
+  }
+};
+
 export function gateStateOf(look: GateLook, project: Key<"project">, kind: FlowGuardKind, now: number, extraDoers: readonly string[] = []): GateState | null {
   const binding = look.get(flowBindings, project);
   if (!binding) return null;
@@ -377,26 +434,30 @@ export function gateStateOf(look: GateLook, project: Key<"project">, kind: FlowG
   };
   const ownTasks = taskRows.filter(task => projectOf(task.key) === project);
   const projectRow = look.get(projects, project);
-  const doers = new Set<string>(extraDoers);
-  if (projectRow) {
-    if (projectRow.lead) doers.add(projectRow.lead);
-    if (projectRow.$.made.by?.person) doers.add(projectRow.$.made.by.person);
-  }
-  if (kind === "task-done") for (const task of ownTasks) {
-    for (const assignee of task.assignees) if (assignee.person) doers.add(assignee.person);
-    if (task.$.made.by?.person) doers.add(task.$.made.by.person);
-    if (task.oldFinish?.person) doers.add(task.oldFinish.person);
-  }
-  for (const person of extraDoers) doers.add(person);
+  const doers = new Set<string>(gateDoersOf(look, project, [kind], extraDoers));
   const actions: GateActionFact[] = [...look.all(flowActions)].filter(action => action.project === project).map(action => ({
     action: action.action, project: action.project, step: action.step, kind: action.kind, person: action.person, round: action.round, at: action.at, note: action.note ?? null,
   }));
   const exceptions: GateExceptionFact[] = [...look.all(flowExceptions)].filter(one => one.project === project && one.kind === kind).map(one => ({
     exception: one.exception, project: one.project, kind: one.kind, reason: one.reason, expiresAt: one.expiresAt, grantedBy: one.grantedBy, step: one.step ?? null, followUp: one.followUp,
   }));
+  const conflicts: string[] = [];
+  const fileInProject = (file: FileKey): boolean => {
+    if (!projectRow) return false;
+    if (projectRow.files.includes(file)) return true;
+    const registered = look.get(registeredFiles, file);
+    return !!registered && !registered.gone && inProjectFolders(registered.path, projectRow.folders);
+  };
+  if (projectRow?.$.open.length || binding.$.open.length) conflicts.push(String(project));
+  for (const task of ownTasks) if (task.$.open.length) conflicts.push(task.key);
+  for (const action of look.all(flowActions)) if (action.project === project && action.$.open.length) conflicts.push(action.action);
+  for (const one of look.all(flowExceptions)) if (one.project === project && one.$.open.length) conflicts.push(one.exception);
+  for (const rule of look.all(flowRules)) if (rule.project === project && rule.$.open.length) conflicts.push(rule.rule);
+  for (const notice of look.all(flowNotices)) if (notice.project === project && notice.$.open.length) conflicts.push(notice.notice);
   const projectReviews: GateReviewFact[] = [];
   if (projectRow) for (const review of look.all(reviews)) {
-    if (!review.file || !projectRow.files.includes(review.file)) continue;
+    if (!review.file || !fileInProject(review.file)) continue;
+    if (review.$.open.length) conflicts.push(review.review);
     const round = Math.max(1, ...review.requests.map(one => one.round), ...review.decisions.map(one => one.round));
     const latest = new Map<string, (typeof review.decisions)[number]>();
     for (const decision of review.decisions) {
@@ -410,12 +471,12 @@ export function gateStateOf(look: GateLook, project: Key<"project">, kind: FlowG
     projectReviews.push({ key: review.review, project: String(project), state, approvedBy, sentBackBy, round });
   }
   const projectDecisions: GateDecisionFact[] = [];
-  const conflicts: string[] = [];
   for (const decision of look.all(decisions)) {
     const relatedTasks = decision.related.filter((key): key is Key<"task"> => key.startsWith("task:"));
-    const belongs = relatedTasks.some(key => projectOf(key) === project);
+    const relatedFiles = decision.related.filter((key): key is FileKey => key.startsWith("file:"));
+    const belongs = relatedTasks.some(key => projectOf(key) === project) || relatedFiles.some(file => fileInProject(file));
     const objections = Object.values(decision.objections ?? {}).filter(Boolean).length;
-    if (belongs && objections > 0) conflicts.push(decision.key);
+    if (belongs && (decision.$.open.length > 0 || objections > 0)) conflicts.push(decision.key);
     if (!belongs) continue;
     const ballots = decision.ballots ?? {};
     const voters = Object.keys(ballots).filter(person => ballots[person] != null);
@@ -424,7 +485,7 @@ export function gateStateOf(look: GateLook, project: Key<"project">, kind: FlowG
     projectDecisions.push({ key: decision.key, project: String(project), concluded: !!decision.outcome, people, at: decision.$.last.at ?? "" });
   }
   return evaluateGate({
-    kind, project: String(project), now, doers: [...doers], actions, exceptions, reviews: projectReviews, decisions: projectDecisions, conflicts,
+    kind, project: String(project), now, doers: [...doers], actions, exceptions, reviews: projectReviews, decisions: projectDecisions, conflicts: [...new Set(conflicts)],
     template: { template: row.template, version: row.version, guards: row.guards, stages: row.stages, emergency: row.emergency ?? null },
   });
 }
@@ -449,6 +510,7 @@ const refused = {
   past: { zh: "豁免到期时间必须在将来", en: "An exception must expire in the future" },
   "not-waivable": { zh: "基础权利或只能由人批准的步骤不能豁免", en: "Basic rights and human-only approvals cannot be waived" },
   conflict: { zh: "有未解决的冲突，不能签发豁免", en: "A conflict is open, so no exception can be granted" },
+  "not-trusted": { zh: "规则的通知与停用只能由规则自身记录", en: "Rule notices and switch-offs are recorded only by the rule itself" },
 } as const;
 const refusesFlow = <const K extends keyof typeof refused>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, refused[code]])) as Pick<typeof refused, K>;
 
@@ -496,8 +558,8 @@ export const sendBackStep = operation({
   what: { zh: "批准人把一步退回要求修改；这一步和之后各步的批准从新一轮重新开始。", en: "An approver sends a step back for changes; this step and later ones start a new round of approvals." },
   input: stepInput, output: shape({ action: key("flow-action") }),
   writes: [writes(flowActions, { create: true })],
-  refuses: refusesFlow("no-template", "no-step", "not-approver", "separation", "not-approval-step"),
-  says: ({ project }, language, nameOf) => language === "zh" ? `退回“${nameOf(project)}”的关口步骤` : `Send a gate step of "${nameOf(project)}" back`,
+  refuses: refusesFlow("no-template", "no-step", "not-approver", "separation", "not-approval-step", "not-open"),
+  says: ({ project }, language, nameOf) => language === "zh" ? `退回“${nameOf(project)}”的关口步骤` : `Send a gate step of “${nameOf(project)}” back`,
 });
 export const grantException = operation({
   id: "flow.grant-exception", feature: "flow.exception", does: "write", agent: "never", with: [createTask],
@@ -531,7 +593,7 @@ export const recordNotice = operation({
   id: "flow.record-notice", feature: "flow.rule", does: "write", agent: "may",
   name: { zh: "发出规则消息", en: "Post a rule message" },
   what: { zh: "记录一条规则发出的通知、到期提醒或停用说明；同一编号只记一次。", en: "Records a notice, deadline reminder or switch-off explanation from a rule; one ID is kept once." },
-  input: noticeInput, output: shape({ notice: key("flow-notice") }),
+  input: noticeInput, output: shape({ notice: key("flow-notice") }), refuses: refusesFlow("not-trusted"),
   writes: [writes(flowNotices, { create: true })], says: ({ notice }, language) => language === "zh" ? `记录规则通知 ${notice}` : `Record rule notice ${notice}`,
 });
 export const disableRule = operation({
@@ -539,7 +601,7 @@ export const disableRule = operation({
   name: { zh: "停用自动规则", en: "Switch an automatic rule off" },
   what: { zh: "发现规则在因果链里绕圈时由系统停用它，并留下原因。", en: "Switches a rule off when it runs round in a causal chain, leaving the reason." },
   input: shape({ rule: key("flow-rule"), why: one(["loop"]), at: moment() }), output: shape({ rule: key("flow-rule") }),
-  writes: [writes(flowRules, { fields: ["disabled"] })],
+  writes: [writes(flowRules, { fields: ["disabled"] })], refuses: refusesFlow("not-trusted"),
   says: ({ rule }, language) => language === "zh" ? `停用规则 ${rule}` : `Switch rule ${rule} off`,
 });
 
@@ -553,9 +615,12 @@ export const templateDialog = dialog({
 });
 export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.automation", at: "agents/starting", name: { zh: "自动化与流程", en: "Automations and flows" }, icon: "zap" });
 
+const ownRestore = (before: { readonly $: { readonly made: { readonly by?: { readonly person?: string } } } }, by: { readonly restores: boolean; readonly agent?: unknown; readonly person: string }): boolean =>
+  by.restores && !by.agent && before.$.made.by?.person === by.person;
+
 export const flowModule = contract({
   id: "flow", name: { zh: "流程与自动化", en: "Flows and automations" }, what: { zh: "带批准关口的流程模板、紧急豁免与声明式规则，以及发生某件事时自动请你的 Agent 处理。", en: "Versioned flow templates with approval gates, emergency exceptions and declarative rules, beside automations that ask your agent when something happens." },
-  needs: [agentModule, taskModule], reads: [requests, tasks, projects, reviews, decisions], collections: [flowActions, automations, flowBindings, flowExceptions, flowNotices, flowRules, runs, flowTemplates], alarms: true,
+  needs: [agentModule, taskModule, accessModule], reads: [requests, tasks, projects, reviews, decisions], collections: [flowActions, automations, flowBindings, flowExceptions, flowNotices, flowRules, runs, flowTemplates], alarms: true,
   events: [noticePosted],
   operations: {
     approveStep, bindTemplate, changeAutomation, createAutomation, deleteAutomation, disableRule, forgetRun, grantException, listAutomations, recordNotice, recordRun,
@@ -568,8 +633,56 @@ export const flowModule = contract({
     ruleNotices: { event: noticePosted, runs: "once", feature: "flow.rule" },
   },
   gives: [
+    recordRule(flowActions, (change, by) => {
+      if (change.is === "create") return recordAccess(!by.agent && change.set.person === by.person);
+      if (change.is === "change") return recordAccess(false);
+      return recordAccess(ownRestore(change.before, by));
+    }),
     give(consents, { id: "flow.agreed", feature: "flow.automation", data: { of: "automation-run" } }),
-    automationDialog, automationsPart, templateDialog,
+    automationDialog,
+    recordRule(flowBindings, (change, by) => {
+      if (by.agent) return recordAccess(false);
+      if (change.is === "create" || change.is === "change") {
+        if (by.solo || by.maintains) return recordAccess(true);
+        const at = change.other(projects, change.key);
+        return recordAccess(at !== "new" && !!at && at.before.lead === by.person);
+      }
+      return recordAccess(ownRestore(change.before, by));
+    }, [projects]),
+    recordRule(flowExceptions, (change, by) => {
+      if (change.is === "create") return recordAccess(!by.agent && change.set.grantedBy === by.person);
+      if (change.is === "change") return recordAccess(false);
+      return recordAccess(ownRestore(change.before, by));
+    }),
+    recordRule(flowNotices, (change, by) => {
+      if (change.is === "create") {
+        const rule = change.set.rule;
+        if (!rule) return recordAccess(false);
+        const at = change.other(flowRules, rule as Key<"flow-rule">);
+        return recordAccess(at !== "new" && !!at);
+      }
+      if (change.is === "change") return recordAccess(false);
+      return recordAccess(ownRestore(change.before, by));
+    }, [flowRules]),
+    automationsPart,
+    recordRule(flowRules, (change, by) => {
+      if (by.agent) return recordAccess(false);
+      if (change.is === "create") {
+        if (change.set.setBy !== by.person || change.set.disabled) return recordAccess(false);
+        if (by.solo || by.maintains) return recordAccess(true);
+        const project = change.set.project;
+        if (typeof project !== "string") return recordAccess(false);
+        const at = change.other(projects, project as Key<"project">);
+        return recordAccess(at !== "new" && !!at && at.before.lead === by.person);
+      }
+      if (change.is === "change") return recordAccess(change.field === "disabled" && change.new != null);
+      return recordAccess(ownRestore(change.before, by));
+    }, [projects]),
+    templateDialog,
+    recordRule(flowTemplates, (change, by) => {
+      if (change.is === "create") return recordAccess(by.maintains && !by.agent);
+      return recordAccess(by.maintains && !by.agent && ownRestore(change.before, by));
+    }),
   ],
   skill: {
     zh: "用户说“每次……就……”时，用 flow.create 拟一条自动化；要项目关口、流程模板、豁免或声明式规则时用 flow.save-template、flow.bind-template、flow.approve、flow.grant-exception、flow.set-rule，并说明只有人能在窗口里签发和批准。",
