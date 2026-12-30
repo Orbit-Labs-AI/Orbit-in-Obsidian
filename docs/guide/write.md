@@ -42,7 +42,7 @@ Orbit copies the text first. If another editor changes the source before removal
 
 Run **Split at headings…** and choose a heading level. Orbit checks all section names before creating a note for each section and updating links between them. To restore the original text, rejoin all unedited sections in order.
 
-Choose **Join notes…** in the command palette or file menu. Put the destination first, then add the other notes in reading order. Fix unfinished Markdown such as unclosed code blocks first. Orbit keeps the destination’s properties, combines tags and aliases, saves the result and checks each source before moving it to the trash. Undo restores the sources first. If a name is taken, both the new note and the combined text remain.
+Choose **Join notes…** in the command palette or file menu. Put the destination first, then add the other notes in reading order. Fix unfinished Markdown such as unclosed code blocks first. Orbit keeps the destination’s properties, combines tags and other names, saves the result and checks each source before moving it to the trash. Undo restores the sources first. If a name is taken, both the new note and the combined text remain.
 
 Select a passage and choose **Show in another note…** in the editor menu. A live embed lets anyone with edit access change the same original. Orbit adds a block ID if needed. A dated copy links back to the source, but editing it leaves the original untouched.
 

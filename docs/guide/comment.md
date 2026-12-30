@@ -27,7 +27,7 @@ Whole-note threads come first, then passages in reading order, then passages Orb
 
 Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads. A margin mark or link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
 
-Press `/` to search comments, passages and note names. Under **More**, filter by status, **Mine**, **With agents** or **Passage not found**. Remove the filter above the list to clear it. If nothing matches, check how many threads each filter hides and press **Clear the filter** to reset them all.
+Press `/` to search comments, passages and note names. Under **More**, filter by status, **Mine**, **With agents** or **Passage not found**. When filters are on, a chip above the list shows the active conditions; removing it clears them. When no thread fits, the list says which condition hides how many threads, with a **Clear the filter** button to reset them all.
 
 Switch from **This note** to **Everywhere** to group threads by note or item, most recent comments first. You can still read threads from deleted notes here.
 
@@ -35,7 +35,7 @@ If Orbit cannot tell which note this is yet, the sidebar says so. If a former de
 
 ## Answer, change and react
 
-Open the thread and type in **Write a reply**. The underline changes color when the field has focus. When **Reply** fills with color, press it to post in time order. For a resolved thread the button reads **Reply and reopen**. In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
+Open the thread and type in **Write a reply**. When you focus the reply box, its border changes to the focus color. When **Reply** fills with color, press it to post in time order. For a resolved thread the button reads **Reply and reopen**.
 
 For a task, project, decision or review, open **Comments** beside the count. In a thread, press the passage count beside the comment count to see all passages. In the note margin, choose **More**, then **Show resolved threads too**. Remove **With resolved** to hide them again.
 
@@ -50,9 +50,7 @@ When the question is settled, press **Resolve** below the reply box. The thread 
 - **Delete comment** hides the comment on all devices. Replies remain under **Comment deleted**. To hide everything, press **Delete thread** below the reply box. If a control is hidden, open **More**.
 - Press **Undo** in the notice, or later open **Deleted** and press **Restore**. Inside a deleted thread, press **Restore thread**. A new reply brings the thread back automatically.
 
-Deleting hides the text but keeps it in Orbit’s records. **Erase for good…** removes it permanently. Only a person can confirm this; there is no undo. Review the preview first: Git history, Obsidian Sync copies, external backups and devices that haven’t synced are outside its reach.
-
-Erasure clears the cached inbox excerpt on this device. It also removes the stored quotation if no other thread, comment, task or link uses it and you have permission to erase it. The Markdown note itself doesn’t change. See [erasure limits](../reference/store.md).
+**Delete** only hides a comment or thread across devices; its words stay in the log and can be restored. To remove them permanently from Orbit’s own logs and this device’s caches, use Erase for good… on the item’s menu and confirm it yourself (agents cannot). This cannot be undone, and Orbit’s preview lists what it cannot reach (other devices until they sync, Git or Obsidian Sync history, external backups). It also removes the stored passage record of an erased comment once no other comment, thread, task or link uses it — your note’s text is never changed — and scrubs this device’s cached inbox views. See [erasure limits](../reference/store.md).
 
 ## What you haven't sent yet
 

@@ -2,60 +2,66 @@
 
 English | [简体中文](export.zh-CN.md)
 
-Open a note, choose PDF, Word or Markdown inside Orbit's export window, adjust the options if needed, and press **Export** to write clean files without changing your note.
+Open the note menu and choose **Export…**. Use PDF for a fixed layout, Word for further editing or Markdown for GitHub, email and other editors. Check the preview for omitted content and links that could reveal your vault name or note paths. Exporting leaves the source note unchanged.
 
 ## Choose the format
 
-Take PDF when the layout must stay fixed for reading or printing, Word when someone needs to edit the text in Word, and Markdown when the note goes to GitHub, another editor or a mail.
+On a computer, use the note or folder menu, or open the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). Choose **Export this note**, **Export this note to Word** or **Export this note to Markdown**. Switch formats at the top of the window.
 
-On a computer, open the note and run **Export this note**, **Export this note to Word** or **Export this note to Markdown** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the menu of a note or a folder and switch between PDF, Word and Markdown at the top of the window. To paste a selection or a whole note straight into a mail or chat without private content, run **Copy as Markdown** from the command palette, the editor menu or the file menu. Before saving, check the preview for what was left out or goes along: for PDF, a line below the preview names what it leaves out, and the notice after saving repeats it. Mermaid diagrams and heatmaps go into the file as pictures on white paper, whatever the look of the app. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
+On a phone or tablet, use the note menu or the Word and Markdown commands. You can save a Word document or Markdown archive. **PDF** requires Obsidian 1.16 or later and native printing support. Export one note at a time; to combine notes in a PDF, use a computer.
 
-When you are alone in your own vault, your notes in private folders (Private/, 私有/ or 私人/) can be exported to Markdown, Word and PDF. In a vault shared with other people, choosing a private note to export is still refused. When exporting a private note on a computer, picking a folder inside the vault that is not private is refused before anything is written so you can choose a private folder or a place outside the vault instead. A private or missing target of a link, embed or picture is left out instead of stopping the export: explicit labels stay as plain words without the path, labels that only repeat a private title or path are left out, and the omission list names what was left out. Orbit checks every included source again before saving and still stops if one turns private or cannot be verified. Copying as Markdown leaves embedded notes out. To include their text, use the Markdown file preview and check which notes go along.
+For Markdown, set **For whom** to **GitHub and the like** or **Any other editor, or a mail**. Choose **Folder** or **ZIP archive** and which **Properties** to keep (none by default). Press **Source** to inspect the text. Compare **Going along** with **Stays in the vault**. If the preview includes other notes, check their names above **Export** or choose **Leave them out**.
 
-For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Press **Source** to inspect the Markdown. Check **Going along** and **Stays in the vault** beside or below the text. If the file includes text from other notes, a warning above **Export** names them and offers **Leave them out**.
+To paste text into an email or chat, run **Copy as Markdown** from the command palette, editor menu or file menu. It copies the selection or whole note without private content or embedded notes. Use the Markdown file preview to include embedded text.
 
-On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. You can save Word files and Markdown archives. On Obsidian 1.16 or later, if the device supports native printing, choose **PDF** to export one note at a time. For several notes in one PDF, use a computer.
+In a personal workspace on this device, notes in private folders (such as `Private/`, `私有/` or `私人/`) can be exported to Markdown, Word and PDF when you can read private content here. In a team workspace, choosing a private note itself as the source is refused, whether or not anyone else currently uses the vault.
+
+Orbit omits private or missing link targets, embeds and pictures. Explicit labels remain as plain text unless they repeat a private title or path. Check the omissions list. For PDF it appears below the preview and again after saving. If an included source becomes private or can’t be verified at the final check, Orbit stops.
+
+Only **Export** writes the file (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
 
 ## Set the page
 
-The preview shows whole pages. Press a page to read it closely and press it again to return. The format sits on the left above the preview. For PDF, choose paper, orientation and pages on the right. Open **Options** for margins, content, page breaks, headers and footers, fonts and links. In a narrow window, switch between **Preview** and **Options**. The format stays at the top and **Export** at the bottom.
+Tap a preview page to enlarge it; tap again to return. For PDF, choose paper, orientation and page range on the right. Open **Options** for layout, content, fonts and links. In narrow windows, switch between **Preview** and **Options**. The format stays at the top and **Export** at the bottom.
 
-Press the number of pages to choose **All pages** or **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow.
+On a computer, press the page count and choose **All pages** or **Some pages** (enter ranges such as `2-5, 8` under **Which pages**). Press the number below a page to exclude or reinstate it; hold Shift to change every page from the last number you pressed to this one. Removing every page selects all again. On a phone or tablet, native PDF export does not support page ranges or page-number selection.
 
-- Under **Paper**, pick a preset size, **Custom size**, or **One long page** when you want no page breaks for reading on a screen. Under **Margins and scale**, use **Same lines as the note** to match line endings in Obsidian.
-- Under **Content and colors**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
-- Under **Fonts**, Orbit keeps Chinese, Japanese and Korean text selectable. On macOS, **Chosen for you** picks a matching fallback automatically; on Windows and Linux, select a CJK font under **Chinese, Japanese, Korean**.
-- Under **Header and footer**, each left, center and right slot takes a built-in value or your own text with `{{title}}`, `{{date}}`, `{{page}}`, and `{{pages}}`.
-- Under **Page breaks**, **Start a new page** controls breaks at headings or horizontal lines, while **Wrap long lines of code** and **Shrink wide tables and formulas** stop wide content from clipping.
+- Under **Paper**, choose a preset, **Custom size** or **One long page** for continuous reading. To match Obsidian’s line breaks, choose **Same lines as the note** under **Margins and scale**.
+- Under **Content and colors**, enable **Properties of the note** to print properties with their icons, colored tags and links. They’re off by default.
+- Under **Fonts**, **Chosen for you** on macOS selects a fallback font. On Windows and Linux choose a font under **Chinese, Japanese, Korean**. The text stays selectable.
+- Each left, center or right slot under **Header and footer** takes a preset or custom text with `{{title}}`, `{{date}}`, `{{page}}` or `{{pages}}`.
+- Under **Page breaks**, use **Start a new page** to break at headings or horizontal rules.
 
-For styling beyond the dialog, open **Writing and export** and **Export** in [settings](settings.md#change-a-setting) and edit **Extra CSS for PDF export**; those rules apply only to exported PDFs, never to the app. **Print styles of the theme** under **Links and saving** stays off by default so PDFs match the screen, unless your theme or snippets define print rules you want.
+For PDF-only styles, go to [settings](settings.md#change-a-setting), open **Writing and export**, then **Export**, and edit **Extra CSS for PDF export**. Under **Links and saving**, enable **Print styles of the theme** only to use print rules from themes or snippets. It starts off.
 
 ## What links become
 
-PDF exports can keep readers moving inside the file, while links to outside notes can expose where the file came from.
+For PDF, **Links to other notes** under **Links and saving** defaults to **Open in Obsidian**. Links outside the PDF can contain your vault name and note paths in `obsidian://` addresses. Before sharing, choose **Preview linked notes** above **Export** to inspect them, or **Keep the text only** to remove the links. **Options** also offers **Path text** and **Embed linked notes**. Private targets never contribute a path, address or preview.
 
-**Bookmarks from headings** starts on and creates a sidebar outline from your headings. Links to headings in the same note, footnotes, and other notes merged into the same PDF keep working inside the file.
+On a computer, **Bookmarks from headings** creates a PDF sidebar outline by default. Links to headings in the same note, footnotes and other notes in the same PDF work inside the file. In Word and Markdown, links to notes outside the export become plain text. On a phone or tablet, native PDF export has no bookmarks, headers or footers, custom paper sizes or **One long page**; it offers only six preset paper sizes.
 
-Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Above **Export**, choose **Preview linked notes** to inspect them or **Keep the text only** to remove the links. For **Path text** or **Embed linked notes**, open **Options**. Word and Markdown always turn links to notes outside the export into plain text. Links to private targets never write their path, address or preview into the PDF; their own label stays without the path, or is left out when it is just the private title.
+## What live parts become
+
+[Interactive blocks](live-parts.md) show their content as of the export date, without controls. Mermaid diagrams and heatmaps appear on a white background regardless of the app theme.
 
 ## Choose where the file goes
 
-Where the finished file lands depends on your device, and exporting never overwrites an existing folder or merges unrelated files.
+On a computer, **Export** opens the system save dialog in your last folder. Choose a folder for separate files or a Markdown folder. If the name is taken, Orbit adds 2, 3 and so on instead of merging folders. A failed save leaves an existing file intact. For a private note, choose a private folder or a location outside the vault. Other vault folders are refused before writing.
 
-On a computer, pressing **Export** opens the system save window (or a folder window for separate files and Markdown folders), starting in the folder you used last time. If saving fails, a file that was there before stays as it was. When **Open when saved** under **Links and saving** (for Word and Markdown, **After saving**) is on, Orbit opens the file or folder afterwards and shows its path. When separate files or a Markdown folder collide with an existing name, Orbit adds 2, 3 and so on to the new one.
+To open the result and see its path, enable **Open when saved** under **Links and saving** (Word and Markdown: **After saving**).
 
-On a phone or tablet, there is no system save window. For ordinary notes, Orbit still writes the `.docx` file or Markdown `.zip` archive into your vault root, adds a number suffix if that name already exists, and shows the vault path in a notice. When a private note is what you chose to export, the copy goes into a private folder in the vault (`Private/` by default, or a private folder you named); a folder in the vault that is shared or backed up is refused before anything is written, and the notice explains why.
+On phones and tablets, Orbit saves the `.docx` file or Markdown `.zip` archive in the vault root without a save dialog. It numbers duplicate names and shows the path. Private exports go to `Private/` or your chosen private folder. Orbit refuses a shared or backed-up folder in the vault and explains why before writing.
 
 ## Export again, or several notes at once
 
-When your layout is already settled, skip the preview window; when notes belong together, export a folder or selection in one run.
+On a computer, **Export this note as last time** reuses the last PDF options and folder on this device. If internal links would leave the vault, Orbit opens the preview for you to check them first.
 
-On a computer, **Export this note as last time** reuses your last PDF choices and folder. If those choices would send internal links outside the vault, Orbit opens the export window so you can review them before saving. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
+Right-click a folder or select several Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. Separate files don’t support page ranges. Closing the window stops the batch after the current note.
 
-On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device. If you used the Personal edition, Orbit uses your earlier PDF window and extra CSS choices until you change or reset each setting.
+Under **Writing and export**, **Replace built-in PDF export** is on by default on computers. Obsidian’s PDF command and menu then open Orbit. Turn it off for Obsidian’s dialog; Orbit’s **Export…** remains in the note menu. Orbit remembers your options locally and keeps earlier PDF window and CSS choices from the former Personal edition until you change or reset them.
 
 ## When something looks wrong
 
-- If Obsidian's built-in PDF dialog opens instead of Orbit's, **Replace built-in PDF export** is off. Search for it in [settings](settings.md#say-what-is-wrong-or-find-a-setting) and turn it back on.
-- If Chinese, Japanese or Korean characters look wrong on Windows or Linux, select a font under **Chinese, Japanese, Korean**. If styling differs from the screen, check **Print styles of the theme** under **Links and saving** and **Extra CSS for PDF export** in [settings](settings.md#change-a-setting).
-- If wide tables or code lines clip, turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or change **Portrait** to **Landscape** (or pick **One long page**). If the line about links appears, press **Keep the text only** before saving.
+- If Obsidian’s PDF dialog opens, find **Replace built-in PDF export** in [settings](settings.md#say-what-is-wrong-or-find-a-setting) and turn it on.
+- For missing characters or unexpected styling, check the [font and print settings](#set-the-page).
+- If wide tables or code lines still clip, check that **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks** are still on (they start on by default), then switch **Portrait** to **Landscape** (or choose **One long page** on a computer PDF), or lower the **Size on paper** scale.

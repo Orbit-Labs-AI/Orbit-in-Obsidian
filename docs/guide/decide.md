@@ -26,26 +26,26 @@ To change your mind later, press **Decide again** at the top, pick an option, an
 
 ## Correct it, or ask anew
 
-Edit the question or options when a typo needs fixing or pros and cons change while the decision still stands. When you want a different outcome, press **Decide again** first.
+In a personal workspace, edit the question or options when a typo needs fixing or pros and cons change while the decision still stands; removing a chosen option is refused. In a shared workspace, once others have been asked to weigh in or an outcome is in, only pros and cons points can still be added: the question, options, reason and deadline stay locked until someone who can reopen it presses **Decide again**. When you want a different outcome, press **Decide again** first.
 
-Press **Add details**, then **Edit options and points**, to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. Orbit keeps your chosen outcome unless you try to remove the chosen option, which is refused while the decision stands. An agent can't edit a decided question until you press **Decide again**.
+Press **Add details**, then **Edit options and points**, to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. In a shared workspace, points can still be added while the other fields are locked. An agent can't edit a decided question until you press **Decide again**.
 
 ## Look at it again
 
 Set a **Day to look again** when a choice may need a fresh look once circumstances change.
 
-Choose the date while deciding or under **Add details**, and use **Clear date** to remove it. Starting three days before that day, the decided question moves into **Look again** inside **Decisions**, where you can check whether it still holds, press **Decide again**, or link a newer decision under **Replaces**.
+Choose the date while deciding or under **Add details**, and use **Clear date** to remove it. Starting three days before that day, the decided question moves into **Look again** inside **Decisions**, where you can check whether it still holds and press **Decide again**, or create a newer decision and add this decision under the newer decision’s **Replaces** field, so the new decision replaces this one.
 
 ## Let tasks wait for it, and carry it out
 
 Link tasks to a decision when the work shouldn't start until the question is settled.
 
-Under **Dependent tasks**, press **Add a task that follows** to pick an existing task or type a new title. You can also add the decision as a prerequisite inside a task (see [Manage tasks](tasks.md)). Waiting tasks stay unready while the decision is **To decide**, become ready once it is **Decided**, and wait again if you press **Decide again**. Archiving or deleting the decision lets waiting tasks go; if a newer decision links it under **Replaces** before it is settled, only deciding the newer one releases them.
+Under **Dependent tasks**, press **Add a task that follows** to pick an existing task or type a new title; both make the task wait on this decision. A task’s own **It waits for** picker lists existing tasks only; to attach an existing task to a decision, use **Add a task that follows** here, or ask an agent to add the prerequisite (see [Keep track of tasks](tasks.md)). Waiting tasks stay unready while the decision is **To decide**, become ready once it is **Decided**, and wait again if you press **Decide again**. Archiving or deleting the decision lets waiting tasks go; if a newer decision lists this one under its own **Replaces** field before this one is settled, only deciding the newer one releases them.
 
 ## Find it again, put it away
 
 Run **Open decisions** from the command palette to look up past choices or tidy old ones.
 
-Switch between **Current**, **Archive**, and **Trash** below the title, and use **Find decisions** to search questions, options, outcomes, background, and reasons. On a phone, the three are under **More**.
+Switch between **Current** and **Archive** below the title (under **More** on narrow screens or a phone). **Trash** is always in the **More** menu, not beside them below the title. Use **Find decisions** to search questions, options, outcomes, background and reasons. Inside **Trash**, the switcher is replaced by **Back to decisions** and search becomes **Find deleted decisions**.
 
 Use **Archive** (under **More**) to put a decision aside while keeping it readable; it can't be edited and releases waiting tasks. Use **Delete** (also under **More**) to move it to **Trash**: Orbit asks first and lists open tasks that will stop waiting. Press **Restore** inside the open decision, or find it in **Archive** or **Trash** and press **Restore**, to bring it back. Your agent can do all three for you without asking first; the notice offers **Undo**.

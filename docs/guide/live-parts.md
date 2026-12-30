@@ -50,7 +50,7 @@ If Orbit cannot tell whether it added the row, look in the table first. Choose *
 
 Choose **Edit block** from the block menu, or edit the `orbit` block in Source mode. To change form fields, rename the table columns. **Turn into text** replaces the live block with its current text.
 
-Start a block name in English or Chinese. Type `cha`, choose **Chart**, then add a title after `chart:`. On the next line type `as: b` and choose **Bars** to complete `as: bars`. Orbit suggests unused keys.
+Start a block name in English or Chinese. Type `cha`, choose **Chart**, then add a title after `chart:`. On the next line type `as: b` and choose Bars to complete `as: bars`. Orbit suggests unused keys.
 
 If the source lines appear instead of the form, read the message beside the marked line. Accept the suggested correction or edit the line yourself.
 
