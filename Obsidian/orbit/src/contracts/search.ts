@@ -143,7 +143,7 @@ export const listExcerpts = operation({
   id: "search.list-excerpts", feature: "search.files", does: "read", agent: "may", uses: [files],
   name: { zh: "读取附件里的文字", en: "Read the words of an attachment" },
   what: {
-    zh: "按需读取 PDF、DOCX、白板或文本文件中的文字，无需事先建立索引。在支持本机文字识别的电脑上，还能读取图片和扫描页中的文字。笔记用 docmodel.get 读取。",
+    zh: "按需读取 PDF、Word 文档、白板或文本文件中的文字，无需事先建立索引。在支持本机文字识别的电脑上，还能读取图片和扫描页中的文字。笔记用 docmodel.get 读取。",
     en: "Reads text from a PDF, DOCX, Canvas or text file on demand, even before indexing. On computers with local text recognition, it also reads words in supported pictures and scanned pages. Use docmodel.get for notes.",
   },
   input: shape({

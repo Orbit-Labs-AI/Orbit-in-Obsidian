@@ -82,6 +82,7 @@ test("the popover names private items rather than private notes", { tags: ["sear
 test("counts without a what name their noun in both languages, and real omissions are still said", { tags: ["search.left-out"] }, () => {
   const cases = [
     { why: "names-only", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
+    { why: "inside-on-computer", zhNoun: "个附件", enOne: "attachment", enMany: "attachments" },
     { why: "unread", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
     { why: "meaning-partly", zhNoun: "篇笔记", enOne: "note", enMany: "notes" },
   ] as const;
@@ -180,6 +181,10 @@ test("attachment coverage distinguishes local OCR, document text and names witho
     } else {
       assert.doesNotMatch(text, /BMP/);
       assert.match(text, /name/i);
+    }
+    if (platform === "phone") {
+      assert.match(text, /attachment names only/);
+      assert.match(text, /ask an agent for excerpts.*embedded text/);
     }
     assert.equal(root.querySelector<HTMLInputElement>(".orbit-page-find input")!.value, "港口");
     mounted.end();

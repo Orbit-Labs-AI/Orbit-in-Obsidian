@@ -20,7 +20,9 @@ function omittedSubject({ why, count, what }: Answer["left"][number]) {
     const format = what.toUpperCase();
     return counted(count, `个 ${format} 文件`, `${format} file`, `${format} files`);
   }
-  return why === "names-only" ? counted(count, "个附件", "attachment", "attachments") : counted(count, "篇笔记", "note", "notes");
+  return why === "names-only" || why === "inside-on-computer"
+    ? counted(count, "个附件", "attachment", "attachments")
+    : counted(count, "篇笔记", "note", "notes");
 }
 
 export function coverage({ looked, left }: Answer): Words {
@@ -54,23 +56,23 @@ const attachmentTitle: Words = ["附件里能搜到什么？", "What can I find 
 
 function attachmentScope({ form, platform }: Status) {
   if (form !== "computer") return [
-    sentence(["手机和平板只按文件名搜索附件，不识别图片或扫描页中的文字。", "Phones and tablets search attachment names only. They don’t recognize text in pictures or scans."], {}),
-    sentence(["如需查看正文，可请 Agent 读取单个不超过 {mb} MB 的 PDF、DOCX、白板或文本文件。", "You can ask an agent to read text from one PDF, DOCX, Canvas or text file up to {mb} MB."], { mb: MOBILE_BYTES / 1_000_000 }),
+    sentence(["手机和平板只按文件名搜索附件，不搜索正文，也不识别图片或扫描页中的文字。", "Phones and tablets search attachment names only. To search inside files or recognize text in pictures and scans, use a supported computer."], {}),
+    sentence(["如需摘录，可请 Agent 单独读取一个不超过 {mb} MB 的文件，支持带文字层的 PDF、Word 文档、白板和文本文件。", "You can still ask an agent for excerpts from one PDF with embedded text, Word document (DOCX), Canvas or text file up to {mb} MB."], { mb: String(MOBILE_BYTES / 1_000_000) }),
   ];
   const documents = sentence([
-    "可搜索 PDF、DOCX、白板和文本文件（含 CSV 和 TSV）中的文字。每个文件最多 {mb} MB。",
+    "可搜索 PDF、Word 文档、白板和文本文件中的文字，包括 CSV 和用制表符分隔的表格。每个文件最多 {mb} MB。",
     "Search reads text in PDF, DOCX, Canvas and text files, including CSV and TSV, up to {mb} MB per file.",
-  ], { mb: COMPUTER_BYTES / 1_000_000 });
+  ], { mb: String(COMPUTER_BYTES / 1_000_000) });
   if (platform === "linux") return [documents, sentence([
-    "在 Linux 上，Orbit 不识别图片和扫描页中的文字。图片、扫描件和其他不支持的格式请按文件名查找。",
+    "在这台电脑上，Orbit 不识别图片和扫描页中的文字。图片、扫描件和其他不支持的格式请按文件名查找。",
     "On Linux, Orbit doesn’t recognize text in pictures or scans. Find these and other unsupported files by name.",
   ], {})];
   return [
     documents,
     sentence([
-      "macOS 和 Windows 可在本机识别 {formats} 图片中的文字，以及每份 PDF 中最多 {pages} 页扫描件的文字。",
+      "支持本机文字识别的电脑可读取 {formats} 图片中的文字，每份 PDF 最多识别 {pages} 页扫描件。",
       "On macOS and Windows, local text recognition can read {formats} images and up to {pages} scanned pages per PDF.",
-    ], { formats: [OCR_FORMATS.join("、"), OCR_FORMATS.join(", ")], pages: OCR_PAGE_LIMIT }),
+    ], { formats: [OCR_FORMATS.join("、"), OCR_FORMATS.join(", ")], pages: String(OCR_PAGE_LIMIT) }),
     platform === "windows" && sentence(["Windows 需要相应的识别语言包和图像解码器。", "Windows needs the matching language packs and image codecs."], {}),
     sentence([
       "其他格式和没有可识别文字的图片请按文件名查找，不支持以图搜图。",
