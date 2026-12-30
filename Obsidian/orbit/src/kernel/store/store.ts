@@ -38,6 +38,10 @@ type HeldReason = "signature" | "device";
 interface HeldAct { readonly raw: Act; readonly line: Act; readonly past: boolean; readonly mine: boolean; reason: HeldReason; readonly signer: string | null; readonly key: string; readonly seen: boolean }
 const HEAD = "kernel/head.json";
 export const ERASE_ATTACHMENTS = "kernel/erase-attachments.json";
+const DRAFTS = "editor.drafts";
+const DRAFT_FILE = "kernel/device." + DRAFTS;
+const DRAFT_ROWS = DRAFT_FILE + "/";
+const FOLD_DRAFTS = "kernel:fold-drafts";
 const QUESTIONS = "ops.questions";
 export const IMAGES = "kernel:images";
 const DELTA = 200;
@@ -1032,7 +1036,7 @@ export class Store {
     await this.#work.do([IMAGES], "now", async () => {
       if (this.#answersIndexed) return;
       const local = this.#host.local, prefix = "kernel/device.";
-      for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
+      for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !path.startsWith(DRAFT_ROWS) && !this.#tables.has(path.slice(prefix.length))) {
         try {
           const text = await local.read(path);
           if (!text) continue;
@@ -1614,18 +1618,89 @@ export class Store {
       return removed;
     });
   }
+
+  readonly #draftRows = new Set<string>();
+
+  async #writeDraftFile(text: string): Promise<void> {
+    const local = this.#host.local;
+    if (local.writeMany) await local.writeMany(new Map([[DRAFT_FILE, text]]), [...this.#draftRows]);
+    else if (!this.#draftRows.size) await writeWhole(local, DRAFT_FILE, text);
+    else throw new Refusal("failed", {
+      en: "This device cannot save the drafts together. Reopen the workspace before trying again.",
+      zh: "这台设备无法一起保存这些草稿。请重新打开工作空间后再试。",
+    });
+    this.#work.forget(FOLD_DRAFTS);
+    this.#draftRows.clear();
+  }
+
+  async #foldDrafts(table = this.#tables.get(DRAFTS)): Promise<void> {
+    if (!table || !this.#draftRows.size || this.#unavailable.has(DRAFTS)) return;
+    try { await this.#writeDraftFile(table.toText()); }
+    catch (error) { this.#work.report(DRAFT_FILE, error); }
+  }
+
+  async #readDraftRows(table: Table, files: readonly string[]): Promise<void> {
+    const local = this.#host.local, paths = files.filter(path => path.startsWith(DRAFT_ROWS));
+    this.#draftRows.clear();
+    if (!paths.length) return;
+    const values = await local.readMany?.(paths);
+    for (const path of paths) {
+      const id = path.slice(DRAFT_ROWS.length), prior = table.rows.get(id);
+      const raw = values ? values.get(path) : await local.read(path);
+      if (typeof raw !== "string") {
+        this.#unavailable.add(DRAFTS);
+        this.#deviceUnread.set(path, "cannot be read: missing or invalid local record");
+        this.#work.report(path, new Refusal("failed", `${path}: missing or invalid local record`));
+        continue;
+      }
+      try {
+        table.overlay(raw, false, id);
+      } catch (error) {
+        if (prior) table.rows.set(id, prior);
+        else table.rows.delete(id);
+        this.#deviceUnread.set(path, "malformed device records");
+        this.#work.report(path, error);
+        const aside = "kernel/aside/device." + DRAFTS + "/" + id;
+        try { await writeWhole(local, aside, raw); }
+        catch (problem) { this.#work.report(aside, problem); continue; }
+      }
+      this.#draftRows.add(path);
+    }
+    await this.#foldDrafts(table);
+  }
+
   async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: (act: Act) => void): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
-      if (this.#unavailable.has(name)) throw new Refusal("failed", {
+      if (this.#unavailable.has(name)) throw new Refusal("failed", name === DRAFTS ? {
+        en: "Drafts could not be read. Reopen the workspace before editing them.",
+        zh: "无法读取草稿。请重新打开工作空间后再编辑。",
+      } : {
         en: "Device settings could not be read. Reopen the workspace before changing them.",
         zh: "无法读取这台设备的设置。请重新打开工作空间后再修改。",
       });
       if (name === QUESTIONS && act.do.some(c => c.set.plan && this.#erasedPlan(c.set.plan as Plan))) {
         throw new Refusal("erased", "this record was erased for good");
       }
-      const table = this.#tables.get(name)!, of = table.of, next = table.copy(act.do.map(c => c.id));
+      const table = this.#tables.get(name)!, of = table.of, local = this.#host.local;
+      const journal = name === DRAFTS && local.writeMany && !act.req && act.do.length > 0 && !act.do.some(c => c.set[GONE])
+        && (!of.most || table.rows.size + act.do.length <= of.most || act.do.every(c => table.rows.has(c.id)));
+      const next = table.copy(act.do.map(c => c.id), journal ? "changed" : "all");
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
+      if (journal) {
+        const rows = new Map<string, string>();
+        for (const id of next.rows.keys()) rows.set(DRAFT_ROWS + id, next.rowText(id));
+        await local.writeMany!(rows, []);
+        for (const path of rows.keys()) this.#draftRows.add(path);
+        onSaved?.(act);
+        table.applyRows(next);
+        for (const id of next.rows.keys()) this.#lives.touch(name, id, act);
+        this.#lives.settle(act);
+        this.#work.after(1000, FOLD_DRAFTS, () => void this.#work.once(FOLD_DRAFTS, "idle", async () => {
+          if (!this.#work.hasTimer(FOLD_DRAFTS)) await this.#foldDrafts();
+        }, [IMAGES]));
+        return;
+      }
       const deleted = new Set<string>();
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") {
         deleted.add(id);
@@ -1641,7 +1716,8 @@ export class Store {
       const body = next.toText();
       const isSettings = name === "config.device-settings";
       const written = isSettings ? body.slice(0, -1) + `,"sum":"${(await this.#host.hash(body)).slice(0, 20)}"}` : body;
-      await writeWhole(this.#host.local, "kernel/device." + name, written);
+      if (name === DRAFTS) await this.#writeDraftFile(written);
+      else await writeWhole(local, "kernel/device." + name, written);
       onSaved?.(act);
       if (isSettings) {
         const backup = "kernel/backup/device." + name;
@@ -1888,6 +1964,11 @@ export class Store {
         if (deviceSettings && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
         else this.#unavailable.delete(name);
         table ??= new Table(of, undefined, recovery);
+        if (name === DRAFTS) {
+          if (readFailed !== undefined) this.#unavailable.add(name);
+          await this.#readDraftRows(table, files);
+          for (const row of table.rows.values()) this.#n = Math.max(this.#n, row.last.n);
+        }
         if (name === QUESTIONS) table = await this.#scrubQuestions(table);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
@@ -1944,6 +2025,7 @@ export class Store {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
       if (!table || isHeld()) return;
+      if (of.id === DRAFTS) await this.#foldDrafts(table);
       if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
         const file = this.#imageName(of.id);
         this.#images.set(of.id, { print: table.print, file, since: [] });
@@ -2086,7 +2168,12 @@ export class Store {
       this.#obsolete.delete(name);
     }
   }
-  async saveNow(): Promise<void> { await this.#work.do([IMAGES], "now", () => this.#save()); }
+  async saveNow(): Promise<void> {
+    await this.#work.do([IMAGES], "now", async () => {
+      await this.#foldDrafts();
+      await this.#save();
+    });
+  }
 
   async history(of: AnyCollection, id: string): Promise<Act[]> {
     if (this.isErased(of.id, id)) return [];

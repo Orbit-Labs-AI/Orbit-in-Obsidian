@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
 import { test } from "node:test";
+import { packGuide } from "../../../scripts/guide-pack.ts";
 import { secrets, type Secrets } from "../../../src/contracts/services.ts";
 import {
   accesses, createAccess, declineSteps, deleteAccess, localDoor, outside, plans, skillTexts, toolModule, viewAccess, type Outside,
@@ -8,7 +10,7 @@ import {
 import { agentEntry, contract, offer, type Context } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { createLocalDoor } from "../../../src/platform/desktop/local-door.ts";
-import { bundledSkillTexts } from "../../../src/platform/skills.ts";
+import { bundledSkills } from "../../../src/platform/skills.ts";
 import { add, drive, notes, start, trash, words } from "../../kernel/review/desk.ts";
 
 function rawHttp(
@@ -81,7 +83,7 @@ test("tool.programs secures LocalDoor, serves MCP tools, enforces link/program b
         ...(s.services ?? []),
         offer(secrets, secretsSvc),
         offer(localDoor, createLocalDoor()),
-        offer(skillTexts, bundledSkillTexts),
+        offer(skillTexts, bundledSkills(packGuide(join(import.meta.dirname, "../../../../..")))),
       ],
     };
   };

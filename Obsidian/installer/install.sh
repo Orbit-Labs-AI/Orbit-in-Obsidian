@@ -510,13 +510,15 @@ refuse_edition() {
 
 refuse_unsupported_v001() {
   local marker="" id ver name collab
+  for id in orbit-service orbit-core-service; do
+    if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then
+      die_u "Orbit cannot migrate this Team 0.0.1 vault directly (plugins/$id). Keep the original vault intact and ask a maintainer to plan the upgrade using a full backup."
+    fi
+  done
   if [[ -e "$vault/Orbit/store-v1.json" || -L "$vault/Orbit/store-v1.json" ]]; then marker="Orbit/store-v1.json"
   elif [[ -e "$vault/.orbit-personal-v1" || -L "$vault/.orbit-personal-v1" ]]; then marker=".orbit-personal-v1"
   else
-    for id in orbit-service orbit-core-service; do
-      if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then marker="plugins/$id"; break; fi
-    done
-    if [[ -z "$marker" && -f "$plugins_dir/orbit-personal/manifest.json" && ! -L "$plugins_dir/orbit-personal/manifest.json" ]]; then
+    if [[ -f "$plugins_dir/orbit-personal/manifest.json" && ! -L "$plugins_dir/orbit-personal/manifest.json" ]]; then
       ver="$(json manifest "$plugins_dir/orbit-personal/manifest.json" 2>/dev/null)" || die_u "this vault may hold an unsupported Personal 0.0.1, but plugins/orbit-personal/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again."
       ver="${ver#*$'\t'}"
       if [[ "$ver" =~ ^0\.0\.1([+-]|$) ]]; then marker="plugins/orbit-personal 0.0.1"; fi
@@ -536,7 +538,7 @@ refuse_unsupported_v001() {
       done
     fi
   fi
-  [[ -z "$marker" ]] || die_u "this vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run this installer again."
+  [[ -z "$marker" ]] || die_u "This vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run the installer again."
 }
 
 list_shared_old_sync() {
@@ -832,7 +834,7 @@ if [[ -n "$team_reason" ]]; then
       die "this is a team vault ($team_reason): changing plugins here may affect other members. "\
 "Nothing was changed. A maintainer can pass --team-vault to proceed."
     fi
-    team_answer="$(ask "This is a team vault ($team_reason): changing plugins here may affect other members. Install anyway? [y/N] " || true)"
+    team_answer="$(ask "Vault: $vault"$'\n'"This is a team vault ($team_reason): changing plugins here may affect other members. Install anyway? [y/N] " || true)"
     if [[ ! "$team_answer" =~ ^[[:space:]]*([Yy]|[Yy][Ee][Ss])[[:space:]]*$ ]]; then
       die "Nothing was changed. A maintainer can pass --team-vault to proceed."
     fi

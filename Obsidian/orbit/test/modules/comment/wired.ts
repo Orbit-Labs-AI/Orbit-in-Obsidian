@@ -161,8 +161,10 @@ export async function createHarness(options: HarnessOptions = {}) {
     const extraServices = [...(options.services ?? []), ...options.withUi === false
       ? []
       : [offer(screens, makeScreens()), offer(fields, options.drawnIn?.fields ?? fakeFields)]];
+    const language = options.drawnIn?.host.language;
     return servicesKit.setup({
       workspace,
+      ...language && { language: () => language.peek() },
       services: extraServices,
     });
   });

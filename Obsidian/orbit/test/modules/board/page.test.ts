@@ -386,6 +386,12 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       count: Number(one.querySelector(".orbit-columns-count")!.textContent),
       cards: [...one.querySelectorAll<HTMLElement>("[role=row][data-id]")].map(card => [...board.keys].find(([, key]) => key === card.dataset["id"])![0]).sort(),
     }])))
+    for (const status of ["done", "canceled"]) {
+      const strip = `.orbit-columns-strip[data-lane="${status}"]`
+      strictEqual(await screen.run((strip: string) => document.querySelector(strip + " .orbit-columns-count")?.textContent, strip), "1")
+      await screen.click(await screen.at(strip))
+      await page.until("a closed task in its swimlane", (status: string) => document.querySelector(`.orbit-columns-band-cell[data-lane="${status}"] [role=row]`), status)
+    }
     deepStrictEqual(await bands(), {
       high: { count: 2, cards: ["proof", "send"] },
       low: { count: 1, cards: ["cover"] },
