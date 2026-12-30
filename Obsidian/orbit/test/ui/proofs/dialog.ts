@@ -529,6 +529,35 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([look.lines, look.moveWords], [1, "icon"], JSON.stringify(look));
     await screen.key("Escape");
   } },
+  { name: "at 360 px with a mouse, the folded words in a dialog head add no sideways overflow at rest or under the pointer", async run({ screen }) {
+    await screen.size(360, 740, false);
+    await screen.rest(60);
+    await screen.run(() => {
+      orbit.clear();
+      orbit.speak("en");
+      (orbit.host.hands as unknown as { value: { form: string; keyboard: string } }).value = { form: "computer", keyboard: "keys" };
+      orbit.stand("narrow-words", () => null, "width:320px");
+      orbit.openDialog(orbit.grounds.get("narrow-words")!, orbit.lives.get("narrow-words")!, { key: "proof:words", title: ["Join notes", "Join notes"], start: {}, draw: () => [] });
+    });
+    await screen.rest(120);
+    const look = () => screen.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!, head = dialog.querySelector<HTMLElement>(".orbit-dialog-head")!;
+      const box = dialog.getBoundingClientRect();
+      const words = [...dialog.querySelectorAll<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action-words")].map(one => {
+        const { left, right } = one.getBoundingClientRect();
+        return { text: one.textContent, out: Math.round(Math.max(0, box.left - left, right - box.right)) };
+      });
+      return { inside: inside.scrollWidth - inside.clientWidth, head: head.scrollWidth - head.clientWidth, words };
+    });
+    const seen: Awaited<ReturnType<typeof look>>[] = [await look()];
+    const buttons = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")].map(one => {
+      const { left, top, width, height } = one.getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    }));
+    for (const at of buttons) { await screen.move(at); await screen.rest(360); seen.push(await look()); }
+    assert.deepEqual(seen.filter(one => one.inside > 1 || one.head > 1 || one.words.some(word => word.out > 1)), [], JSON.stringify(seen));
+    await screen.key("Escape");
+  } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);
     await openIt(screen);

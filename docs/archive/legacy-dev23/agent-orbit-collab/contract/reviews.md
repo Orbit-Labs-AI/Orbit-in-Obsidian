@@ -35,6 +35,14 @@ Source: `review-state.js`, `review-callout.js`, `review-replay.js` and `trajecto
 3. A line with an ID counts anywhere at the top level of the page, one without an ID only in the first 20 lines of the text. The first one counts.
 4. These texts are always Chinese.
 
+## Seats and the rule that judges a review
+
+1. A review without seats is judged by the single-approval or everybody rule it holds and reports that rule (`flat-one`, `flat-every`, or `legacy-single-verdict` for an old single approval). An old single approval is never read as if every seat had signed.
+2. A request may name seats: each has an ID, a role, a required head count and who may fill it (listed members, a group or the team's maintainers). With seats, the review reports `seats-v1` and each seat's filled people and waiting people.
+3. The pure matching function (`matchSeats` in `src/contracts/review.ts`) fills seat places from distinct approvals; one approval fills at most one place, so a member qualified for several seats still fills one. Every seat is filled when the largest matching fills all places.
+4. The round's submitter, the person whose agent submitted it and any agent fill no seat. A member who has left is not waited for and cannot approve. An approval belongs to the version of the text it was given for; changing the text asks every waiting seat again, and requesting changes begins the next round with the same seats.
+5. Each seat says who fills it and whom it waits for. Only people whose approval can fill a waiting seat find the review in their Inbox.
+
 ## Steps
 
 | Step | Who can take it |

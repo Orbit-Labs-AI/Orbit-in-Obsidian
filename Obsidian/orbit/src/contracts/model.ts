@@ -1,5 +1,7 @@
 import { collection, contract, dialog, flag, give, key, list, maybe, moment, number, one, operation, orNull, setting, settingsPart, shape, signal, text, whole, writes, type Name, type Of } from "../kernel/index.ts";
+import { requests } from "./agent.ts";
 import { keyUsers, otherWays } from "./auth.ts";
+import { programs } from "./crew.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { rankers, vectorMakers } from "./search.ts";
 import { localEmbeddings, net, surroundings, workers } from "./services.ts";
@@ -121,6 +123,7 @@ const wanted = {
 const option = shape({
   model: modelName, name: text(200), provider, providerName: text(80), levels: list(level, 20),
   seesPictures: flag(), window: whole(0, most), longest: whole(0, most), price, dearest: price, chosen: flag(), blocked,
+  inPlan: maybe(flag({ zh: "是否包含在已有订阅中，不按 API 计费", en: "Whether this model is part of an existing plan rather than billed by API" })),
 });
 const payer = shape({ account, provider, label: text(60), state: one(accountStates), inUse: flag(), blocked,
   usedUp: flag({ zh: "服务商因为额度、余额或请求太多，没有接受这个账号的上一次提问", en: "The provider turned the last question of this account away because of its allowance, its credit or too many requests" }),
@@ -140,7 +143,9 @@ export const status = operation({
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
   output: shape({
-    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms), blocked,
+    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms),
+    signIn: maybe(shape({ account, label: text(60), notice: words, receives: maybe(words) })),
+    blocked,
   }),
   example: { input: {} },
 });
@@ -162,7 +167,7 @@ export const listAccounts = operation({
 });
 const selection = shape({ work: maybe(work), model: orNull(modelName), level: maybe(level) });
 export const choose = operation({
-  id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings, localEmbeddings],
+  id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
   what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义检索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
   input: selection, output: shape({ back: selection }),
@@ -343,6 +348,7 @@ export const modelModule = contract({
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
+  reads: [programs, requests],
   operations: {
     checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, localInfo, manageLocal, recordServerCheck, reserveRequest, settleRequest, status, updateServer,
   },

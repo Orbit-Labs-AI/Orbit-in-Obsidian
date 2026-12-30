@@ -426,4 +426,39 @@ export const parts: readonly Proof[] = [
     assert.ok(geo.h >= 44 && geo.w >= 44, `Tooltip touch target must be >= 44 px: ${JSON.stringify(geo)}`);
     assert.equal(geo.overlapsNeighbor, false, `Tooltip must not overlap neighbor: ${JSON.stringify(geo)}`);
   } },
+  { name: "a card zoomed far out shows its name alone in a readable size instead of an unreadable box", async run({ screen }) {
+    await screen.run(() => {
+      type Card = { readonly id: string; readonly title: string };
+      const positions = new Map([["a", { x: 24, y: 24 }], ["b", { x: 304, y: 24 }], ["c", { x: 24, y: 140 }]]);
+      const rows: readonly Card[] = [
+        { id: "a", title: "核对 36 张照片的比例尺" },
+        { id: "b", title: "Pack the magnetron separately and photograph the serial number" },
+        { id: "c", title: "写勺嘴鹬的图注" },
+      ];
+      const chosen = orbit.state<string | null>(null);
+      orbit.stand("plane-far", () => orbit.plane<Card>({
+        place: "plane-far", label: ["任务", "Tasks"], rows, facts: [{ id: "due", name: ["日期", "Due"], width: 80, draw: () => ["今天", "Today"] }],
+        id: row => row.id, name: row => row.title,
+        empty: ["暂无任务", "No tasks"], positions, lines: [], chosen,
+        onMove: () => {}, onTidyPreview: () => positions, onTidyCommit: () => {},
+      }), "position:relative;width:900px;height:500px;display:flex;flex-direction:column");
+    });
+    await screen.rest(80);
+    const state = () => screen.run(() => {
+      const scale = parseFloat(document.querySelector<HTMLElement>("#plane-far .orbit-plane-zoom")!.textContent!) / 100;
+      return [...document.querySelectorAll<HTMLElement>("#plane-far .orbit-plane-card")].map(card => {
+        const title = card.querySelector<HTMLElement>(".orbit-plane-card-title")!, cs = getComputedStyle(title), box = card.getBoundingClientRect();
+        const line = cs.lineHeight === "normal" ? parseFloat(cs.fontSize) * 1.2 : parseFloat(cs.lineHeight);
+        return { far: card.hasAttribute("data-far"), facts: card.querySelectorAll(".orbit-plane-card-facts").length, text: title.textContent ?? "", size: parseFloat(cs.fontSize) * scale, line: line * scale, width: box.width, height: box.height, overflow: cs.textOverflow };
+      });
+    });
+    const near = await state();
+    assert.ok(near.every(card => !card.far && card.facts === 1 && card.size >= 13), JSON.stringify(near));
+    for (let step = 0; step < 6; step += 1) { await screen.click(await screen.at("#plane-far .orbit-plane-tools button", 0)); await screen.rest(40); }
+    await screen.rest(120);
+    const far = await state();
+    assert.ok(far.every(card => card.far && card.facts === 0 && card.text.trim().length > 0 && card.width >= 40 && card.height >= 12), JSON.stringify(far));
+    assert.ok(far.every(card => card.size >= 11 && card.line >= 11), "the name stays readable on the screen at the lowest zoom: " + JSON.stringify(far));
+    assert.ok(far.some(card => card.overflow === "ellipsis"), "a name longer than its card truncates cleanly");
+  } },
 ];
