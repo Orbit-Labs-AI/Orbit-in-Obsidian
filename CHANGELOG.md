@@ -77,6 +77,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - On phones, badge icons in Reading view no longer make the line taller.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
+- Pasted BibTeX entries can now be saved and cited without losing the original citation key.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - In **Writing and export**, **Redraw** refreshes all open diagrams using the current theme and settings.
