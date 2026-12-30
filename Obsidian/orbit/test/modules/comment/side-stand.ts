@@ -49,6 +49,15 @@ function boxes() {
   return { fields, all, get here() { return all.filter(({ area }) => area.isConnected); } };
 }
 
+export function reactionButton(root: ParentNode, name: string): HTMLButtonElement {
+  const button = [...root.querySelectorAll<HTMLButtonElement>(".orbit-thread-reaction")].find(one => {
+    const id = one.getAttribute("aria-labelledby");
+    return id && one.ownerDocument.getElementById(id)?.textContent === name;
+  });
+  assert.ok(button, name);
+  return button;
+}
+
 /** The sidebar on the wired module, with three notes and no boxes but these. */
 export async function side(t: TestContext, options: HarnessOptions = {}) {
   const dom = domHost(), write = boxes(), watched = new Map<Element, (seen: boolean) => void>();

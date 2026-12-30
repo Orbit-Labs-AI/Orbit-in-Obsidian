@@ -71,7 +71,7 @@ Orbit keeps shared records under `Orbit-Ob/log/` and private records under `Orbi
 
 ## Usage data
 
-The default build (`npm run build`) has no sender, no usage setting, and no receiver address; `scripts/distribution.ts` rejects a community bundle that contains any of them. For local integration tests only, `npm run build -- --usage --out <folder>/orbit` includes the sender and writes a matching map under `<folder>/usage/`. That build sends only to `127.0.0.1:8411` and never follows redirects.
+The default build (`npm run build`) has no sender, no usage setting, and no receiver address; `scripts/distribution.ts` rejects a community bundle that contains any of them. To include the sender in a direct build, use `npm run build -- --distribution=direct --usage --receiver=HTTPS_URL --out <folder>/orbit`. Supply an HTTPS base URL without credentials, query or fragment. There is no fallback. The sender appends `/v1/days` and never follows redirects. The source map and build record stay outside the plugin under `<folder>/usage/`.
 
 In a `--usage` build, the setting `telemetry.send` is off by default (`normal: false` in `src/contracts/telemetry.ts`). Orbit neither counts usage nor sends anything until the first-run page has shown the disclosure and the person turns on **Send usage data**. Only then does it count operations and errors for a daily summary, sent when online; a summary never contains note text, titles, paths, names, comments, prompts, or credentials.
 

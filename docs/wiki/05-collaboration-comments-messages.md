@@ -71,6 +71,8 @@ A comment stands beside the note and leaves its text alone. One thread can point
 
 Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The device setting **Auto-collapse margin comments** controls whether idle threads fold. The sidebar lists every thread of the note in the order of the text. Its previews and the cards in the margin name the people and agents mentioned in the thread. If Orbit cannot identify a note yet, the sidebar explains why it cannot list the comments. It links to **Identity and devices** only when a former device is waiting for confirmation. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
 
+Choose **Edit** in the menu of your own comment. **Cancel** keeps the draft on this device; **Save** updates the thread. Press **Edited** to read the earlier text. Press **Like** or **Dislike** below a comment to react, then press the same button again to withdraw your reaction.
+
 ### When a thread is settled
 
 Once the matter is clear, press **Resolve**. The thread moves under **Resolved** and keeps all its replies. A later reply opens it again. One case needs special care: you press **Resolve** just as another device delivers a reply that you have not seen. The thread then stays open until you have read it, so that nobody's words are put away unread together with the thread.
@@ -85,6 +87,7 @@ An agent comments, replies and resolves under its own name, with the same operat
 | --- | --- |
 | Find and read threads | `comment.list`, `comment.get` |
 | Comment, reply, change one's own words | `comment.create`, `comment.reply`, `comment.update` |
+| Read earlier wordings or react | `comment.list-wordings`, `comment.react` |
 | Resolve or reopen | `comment.resolve`, `comment.reopen` |
 | Delete or restore | `comment.delete`, `comment.restore` |
 
