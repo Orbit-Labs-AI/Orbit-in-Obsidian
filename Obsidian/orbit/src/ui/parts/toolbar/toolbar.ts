@@ -24,10 +24,10 @@ const MORE = "more";
 /** The free end of an action behind its words, as in unfolding-action.css. */
 const AFTER_WORDS_PX = 10;
 
-/** How many actions fit beside the place for the words. All of them, or fewer and the one that opens the rest. */
+/** How many actions fit beside the place for the words. All of them, or fewer and the one that opens the rest. One alone never goes behind a sign that takes as much room as its own. */
 export function fitting(widths: readonly number[], words: readonly number[], more: number, moreWords: number, room: number): number {
   const need = (count: number) => widths.slice(0, count).reduce((sum, width) => sum + width, 0) + Math.max(0, ...words.slice(0, count));
-  if (need(widths.length) <= room) return widths.length;
+  if (widths.length === 1 || need(widths.length) <= room) return widths.length;
   let count = widths.length - 1;
   while (count > 0 && Math.max(need(count) + more, widths.slice(0, count).reduce((sum, width) => sum + width, 0) + more + moreWords) > room) count -= 1;
   return count;
@@ -60,7 +60,7 @@ export const Toolbar = component({
     shown: ["一列，文字一直可见", "A column with its words"],
   },
 }, ui => {
-  const bar = createRef<HTMLElement>(), group = createRef<HTMLElement>(), stop = state(0), fits = state(Infinity), tight = state(false), together = state(true);
+  const bar = createRef<HTMLElement>(), group = createRef<HTMLElement>(), stop = state(0), fits = state(Infinity), tight = state(false), alone = state(false), together = state(true);
   const buttons = () => [...group.current?.querySelectorAll<HTMLButtonElement>("button") ?? []];
   const wordsOf = (button: HTMLElement) => button.querySelector<HTMLElement>(".orbit-unfolding-action-words")!;
   const measure = () => {
@@ -70,6 +70,7 @@ export const Toolbar = component({
     const more = all.pop()!, room = bar.current.clientWidth, fit = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
     const count = all.length > FINGER_SIGNS + 1 && win.matchMedia?.("(hover: none)").matches ? Math.min(fit, FINGER_SIGNS) : fit;
     fits.value = count;
+    alone.value = all.length === 1 && wide(all[0]!) + said(all[0]!) > room;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;
   };
   const look = () => {
@@ -103,7 +104,7 @@ export const Toolbar = component({
       createElement("div", { ...ui.at("group"), ref: group },
         actions.map(({ id, ...action }, index) => createElement(UnfoldingAction, {
           key: id, ...action, action: id, toward, stop: index === (count === 0 ? -1 : current),
-          words: column ? words === "unfold" && !together.value ? "slip" : "column" : index < count ? "row" : "folded",
+          words: column ? words === "unfold" && !together.value ? "slip" : "column" : index >= count ? "folded" : alone.value ? "unfold" : "row",
         })),
         !column && createElement(UnfoldingAction, { key: MORE, icon: "ellipsis", label: ui.words("more"), action: MORE, toward, stop: count === 0 || current === actions.length, words: !folds ? "folded" : tight.value ? "unfold" : "row", onPress: rest })));
   };

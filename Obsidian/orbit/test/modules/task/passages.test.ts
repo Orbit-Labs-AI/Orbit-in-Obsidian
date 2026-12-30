@@ -5,7 +5,7 @@ import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import {
-  addTaskPassages, createTask, getTask, listTasks, taskModule, tasks, updateTask, type Origin, type TaskKey,
+  addTaskPassages, createTask, getTask, listTasks, openFromSelection, taskModule, tasks, updateTask, type Origin, type TaskKey,
 } from "../../../src/contracts/task.ts";
 import { undo, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -189,7 +189,13 @@ test("reusing a shared mention anchor with private:true refuses scope mismatch w
   await bob.close();
 });
 
-test("checkbox lines are recognized for promote-checkbox delegation and quiet task marks show state", () => {
+test("a checkbox selection points to the board list instead of a nonexistent promotion command", () => {
+  const reason = openFromSelection.refuses!["checkbox-line"]!;
+  assert.match(reason.en, /Checkboxes in notes/);
+  assert.match(reason.zh, /笔记中的复选框/);
+});
+
+test("plain checkbox lines stay out of passage tasks and quiet task marks show state", () => {
   const note = "Intro paragraph\n- [ ] Plain task\n- [x] Tracked task ^orbit-abc123\n> - [ ] Quoted box";
   const plainStart = note.indexOf("- [ ] Plain");
   const trackedStart = note.indexOf("- [x] Tracked");

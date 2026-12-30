@@ -1,5 +1,6 @@
-import { createElement } from "preact";
+import { createElement, createRef } from "preact";
 import { component, state } from "../component.ts";
+import { hint, isCut } from "../hint.ts";
 import { Icon } from "../icon.ts";
 import { menu } from "../parts/menu/menu.ts";
 import type { Option } from "../parts/segmented/segmented.ts";
@@ -129,17 +130,38 @@ export const SettingFold = component({
   beside && createElement("span", ui.at("beside"), ui.say(beside))));
 
 const SIGNS = { good: "circle-check", warn: "circle-alert", busy: "refresh-cw", off: "circle-dashed" } as const;
+/** How many of its last signs a long place keeps whole. */
+const PLACE_END = 24;
 /** How it stands with what the page is about, with the act that runs or mends it. */
 export const SettingState = component({
   id: "setting-state",
   name: ["设置页的状态", "State on a settings page"],
   purpose: ["一页设置所管的事现在怎样：是否连接、上次同步、正在使用的账号，右边是处理它的按钮。", "How it stands with what a page governs: connected or not, the last sync, the account in use, with the button that deals with it."],
-  props: { tone: s.choice("good", "warn", "busy", "off"), name: s.words(), says: s.optional(s.words()), children: s.optional(s.slot()) },
+  props: {
+    tone: s.choice("good", "warn", "busy", "off"), name: s.words(), says: s.optional(s.words()),
+    /** Where it lies, such as an address or a folder: one line that gives way in its middle; pointing at it shows all of it. */
+    place: s.optional(s.text()),
+    children: s.optional(s.slot()),
+  },
   words: {},
   role: "status",
   keys: [],
   states: { good: ["正常", "Fine"], warn: ["需要处理", "Needs somebody"], busy: ["正在进行", "Under way"], off: ["没有启用", "Not in use"] },
-}, ui => ({ tone, name, says, children }) => createElement("div", { ...ui.at(undefined, { tone }), role: "status" },
-  createElement("div", ui.at("words"),
-    createElement("p", ui.at("name"), createElement("span", null, ui.say(name)), createElement("span", ui.at("sign"), createElement(Icon, { name: SIGNS[tone] }))), says && createElement("p", ui.at("says"), ui.say(says))),
-  children && createElement("div", ui.at("acts"), children)));
+}, ui => {
+  const line = createRef<HTMLElement>();
+  let told: HTMLElement | null = null;
+  ui.drawn(() => {
+    if (!line.current || told === line.current) return;
+    told = line.current;
+    hint(ui.ground, ui.life, told, { text: ({ firstElementChild }) => isCut(firstElementChild as HTMLElement) ? ui.props.peek().place ?? null : null });
+  });
+  return ({ tone, name, says, place, children }) => {
+    const end = place ? Math.max(Math.ceil(place.length / 2), place.length - PLACE_END) : 0;
+    return createElement("div", { ...ui.at(undefined, { tone }), role: "status" },
+      createElement("div", ui.at("words"),
+        createElement("p", ui.at("name"), createElement("span", null, ui.say(name)), createElement("span", ui.at("sign"), createElement(Icon, { name: SIGNS[tone] }))),
+        place && createElement("p", { ...ui.at("says", { place: true }), ref: line }, createElement("span", ui.at("start"), place.slice(0, end)), createElement("span", null, place.slice(end))),
+        says && createElement("p", ui.at("says"), ui.say(says))),
+      children && createElement("div", ui.at("acts"), children));
+  };
+});

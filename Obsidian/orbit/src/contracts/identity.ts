@@ -66,6 +66,7 @@ export const card = shape({
   called: text(80),
   agents: list(localAgent, 20),
   knows: list(keyText, 500),
+  listed: maybe(named(person, 500)),
   gone: list(keyText, 500),
   heard: maybe(heard),
   until: maybe(named(seenActs, heardRoom.keys)),
@@ -459,7 +460,9 @@ export interface IdentityReads {
   owner(key: KeyText): DeviceOwner | null;
   byline(wrote: Wrote): Byline;
   /** With its act, a record is credited as it was written: a device that was removed since still wrote what had been seen of it. Without, the question is who writes now. */
-  who(id: PersonId, written: Omit<Wrote, "by">): PersonId | null;
+  who(id: PersonId, written: Wrote): PersonId | null;
+  /** Listed recipients the writer confirmed, in the reader’s local person IDs. */
+  listed?(written: Wrote): ReadonlyMap<PersonId, PersonId> | undefined;
   author(wrote: Wrote): PersonId | null;
   mine(): readonly PersonId[];
   /** Every device that has ever counted as this person's here, removed ones too. */

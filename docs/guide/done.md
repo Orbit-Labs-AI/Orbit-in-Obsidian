@@ -8,7 +8,7 @@ Run **Open Activity** from the command palette. To look back over a week, open *
 
 Choose a day and open a row to go to the item or the note’s versions. Several edits to the same item can share a row, so counting rows won’t tell you how many edits you made.
 
-To find an agent’s work, choose the agent under **Who did it**. Filter by **What happened** or **Where**, or search for a word in the title. Use **Group** to put changes to the same folder or project together. The tab remembers your filters when you go back.
+To find an agent’s work, choose the agent under **Who did it**. Filter by **What happened** or **Where**, or search for a word in the title. Open **More** and choose **Group** to put changes to the same folder or project together. The tab remembers your filters when you go back.
 
 ## See what is new since your last visit
 
@@ -24,6 +24,6 @@ At startup Orbit uses file times to detect edits made while Obsidian was closed.
 
 ## Follow an agent's work step by step
 
-Run **Open Logs and state**. In **Log**, set **Which day** and open an agent run. Check what the agent read and changed, which model it used and any cost shown. Use **Undo** for an individual change if it can still be reversed. For pending work, switch to **State** to see why it’s waiting.
+Run **Open Logs and state**. In **Log**, press the date at the top (initially **Today**), choose a day and open an agent run. Check what the agent read and changed, which model it used and any cost shown. Use **Undo** for an individual change if it can still be reversed. For pending work, switch to **State** to see why it’s waiting.
 
-To report a problem, choose **Copy report…** in the log menu. The report includes current state. Names, paths, titles and contents are omitted by default; keys are always excluded. Check **The text to copy** before choosing **Copy**. If the clipboard is unavailable, select the text and copy it yourself.
+To report a problem, choose **Copy report…** in the log menu. The report includes current state. Names, paths, titles and contents are omitted by default; keys are always excluded. Read the preview below the two checkboxes before choosing **Copy**. If the clipboard is unavailable, select the text and copy it yourself.

@@ -6,11 +6,11 @@ A checkbox in a note can simply stay one. Once it needs a date, a priority or an
 
 ## Make a task of a checkbox
 
-A checkbox in a note is a line such as `- [ ] call the harbour office`. Ticking it needs no task. It becomes a task when you give it a day, a priority, a name or a subtask, from the board or from a selection. Orbit then writes the task ID into the same line, so that both stay in step.
+A checkbox in a note is a line such as `- [ ] call the harbour office`. Ticking it needs no task. To turn it into a task, give the line a date on the board. Orbit then writes the task ID into the same line, so that both stay in step.
 
-On the board, the folded line **Checkboxes in notes** lists the checkboxes in the notes of the current view. Choose whether to show all of them or only those with a name, a day or a priority.
+On the board, switch to **List** and open **Display**. Set **Checkboxes in notes** to **All** or show only lines with a name, date or priority. Expand **Checkboxes in notes** below the list. Only notes Orbit has registered appear here, for example notes you’ve already linked to a task. Open the line’s menu and choose **Make it a task with a due date**.
 
-You can also select words, a sentence or several passages in a note and turn them into a task, or attach them to an existing task, from the command palette, the selection menu or the task dialog. If you select a checkbox line, that line itself becomes the task. A task keeps the passage it came from and opens it again after the passage or its note moves or changes.
+For ordinary text, select one or more passages and run **Create a task from selection**. Create a new task or add the passages to an existing one. For a checkbox, use the board instead. A task keeps the passage it came from and opens it again after the passage or its note moves or changes.
 
 If the whole note describes one task, choose **Make the whole note a task** in the editor menu or command palette. Check the note name and confirm. If the note has changed since you opened the dialog, Orbit stops without adding a marker or creating a task. Review the note again before retrying. The body, properties and checkboxes stay in the note. Running the command again does not create another task.
 
@@ -35,7 +35,7 @@ Edits in the note use your name and rights. A missing or duplicated task ID stop
 ## Archive or delete a note with its tasks
 
 1. Open the note’s file menu and choose **Archive**, or delete the note with its tasks. On a phone or tablet, use the menu in the file list or at the top right of the note.
-2. Check the preview. It selects each linked task that can move along; uncheck any task you want to leave untouched. A task that stays put says why: already archived, waiting for a choice between two versions, shared with another note, or protected from editing.
+2. Expand the task count in the preview. It selects each linked task that can move along; uncheck any task you want to leave untouched. A task that stays put says why: already archived, waiting for a choice between two versions, shared with another note, or protected from editing.
 3. Press **Archive** or **Delete**.
 
 If the note changes on disk meanwhile, Orbit stops moving the file and warns you. The changes to the linked tasks still apply; you can undo them in one step from the warning.
@@ -44,7 +44,7 @@ When you restore a note from the trash or archive, Orbit can also restore the ta
 
 ## Tie notes and files to a task
 
-Open a task, press **Add** and choose **Notes and files** to link notes and attachments it is about or where the work is done. The chosen order is kept. A note that is renamed keeps its tasks; one that is archived or deleted stays linked and is marked as such.
+Open a task and choose **Relations**. Press **Add** beside that tab, choose **Link notes** and select the notes and attachments the task concerns. A passage saved as the source of a task doesn’t by itself link the note here. The chosen order is kept. A note that is renamed keeps its tasks; one that is archived or deleted stays linked and is marked as such.
 
 To look from the other side, choose **Tasks about this note** from a note’s menu, or the command palette while the note is open. You see the tasks that are written in the note, are about it or point to it. A folder’s menu lists the tasks about the notes in that folder in the same way.
 

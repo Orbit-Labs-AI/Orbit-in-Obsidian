@@ -128,7 +128,8 @@
     min-inline-size: 0;
   }
 
-  .orbit-dialog-move > .orbit-unfolding-action {
+  .orbit-dialog-move > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
     cursor: grab;
   }
 
@@ -190,6 +191,10 @@
     gap: 12px;
   }
 
+  .orbit-dialog-text > [data-orbit-part] + * {
+    margin-block-start: -12px;
+  }
+
   .orbit-dialog-text .orbit-root > * {
     margin-block-start: 0;
   }
@@ -235,8 +240,7 @@
   }
 
   @media (hover: hover) {
-    .orbit-dialog-head { column-gap: 12px; }
-    .orbit-dialog-tools { margin-inline-end: calc(var(--orbit-control) / 2 - 12px); }
+    .orbit-dialog-tools > .orbit-toolbar { --orbit-hang: 0px; }
     .orbit-dialog-tools,
     .orbit-dialog-move {
       transition: opacity var(--orbit-quick);

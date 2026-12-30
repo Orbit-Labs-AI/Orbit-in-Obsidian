@@ -1,8 +1,8 @@
-import { localRights, type SightRule } from "../../contracts/access.ts";
+import { localRights, type Actor, type SightRule } from "../../contracts/access.ts";
 import type { AnyCollection, By, Context, Contract } from "../../kernel/index.ts";
 import { known } from "./effects.ts";
 
-export function sightOf(context: Context, registered?: ReadonlySet<AnyCollection>) {
+export function sightOf(context: Context, registered?: ReadonlySet<AnyCollection>, listed?: Actor["listed"]) {
   const rules = new Map<string, SightRule | null>();
   return {
     add(owner: Contract, rule: SightRule) {
@@ -28,7 +28,7 @@ export function sightOf(context: Context, registered?: ReadonlySet<AnyCollection
         return known(context, collection, id);
       };
       return rule.may({ ...row, key, other }, {
-        ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false,
+        ...by, ...localRights(context, by), listed, device: context.device, now: context.now(), restores: false,
       });
     },
   };

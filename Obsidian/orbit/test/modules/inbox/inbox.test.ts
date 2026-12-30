@@ -644,15 +644,20 @@ test("the first inbox read waits for identity on a team’s comments and message
   await bob.me(replyTo, { thread: open.thread, text: "Please check" });
   await bob.me(createMessage, { to: [{ to: "person", person: "gh-alice" }], title: "Tide table", text: "Read this" });
   for (const device of [bobDevice, aliceDevice]) await world.finish(hub.meet(device, "git"));
-  await settled(world);
+  await world.finish(alice.orbit.store.look());
   await alice.me(replyTo, { thread: answered.thread, text: "I already answered" });
   const seen: string[][] = [];
-  const stop = alice.orbit.me.answer(listWaiting, {}, ({ entries }) => seen.push(titles(entries).sort()));
+  let read = Promise.withResolvers<void>();
+  const stop = alice.orbit.me.answer(listWaiting, {}, ({ entries }) => {
+    seen.push(titles(entries).sort());
+    read.resolve();
+  });
   t.after(stop);
-  await settled(world);
+  await world.finish(read.promise);
   assert.deepEqual(seen.at(-1), []);
+  read = Promise.withResolvers<void>();
   gate.resolve();
-  await settled(world);
+  await world.finish(read.promise);
   assert.deepEqual(seen.at(-1), ["answer Please check", "message Tide table"]);
   assert.ok(seen.every(list => !list.includes("answer I already answered")));
 });

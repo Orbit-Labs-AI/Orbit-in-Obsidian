@@ -1,9 +1,10 @@
-import type { RecordProof, Wrote as Written } from "../contracts/identity.ts";
+import type { IdentityReads, RecordProof, Wrote as Written } from "../contracts/identity.ts";
 import { authorOf } from "./author.ts";
 import { identities, type Who } from "./held.ts";
 import { recordProof, type ProofStamp } from "./record-proof.ts";
 
 export interface ProofSource {
+  readonly listed?: IdentityReads["listed"];
   readonly proof?: ((wrote: Written) => RecordProof) | undefined;
 }
 
@@ -139,7 +140,7 @@ export function proofWho(
   workspace: "solo" | "team", me: string, device: string, identity: ProofSource | null | undefined,
   { old, private: secret }: { readonly old?: boolean | undefined; readonly private?: boolean | undefined } = {},
 ): Who {
-  const read = identities(workspace, me, device, old ? { old } : undefined);
+  const read = identities(workspace, me, device, { old: !!old, listed: secret ? undefined : identity?.listed });
   if (workspace === "solo" || secret) return read;
   return (id, wrote, role) => {
     const { act, ...rest } = wrote, recorded = act !== undefined || wrote.key !== undefined || wrote.old !== undefined;

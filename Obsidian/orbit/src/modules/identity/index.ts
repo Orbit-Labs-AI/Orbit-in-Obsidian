@@ -430,7 +430,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const label = context.get(earlierNames, login)?.label;
         return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
-      who: (id, written) => rules.who(displayList(), me, id, written, isPrivate(written), adminOf()),
+      who: (id, written) => rules.who(displayList(), me, id, written, isPrivate(written), adminOf(), team ? claims : undefined, isCurrent()),
+      listed: written => team && !isPrivate(written) ? rules.listedFor(displayList(), me, claims, written, adminOf(), isCurrent()) : undefined,
       author: wrote => rules.author(displayList(), me, wrote, isPrivate(wrote), adminOf(), claims, isCurrent(), team),
       mine: () => {
         const ids = rules.mine(now(), me);

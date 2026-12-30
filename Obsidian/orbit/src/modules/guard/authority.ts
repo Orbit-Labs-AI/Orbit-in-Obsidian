@@ -40,6 +40,7 @@ export interface RosterTerm {
 
 export interface ResolvedRoster {
   readonly needsAppointment?: boolean;
+  readonly waitingForRoster?: "team" | "takeover";
   readonly founders?: readonly string[];
   readonly administrator: string | null;
   readonly verified: boolean | null;
@@ -119,72 +120,72 @@ export function foundingChoices(record: MaintainerRoster) {
 const rosterSides = (record: MaintainerRoster) =>
   [parseWrittenList(record.written), ...record.$.open.flatMap(open => open.is === "other-value" && open.field === "written" ? [parseWrittenList(open.value)] : [])].filter(side => side.length > 0);
 
+/** Only the first import or appointment needs the roster as it stood before the switch. */
+export function legacyRoster(gitSnapshot?: GitMaintainerSnapshot | null): ResolvedRoster {
+  if (gitSnapshot?.verified !== true || !gitSnapshot.maintainers.length) return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);
+  return {
+    ...emptyRoster(gitSnapshot.genesis),
+    verified: true,
+    administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
+    needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
+    maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
+  };
+}
+
 export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
 ): ResolvedRoster {
-  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length && !continuesGit(record, gitSnapshot)) {
+  if (!record) {
+    if (gitSnapshot?.orbit) return { ...emptyRoster(), waitingForRoster: gitSnapshot.orbit === "mixed" ? "takeover" : "team" };
+    return legacyRoster(gitSnapshot);
+  }
+  if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
+    return emptyRoster(record.genesis ?? null, {
+      zh: "维护者名单尚未同步完整或存在无法读取的字段，暂按未验证处理。",
+      en: "The maintainer list is incomplete or unreadable; treating this device as unverified.",
+    });
+  }
+
+  if (record.$.open.some(item => (item.is === "other-value" || item.is === "in-question") && item.field === "administrator")) {
+    const founders = [...foundingChoices(record).keys()].sort();
+    if (founders.length > 1) return {
+      ...emptyRoster(record.genesis ?? null), verified: true, diverged: true, founders, source: "store",
+      maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person) && rosterSides(record).every(side => side.includes(person)))),
+      disputed: new Set(founders), terms: extractTerms(record),
+    };
+    return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
+  }
+
+  const logins: Record<string, string> = {};
+  for (const [rawLogin, rawPerson] of Object.entries(record.logins ?? {})) {
+    const login = normalizeLogin(rawLogin), person = normalizePerson(rawPerson);
+    if (login && isValidPersonId(person)) logins[login] = person;
+  }
+
+  const terms = extractTerms(record), members = uniqueSorted(record.members ?? []), writtenHead = parseWrittenList(record.written);
+  const writtenSides = rosterSides(record), writtenConflicts = writtenSides.slice(writtenHead.length ? 1 : 0);
+  const memberConflicts = record.$.open.some(item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")));
+  let effective = members, diverged = false;
+
+  if (!effective.length) {
+    if (writtenSides.length) { effective = uniqueSorted(writtenSides.flat()); diverged = true; }
+
+  } else if (writtenConflicts.length || memberConflicts || (writtenHead.length && !samePeople(writtenHead, effective))) {
+    diverged = true;
+  }
+
+  if (effective.length) {
+    const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
     return {
-      ...emptyRoster(gitSnapshot.genesis),
+      ...emptyRoster(record.genesis ?? null),
       verified: true,
-      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
-      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
-      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
+      administrator: candidate && effective.includes(candidate) ? candidate : null,
+      needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
+      maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
     };
   }
-  if (record) {
-    if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
-      return emptyRoster(record.genesis ?? null, {
-        zh: "维护者名单尚未同步完整或存在无法读取的字段，暂按未验证处理。",
-        en: "The maintainer list is incomplete or unreadable; treating this device as unverified.",
-      });
-    }
-
-    if (record.$.open.some(item => (item.is === "other-value" || item.is === "in-question") && item.field === "administrator")) {
-      const founders = [...foundingChoices(record).keys()].sort();
-      if (founders.length > 1) return {
-        ...emptyRoster(record.genesis ?? null), verified: true, diverged: true, founders, source: "store",
-        maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person) && rosterSides(record).every(side => side.includes(person)))),
-        disputed: new Set(founders), terms: extractTerms(record),
-      };
-      return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
-    }
-
-    const logins: Record<string, string> = {};
-    for (const [rawLogin, rawPerson] of Object.entries(record.logins ?? {})) {
-      const login = normalizeLogin(rawLogin), person = normalizePerson(rawPerson);
-      if (login && isValidPersonId(person)) logins[login] = person;
-    }
-
-    const terms = extractTerms(record), members = uniqueSorted(record.members ?? []), writtenHead = parseWrittenList(record.written);
-    const writtenSides = rosterSides(record), writtenConflicts = writtenSides.slice(writtenHead.length ? 1 : 0);
-    const memberConflicts = record.$.open.some(item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")));
-    let effective = members, diverged = false;
-
-    if (!effective.length) {
-      if (writtenSides.length) { effective = uniqueSorted(writtenSides.flat()); diverged = true; }
-      else if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) { effective = uniqueSorted(gitSnapshot.maintainers); diverged = true; }
-    } else if (writtenConflicts.length || memberConflicts || (writtenHead.length && !samePeople(writtenHead, effective))) {
-      diverged = true;
-    }
-
-    if (effective.length) {
-      const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
-      return {
-        ...emptyRoster(record.genesis ?? gitSnapshot?.genesis ?? null),
-        verified: true,
-        administrator: candidate && effective.includes(candidate) ? candidate : null,
-        needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
-        maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
-      };
-    }
-  }
-
-  return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);
-}
-
-function continuesGit(record: MaintainerRoster | undefined, git: GitMaintainerSnapshot): boolean {
-  return record?.source === "store" && !record.founding && (record.genesis ?? null) === (git.genesis ?? null);
+  return emptyRoster(record.genesis ?? null);
 }
 
 export function appointsOnly(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {

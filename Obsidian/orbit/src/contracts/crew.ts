@@ -397,7 +397,7 @@ export const scanPrograms = operation({
   uses: [processes],
   name: { zh: "检查本机 Agent 程序", en: "Check external agent programs" },
   what: {
-    zh: "本人点按后，在这台电脑上检查程序版本、模型列表和所选 Pi 账号的本地登录状态，不刷新凭据，不提问。",
+    zh: "本人点按后，在这台电脑上检查程序版本、模型列表和所选 Pi 账号的本地登录状态，不刷新登录信息，不提问。",
     en: "Checks versions, model lists and the selected Pi profile’s local sign-in status on a person’s press, without refreshing credentials or asking a question.",
   },
   input: shape({ kinds: maybe(list(one(programKinds), 4)), pi: maybe(piSelection) }),

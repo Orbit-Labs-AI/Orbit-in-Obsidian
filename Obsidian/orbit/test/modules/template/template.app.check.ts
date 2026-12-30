@@ -52,7 +52,7 @@ await walk(session, hand, "template", ready, [
     await fill("Station", station);
     await hand.until("the preview has both answers and the shared passage", (title, station) => {
       const preview = document.querySelector(".orbit-dialog")?.textContent;
-      return preview?.includes("Preview: # " + title) && preview.includes(station) && preview.includes("Read at low tide.");
+      return preview?.includes("Preview: " + title) && preview.includes(station) && preview.includes("Read at low tide.");
     }, title, station);
     await hand.picture("preview");
     const before = today();

@@ -62,10 +62,11 @@ async function freePort(): Promise<number> {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const roleName = order.role === "alice" ? "Alice" : "Bob";
-const deviceName = order.role === "alice" ? "Alice Mac" : "Bob Mac";
-const agentName = order.role === "alice" ? "Alice’s helper" : "Bob’s helper";
-const otherDeviceName = order.role === "alice" ? "Bob Mac" : "Alice Mac";
-const otherAgentName = order.role === "alice" ? "Bob’s helper" : "Alice’s helper";
+const otherName = order.role === "alice" ? "Bob" : "Alice";
+const deviceName = `${roleName} Mac`;
+const agentName = `${roleName}’s helper`;
+const otherDeviceName = `${otherName} Mac`;
+const otherAgentName = `${otherName}’s helper`;
 
 const folder = join(root, order.role);
 const home = join(folder, "home");
@@ -338,31 +339,27 @@ async function readDialogText(): Promise<string> {
   );
 }
 
-async function mentionRemoteAgent(targetAgentName: string, targetDeviceName: string, words: string): Promise<void> {
+async function mentionRemoteAgent(words: string): Promise<void> {
   await hand.until("composer has focus", composerFocused, SURFACE);
   await hand.type("@");
   await hand.until("picker open", () => !!document.querySelector(".suggestion-container .suggestion-item"));
-  for (const ch of targetAgentName.slice(0, 2)) await hand.type(ch);
-  await hand.until(
-    `suggestion for ${targetAgentName}`,
+  for (const ch of otherAgentName.slice(0, 2)) await hand.type(ch);
+  await hand.reach(
+    `suggestion for ${otherAgentName} on ${otherDeviceName}`,
     (name: string, dev: string) =>
-      [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].some(
+      [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].find(
         el => el.innerText.includes(name) && el.innerText.includes(dev),
       ),
-    targetAgentName,
-    targetDeviceName,
+    otherAgentName,
+    otherDeviceName,
   );
-  const pos = await hand.run((name: string, dev: string) => {
-    const found = [...document.querySelectorAll<HTMLElement>(".suggestion-container .suggestion-item")].find(
-      el => el.innerText.includes(name) && el.innerText.includes(dev),
-    );
-    if (!found) return null;
-    const r = found.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  }, targetAgentName, targetDeviceName);
-  if (!pos) throw new Error(`missing suggestion row for ${targetAgentName} (${targetDeviceName})`);
-  await hand.click(pos.x, pos.y);
   await hand.until("suggestion closed", () => !document.querySelector(".suggestion-container"));
+  const picked = await hand.run((box: string) => document.querySelector<HTMLElement>(box + ":focus")?.innerText.trim(), COMMENT_BOX);
+  const expected = `@{${otherName}@alphaino}`;
+  if (picked !== expected) {
+    const actual = picked === `@{${roleName}@alphaino}` ? agentName : picked || "no mention";
+    throw new Error(`Expected ${otherAgentName} (${expected}), got ${actual}`);
+  }
   for (const ch of words) await hand.type(ch);
 }
 
@@ -468,7 +465,7 @@ const issues: string[] = [];
 
 async function sendReply(question: string): Promise<void> {
   await clickComposer();
-  await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
+  await mentionRemoteAgent(question);
   await hand.until("remote terms", hasSurfaceText, SURFACE, otherDeviceName);
   await pressDialogButton(question, "Reply");
   await hand.until("reply posted", (surface: string, words: string) => [...document.querySelectorAll<HTMLElement>(`${surface} [data-entry]`)].some(el => el.innerText.includes(words)), SURFACE, question);
@@ -718,7 +715,7 @@ async function onTask() {
     item = created.tasks[0]!;
     await atTask();
     await clickComposer();
-    await mentionRemoteAgent(otherAgentName, otherDeviceName, question);
+    await mentionRemoteAgent(question);
     await hand.until("task terms", hasSurfaceText, SURFACE, otherDeviceName);
     await capture("s2-1-bob-task");
     await pressDialogButton("send in task", "Comment");
@@ -1335,7 +1332,7 @@ async function runStory1() {
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
     await clickComposer();
-    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please check both paragraphs.");
+    await mentionRemoteAgent("Please check both paragraphs.");
     await hand.until("terms strip shows Alice Mac", hasSurfaceText, SURFACE, "Alice Mac", "shared discussion");
     await capture("s1-1-bob-before-send");
 
@@ -1380,7 +1377,7 @@ async function runStory1() {
     details.s1aDialog = await readDialogText();
 
     await clickComposer();
-    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Second check please.");
+    await mentionRemoteAgent("Second check please.");
     await hand.until("terms strip second", hasSurfaceText, SURFACE, "Alice Mac");
     const beforeRefs2 = await remoteRefsDigest();
     await pressDialogButton("bob reply", "Reply");
@@ -1430,7 +1427,7 @@ async function runStory1() {
     await openThreadDialog(threadId);
     for (let trial = 1; trial <= 3; trial += 1) {
       await clickComposer();
-      await mentionRemoteAgent(otherAgentName, otherDeviceName, `Timing check #${trial}.`);
+      await mentionRemoteAgent(`Timing check #${trial}.`);
       await hand.until("terms strip timing", hasSurfaceText, SURFACE, "Alice Mac");
       const prevRefs = await remoteRefsDigest();
       const t0 = Date.now();
@@ -1540,7 +1537,7 @@ async function runStory1() {
       app.commands.executeCommandById("orbit:comment.open-new");
     }, NOTE);
     await clickComposer();
-    await mentionRemoteAgent(otherAgentName, otherDeviceName, "Please confirm the schedule.");
+    await mentionRemoteAgent("Please confirm the schedule.");
     await hand.until("terms strip shows Bob Mac", hasSurfaceText, SURFACE, "Bob Mac");
     await capture("s1-6-alice-before-send");
     await pressDialogButton("alice comment", "Comment");
