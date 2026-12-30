@@ -508,8 +508,6 @@ export function who(
   return (named.find(row => !isGone(list, me, row.source, admin)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
-const isSoloPerson = (id: PersonId): boolean => id === ME || /^[a-f0-9]{32}$/.test(id);
-
 const broughtBy = (
   list: List,
   me: Me,
@@ -529,7 +527,7 @@ const broughtBy = (
     }
     const owner = isSelf ? me.person : row.whose!;
     if (admin !== null && !matchesAdmin(admin, owner)) continue;
-    if (byPerson !== undefined && byPerson !== card.person && byPerson !== owner && !isSoloPerson(byPerson)) continue;
+    if (byPerson !== undefined && byPerson !== card.person && byPerson !== owner && byPerson !== ME) continue;
     return { person: owner, key: card.key, deviceName: card.name || null };
   }
   return null;

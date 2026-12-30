@@ -504,7 +504,8 @@ export class Log {
     const sums = new Set<string>();
     for (const name of [...this.files.keys()]) {
       if (!name.startsWith(`${this.shared.folder}/`)) continue;
-      if (!NAME.exec(name)?.[1]) continue;
+      const fileDevice = NAME.exec(name)?.[1];
+      if (!fileDevice) continue;
       let raw: string | undefined;
       try { raw = await this.#host.disk.read(name); } catch { continue; }
       if (raw === undefined) continue;
@@ -519,9 +520,9 @@ export class Log {
       for (const [seal, groupActs] of bySeal) {
         if (!groupActs.length || !seal.sum) continue;
         const owned = groupActs.every(act => {
-          const byMe = act.by.person === person || anonymous(act.by.person);
-          if (!byMe) return false;
-          return allowUnowned || this.owns(act);
+          if (act.by.person !== person && act.by.person !== "me") return false;
+          if (act.device !== fileDevice) return false;
+          return this.owns(act) || (allowUnowned && act.device === this.#device);
         });
         if (owned) sums.add(seal.sum);
       }

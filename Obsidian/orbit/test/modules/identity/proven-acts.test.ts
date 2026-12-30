@@ -579,8 +579,10 @@ test("core-181: solo unsigned vault founded into team marks pre-team records bef
     { of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) },
     { of: orbit.guard.guardModule, load: () => imp("src/modules/guard/index.ts") },
   ];
-  // 1. Live alone in an unsigned solo vault with a task and a comment.
-  const soloHost = { id: "solo-device-001", key: null as null, sign: async () => { throw new Error("unsigned"); }, renew: async () => {} };
+  // 1. Live alone in an unsigned solo vault with a task and a comment on the same device that becomes founder.
+  const founderHost = await orbit.deviceHost.device(soloSecrets, async () => {});
+  const founderKeys = orbit.deviceHost.logKeys(founderHost, "admin")!;
+  const soloHost = { id: founderHost.id, key: null as null, sign: async () => { throw new Error("unsigned"); }, renew: async () => {} };
   const soloOrbit = await orbit.kernel.Orbit.open({
     disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: soloHost.id, key: null },
     hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
@@ -613,8 +615,6 @@ test("core-181: solo unsigned vault founded into team marks pre-team records bef
   soloDisk.data.set(joinedName, joinedBody);
 
   // 2. Founder opens the same vault as a team with keys and runs beginTeam (becomes administrator).
-  const founderHost = await orbit.deviceHost.device(soloSecrets, async () => {});
-  const founderKeys = orbit.deviceHost.logKeys(founderHost, "admin")!;
   const founderOrbit = await orbit.kernel.Orbit.open({
     disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: founderHost.id }, keys: founderKeys,
     hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
@@ -698,4 +698,115 @@ test("core-181: solo unsigned vault founded into team marks pre-team records bef
   assert.equal(bob.idApi.proof(bLate.$.made).why, "unsigned");
   assert.equal(bob.idApi.author(bLate.$.made), null);
   assert.equal(needsUnprovenSign(bob.idApi.proof(bLate.$.made)), true);
+});
+
+async function foundedFromSolo(t: TestContext, seed: number, planted: readonly { writer: string; device: string; person: string }[], keepLocal: boolean) {
+  const net = new Net(seed);
+  const disk = new orbit.diskMod.Disk(), local = new orbit.diskMod.Disk();
+  const host = await orbit.deviceHost.device(orbit.storageHost.projection(), async () => {});
+  const records = orbit.kernel.contract({ id: "records", ...RECORDS });
+  const mods = [
+    { of: orbit.access.accessModule, load: () => imp("src/modules/access/index.ts") },
+    { of: orbit.identity.identityModule, load: () => imp("src/modules/identity/index.ts") },
+    { of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) },
+    { of: orbit.guard.guardModule, load: () => imp("src/modules/guard/index.ts") },
+  ];
+  const random = (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[net.pick(36)]).join("");
+  const solo = await orbit.kernel.Orbit.open({
+    disk, local, clock: net.clock, device: { id: host.id, key: null },
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "solo", name: "MyVault" }, person: "me",
+    services: [...orbit.kernelHost.deviceServices(host, { name: "Founder Mac", form: "computer", called: "Alice" })],
+  });
+  await solo.caughtUp();
+  await solo.store.load(orbit.comment.comments);
+  await solo.store.commit({
+    by: { person: "me" }, op: "comment.create", via: "window",
+    do: [solo.store.table(orbit.comment.comments).change("c:solo-real", { said: { text: "Real solo words", names: [] } }, true)],
+  });
+  await solo.store.saveNow();
+  await solo.close();
+
+  const plantedSums: string[] = [];
+  for (const p of planted) {
+    const act = {
+      v: 1, act: p.writer + ".1", n: 1, at: AT, device: p.device, by: { person: p.person }, via: "window", op: "comment.create",
+      do: [{ in: orbit.comment.comments.id, id: "c:planted-" + p.writer, made: true, seen: [], set: { said: { text: "Planted " + p.writer, names: [] } } }],
+    };
+    const line = JSON.stringify(act) + "\n";
+    const sum = sha20(line);
+    const body = line + JSON.stringify({ seal: "", of: 1, sum }) + "\n";
+    disk.data.set(`log/${p.device}/${p.writer}-1-1.${sha20(body)}.jsonl`, body);
+    plantedSums.push(sum);
+  }
+  if (!keepLocal) for (const name of [...local.data.keys()]) local.data.delete(name);
+
+  const founder = await orbit.kernel.Orbit.open({
+    disk, local, clock: net.clock, device: { id: host.id }, keys: orbit.deviceHost.logKeys(host, "admin")!,
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "team", name: "FoundedTeam" }, person: "admin",
+    services: [
+      ...orbit.kernelHost.deviceServices(host, { name: "Founder Mac", form: "computer", called: "Alice" }),
+      orbit.kernel.offer(orbit.guardTeam.teamOrigin, { mayBegin: async () => true }),
+      orbit.kernel.offer(orbit.guardTeam.guardGit, {
+        replayMaintainers: async () => ({ verified: false, genesis: null, maintainers: [], diverged: false, terms: [] }),
+        signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
+        verifyTeamFile: async () => { throw new Error("unused"); },
+        syncPreCommitHook: async () => { throw new Error("unused"); },
+        checkBinaryAttributes: async () => [],
+        sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+      }),
+    ],
+  });
+  t.after(() => founder.close());
+  let founderId: any;
+  founder.me.items(orbit.identity.identityReads, ([item]: any[]) => { if (item?.code) founderId = item.code; });
+  await founder.caughtUp();
+  await founder.part("access").start();
+  await founder.part("identity").start();
+  await founder.part("guard").start();
+  await founder.store.load(orbit.comment.comments);
+  await founder.me.call(orbit.guardTeam.beginTeam, { folder: "" }, { press: founder.press() });
+  for (let i = 0; i < 12; i++) { await founder.still(); await new Promise(r => setImmediate(r)); }
+  const real = founder.me.get(orbit.comment.comments, "c:solo-real")!;
+  const key = host.key!;
+  return { founder, founderId, key, plantedSums, realSum: real.$.made.group as string };
+}
+
+test("core-181: planted unsigned 32-hex-person group in a solo vault is not taken into Card.brought", async t => {
+  const { founder, founderId, key, plantedSums, realSum } = await foundedFromSolo(t, 6307, [
+    { writer: "evilwriter123", device: "evil-device-0001", person: "a".repeat(32) },
+  ], true);
+  const brought = founder.me.get(orbit.identity.known, key)?.card?.brought ?? [];
+  assert.ok(brought.includes(realSum), "founder's real solo group is brought");
+  assert.ok(!brought.includes(plantedSums[0]!), "planted group is not in Card.brought");
+  const planted = founder.me.get(orbit.comment.comments, "c:planted-evilwriter123")!;
+  assert.equal(planted?.said.text, "Planted evilwriter123", "planted words stay readable");
+  const proof = founderId.proof(planted.$.made);
+  assert.notEqual(proof.state, "proven", "planted unsigned group is not proven: " + JSON.stringify(proof));
+  assert.equal(founderId.author(planted.$.made), null, "nobody is credited for planted words");
+});
+
+test("core-181: foreign-device unsigned group with me or founder person is not brought without local origins, while the founder's own solo words are", async t => {
+  const { founder, founderId, key, plantedSums, realSum } = await foundedFromSolo(t, 6308, [
+    { writer: "evilwriter123", device: "evil-device-0001", person: "me" },
+    { writer: "evilwriter456", device: "evil-device-0001", person: "admin" },
+  ], false);
+  const brought = founder.me.get(orbit.identity.known, key)?.card?.brought ?? [];
+  assert.ok(brought.includes(realSum), "founder's own solo group on the founder's device is brought even with local origins dropped");
+  for (const sum of plantedSums) assert.ok(!brought.includes(sum), "planted group is not in Card.brought");
+  for (const writer of ["evilwriter123", "evilwriter456"]) {
+    const row = founder.me.get(orbit.comment.comments, "c:planted-" + writer)!;
+    assert.equal(row?.said.text, "Planted " + writer, "planted words stay readable");
+    const proof = founderId.proof(row.$.made);
+    assert.notEqual(proof.state, "proven", writer + ": planted unsigned group is not proven: " + JSON.stringify(proof));
+    assert.equal(founderId.author(row.$.made), null, writer + ": nobody is credited for planted words");
+  }
+  const real = founder.me.get(orbit.comment.comments, "c:solo-real")!;
+  const proof = founderId.proof(real.$.made);
+  assert.equal(proof.state, "proven");
+  assert.equal(proof.why, "before-team");
+  assert.equal(founderId.author(real.$.made), "admin");
 });
