@@ -150,15 +150,27 @@ export const showElsewhere = operation({
   example: { input: { ...sample, block: "/7mq2c1xd", to: "Projects/Estuary.md" } },
 });
 
+const embed = { file: from.file, at: place({ zh: "引用的位置", en: "Place of the embed" }) };
 export const editThrough = operation({
   ...noteWork("compose.edit-through"),
   name: { zh: "在引用处修改原文", en: "Edit the original at an embed" },
-  what: { zh: "通过独占一段的实时引用修改原文，保留块编号。副本不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies." },
-  input: shape({ file: from.file, at: place({ zh: "引用的位置", en: "Place of the embed" }), since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }), sourceSince: from.since, text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }) }),
+  what: { zh: "通过独占一段的实时嵌入修改原文，保留块编号。副本和私密原笔记不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies or private source notes." },
+  input: shape({
+    ...embed, since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }),
+    source: maybe(file({ zh: "打开原文时的笔记路径", en: "Source note path when opened" })),
+    sourceKey: maybe(key("file", { zh: "打开原文时已有的文件编号", en: "Registered key of the source note when opened" })),
+    sourceSince: from.since,
+    text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }),
+  }),
   output: showElsewhere.output,
   says: ({ file }, language, nameOf) => language === "zh" ? `修改“${nameIn(nameOf, file)}”中引用的原文` : `Edit the original embedded in “${nameIn(nameOf, file)}”`,
   refuses,
   example: { input: { file: "Report.md", at: "/7mq2c1xd", since: "k3f9x2ab01", text: "High water." } },
+});
+
+export const originalDialog = dialog({
+  id: "compose.original", feature: editThrough.feature, main: editThrough, input: shape(embed),
+  name: { zh: "修改原文", en: "Edit original" }, icon: "pencil", size: "medium",
 });
 
 export const undoWork = operation({
@@ -313,11 +325,13 @@ export const composeModule = contract({
   collections: [works, moves], settings: [leaveSetting], events: [moved, movedBack],
   operations: { editThrough, joinNotes, listWorks, moveBlocks, openCompose, resumeWork, keepWork, showElsewhere, splitNote, takeOut, tellMoved, undoWork },
   gives: [
+    way("menu", editThrough, { id: "compose.edit-original", at: "editor-embed", group: "change", direct: true, icon: originalDialog.icon, name: { zh: "修改原文…", en: "Edit original…" } }),
     way("menu", openCompose, { id: "compose.join-files", at: "files", only: ["note"], group: "change", ...join }),
     command(openCompose, { id: "compose.join-notes", ...join, needs: "note" }),
     command(openCompose, { id: "compose.move-blocks", input: { as: "move" }, name: { zh: "把所选内容移到另一篇笔记…", en: "Move the selection to another note…" }, needs: "note", icon: icon.move }),
     way("menu", openCompose, { id: "compose.move-here", at: "editor", group: "change", icon: icon.move, input: { as: "move" }, name: { zh: "移到另一篇笔记…", en: "Move to another note…" } }),
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
+    originalDialog,
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
     way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split, menuGroup: 2, menuOrder: 30 }),

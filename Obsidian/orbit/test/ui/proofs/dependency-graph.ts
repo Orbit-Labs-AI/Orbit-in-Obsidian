@@ -103,6 +103,51 @@ export const dependencyGraph: readonly Proof[] = [
     await screen.rest();
     assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-meta`)?.textContent], root), ["true", 2, "现在可以开始日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
   } },
+  { name: "the narrow goal says tomorrow once and retains the date on the time element", async run({ screen }) {
+    const due = await screen.run(() => {
+      const due = orbit.causes.uglyGoals.find(goal => goal.task === "U-001")!.due!, before = new Date(due + "T12:00:00");
+      before.setDate(before.getDate() - 1);
+      orbit.host.clock.now = () => before.getTime();
+      return due;
+    });
+    await open(screen, 390);
+    assert.deepEqual(await screen.run(root => {
+      const at = document.querySelector<HTMLTimeElement>(`${root}-day time`)!;
+      return [at.textContent, at.dateTime];
+    }, root), ["明天截止", due]);
+  } },
+  { name: "the whole goal is visible and a long person gives way to the day; a warning shares the first line of folded steps", async run({ screen }) {
+    await screen.size(768, 900, true);
+    await screen.run(() => {
+      const { crowd, causes } = orbit.causes, sample = crowd(12, 6);
+      const rows = sample.rows.map(row => ({ ...row, title: row.id === "C-12" ? "Deliver the first edition of the shorebird handbook with the reviewed winter plumage and the corrected tide measurements" : "Check the winter plumage and tide level" }));
+      const map = { ...sample.map, items: sample.map.items.map(item => ({ ...item, late: item.column > 0 && item.column < 6 })) };
+      const graph = causes("long-goal", { ...sample, rows, map });
+      const word = (value: string) => orbit.h(orbit.EditableWord, { name: ["字段", "Field"], value: [value, value], change: { turn() {} } });
+      orbit.stand("long-goal", () => orbit.dependencyGraph({ ...graph.props(), facts: [
+        { id: "who", name: ["人", "Who"], width: 132, draw: row => row.id === "C-6" ? null : word("Alexander Hoffmann-Lindqvist") },
+        { id: "due", name: ["截止", "Due"], width: 90, end: true, draw: () => word("6 Jan") },
+      ] }), "width:670px;height:800px");
+    });
+    await screen.rest();
+    const seen = await screen.run(root => {
+      const goal = document.querySelector<HTMLElement>(`${root}-item[data-look=goal] ${root}-name`)!, facts = document.querySelector<HTMLElement>(`${root}-facts`)!, who = facts.firstElementChild!, day = facts.lastElementChild!;
+      const warning = document.querySelector<HTMLElement>(`${root}-word-count > .orbit-icon:first-child`)!, range = document.createRange();
+      range.selectNodeContents(warning.nextSibling!);
+      const first = range.getClientRects()[0]!, icon = warning.getBoundingClientRect();
+      const other = document.querySelector<HTMLElement>('[data-map] [data-id="C-6"]')!;
+      const label = other.querySelector(`${root}-name`)!.getBoundingClientRect(), date = other.querySelector(`${root}-fact .orbit-editable-word`)!.getBoundingClientRect();
+      return {
+        whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector(`${root}-whole`),
+        ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis",
+        day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth && facts.clientHeight < 28,
+        aligned: Math.abs(label.left - date.left) <= 1,
+        joined: icon.top < first.bottom && icon.bottom > first.top,
+        words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak,
+      };
+    }, root);
+    assert.ok(seen.whole && seen.ellipsis && seen.day && seen.aligned && seen.joined && seen.words === "normal", JSON.stringify(seen));
+  } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
     await press(screen, sign("U-007"));

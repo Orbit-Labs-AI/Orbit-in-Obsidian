@@ -2,6 +2,7 @@ import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from
 import { same as equalValue } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { readingsOf } from "../../shared/match/index.ts";
+import { dateText, localDay } from "../../shared/day.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
 import { speaksOf } from "./speaks.ts";
 
@@ -253,12 +254,7 @@ export function scopeWords(setting: Setting, workspace: Workspace): Words {
 }
 
 function formatDay(at: number, language: Language): string {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return "";
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
+  return Number.isFinite(new Date(at).getTime()) ? dateText(localDay(at), language) : "";
 }
 
 export { settingLockAllowed as canLockValue } from "../../kernel/index.ts";

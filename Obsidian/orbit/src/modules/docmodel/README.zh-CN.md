@@ -14,7 +14,7 @@
 - `patchNote`（`docmodel.patch`）：`pin`、`unpin`、`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。撤销表格的第一条数据后，表头和对齐分隔行保持原样。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。开始时和写入前都会确认作者能否修改这篇笔记；写入被拒时，回答的文字仍会保留。
 - 使用 `pin` 时，`at` 传完整块的位置，`text` 传指定的 ID，不带 `^`。ID 由 1–128 个英文字母、数字或连字符组成。Orbit 会确认 ID 只指向这个块，拒绝重复的 ID，也不会覆盖已有的其他 ID。`unpin` 只移除完全匹配的标记。两种操作均遵循常规写入权限和撤销规则。
-- `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
+- `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。如果修改取决于另一篇笔记，调用 `write` 时可传入同步函数 `confirm`。它会在准备写入时和改动文件前执行，抛出异常即可阻止写入。
 - 重启后要精确撤销，请保存模块写入结果中的 `rawBack`，在撤销时原样传给 `write`。仍须用 `make` 指定经授权的文字修改。`from` 和 `to` 按原写入结果的规范化正文计算，`insert` 保留删除前的换行符。内容不符、范围无效或输入超限时以 `changed` 拒绝。没有实际修改或 JSON 超过 `rawBackLimit`（1,000,000 个 UTF-16 代码单元）时，结果不含 `rawBack`。崩溃后只要笔记仍和写入结果一致，用相同的工作键重试就能取回它。即使笔记变空，文件服务也会保留字节顺序标记。
 - `blocksChanged`（`docmodel.blocks-changed`）：一轮输入停下后发出一次信号。`changes` 列出新增、删除、修改或移动的块在改动前后的范围和序号。`moved` 也会标明同时发生的移动。信号不含笔记正文，不授予读写权限。仅偏移量改变不算移动。
 - `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。 读取操作把自己的 `Eye` 传给 `readAs({ file }, eye)`，按 `docmodel.get` 的权限规则读取当前正文和版本，包括尚未保存的修改。

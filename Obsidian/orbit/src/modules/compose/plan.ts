@@ -6,6 +6,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { type Journal, refused, stepOf, terminal, titleOf, update, workKey, type Step } from "./journal.ts";
 import type { Parts } from "./carry.ts";
 import { redirected } from "./links.ts";
+import { checkEdit } from "./through.ts";
 
 export interface Plan {
   readonly does: "split" | "join" | "show" | "edit";
@@ -66,7 +67,8 @@ async function advance<I>(journal: Journal, job: ManagedWork<I>, row: Work, reco
     }
     if (!before && !after) return finish("twice");
     try {
-      const guard = i >= row.release! ? await check() : undefined;
+      const guard = row.does === "edit" ? await checkEdit(journal, editThrough.input.check(job.input, ""), turn, step)
+        : i >= row.release! ? await check() : undefined;
       if (step.does === "trash" && after) step = { ...step, is: "done" };
       else step = await journal.write(step, job, row.shared, false, guard);
       if (step.does === "make") {

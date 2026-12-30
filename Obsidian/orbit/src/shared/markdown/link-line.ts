@@ -1,6 +1,20 @@
 import { parse } from "./parser.ts";
 import { end as lineEnd, Input, type Line } from "./source.ts";
-import type { Inline, MarkdownTree } from "./tree.ts";
+import { placeFor } from "./place.ts";
+import type { Block, Inline, MarkdownTree } from "./tree.ts";
+
+export function standaloneBlockEmbed(tree: MarkdownTree, block: Block) {
+  if (block.kind !== "paragraph" || !tree.roots.includes(block)) return null;
+  const links = tree.inline(block), link = links[0];
+  if (links.length !== 1 || link?.kind !== "wikilink" || !link.embed || !link.block
+    || tree.source(block).trim() !== tree.text.slice(link.from, link.to)) return null;
+  return { target: link.target, block: link.block };
+}
+
+export function blockEmbedAt(text: string, offset: number) {
+  const tree = parse(text), block = tree.blockAt(offset);
+  return block && standaloneBlockEmbed(tree, block) ? placeFor(tree, block) : null;
+}
 
 export const LINE_PREFIX = /^(\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?)?)/;
 export const PLAIN_URL = /^https?:\/\/[^\s<>"]+$/i;
