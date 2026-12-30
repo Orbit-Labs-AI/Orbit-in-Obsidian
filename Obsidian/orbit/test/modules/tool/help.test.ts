@@ -548,7 +548,7 @@ test("skills keep away from refused openers and every UI-opening read is marked 
   assert.deepEqual(marked.map(op => op.id).sort(), [
     "comment.open", "comment.toggle-margin", "compose.open", "config.open", "embed.open-here", "embed.open-picker",
     "identity.open", "identity.open-members", "mention.open-convert", "mention.open-name", "mention.show-place",
-    "property.open", "split.open-folder-picker", "split.open-history", "transfer.open",
+    "property.open", "split.open-folder-picker", "split.open-history", "split.open-reason", "transfer.open",
   ]);
   for (const op of marked) {
     assert.ok(opensOf(op) === "page" || opensOf(op) === "note" || opensOf(op) === "setting", op.id);
