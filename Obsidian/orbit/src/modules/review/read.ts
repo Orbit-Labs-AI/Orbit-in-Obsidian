@@ -1,8 +1,10 @@
 import { compareDecisions, evaluateReview, freeProperties, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
 import { localRights } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { Reviewers, type ReviewExtras, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
@@ -34,14 +36,17 @@ export class Reviews {
   readonly #context: Context;
   readonly register: () => Promise<FileRegister | undefined>;
   readonly reviewers: Reviewers;
+  #identity: IdentityReads | undefined;
   constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster, extras: ReviewExtras = {}) {
     this.reviewers = new Reviewers(context, members, extras);
     this.#context = context;
     this.register = register;
     this.versions = new Versions(() => this.vault, () => context.has(noteLinks) ? context.use(noteLinks) : undefined);
+    context.defer(watchPoint(context, identityReads, code => { this.#identity = code; }).dispose);
   }
   get vault(): Files { return this.#context.use(files); }
   get solo(): boolean { return this.#context.workspace.kind === "solo"; }
+  get identity(): IdentityReads | undefined { return this.#identity; }
 
   async suggested(path: string, look: Look = this.#context): Promise<readonly string[]> {
     if (this.solo) return [];
@@ -108,7 +113,7 @@ export class Reviews {
   remarks(look: Look, register: FileRegister | undefined, file: FileKey, round: number, held?: Held): readonly Remark[] {
     const { requests } = held ?? this.standing(look, reviewsOf(look, register, file), null).held;
     const began = requests.filter(one => one.round === round && one.kind !== "give-back").map(one => one.at).toSorted()[0];
-    return began ? remarksOn(look, register, file, began) : [];
+    return began ? remarksOn(look, register, file, began, { workspace: this.#context.workspace.kind, identity: this.#identity }) : [];
   }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean): ReviewNow {
