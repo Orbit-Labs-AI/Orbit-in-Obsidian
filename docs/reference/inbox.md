@@ -55,7 +55,7 @@ No input.
 
 ### Count what waits (`inbox.count-waiting`)
 
-Counts what goes away when the person acts. Tasks that are due soon stand on the board and are not counted.
+Counts every entry that waits in the Inbox now; put-away, snoozed, finished and unseen entries count nowhere. The ribbon, the Inbox and the board button all use this number.
 
 | Property | Value |
 | --- | --- |

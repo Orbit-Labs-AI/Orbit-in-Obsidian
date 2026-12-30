@@ -3,7 +3,7 @@ import { ActionRow, AlertBar, asWritten, Button, counted, Disclosure, FailedStat
 import { drawMarkdownLook, markdownAlerts, markdownTools } from "./markdown/look.ts";
 import type { ExportModule } from "./module.ts";
 import { control, MOBILE_PAPER_CHOICES, moreFor, PAPER_CHOICES, previewItem, saving, select, SHEET, sizeOf, through } from "./options.ts";
-import { ExportSession, type Format } from "./session.ts";
+import { ExportSession, pdfOmissionsText, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
 
 const words = {
@@ -166,15 +166,21 @@ function told(session: ExportSession, module: ExportModule): Child {
   if (session.isWord) return null;
   if (session.mobileBatchBlocked) return h(AlertBar, { key: "single", tone: "warn", text: session.refuse()!,
     exits: [{ label: words.useWord, onPress: () => { session.format.value = "docx"; } }] });
-  if (!session.vaultLinks.value) return null;
-  const mode = session.options.text("internalLinks"), paths = session.vaultLinkPaths.value, count = paths.length;
-  if (mode.value === "embed") return h(AlertBar, { key: "embedded", tone: "ink",
-    text: fill(words.linksEmbedded, { count, notes: counted(count, "篇笔记", "linked note", "linked notes") }),
-    exits: [{ label: words.pathText, onPress: () => { mode.value = "path"; } }] });
-  if (mode.value !== "obsidian") return null;
-  const preview = { label: words.previewLinks, onPress: popover({ title: words.previewLinks, draw: () => previewLinkedNotes(paths, module, module.ui.host.language.value === "zh") }) };
-  const plain = { label: words.plain, onPress: () => { mode.value = "plain"; } };
-  return h(AlertBar, { key: "links", tone: "warn", text: words.links, exits: paths.length ? [preview, plain] : [plain] });
+  const alerts: Child[] = [];
+  if (session.vaultLinks.value) {
+    const mode = session.options.text("internalLinks"), paths = session.vaultLinkPaths.value, count = paths.length;
+    if (mode.value === "embed") alerts.push(h(AlertBar, { key: "embedded", tone: "ink",
+      text: fill(words.linksEmbedded, { count, notes: counted(count, "篇笔记", "linked note", "linked notes") }),
+      exits: [{ label: words.pathText, onPress: () => { mode.value = "path"; } }] }));
+    else if (mode.value === "obsidian") {
+      const preview = { label: words.previewLinks, onPress: popover({ title: words.previewLinks, draw: () => previewLinkedNotes(paths, module, module.ui.host.language.value === "zh") }) };
+      const plain = { label: words.plain, onPress: () => { mode.value = "plain"; } };
+      alerts.push(h(AlertBar, { key: "links", tone: "warn", text: words.links, exits: paths.length ? [preview, plain] : [plain] }));
+    }
+  }
+  const omitted = pdfOmissionsText(session.pdfOmissions.value);
+  if (omitted) alerts.push(h(AlertBar, { key: "omissions", tone: "ink", text: omitted }));
+  return alerts.length ? alerts : null;
 }
 
 export function openSession(module: ExportModule, files: readonly ExportNoteRef[], title: string, format: Format): void {

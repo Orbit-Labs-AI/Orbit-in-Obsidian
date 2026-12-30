@@ -9,7 +9,7 @@ import { filesChanged, Refusal, undo, type AnyOperation, type Context, type Draw
 import { takesRule } from "./change.ts";
 import { folderKey } from "../../shared/home.ts";
 import {
-  AlertBar, asWritten, Button, Disclosure, EditableWord, h, mount, pair, PickerList, PlainField, screens, sentence, state, toast,
+  AlertBar, asWritten, Button, Disclosure, EditableWord, h, mount, pair, PickerList, WritingField, screens, sentence, state, toast,
   type Child, type PickerOption, type Words,
 } from "../../ui/index.ts";
 import { contactsOf, inherited } from "./confirm.ts";
@@ -166,8 +166,8 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       const detail = (): Child => {
         const duty = row?.duty ?? "";
         const purpose = canSet ? h(EditableWord, { name: ["职责", "Responsibility"], value: asWritten(duty || stay.say(none)),
-          change: { slip: (close: () => void) => h(PlainField, {
-            label: ["职责", "Responsibility"], value: state(duty), first: true, place: "slip",
+          change: { slip: (close: () => void) => h(WritingField, {
+            label: ["职责", "Responsibility"], value: state(duty), lines: "one", first: true, place: "slip",
             onCommit: async (value: string, event: Event | undefined) => { if (await update({ duty: value }, event)) close(); },
           }) } }) : asWritten(about.duty?.says ?? "");
         return [

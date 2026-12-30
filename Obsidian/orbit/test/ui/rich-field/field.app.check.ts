@@ -1,3 +1,5 @@
+// Rich-field lab suites in real Obsidian: node test/ui/rich-field/field.app.check.ts [files|can|ime|internals|shapes|strangers|clicks|inplace|cost|drafts|sending|asking|session|verdict|composer-verdict] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { machine, SCRATCH, startLab, type LabHost, type Reporter, type StartOptions } from "./lab/harness.ts";
@@ -85,13 +87,8 @@ async function runPart(name: string, part: SuiteModule, lab: LabHost): Promise<b
 }
 
 async function main(): Promise<void> {
-  const asked = process.argv.slice(2);
-  const selected: readonly string[] = asked.length === 0 || asked.includes("all") ? [...appParts] : asked;
-  const unknown = selected.filter(name => !(name in SUITES));
-  if (unknown.length) {
-    console.error(`Usage: node field.app.check.ts [all | ${appParts.join(" | ")}]`);
-    process.exit(2);
-  }
+  const { part: asked } = appCheckArgs(appParts);
+  const selected: readonly string[] = [asked];
 
   const rounds = new Map<string, { setup: Partial<StartOptions>; names: string[]; modules: Map<string, SuiteModule> }>();
   const pick = appParts.filter(part => selected.includes(part));

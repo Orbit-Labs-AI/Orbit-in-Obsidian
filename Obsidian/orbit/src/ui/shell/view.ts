@@ -97,7 +97,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
       const place = this.contentEl;
-      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
+      this.#wait = whenTabVisible(host, place, () => {
         this.#wait = null;
         if (shown.signal.aborted) return;
         stage(place, declared, {
@@ -197,8 +197,8 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
       } else {
         const pending = ours.setViewState({ ...original, type: instead.type, active: false });
         view?.restoreAs?.(instead.type);
-        await pending;
-        if (view && ours.view === view) view.restoreAs?.(null);
+        try { await pending; }
+        finally { if (view && ours.view === view) view.restoreAs?.(null); }
       }
       original = undefined;
     }

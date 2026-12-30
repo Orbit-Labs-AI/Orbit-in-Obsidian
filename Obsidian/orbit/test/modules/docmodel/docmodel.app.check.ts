@@ -1,4 +1,5 @@
-// Writing into notes in the real Obsidian, with the real store and the real way to the file, in an isolated profile and vault: node test/modules/docmodel/docmodel.app.check.ts [desk | door | phone] [folder for pictures] [part of the name of one step]
+// Writing into notes in the real Obsidian, with the real store and the real way to the file, in an isolated profile and vault: node test/modules/docmodel/docmodel.app.check.ts [desk|door|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
 import type { Driver } from "./keeper.ts";
 
 export const appParts = ["desk", "door", "phone"] as const;
-const [scenario = appParts[0], shots, only = ""] = process.argv.slice(2), MOD = process.platform === "darwin" ? 4 : 2, WORDS = "The dam holds back 120 million tonnes.";
+const { part: scenario, shots } = appCheckArgs(appParts), MOD = process.platform === "darwin" ? 4 : 2, WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
 const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
 const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));
@@ -567,4 +568,4 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the
   await hand.run(() => (window as any).check.answer.drop());
   await hand.until("it is gone", () => !document.querySelector(".orbit-growing"));
 }]];
-await walk(session, hand, "docmodel", ready, ({ phone, door }[scenario as string] ?? steps).filter(([name]) => name.includes(only)));
+await walk(session, hand, "docmodel", ready, { phone, door }[scenario as string] ?? steps);

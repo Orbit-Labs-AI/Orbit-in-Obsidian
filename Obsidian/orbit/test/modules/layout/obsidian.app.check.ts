@@ -1,10 +1,13 @@
+// Layout in the real Obsidian: node test/modules/layout/obsidian.app.check.ts [all|alone|bar|menus|sidebar|startup|unload] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const [shots, ...parts] = process.argv.slice(2);
+export const appParts = ["all", "alone", "bar", "menus", "sidebar", "startup", "unload"] as const;
+const { part, shots } = appCheckArgs(appParts);
 const seedFiles: Record<string, string> = {
   "Notes/plain.md": "# Plain note\n\nOrdinary body text for readable width checks.\n",
   "Notes/Weekly plan.md": "# Weekly plan\n\nMonday: count the waders.\n",
@@ -265,7 +268,11 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
     await orbit.me.call(orbit.named("task.create"), { title: "Check the text width", due: day });
   }, day);
   const item = '[data-status-id="calendar.reminders"]';
-  await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1 && document.querySelector<HTMLElement>(item)!.innerText.trim() === "1", item);
+  await hand.until("the other module appears once as a numberless bell", item => {
+    const bell = document.querySelector<HTMLElement>(item);
+    return document.querySelectorAll(item).length === 1 && !!bell && bell.innerText.trim() === "" && !bell.querySelector(".orbit-status-item-text")
+      && !!bell.querySelector(".orbit-status-item-icon") && /(1 unread reminder|1 条未读提醒)/.test(bell.getAttribute("aria-label") ?? "");
+  }, item);
   await turn(false);
   await hand.until("only the width sign disappears", item => !document.querySelector('[data-status-id="layout.text-width-status"]') && document.querySelectorAll(item).length === 1, item);
   assert.ok(await hand.run(item => {
@@ -404,4 +411,4 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
   }
 });
 
-await walk(session, hand, "layout", ready, steps.filter(([name]) => !parts.length || parts.some(part => name.startsWith(`${part}:`))));
+await walk(session, hand, "layout", ready, steps.filter(([name]) => part === "all" || name.startsWith(`${part}:`)));

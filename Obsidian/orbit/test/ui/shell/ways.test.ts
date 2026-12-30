@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { command, contract, dialog, flag, implement, list, maybe, offer, operation, Orbit, Refusal, shape, text, way, ways as point, whole, type Module } from "../../../src/kernel/index.ts";
+import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isQuiet, isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { ask, frontOf, goes, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, frontOf, goes, hotkeysOf, intoMenu, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
@@ -265,4 +266,75 @@ test("fits hides a menu line when false or throwing, rechecks each open, require
   assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [true, true, ["t.plain"]]);
   const why = goes({ ...offers, note: "good.md" }, cmd);
   assert.ok(why instanceof Refusal && why.says.en.includes("does not apply here"));
+});
+
+test("a grouped menu keeps declared direct entries in order, puts the rest under one Orbit submenu in its sections, and leaves danger in danger", async () => {
+  type FakeItem = {
+    label: string; icon?: string; section?: string; warning?: boolean; click?: () => void; submenu?: FakeItem[];
+    setTitle(t: string): FakeItem; setIcon(i: string): FakeItem; setSection(s: string): FakeItem; setWarning(w: boolean): FakeItem;
+    setSubmenu(): FakeMenu; onClick(cb: (event: Event) => void): FakeItem;
+  };
+  type FakeMenu = { items: FakeItem[]; sections: string[]; hidden: (() => void)[]; addItem(cb: (item: FakeItem) => void): FakeMenu; addSections(s: readonly string[]): FakeMenu; onHide(cb: () => void): void };
+  const makeMenu = (): FakeMenu => {
+    const menu: FakeMenu = {
+      items: [], sections: [], hidden: [],
+      addItem(cb) {
+        const ownSub: FakeItem[] = [];
+        const item: FakeItem = {
+          label: "", section: "", submenu: ownSub,
+          setTitle(t) { this.label = t; return this; }, setIcon(i) { this.icon = i; return this; },
+          setSection(s) { this.section = s; return this; }, setWarning(w) { this.warning = w; return this; },
+          setSubmenu() { const sub = makeMenu(); sub.items = ownSub; return sub; },
+          onClick(cb) { this.click = cb as (() => void); return this; },
+        };
+        cb(item); this.items.push(item); return this;
+      },
+      addSections(s) { this.sections.push(...s); return this; },
+      onHide(cb) { this.hidden.push(cb); },
+    };
+    return menu;
+  };
+  const language = state<"zh" | "en">("en");
+  const pressed: string[] = [];
+  const line = (id: string, extra: { direct?: boolean; menuGroup?: number; menuOrder?: number; order?: number; section?: string } = {}) => ({
+    id, label: [id + "-zh", id] as readonly [string, string], section: (extra.section ?? "change") as never,
+    order: extra.order, direct: extra.direct, menuGroup: extra.menuGroup, menuOrder: extra.menuOrder,
+    onPress: () => { pressed.push(id); },
+  });
+  const menu = makeMenu();
+  const direct = ["d1", "d2", "d3", "d4", "d5"].map((id, i) => line(id, { direct: true, menuOrder: (i + 1) * 10 }));
+  const rest = [
+    line("s5", { menuGroup: 5, menuOrder: 10, section: "share" }),
+    line("s1b", { menuGroup: 1, menuOrder: 20, section: "open" }),
+    line("s2a", { menuGroup: 2, menuOrder: 10 }),
+    line("s1a", { menuGroup: 1, menuOrder: 10, section: "open" }),
+    line("s3a", { menuGroup: 3, order: -2, section: "open" }),
+    line("s3b", { menuGroup: 3, order: -1, section: "open" }),
+    line("s3c", { menuGroup: 3, section: "open" }),
+    line("s4a", { menuGroup: 4, order: 42 }),
+  ];
+  const danger = [line("kill", { section: "danger" })];
+  intoMenu(menu as never, [[...direct], ...arrange(rest as never), danger], language, l => { pressed.push(l.id); });
+  assert.deepEqual(menu.items.map(item => item.label), [...direct.map(l => l.id), "Orbit", "kill"]);
+  assert.equal(menu.items.filter(item => item.label === "Orbit").length, 1);
+  const orbitItem = menu.items.at(-2)!;
+  assert.equal(orbitItem.icon, "orbit-mark");
+  const sub = orbitItem.submenu!;
+  assert.deepEqual(sub.map(item => item.label), ["s1a", "s1b", "s2a", "s3a", "s3b", "s3c", "s4a", "s5"]);
+  const sections = [...new Set(sub.map(item => item.section))];
+  assert.equal(sections.length, 5);
+  assert.deepEqual(sub.map(item => item.section), [sections[0], sections[0], sections[1], sections[2], sections[2], sections[2], sections[3], sections[4]]);
+  assert.equal(menu.items.at(-1)!.section, "danger");
+  assert.equal(menu.items.at(-1)!.warning, true);
+  sub[2]!.click!();
+  assert.deepEqual(pressed, ["s2a"]);
+  language.value = "zh";
+  assert.equal(menu.items[0]!.label, "d1-zh");
+  assert.equal(sub[0]!.label, "s1a-zh");
+  for (const hide of menu.hidden) hide();
+
+  const small = makeMenu();
+  intoMenu(small as never, arrange(Array.from({ length: 6 }, (_, i) => line("flat" + i, { order: i }) as never)), language, () => {});
+  assert.equal(small.items.some(item => item.label === "Orbit"), false);
+  assert.equal(small.items.length, 6);
 });

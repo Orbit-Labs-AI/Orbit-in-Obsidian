@@ -7,6 +7,10 @@ import { screens, toast } from "../../ui/index.ts";
 import type { Dates } from "./dates.ts";
 import { message, speaker, totals } from "./reminders.ts";
 
+const unreadWords = (count: number) => count === 1
+  ? { zh: "1 条未读提醒", en: "1 unread reminder" }
+  : { zh: `${count} 条未读提醒`, en: `${count} unread reminders` };
+
 export function daily(context: Context, dates: Dates) {
   let today: Day | undefined, stop: Stop | undefined, notice: ReturnType<typeof toast> | undefined;
   let person: Stay | undefined;
@@ -14,10 +18,12 @@ export function daily(context: Context, dates: Dates) {
   const told = new Set<string>();
   const watches = new Set<() => void>();
   function status(_: Stay, render: (state: { words: string }) => void) {
-    const refresh = () => render({ words: unread.length ? String(unread.length) : "" });
+    const ui = context.has(screens) ? context.use(screens) : null;
+    const refresh = () => render({ words: unread.length ? context.say(unreadWords(unread.length)) : "" });
+    const stop = ui ? ui.host.language.subscribe(refresh) : undefined;
     watches.add(refresh);
     refresh();
-    return () => { watches.delete(refresh); };
+    return () => { watches.delete(refresh); stop?.(); };
   }
   const count = () => { for (const refresh of watches) refresh(); };
   const withdraw = () => { notice?.close(); notice = undefined; visible = []; };
