@@ -204,6 +204,22 @@ test("module subscriptions cannot publish a stale asynchronous load after the po
   assert.deepEqual(errors, Array(2).fill("src/modules/a/index.ts: items(names): use watchPoint or watchItems for asynchronous loads"));
 });
 
+test("each listed inline loader is allowed once for its own file and point, and expires on migration", t => {
+  const root = fixture(t, {
+    "src/modules/a/main.ts": [
+      "stay.items(names, ([one]) => one.load());",
+      "stay.items(names, ([other]) => other.load());",
+      "stay.items(titles, ([one]) => one.load());",
+    ].join("\n"),
+    "src/modules/b/main.ts": "stay.items(names, ([one]) => one.load());",
+  });
+  const errors = boundaryErrors(root, ["a/main:names", "b/main:gone"]);
+  assert.equal(errors.filter(error => error.startsWith("src/modules/a/main.ts: items(names)")).length, 1);
+  assert.ok(errors.some(error => error.startsWith("src/modules/a/main.ts: items(titles)")));
+  assert.ok(errors.some(error => error.startsWith("src/modules/b/main.ts: items(names)")));
+  assert.ok(errors.some(error => error.includes("remove b/main:gone")));
+});
+
 test("discarded Stop handles are errors, not assignments, returns, Life ownership or unrelated calls", t => {
   const root = fixture(t, {
     "src/contracts/example.ts": [

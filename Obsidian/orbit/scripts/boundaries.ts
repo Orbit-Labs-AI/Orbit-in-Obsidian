@@ -138,7 +138,27 @@ function pointId(call: ts.CallExpression, name: string): string {
   return name;
 }
 
-function checkPoints(checker: Checker, files: string[], sourceOf: (file: string) => ts.SourceFile | undefined, errors: string[]) {
+const existingPointLoads = [
+  "access/places:point", "activity/page:identityReads", "agent/erase-copy:requestCopies", "alphaino/page/use:anchors",
+  "alphaino/program:point", "board/index:kinds", "board/kind:kinds", "board/view/board:detailParts",
+  "card/refresh:point", "card/sample:settingRows", "comment/items:itemRules", "comment/readable:identityReads",
+  "component/world:identityReads", "compose/index:fileRegister", "decision/list:detailParts", "delivery/index:desk",
+  "document/create:noteMoments", "embed/places:fileRegister", "embed/places:noteScope", "embed/read:fileRegister",
+  "guard/maintainers:identityReads", "lifecycle/index:fileRegister", "lint/desk:fileRegister", "lint/desk:noteScope",
+  "memory/read:identityReads", "message/board:identityReads", "message/board:waitingPoint",
+  "message/compose:identityReads", "message/compose:asking", "message/index:fileRegister",
+  "message/index:identityReads", "message/item:identityReads", "message/old:reportSources",
+  "metrics/page:identityReads", "project/page:fileRegister", "search/chosen:this.#point", "search/keep:point",
+];
+
+function loadsInside(node: ts.Node): boolean {
+  if (ts.isMethodDeclaration(node) || (ts.isFunctionLike(node) && node.parent && ts.isPropertyAssignment(node.parent))) return false;
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "load") return true;
+  return node.forEachChild(loadsInside) ?? false;
+}
+
+function checkPoints(checker: Checker, files: string[], sourceOf: (file: string) => ts.SourceFile | undefined,
+  errors: string[], permits: Set<string>) {
   const declared = new Map<number, PointDeclaration>();
   const given = new Set<number>();
   const symbolOf = (node: ts.Node): Symbol | undefined => {
@@ -161,6 +181,15 @@ function checkPoints(checker: Checker, files: string[], sourceOf: (file: string)
       }
     }
     const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && file.startsWith("src/modules/") && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.name.text === "items") {
+        const [point, callback] = node.arguments;
+        if (point && callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && loadsInside(callback.body)) {
+          const name = point.getText(source);
+          if (!permits.delete(`${file.slice("src/modules/".length, -3)}:${name}`))
+            errors.push(`${file}: items(${name}): use watchPoint or watchItems for asynchronous loads`);
+        }
+      }
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "give") {
         const argument = node.arguments[0];
         const symbol = argument && ts.isIdentifier(argument) ? symbolOf(argument) : undefined;
@@ -176,7 +205,7 @@ function checkPoints(checker: Checker, files: string[], sourceOf: (file: string)
   }
 }
 
-function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
+function checkCalls(api: API, dir: string, files: string[], errors: string[], permits: Set<string>) {
   const program = api.createProgram(files.map(file => resolve(dir, file)), {
     types: [], allowImportingTsExtensions: true, noEmit: true, skipLibCheck: true,
   });
@@ -188,17 +217,19 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
     if ((file.startsWith("src/modules/") || file.startsWith("src/platform/") || file.startsWith("src/shared/")) && source.text.includes("vault"))
       vaultReads(checker, file, source, errors);
   }
-  checkPoints(checker, files, file => program.getSourceFile(resolve(dir, file)), errors);
+  checkPoints(checker, files, file => program.getSourceFile(resolve(dir, file)), errors, permits);
 }
 
-export function boundaryErrors(dir: string) {
+export function boundaryErrors(dir: string, allowedLoads: readonly string[] = []) {
   const api = new API();
   const errors: string[] = [];
   const shared: string[] = [];
   const rejected = new Set<string>();
   try {
     const files = paths(dir, "src/**/*.ts");
-    checkCalls(api, dir, files, errors);
+    const permits = new Set(allowedLoads);
+    checkCalls(api, dir, files, errors, permits);
+    for (const site of permits) errors.push(`No inline load remains: remove ${site} from existingPointLoads`);
     for (const file of files) {
       const source = layer(file);
       if (!source) {
@@ -247,7 +278,7 @@ export function boundaryErrors(dir: string) {
 
 if (isEntryPoint(import.meta)) {
   const dir = resolve(import.meta.dirname, "..");
-  const errors = boundaryErrors(dir);
+  const errors = boundaryErrors(dir, existingPointLoads);
   if (!errors.length) for (const file of paths(dir, "src/contracts/**/*.ts")) {
     const declared = Object.values(await import(pathToFileURL(join(dir, file)).href));
     const contracts = declared.filter((value): value is Declared => typeof value === "object" && value !== null &&
