@@ -53,10 +53,10 @@ test("held at the side, the item stands in the view, the next one opens there wi
   strictEqual(side.desk.top?.key, one);
   match(el.textContent!, /Print the plates/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Print the plates", { item: one }]);
-  match(el.textContent!, /Jan 5/);
+  match(el.textContent!, /Tue 5 Jan/);
   await world.finish(orbit.me.call(updateTask, { tasks: [one], set: { due: null } } as never));
   await settle();
-  doesNotMatch(el.textContent!, /Jan 5/);
+  doesNotMatch(el.textContent!, /5 Jan/);
   strictEqual(await open(two), "side");
   match(el.textContent!, /Order the paper/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Order the paper", { item: two }]);

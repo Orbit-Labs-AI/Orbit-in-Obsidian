@@ -1,14 +1,15 @@
-import { joinNotes, moveBlocks, openCompose, showElsewhere, splitNote, takeOut, works } from "../../contracts/compose.ts";
+import { editThrough, joinNotes, moveBlocks, openCompose, originalDialog, showElsewhere, splitNote, takeOut, works } from "../../contracts/compose.ts";
 import type { NoteText } from "../../contracts/docmodel.ts";
-import { Refusal, type Caller, type Draw, type Of, type Stay } from "../../kernel/index.ts";
+import { filesChanged, Refusal, type Caller, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import {
-  ActionRow, asWritten, Button, Checkbox, fill, h, mount, NoteList, PickerList, screens, Segmented, sentence, SettingSheet, state,
+  ActionRow, asWritten, Button, Checkbox, fill, h, mount, NoteList, PickerList, screens, Segmented, sentence, SettingSheet, state, WritingField,
   type Child, type Life, type PickerOption, type Words,
 } from "../../ui/index.ts";
 import { choice, reorder } from "./menu.ts";
 import { refused, type Journal } from "./journal.ts";
+import { originalAt } from "./through.ts";
 
 function refuse(code: keyof typeof openCompose.refuses): never { throw new Refusal(code, openCompose.refuses[code]!); }
 
@@ -74,6 +75,38 @@ function order(start: string[]) {
         h(Button, { key: "remove", label: ["移出", "Remove"], icon: "x", onPress: () => { paths.value = rows.filter(one => one !== path); } }),
       ] }, sentence(asWritten("{path}"), { path: asWritten(path) })));
     },
+  };
+}
+
+export function editWindow(journal: Journal): Draw {
+  return async (screen, stay) => {
+    const input = originalDialog.input.check(screen.input, "");
+    const { view, source, sourceKey, link, from, to, current } = await originalAt(journal, input, stay);
+    let replaced = false;
+    if (!sourceKey) stay.on(filesChanged, ({ files, moved }) => {
+      const covers = (path: string) => source.path === path || source.path.startsWith(path + "/");
+      replaced ||= files.some(file => file.is !== "changed" && covers(file.path))
+        || moved.some(move => covers(move.from) || covers(move.to));
+    });
+    const initial = source.text.slice(from, to), text = state(initial), saving = state(false);
+    const label = asWritten(source.path + "#^" + link.block);
+    const save = async () => {
+      const draft = text.peek().trimEnd();
+      if (draft === initial) { screen.close(); return; }
+      if (replaced || !current()) refused("changed");
+      saving.value = true;
+      try {
+        await stay.call(editThrough, { ...input, since: view.version, source: source.path, ...sourceKey && { sourceKey }, sourceSince: source.version, text: draft });
+        screen.close();
+      } finally { saving.value = false; }
+    };
+    mount(screen, stay, () => () => h(SettingSheet, {
+      act: h(Button, { label: ["保存原文", "Save original"], tone: "main", onPress: save,
+        ...!text.value.trim() && { blocked: ["请输入原文。", "Enter the block text."] as Words } }),
+      beside: h(Button, { label: ["取消", "Cancel"], onPress: () => screen.close(),
+        ...saving.value && { blocked: ["正在保存。", "Saving."] as Words } }),
+    }, h(WritingField, { label, value: text, path: source.path, first: true,
+      ...saving.value && { locked: ["正在保存。", "Saving."] as Words } })));
   };
 }
 

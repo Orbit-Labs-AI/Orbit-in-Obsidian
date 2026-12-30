@@ -91,7 +91,7 @@ test("what memory is about is listed with names a person reads in his language: 
     assert.deepEqual(all.map(({ about, name, holds, ended, coming }) => [about, name, holds, ended, coming]), [
       ["people", say("People", "人员"), 1, 1, 1], ["people/Lin", "Lin", 1, 0, 1], ["person:me", say("Me", "我"), 0, 1, 0], ["projects", say("Projects", "项目"), 1, 0, 0], [project, "Atlas", 1, 0, 0],
       ["Suppliers", "Suppliers", 0, 1, 0], ["Suppliers/North Press", "North Press", 0, 1, 0], ["time", say("Time", "时间"), 1, 1, 1], ["time/2027-02", say("February 2027", "2027年2月"), 0, 0, 1],
-      ["time/2026-W53", say("Week 53, 2026", "2026年第53周"), 0, 0, 1], ["time/2026-12-24", say("Thu, Dec 24", "12月24日 周四"), 0, 0, 1], ["time/2026-12", say("December 2026", "2026年12月"), 1, 0, 0],
+      ["time/2026-W53", say("Week 53, 2026", "2026年第53周"), 0, 0, 1], ["time/2026-12-24", say("Thu 24 Dec", "12月24日周四"), 0, 0, 1], ["time/2026-12", say("December 2026", "2026年12月"), 1, 0, 0],
       ["time/2026-11", say("November 2026", "2026年11月"), 0, 1, 0], ["time/2026-10", say("October 2026", "2026年10月"), 0, 1, 0],
     ]);
     for (const [about, found] of [["2026-12", ["A", "C"]], ["time/2026-W53", ["C"]], ["2026-12-03", ["A"]], ["2026-11", ["B"]], ["time", ["A", "B", "C"]]] as const)

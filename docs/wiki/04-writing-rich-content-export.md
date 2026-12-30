@@ -146,7 +146,7 @@ Moving a section by hand can leave its footnotes, links and discussions behind. 
 - **Split at headings…** checks every filename first, then splits at the chosen heading level and leaves links in the original.
 - **Join notes…** combines notes in your chosen order, merges tags and aliases into the first note’s properties and redirects incoming links. Orbit saves the result before moving the other originals to the trash.
 
-To reuse a passage without moving it, choose **Show in another note…**. A **Live embed** keeps a single original and adds a block ID if needed. Anyone with permission to edit the source can edit it in place. A **Dated copy** includes the date and a source link but does not follow later edits.
+To reuse a passage without moving it, choose **Show in another note…**. A **Live embed** keeps a single original and adds a block ID if needed. If the source isn’t private and you can edit it, choose **Edit original…** from the editor menu on a standalone live embed. Check the note path and block ID, then choose **Save original**. A **Dated copy** includes the date and a source link but does not follow later edits.
 
 ### If a move is interrupted
 
@@ -278,7 +278,7 @@ Diagrams turn short text blocks into theme-aware Mermaid graphics, heatmaps and 
 
 In `mermaid` blocks, the built-in node classes `accent`, `ok`, `warn`, `crit` and `muted` and the eight numbered color variables `--mermaid-color-1` through `--mermaid-color-8` follow Obsidian’s light and dark themes automatically. A `heatmap` block (or a Mermaid heatmap block) turns compact rows of numbers into a scaled grid with units, missing-value markers and hover values, redrawing whenever column width shifts by more than 6%.
 
-An `orbit-folders` block draws a live folder tree with configurable root, depth, title and agent visibility. Folder maps omit files, dot folders and the top-level names `archive` and `私有`. Other private or archive folder names, including `Private`, can still appear; check the map before sharing it.
+An `orbit-folders` block draws a live folder tree with configurable root, depth, title and agent visibility. The map omits files, dot folders, the top-level `archive` folder, and any folder the workspace marks as private or has not yet classified. This applies to nested folders too. If the chosen root cannot be shown, the map displays a question mark instead of its name.
 
 Press any diagram or heatmap to open it full-size, zoom by wheel, pinch or keyboard, click the scale number to toggle between real size and full fit, and press **Copy image** or **Save image**. On desktop, hovering a diagram shows quick copy and enlarge controls, and copying SVG, WebP, GIF, AVIF, BMP or TIFF attachments through Obsidian's image menu rasterizes them to PNG automatically. The renderer loads on first use, draws diagrams within 300 px of the viewport first, and keeps a 4 MB memory cache. In **Settings**, under **Writing and export**, expand **Advanced settings** and **Diagrams** to change **Use Orbit theme for diagrams**, **Scale diagrams to fit width** (it fits wide diagrams to the text column) and **Diagram full-size button**. All three are on by default. Press **Redraw** in the same section to refresh all open diagrams without changing the settings.
 

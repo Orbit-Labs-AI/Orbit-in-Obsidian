@@ -161,6 +161,21 @@ test("show live makes an ID only once, editing through the embed changes the sou
   assert.deepEqual(desk.texts(), texts);
 });
 
+test("a link resolving to another source with the same version cannot redirect an edit", { tags: ["compose.edit-through"] }, async t => {
+  const passage = "Three waves. ^coast\n";
+  const texts = { [old]: passage, [third]: passage, [target]: "![[Source#^coast]]\n" };
+  const desk = await host(texts);
+  t.after(() => desk.close());
+  const view = await desk.finish(desk.orbit.me.call(getBlocks, { file: target }));
+  const previous = await desk.finish(desk.orbit.me.call(getBlocks, { file: third }));
+  const current = await desk.finish(desk.orbit.me.call(getBlocks, { file: old }));
+  assert.equal(previous.version, current.version);
+  await assert.rejects(desk.finish(desk.orbit.me.call(editThrough, {
+    file: target, at: view.blocks[0]!.at, since: view.version, source: third, sourceSince: previous.version, text: "Four waves.",
+  })), { code: "changed" });
+  assert.deepEqual(desk.texts(), texts);
+});
+
 test("a copy is a dated callout with a link; it cannot be edited as the live source", { tags: ["compose.show", "compose.edit-through"] }, async t => {
   const texts = { [old]: "An observation.\n", [target]: "Collected:\n" };
   const desk = await host(texts);

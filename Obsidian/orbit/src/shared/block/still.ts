@@ -1,14 +1,6 @@
 import type { BlockPart, ChartPart, Here, ListPart, Shown, VotePart } from "../../contracts/component.ts";
+import { plainMarkdown as plain } from "../markdown/text.ts";
 import { paper, say, sentence } from "./say.ts";
-
-/** Text of others stays text: nothing in it becomes a mark, a link, a tag or a template. */
-const plain = (text: string): string => text
-  .replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ")
-  .replace(/[\\`*[\]<#|$^]|={2,}|~{2,}|%{2,}|\{{2,}|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, marks => marks.replace(/./g, "\\$&"))
-  .replace(/&(?=#?\w+;)/g, "\\&")
-  .replace(/^(\s*)(?:([-+>])|(\d+)([.)]))(?=\s|$)/, "$1$3\\$2$4")
-  .replace(/\b(https?|ftp|file|mailto|obsidian|javascript|data):/giu, "$1\\:")
-  .replace(/\b(www)\./giu, "$1\\.");
 const strong = (text: string): string => `**${plain(text)}**`;
 
 type Row = readonly string[];

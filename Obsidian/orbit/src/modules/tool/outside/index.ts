@@ -12,7 +12,7 @@ import type { Catalogue } from "../catalogue.ts";
 import {
   constantTimeEqual, createAccessOperations, secretProof, type AccessKey, type AccessRow,
 } from "./access.ts";
-import { handleMcpBody, type McpCall } from "./mcp.ts";
+import { handleMcpBody, type McpBridge, type McpCall } from "./mcp.ts";
 
 interface EphemeralSession {
   readonly id: string;
@@ -186,33 +186,33 @@ export class OutsideHub implements Outside {
       return { status: 401, body: JSON.stringify({ error: "Unauthorized" }) };
     }
 
-    const reqCtrl = new AbortController();
-    const combined = AbortSignal.any(
-      auth.kind === "ephemeral"
-        ? [signal, reqCtrl.signal, auth.session.controller.signal, this.#context.signal]
-        : [signal, reqCtrl.signal, this.#context.signal],
-    );
+    const reqCtrl = auth.kind === "ephemeral" ? auth.session.controller : new AbortController();
+    const combined = AbortSignal.any([signal, reqCtrl.signal, this.#context.signal]);
 
-    const serve = (who: Outsider, run: Speaker | null) => handleMcpBody(request.body, {
+    const serve = (call: McpBridge["call"]) => handleMcpBody(request.body, {
       instructions: () => this.#instructions(),
       wait: (ms, waitSig) => this.#wait(ms, waitSig),
-      call: (name, args, callSig, call) => this.#dispatchMcpTool(who, run, name, args, callSig, call),
+      call,
     }, combined);
     if (auth.kind === "ephemeral") {
       const { run, id } = auth.session;
-      return serve({ way: "program", agent: run.by.agent?.id ?? "program", session: id }, run);
+      const who: Outsider = { way: "program", agent: run.by.agent?.id ?? "program", session: id };
+      return serve((...args) => this.#dispatchMcpTool(who, run, ...args));
     }
     const accessKey = auth.row.access as AccessKey;
-    let set = this.#inflightByAccess.get(accessKey);
-    if (!set) { set = new Set(); this.#inflightByAccess.set(accessKey, set); }
-    set.add(reqCtrl);
     void this.#accessOps.recordUse(accessKey);
-    try {
-      return await serve({ way: "program", agent: auth.row.agent, session: accessKey }, null);
-    } finally {
-      set.delete(reqCtrl);
-      if (set.size === 0) this.#inflightByAccess.delete(accessKey);
-    }
+    const who: Outsider = { way: "program", agent: auth.row.agent, session: accessKey };
+    return serve(async (...args) => {
+      const running = this.#inflightByAccess.get(accessKey) ?? new Set<AbortController>();
+      this.#inflightByAccess.set(accessKey, running);
+      running.add(reqCtrl);
+      try {
+        return await this.#dispatchMcpTool(who, null, ...args);
+      } finally {
+        running.delete(reqCtrl);
+        if (!running.size && this.#inflightByAccess.get(accessKey) === running) this.#inflightByAccess.delete(accessKey);
+      }
+    });
   }
 
   async #dispatchMcpTool(

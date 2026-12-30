@@ -1,10 +1,11 @@
+import { dateWords } from "../../../shared/day.ts";
 import { dateColumn, dayChart, led, type Led } from "./days.ts";
 import { pair, fill, h, sentence, type Words } from "../../../ui/index.ts";
 import { eachDay, type Seen, type Widget } from "../widget.ts";
 import { amountOf, dayOf, numberOf, spanOf } from "../words.ts";
 
 const choice = ["metrics.words", "metrics.agent-words", "metrics.outside-words", "metrics.notes", "metrics.changes", "task.done", "comment.written"] as const;
-const short = (day: string): Words => { const [, month, date] = day.split("-").map(Number); return [`${month}/${date}`, `${month}/${date}`]; };
+const short = (day: string): Words => dateWords(day, { year: false });
 
 function finding({ period, metric }: Seen): Words {
   const values = eachDay(period, metric.id), measured = values.filter(value => value !== null), most = Math.max(0, ...measured);

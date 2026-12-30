@@ -162,7 +162,9 @@ test("what both of us have changed is asked, with who did it, before anything is
     await first.close()
     await world.finish(me.call(updateView, { view: key, set: { search: `theirs ${theirs}` } }))
     const { board, opened, event, close } = await open(from)
-    deepStrictEqual([opened.start.value, board.view.value.search, [...opened.clash.value!.paths], opened.clash.value!.by?.person], [key, "mine", ["search"], "ada"])
+    const { paths, wrote } = opened.clash.value!
+    deepStrictEqual([opened.start.value, board.view.value.search, [...paths], wrote.by?.person], [key, "mine", ["search"], "ada"])
+    strictEqual(wrote.act, me.get(views, key)!.$.last.act)
     strictEqual(await world.finish(opened.save(event)), null)
     strictEqual(viewOf(me.get(views, key)!).search, `theirs ${theirs}`)
     opened.settle(theirs)

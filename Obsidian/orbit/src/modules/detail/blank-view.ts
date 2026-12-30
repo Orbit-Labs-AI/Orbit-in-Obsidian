@@ -176,7 +176,7 @@ export class BlankView extends View {
       workspace === "team" && creates?.private && h(Switch, {
         key: "private", label: pair(privateWords.onlyForMe), on: this.#privateOn,
         ...(blank.privateLocked ? { locked: pair(privateWords.parentLocked) } : { onChange: (next: boolean) => { blank.change("private", next); } }),
-        ...(!blank.code.hasPrivate?.(blank.stay) && { note: pair(privateWords.firstNote) }),
+        ...(this.#privateOn.value && !blank.code.hasPrivate?.(blank.stay) && { note: pair(privateWords.firstNote) }),
       }),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble), ...(blank.overrules.value && { exits: [{ label: pair(blank.overrules.value), onPress: ({ event }: From) => screen.desk.create(blank, event, true) }] as const }) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable },
