@@ -8,6 +8,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../../shared/author.ts";
+import { isCredited } from "../proof.ts";
 import { standingOf, unsettled } from "../rules.ts";
 import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
 import type { ResolvedTarget } from "./targets.ts";
@@ -192,7 +193,7 @@ export function matchesCheapFilter(
 
   const provenRow = (row: Comment): boolean => {
     const proof = tools.proofOf([row.$.made, row.$.last], row.$.private);
-    return !proof || proof.state === "proven";
+    return !proof || isCredited(proof);
   };
 
   if (input.with === "me") {

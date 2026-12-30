@@ -90,11 +90,12 @@ export function waitingMessages({ context, register, identity }: WaitingDeps): W
       const entries: Found[] = [];
 
       for (const row of look.all(messages)) {
+        const proof = messageProof(row, { workspace: context.workspace.kind, private: row.$.private, identity: idReads });
+        if (proof?.state === "unknown" && proof.why === "loading") continue;
         const concern = messageConcern(row, look.by, mine, look, alone, waitCounts, proofCheck);
         const { entry, round } = markedAs(row.message);
         const state = readMarkState(look, entry, round, look.by, alone, Boolean(row.$.private));
         if (!waitsInInbox(row, look.by, mine, look, alone, concern, state, proofCheck)) continue;
-        const proof = messageProof(row, { workspace: context.workspace.kind, private: row.$.private, identity: idReads });
         const author = proofNeedsSign(proof) ? null : authorOf(row.$.made);
         const snippet = bodyStart(row);
         entries.push({

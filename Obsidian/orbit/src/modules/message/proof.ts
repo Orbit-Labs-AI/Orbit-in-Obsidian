@@ -22,10 +22,13 @@ export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boole
 
 export const proofIsProven = (proof: RecordProof | undefined): boolean => Boolean(proof) && proof!.state === "proven";
 
+export const isCredited = (proof: RecordProof | undefined): boolean =>
+  Boolean(proof && (proof.state === "proven" || (proof.state === "unproven" && proof.why === "old")));
+
 export const messageProof = (row: StampedRow | null | undefined, context: ProofContext): RecordProof | undefined =>
   row ? proofOf([row.$.made, row.$.last], context) : undefined;
 
-export function subjectProven(
+export function isCreditedTo(
   stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
   subject: { readonly person: string; readonly agent?: string | null | undefined },
   context: ProofContext,
@@ -34,10 +37,19 @@ export function subjectProven(
   if (!list.length) return false;
   return list.every(one => {
     const proof = proofOf(one, context);
-    return proof.state === "proven" && proof.person === subject.person &&
-      (subject.agent ? one.by?.agent?.id === subject.agent : !one.by?.agent);
+    if (!isCredited(proof)) return false;
+    if (!(subject.agent ? one.by?.agent?.id === subject.agent : !one.by?.agent)) return false;
+    if (proof.person !== null && proof.person === subject.person) return true;
+    if (subject.person === "me" && one.by?.person === "me") return true;
+    return proof.state === "unproven" && proof.why === "old" && one.by?.person === subject.person;
   });
 }
+
+export const subjectProven = (
+  stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
+  subject: { readonly person: string; readonly agent?: string | null | undefined },
+  context: ProofContext,
+): boolean => isCreditedTo(stamps, subject, context);
 
 export const confirmCounts = (
   identity: IdentityReads | undefined,

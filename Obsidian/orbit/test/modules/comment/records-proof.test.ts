@@ -10,8 +10,8 @@ import { identityModule, identityReads, trustDevice, known as identityKnown, typ
 import { commentModule, createComment, commentOf, comments } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { messageModule, createMessage, messages } from "../../../src/contracts/message.ts";
-import { proofOf as commentProofOf, proofNeedsSign as commentNeedsSign } from "../../../src/modules/comment/proof.ts";
-import { messageProof, proofNeedsSign as messageNeedsSign } from "../../../src/modules/message/proof.ts";
+import { proofOf as commentProofOf, proofNeedsSign as commentNeedsSign, threadProofs } from "../../../src/modules/comment/proof.ts";
+import { messageProof, proofNeedsSign as messageNeedsSign, subjectProven } from "../../../src/modules/message/proof.ts";
 import { h, mount, ProofMark } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { BEFORE_TEAM_SENTENCE, UNPROVEN_SENTENCE } from "../../../src/shared/record-proof.ts";
@@ -194,6 +194,14 @@ test("joined real identity proof: founder before-team and confirmed colleague si
   assert.equal(founderMsgProof.why, "before-team");
   assert.equal(founderMsgProof.person, founder.person);
   assert.equal(messageNeedsSign(founderMsgProof), false);
+  assert.equal(subjectProven([founderMsg.$.made], { person: founder.person }, { workspace: "team", private: false, identity: founder.identity }), true, "founder's pre-team message counts for the founder");
+  assert.equal(messageProof(founderMsg, { workspace: "team", identity: bob.identity })!.person, founder.person, "on a colleague's computer the pre-team message is the founder's");
+  assert.equal(subjectProven([founderMsg.$.made], { person: founder.person }, { workspace: "team", private: false, identity: bob.identity }), true, "colleague credits the founder's pre-team stamp");
+  const realThreads = Array.from({ length: 2000 }, (_, i) => ({ thread: ("thread:" + i) as any, row: { $: { made: founderComment.$.made, last: founderComment.$.last, private: false } } }));
+  const realComments = Array.from({ length: 10000 }, (_, i) => ({ thread: ("thread:" + (i % 2000)) as any, $: { made: founderComment.$.made, last: founderComment.$.last, private: false } }));
+  const t0 = performance.now();
+  threadProofs(realThreads, realComments, { workspace: "team", identity: founder.identity });
+  console.log("PROOF_MS_REAL_IDENTITY=" + (performance.now() - t0).toFixed(2));
 
   const bobComment = commentOf("bobs-signed-comment");
   await call(world, bob, createComment, { on: { item: "file:note" }, text: "Bob signed comment", comment: bobComment });

@@ -39,6 +39,8 @@ export const waitingThreads = (
       if (!thread || standingOf(thread).is === "resolved") continue;
       const row = visible.at(-1), author = row && authorOf(row.$.made), agent = author?.agent?.id ?? null;
       if (!row || !author || !agent && (solo || provenForMe(row, author))) continue;
+      const rowProof = proofOfRow(row);
+      if (rowProof.state === "unknown" && rowProof.why === "loading") continue;
       if (!solo && !visible.some(one => {
         const writer = authorOf(one.$.made);
         return provenForMe(one, writer) || one.said.names.some(name => means(name.target, me));
@@ -46,7 +48,7 @@ export const waitingThreads = (
       const scope = privacy ? await privacy(thread.on, look) : undefined;
       if (scope !== undefined && !matchesScope(scope, thread)) continue;
       const where = await nameOf(thread.on, look), said = shortLine(row.said.text, limits.title);
-      const proof = proofOfRow(row);
+      const proof = rowProof;
       found.push({
         entry: `answer/${thread.thread}`, round: row.comment, kind: !agent && row.said.names.some(name => means(name.target, me)) ? "mention" : "answer",
         item: thread.thread, title: said, line: null, where: where ?? (look.nameOf(thread.on) === thread.on ? null : look.nameOf(thread.on)),

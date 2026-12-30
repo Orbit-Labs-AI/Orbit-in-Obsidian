@@ -29,7 +29,10 @@ export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boole
 
 export const proofIsProven = (proof: RecordProof | undefined): boolean => proof?.state === "proven";
 
-export function provenSubject(
+export const isCredited = (proof: RecordProof | undefined): boolean =>
+  Boolean(proof && (proof.state === "proven" || (proof.state === "unproven" && proof.why === "old")));
+
+export function isCreditedTo(
   stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
   subject: { readonly person: string; readonly agent?: string | null | undefined },
   context: ProofContext,
@@ -38,10 +41,19 @@ export function provenSubject(
   if (!list.length) return false;
   return list.every(stamp => {
     const proof = proofOf(stamp, context);
-    return proof.state === "proven" && proof.person === subject.person &&
-      (subject.agent ? stamp.by?.agent?.id === subject.agent : !stamp.by?.agent);
+    if (!isCredited(proof)) return false;
+    if (!(subject.agent ? stamp.by?.agent?.id === subject.agent : !stamp.by?.agent)) return false;
+    if (proof.person !== null && proof.person === subject.person) return true;
+    if (subject.person === "me" && stamp.by?.person === "me") return true;
+    return proof.state === "unproven" && proof.why === "old" && stamp.by?.person === subject.person;
   });
 }
+
+export const provenSubject = (
+  stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
+  subject: { readonly person: string; readonly agent?: string | null | undefined },
+  context: ProofContext,
+): boolean => isCreditedTo(stamps, subject, context);
 
 export const attachProof = <T extends { readonly thread: K }, K>(rows: readonly T[], proofFor: (thread: K) => RecordProof): readonly (T & { readonly proof: RecordProof })[] =>
   rows.map(row => ({ ...row, proof: proofFor(row.thread) }));
@@ -56,4 +68,16 @@ export function threadProof(
     thread?.$.made, thread?.$.last,
     ...comments.flatMap(row => [row.$.made, row.$.last]),
   ], { ...context, private: privateRow });
+}
+
+export function threadProofs<K>(
+  threads: readonly { readonly thread: K; readonly row: StampedRow | undefined }[],
+  comments: readonly (StampedRow & { readonly thread?: K | null })[],
+  context: Omit<ProofContext, "private">,
+): ReadonlyMap<K, RecordProof> {
+  const grouped = Map.groupBy(
+    comments.filter((one): one is StampedRow & { readonly thread: K } => one.thread !== null && one.thread !== undefined),
+    one => one.thread,
+  );
+  return new Map(threads.map(({ thread, row }) => [thread, threadProof(row, grouped.get(thread) ?? [], row?.$.private, context)]));
 }

@@ -12,7 +12,7 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { cardOf, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import { reactionsOf } from "../../../src/modules/comment/read/match.ts";
 import type { CommentIdentity } from "../../../src/modules/comment/rules.ts";
-import { attachProof, proofIsProven, proofOf, provenSubject, threadProof } from "../../../src/modules/comment/proof.ts";
+import { attachProof, isCredited, proofIsProven, proofOf, provenSubject, threadProof, threadProofs } from "../../../src/modules/comment/proof.ts";
 import { talks } from "../../../src/modules/comment/note/talks.ts";
 import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
@@ -379,6 +379,24 @@ test("comment side list proof includes ALL visible comments, not only first and 
   const view = await h.open();
   const row = view.row(thread);
   assert.ok(row.querySelector(".orbit-proof-mark"), "side list row includes the middle unsigned comment's proof mark");
+});
+
+test("comment isCredited credits old rows and threadProofs handles 2,000 threads with 10,000 comments below 50 ms", () => {
+  const checker = proofStandIn({
+    oldrow: { state: "unproven", why: "old" },
+    forged: { state: "unproven", why: "unsigned" },
+  });
+  const ctx = { workspace: "team" as const, private: false, identity: { proof: checker } };
+  const stamp = (act: string) => ({ act, n: 1, at: "2026-12-30T00:00:00.000Z", device: "d", by: { person: "bob" } }) as any;
+  assert.equal(isCredited(proofOf(stamp("oldrow"), ctx)), true, "old rows are credited");
+  assert.equal(isCredited(proofOf(stamp("forged"), ctx)), false, "unsigned rows are not credited");
+  const threads = Array.from({ length: 2000 }, (_, i) => ({ thread: ("thread:t" + i) as ThreadKey, row: { $: { made: stamp("oldrow"), last: stamp("oldrow"), private: false } } }));
+  const comments = Array.from({ length: 10000 }, (_, i) => ({ thread: ("thread:t" + (i % 2000)) as ThreadKey, $: { made: stamp("oldrow"), last: stamp("oldrow"), private: false } }));
+  const begin = performance.now();
+  const proofs = threadProofs(threads, comments, { workspace: "team" as const, identity: { proof: checker } });
+  const ms = performance.now() - begin;
+  assert.equal(proofs.size, 2000);
+  assert.ok(ms < 50, "threadProofs took " + ms.toFixed(2) + " ms");
 });
 
 test("comment proof: a bad-signature stamp with neither key nor group is unproven without identity or with identity loaded", () => {
