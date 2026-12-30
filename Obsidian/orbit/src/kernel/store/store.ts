@@ -89,12 +89,38 @@ export class Store {
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
   async past(ask: PastAsk, personal: boolean, visible: (targets: [string, string][]) => Promise<boolean>) {
+    const first = (await this.pastBatches(ask, personal, visible).next()).value!;
+    return { ...first, since: first.since() };
+  }
+  async *pastBatches(ask: PastAsk, personal: boolean, visible: (targets: [string, string][]) => boolean | Promise<boolean>) {
     const most = Math.max(1, Math.min(100, Math.floor(ask.most) || 1));
     const selected = new Set<ActId>(), wanted = ask.acts && new Set(ask.acts);
-    const arrived = new Seen(), included = (id: string) => personal || !this.#order.personal.hasWriter(id);
-    for (const run of this.#order.seen.runs()) if (included(run[0])) arrived.add(...run);
+    const included = (id: string) => personal || !this.#order.personal.hasWriter(id);
+    const snapshot = () => {
+      const seen = new Seen();
+      for (const run of this.#order.seen.runs()) if (included(run[0])) seen.add(...run);
+      return seen;
+    };
+    const arrived = snapshot(), token = arrived.toString();
     const known = ask.arrived ? Seen.from(ask.arrived) : undefined;
-    let more = false, partial = !this.ready;
+    let partial = !this.ready;
+    const since = () => {
+      partial ||= this.#late || arrived.gaps().length > 0 || !arrived.within(this.#held(true))
+        || [...this.#missing, ...this.#order.blocked.keys()].some(included)
+        || this.log.reported.some(([name]) => personal || !name.startsWith("private/"))
+        || snapshot().toString() !== token;
+      return partial ? when(this.#host.clock.now()) : null;
+    };
+    const batch = async (more: boolean) => {
+      const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
+      partial ||= found.size !== selected.size;
+      const acts = [...selected].flatMap(id => {
+        const act = found.get(id);
+        return act ? [{ act, fresh: !!known && !known.has(id), stamp: this.#stampOf(act) }] : [];
+      });
+      selected.clear();
+      return { acts, more, arrived: token, since };
+    };
     for await (const [key, targets] of page(this.#host.local, this.log.files, ask, async name => {
       const directory = await this.log.reindex(name);
       if (!directory) partial = true;
@@ -102,22 +128,14 @@ export class Store {
       return directory;
     })) {
       const act = key.slice(key.lastIndexOf("/") + 1);
-      if (wanted && !wanted.has(act) || !arrived.has(act)) continue;
+      if (wanted && !wanted.has(act)) continue;
+      if (!arrived.has(act)) { if (included(act)) partial = true; continue; }
       const first = this.#order.first.get(this.#order.name(act));
       if (first && first.act !== act || !await visible(targets)) continue;
-      if (selected.size === most) { more = true; break; }
+      if (selected.size === most) yield await batch(true);
       selected.add(act);
     }
-    const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
-    const acts = [...selected].flatMap(id => {
-      const act = found.get(id);
-      return act ? [{ act, fresh: !!known && !known.has(id), stamp: this.#stampOf(act) }] : [];
-    });
-    const held = this.#held();
-    partial ||= found.size !== selected.size || arrived.gaps().length > 0
-      || [...arrived.runs()].some(run => !held.covers(...run)) || [...this.#missing, ...this.#order.blocked.keys()].some(included)
-      || this.log.reported.some(([name]) => personal || !name.startsWith("private/"));
-    return { acts, more, arrived: arrived.toString(), since: partial ? when(this.#host.clock.now()) : null };
+    yield await batch(false);
   }
   async said(of: AnyCollection, id: string, field: string) {
     const stamp = this.table(of).standing(id, field)?.stamp;
@@ -1782,9 +1800,12 @@ export class Store {
     this.#tables.set(name, table);
     this.#lives.attach(name);
   }
-  #held(): Seen {
+  #held(indexedOnly = false): Seen {
     const held = new Seen();
-    for (const file of this.log.files.values()) for (const run of file.holds.runs()) held.add(...run);
+    for (const file of this.log.files.values()) {
+      if (indexedOnly && !file.directory) continue;
+      for (const run of file.holds.runs()) held.add(...run);
+    }
     return held;
   }
   #restore(acts: Act[]): void {

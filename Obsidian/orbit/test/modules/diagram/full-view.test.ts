@@ -95,7 +95,7 @@ describe("diagram full-view shared dialog", () => {
 
       const stage = dialog.querySelector(".orbit-diagrams-stage") as HTMLElement | null;
       assert.ok(stage);
-      stage.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON() {} });
+      env.dom.place(stage, { left: 0, top: 70, width: 800, height: 600 });
       const stageSvg = stage.querySelector("svg") as SVGSVGElement | null;
       assert.ok(stageSvg);
       assert.equal(stageSvg.getAttribute("viewBox"), "-40 -20 300 200");
@@ -103,6 +103,7 @@ describe("diagram full-view shared dialog", () => {
 
       const bar = dialog.querySelector(".orbit-diagrams-zoombar") as HTMLElement | null;
       assert.ok(bar);
+      env.dom.place(bar, { left: 280, top: 602, width: 240, height: 52 });
       const barLabel = bar.querySelector(".orbit-sr-only") as HTMLElement | null;
       assert.equal(bar.getAttribute("role"), "toolbar");
       assert.equal(bar.getAttribute("aria-labelledby"), barLabel?.id);
@@ -122,6 +123,7 @@ describe("diagram full-view shared dialog", () => {
 
       layer.element.dispatchEvent(Object.assign(new env.win.Event("keydown", { bubbles: true, cancelable: true }), { key: "0", ctrlKey: false, metaKey: false, altKey: false }));
       assert.deepEqual([parseScale(), await percent()], [2, "200%"]);
+      assert.equal(parseTranslate().y, 66, "reset centers the picture between the title and the toolbar");
 
       shown!.click();
       assert.deepEqual([parseScale(), await percent()], [1, "100%"], "a press on the scale goes to the real size");
@@ -208,7 +210,7 @@ describe("diagram full-view shared dialog", () => {
     }
   });
 
-  test("the full view takes the room under its title, keeps its controls in one row inside the dialog, also where the room is short", { tags: ["diagram.full-view", "diagram.buttons"] }, async () => {
+  test("the full view fits the picture above one row of controls, even in a short dialog", { tags: ["diagram.full-view", "diagram.buttons"] }, async () => {
     const [files, chrome] = await Promise.all([serve(), openChrome()]);
     try {
       const screen = await chrome.page(`${files.url}/test/ui/gallery/index.html?bare`);
@@ -231,9 +233,7 @@ describe("diagram full-view shared dialog", () => {
           Object.assign(orbit.host.hands, { value: { form, keyboard: form === "phone" ? "screen" : "keys" } });
           const { createDiagramFullView } = await import(`${baseUrl}/src/modules/diagram/full-view.ts`) as { createDiagramFullView: (deps: unknown) => { open(svg: SVGSVGElement): unknown; close(): void } };
           const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-          svg.setAttribute("viewBox", "0 0 300 200");
-          svg.setAttribute("width", "300");
-          svg.setAttribute("height", "200");
+          svg.setAttribute("viewBox", innerHeight > innerWidth ? "0 0 120 432" : "0 0 300 200");
           document.body.append(svg);
           if (!orbit.grounds.has("diagram-full")) orbit.stand("diagram-full", () => null);
           const viewer = createDiagramFullView({ ui: { host: orbit.host, here: orbit.grounds.get("diagram-full"), pressed: () => undefined }, copySvg: async () => true, exportSvgPng: async () => null });
@@ -257,8 +257,9 @@ describe("diagram full-view shared dialog", () => {
         }, files.url, form, strip, barZ);
       };
 
-      const inside = (box: { dialog: { top: number; bottom: number }; stage: { top: number; bottom: number; height: number }; bar: { left: number; right: number; top: number; bottom: number; height: number }; reach: boolean }, width: number, what: string) => {
+      const inside = (box: Awaited<ReturnType<typeof measure>>, width: number, what: string) => {
         assert.ok(box.stage.height >= 100 && box.stage.bottom <= box.dialog.bottom && box.stage.top >= box.dialog.top, `${what}: the picture stands in the dialog ` + JSON.stringify(box));
+        assert.ok(box.picture.top >= box.stage.top && box.picture.bottom <= box.bar.top, `${what}: the fitted picture clears the controls ` + JSON.stringify(box));
         assert.ok(box.bar.height <= 64 && box.bar.top >= box.dialog.top && box.bar.bottom <= box.dialog.bottom, `${what}: the controls stand in one row inside the dialog ` + JSON.stringify(box.bar));
         assert.ok(box.bar.left >= 8 && box.bar.right <= width - 8 && box.reach, `${what}: a finger reaches the controls ` + JSON.stringify(box.bar));
       };
