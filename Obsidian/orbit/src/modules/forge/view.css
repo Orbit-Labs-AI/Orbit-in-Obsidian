@@ -1,0 +1,6 @@
+@layer orbit.parts {
+  /* A page's field followed by its act row keeps to the width of a name. */
+  .orbit-page-main > .orbit-plain-field:has(+ .orbit-action-row > .orbit-button) {
+    max-inline-size: 360px;
+  }
+}
