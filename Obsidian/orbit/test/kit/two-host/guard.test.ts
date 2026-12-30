@@ -15,17 +15,20 @@ interface Recorded {
   press: boolean;
 }
 
+type TeamStatus = GuardCallOutcome<{ canBegin?: boolean; verified?: boolean | null; maintainers?: string[] }>;
+
 function harness(options: {
   setup: GuardSetupDescriptor | null;
-  teamStatus?: GuardCallOutcome<{ canBegin?: boolean; verified?: boolean | null; maintainers?: string[] }>;
+  teamStatus?: TeamStatus | readonly TeamStatus[];
   begin?: GuardCallOutcome;
   update?: GuardCallOutcome;
   clearsOnBegin?: boolean;
   clearsOnUpdate?: boolean;
+  clearsOnSync?: boolean;
   statusFails?: boolean;
 }) {
   const calls: Recorded[] = [];
-  let setup = options.setup;
+  let setup = options.setup, teamCalls = 0;
   const call: GuardCall = async <T = unknown>(operation: string, input: Record<string, unknown>, press: boolean): Promise<GuardCallOutcome<T>> => {
     calls.push({ op: operation, input, press });
     if (operation === "guard.status") {
@@ -33,7 +36,14 @@ function harness(options: {
       return { ok: true, value: { setup } } as GuardCallOutcome<T>;
     }
     if (operation === "guard.team-status") {
-      return (options.teamStatus ?? { ok: false, error: "unknown operation guard.team-status" }) as GuardCallOutcome<T>;
+      const listed = Array.isArray(options.teamStatus) ? options.teamStatus : [options.teamStatus];
+      const outcome = listed[Math.min(teamCalls, listed.length - 1)] ?? { ok: false, error: "unknown operation guard.team-status" };
+      teamCalls++;
+      return outcome as GuardCallOutcome<T>;
+    }
+    if (operation === "sync.now") {
+      if (options.clearsOnSync) setup = null;
+      return { ok: true, value: {} } as GuardCallOutcome<T>;
     }
     if (operation === "guard.begin-team") {
       const res = options.begin ?? { ok: true, value: null };
@@ -131,7 +141,45 @@ test("team guard: a joining Mac never calls begin-team even when canBegin still 
     teamStatus: { ok: true, value: { canBegin: true, verified: null, maintainers: [] } },
     update: { ok: false, code: "not-allowed", error: "not-allowed: Only a maintainer can change team settings." },
   });
-  await assert.rejects(ensureTeamGuard(call, { canFound: false }), /vault privacy stays unknown/);
+  await assert.rejects(ensureTeamGuard(call, { canFound: false, waitMs: 0 }), /vault privacy stays unknown/);
+  assert.equal(calls.some(c => c.op === "guard.begin-team"), false);
+});
+
+test("team guard: a founder waits for guard.team-status to settle before founding", async () => {
+  const { call, calls } = harness({
+    setup: SETUP,
+    teamStatus: [
+      { ok: true, value: { canBegin: false, verified: null, maintainers: [] } },
+      { ok: true, value: { canBegin: false, verified: null, maintainers: [] } },
+      { ok: true, value: { canBegin: true, verified: null, maintainers: [] } },
+    ],
+  });
+  const outcome = await ensureTeamGuard(call, { waitMs: 500, stepMs: 1 });
+  assert.deepEqual(outcome, { found: true, configured: true, method: "begin-team", canBegin: true });
+  assert.equal(calls.filter(c => c.op === "guard.team-status").length, 3);
+  assert.deepEqual(calls.filter(c => c.op === "guard.begin-team" || c.op === "config.update").map(c => [c.op, c.press]), [["guard.begin-team", true]]);
+});
+
+test("team guard: a joiner triggers sync and waits for the founded roster to clear guard.status setup", async () => {
+  const { call, calls } = harness({
+    setup: SETUP,
+    teamStatus: { ok: true, value: { canBegin: false, verified: null, maintainers: [] } },
+    clearsOnSync: true,
+  });
+  const outcome = await ensureTeamGuard(call, { canFound: false, waitMs: 500, stepMs: 1 });
+  assert.deepEqual(outcome, { found: false, configured: true, method: "already-configured", canBegin: false });
+  assert.deepEqual(calls.map(c => c.op), ["guard.status", "guard.team-status", "sync.now", "guard.status"]);
+  assert.equal(calls.some(c => c.op === "config.update" || c.op === "guard.begin-team"), false);
+});
+
+test("team guard: a joiner whose roster never arrives falls back to the refused setup instead of spinning", async () => {
+  const { call, calls } = harness({
+    setup: SETUP,
+    teamStatus: { ok: true, value: { canBegin: false, verified: null, maintainers: [] } },
+    update: { ok: false, code: "not-allowed", error: "not-allowed: Only a maintainer can change team settings." },
+  });
+  await assert.rejects(ensureTeamGuard(call, { canFound: false, waitMs: 5, stepMs: 1 }), /vault privacy stays unknown/);
+  assert.ok(calls.some(c => c.op === "sync.now"));
   assert.equal(calls.some(c => c.op === "guard.begin-team"), false);
 });
 

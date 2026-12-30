@@ -1,15 +1,18 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test } from "node:test";
-import { evaluatePlaceRule, guardOutOfAppWrite } from "../../../src/modules/guard/place-rule.ts";
+import { keptVersions, privateFolder, transferGuard, type Guard, type KeptVersions } from "../../../src/contracts/guard.ts";
+import { offer, updateSettings } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { evaluatePlaceRule } from "../../../src/modules/guard/place-rule.ts";
 import {
   compileProtection,
   FALLBACK_PROTECTION,
   isGitattributesPath,
   isPathProtected,
-  ProtectedLoopGuard,
   validateProtectionPatch,
   type ProtectionRuleSet,
 } from "../../../src/modules/guard/protected.ts";
+import { ActiveWorld, Device } from "../../kit/world/world.ts";
 
 const TEAM_RULES: ProtectionRuleSet = {
   paths: ["AGENTS.md", "Tools/", "memory/members/"],
@@ -18,9 +21,9 @@ const TEAM_RULES: ProtectionRuleSet = {
   gitHook: false,
 };
 
-test("protected paths enforce static and per-login/person exceptions, solo agent .obsidian guard, loop hold and beforeWrite preservation", {
+test("protected paths enforce static and per-login/person exceptions, solo agent .obsidian guard, and wired Guard.beforeWrite preservation", {
   tags: ["guard.protected-paths", "guard.git-attributes"],
-}, async () => {
+}, async t => {
   equal(validateProtectionPatch({ paths: ["Tools/"], allow: ["memory/members/{login}.md"] }).ok, true);
   equal(validateProtectionPatch({ paths: ["../escape"] }).ok, false);
   equal(validateProtectionPatch({ paths: ["bad\\slash"] }).ok, false);
@@ -52,19 +55,6 @@ test("protected paths enforce static and per-login/person exceptions, solo agent
   equal(attrRefused.allowed, false);
   equal(attrRefused.reason, "attributes");
 
-  const kept: { path: string; reason: string; size: number }[] = [];
-  const restored: string[] = [];
-  await guardOutOfAppWrite({
-    path: "Tools/config.json",
-    localBytes: new Uint8Array([1, 2, 3]),
-    teamBytes: new Uint8Array([9]),
-    verdict: memberProtected,
-    beforeWrite: async (path, prev, reason) => { kept.push({ path, reason, size: prev.length }); },
-    restoreTeam: async path => { restored.push(path); },
-  });
-  deepStrictEqual(kept, [{ path: "Tools/config.json", reason: "protected", size: 3 }]);
-  deepStrictEqual(restored, ["Tools/config.json"]);
-
   const soloAgent = evaluatePlaceRule({
     workspace: "solo", action: "edit", path: ".obsidian/app.json", byAgent: true,
     maintains: true, verified: true, maintainers: [], rules: null,
@@ -78,11 +68,32 @@ test("protected paths enforce static and per-login/person exceptions, solo agent
   });
   equal(ownPrivate.allowed, true);
 
-  const loop = new ProtectedLoopGuard(3, 600_000);
-  equal(loop.record("Tools/a.md", 1_000).held, false);
-  equal(loop.record("Tools/a.md", 2_000).held, false);
-  equal(loop.record("Tools/a.md", 3_000).held, true);
-  equal(loop.isHeld("Tools/a.md", 604_000), false);
+  const kept: { path: string; reason: string; size: number }[] = [];
+  const versions: KeptVersions = {
+    async keep(path, previous, reason) { kept.push({ path, reason, size: previous.length }); },
+    async list() { return { versions: [], count: 0, used: 0, limit: 100 }; },
+    async show() { throw new Error("unused"); },
+    async restore() { throw new Error("unused"); },
+  };
+  const world = new ActiveWorld();
+  const guardMod = modules.find(item => item.of.id === "guard")!;
+  const device = new Device(world, [guardMod], "alice");
+  const baseSetup = device.setup();
+  device.setup = () => ({
+    ...baseSetup,
+    workspace: { kind: "team", name: "Team" },
+    services: [...(baseSetup.services ?? []), offer(keptVersions, versions)],
+  });
+  t.after(() => device.close());
+  await device.open();
+  device.orbit.setRole("maintainer");
+  await world.finish(device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  let check: Guard | undefined;
+  device.orbit.me.items(transferGuard, items => { check = items[0]?.code; });
+  await world.finish(device.orbit.still());
+  ok(check);
+  await check!.beforeWrite("Tools/config.json", new Uint8Array([1, 2, 3]), "carrier");
+  deepStrictEqual(kept, [{ path: "Tools/config.json", reason: "carrier", size: 3 }]);
 });
 
 test("top-level folders and unverified devices restrict root/top-level actions to verified maintainers while ordinary notes keep syncing", {

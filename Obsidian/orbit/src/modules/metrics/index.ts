@@ -26,7 +26,7 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
       async openStatistics(input, { by }) {
         const ui = context.use(screens), open = () => ui.open(statisticsMain, { ...input });
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "metrics.open", text: ["Agent 想给你看看统计", "Your agent wants to show you the statistics"], action: { label: ["打开统计", "Open statistics"], onPress: open }, lasting: true });
+        toast(ui.here, { key: "metrics.open", text: ["Agent 想给你看看统计", "Your agent wants to show you the statistics"], action: { label: ["打开统计", "Open statistics"], onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
     },

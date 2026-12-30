@@ -122,7 +122,7 @@ test("English and Chinese installation fixtures name the exact OS launchers of t
     assert.ok(launcherDrift(text, contract, { requireAll: true }).length > 0, "macOS launcher renamed in both languages");
   }
   const swapPairs = [
-    ["README.md", `Double-click \`${mac}\` on macOS or \`${winCmd}\` on Windows`, `Double-click \`${winCmd}\` on macOS or \`${mac}\` on Windows`],
+    ["README.md", `On macOS, double-click \`${mac}\`. On Windows, double-click \`${winCmd}\`.`, `On macOS, double-click \`${winCmd}\`. On Windows, double-click \`${mac}\`.`],
     ["README.zh-CN.md", `macOS 上双击 \`${mac}\`，Windows 上双击 \`${winCmd}\``, `macOS 上双击 \`${winCmd}\`，Windows 上双击 \`${mac}\``],
   ];
   for (const [file, before, after] of swapPairs) {

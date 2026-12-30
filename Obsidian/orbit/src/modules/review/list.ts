@@ -40,7 +40,7 @@ export function listing(context: Context, reads: Reviews): Pick<Implementation<t
       if (info.folder) refuse("folder");
       const ui = context.use(screens), open = () => ui.notes.show(info.path);
       if (!eye.by.agent) { await open(); return { shown: "here" }; }
-      toast(ui.here, { key: "review.open", text: offered.text, action: { label: offered.show, onPress: open }, lasting: true });
+      toast(ui.here, { key: "review.open", text: offered.text, action: { label: offered.show, onPress: open }, lasting: true, arrives: true });
       return { shown: "offered" };
     },
   };

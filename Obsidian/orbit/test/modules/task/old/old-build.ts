@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Fields } from "../../../../src/kernel/index.ts";
 import { seeded } from "../../../kit/world/world.ts";
@@ -18,6 +19,62 @@ export function assertOldValues(fields: Fields, values: Readonly<Record<string, 
 
 const require = createRequire(import.meta.url);
 export const oldPages = require("../../../../../orbit-core/collab/personal-tasks.js");
+
+export interface OldDbView {
+  readonly id: string;
+  readonly assignees: readonly string[];
+  readonly values: Readonly<Record<string, unknown>>;
+}
+export interface OldTaskDb {
+  toDbTask(item: { readonly data: Record<string, unknown>; readonly body?: string }, sourcePath: string): Record<string, unknown>;
+  fromDbTask(record: Record<string, unknown>): OldDbView;
+  readDbRecords(app: unknown, api: unknown): Promise<{ readonly records: Record<string, unknown>[] }>;
+  migratePersonalTasks(app: unknown, api: unknown, options: { readonly dryRun: boolean; readonly rewriteSources?: boolean; readonly actor?: string; readonly device?: string }): Promise<{ readonly storePath: string; readonly newTasks: number }>;
+}
+
+export function oldTaskDb(): OldTaskDb {
+  const code = readFileSync(new URL("./task-db-6dd65c0f31.cjs", import.meta.url), "utf8");
+  const box: { exports: Record<string, unknown> } = { exports: {} };
+  const load = (id: string): unknown => {
+    if (id.includes("store-layout")) return { place: (key: string) => key === "tasksDb" ? "Collaboration/tasks-db" : "Collaboration/tasks", monthOf: (at?: string) => (at || "2026-12-01").slice(0, 7) };
+    if (id.includes("personal-tasks")) return oldPages;
+    if (id.includes("i18n")) return { t: (text: string) => text };
+    throw new Error("Unexpected dependency of old task-db: " + id);
+  };
+  new Function("require", "module", "exports", code)(load, box, box.exports);
+  return box.exports as unknown as OldTaskDb;
+}
+
+export function oldDbVault(pages: Map<string, string>, extra: Map<string, string> = new Map()) {
+  const disk = new Map(extra), app = {
+    vault: {
+      getMarkdownFiles: () => [...pages.keys()].map(path => ({ path })),
+      read: async (file: { path: string }) => pages.get(file.path) ?? "",
+      modify: async (file: { path: string }, next: string) => { pages.set(file.path, next); },
+      adapter: {
+        list: async (dir: string) => {
+          const prefix = dir ? dir + "/" : "", files: string[] = [], folders = new Set<string>();
+          for (const path of disk.keys()) {
+            if (!path.startsWith(prefix)) continue;
+            const rest = path.slice(prefix.length), cut = rest.indexOf("/");
+            if (cut < 0) files.push(path); else folders.add(prefix + rest.slice(0, cut));
+          }
+          return { files, folders: [...folders] };
+        },
+        read: async (path: string) => {
+          const found = disk.get(path);
+          if (found === undefined) throw new Error("ENOENT " + path);
+          return found;
+        },
+        append: async (path: string, text: string) => { disk.set(path, (disk.get(path) ?? "") + text); },
+        write: async (path: string, text: string) => { disk.set(path, text); },
+        exists: async (path: string) => disk.has(path),
+        mkdir: async () => {},
+      },
+    },
+  };
+  return { app, disk };
+}
 export const { scanMarkdown } = require("../../../../../orbit-core/collab/markdown.js");
 export const { parseYaml } = require("../../../../../orbit-testkit/obsidian/yaml.mjs");
 const { splitFrontmatter } = require("../../../../../orbit-core/markdown/frontmatter.js");

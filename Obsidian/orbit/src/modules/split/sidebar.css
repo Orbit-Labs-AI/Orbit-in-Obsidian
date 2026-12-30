@@ -45,6 +45,7 @@
 
   .orbit-split-head .orbit-action-row > .orbit-button {
     flex: 1 1 auto;
+    justify-content: flex-start;
     min-inline-size: 6em;
     gap: 2px;
     color: var(--orbit-soft);
@@ -78,6 +79,10 @@
 
   .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action {
     flex: none;
+  }
+
+  .orbit-split-head .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+    margin-inline-end: 0;
   }
 
   .orbit-split-height {

@@ -65,6 +65,7 @@ export default implement(forgeModule, ctx => {
           text: ["Agent 准备好了笔记发布窗口。", "Your agent prepared the GitHub publish window."],
           action: { label: ["打开发布窗口", "Open publish window"], onPress: open },
           lasting: true,
+          arrives: true,
         });
         return { shown: "offered" };
       },
@@ -78,14 +79,14 @@ export default implement(forgeModule, ctx => {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
         toast(ui.here, { key: "forge.open", text: ["Agent 想给你看 GitHub 条目。", "Your agent has GitHub items to show you."],
-          action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
+          action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
       async openConnect(_, eye) {
         if (!ctx.has(screens)) return { shown: "offered" };
         const ui = ctx.use(screens), open = () => ui.open(connectGitHub, {});
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "forge.open-connect", text: ["Agent 请求你连接 GitHub 账号。", "Your agent wants you to connect a GitHub account."],
+        toast(ui.here, { key: "forge.open-connect", text: ["Agent 请求你连接 GitHub 账号。", "Your agent wants you to connect a GitHub account."], arrives: true,
           action: { label: ["连接 GitHub", "Connect GitHub"], onPress: open }, lasting: true });
         return { shown: "offered" };
       },

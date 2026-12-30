@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 English | [简体中文](README.zh-CN.md)
 
+> Archived — Superseded by [`Obsidian/orbit/`](../orbit/README.md) (0.1.0-dev.24).
+> This retired multi-plugin package is kept for historical reference only. Active documentation: [Obsidian/orbit/README.md](../orbit/README.md), the documentation wiki `docs/wiki/`, and the [documentation index](../../docs/README.md).
+
 This package builds and tests the 10 plugins of Orbit in Obsidian Team. It is not an Obsidian plugin. Install the plugins, not this folder.
 
 Orbit Identity uses the shared services here for the workspace (`workspace.js`), page reviews (`review.js`) and reminders (`reminders.js`). Code that both editions use belongs in [Orbit Core](../orbit-core/README.md).

@@ -8,7 +8,7 @@ import { along, fitting, sameDraft } from "./rules.ts";
 export type Shown = Page | Blank;
 export interface Stage { leaves(shown: Shown): Promise<boolean>; show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
 export interface DeskPorts extends Omit<Ports, "tell"> {
-  tell(note: Note & { readonly blank?: BlankKey; readonly created?: true }): void;
+  tell(note: Note & { readonly blank?: BlankKey; readonly created?: true; readonly arrives?: true }): void;
   say(shown: { readonly item: Key; readonly open: boolean }): void;
   random(): string;
 }
@@ -91,7 +91,7 @@ export class Desk {
       if (byAgent && this.top) {
         const row = this.#unkept.get(blankKey) ?? this.#draft(blankKey);
         if (!row) throw new Refusal("no-view", openItem.refuses["no-view"]);
-        this.ports.tell({ key: blankKey, title: String((row.values as Values)["title"] ?? ""), says: offered, blank: blankKey });
+        this.ports.tell({ key: blankKey, title: String((row.values as Values)["title"] ?? ""), says: offered, blank: blankKey, arrives: true });
         return "offered";
       }
       this.at.value = at ?? null;
@@ -101,7 +101,7 @@ export class Desk {
     const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
     if (byAgent && this.top) {
-      this.ports.tell({ key: `${item}:offered`, title: this.name(item), says: offered, item });
+      this.ports.tell({ key: `${item}:offered`, title: this.name(item), says: offered, item, arrives: true });
       return "offered";
     }
     const turn = ++this.#turn;
@@ -128,7 +128,7 @@ export class Desk {
     const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait, false, this.#homes.get(kind.data.kind));
     if (byAgent && this.top) {
       await blank.keep();
-      this.ports.tell({ key, title: blank.title, says: offered, blank: key });
+      this.ports.tell({ key, title: blank.title, says: offered, blank: key, arrives: true });
       return "offered";
     }
     this.#place(blank, this.top ? "into" : "open");

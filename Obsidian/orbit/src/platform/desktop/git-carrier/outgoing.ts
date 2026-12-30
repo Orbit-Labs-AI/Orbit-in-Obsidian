@@ -1,5 +1,6 @@
 import { isUtf8 } from "node:buffer";
-import type { Guard } from "../../../contracts/guard.ts";
+import type { Guard, LogPieces, Moving } from "../../../contracts/guard.ts";
+import { logFolder } from "../../../shared/orbit-root.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
@@ -170,4 +171,42 @@ export function commitTitle(kind: "sync" | "backup", at: number, paths: readonly
     .map(path => path.slice(path.lastIndexOf("/") + 1, -3).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim()).filter(Boolean);
   const names = notes.join(", ");
   return names && names.length <= 200 ? title + ": " + names : title;
+}
+
+export async function logPieces(
+  { repo, folder }: SourceFiles, files: readonly Moving[], there: ReadonlyMap<string, string>, changed: ReadonlySet<string>,
+  going: boolean, inBatch: (path: string) => boolean, signal: AbortSignal,
+): Promise<LogPieces | undefined> {
+  const piece = (path: string) => path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(path.slice(logFolder.length));
+  const missing = new Map(files.flatMap(file => file.gone && file.version && piece(file.path) ? [[file.path, file.version] as const] : []));
+  if (!missing.size) return;
+  const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
+  const versions = new Map(missing);
+  for (const [path, oid] of there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
+    && folder.files.get(path)?.oid === oid && !changed.has(path)) versions.set(path, oid);
+  const removed = new Map<string, string>(), kept = new Map<string, string>();
+  const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
+  let total = 0, i = 0;
+  for await (const object of repo.objects(specs, { signal, check: true })) {
+    if (!object || (total += object.size) > 64 * 1024 * 1024) return;
+  }
+  for await (const object of repo.objects(specs, { signal })) {
+    const path = names[i++]!;
+    if (!object || !isUtf8(object.bytes)) return;
+    if (missing.has(path)) removed.set(path, object.bytes.toString());
+    else if (await folder.unchanged(path)) kept.set(path, object.bytes.toString());
+  }
+  for (const file of files) {
+    if (file.gone || !piece(file.path) || kept.has(file.path) || !devices.has(file.path.split("/")[2]) || !inBatch(file.path)) continue;
+    let bytes: Uint8Array | null | undefined;
+    if (going) {
+      try { bytes = await folder.frozen(file.path); } catch { continue; }
+    } else {
+      const oid = there.get(file.path);
+      if (oid) for await (const object of repo.objects([{ oid }], { signal })) bytes = object?.bytes;
+    }
+    if (!bytes || !isUtf8(bytes) || (total += bytes.length) > 64 * 1024 * 1024) continue;
+    kept.set(file.path, bytes.toString());
+  }
+  return { removed, kept };
 }

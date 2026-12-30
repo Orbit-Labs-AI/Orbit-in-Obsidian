@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 [English](README.md) | 简体中文
 
+> 已归档 — 由 [`Obsidian/orbit/`](../orbit/README.zh-CN.md)（0.1.0-dev.24）取代。
+> 这个已退役的多插件包仅作为历史参考保留。现行文档：[Obsidian/orbit/README.md](../orbit/README.zh-CN.md)、文档 Wiki `docs/wiki/` 和[文档索引](../../docs/README.zh-CN.md)。
+
 Orbit in Obsidian Team 的测试部件。每个部件可以单独用，也可以拼成一个程序、一台电脑或一整个团队的设备。这个包不对外发布，不会打进插件，没有依赖，需要 Node 22.19 或更新版本。
 
 ```sh

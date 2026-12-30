@@ -69,8 +69,8 @@ export const longestAnswer = setting({
   at: "agents/runs", order: 5,
   name: { zh: "单次回答 Token 上限", en: "Maximum tokens per answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
-    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，超出即截断并给出提示。若所选模型自身上限更低则以模型为准；设为 0 表示交由模型自行决定。",
-    en: "Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.",
+    zh: "限制单次回答（含思考过程）最多生成的 Token 数量，达到上限即截断并给出提示。若所选模型自身上限更低则以模型为准。若模型无法遵守上限，则不会发送问题，并会说明原因；设为 0 表示交由模型自行决定。",
+    en: "Caps the number of tokens one answer may use, reasoning included; an answer that reaches the cap is cut there and marked. Lower model-specific caps still apply; 0 lets the model decide. If a model can't keep to a cap, nothing is sent and Orbit says why.",
   },
   words: [
     { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },

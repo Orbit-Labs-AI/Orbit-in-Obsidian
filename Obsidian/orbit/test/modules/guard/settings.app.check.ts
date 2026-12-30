@@ -11,11 +11,32 @@ const stored = (value: string | null) => hand.until("the selected value is saved
 }, value);
 const settled = () => hand.until("the slip is visible", () => !document.getAnimations().some(animation =>
   animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity));
-const shown = (word: string) => [...document.querySelectorAll<HTMLElement>("[role=button]")].some(el => el.innerText.trim() === word);
+const clearsGuide = () => hand.run(() => new Promise<boolean>(resolve => {
+  const end = performance.now() + 2500;
+  const buttons = () => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover'] button")];
+  const look = () => {
+    const all = buttons();
+    const done = all.find(node => /^(Done|完成)$/.test((node.textContent ?? "").trim()));
+    if (done) {
+      done.click();
+      setTimeout(() => resolve(true), 120);
+      return;
+    }
+    const next = all.find(node => /^(Next|下一步)$/.test((node.textContent ?? "").trim()));
+    if (next) next.click();
+    if (performance.now() >= end) {
+      resolve(false);
+      return;
+    }
+    requestAnimationFrame(look);
+  };
+  look();
+}));
 try {
   await session.launch({ enableOrbit: true });
   for (const zh of [false, true]) {
     const language = zh ? "zh" : "en";
+    const rowName = zh ? "额外的私有文件夹" : "Additional private folder";
     const none = zh ? "没有额外的私有文件夹" : "No additional private folders";
     if (zh) {
       await hand.run(() => { localStorage.setItem("language", "zh"); });
@@ -24,18 +45,45 @@ try {
     await pastFirstPage(hand);
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
-    await hand.until("folder row defaults to none", shown, none);
-    await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "哪些文件保持私有" : "files stay private");
-    await hand.press("enter name", none);
+    await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "批量删除时的保护规则" : "protection rules for mass deletions");
+    await hand.until("the guard runs", () => (window as any).app.plugins.plugins.orbit.running.orbit.parts()
+      .some((part: { id: string; state: string }) => part.id === "guard" && part.state === "running"));
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.part("orbit").start();
+      await orbit.still();
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
+      await orbit.still();
+    });
+    await hand.until("the maintainer is verified", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
+    await hand.until("the folder row", name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+      .some(row => row.getClientRects().length > 0 && row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name), rowName);
+    if (await clearsGuide()) await settled();
+    await hand.until("folder row defaults to none", (name, placeholder) => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      const input = row?.querySelector<HTMLInputElement>("input");
+      return Boolean(input && input.value === "" && input.placeholder === placeholder);
+    }, rowName, none);
+    await stored("");
+    await hand.reach("the folder field", name => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      return row?.querySelector<HTMLInputElement>("input") ?? null;
+    }, rowName);
+    await hand.until("field focused", name => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      return document.activeElement === row?.querySelector("input");
+    }, rowName);
     for (const dark of [false, true]) {
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await settled();
       await hand.picture(language + (dark ? "-dark" : "-light"));
     }
-    await hand.until("field focused", () => document.activeElement?.tagName === "INPUT");
     await hand.type("../Wrong");
     await hand.until("invalid folder refused", word => document.body.innerText.includes(word), zh ? "请只填一个文件夹名" : "Enter a single folder name");
     await stored("");
@@ -44,14 +92,25 @@ try {
     await hand.type("Diary");
     await hand.key("Enter", "Enter", 13);
     await stored("Diary");
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("name was saved", shown, "Diary");
-    await hand.press("choose reset", "Diary");
+    await hand.until("name was saved", name => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      return row?.querySelector<HTMLInputElement>("input")?.value === "Diary";
+    }, rowName);
+    await hand.reach("reset to none", name => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      return row?.querySelector<HTMLElement>(".orbit-setting-row-head button") ?? null;
+    }, rowName);
+    await stored("");
+    await hand.until("reset back to none without pause", (name, placeholder) => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
+        .find(node => node.getClientRects().length > 0 && node.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+      const input = row?.querySelector<HTMLInputElement>("input");
+      return Boolean(input && input.value === "" && input.placeholder === placeholder);
+    }, rowName, none);
     await settled();
     await hand.picture(language + "-reset");
-    await hand.press("reset", zh ? "恢复默认" : "Use default");
-    await stored("");
-    await hand.until("reset back to none without pause", shown, none);
     console.log(language + ": default none, invalid name, Diary, reset passed");
   }
   assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors.slice(0, 3).join("\n"));

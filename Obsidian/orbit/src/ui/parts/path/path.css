@@ -19,10 +19,14 @@
     vertical-align: top;
   }
 
+  .orbit-path-item:has(> :is(.orbit-path-more, .orbit-icon:first-child)) {
+    flex: none;
+  }
+
   .orbit-path[data-line] .orbit-path-step {
-    min-block-size: 0;
-    padding-block: 0;
+    min-inline-size: 0;
     max-inline-size: none;
+    padding-block: 0;
   }
 
   .orbit-path-step[data-leads],

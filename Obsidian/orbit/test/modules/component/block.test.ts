@@ -716,7 +716,7 @@ test("what reaches out of the vault is asked once, in its own words: no does not
     document.body.append(el);
     draw("live: Check", { el, signal: stop.signal, input: undefined, host: env.host, stands, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stop.signal));
     await settle();
-    for (const [answer, done] of [[0, []], [1, ["r1"]]] as const) {
+    for (const [answer, done] of [[1, []], [0, ["r1"]]] as const) {
       el.querySelector<HTMLButtonElement>(".orbit-component-tick")!.click();
       await settle();
       const asked = document.querySelector(".orbit-confirm");
@@ -773,6 +773,58 @@ test("a form in an embedded part of a note keeps apart from its twin in the rest
     await settle();
     assert.match(text(), /\| Knot \| 1 \|\n\| Dunlin \| 2 \|\n/, env.dom.document.body.textContent ?? "");
     assert.deepEqual([text().split("Dunlin").length - 1, fields(whole).map(({ value }) => value), fields(embed).map(({ value }) => value)], [1, ["Ruff", "3"], ["", ""]]);
+    stop.abort();
+  } finally {
+    env.dispose();
+    await one.close();
+  }
+});
+
+test("a block whose place is not yet in the page draws, so a second form of a note stands when it opens", { tags: ["component.block"] }, async () => {
+  const env = domHost();
+  const harness = createHarnessModules();
+  const initialNote = "# Field\n\n| Species | Count |\n| --- | ---: |\n| Dunlin | 14 |\n\n```orbit\necho: Count\n```\n\nSome prose below.\n";
+  const one = await desk({ "Field.md": initialNote }, true, harness.modules);
+  try {
+    await one.world.finish(one.orbit.part("component").start());
+    await one.world.finish(one.orbit.part("demo-harness").start());
+    const registry = new BlockRegistry(harness.context);
+    await registry.ready();
+    const stop = new AbortController();
+    const el = env.dom.document.createElement("div");
+    let draws = 0;
+    const asks = new Questions(
+      (ask, tell) => harness.context.answer(ask.read, ask.with, answer => tell({ ok: true, answer }), error => tell({ ok: false, error })),
+      run => env.win.requestAnimationFrame(() => run()),
+    );
+    const stands: NotePlace = {
+      path: "Field.md",
+      around: () => ({ text: initialNote, from: 6, to: 8 }),
+      archived: () => false,
+      pressed: () => undefined,
+    };
+    const screen: Screen & { readonly stands: NotePlace; readonly host: Host } = {
+      el, signal: stop.signal, input: undefined, stands, host: env.host, title() {}, close() {}, pressed: () => undefined,
+    };
+    assert.equal(el.isConnected, false, "the section is not yet in the page");
+    mountBlock({
+      text: "echo: Count",
+      screen,
+      stay: one.orbit.stay(one.orbit.me, stop.signal),
+      context: harness.context,
+      registry,
+      questions: asks,
+      presses: presses(),
+      onDraw: () => { draws += 1; },
+    });
+    await flushMicrotasks();
+    env.flushFrames();
+    assert.equal(draws, 1, "an element with no place yet has nothing to measure, so its block draws instead of staying blank");
+    assert.match(el.textContent ?? "", /Table value: 14/);
+    env.dom.document.body.append(el);
+    await flushMicrotasks();
+    env.flushFrames();
+    assert.match(el.textContent ?? "", /Table value: 14/, "the block stays drawn once its section stands in the page");
     stop.abort();
   } finally {
     env.dispose();

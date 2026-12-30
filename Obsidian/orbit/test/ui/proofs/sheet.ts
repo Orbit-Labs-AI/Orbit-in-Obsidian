@@ -281,8 +281,16 @@ export const sheets: readonly Proof[] = [
     const keyboard = await clearance(".orbit-dialog");
     assert.ok(keyboard && keyboard.top === null && keyboard.bottom >= 458 && keyboard.bottom <= 460, "keyboard alone limits the sheet: " + JSON.stringify(keyboard));
     await screen.run(() => {
-      document.querySelector(".mobile-navbar")?.remove();
       document.documentElement.style.removeProperty("--keyboard-height");
+      document.body.style.setProperty("--layer-modal", "50");
+      const nav = document.querySelector<HTMLElement>(".mobile-navbar")!;
+      nav.style.cssText = "position:fixed;inset:auto 0 0 0;height:52px;z-index:auto;background:#222;";
+    });
+    await screen.rest(80);
+    assert.ok((await clearance(".orbit-dialog"))!.bottom >= 758, "a sheet has the room of the bar that it covers");
+    await screen.run(() => {
+      document.querySelector(".mobile-navbar")?.remove();
+      document.body.style.removeProperty("--layer-modal");
     });
     await screen.rest(60);
     await screen.key("Escape");

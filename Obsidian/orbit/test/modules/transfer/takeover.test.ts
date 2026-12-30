@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
 import { systemModule } from "../../../src/contracts/system.ts";
-import { contract, implement, offer, Orbit, settings, updateSettings } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, Orbit, settings, updateSettings, type Setting } from "../../../src/kernel/index.ts";
 import { groupMinutes } from "../../../src/contracts/notify.ts";
 import { settingLayout } from "../../../src/contracts/split.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
@@ -97,6 +97,24 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
   });
+  it("Orbit Sync busy refusal explains how to turn it off and refresh; other busy plugins keep the short message", () => {
+    const syncDev = setup();
+    syncDev.machine.busy = () => "Orbit Sync";
+    assert.throws(() => syncDev.start().check(), (err: unknown) => {
+      const says = (err as { says?: { zh: string; en: string } })?.says;
+      assert.equal(says?.zh, "Orbit Sync 尚未保存或同步完毕，请稍后重试。如果一直如此，请在“设置 → 第三方插件”中关闭 Orbit Sync，再点“刷新”。");
+      assert.equal(says?.en, "Orbit Sync has not finished saving or syncing. Try again shortly. If it stays like this, turn off Orbit Sync under Settings → Community plugins, then press Refresh.");
+      return true;
+    });
+    const otherDev = setup();
+    otherDev.machine.busy = () => "Obsidian";
+    assert.throws(() => otherDev.start().check(), (err: unknown) => {
+      const says = (err as { says?: { zh: string; en: string } })?.says;
+      assert.equal(says?.zh, "Obsidian 尚未保存或同步完毕，请稍后重试。");
+      assert.equal(says?.en, "Obsidian has not finished saving or syncing. Try again shortly.");
+      return true;
+    });
+  });
   it("an incoming list, a running but unlisted plugin and an unreadable list each forbid a writer", async () => {
     const d = setup();
     d.files.set(plugins, '["orbit"]');
@@ -127,9 +145,13 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
   });
   const notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
   async function openSettings(ids: readonly string[]) {
-    const modules = [groupMinutes, settingLayout, ...systemModule.settings].map(setting => {
+    const byModule = new Map<string, Setting[]>();
+    for (const setting of [groupMinutes, settingLayout, ...systemModule.settings]) {
       const id = setting.id.split(".")[0]!;
-      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
+      byModule.set(id, [...(byModule.get(id) ?? []), setting]);
+    }
+    const modules = [...byModule].map(([id, list]) => {
+      const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: list });
       return { of, load: async () => ({ default: implement(of, () => ({})) }) };
     });
     const person = ids === team ? "linwei" : "me";

@@ -3,6 +3,12 @@ import { login } from "./old-discussion.ts";
 import { compare, plain, timeOf, UUID, type Remark } from "./old.ts";
 
 export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl?$/i;
+export function isTaskDbRow(row: unknown): boolean {
+  if (!plain(row) || row.kind === "doc-meta" || typeof row.path === "string" && row.patch !== undefined) return false;
+  if (row.op === "migrate") return plain(row.record) && typeof row.record.id === "string" && UUID.test(row.record.id);
+  if (row.op === "delete") return typeof row.id === "string" && UUID.test(row.id);
+  return (row.op === "create" || row.op === "update") && typeof row.id === "string" && UUID.test(row.id) && plain(row.values);
+}
 
 export interface DocumentLine {
   at: string; file: string; document: string; event: string;
@@ -26,6 +32,7 @@ export function *readPolicyDocuments(files: OldFile[], source: OldSource, remark
     const invalid = () => remarks.push({ is: "damaged", says: unread, path, line, words });
     let row: unknown;
     try { row = JSON.parse(words); } catch { invalid(); continue; }
+    if (isTaskDbRow(row)) continue;
     if (!plain(row) || row.schema !== 1 || row.kind !== "doc-meta" || typeof row.path !== "string" || !row.path || row.path.length > 1_000 || typeof row.at !== "string" ||
       !Number.isFinite(timeOf(row.at)) || !plain(row.patch) || !login(row.actor) || row.actor !== /\/([^/]+?)--[^/]+\.jsonl?$/i.exec(path)?.[1] ||
       typeof row.op !== "string" || !["update", "move", "delete", "restore", "owner"].includes(row.op)) { invalid(); continue; }

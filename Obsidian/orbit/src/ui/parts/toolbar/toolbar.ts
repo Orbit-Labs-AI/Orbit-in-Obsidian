@@ -18,6 +18,8 @@ export type ToolbarAction = {
   readonly blocked?: Words | undefined;
 };
 
+/** Signs without words are few enough to tell apart; the others stand in More with theirs. */
+const FINGER_SIGNS = 3;
 const MORE = "more";
 /** The free end of an action behind its words, as in unfolding-action.css. */
 const AFTER_WORDS_PX = 10;
@@ -65,7 +67,8 @@ export const Toolbar = component({
     if (!bar.current || ui.props.peek().along === "column") return;
     const all = buttons(), wide = (button: HTMLElement) => button.offsetWidth;
     const win = bar.current.ownerDocument.defaultView!, said = (button: HTMLElement) => { const words = wordsOf(button); return win.getComputedStyle(words).position === "absolute" ? words.offsetWidth : 0; };
-    const more = all.pop()!, room = bar.current.clientWidth, count = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
+    const more = all.pop()!, room = bar.current.clientWidth, fit = fitting(all.map(wide), all.map(said), wide(more), said(more), room);
+    const count = all.length > FINGER_SIGNS + 1 && win.matchMedia?.("(hover: none)").matches ? Math.min(fit, FINGER_SIGNS) : fit;
     fits.value = count;
     tight.value = all.slice(0, count).reduce((sum, button) => sum + wide(button), wide(more) + said(more)) > room;
   };

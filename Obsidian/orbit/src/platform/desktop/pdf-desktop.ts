@@ -12,6 +12,7 @@ import { desktopExportFiles } from "./export-files.ts";
 export interface DesktopPdfBackendDeps {
   readonly requireApiVersion?: (version: string) => boolean;
   readonly loadElectron?: () => Promise<typeof import("electron")>;
+  readonly vaultRoot?: string | (() => string | null | undefined);
 }
 
 interface PopupElectronIpc {
@@ -189,6 +190,6 @@ export function createDesktopPdfBackend(deps: DesktopPdfBackendDeps = {}): PdfDe
       return handle;
     },
 
-    ...desktopExportFiles(loadElectron),
+    ...desktopExportFiles(loadElectron, deps.vaultRoot),
   };
 }

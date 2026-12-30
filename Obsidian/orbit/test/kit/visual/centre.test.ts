@@ -230,6 +230,64 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       assert.deepEqual(flat.metrics.accent.items.map(i => i.words), ["New task", "Harbour"], "a flat button wears the accent; what is filled and what is no button counts");
       assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail?.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
 
+      const named = (id: string, control: string, says = true) => '<div role="group" class="set" aria-labelledby="' + id + '-n"' + (says ? ' aria-describedby="' + id + '-w"' : "") + '><div><span class="name" id="' + id + '-n">Name ' + id + '</span><p class="what" id="' + id + '-w">What ' + id + ' does, and what follows from it.</p></div><div>' + control + "</div></div>";
+      const rowsStyle = "#root{padding:16px}.set{display:grid;grid-template-columns:1fr auto;padding:16px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:4px 0 0}button{font-size:14px;background:none;border:none}.on{color:#7c3aed}";
+      const settings = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>") + named("b", '<button class="on">Open</button>') + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.deepEqual(settings.metrics.lineKinds.items.map(i => i.detail?.split(" ")[0]).sort(), ["heading", "row"], "a name with its explanation and its control is one kind of line");
+      const unexplained = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>", false) + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.ok(unexplained.metrics.lineKinds.count > 2, "a group that does not say which words explain it is counted line by line");
+
+      const figStyle = "#root{padding:16px}header,.views,.acts{display:flex;gap:12px;margin-bottom:10px}h1{font-size:22px;margin:0}button{font-size:14px;padding:4px 8px;background:none;border:none}.fig-head{display:flex;gap:6px;align-items:center}.fig-val{font-size:22px;font-weight:700;margin:4px 0}";
+      const figureGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Statistics</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">7 days</button><button role="radio">30 days</button></div>
+          <div role="group" aria-labelledby="fig-n">
+            <div class="fig-head"><span id="fig-n">My words</span><button>How it is counted</button></div>
+            <p class="fig-val">0 words</p>
+          </div>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(figureGroup.metrics.bars.count, 2, "a named group holding the first paragraph begins content at the group top");
+
+      const controlGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Tasks</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">List</button><button role="radio">Board</button></div>
+          <div class="acts" role="group" aria-label="Filters"><button>Open</button><button>Mine</button></div>
+          <p>Main paragraph below the filter bar.</p>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(controlGroup.metrics.bars.count, 3, "a named group of controls only stays counted as a bar");
+
+      const sixKindsHtml = `<main id="root">
+        <h1>Notifications</h1>
+        <p class="intro">Manage system notification banners on this device.</p>
+        <div role="group" class="set" aria-labelledby="s-n" aria-describedby="s-w"><div><span class="name" id="s-n">System banners</span><p class="what" id="s-w">Controls whether banners appear.</p></div><div><button>On</button></div></div>
+        <div role="status" class="banner">Banners have not been tested yet.</div>
+        <p class="sub">Notification events</p>
+        <p class="tiny">Choose which events trigger notifications.</p>
+      </main>`;
+      const sixKindsCss = "#root{padding:16px}h1{font-size:22px;font-weight:700;margin:0 0 8px}.intro{font-size:14px;color:#656d76;margin:0 0 8px}.set{display:grid;grid-template-columns:1fr auto;padding:8px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:2px 0 0}button{font-size:14px;background:none;border:none}.banner{font-size:14px;color:#1f2328;margin:8px 0}.sub{font-size:14px;font-weight:700;color:#1f2328;margin:8px 0 4px}.tiny{font-size:12px;color:#656d76;margin:0}";
+      const settingsSix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "settings/notify" });
+      assert.equal(settingsSix.metrics.lineKinds.limit, 6, "settings pages allow six kinds of lines");
+      assert.equal(settingsSix.metrics.lineKinds.count, 6);
+      assert.equal(settingsSix.excesses.some(e => e.metric === "lineKinds"), false);
+      const identitySix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "identity" });
+      assert.equal(identitySix.metrics.lineKinds.limit, 6, "identity allows six kinds of lines");
+      assert.equal(identitySix.excesses.some(e => e.metric === "lineKinds"), false);
+      const boardFour = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "board/list" });
+      assert.equal(boardFour.metrics.lineKinds.limit, 4, "a board page still has a limit of four kinds of lines");
+      assert.equal(boardFour.excesses.some(e => e.metric === "lineKinds"), true);
+
       const exclusions = await evalCentre(
         screen,
         `<div id="root" role="dialog" aria-modal="true">

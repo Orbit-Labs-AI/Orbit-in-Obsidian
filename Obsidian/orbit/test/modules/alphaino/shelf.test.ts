@@ -731,6 +731,18 @@ test("chat attachment remove buttons stay in static flex flow on hover devices w
   assert.doesNotMatch(media[1]!, /\bdisplay\s*:/, "must not override sentence-pattern.css @media (hover: none) display: none on touch devices");
 });
 
+test("chat no-account notice stands above the field, hides the empty hint, and keeps clip and send on one line below", { tags: ["alphaino.chat"] }, () => {
+  const pageCss = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
+  const defaultsCss = readFileSync(resolve(import.meta.dirname, "../../../src/ui/defaults.css"), "utf8");
+  const sharedCss = readFileSync(resolve(import.meta.dirname, "../../../src/ui/shared.css"), "utf8");
+  assert.match(pageCss, /\.orbit-chat-line:has\(\.orbit-action-row\)\s*\{[^}]*grid-area:\s*1\s*\/\s*1\s*\/\s*2\s*\/\s*-1;[^}]*margin-block-end:\s*16px;/);
+  assert.match(pageCss, /\.orbit-chat-writing \.orbit-composer-foot\s*\{[^}]*grid-area:\s*5\s*\/\s*3;/);
+  assert.match(pageCss, /\.orbit-chat-clip\s*\{[^}]*grid-area:\s*5\s*\/\s*1;/);
+  assert.match(pageCss, /\.orbit-chat-line\s*\{[^}]*grid-area:\s*5\s*\/\s*2;/);
+  assert.match(defaultsCss, /\.orbit-thread:has\(\.orbit-chat-line \.orbit-action-row\)\s*:is\(\.orbit-empty-state,\s*\.orbit-thread-starters\)/);
+  assert.match(sharedCss, /:is\(\.orbit-chat-line,\s*\.orbit-composer-strip,\s*\.orbit-note-panel\)\s*\.orbit-sentence-pattern\s*\+\s*\.orbit-action-row\s*\{[^}]*margin-block-start:\s*8px;/);
+});
+
 test("duplicating an AlphainO chat tab preserves All chats list view and header search input via screen.keep", { tags: ["alphaino.chat-list"] }, async t => {
   const env = await openShelfEnv(t, { withPrivateFiles: true, withFields: true });
   const { context, ui, win, wait } = env;

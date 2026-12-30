@@ -259,12 +259,6 @@
   .orbit-composer .orbit-field[data-shape="short"] .cm-content {
     min-height: calc(1lh + 13px) !important;
   }
-  .orbit-composer > .orbit-field {
-    border: 0;
-    border-block-end: 1px solid var(--orbit-line-below);
-    border-radius: 0;
-    background: none;
-  }
   .orbit-composer:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;

@@ -74,7 +74,7 @@ export default implement(detailModule, context => {
           return at;
         };
         if (!eye.by.agent) return { shown: await show() === "shown" ? "place" as const : "note" as const };
-        toast(ui.here, { key: "detail:note", text: note.offered, action: { label: note.show, onPress: async () => { await show(); } }, lasting: true });
+        toast(ui.here, { key: "detail:note", text: note.offered, action: { label: note.show, onPress: async () => { await show(); } }, lasting: true, arrives: true });
         return { shown: "offered" as const };
       },
       async openNew({ by, with: values }, eye) { return { shown: await start().used.desk.openNew(by, (values ?? {}) as Values, eye.by.agent !== undefined) }; },

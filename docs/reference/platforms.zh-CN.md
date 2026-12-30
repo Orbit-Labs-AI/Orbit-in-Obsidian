@@ -14,7 +14,7 @@
 | [`alphaino`](alphaino.zh-CN.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.zh-CN.md) | 12 | 11 | 1 | 0 |
 | [`auth`](auth.zh-CN.md) | 13 | 11 | 2 | 0 |
-| [`board`](board.zh-CN.md) | 41 | 37 | 4 | 0 |
+| [`board`](board.zh-CN.md) | 41 | 36 | 5 | 0 |
 | [`calendar`](calendar.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`card`](card.zh-CN.md) | 24 | 12 | 12 | 0 |
 | [`cite`](cite.zh-CN.md) | 17 | 16 | 1 | 0 |
@@ -64,14 +64,14 @@
 | [`split`](split.zh-CN.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.zh-CN.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.zh-CN.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.zh-CN.md) | 30 | 11 | 19 | 0 |
+| [`system`](system.zh-CN.md) | 31 | 12 | 19 | 0 |
 | [`task`](task.zh-CN.md) | 52 | 51 | 1 | 0 |
 | [`telemetry`](telemetry.zh-CN.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 1063 | 878 | 185 | 0 |
+| [`ui`](ui.zh-CN.md) | 18 | 17 | 1 | 0 |
+| 合计 | 1065 | 879 | 186 | 0 |
 
 ## 各模块平台差异
 
@@ -97,7 +97,7 @@
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `agent.programs` | 让其他 Agent 程序在 Orbit 里工作 | 平板、手机 | 换一种方式 | 显示你电脑上的程序并通过跨设备投递调用它们；手机或平板上不运行外部程序 |
-| `agent.swarm` | 让几个 Agent 分头做 | 平板、手机 | 换一种方式 | 在这里运行 AlphainO 的部分，或通过跨设备投递请求你的电脑；外部程序部分在电脑上运行 |
+| `agent.swarm` | 以 Swarm 将请求分给多个 Agent | 平板、手机 | 换一种方式 | 在这里运行 AlphainO 子任务，或通过跨设备投递请求你的电脑；外部程序子任务在电脑上运行 |
 
 ### AlphainO (`alphaino`)
 
@@ -124,6 +124,7 @@
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `board.belongs` | 按项目和笔记找 | 平板、手机 | 换一种方式 | 宽度低于 860 px 时，项目和笔记通过按钮覆盖在列表上方打开 |
+| `board.in-place` | 在行内修改 | 手机 | 换一种方式 | — |
 | `board.keyboard` | 键盘和读屏软件 | 平板、手机 | 换一种方式 | 每项键盘操作都能在条目菜单中找到；连接键盘时这些按键同样有效 |
 | `board.layout-table` | 表格 | 手机 | 换一种方式 | 宽度低于 510 px 时，列表取代表格 |
 | `board.swimlanes` | 泳道 | 手机 | 换一种方式 | 宽度低于 510 px 时，各泳道以标题形式显示在唯一展开的列里 |

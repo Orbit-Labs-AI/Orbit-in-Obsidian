@@ -605,7 +605,7 @@ test("a team import reads only old guard files and releases its hold after trial
   for (const trial of [true, false]) {
     read.clear();
     await world.finish(orbit.me.call(start, { trial }, { press: orbit.press() }));
-    deepStrictEqual([...read].sort(), [...files.keys()].filter(path => !path.endsWith("other.json")).sort());
+    deepStrictEqual([...read].sort(), [...files.keys()].filter(path => !/(?:other|signers-pin)\.json$/.test(path)).sort());
     strictEqual(road.suspended, false);
     strictEqual((await call(syncStatus, {})).holds, undefined);
   }

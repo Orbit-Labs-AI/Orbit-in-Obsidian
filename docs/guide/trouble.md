@@ -2,16 +2,13 @@
 
 English | [简体中文](trouble.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Open **Maintenance** in Orbit settings, or click the Orbit notice in the desktop status bar when one appears, to see what needs attention, take back a recent change, or copy a safe device report.
 
 ## Let Orbit look for it
 
 When Orbit cannot read some records or finds records from a newer version, it marks **Maintenance** in settings on computers and phones and shows a notice in the desktop status bar. Press **Review problem** (or open **Diagnostics and maintenance** from the status bar) to see what is affected and whether an update is needed. Your work stays intact, and the warning clears once the records can be read again.
 
-Orbit watches for moved, missing and returning files and checks once at startup. Under **Archive, trash and attachments** in Orbit settings, choose **Open items and files needing attention** to review items whose note is archived or gone, stopped moves, duplicate notes, unused attachments and expired archived files. Choose **Archive** or **Keep** for an item without a note, or **Try again** on a stopped move. Choose **Open archived and deleted files** to see past moves, press **Try again** if one stopped, or **Restore**.
+Orbit watches for moved, missing and returning files and checks once at startup. Under **Archive, trash and attachments** in Orbit settings, press **Review** to see items whose note is archived or gone, stopped moves, duplicate notes, unused attachments and expired archived files. Choose **Archive** or **Keep** for an item without a note, or **Try again** on a stopped move. Beside **Archived and deleted**, press **Show** to see past moves, press **Try again** if one stopped, or **Restore**.
 
 If a setting or feature seems missing or switched off, see [Say what is wrong, or find a setting](settings.md#say-what-is-wrong-or-find-a-setting). If two devices changed the same note, see [Choose between two versions](two-versions.md#choose-between-two-versions).
 
@@ -19,7 +16,7 @@ If a setting or feature seems missing or switched off, see [Say what is wrong, o
 
 Press **Undo** in the notice right after an action, or use undo in the note or view where offered. You can take back what you or your agent did; an agent can undo only its own changes.
 
-Before reversing a change, Orbit checks the target and current rules again. If a field has changed since, Orbit leaves that newer value untouched instead of overwriting it. Erased records cannot be restored, and if the earlier state had competing versions, Orbit asks you to choose again.
+Before reversing a change, Orbit checks the target and current rules again. If a field has changed since, Orbit leaves that newer value untouched instead of overwriting it. Erased records cannot be restored, and if the earlier state had competing versions, Orbit asks you to choose again. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
 
 ## When a change is held back
 

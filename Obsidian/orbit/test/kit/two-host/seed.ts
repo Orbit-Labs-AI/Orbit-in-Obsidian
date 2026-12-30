@@ -68,7 +68,39 @@ export async function validateOrbitPackage(
   }
 }
 
-export async function makeSeed(folder: string): Promise<{ repository: string; tree: string }> {
+async function embedOrbitPackage(folder: string, remote: string, packageDir: string): Promise<string> {
+  const { git, noreply } = await import("../../../../orbit-collab-core/e2e/env.mjs");
+  const work = await mkdtemp(join(folder, "dev23-orbit-"));
+  const home = join(work, "home");
+  const vault = join(work, "vault");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, ".gitconfig"), "");
+  try {
+    await git(work, ["clone", "-q", "--branch", "collab", remote, vault], home);
+    const target = join(vault, ".obsidian", "plugins", "orbit");
+    await mkdir(target, { recursive: true });
+    for (const name of ORBIT_PLUGIN_FILES) await cp(join(packageDir, name), join(target, name));
+    const ignorePath = join(vault, ".gitignore");
+    const lines = (await readFile(ignorePath, "utf8")).split(/\r?\n/);
+    if (!lines.includes("!.obsidian/plugins/orbit/")) {
+      const at = lines.findIndex(line => line === ".obsidian/plugins/*/*");
+      lines.splice(at >= 0 ? at : lines.length, 0, "!.obsidian/plugins/orbit/");
+      await writeFile(ignorePath, lines.join("\n"));
+    }
+    await git(vault, ["config", "user.name", "maint"], home);
+    await git(vault, ["config", "user.email", noreply("maint")], home);
+    await git(vault, ["config", "commit.gpgsign", "false"], home);
+    await git(vault, ["config", "core.autocrlf", "false"], home);
+    await git(vault, ["add", "-A"], home);
+    await git(vault, ["commit", "-q", "-m", "chore: install the Orbit package beside the dev.23 plugins"], home);
+    await git(vault, ["push", "-q", "origin", "collab"], home);
+    return (await git(remote, ["rev-parse", "collab^{tree}"], home)).trim();
+  } finally {
+    await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+export async function makeSeed(folder: string, orbitPackageDir?: string): Promise<{ repository: string; tree: string }> {
   const build = join(folder, "dev23");
   await builtPlugins(build);
   process.env.ORBIT_E2E_BUILD = build;
@@ -76,7 +108,13 @@ export async function makeSeed(folder: string): Promise<{ repository: string; tr
   const { remote } = await createEnv({ devices: [], fixture: "teamhub", tmp: folder });
   const seeded = await objects(remote, files.map(({ id, name }) => `collab:.obsidian/plugins/${id}/${name}`));
   if (seeded !== (await objects(checkout, files.map(({ blob }) => blob)))) throw new Error(`the seed does not hold the plugins of ${DEV23_COMMIT}`);
-  return { repository: remote, tree: (await git(remote, ["rev-parse", "collab^{tree}"], folder)).trim() };
+  let tree = (await git(remote, ["rev-parse", "collab^{tree}"], folder)).trim();
+  if (orbitPackageDir) {
+    const checked = await validateOrbitPackage(orbitPackageDir);
+    if (!checked.ok) throw new Error(checked.reason);
+    tree = await embedOrbitPackage(folder, remote, checked.dir);
+  }
+  return { repository: remote, tree };
 }
 
 function orbitTeamhubFiles(syncJson: Record<string, unknown>, maintainer: string): Record<string, string> {
@@ -204,6 +242,7 @@ export async function makeOrbitSeed(
   await git(checkoutDir, ["config", "user.name", MAINTAINER], home);
   await git(checkoutDir, ["config", "user.email", noreply(MAINTAINER)], home);
   await git(checkoutDir, ["config", "commit.gpgsign", "false"], home);
+  await git(checkoutDir, ["config", "core.autocrlf", "false"], home);
   await git(checkoutDir, ["add", "-A"], home);
   await git(checkoutDir, ["commit", "-q", "-m", `chore: synthetic teamhub fixture with orbit ${checked.version}`], home);
   await git(checkoutDir, ["remote", "add", "origin", remote], home);

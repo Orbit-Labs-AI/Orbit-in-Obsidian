@@ -128,6 +128,14 @@ function syncSessionFromDraft(session: FormSession, fields: readonly Asked[], dr
   session.syncedDraftValues = { ...draft.values };
 }
 
+function scrollContainerOf(el: HTMLElement): HTMLElement | null {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    const style = parent.ownerDocument.defaultView?.getComputedStyle(parent);
+    if (style && /(auto|scroll|overlay)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return null;
+}
+
 function flushSessionKeep(session: FormSession): void {
   const { frame, part } = session;
   if (!frame || !part || session.syncing || session.composing > 0 || frame.draft.state === "uncertain") return;
@@ -351,6 +359,7 @@ export function drawForm(
           life.own(() => {
             row.removeAttribute("data-orbit-form-submit");
             row.removeAttribute("data-kb-open");
+            row.style.removeProperty("inset-block-end");
           });
         }
         if (hostBlock) {
@@ -358,6 +367,7 @@ export function drawForm(
           life.own(() => {
             hostBlock.removeAttribute("data-orbit-form");
             hostBlock.style.removeProperty("--orbit-kb");
+            hostBlock.style.removeProperty("--orbit-submit-space");
             if (session.formRoot === hostBlock) session.formRoot = session.drawn = null;
           });
         }
@@ -374,17 +384,60 @@ export function drawForm(
         });
 
         let lastKb = 0;
+        const syncSubmitSpace = () => {
+          if (!row || !hostBlock) return;
+          if (lastKb > 0) hostBlock.style.setProperty("--orbit-submit-space", `${Math.ceil(row.getBoundingClientRect().height) + 8}px`);
+          else hostBlock.style.removeProperty("--orbit-submit-space");
+        };
+        const revealFocusedField = () => {
+          if (!row || !hostBlock || !win || lastKb <= 0 || !(doc.activeElement instanceof win.HTMLElement) || !hostBlock.contains(doc.activeElement)) return;
+          const active = doc.activeElement;
+          if (!active.closest(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-writing-field") || active.closest("[data-orbit-form-submit]")) return;
+          const scroller = scrollContainerOf(row);
+          const scrollBy = (dy: number) => {
+            if (scroller) scroller.scrollTop += dy;
+            else win.scrollTo(0, win.scrollY + dy);
+          };
+          const scrollerStyle = scroller ? win.getComputedStyle(scroller) : null;
+          const padBottom = scrollerStyle ? Number.parseFloat(scrollerStyle.paddingBottom) || 0 : 0;
+          const borderBottom = scrollerStyle ? Number.parseFloat(scrollerStyle.borderBottomWidth) || 0 : 0;
+          const contentBottom = scroller ? scroller.getBoundingClientRect().bottom - borderBottom - padBottom : win.innerHeight;
+          const vv = win.visualViewport;
+          const vvBottom = vv ? Math.min(win.innerHeight, vv.offsetTop + vv.height) : win.innerHeight;
+          const rowHeight = row.offsetHeight;
+          const parentStyle = row.parentElement ? win.getComputedStyle(row.parentElement) : null;
+          const gap = parentStyle ? Number.parseFloat(parentStyle.rowGap) || 0 : 0;
+          const prev = row.previousElementSibling;
+          for (let pass = 0; pass < 3; pass++) {
+            const bottomInset = Number.parseFloat(win.getComputedStyle(row).insetBlockEnd) || 0;
+            const goalBottom = Math.min(contentBottom, Math.min(contentBottom, vvBottom - padBottom) - bottomInset);
+            const expectedTop = goalBottom - rowHeight;
+            const natBottom = prev ? prev.getBoundingClientRect().bottom + gap + rowHeight : expectedTop + rowHeight;
+            const dy = natBottom - goalBottom;
+            if (Math.abs(dy) >= 0.25) scrollBy(dy);
+            const extra = active.getBoundingClientRect().bottom - (expectedTop - 4);
+            if (extra > 0) scrollBy(extra);
+            // A changed inline inset makes Blink recompute the sticky offset at the final scroll offset on the next read.
+            row.style.setProperty("inset-block-end", "0.01px");
+            row.style.setProperty("inset-block-end", `${bottomInset}px`);
+            if (Math.abs(dy) < 0.25 && active.getBoundingClientRect().bottom <= expectedTop - 4) break;
+          }
+        };
         const updateKeyboardOffset = () => {
           if (!row || !win) return;
           const vv = win.visualViewport;
           const kb = vv ? Math.max(0, Math.round(win.innerHeight - vv.offsetTop - vv.height)) : 0;
+          const previousKb = lastKb;
+          lastKb = kb;
           if (hostBlock) hostBlock.style.setProperty("--orbit-kb", `${kb}px`);
           row.toggleAttribute("data-kb-open", kb > 0);
-          if (kb > 0 && lastKb === 0 && hostBlock && doc.activeElement instanceof win.HTMLElement && hostBlock.contains(doc.activeElement)) {
-            const target = doc.activeElement.closest<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox") ?? doc.activeElement;
-            target.scrollIntoView({ block: "nearest" });
+          if (kb === 0) {
+            row.style.removeProperty("inset-block-end");
+            if (hostBlock) hostBlock.style.removeProperty("--orbit-submit-space");
+            return;
           }
-          lastKb = kb;
+          syncSubmitSpace();
+          if (kb !== previousKb) revealFocusedField();
         };
         updateKeyboardOffset();
         if (win) {
@@ -398,6 +451,7 @@ export function drawForm(
         life.on(doc, "visibilitychange", () => { if (doc.visibilityState === "hidden") flushSessionKeep(session); });
 
         if (hostBlock) {
+          life.on(hostBlock, "focusin", () => { if (lastKb > 0) { syncSubmitSpace(); revealFocusedField(); } });
           life.on(hostBlock, "compositionstart", () => { session.composing += 1; });
           life.on(hostBlock, "compositionend", () => {
             session.composing = Math.max(0, session.composing - 1);

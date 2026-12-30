@@ -1,9 +1,9 @@
 import { touching } from "./access-touches.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
+  checked, collection, command, contract, flag, give, kernelProof, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Of, Stamp } from "../kernel/index.ts";
+import type { By, Of, Stamp, Unconfirmed } from "../kernel/index.ts";
 import type { AgentId, DeviceId, GroupId, KeyText, OldName, PersonId, Source } from "./identity-team.ts";
 export { GITHUB_LOGIN, personOfLogin, type AgentId, type DeviceId, type GroupId, type KeyText, type OldName, type PersonId, type Source } from "./identity-team.ts";
 import { waiting } from "./inbox.ts";
@@ -46,6 +46,11 @@ const person = text(80), deviceId = text(64), keyText = text(60), agentId = text
 export const heardRoom = { keys: 500, by: 100 } as const;
 const heard = named(list(keyText, heardRoom.by), heardRoom.keys);
 
+/** What had counted of a device when it was removed: digests of its team acts and of those that counted by its word, and, for the names beside all else, the runs of acts that it had signed. `late`: its person confirmed here what came afterwards. */
+export const seenRoom = { acts: 100_000, sums: 5_000 } as const;
+export const seenActs = shape({ acts: text(seenRoom.acts), sums: list(text(32), seenRoom.sums), late: maybe(flag()) });
+export type SeenActs = Of<typeof seenActs>;
+
 export const localAgent = shape({ id: agentId, name: text(80), answers: flag() });
 export type LocalAgent = Of<typeof localAgent>;
 
@@ -61,6 +66,9 @@ export const card = shape({
   knows: list(keyText, 500),
   gone: list(keyText, 500),
   heard: maybe(heard),
+  until: maybe(named(seenActs, heardRoom.keys)),
+  /** Devices among `gone` that had been confirmed here. Only of these does `until` also vouch for what it names; of any other it just says what had been seen. */
+  knew: maybe(list(keyText, 500)),
   settles: maybe(list(text(100), 100)),
 });
 export type Card = Of<typeof card>;
@@ -70,7 +78,7 @@ export const devices = collection({
   feature: "identity.devices",
   name: { zh: "设备记录", en: "Device records" },
   key: { key: keyText },
-  fields: { line: text(60_000), signature: text(100) },
+  fields: { line: text(2_000_000), signature: text(100) },
   replaces: ["team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json"],
 });
 
@@ -90,6 +98,7 @@ export const known = collection({
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
+    until: maybe(seenActs),
     card: maybe(card),
     agents: maybe(list(localAgent, 20)),
     heard,
@@ -176,10 +185,10 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
+const refreshed = ["home", "self", "autoName", "beforeJoin", "until", "card", "agents", "heard", "conflict"] as const;
 const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
 const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
-const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "until", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -260,11 +269,13 @@ export const removeDevice = operation({
   does: "write",
   agent: "never",
   name: { zh: "移除设备", en: "Remove a device" },
-  what: { zh: "在这台设备上立即停止它；已信任这台设备的其他设备在同步后也会停止它。它写过的内容保留，移除后不能恢复。", en: "Stops it on this device at once; other devices that trust this one stop it after syncing. What it wrote stays. It cannot be undone." },
-  input: shape({ key }),
+  what: { zh: "在这台设备上立即停止它；已信任这台设备的其他设备在同步后也会停止它。已到达这里的内容继续有效，之后从它到达的不再算数，除非你在这里确认。移除后不能恢复。", en: "Stops it on this device at once; other devices that trust this one stop it after syncing. What has arrived here from it keeps its effect; what arrives later counts only if you confirm it here. It cannot be undone." },
+  input: shape({ key, late: maybe(flag({ zh: "确认移除之后才到达的内容是移除之前写的", en: "Confirm that what arrived after the removal was written before it" })) }),
   writes: [editList],
   refuses: identityRefusals,
-  says: (_, language) => language === "zh" ? "移除这台设备" : "Remove this device",
+  says: ({ late }, language) => late
+    ? language === "zh" ? "确认这台已移除设备迟到的内容" : "Confirm what arrived late from this removed device"
+    : language === "zh" ? "移除这台设备" : "Remove this device",
 });
 
 export const renewDevice = operation({
@@ -420,16 +431,19 @@ export type WroteBy = {
   readonly agent?: { readonly id: AgentId; readonly program?: string; readonly model?: string; readonly session?: string };
 };
 
-export type Wrote = { readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly old?: unknown };
+export type Wrote = { readonly act?: string; readonly by?: WroteBy | undefined; readonly device: DeviceId | null; readonly old?: unknown };
 
 export interface IdentityReads {
   here(): Here;
   localAgents(): readonly LocalAgent[];
   owner(key: KeyText): DeviceOwner | null;
   byline(wrote: Wrote): Byline;
-  who(id: PersonId, written: { readonly device: DeviceId | null; readonly old?: unknown }): PersonId | null;
+  /** With its act, a record is credited as it was written: a device that was removed since still wrote what had been seen of it. Without, the question is who writes now. */
+  who(id: PersonId, written: Omit<Wrote, "by">): PersonId | null;
   author(wrote: Wrote): PersonId | null;
   mine(): readonly PersonId[];
+  /** Every device that has ever counted as this person's here, removed ones too. */
+  devicesOf?(person: PersonId): readonly DeviceId[];
   places(): readonly Place[];
   verify(purpose: string, signed: Signed): Promise<Verdict>;
   isHere(to: { readonly device: DeviceId; readonly key: KeyText }): boolean;
@@ -439,8 +453,13 @@ export interface IdentityReads {
     signed: Signed,
     to: { readonly device: DeviceId; readonly key: KeyText; readonly agent: AgentId },
   ): Promise<AskCheck>;
-  vouches(key: KeyText, device: DeviceId, person: PersonId): boolean;
+  /** Whether the key stands for this person now, or, with the digest of a signed team act, whether that act counts as hers: it does until a removal that had not seen it. */
+  vouches(key: KeyText, device: DeviceId, person: PersonId, act?: { readonly sum: string }): boolean;
   wasVouched?(key: KeyText, device: DeviceId, person: PersonId): boolean;
+  /** Whether every device card that is here has been heard. If not, `identityChanged` tells when: what can't be taken back waits for that. */
+  isCurrent?(): boolean;
+  /** Acts on the proven collections that do not count, each with why. */
+  unconfirmed?(): readonly Unconfirmed[];
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({
@@ -468,7 +487,7 @@ export interface IdentityHost {
 }
 
 export type FirstCard = Pick<Card, "name" | "form" | "called">;
-export type IdentityForCore = Pick<IdentityReads, "vouches" | "wasVouched" | "mine">;
+export type IdentityForCore = Pick<IdentityReads, "vouches" | "wasVouched" | "isCurrent" | "mine">;
 
 export const thisDevice = service<ThisDevice>(
   "host.this-device",
@@ -534,7 +553,7 @@ export const workspacePart = settingsPart({
   feature: "identity.overview",
   name: { zh: "工作空间", en: "Workspace" },
   icon: "user-round",
-  at: "general/basics",
+  at: "general",
   order: 30,
   tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
 });
@@ -572,7 +591,7 @@ const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
 export const memberFolder = setting({
   ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
   name: { zh: "成员文件夹位置", en: "Member folders location" },
-  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has their own folder here." },
+  what: { zh: "指定存放各成员文件夹的位置，每位成员在其中有自己的文件夹。", en: "Sets where the folders of the members are. Each member has a folder of their own there." },
   says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
   words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
   replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],
@@ -602,7 +621,7 @@ export const rosterNote = setting({
   id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
   type: { ...text(200), placeholder: { zh: "留空则按团队记录识别", en: "Leave blank to use team records" } }, normal: "", at: "team/team-ways", order: 40,
   name: { zh: "写有名单的笔记", en: "Note with member roster" },
-  what: { zh: "还没有加入的成员也能先列出来。", en: "So that members who haven't joined yet can be listed." },
+  what: { zh: "指定写有成员名单的笔记，尚未加入的成员也会列出。", en: "Names the note that holds the roster, so that members who haven't joined yet are listed too." },
   says: {
     none: { zh: "{没有笔记}另外列出团队成员。", en: "{No note} lists further members of the team." },
     some: { zh: "笔记{<text>}另外列出团队成员。", en: "The note {<text>} lists further members of the team." },
@@ -620,6 +639,7 @@ export const identityModule = contract({
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, earlierNames, folderMoves, memberFolders, groups, known, people],
+  uses: [kernelProof],
   settings: [memberFolder, rosterNote, weeklyFolder],
   points: [cardLines, members, identityReads],
   signals: [identityChanged],

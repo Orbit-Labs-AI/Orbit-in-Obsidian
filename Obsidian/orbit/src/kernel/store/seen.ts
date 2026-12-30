@@ -39,6 +39,19 @@ export class Seen {
     for (const [writer, runs] of this.#runs) for (let i = 0; i < runs.length; i += 2) yield [writer, runs[i]!, runs[i + 1]!];
   }
 
+  common(other: Seen): Seen {
+    const both = new Seen();
+    for (const [writer, mine] of this.#runs) {
+      const theirs = other.#runs.get(writer) ?? [];
+      for (let i = 0, j = 0; i < mine.length && j < theirs.length;) {
+        const from = Math.max(mine[i]!, theirs[j]!), to = Math.min(mine[i + 1]!, theirs[j + 1]!);
+        if (from <= to) both.add(writer, from, to);
+        if (mine[i + 1]! < theirs[j + 1]!) i += 2; else j += 2;
+      }
+    }
+    return both;
+  }
+
   within(other: Seen): boolean {
     for (const [writer, from, to] of this.runs()) if (!other.covers(writer, from, to)) return false;
     return true;
@@ -65,12 +78,43 @@ export class Seen {
   }
 
   static from(text: string): Seen {
-    const seen = new Seen();
+    const seen = new Seen(), byWriter = new Map<string, [number, number][]>();
     for (const entry of text ? text.split(";") : []) {
-      const [writer, runs] = entry.split(":") as [string, string];
-      seen.#runs.set(writer, runs.split(/[-,]/).map(Number));
+      const colon = entry.indexOf(":");
+      if (colon <= 0) continue;
+      const writer = entry.slice(0, colon), runs: [number, number][] = [];
+      let ok = true;
+      for (const part of entry.slice(colon + 1).split(",")) {
+        const match = /^(\d+)-(\d+)$/.exec(part);
+        const from = match ? Number(match[1]) : NaN, to = match ? Number(match[2]) : NaN;
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= 0 || from > to) { ok = false; break; }
+        runs.push([from, to]);
+      }
+      if (ok) byWriter.set(writer, [...byWriter.get(writer) ?? [], ...runs]);
+    }
+    for (const [writer, runs] of byWriter) {
+      runs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const merged: number[] = [];
+      for (const [from, to] of runs) {
+        if (merged.length && from <= merged[merged.length - 1]! + 1) merged[merged.length - 1] = Math.max(merged[merged.length - 1]!, to);
+        else merged.push(from, to);
+      }
+      seen.#runs.set(writer, merged);
     }
     return seen;
+  }
+
+  static valid(text: string): boolean {
+    return text === "" || text.split(";").every(entry => {
+      const colon = entry.indexOf(":");
+      if (colon <= 0) return false;
+      return entry.slice(colon + 1).split(",").every(part => {
+        const match = /^(\d+)-(\d+)$/.exec(part);
+        if (!match) return false;
+        const from = Number(match[1]), to = Number(match[2]);
+        return Number.isSafeInteger(from) && Number.isSafeInteger(to) && from > 0 && from <= to;
+      });
+    });
   }
 }
 
@@ -164,27 +208,36 @@ export class Order {
     return ready;
   }
 
-  repair(acts: Iterable<Act>): void {
+  /** Takes in an act whose place is known already and tells whether it repeats an earlier request. */
+  admit(act: Act): boolean {
+    this.seen.add(...splitId(act.act));
+    return this.#request(act);
+  }
+  forget(): void {
     this.keys.clear();
     this.reused.clear();
     this.names.clear();
     this.first.clear();
-    for (const act of this.replay(acts)) this.#request(act);
   }
 
-  *replay(acts: Iterable<Act>): Iterable<Act> {
-    const lines = new Map<ActId, Act>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
+  repair(acts: Iterable<Act>, prefer?: (act: Act) => boolean): void {
+    this.forget();
+    for (const act of this.replay(acts, prefer)) this.#request(act);
+  }
+
+  *replay(acts: Iterable<Act>, prefer?: (act: Act) => boolean): Iterable<Act> {
+    const lines = new Map<ActId, { act: Act; ok: boolean }>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
     for (const act of acts) if (this.seen.has(act.act)) {
-      const root = this.name(act.act), prev = lines.get(root);
-      if (!prev || act.do.length > prev.do.length) lines.set(root, act);
+      const root = this.name(act.act), prev = lines.get(root), ok = prefer ? prefer(act) : true;
+      if (!prev || ok && !prev.ok || ok === prev.ok && act.do.length > prev.act.do.length) lines.set(root, { act, ok });
     }
-    for (const [id, act] of lines) {
+    for (const [id, { act }] of lines) {
       const need = new Set(act.do.flatMap(parents).map(this.name).filter(key => lines.has(key) && key !== id));
       if (!need.size) ready.push(id); else wait.set(id, need.size);
       for (const key of need) { if (!after.has(key)) after.set(key, []); after.get(key)!.push(id); }
     }
     for (const id of ready) {
-      yield lines.get(id)!;
+      yield lines.get(id)!.act;
       for (const key of after.get(id) ?? []) {
         const left = wait.get(key)! - 1;
         if (left) wait.set(key, left); else ready.push(key);

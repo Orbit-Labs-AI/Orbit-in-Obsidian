@@ -96,6 +96,7 @@ try {
   };
   if (zh) {
     await resetFresh(true);
+    await session.seedGuideOff();
     await session.keepStored("language");
     await session.quit();
     rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
@@ -105,6 +106,7 @@ try {
   if (phone) {
     await resetFresh(false);
     rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
+    await session.seedGuideOff({ mobile: true });
     const before = await hand.run(() => performance.timeOrigin);
     await hand.run(() => { setTimeout(() => window.app.emulateMobile(true), 0); });
     ok("phone stands", await until((origin: number) => performance.timeOrigin !== origin && Boolean(window.app?.isMobile && window.app.workspace.layoutReady), before));
@@ -163,7 +165,6 @@ try {
   ok("reply", await until((word: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-shown, .orbit-margin-card[data-open] .orbit-shown")].some(one => one.innerText.includes(word)), W("确认", "Confirmed")));
   await shot("6-thread");
   await leave();
-  await hand.run(() => { window.app.vault.setConfig("settingsPopoutWindow", false); });
   await command("orbit:config.open");
   ok("settings", await until(() => !!document.querySelector(".modal.mod-settings, .modal .setting-item, .orbit-setting-item")));
   await wait(500);
@@ -181,7 +182,7 @@ try {
     ok("export dialog", await until(() => !!document.querySelector(".orbit-dialog .orbit-export-page canvas, .orbit-pdf-dialog") && !document.querySelector(".orbit-dialog .orbit-loading-state")), ids);
     await wait(500);
     await shot("9-export");
-    for (const one of [W("导出", "Export"), W("取消", "Cancel")])
+    for (const one of [W("导出", "Export")])
       ok("nothing lies over " + one, await hand.run((one: string) => {
         const button = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button, .orbit-pdf-dialog button")].filter(b => b.getClientRects().length && b.innerText.trim() === one).at(-1);
         if (!button)

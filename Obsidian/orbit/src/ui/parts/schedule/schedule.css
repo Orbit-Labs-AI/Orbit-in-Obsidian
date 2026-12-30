@@ -55,7 +55,10 @@
     min-inline-size: 0;
   }
 
-  .orbit-schedule[data-narrow] .orbit-schedule-spacer,
+  .orbit-schedule-nav > .orbit-button {
+    color: inherit;
+  }
+
   .orbit-schedule-controls:empty {
     display: none;
   }
@@ -75,7 +78,9 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-schedule[data-mode="narrow"] .orbit-schedule-toolbar .orbit-filter-chip {
+  .orbit-schedule[data-mode="narrow"] .orbit-schedule-toolbar > .orbit-filter-chip {
+    order: -1;
+    margin-inline-start: -8px;
     color: var(--orbit-soft);
   }
 
@@ -186,7 +191,6 @@
   .orbit-schedule-day-btn {
     display: inline-flex;
     align-items: center;
-    justify-content: flex-start;
     min-inline-size: 24px;
     min-block-size: 24px;
     padding-inline: 4px;
@@ -417,6 +421,7 @@
   .orbit-schedule-strip-row > .orbit-schedule-wd {
     padding: 2px 0;
     border: 0;
+    text-align: center;
   }
 
   .orbit-schedule-strip-day {
@@ -424,9 +429,9 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: 1px;
     inline-size: 100%;
+    padding-block-start: 6px;
     min-inline-size: 24px;
     min-block-size: 44px;
     border-radius: var(--radius-s);
@@ -445,7 +450,6 @@
 
   .orbit-schedule-day-btn[data-today],
   .orbit-schedule-strip-day[data-selected] {
-    justify-content: center;
     background: var(--orbit-here);
     color: var(--orbit-ground);
     font-weight: 600;
@@ -510,6 +514,7 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
+    margin-inline: -4px;
     padding: 5px 4px;
     border-block-end: 1px solid var(--orbit-line);
   }
@@ -530,7 +535,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 10px;
-    padding-inline-start: 20px;
+    padding-inline-start: calc(var(--orbit-text) * 1.105);
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
     overflow-wrap: anywhere;
@@ -789,6 +794,7 @@
     min-inline-size: 0;
     white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .orbit-schedule-handle {
@@ -841,6 +847,12 @@
     .orbit-schedule-tree-title {
       min-inline-size: 24px;
       min-block-size: 44px;
+    }
+
+    /* The name keeps 44 px to be hit, and its facts still stand directly below it. */
+    .orbit-schedule-agenda-meta {
+      margin-block-start: -14px;
+      pointer-events: none;
     }
 
     .orbit-schedule-bar {

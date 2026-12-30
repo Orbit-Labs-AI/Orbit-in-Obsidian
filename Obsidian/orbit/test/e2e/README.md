@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> An agent wrote this guide. It awaits human review.
-
 Run one part from the repository root. Each starts Obsidian Desktop with a fresh profile and a synthetic vault. Run one at a time.
 
 ```sh

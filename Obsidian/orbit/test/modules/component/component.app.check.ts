@@ -200,6 +200,26 @@ await walk(session, hand, "component-frame", ready, [
     await hand.picture("3-live-preview");
   }],
 
+  ["the signs of a block stand beside it when one comes near, can be pressed there and lie over nothing it shows", async () => {
+    await hand.run(() => { document.querySelector<HTMLElement>(".is-live-preview .cm-scroller")!.scrollTop = 0; });
+    await new Promise(done => setTimeout(done, 400));
+    const at = await hand.run(() => {
+      const { left, top, height } = document.querySelector<HTMLElement>(".is-live-preview .cm-embed-block > .orbit-block")!.getBoundingClientRect();
+      return { x: left + 40, y: top + height / 2 };
+    });
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await hand.until("the signs show", () => [".orbit-root > .orbit-unfolding-action", ".embed-actions"].every(one => getComputedStyle(document.querySelector(".is-live-preview .cm-embed-block:has(> .orbit-block) " + one)!).opacity === "1"));
+    const signs = await hand.run(() => {
+      const block = document.querySelector<HTMLElement>(".is-live-preview .cm-embed-block:has(> .orbit-block)")!, edge = block.getBoundingClientRect().right;
+      return [".orbit-root > .orbit-unfolding-action", ".edit-block-button"].map(one => {
+        const sign = block.querySelector(one)!, { left, top, width, height } = sign.getBoundingClientRect();
+        return { beside: left >= edge - 1, found: sign.contains(document.elementFromPoint(left + width / 2, top + height / 2)) };
+      });
+    });
+    assert.deepEqual(signs, [{ beside: true, found: true }, { beside: true, found: true }]);
+    await hand.picture("3-signs");
+  }],
+
   ["hover popover renders orbit blocks", async () => {
     await hand.run(async () => {
       const { app } = window as any;

@@ -703,7 +703,7 @@ export const settingHiddenExtensions = setting({
   type: list(text(40), 50), normal: [], for: "person", level: "advanced",
   at: "files/file-list-more", order: 10,
   name: { zh: "隐藏的文件后缀", en: "Hidden file extensions" },
-  what: { zh: "文件还在，搜索和链接照常能打开。", en: "The files stay, and search and links still open them." },
+  what: { zh: "在文件列表中隐藏这些后缀的文件。文件本身保留，仍可通过搜索和链接打开。", en: "Hides files with these extensions from the file list. The files stay, and search and links still open them." },
   says: {
     none: { zh: "文件列表{显示所有类型的文件}。", en: "The file list {shows files of every type}." },
     one: { zh: "文件列表{不显示 <first> 文件}。", en: "The file list {leaves out <first> files}." },
@@ -728,7 +728,7 @@ export const settingHiddenSection = setting({
   when: { device: "computer" },
   at: "files/file-list-more", order: 30,
   name: { zh: "隐藏项归属分区", en: "File section for hidden items" },
-  what: { zh: "这类文件多半由程序写入，所以一开始归 Agent。", en: "Programs write most of these files, so at first they go to the agents." },
+  what: { zh: "设置以点开头的文件归入哪个分区。这类文件通常由程序写入，默认归入 Agent 分区。", en: "Sets the section for files whose name begins with a dot. Programs write most of them, so they belong to the Agent section by default." },
   says: {
     agent: { zh: "在这台设备上，以点开头的文件归入 {Agent 分区}。", en: "On this device, files that start with a dot go to the {Agent section}." },
     human: { zh: "在这台设备上，以点开头的文件归入{人工分区}。", en: "On this device, files that start with a dot go to the {Human section}." },
@@ -744,8 +744,8 @@ export const settingKeepHistory = setting({
   id: "split.keep-history", feature: "split.section-history", agent: "may",
   type: flag(), normal: true, for: "device", level: "advanced",
   at: "files/file-list-more", order: 70,
-  name: { zh: "记录分区修改记录", en: "Keep file section edit history" },
-  what: { zh: "记录只留在这台设备上。", en: "The record stays on this device." },
+  name: { zh: "分区修改记录", en: "Keep file section edit history" },
+  what: { zh: "记录对文件分区的每次修改，以便撤销。记录只保存在这台设备上。", en: "Records each change to file sections so that it can be undone. The record stays on this device." },
   says: {
     on: { zh: "文件换分区时，这台设备{留下记录}，可以撤销。", en: "When a file changes its section, this device {keeps a record}, so it can be undone." },
     off: { zh: "文件换分区时，这台设备{不留记录}，不能撤销。", en: "When a file changes its section, this device {keeps no record}, so it can't be undone." },
@@ -783,7 +783,7 @@ export const settingSectionProperty = setting({
   type: text(60), normal: "workspace", for: "team", level: "advanced",
   at: "files/file-list-more", order: 40,
   name: { zh: "分区识别属性名", en: "File section property name" },
-  what: { zh: "旧笔记可能用它写明分区，改名前先确认。", en: "Older notes may name their section in it; check them before you change it." },
+  what: { zh: "Orbit 从笔记的这个属性读取它所在的分区。改用其他名称后，不再读取原来的属性。", en: "Orbit reads the section of a note from this property. After a change of the name, the former property is no longer read." },
   says: {
     none: { zh: "分区{不看笔记的属性}。", en: "File sections {don't follow any note property}." },
     some: { zh: "笔记放在哪个分区，也看它的属性 {<text>}。", en: "The section of a note also follows its property {<text>}." },
@@ -801,7 +801,7 @@ export const settingShowHidden = setting({
   when: { device: "computer" },
   at: "files/file-list-more", order: 20,
   name: { zh: "显示点开头隐藏项", en: "Show dot-prefixed items" },
-  what: { zh: "例如 .claude 文件夹里的说明和记录。", en: "Such as the instructions and records in the folder .claude." },
+  what: { zh: "在文件列表中显示以点开头的文件和文件夹，例如 .claude 文件夹中的说明和记录。", en: "Shows files and folders whose name begins with a dot, such as the instructions and records in the folder .claude." },
   says: {
     on: { zh: "这台设备的文件列表{显示}以点开头的文件和文件夹。", en: "On this device, the file list {shows} files and folders that start with a dot." },
     off: { zh: "这台设备的文件列表{不显示}以点开头的文件和文件夹。", en: "On this device, the file list {hides} files and folders that start with a dot." },
@@ -913,8 +913,8 @@ export const settingNewestFirst = setting({
   id: "split.newest-first", feature: "split.hidden-extensions-and-sort", agent: "may",
   type: flag(), normal: true, for: "person", level: "main",
   at: "files/file-list", order: 30,
-  name: { zh: "日期最新的在前", en: "Newest dates first" },
-  what: { zh: "只影响名称以日期开头的文件和文件夹，例如 2026-12-29。", en: "Only files and folders whose name begins with a date, such as 2026-12-29." },
+  name: { zh: "日期倒序", en: "Newest dates first" },
+  what: { zh: "名称以日期开头的文件和文件夹（例如 2026-12-29）按最新的在前排列，其他条目的顺序不变。", en: "Files and folders whose name begins with a date, such as 2026-12-29, are listed newest first. All others keep their order." },
   says: {
     on: { zh: "名称以日期开头的文件，{最新的排在前面}。", en: "Files whose name begins with a date are listed {newest first}." },
     off: { zh: "名称以日期开头的文件，{和其他文件一样排序}。", en: "Files whose name begins with a date are {sorted like all others}." },
@@ -931,7 +931,7 @@ export const settingMemberFolders = setting({
   type: flag(), normal: true, for: "person", level: "advanced", when: { workspace: "team" },
   at: "files/file-list-more", order: 5,
   name: { zh: "展开自己的成员文件夹", en: "Expand your own member folder" },
-  what: { zh: "每个成员的文件夹在“成员”设置中指定。", en: "Which folder belongs to whom is set under Members." },
+  what: { zh: "打开文件列表时展开你自己的成员文件夹，并收起其他成员的。文件夹属于谁，在“成员”设置中指定。", en: "When the file list opens, your own member folder is expanded and those of the others are collapsed. Which folder belongs to whom is set under Members." },
   says: {
     on: { zh: "文件列表打开时，{展开你的成员文件夹，收起其他成员的}。", en: "When the file list opens, {your member folder is expanded and those of the others are collapsed}." },
     off: { zh: "文件列表打开时，{成员文件夹保持原样}。", en: "When the file list opens, {member folders stay as they were}." },
@@ -1007,10 +1007,16 @@ export const splitStatusPart = settingsPart({
   at: "files/file-list", order: 20,
 });
 
+export const splitHistoryPart = settingsPart({
+  id: "split.history", feature: "split.section-history",
+  name: dialogHistory.name, icon: dialogHistory.icon,
+  at: "files/file-list-more", order: 75,
+});
+
 const legacyTab = (pane: "agent" | "middle") => view({
   id: `split.previous-${pane}`, type: `split-explorer-${pane}`, feature: "split.three-panes", keepLayout: true,
   name: pane === "agent" ? { zh: "Agent 栏", en: "Agent pane" } : { zh: "中栏", en: "Middle pane" },
-  icon: "folder-tree", place: "side",
+  icon: pane === "agent" ? "bot" : "folder-tree", place: "side",
   replaces: ["personal", "team"].map(line => `${line}/orbit-split-explorer/view/split-explorer-${pane}`),
 });
 
@@ -1038,6 +1044,7 @@ export const splitModule = contract({
     fileChanges(copyFiles),
     fileChanges(createInPane),
     command(createSnapshot, { replaces: replaces("save-split") }),
+    splitHistoryPart,
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
