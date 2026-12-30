@@ -1,3 +1,4 @@
+import { bounded } from "../memo.ts";
 import { noteTitle } from "../path.ts";
 /** Han, kana and hangul count by character, everything else by word. */
 export const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}";
@@ -11,18 +12,16 @@ export const mayHaveAddress = (text: string): boolean => text.includes("://") ||
 export const Kind = { single: 1, part: 2, joins: 4, letter: 8, digit: 16 } as const;
 const ascii = Uint8Array.from({ length: 128 }, (_, code) =>
   code >= 48 && code <= 57 ? Kind.part | Kind.digit : (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ? Kind.part | Kind.letter : code === 39 || code === 45 || code === 95 ? Kind.joins : 0);
-const known = new Map<number, number>([[0x2019, Kind.joins]]);
+const classify = bounded(4_096, (code: number) => {
+  const text = String.fromCodePoint(code), sort = isLetter.test(text) ? Kind.letter : isNumber.test(text) ? Kind.digit : 0;
+  return isCjk.test(text) ? Kind.single | sort : isPart.test(text) ? Kind.part | sort : 0;
+});
 
 export function kindOf(code: number): number {
   if (code < 128) return ascii[code]!;
+  if (code === 0x2019) return Kind.joins;
   if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0xac00 && code <= 0xd7a3)) return Kind.single | Kind.letter;
-  const found = known.get(code);
-  if (found !== undefined) return found;
-  const text = String.fromCodePoint(code), sort = isLetter.test(text) ? Kind.letter : isNumber.test(text) ? Kind.digit : 0;
-  const kind = isCjk.test(text) ? Kind.single | sort : isPart.test(text) ? Kind.part | sort : 0;
-  if (known.size >= 4_096) known.clear();
-  known.set(code, kind);
-  return kind;
+  return classify(code);
 }
 
 /** An address counts as one word; the marks of a list, and its box, don't count. */
