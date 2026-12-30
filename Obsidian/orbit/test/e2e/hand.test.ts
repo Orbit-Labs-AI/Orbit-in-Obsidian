@@ -7,15 +7,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("Mod+Enter presses and releases Command on macOS and Control elsewhere", async () => {
+test("Mod and Shift+Mod press and release Command on macOS and Control elsewhere", async () => {
   const events: unknown[] = [];
   const hand = new Hand(async (method, params) => {
     events.push([method, params?.type, params?.key, params?.modifiers]);
     return {};
   });
   await hand.key("Enter", "Enter", 13, MOD);
-  const expected = process.platform === "darwin" ? 4 : 2;
-  assert.deepEqual(events, ["keyDown", "keyUp"].map(type => ["Input.dispatchKeyEvent", type, "Enter", expected]));
+  await hand.key("F", "KeyF", 70, MOD | 8);
+  await hand.key("K", "KeyK", 75, MOD | 8);
+  const expected = process.platform === "darwin" ? [4, 12, 12] : [2, 10, 10];
+  assert.deepEqual(events, ["Enter", "F", "K"].flatMap((key, i) =>
+    ["keyDown", "keyUp"].map(type => ["Input.dispatchKeyEvent", type, key, expected[i]])));
 });
 
 test("the sample stand-in filter matches esbuild paths with either separator", () => {
