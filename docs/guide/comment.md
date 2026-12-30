@@ -25,7 +25,9 @@ Run **Show comments in the sidebar** from the command palette or note menu. The 
 
 Whole-note threads come first, then passages in reading order, then passages Orbit couldn’t find. Each row shows the opening words, the passage, the latest comment, its author and time. Switch lists with the counts for **Open**, **Not sent yet**, **Resolved** and **Deleted**. Empty groups stay hidden, as does the switcher if only open threads are listed.
 
-Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads. A margin mark or link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
+Open a thread to read or reply. The note scrolls to the passage. Each comment shows its time and author (**Me** until you set a name in [settings](settings.md)). Press any passage at the top to go to it. Press **All threads** or Escape to return. When you revisit a note, its open thread and unfinished reply return. Renaming the note preserves its threads.
+
+A mark or link opens the thread in the sidebar if visible, otherwise in the margin if available. If neither can show it, Orbit opens a dialog. **Comment on the selection or the note** also shows the thread list there.
 
 Press `/` to search comments, passages and note names. Under **More**, filter by status, **Mine**, **With agents** or **Passage not found**. When filters are on, a chip above the list shows the active conditions; removing it clears them. When no thread fits, the list says which condition hides how many threads, with a **Clear the filter** button to reset them all.
 
@@ -39,7 +41,7 @@ Open the thread and type in **Write a reply**. When you focus the reply box, its
 
 For a task, project, decision or review, open **Comments** beside the count. In a thread, press the passage count beside the comment count to see all passages. In the note margin, choose **More**, then **Show resolved threads too**. Remove **With resolved** to hide them again.
 
-In a comment’s menu, choose **Copy as Markdown**. If you can share the comment and create tasks, **Make a task of it** starts a [new task](tasks.md). See the [comment reference](../reference/comment.md) for changing your own words or adding and withdrawing a reaction.
+In a comment’s menu, choose **Copy as Markdown**. If you can share the comment and create tasks, **Make a task of it** starts a [new task](tasks.md).
 
 In a comment dialog on a phone, the keyboard opens with the end of the last comment above the reply box. Scroll up to read earlier comments. Tap the shortened title to see the full title, or scroll to the end for **Resolve** and **More**.
 

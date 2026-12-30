@@ -26,9 +26,11 @@ To change your mind later, press **Decide again** at the top, pick an option, an
 
 ## Correct it, or ask anew
 
-In a personal workspace, edit the question or options when a typo needs fixing or pros and cons change while the decision still stands; removing a chosen option is refused. In a shared workspace, once others have been asked to weigh in or an outcome is in, only pros and cons points can still be added: the question, options, reason and deadline stay locked until someone who can reopen it presses **Decide again**. When you want a different outcome, press **Decide again** first.
+In a personal workspace, you can correct the wording without changing the outcome, but you can’t remove the chosen option. Edit the question at the top or choose **Add details**, then **Edit options and points**, to revise an option or its pros and cons. Press **Remove link** beside an earlier decision to unlink it.
 
-Press **Add details**, then **Edit options and points**, to reword an option or update its points, edit the question at the top, or press **Remove link** beside an earlier decision. In a shared workspace, points can still be added while the other fields are locked. An agent can't edit a decided question until you press **Decide again**.
+In a team workspace, while voting is open, the person managing the decision can still move the deadline or choose **Change the question or options**. If people have already responded, **Only a correction** keeps their choices. **A new question** asks them to choose again. Adding or removing options always requires a new response.
+
+In a team workspace, once the result is in, the question, options, reason and deadline stay locked until the person managing the decision presses **Decide again**. They can still edit the background and the points for or against an option. An agent can’t change a settled answer.
 
 ## Look at it again
 

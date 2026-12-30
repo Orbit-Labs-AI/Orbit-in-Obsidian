@@ -64,4 +64,4 @@ Under **Writing and export**, **Replace built-in PDF export** is on by default o
 
 - If Obsidian’s PDF dialog opens, find **Replace built-in PDF export** in [settings](settings.md#say-what-is-wrong-or-find-a-setting) and turn it on.
 - For missing characters or unexpected styling, check the [font and print settings](#set-the-page).
-- If wide tables or code lines still clip, check that **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks** are still on (they start on by default), then switch **Portrait** to **Landscape** (or choose **One long page** on a computer PDF), or lower the **Size on paper** scale.
+- If wide tables or code lines still clip, check that **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks** are still on (the default). Switch from **Portrait** to **Landscape**, or choose **One long page** on a computer. To shrink the content, choose **Set a scale** under **Size on paper** and lower **Scale**.

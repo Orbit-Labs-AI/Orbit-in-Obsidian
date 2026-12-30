@@ -6,7 +6,7 @@ Paste an address on an empty line for a preview card, or within a sentence for a
 
 ## Make a card
 
-Place the cursor on a standalone link and run **Turn a link into a card or back**. X posts need only the address. For other links, set the link title as in `[Field guide](https://example.org/guide "card")`. To include named links without that title, enable **Turn named links into cards**.
+Place the cursor on a standalone link and run **Turn a link into a card or back**. A bare X post address becomes a card automatically. **Turn named links into cards** applies only to named links to X posts. For other sites, use the link title `"card"`, as in `[Field guide](https://example.org/guide "card")`.
 
 Use `"nocard"` instead for a plain link. Links in code, math, Markdown comments and properties also stay plain.
 
@@ -28,7 +28,7 @@ Point at a card on a computer, or press and hold or tap its menu on a phone or t
 
 In **Writing and export**, set **Paste links as cards** and **Fetch link cards online**. Open **Advanced settings**:
 
-- Under **Link card appearance**, choose placement, density, width, media height, alignment, colors and date format. **What cards of X posts show** has eight switches. Colors and online fetching apply to this device.
+- Under **Link card appearance**, choose placement, density, default width, maximum media height, alignment, colors and date format. **What cards of X posts show** has eight switches. Default width, maximum media height, color scheme and online fetching apply only to this device.
 - Under **Link card loading and cache**, choose **Open** beside **How link cards look** to preview changes. Once cards are cached, **Clear** appears beside **Link cards kept on this device**.
 
 ## When a card stays empty
