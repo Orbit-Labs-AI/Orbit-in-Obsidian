@@ -196,6 +196,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     };
     const asks: AskingField = {
       source: published ? sending => teamTurnOf(stay.me, sending) : turnOf,
+      byMessage: !published && stay.workspace.kind === "team",
       busy: () => made?.state === "sending" || made?.state === "asking",
       about: () => published ? [] : [...always.peek(), ...along.sendable.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
       otherwise: own,
@@ -218,7 +219,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       return () => { ask = null; own.end(); };
     });
     const currentMade = made = service(end).composer(element, {
-      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(starting(now) ? words.hint : words.on), sendLabel: say(published ? words.teamSend : words.send), sendSign: true,
+      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, asksAgents: asks.byMessage ? "message" : false, label: say(words.field), hint: say(starting(now) ? words.hint : words.on), sendLabel: say(published ? words.teamSend : words.send), sendSign: true,
       note: () => { if (published) return ""; const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
@@ -282,6 +283,12 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     id: turn.turn, at: turn.$.made.at, author: { kind: "agent", name: say(turn.whole ? words.agent : words.part) }, body: body(turn), actions: readOnly.value ? [] : usesOf(turn),
     block: readOnly.value ? [] : [
       ...question ? standing(question, askedOn.value.get(question.turn), turn.turn) : [],
+      turn.whole && turn.$.private && stay.workspace.kind === "team" && h(Native, { key: "proposal", mount: (element: HTMLElement, own: Life) => {
+        own.effect(() => {
+          const answer = texts.known.value.get(turn.turn);
+          if (answer?.includes("@{")) return box.value?.under(turn.turn, element, answer);
+        });
+      } }),
       ...turn.request ? belows.value.toSorted((a, b) => a.data.order - b.data.order).map(item => drawn(item, turn.request!, { request: turn.request! }, words.noBelow)) : [],
     ],
   });

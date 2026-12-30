@@ -8,7 +8,7 @@ import { diagramFitWidth, diagramFullSizeButton, diagramModule, diagramOrbitThem
 import type { Clipboard } from "../contracts/services.ts";
 import { Refusal, type Language, type Orbit } from "../kernel/index.ts";
 import { createDiagramChecker } from "../shared/diagram/check.ts";
-import type { FolderNode, FolderVaultLike, SplitViewLike } from "../shared/diagram/folder-map.ts";
+import type { FolderVaultLike, SplitViewLike } from "../shared/diagram/folder-map.ts";
 import { detectHeatmapSource } from "../shared/diagram/heatmap.ts";
 import { isPeleEngine, peleCacheKey, peleErrorDetails, probePele, watchPeleGlobal, wrapPeleGlobal, type PeleEngine, type PeleHandle, type PeleProbe, type PeleRenderResult } from "../shared/diagram/pele.ts";
 import { ByteLruCache, isolateSvgIds } from "../shared/diagram/svg.ts";
@@ -415,20 +415,14 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     parseSvgNode, decorate, syncTools, tellWrong, watchDocument, releaseObservers: cleanupObservers, updateMermaid,
     ...(options.getSplit ? { getSplit: options.getSplit } : {}),
   });
-  const filterFolderNode = (node: FolderNode, allow: (path: string) => boolean): FolderNode => ({
-    name: node.name,
-    path: node.path,
-    ...(node.children ? { children: node.children.filter(c => !Array.isArray(c.children) || allow(c.path)).map(c => Array.isArray(c.children) ? filterFolderNode(c, allow) : c) } : {}),
-  });
   const filteredVault = (canSee: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean }): FolderVaultLike => {
     const base = live.vault();
     return {
-      name: base.name,
-      root: base.root ? filterFolderNode(base.root, canSee.list) : null,
+      ...base,
+      canList: canSee.list,
       get(path) {
         const found = base.get(path);
-        if (!found || !Array.isArray(found.children)) return null;
-        return canSee.get(found.path) ? filterFolderNode(found, canSee.list) : null;
+        return found && Array.isArray(found.children) && canSee.get(found.path) ? found : null;
       },
     };
   };
@@ -493,7 +487,11 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       return (checkQueue = checkQueue.then(run, run));
     },
     mountHeatmap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); live.mountHeatmap(el, source, signal); },
-    mountFolderMap(el, source, signal) { if (signal.aborted || unloaded || !active) return; pruneDisconnected(el.ownerDocument); live.mountFolderMap(el, source, signal); },
+    mountFolderMap(el, source, signal, show) {
+      if (signal.aborted || unloaded || !active) return;
+      pruneDisconnected(el.ownerDocument);
+      live.mountFolderMap(el, source, signal, () => filteredVault({ list: show, get: show }));
+    },
   };
 
   function start(): void {

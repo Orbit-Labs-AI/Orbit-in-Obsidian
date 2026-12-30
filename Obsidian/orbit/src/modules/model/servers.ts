@@ -19,7 +19,8 @@ function addressFrom(typed: string): string {
   if (typeof place === "string") throw new Refusal(place, createServer.refuses[place]!);
   return place.address;
 }
-function nameIn(rows: Server[], wanted: string, own?: string): string {
+function nameIn(rows: Server[], address: string, typed?: string, own?: string): string {
+  const wanted = typed?.trim() || nameFor(address);
   const taken = new Set(rows.filter(({ key }) => key !== own).map(({ name }) => name));
   let name = wanted;
   for (let n = 2; taken.has(name); n += 1) name = `${wanted.slice(0, 56)} ${n}`;
@@ -69,12 +70,12 @@ export function serverOperations(context: Context, { keys, accounts }: Ring) {
       if (context.use(surroundings).form !== "computer") throw new Refusal("not-on-phone", createServer.refuses["not-on-phone"]);
       if (owned(tx).length >= MOST) throw new Refusal("too-many", createServer.refuses["too-many"]);
       const address = addressFrom(typed);
-      return { server: tx.create(servers, { name: nameIn(owned(tx), name?.trim() || nameFor(address)), address, keyed: keyed ?? false, revision: 1, models: [] }) };
+      return { server: tx.create(servers, { name: nameIn(owned(tx), address, name), address, keyed: keyed ?? false, revision: 1, models: [] }) };
     },
     updateServer(tx: Tx, { server, name, address: typed, keyed, models }: Of<typeof updateServer.input>) {
       const row = at(tx, server), address = typed ? addressFrom(typed) : row.address, needs = keyed ?? row.keyed;
       tx.change(servers, server, {
-        address, keyed: needs, ...(name?.trim() && { name: nameIn(owned(tx), name.trim(), server) }), ...(models && { models }),
+        address, keyed: needs, ...(name !== undefined && { name: nameIn(owned(tx), address, name, server) }), ...(models && { models }),
         ...((address !== row.address || needs !== row.keyed) && { revision: row.revision + 1, checked: null, trouble: null }),
       });
     },

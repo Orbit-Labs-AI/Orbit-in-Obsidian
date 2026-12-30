@@ -7,8 +7,10 @@ import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode, type TriggerFound } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { askAgents, mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
-import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
+import { askAgents, mentionModule, putAwayRequest, sendings, TRIGGER, type Asker, type Choice, type Send } from "../../../src/contracts/mention.ts";
+import { offer, Refusal, type Gesture, type Point, type Stay } from "../../../src/kernel/index.ts";
+import { noteCalls } from "../../../src/modules/mention/note-calls.ts";
+import { Waiting } from "../../../src/modules/mention/waiting.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -563,8 +565,54 @@ test("a second pane of the note shows no box while the question stands in the fi
   stop();
 });
 
+test("an opened comment needs no second note button; a missing thread still offers Open", { tags: ["mention.ask-here"] }, async t => {
+  for (const missing of [false, true]) {
+    const ui = domHost();
+    t.after(() => ui.dispose());
+    const text = () => ASK, pane = "note", me = "Bob", file = "file:table";
+    const picked = { target: { to: "agent", person: "Alice", agent: "alphaino" }, ask: true,
+      wish: { at: { device: "desk", key: "key" }, model: null, thinking: null } } satisfies Choice;
+    const pick = { id: "remote", text: NAME, trigger: TRIGGER, value: JSON.stringify(picked), from: 0, to: NAME.length };
+    const opened: string[] = [];
+    const stay = { me, workspace: { kind: "team" }, async call(op: { id: string }, input: { thread: string }) {
+      if (op.id === "comment.create") return;
+      assert.equal(op.id, "comment.open");
+      opened.push(input.thread);
+      if (missing && opened.length === 1) throw new Error("missing thread");
+      return { out: { shown: "here" } };
+    } } as unknown as Stay;
+    const calls = noteCalls(stay, { host: ui.host, here: ui.ground, notes: { text } } as unknown as Screens, state([]), () => ({ privacy: () => "shared", keyOf: () => file }));
+    const waiting = new Waiting({
+      calls, me, host: ui.host, signal: new AbortController().signal, now: () => 0, press: () => ({} as Gesture),
+      read: async () => ({ version: "v1", text: ASK }), fileOf: async () => file,
+      after: (_, __, run) => run(), forget() {}, left: () => () => {}, lines: () => null, look() {}, lacks: () => false,
+      draw: () => assert.fail("not a local request"), setUp: () => assert.fail(), putAway: async () => assert.fail(), report: error => { throw error; },
+    });
+    waiting.by({ terms: () => new Map(), send: async (from: Send) => {
+      await from.leave();
+      return { asked: [], open: [] };
+    } } as unknown as Asker);
+    let panels: readonly NotePanelSpec[] = [];
+    t.after(waiting.panels.watch({ pane, note: NOTE, mode: "live", text, set: next => { panels = next; } }));
+    const here = { pane, note: NOTE, text, paragraph: { from: 0, to: ASK.length, text: ASK }, picks: [pick], refresh() {} };
+    waiting.code.onPicks({ ...here, where: "note", why: "picked" });
+    waiting.code.waiting({ ...here, pick });
+    const ask = () => waiting.code.act({ ...here, event: new Event("click"), how: "button", at: 0 });
+    await ask();
+    await ask();
+    ui.flushFrames();
+    assert.equal(opened.length, 1);
+    assert.equal(panels.length, 0, "the thread or its fallback is the only route");
+    const action = [...ui.win.document.querySelectorAll("button")].find(node => node.textContent === "Open");
+    assert.equal(!!action, missing);
+    if (missing) {
+      action!.click();
+      assert.deepEqual(opened, [opened[0], opened[0]]);
+    }
+  }
+});
+
 test("a pane that was closed is let go: nothing calls it any more, and no refresh is left", { tags: ["mention.ask-here"] }, async () => {
-  const { Waiting } = await import("../../../src/modules/mention/waiting.ts");
   const note = await new Open().open(), set: number[] = [], timers = new Map<string, () => void>(), pick = await note.pick();
   const followed = new Set<string>(), language = state<"en" | "zh">("en");
   const waiting = new Waiting({
