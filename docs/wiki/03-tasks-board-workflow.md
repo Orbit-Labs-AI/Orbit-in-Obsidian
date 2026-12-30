@@ -14,7 +14,7 @@ Why is the report still waiting when the tables are ready? Open the [board](#the
 
 ## The modules of this chapter
 
-| Module | What it does | Optional | Guide |
+| Module | What it does | Can you turn it off? | Guide |
 | --- | --- | --- | --- |
 | [Tasks (`task`)](#tasks-task) | Tracks status, dates, assignees, subtasks and prerequisites. | Yes | [Keep track of tasks](../guide/tasks.md) |
 | [The page of an item (`detail`)](#the-page-of-an-item-detail) | Opens a task, decision or review with its discussion and history. | Yes | [Keep track of tasks](../guide/tasks.md) |
@@ -64,17 +64,31 @@ Accepting the tables closes a task. Approving the report covers a particular ver
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Open a task from the board, its source note or the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it needs your attention. In a team, a shield means Orbit could not verify the [device that wrote the task](02-sync-history-security.md#identity-identity).
+### Create and edit a task
 
-Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
+Choose **New task** and enter a title. The task is due in seven days unless you set another date. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
 
-A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. In **Subtasks**, use **Split into subtasks** to enter new titles or move selected unfinished checklist items out of the description. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
+Open a task from the board or its source note, or from the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it needs your attention. In a team, a shield means Orbit could not verify the [device that wrote the task](02-sync-history-security.md#identity-identity).
 
-Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin. To apply an untick or a separate title change, place the cursor on the line and choose **Review changes to a task line**. To track the whole note instead, choose **Make the whole note a task**. Both commands are in the editor menu and command palette.
+### Subtasks and prerequisites
+
+A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. In **Subtasks**, use **Split into subtasks** to enter new titles or move selected unfinished checklist items out of the description.
+
+Under **Prerequisites**, name what has to be finished first: a task, a decision, a review or a pull request. The prerequisites of a parent also apply to its subtasks. As long as one is open, Orbit marks the dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
+
+### Tasks in a note
+
+Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. To track the whole note instead, choose **Make the whole note a task**.
+
+Orbit adds the task ID to the checkbox line and from then on updates only that line, preserving the surrounding text, line endings and block IDs. Ticking the box submits the task, together with a title you changed at the same time. It never accepts or reopens the task. To apply an untick or a separate title change, place the cursor on the line and choose **Review changes to a task line** in the editor menu or command palette. Recurring checkboxes stay under the control of the Tasks plugin.
+
+### From start to acceptance
 
 A task can move from **Backlog** to **Todo** to **In progress**. With **Submit for acceptance**, the person or agent doing the work can include a report. When the status changes to **Awaiting acceptance**, Orbit stops reminding the worker and notifies the person who can accept.
 
 Choose **Accept** after checking the work, or **Send back** with a reason. Orbit checks the versions you saw and stops if there are open subtasks you have not accounted for. Only a person can accept a submission, finish an open task directly with **Done**, or reopen accepted work.
+
+### Repeat, archive and delete
 
 For a repeating task, completing or skipping an occurrence creates the next one. Canceling the task ends the series and sets its status to **Canceled**.
 
@@ -102,7 +116,7 @@ Only a person can change the acceptor, confirm edits from a note or finish the t
 
 Tasks, decisions and reviews share a dialog. Read the title and description, then expand **Facts**, **Everything else** or **History** as needed. **Previous** and **Next** follow the order of the list you opened.
 
-Leaving a title or description saves it. Unsent comments and unfinished new items stay as drafts on this device. After you close the dialog, a notice offers to resume the draft for at least ten seconds. The draft lasts beyond the notice.
+A title or description is saved when you leave the field. Unsent comments and unfinished new items stay as drafts on this device. After you close the dialog, a notice offers to resume the draft; the draft remains when the notice is gone.
 
 With enough space, **Open beside** displays two items side by side. **Hold at the side** keeps the details in the Obsidian sidebar until you switch back. On a phone the second item replaces the first, with a way back, and the sidebar opens as a drawer.
 
@@ -193,21 +207,42 @@ See the [graph reference](../reference/graph.md).
 </p>
 <!-- markdownlint-enable MD033 -->
 
-A decision keeps the question, background, options and their pros and cons, the tasks waiting on it and the eventual outcome. You can answer it in a note and copy the block to other notes.
+A decision keeps the question, background, options and their pros and cons, the tasks waiting on it and the eventual outcome. You can answer it in a note and copy the block to other notes. In a team, a decision usually takes this course:
+
+```mermaid
+flowchart LR
+    A[Draft] -->|Start the vote| B[Voting]
+    B -->|Deadline| C[Counting]
+    B -->|Too few voters after three extensions| E[Waiting for the owner]
+    C -->|An option has enough votes| F[Decided]
+    C -->|Tie| D[Tie-breaker or owner decides]
+    D --> F
+    E --> F
+    F -->|Follow-up tasks applied| G[Carried out]
+    F -->|Another decision takes its place| H[Replaced]
+```
+
+### Vote
 
 Choose **New decision** to start a draft. In a team, the owner or a maintainer can choose **Start the vote** once there are at least two options. For a quick vote, type `/decision` and enter the question and at least two options, one per line. A quick team vote opens immediately.
 
 All members may vote unless you specify voters. **Minimum voters** sets how many people must vote; **What it takes** sets how many votes an option needs. Select an option to vote and select it again to remove that choice. Only a person can cast their own ballot.
 
-Orbit checks that each ballot came from the voter and counts votes cast before the deadline even if they arrive later. If too few people voted, including none, the vote extends by three days, up to three times. Then the owner decides. After a two-minute counting period, the designated person breaks a tie. If no one is designated, the owner decides.
+Orbit checks that each ballot came from the voter and counts votes cast before the deadline even if they arrive later. If too few people voted, or nobody did, the vote is extended by three days, up to three times. Then the owner decides. After the deadline, Orbit leaves two minutes for late ballots to be counted. In a tie, the designated person decides or, if nobody is designated, the owner.
 
-When it’s your turn to decide, choose **Save privately** to keep your answer, reason and proposed task changes without voting or changing any tasks. Reopen the decision to revise the suggestion. It no longer appears if the question or counted ballots change.
+### Decide and carry out
+
+When it’s your turn to decide, choose **Save privately** to keep your answer, reason and proposed task changes without voting or changing any tasks. Reopen the decision to revise the suggestion. It no longer appears if the question or the counted ballots change.
 
 Choose an outcome, add a reason if useful and press **Decide**. You can include follow-up tasks in the same action or use **Carry it out** after a vote to create, start, cancel or assign tasks. If you decide and apply the changes together, one undo reverses both.
 
+### Change or revisit a decision
+
 **Correct the wording** keeps existing votes. **Ask anew** changes the question and starts a fresh vote, keeping old ballots in the history. On the **Day to look again**, you can keep the decision, decide again or replace it.
 
-In a team workspace, open decisions appear under **Voting**. Other groups include **Draft**, **Counting**, **Tie**, **Waiting for the owner**, **Decided**, **Replaced** and **Carried out**. Each device calculates the status and outcome from the records it has. If records are missing, the list shows **Waiting for complete records**. In either workspace, decisions due for review within three days or already overdue appear under **Look again**.
+### Find a decision in the list
+
+In a team workspace, open decisions appear under **Voting**. The other groups are **Draft**, **Counting**, **Tie**, **Waiting for the owner**, **Decided**, **Replaced** and **Carried out**. Each device works out the status and outcome from the records it has. If records are missing, the list shows **Waiting for complete records**. In either workspace, decisions whose day to look again is at most three days away or already past appear under **Look again**.
 
 ### Alone
 
@@ -234,6 +269,19 @@ Only people can vote, decide or reopen a decision (`decision.vote`, `decision.co
 
 Reviewers choose **Approve** for the version they see, or **Request changes** with a reason or existing remarks. After editing, the author chooses **Mark revised** to start the next round. **Give back** lets a reviewer decline this round until invited again. The requester can invite someone else or choose **Withdraw review** to stop without losing earlier rounds.
 
+```mermaid
+flowchart LR
+    A[Needs review] -->|Approve| B[Approved]
+    A -->|Request changes| C[Changes requested]
+    C -->|Mark revised| D[Revised, ready for re-review]
+    D -->|Approve| B
+    D -->|Request changes| C
+    B -->|Text edited| E[Approved, changed since]
+    E -->|Approve again| B
+```
+
+A request that was stopped shows **Withdrawn**.
+
 ### Who can sign off
 
 To require particular roles instead of naming reviewers, choose **Sign-off seats** and **Add a seat**. Name the seat and specify how many people must fill it. Select eligible members or a group. Check **Maintainers may fill it too** to include maintainers.
@@ -244,11 +292,11 @@ Agents, former members, the round’s submitter, the person whose agent submitte
 
 ### Which version was approved?
 
-Orbit compares the current note with the reviewed copy, without Git. It keeps the complete text, including properties, up to 2,000,000 UTF-16 code units. For a longer note it keeps the version record without the full text. Changes to properties you exempt in settings leave approval intact. Other edits change the status to **Approved, changed since**.
+Orbit compares the current note with the reviewed copy, without Git. The copy holds the complete text, including properties. For a note of more than two million characters, Orbit records only which version was reviewed, without its text. Changes to properties you exempt in settings leave the approval intact. Other edits change the status to **Approved, changed since**.
 
-If the note or review changes before you respond, Orbit refuses the outdated response. If two devices respond concurrently, both responses stay on record. The one for the newer version takes precedence. For the same version, a request for changes takes precedence over approval.
+If the note or the review changes before you respond, Orbit refuses the outdated response. If two devices respond at the same time, both responses stay on record, and the one for the newer version counts. For the same version, a request for changes counts more than an approval.
 
-The other states are **Needs review**, **Changes requested**, **Revised, ready for re-review**, **Approved** and **Withdrawn**. Renaming a note, even swapping two names, preserves its review. A copy or a new note at the old path needs a separate review.
+Renaming a note, even swapping two names, preserves its review. A copy or a new note at the old path needs a separate review.
 
 ### Alone and on a phone
 
@@ -281,7 +329,7 @@ The calendar uses a task’s due date, or its start date if there is no deadline
 
 Choose **Month** or **Week**, then use **Filter** to choose a project or, in a team, **Mine only**. On a phone, pick a day to see its list and open **More** for filters and **Overdue**. Expand a crowded day or the list of undated tasks. You can create a task on a date or move a task or decision review date by dragging, using the keyboard or choosing from the menu. **Undo** restores the date. Locked items explain why they cannot move. Change a team vote’s deadline in the decision itself.
 
-**My reminders** opens the Inbox with dated items first, or today’s calendar if the Inbox is off. On desktop, an unnumbered bell in the status bar signals unread reminders. Hover for the count.
+**My reminders** opens the Inbox with dated items first, or today’s calendar if the Inbox is off. On desktop, a bell in the status bar signals unread reminders. Hover over it to see how many.
 
 Open tasks trigger reminders starting three days before the deadline, on the due date and daily when overdue. One daily notice names a single item or gives counts by stage. It stays until you open or dismiss it. After sleep, only today’s notice appears. You can turn it off in settings.
 
@@ -305,9 +353,9 @@ A project needs only a name. Open it from the board, a task, a folder menu or a 
 
 Use **Folders** to connect up to fifty confirmed shared folders. Hidden folders, the archive and Orbit’s own folders are excluded. Orbit follows authorized folder moves and renames. Under **GitHub repositories**, you can connect several repositories and specify a branch and publication folder for each.
 
-In a team, the **Lead** or a maintainer can change project membership. Only maintainers can connect folders and repositories. For a team note to be published, a maintainer must have confirmed the source folder and destination repository on a verified device. The same applies to any specified branch and publication folder.
+In a team, the **Lead** or a maintainer can change project membership. Only maintainers can connect folders and repositories. Before a team note can be published, a maintainer must have connected the source folder and the destination repository on a verified device. The same applies to a branch or publication folder, if one is specified.
 
-**Archive** removes the project from pickers and groups. **Delete** puts it in the trash; the documented recovery period is thirty days. Tasks keep their project link. Without a lead, any team member can edit or archive the project and undo the archive. Only maintainers can then appoint a lead, change members, delete the project or restore it from the trash.
+**Archive** removes the project from pickers and groups. **Delete** puts it in the trash, from which it can be restored for thirty days. Tasks keep their project link. Without a lead, any team member can edit or archive the project and undo the archive. Only maintainers can then appoint a lead, change members, delete the project or restore it from the trash.
 
 ### What an agent can do
 
@@ -327,9 +375,9 @@ Use **Connect GitHub** to choose how to sign in. On a phone, use an access token
 
 In **Issues** or **Pull requests**, filter by **Open**, **Closed**, **Merged** or **Draft** where applicable. **Mine** shows items that concern you. Open an item for its description and discussion. In a pull request, expand **Files and checks** to inspect **Files**, **Commits** and **Checks**. Large or binary files may show only their names. **Create task** links a task or opens the one already linked.
 
-**Publish to GitHub** opens a preview of what will leave the vault, what stays and where each file will go. Publish a note from a connected folder as an issue or send it to a branch and open a pull request. Orbit sends only shared notes, attachments and embeds that have not changed since the preview. Orbit flags later edits. **Publish again** updates the same pull request.
+**Publish to GitHub** opens a preview of what will leave the vault, what stays and where each file will go. Publish a note from a connected folder as an issue or send it to a branch and open a pull request. Orbit sends only shared notes, attachments and embeds, and only if they have not changed since the preview. If you edit the note after publishing it, Orbit marks the difference, and **Publish again** updates the same pull request.
 
-Only a person can publish a note, post a comment, review a pull request or merge it. Review applies to the displayed commit. Choose a merge method and confirm. A new push, a different target branch or a closed pull request invalidates merge confirmation. An agent needs your confirmation each time it closes an item, adds a label or resolves a discussion on a line.
+Only a person can publish a note, post a comment, review a pull request or merge it. A review applies to the commit that is displayed. To merge, choose a method and confirm. If somebody pushes again, changes the target branch or closes the pull request, you have to confirm anew. An agent needs your confirmation each time it closes an item, adds a label or resolves a discussion on a line.
 
 ### What an agent can do
 
@@ -350,7 +398,7 @@ See the [GitHub reference](../reference/forge.md) and [Put a note on GitHub](../
 
 **Add an automation** starts from an example and leaves the rule off. A new task is the only trigger for these local automations. Check the instructions, model and account before choosing **Turn on**: each request may cost money. Use an API model or your own server; Pi subscriptions are not supported. Only you can enable the automation on this device. Changing the instructions, model or account turns it off.
 
-Each automation sends at most one request per event, even after a restart, and at most twenty in any 24 hours. It skips events older than a day, private or undone actions and actions by agents or automations. **What automations did** shows **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. A handoff confirms delivery, not completion.
+Each automation sends at most one request per event, even after a restart, and at most twenty in any 24 hours. It ignores events older than a day, private or undone actions, and whatever agents or other automations do. **What automations did** shows **Waiting to start**, **Handed to the agent** or **Didn’t run**, with the reason. “Handed to the agent” means that the request has arrived; the work itself may not be finished.
 
 ### Project templates and messages
 
@@ -383,17 +431,19 @@ Agents cannot approve or send back a step, grant an exception or use one. The gu
 
 Open **Metric pages** from the page menu to arrange several questions on one page. Orbit saves the questions and layout and recalculates the answers when you open it. Personal pages stay on this device. Only maintainers can share a page with the workspace.
 
-**What counts** shows the definitions that both you and your agent use. Each includes names in both languages, version, unit, how to combine or break down the figures, data sources and visibility. **Explain** shows the formula, definition version, numerator, denominator and missing data.
+### What a figure means
 
-A metric query returns a number only for a known value. It distinguishes an empty denominator, incomplete data with bounds, a disabled source module and an unknown value. None counts as zero. Days without data are marked missing and estimates are labeled **Estimated**.
+**What counts** shows the definitions that you and your agent both use: what is counted, in which unit, from which data, how the figures can be combined or broken down, and who may see them. **Explain** shows how one figure came about, with its formula, the numbers that went into it and the data that is missing.
 
-**Forecast** uses the daily work completed over the last 28 or 56 days. P50 and P85 are dates by which 50% and 85% of the simulations finish, respectively. They are estimates, not deadlines. Without a day of completed work, there is no forecast.
+Orbit gives a number only if it is known. If nothing could be counted, the data is incomplete, the module it comes from is off or the value is unknown, Orbit says which of these it is and never shows a zero instead. For incomplete data it states the possible range. Days without data are marked as missing, and estimates are labeled **Estimated**.
+
+**Forecast** simulates the remaining work, using how much was completed on each of the last 28 or 56 days. P50 and P85 are the dates by which 50% and 85% of the simulations finish. They are estimates, not deadlines. If no work was completed on any of these days, there is no forecast.
 
 **Words** separates your typing from agent writing, external changes and bulk edits. **Activity score** combines writing, work outside the editor, checks, tasks and rhythm. It shows each component’s weight, daily limit and points.
 
 ### Alone and in a team
 
-In a personal workspace you see figures for yourself and your agents. In a team, switch between **Everyone** and **Me**. Viewing another member’s figures is off by default and requires team permission. Metric queries are more restrictive: you can request only your own figures or team totals, and totals require at least four eligible people.
+In a personal workspace you see figures for yourself and your agents. In a team, switch between **Everyone** and **Me**. Viewing another member’s figures is off by default and requires team permission. Queries for a single metric go less far: they return only your own figures or team totals, and totals only if at least four people can be counted.
 
 Without Git, counts come from this device. A computer with Git can count your commits and sync the results with other records.
 

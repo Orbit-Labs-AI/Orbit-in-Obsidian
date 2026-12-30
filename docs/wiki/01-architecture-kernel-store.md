@@ -33,7 +33,7 @@ Notes and attachments remain ordinary files. Orbit keeps its records in `Orbit-O
 | --- | --- |
 | Shared records: tasks, comments, decisions, settings and the rest | `Orbit-Ob/log/` |
 | Private records | `Orbit-Ob/private/log/` |
-| Private attachments | `Orbit-Ob/private/files/<sha256>.bin` |
+| Private attachments | `Orbit-Ob/private/files/` |
 | Generated readable task copy | `Orbit-Ob/Tasks.md` |
 | Generated folder guide | `Orbit-Ob/README.md` |
 | Plugin program files | `.obsidian/plugins/orbit/` |
@@ -87,23 +87,25 @@ What if you also marked the task done on another device while offline? When the 
 
 ## Runtime (`runtime`)
 
-The runtime starts modules in dependency order. In **Features**, a module that cannot start names the missing dependency or explains the failure. A view that opens too early waits for storage or a required module before allowing writes. Other tabs remain usable.
+The runtime starts each module after the modules it depends on. If one cannot start, **Features** names the missing dependency or explains the failure. A view that opens during startup accepts changes only once the store and the modules it needs are ready. Other tabs remain usable.
 
 ### Starting and waiting
 
-Orbit registers commands and views immediately and defers heavier work until the window layout is ready. It unpacks an embedded worker on first use, even on phones without native gzip streams. On quit, save hooks run and Orbit waits up to 3 seconds for queued store writes.
+Orbit registers its commands and views at once and leaves heavier work until the window layout is ready. Background workers load the first time they are needed, on phones too. When you quit, Orbit runs the registered save steps and waits a few seconds for queued writes to finish.
 
-Before use, Orbit checks whether local storage and each module are starting, ready, failed or stopped. Each service has one provider. Orbit rejects duplicate registrations, keeps a replacement when its predecessor closes and ignores late contributions from replaced providers or to closed subscribers. Declarations are available immediately; later updates arrive on the next frame.
+The local store and every module are always in one of four states: starting, ready, failed or stopped. Each service has exactly one provider, and Orbit rejects a second registration. When a module is replaced, closing the old instance does not affect the new one, and anything the old one still sends is ignored. A declared service or contribution is available at once; later updates arrive with the next frame.
 
 ### Switching a module off
 
-A switch can apply to this device, your account or the team. Disabling a module stops its work but keeps its records readable. The message lists dependent modules that also stopped. **Undo** turns them back on.
+A switch can apply to this device, your account or the team. Switching a module off stops its work but keeps its records readable. The message lists the modules that depend on it and stopped as well. **Undo** turns them all back on.
 
-Personal and team workspaces use the same file list, comments, text width controls and projects. Personal workspaces hide team members, sign-in and administration. If Orbit detects team records or cannot read the store, it treats the workspace as a team workspace. If team files arrive during personal use, Orbit pauses vault writes and restarts in that workspace, preserving local drafts.
+### Personal or team workspace
+
+Both kinds of workspace use the same file list, comments, text width controls and projects. A personal workspace shows no team members, sign-in or administration. If Orbit finds team records or cannot read the store, it treats the workspace as a team workspace. If team files arrive while you work alone, Orbit pauses writing to the vault, keeps local drafts and restarts as a team workspace.
 
 ### What an agent can do
 
-Agents can switch ordinary modules with undo. Only a person can switch protection or agent modules. See the [runtime reference](../reference/runtime.md).
+An agent can switch ordinary modules on or off, and the change can be undone. Only a person can switch the protection and agent modules. See the [runtime reference](../reference/runtime.md).
 
 | Purpose | Operations |
 | --- | --- |
@@ -111,25 +113,25 @@ Agents can switch ordinary modules with undo. Only a person can switch protectio
 
 ## Operations (`ops`)
 
-The operations registry applies the same checks to calls from the interface, commands, tools and agents. You see the result when an action offers **Undo** or Orbit explains why it could not proceed.
+Whether you press a button, run a command or ask an agent, the operations registry applies the same checks. You notice it when an action offers **Undo** or when Orbit explains why it could not proceed.
 
 ### How a call is checked
 
-Each operation declares its inputs, required rights and affected records. Orbit keeps callers' reads separate and rejects unknown fields. It checks availability before displaying a button and again when you press it. An action may be ready, ready with a warning or unavailable. A refusal includes a stable code, bilingual message and structured details.
+Each operation declares its inputs, the rights it requires and the records it affects. Orbit rejects undeclared fields and keeps what one caller has read separate from the others. It checks whether an action is available before showing its button and again when you press it. An action may be ready, ready with a warning or unavailable. A refusal carries a fixed code, a message in both languages and structured details.
 
-If a write needs confirmation, the preview fixes exactly what you can approve. It is valid only on this device, in this Obsidian session and for this run, for at most 1 hour. A missing, expired or altered plan returns `plan-changed`. A creation plan works once, even if the record is later deleted.
+If a write needs confirmation, you approve exactly the plan shown in the preview. The plan is valid for at most 1 hour, only for this run, on this device and in this Obsidian session. If it is missing, expired or changed, Orbit returns `plan-changed`. A plan that creates a record works once, even if that record is deleted later.
 
-Agents' proposals wait in the question list. You can approve up to 50 at once. Orbit checks each plan separately and logs each approval.
+Plans proposed by agents wait in the list of questions. You can approve up to 50 at once; Orbit still checks and logs each one separately.
 
-For audited writes, Orbit records who started and finished each call. Every change, record and event from an agent identifies the agent. Reusing a request key does not repeat the change. After an interruption, Orbit checks the log before reporting a missing or uncertain result.
+For audited writes, Orbit records who started each call and who finished it. Every change, record and event from an agent names the agent. Retrying with the same request key does not repeat the change. After an interruption, Orbit checks the log before it reports that a result is missing or uncertain.
 
-Answers intended for sharing omit private records and their counts, approvals and receipts. Orbit explains the omissions on this device. Once a run reads private data, it can no longer call external services or write outside private records and notes readable only by the same person.
+An answer meant for other people leaves out private records along with their counts, approvals and receipts. Orbit explains on this device what was left out. Once a run has read private data, it can no longer call external services, and it can write only to private records and to notes that the same person alone can read.
 
 ### What Undo keeps
 
-Orbit rechecks access and uses an operation available in this workspace. It preserves and reports fields changed since, skips missing records and protects new replies and threads. Permanent erasure cannot be undone. You can undo your agent's work; an agent can undo only its own.
+Undo checks your rights again and uses only operations available in this workspace. A field that somebody has changed since keeps its new value, and Orbit tells you so. Records that no longer exist are skipped, and new replies and threads stay. You can undo your agent's work; an agent can undo only its own. Erasing for good cannot be undone.
 
-In a personal workspace, Orbit checks local protection rules and the authority you explicitly gave the agent. Imported receipts for changes by maintainers stay readable without team controls.
+In a personal workspace, Orbit checks the local protection rules and the rights you explicitly gave the agent. Imported receipts for changes that a maintainer made on somebody's behalf stay readable, without any team controls.
 
 ### What an agent can do
 
@@ -143,21 +145,21 @@ Parameters, refusal codes and the exact rules of each call are in the [operation
 
 ## Event stream (`events`)
 
-The event stream reports committed changes in the order each device recorded them. A collection declares which events it produces: creation, field edits, state changes, deletion and restoration. Each event identifies the collection, the change and the fields affected.
+The event stream tells modules about committed changes, in the order each device recorded them. A collection declares which events it produces, such as creation, field edits, state changes, deletion and restoration. Each event names the collection, the kind of change and the fields affected.
 
 If a record arrives before a change it depends on, Orbit shows its last consistent state and marks it incomplete until the missing change arrives.
 
-Orbit batches file, record, Git and settings changes. Subscribers can limit notifications to paths with specific prefixes.
+Changes to files, records, Git and settings are reported in batches. A subscriber can ask for certain folders only.
 
 ### What resumes after a restart
 
-Work such as a cleanup or a retry saves its position in the stream and resumes there after a restart or module reload. A live view behaves differently: the board and task blocks subscribe while open, update without polling and stop listening when closed. Reopening a view shows current records without replaying old events.
+Work that has to continue, such as a cleanup or a retry, remembers its position in the stream and resumes there after a restart or module reload. The board and the task blocks in notes listen only while they are open and refresh when an event arrives, without polling. When reopened, they show the current records without replaying old events.
 
 Local and synced changes update views and counters alike. Personal workspaces receive local record and readiness events and updates from enabled sync methods. Team workspaces also receive team status.
 
 ### Signals on this device
 
-Host signals report vault file changes, window size or layout, connectivity, page and theme changes, views closing and operations ending. They stay on this device. Listeners hear about completed operations after the caller gets a reply, without triggering a notification loop.
+Host signals report changes to vault files, window size and layout, connectivity, pages and themes, as well as views closing and operations ending. They never leave this device. Listeners learn that an operation has ended only after its caller has the reply, so a call cannot set off an endless chain of notifications.
 
 Modules subscribe in code. The event stream exposes no operations to agents.
 
@@ -165,63 +167,69 @@ Modules subscribe in code. The event stream exposes no operations to agents.
 
 The scheduler starts background jobs on request, on an event or at a deadline. Sync, backups, reminders, indexing and agent work share limits on Git, network, disk and model use.
 
-### Lanes and keys
+### What runs first
 
-Urgent jobs run first. Other queues limit concurrency and split long jobs into short steps so indexing or exporting does not delay typing, scrolling or reminders. Orbit separates reads from writes, combines redraws with the same key in one frame and defers drawing hidden tabs.
+Urgent jobs run first. The other queues limit how many jobs run at once and split long ones into short steps, so that indexing or exporting does not delay typing, scrolling or reminders. Reads and writes are kept apart. Repeated requests to redraw the same thing are combined in one frame, and a hidden tab is drawn when it becomes visible.
 
-Jobs that share a key run one at a time. Orbit rejects a job that would wait for itself. A job times out after 1 minute without a sign of progress; work that reports progress can continue. A failed job or redraw is reported without stopping unrelated work.
+Jobs that share a key run one at a time, and Orbit rejects a job that would wait for itself. A job that reports no progress for 1 minute times out; one that reports progress may continue. When a job or a redraw fails, Orbit reports it, and unrelated work goes on.
 
-### Alarms and Git
+### Alarms and timed work
 
-Git processes share a queue only when Git sync, backup or history is enabled. Callers can cancel or release their slots. Phones and tablets run no Git processes; see [sync options](02-sync-history-security.md).
+Modules set their alarms at startup and when the device wakes. An alarm set by an agent runs under the agent's name. If a reminder should appear on only one of your devices, the one you used most recently shows it, and another takes over after 10 minutes. Each device remembers which alarms have fired, so none is repeated.
 
-Modules schedule alarms at startup and after wake. An alarm set by an agent runs under its name. If an alarm should run on just one of your devices, another device waits 10 minutes before taking over from a recently active one. Each device remembers which alarms have fired to avoid repeats.
+A module can queue a job or start it at once, run it only once for each key, delay it, set a time for it or repeat it every minute. Switching the module off cancels its jobs and alarms. Agents cannot call the scheduler directly.
 
-Modules can queue work, start it immediately, run it once per key, delay it, schedule it for a specific time or run it every minute. Stopping a module cancels its jobs and alarms. On quit, Orbit waits for pending work but cuts off a stalled startup or shutdown after 5 seconds. Agents cannot call the scheduler directly.
+### Git and quitting
+
+When Git sync, backup or history is enabled, all Git processes share one queue. A caller can leave the queue or give up its place. Phones and tablets run no Git processes; the next chapter describes their [sync options](02-sync-history-security.md).
+
+When you quit, Orbit waits for work in progress. If starting or closing a module stalls, Orbit stops waiting after a few seconds.
 
 ## Host adapter (`host`)
 
-Modules must declare which host services they need to access Obsidian, vault files, windows, the network, processes or keys.
+The host adapter stands between Orbit's modules and everything outside them. A module that needs Obsidian, vault files, windows, the network, processes or keys has to declare it first.
 
 ### The device and its limits
 
-Orbit checks the WebView before loading modules and explains any missing capabilities. Windows of one app share a kernel. A second window trying to open the same local store waits for a browser lock.
+Before loading modules, Orbit checks the WebView, the browser component in which Obsidian runs, and explains any missing capability. Windows of the same app share one kernel. A second window that opens the same local store waits until the first releases it.
 
 ### What survives a crash
 
-Before reading or writing, Orbit checks vault and physical paths for protected folders and routes outside the vault, including symbolic links. Writes to the same path queue up. Orbit stages each file under a hidden name beside its destination and replaces it in one step. If the system cannot flush a folder to disk, Orbit keeps a local recovery copy to check at startup. Other flush errors get one retry before Orbit reports failure.
+Orbit writes each file under a hidden name beside its destination and then replaces the original in one step, so a crash leaves either the old version or the new one. Writes to the same path wait for each other. If the system cannot confirm that a folder has reached the disk, Orbit keeps a local recovery copy to check at the next start. After any other error of this kind it tries once more and then reports the failure.
 
-At startup, Orbit checks local copies of new log files and restores missing files. It replaces a damaged file only if the copy matches the digest in its name. Otherwise it keeps both and reports the problem.
+At startup, Orbit compares new log files with their local copies and restores missing ones. It replaces a damaged file only if the copy is verifiably intact. Otherwise it keeps both and reports the problem.
 
-### Network and requests
+Before every read or write, Orbit also checks where a path really leads. Protected folders and routes out of the vault, including symbolic links, are refused.
 
-Network access and child processes require an enabled feature that uses them. Orbit fetches public HTTPS pages and images without credentials. Computers check each address and redirect. Phones require your approval for each address and explain which checks are unavailable.
+### Network, command line and links
 
-On computers, the command line accepts local JSON requests up to 1 MiB after checking the vault path and staged copy. Orbit publishes the reply by renaming a file outside the vault. If the reply times out, it delays cleanup and checks the original operation for another minute. An unknown result does not mean the write failed. Check before retrying.
+Orbit uses the network and starts other programs only for a feature that needs them and is enabled. It fetches public HTTPS pages and images without your sign-in details. On computers, Orbit checks each address and every redirect. On phones, you approve each address, and Orbit tells you which checks are unavailable.
+
+On computers, the command line sends Orbit JSON requests of up to 1 MiB, once it has checked that they are meant for this vault. If the reply does not arrive in time, it keeps asking about the original operation for another minute. An unknown result does not mean that the write failed, so check before you retry.
 
 Links beginning with `obsidian://orbit` open only declared read-only views and items in the named vault. Earlier `obsidian://orbit-board` links to tasks, decisions, choices, review notes and panels still work.
 
 ### What stays on this device
 
-Outside the vault, Obsidian keeps the device and author IDs, device key, local caches, recovery copies and a snapshot of the records. The snapshot lets a tab open before Orbit scans new logs. Unsent drafts are saved as you type, by account and target. Model keys go in Obsidian's secret storage. None of these local copies sync.
+Outside the vault, Obsidian keeps the device and author IDs, the device key, local caches, recovery copies and a snapshot of the records. The snapshot lets a tab open before Orbit has read the new logs. Unsent drafts are saved as you type, separately for each account and each place you write in. Model keys go into Obsidian's secret storage. None of this is synced.
 
-In a team workspace, private writes wait until Git confirms the private folder is ignored, untracked and absent from history. Agents use host services only through declared operations.
+In a team workspace, Orbit writes private content only after Git confirms that the private folder is ignored, untracked and absent from the history. Agents use host services only through declared operations.
 
 ## Store and records (`store`)
 
-The store groups tasks, comments, decisions, reviews, settings and anchors into collections. Each collection declares its owner, storage location, merge rule and retention period. Under **Maintenance**, open **Store items needing attention** to check the records.
+The store keeps tasks, comments, decisions, reviews, settings and anchors in collections. Each collection declares which module owns it, where it is stored, how it merges and how long it is kept. To see whether a record needs your attention, open **Store items needing attention** under **Maintenance**.
 
 ### How changes are saved
 
-Each device writes its own log files, identified by device and writing session. Earlier per-plugin device IDs remain aliases. Shared and private records use the same format in [separate folders](#where-orbit-keeps-its-files). Each change records the author, operation, time and a digest of the request.
+Each device writes only to its own log files, so two devices never write to the same file. Device IDs from earlier plugins remain valid as aliases. Shared and private records have the same format and lie in [separate folders](#where-orbit-keeps-its-files). Every change records its author, operation and time, and a fingerprint of the request.
 
-One file can contain several batches. The last line of each batch gives its count and checksum and may include a key ID and device signature. In a team, [Identity](02-sync-history-security.md#identity-identity) checks the signature and device before granting author rights.
+Related edits are checked against the current revision and then saved or rolled back together, as one batch. The last line of a batch states how many changes it holds and carries a checksum; it may also carry a device signature. In a team, [Identity](02-sync-history-security.md#identity-identity) checks the signature and the device before Orbit accepts the author.
 
-Orbit checks revisions, stages related edits and commits or rolls them back together. A batch including its final line must fit within 5,000,000 bytes or the sync method's smaller limit. Orbit splits oversized batches and refuses a single change too large to fit. If it cannot verify a published write, it reports the result as uncertain.
+A batch may hold up to 5 MB, or less if the sync method allows less. Orbit splits a larger batch and refuses a single change that does not fit. If it cannot verify a write that is already on disk, it reports the result as uncertain.
 
 ### When devices disagree
 
-Orbit merges independent changes field by field. In the example below, the new status and tag both apply. The two devices chose different due dates, so Orbit keeps both until someone chooses. Concurrent creations with the same request key produce one record with any competing values available for comparison.
+Orbit merges changes field by field. In the example below, the new status and the new tag both apply. The two devices chose different due dates, so Orbit keeps both until someone chooses. If two devices create a record from the same request, one record results, and any values that differ wait for a choice.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: store-merge -->
@@ -236,17 +244,29 @@ Orbit merges independent changes field by field. In the example below, the new s
 
 ### When a record is missing
 
-A locked file is not empty. Orbit retries after 1 second, increases the interval to at most 5 minutes and tries again on the next file event. Damaged or newer-format records wait separately with the author and reason. Orbit loads them automatically when readable.
+Orbit does not treat a locked file as empty. It tries again at growing intervals and whenever the file changes. Records that are damaged or come from a newer format are set aside with their author and the reason, and load by themselves as soon as they can be read.
 
-**Maintenance** shows whether records are ready, which changes have not arrived, which records were set aside and how close an active log is to its limit. A capacity warning still allows closing decisions and resolving comments. If the device that holds a missing change will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows later changes without the missing ones, and the item stays marked incomplete. An agent needs your approval to do this.
+**Maintenance** shows whether records are ready, which changes have not arrived, which records were set aside and how close an active log is to its limit. Even after a capacity warning you can still close decisions and resolve comments.
+
+If the device that holds a missing change will never sync again, open the affected item, choose **Stop waiting** and confirm. Every device then shows the later changes without the missing ones, and the item stays marked incomplete. An agent needs your approval to do this.
 
 ### Deleting and erasing
 
-Delete moves items to the trash. For a comment or decision, a deletion receipt hides the related records. Removing the receipt restores them. **Erase for good…** appears separately at the end of **More** for eligible records. You cannot undo a completed erasure.
+Deleting moves an item to the trash, from which it can be restored. A deleted comment or decision is only hidden, and restoring it brings back the records that belong to it. **Erase for good…** is a separate choice at the end of **More**, shown only for records that can be erased. A completed erasure cannot be undone.
 
-Only a person can confirm erasure. Shared tasks, comments, threads, quoted passages and mention links require the author or a verified maintainer. In a personal workspace you can erase eligible records of your own. **Preview erasing for good** lists the exact versions, dependent records, attachments, local copies and external locations Orbit cannot reach.
+```mermaid
+flowchart LR
+    A[In use] -->|Delete| B[In the trash]
+    B -->|Restore| A
+    B -->|Schedule erasure of a private chat| C[Waiting for erasure]
+    C -->|Cancel| B
+    C -->|Time is up| D[Erased for good]
+    A -->|Erase for good| D
+```
 
-**Erase for good** records the erasure and rewrites this device's logs, preserving unaffected signatures. It removes unreferenced private attachments and clears copies from local snapshots, drafts, inbox caches, completion reports, indexes, request receipts, saved versions and remembered passage locations. Erasing a comment can also erase its stored quotation, not the note text. The preview identifies quotations that must stay because other items use them or you lack permission.
+Only a person can confirm an erasure. Shared tasks, comments, threads, quoted passages and mention links require the author or a verified maintainer. In a personal workspace you can erase eligible records of your own. **Preview erasing for good** lists the exact versions, dependent records, attachments, local copies and external locations Orbit cannot reach.
+
+**Erase for good** records that the erasure took place and removes the content from this device's logs; signatures it does not concern stay valid. Private attachments that nothing refers to any more are removed. So are the copies in local snapshots, drafts, inbox caches, completion reports, indexes, request receipts, saved versions and remembered passage locations. Erasing a comment can also erase the quotation stored with it, but never the text of the note. The preview names the quotations that stay because other items use them or because you lack permission.
 
 **Scheduled erasures** wait until the undo period ends, at most 30 days. In **Deleted**, choose **Schedule erasure…** on a private chat, review its messages and confirm the 1-hour delay. Before the deadline, open **Store and records** in **Maintenance** and choose **Cancel erasure**. Canceling leaves the chat in Deleted. Undoing the deletion, editing a target or adding a dependent also cancels the scheduled erasure.
 
@@ -264,7 +284,7 @@ Parameters and refusal codes are in the [store reference](../reference/store.md)
 
 ## Archive and delete (`lifecycle`)
 
-In the file menu, **Archive** moves a note out of the way but keeps it readable. **Delete with its tasks…** removes it. **Restore** brings back an archived note or a recoverable deleted file. Each action starts with a preview.
+When a note is no longer needed, its tasks, decisions and attachments should not be left behind. In the file menu, **Archive** moves the note out of the way but keeps it readable, and **Delete with its tasks…** removes it. **Restore** brings back an archived note, or a deleted file of which a copy exists. Each action starts with a preview.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: vault-care -->
@@ -274,15 +294,23 @@ In the file menu, **Archive** moves a note out of the way but keeps it readable.
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Check **Selection**, **Move to** or **Deletion method**, and the tasks and attachments under **What goes with it**. Clear a checkbox to leave an item in place. Links from other notes stay as written. Changes to the file, records, available copies or Obsidian's trash setting invalidate the preview. Orbit checks again before moving each file.
+### What the preview shows
 
-One undo reverses the entire archive action, even for a folder or several files. Orbit merges identically named archive folders and adds a date to conflicting file names. Attachments used only by those notes move with them. You can list, archive or delete unused attachments separately. When possible, Orbit keeps a verified copy of a deleted file on this device for 30 days. Restore uses that copy or the archive record.
+Check **Selection**, **Move to** or **Deletion method**, and the tasks and attachments under **What goes with it**. Clear a checkbox to leave an item in place. Attachments used only by these notes go with them; links from other notes stay as written. If the file, its records, the available copies or Obsidian's trash setting change, you need a new preview. Orbit checks once more before it moves each file.
 
-Orbit records the approved selection before moving anything and records each destination and deletion copy before touching the file. Only the initiating device resumes an interrupted move, without repeating completed steps. A file that cannot move stays pending while the rest proceed.
+### Undo and restore
 
-Orbit checks for files moved, removed or restored outside Orbit, including at startup. **Items and files to decide about** lists records missing their note, interrupted moves, duplicate notes, unused attachments and expired archives for an authorized person to resolve.
+One undo reverses a whole archive action, even for a folder or several files. Archive folders with the same name are merged, and a file name that is already taken gets a date. When possible, Orbit keeps a verified copy of a deleted file on this device for 30 days. **Restore** uses that copy or the archive record.
 
-Under **Archive, trash and attachments**, set **Archive folder**, **Archive retention period** and **Attachment manifests**. A retention period of 0 keeps files without reminders. Personal previews omit team references and report issues only to you. On phones and tablets, restoring files over 20 MB depends on Obsidian's trash setting.
+Orbit writes down your selection before it moves anything, and each destination and deletion copy before it touches the file. If a move is interrupted, the device that started it continues without repeating finished steps. A file that cannot be moved stays pending while the rest proceed.
+
+### Files without an owner
+
+Orbit also notices files that were moved, removed or restored outside Orbit, including while it was closed. **Items and files to decide about** lists records whose note is missing, interrupted moves, duplicate notes, unused attachments and expired archives, for somebody with the right to settle them. Unused attachments can also be listed, archived or deleted separately.
+
+### Settings and limits
+
+Under **Archive, trash and attachments**, set **Archive folder**, **Archive retention period** and **Attachment manifests**. With a retention period of 0, files stay and no reminder appears. In a personal workspace, previews mention no team and problems are reported only to you. On phones and tablets, restoring files over 20 MB depends on Obsidian's trash setting.
 
 ### What an agent can do
 
@@ -297,31 +325,41 @@ Archive, delete and restore need a person's confirmation; an agent may prepare t
 
 ## Migration (`transfer`)
 
-Before starting the kernel, views or writers, Orbit checks for earlier Orbit plugins. If one is enabled or running, the status bar says **Orbit is asleep. Check the switch**. Obsidian Git alone does not trigger this pause. Run **Review legacy plugins** to open **Switch Orbit plugins**.
+Earlier versions of Orbit came as several plugins. Two generations must never write to the same vault at once, so Orbit looks for earlier Orbit plugins before it starts anything else. If one is enabled or running, the status bar says **Orbit is asleep. Check the switch**. Run **Review legacy plugins** to open **Switch Orbit plugins**. Obsidian Git alone does not cause this pause.
+
+```mermaid
+flowchart TD
+    A[Orbit starts] --> B{Earlier Orbit plugin enabled or running?}
+    B -->|Yes| C[Orbit stays asleep]
+    C --> D[Switch Orbit plugins]
+    D -->|Switch and reload| A
+    B -->|No| E[Copy recognized records to the new folder]
+    E --> F[Orbit runs, originals stay as backups]
+```
 
 ### Before the switch
 
-The dialog lists active plugins, existing settings and drafts, and any missing readers or sync requirements. **Switch and reload** requires all readers to be registered, sync to be ready, nothing left to send and the plugin list to stay local. Orbit backs up that list on this device, replaces it in one step and reloads Obsidian. Old plugin folders, settings and shortcuts stay in place.
+The dialog lists the earlier plugins that are active, their settings and drafts, and whatever still stands in the way. **Switch and reload** becomes available when Orbit can read all old records, sync is ready, nothing is waiting to be sent and the plugin list is kept on this device only. Orbit backs up that list on this device, replaces it in one step and reloads Obsidian. The old plugin folders, settings and shortcuts stay in place.
 
-If a list enabling old plugins arrives later, Orbit stops immediately. Neither version runs until you follow the persistent prompt to reload Obsidian.
+If another device later sends a plugin list that enables the old plugins again, Orbit stops at once. Neither version runs until you follow the prompt, which stays on screen, and reload Obsidian.
 
-**Details** maps shortcuts that need manual changes to their new commands and flags conflicts. It lists old settings, layouts, tabs and unsent queues left untouched without displaying their contents.
+**Details** lists the shortcuts you have to change by hand, with their new commands and any conflicts. It also names the old settings, layouts, tabs and unsent queues that were left untouched, without showing what they contain.
 
 ### Importing records and drafts
 
-At startup, Orbit copies recognized records from `Orbit/` to `Orbit-Ob/`, leaving the originals as backups. It skips completed copies, retries deferred files on later starts and identifies both versions of any conflicting file. If no records can be verified, restore a readable copy and reload Orbit.
+At startup, Orbit copies the records it recognizes from `Orbit/` to `Orbit-Ob/` and leaves the originals as backups. Later starts skip finished copies and retry files that had to wait. If two files conflict, Orbit names both versions. If not a single record can be verified, restore a readable copy and reload Orbit.
 
-For a manual import, **Check only** counts old records. **Import records** preserves authors and dates without changing the source. **Stop import** pauses the work; checking again resumes without duplicates. Orbit does not track later edits by old plugins.
+To import by hand, choose **Check only** first; it counts the old records. **Import records** keeps authors and dates and does not change the source. **Stop import** pauses the work, and the next check resumes it without duplicates. Edits made with the old plugins after the import are not carried over.
 
-When team members import the same shared note before syncing, Orbit uses the same key on each device if the path matches and neither copy has a key yet. Existing keys stay in use. Private notes keep separate keys that cannot be inferred from the path.
+Orbit reads old Markdown task lists, quarterly archives, earlier task fields and damaged thread histories one by one. If it cannot read a note, it reports the path, line and reason and keeps the tasks it last read. In **Needs review**, **Reviewed, leave unchanged** dismisses a remark without editing the file.
 
-Orbit reads old Markdown task lists, quarterly archives, earlier task fields and damaged thread histories individually. For an unreadable note it reports the path, line and reason and keeps the last known tasks available. In **Needs review**, **Reviewed, leave unchanged** dismisses a remark without editing the file.
+If several members import the same shared note before syncing, it gets the same file key on every device, provided the path is the same and neither copy has a key yet. Existing keys stay in use. Private notes get separate keys that cannot be guessed from the path.
 
 **Import old drafts on this device** recovers unsent comments, replies and drafts for the current account. It preserves newer text and never sends queued messages. Phones and tablets use Obsidian's own plugin list and receive records by sync from a computer.
 
 ### Before upgrading the record format
 
-Orbit records each device's build and readable format. Only devices confirmed as belonging to a member count. Devices silent for more than 180 days appear separately. A team format upgrade needs a compatible device for each member; a store upgrade also waits for recently active devices. In a personal workspace, device IDs stay local and the team check is hidden.
+Records in a newer format are useless to a device that cannot read them, so Orbit notes the version each device runs and the formats it can read. Only devices confirmed as belonging to a member count, and those silent for more than 180 days are listed separately. A team can upgrade its format when every member has at least one compatible device; an upgrade of the store also waits for all recently active devices. In a personal workspace, device IDs stay on this device and there is no team check.
 
 ### What an agent can do
 
@@ -336,21 +374,21 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 
 ## Usage data (`telemetry`)
 
-The community build omits the usage data sender, setting and address. The build check rejects a community package that includes the sender. Only a direct build made with `--usage` and an explicit HTTPS receiver includes the sender. **Send usage data** under **Maintenance** is off by default, and counting and sending start only after you see the switch on the first page and enable it.
+The version of Orbit in the community list cannot send usage data: it contains neither the sender nor the setting nor an address. Only a direct build made with `--usage` and an explicit HTTPS receiver can. There, **Send usage data** under **Maintenance** is off by default. Orbit starts counting and sending only after you have seen the switch on the first page and turned it on.
 
-The sender uses the HTTPS address specified when the direct build was made. There is no default receiver. It does not follow redirects. The setting follows your account across devices in either workspace. An agent must ask you before changing it. Turning it off stops counting, cancels a transfer in progress and deletes counts not yet included in a message.
+Messages go only to the receiver chosen for that build, and redirects are not followed. The setting follows your account across devices, in a personal and in a team workspace. An agent must ask you before changing it. Turning it off stops the counting, cancels a transfer in progress and deletes counts that are not yet part of a message.
 
 ### What is counted
 
-This device keeps a daily summary by UTC date and Orbit version: operation counts, duration ranges, errors and a vault size category from the existing index. No extra scan is needed. Summaries exclude note text, titles, paths, names, prompts and comments.
+For each day (UTC) and Orbit version, this device adds up how often operations ran, how long they took in broad ranges, which errors occurred and roughly how large the vault is. The size comes from the existing index, so nothing extra is scanned. Note text, titles, paths, names, prompts and comments are never part of it.
 
-Orbit closes each day once and records acknowledged counts in a receipt. After a definite rejection it recalculates the report flags and retries within a day. If the reply never arrives, the status is **May have arrived** because the receiver might already have the message.
+Each day is closed once, and a receipt records what the receiver acknowledged. After a definite rejection, Orbit tries again within a day. If no reply arrives, the receiver may already have the message, so its status is **May have arrived**.
 
 ### What was sent
 
 **See what was sent** shows the last 30 days. Besides uncertain deliveries, the list distinguishes **Still counting**, **Waiting to be sent**, **Sent** and **Not taken by the server**. Open a day to see modules, operations, counts and duration ranges. Expand **Message body** to read or copy the exact message.
 
-[Privacy and data](../privacy.md) lists the fields, retry rules and retention periods for messages. The receiver's build description and source map are distributed separately on request.
+[Privacy and data](../privacy.md) lists the fields of a message, the retry rules and how long messages are kept.
 
 ### What an agent can do
 

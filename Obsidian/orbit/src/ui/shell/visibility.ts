@@ -1,6 +1,5 @@
-import { signal } from "@preact/signals";
 import type { Clock } from "../draft.ts";
-import { Life, type Win } from "../life.ts";
+import { ElementWindow, Life } from "../life.ts";
 
 export type WatchableElement = {
   readonly ownerDocument?: (EventTarget & { readonly hidden?: boolean; readonly defaultView?: unknown }) | null;
@@ -33,7 +32,7 @@ export function whenTabVisible(around: VisibilityAround, el: WatchableElement, r
     run();
     return () => {};
   }
-  const win = signal((el.ownerDocument?.defaultView ?? {}) as Win);
+  const win = new ElementWindow(el);
   const life = new Life({ win, clock: around.clock, report: error => around.report(error) });
   let done = false;
   const stop = () => {
@@ -46,11 +45,5 @@ export function whenTabVisible(around: VisibilityAround, el: WatchableElement, r
     stop();
     run();
   });
-  if (typeof el.onWindowMigrated === "function") {
-    const release = el.onWindowMigrated(() => {
-      if (!done) win.value = (el.ownerDocument?.defaultView ?? {}) as Win;
-    });
-    if (typeof release === "function") life.own(release);
-  }
   return stop;
 }
