@@ -26,7 +26,7 @@ needs: [document]
 <!-- end -->
 
 <!-- with: property -->
-先用 `property.list-changes` `{"folder":"Plans"}` 预览，列出会移除的内容。确认后，把返回的 `choice` 原样作为 `property.tidy-all` `{"folder":"Plans","look":"…","notes":2,"removeTags":[],"removeProperties":[]}` 的完整输入。团队空间须有维护者权限。遇到 `look-again` 就重新预览。用 `property.get-run` `{"run":"run:1"}` 查结果，把 `next` 传给 `after`，读完每一页。向有权查看的人说明跳过了哪些笔记以及原因。
+先用 `property.list-changes` `{"folder":"Plans"}` 预览，列出会移除的内容。确认后，把返回的 `choice` 原样作为 `property.tidy-all` `{"folder":"Plans","look":"…","notes":2,"removeTags":[],"removeProperties":[]}` 的完整输入。等待本人在 Orbit 中确认。团队空间须有维护者权限。遇到 `look-again` 就重新预览。用 `property.get-run` `{"run":"run:1"}` 查结果，把 `next` 传给 `after`，读完每一页。向有权查看的人说明跳过了哪些笔记以及原因。
 <!-- end -->
 
 <!-- with: lifecycle -->

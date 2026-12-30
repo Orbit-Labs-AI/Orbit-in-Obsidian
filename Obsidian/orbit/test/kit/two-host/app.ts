@@ -13,7 +13,7 @@ import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import { startOrbitTeam } from "./team-guard.ts";
 import type {
-  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, ReviewSummary, RightsCheck, RightsEvidence, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, ReviewSummary, RightsCheck, RightsEvidence, SharedNotes, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -105,8 +105,6 @@ export interface PeerAdapter {
 }
 
 export const ORBIT_CARRIER_GAPS = Object.freeze({
-  revision: "orbit Git carrier leaves local HEAD untouched and sync.status exposes no shared revision (quality-30)",
-  noteAuthorship: "orbit Git carrier leaves local HEAD untouched; per-line note authorship is unproven (quality-30)",
   syncStatus: "orbit plugin does not expose sync.status in this build (quality-30)",
 });
 
@@ -274,6 +272,19 @@ export function parseBlame(raw: string): BlameLine[] {
     }
   }
   return out;
+}
+
+export async function readSharedNotes(remote: string, home: string, paths: readonly string[]): Promise<SharedNotes> {
+  try {
+    const revision = (await git(remote, ["rev-parse", "--verify", "refs/heads/collab^{commit}"], home)).trim();
+    const blame: Record<string, BlameLine[]> = {};
+    for (const path of new Set(paths)) {
+      blame[path] = parseBlame(await git(remote, ["blame", "--porcelain", revision, "--", path], home));
+    }
+    return { revision, blame };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function parseDirtyPaths(raw: string): string[] {
@@ -1488,9 +1499,6 @@ export class OrbitAdapter implements PeerAdapter {
 
   async pull(options: { note: string; goal: PullGoal; rememberedRevision?: string; tries?: number; waitMs?: number }): Promise<void> {
     this.lastNote = options.note;
-    if (options.goal.revisionChanged && !options.rememberedRevision) {
-      this.recordGap({ capability: "revision", step: "pull", reason: ORBIT_CARRIER_GAPS.revision });
-    }
     const tries = options.tries ?? (options.goal.vaultWide ? 14 : 10);
     const waitMs = options.waitMs ?? 1000;
     let stuckHeld = 0;
@@ -1507,10 +1515,10 @@ export class OrbitAdapter implements PeerAdapter {
       }
       if (snap.conflicts > 0 && !snap.onlyLocal && !snap.dirty && snap.unpushed === 0) return true;
       if (snap.onlyLocal || !snap.saysSynced) return null;
-      if (options.goal.vaultWide) {
-        const remote = await this.remoteTip().catch(() => "");
-        const shared = await this.orbitRef("shared");
-        if (remote && shared && remote !== shared) return null;
+      if (options.goal.vaultWide || options.goal.revisionChanged) {
+        const remote = await this.remoteTip();
+        if (options.goal.revisionChanged && remote === options.rememberedRevision) return null;
+        if (remote !== await this.orbitRef("shared")) return null;
       }
       if (options.goal.comments !== undefined && !this.gaps.some(g => g.capability === "comments")) {
         const read = await this.readOrbitComments(options.note || DAY_OPEN_NOTE);
@@ -1651,8 +1659,7 @@ export class OrbitAdapter implements PeerAdapter {
   }
 
   async revision(): Promise<string> {
-    this.recordGap({ capability: "revision", step: "revision", reason: ORBIT_CARRIER_GAPS.revision });
-    return "";
+    return this.remoteTip();
   }
 
   async remoteTip(): Promise<string> {
@@ -2212,7 +2219,6 @@ export class OrbitAdapter implements PeerAdapter {
     if (!read.available) {
       this.recordGap({ capability: "comments", step: "look", reason: read.error });
     }
-    this.recordGap({ capability: "note-authorship", step: "look", reason: ORBIT_CARRIER_GAPS.noteAuthorship });
     const places: WordingPlace[] = noteShown
       ? [{ place: `note:${note}`, words: noteShown, author: "", uiShown: true }]
       : [];
@@ -2411,7 +2417,6 @@ export class OrbitAdapter implements PeerAdapter {
     if (!tasksRead.available) this.recordGap({ capability: "tasks", step: "lookVault", reason: tasksRead.error });
     if (!decisionsRead.available) this.recordGap({ capability: "decisions", step: "lookVault", reason: decisionsRead.error });
     if (!reviewsRead.available) this.recordGap({ capability: "reviews", step: "lookVault", reason: reviewsRead.error });
-    this.recordGap({ capability: "note-authorship", step: "lookVault", reason: ORBIT_CARRIER_GAPS.noteAuthorship });
     const comments = commentsRead.available ? commentsRead.comments : [];
     const shownComments = commentsRead.available ? commentsRead.shownComments : [];
     const commentThreads = commentsRead.available ? commentsRead.commentThreads : undefined;
