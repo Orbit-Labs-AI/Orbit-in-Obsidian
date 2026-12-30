@@ -37,9 +37,13 @@
     white-space: normal;
     cursor: pointer;
   }
-  .orbit-margin-name {
+  .orbit-margin-text {
     color: var(--orbit-ink);
-    font-weight: 500;
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-margin-by > :not(.orbit-margin-name) {
+    flex: none;
   }
 
   .orbit-margin-mark {

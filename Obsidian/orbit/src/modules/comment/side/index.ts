@@ -25,6 +25,7 @@ const words = {
   title: both(commentModule.name), everywhere: ["全部评论", "All comments"], search: both(labels.search), write: shared.placeholder,
   noNote: ["打开一篇笔记，它的讨论会显示在这里", "Open a note, and its threads appear here"], all: ["看全部讨论", "Show all threads"],
   unidentified: both(labels.unidentified), devices: both(labels["show-devices"]),
+  confirmFormer: ["先确认你以前的设备，评论就会出现。", "Confirm your former device and they appear."],
   none: both(labels.none), how: both(labels["how-to"]), noneAnywhere: ["还没有评论", "No comments yet"],
   back: shared.back, openItem: ["打开条目", "Open the item"], reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
   settled: ["讨论已解决", "Thread resolved"], undo: shared.undo, some: ["显示前 {n} 段，共 {all} 段", "The first {n} of {all}"], more: ["再显示一些", "Show more"], again: ["重试", "Try again"],
@@ -96,7 +97,7 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
     const answer = derived(() => { const now = found.value, asked = question.value; return now && asked && now.asked.filter.on?.[0] === asked.filter.on?.[0] ? now : null; });
     life.effect(() => { nothing.value = answer.value?.rows.length === 0; });
     const settled = derived(() => { const key = open.value?.key; return !isNote.value || key === passages.located.value || key === waited.value?.key; });
-    const rows = derived(() => { const now = answer.value; return !now ? [] : isNote.value ? inOrderOfText(now.rows, passages.places.value) : now.rows; });
+    const rows = derived(() => answer.value?.rows ?? []);
     life.effect(() => {
       const now = open.value;
       if (now?.key || now?.unidentified) return life.after(NOTE_WAIT_MS, () => { waited.value = now; });
@@ -173,7 +174,7 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
         { workspace: stay.workspace.kind, identity: source },
       );
       const need = { places: passages.places.value, drafted: drafted.value, alone, previewOf: env.previewOf, proofOf: (row: ThreadRow): RecordProof => proofs.get(row.thread)! };
-      return list.map(row => talkOf(row, need));
+      return inOrderOfText(list, need.places).map(row => talkOf(row, need));
     });
     const common = { onOpen: ({ row }: TalkOf) => openThread(row.thread, row.on), actions: ({ row }: TalkOf) => actions(row) }, group = ({ row }: TalkOf) => row.on;
     const isResolved = ({ row }: TalkOf) => row.state === "resolved";
@@ -238,7 +239,7 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
         const source = former.value;
         if (source || waited.value === now) return h(EmptyState, {
           key: "unidentified", reason: words.unidentified,
-          ...source && { primary: { label: words.devices, onPress: () => env.attempt(() => stay.call(openIdentity, { source })) } },
+          ...source && { detail: words.confirmFormer, primary: { label: words.devices, onPress: () => env.attempt(() => stay.call(openIdentity, { source })) } },
         });
       }
       if (now.unidentified || key && (!answer.value || !settled.value)) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 3 });

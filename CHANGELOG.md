@@ -44,6 +44,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In portrait view, the dependency graph gives each task the width below its step heading. In task and project dialogs, the state sign also lets you finish or reopen a task, and overdue days read as in the list.
 - Trash has one “Back to the tasks” button in the header. The footer still shows the deleted task count and lets you load older tasks.
 - On phones, badge icons in Reading view no longer make the line taller.
+- Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- The question box now shows how to connect a model account before prompting you to select a passage or write a question.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.

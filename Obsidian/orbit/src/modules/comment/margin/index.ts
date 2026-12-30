@@ -145,7 +145,7 @@ export class Margins {
         { workspace: stay.workspace.kind, identity: proofSource() },
       );
       const drawn = located
-        .map(talk => cardOf({ ...talk, proof: proofs.get(talk.thread)! }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole, now: ground.clock.now() }))
+        .map(talk => cardOf({ ...talk, proof: proofs.get(talk.thread)! }, talk.row.passages.length ? spotOf(talk) : null, reacted.get(talk.thread), { solo, alone, draw: whole }))
         .sort((a, b) => (a.at ?? -1) - (b.at ?? -1));
       return [
         ...next ? [draftCard(beginsAt.value, next, whole)] : [],

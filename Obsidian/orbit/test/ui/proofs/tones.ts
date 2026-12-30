@@ -65,7 +65,10 @@ const blockedContrast = async (screen: Screen, state: "rest" | "hover" | "active
     ctaReady.type = "button";
     ctaReady.className = "mod-cta";
     ctaReady.textContent = "Post";
-    foot.append(cta, ctaReady);
+    const quiet = document.createElement("button");
+    quiet.disabled = true;
+    quiet.textContent = "Comment";
+    foot.append(cta, ctaReady, quiet);
     composer.append(foot);
     stage.append(composer);
     document.body.append(stage);
@@ -98,6 +101,12 @@ const blockedContrast = async (screen: Screen, state: "rest" | "hover" | "active
           document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
           document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
           const style = getComputedStyle(btn), readyStyle = getComputedStyle(ready), rootStyle = getComputedStyle(stage);
+          if (btn.matches(".mod-cta")) {
+            const quiet = getComputedStyle(stage.querySelector(".orbit-composer-foot > :last-child")!);
+            if (["background-color", "color", "font-size", "font-weight", "opacity"].some(p => quiet.getPropertyValue(p) !== style.getPropertyValue(p))) {
+              problems.push(`${theme} ${kind || "page"} ${state}: empty task comment and reply look different`);
+            }
+          }
           const page = getComputedStyle(document.body).backgroundColor;
           const ground = paint(page, rootStyle.getPropertyValue("--orbit-ground").trim() || page);
           const op = parseFloat(style.opacity);
