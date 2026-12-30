@@ -13,10 +13,11 @@ import { mentionReads } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
 import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import type { TalkOf } from "../../../src/modules/comment/side/list.ts";
+import { buttons } from "../../../src/modules/mention/buttons.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { reader } from "../../../src/modules/mention/reads.ts";
 import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
-import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
+import { mount, state, type Line, type Live, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
 import { atClock } from "../../../src/ui/parts/time/said.ts";
 import type { Room } from "../../../src/ui/parts/margin/layout.ts";
 import { SINCE, watched } from "./anchor-stand.ts";
@@ -106,17 +107,61 @@ async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = 
   return { ...h, path, room, inUse, rests, scrolled, owner, content, renderPart, sayOn, pushShown };
 }
 
+async function withNames(t: TestContext, roster: Live<Names>) {
+  const of = contract({ id: "names", gives: [give(mentionReads, { id: "names.read", feature: "mention.names", data: {} })] });
+  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
+    of, load: async () => ({ default: implement(of, () => ({ gives: { "names.read": reader(() => roster.value) } })) }),
+  }] });
+  await h.share("");
+  return h;
+}
+
+test("folded names match finished buttons even for rich names, duplicate people and old links", { tags: ["comment.margin", "comment.side-view", "mention.name-button"] }, async t => {
+  const roster = state(new Names([
+    { address: { to: "person", person: "anne" }, names: ["Anne Lee", "Robin"] },
+    { address: { to: "person", person: "pat" }, names: ["Pat", "Robin"] },
+    { address: { to: "agent", person: "anne", agent: "scribe" }, names: ["笔记 [A] | 🌔", "scribe"] },
+  ], true));
+  const h = await withNames(t, roster);
+  const token = "@{Anne Lee@scribe}", doc = h.dom.win.document, buttonsIn = buttons(roster, () => {});
+  const link = "obsidian://orbit?agent=anne%2Fscribe";
+  const samples = [
+    { tag: "strong", text: token, raw: "**" + token + "**" },
+    { tag: "strong", text: token, raw: "__" + token + "__" },
+    { tag: "span", text: "prefix_" + token, raw: "prefix_" + token },
+    { tag: "span", text: "prefix" + token, raw: "prefix" + token },
+    { tag: "a", text: "@Old", href: link, raw: "[@Old](" + link + ")" },
+    { tag: "a", text: token, href: "elsewhere", raw: "[" + token + "](elsewhere)" },
+    { tag: "code", text: token, raw: "`" + token + "`" },
+    { tag: "span", text: "@Robin @{Former Member}", raw: "@Robin @{Former Member}" },
+  ];
+  const compared = [];
+  for (const sample of samples) {
+    const root = doc.createElement("p"), element = doc.createElement(sample.tag);
+    if (sample.href) element.setAttribute("href", sample.href);
+    element.textContent = sample.text;
+    root.append(element);
+    buttonsIn.rendered(root);
+    const thread = await h.sayOn(A, null, sample.raw);
+    const card = h.content()?.cards.find(card => card.id === thread)?.brief.text;
+    compared.push({ thread, raw: sample.raw, name: root.textContent!, card });
+  }
+  const list = await h.open();
+  const mismatches = compared.flatMap(({ thread, raw, name, card }) => {
+    const row = list.row(thread).textContent;
+    return name === card && row?.includes(name) ? [] : [{ raw, name, card, row }];
+  });
+  await list.close();
+  assert.deepEqual(mismatches, []);
+});
+
 test("the folded margin card and sidebar show the open thread's agent name, without rewriting code", { tags: ["comment.margin", "comment.side-view"] }, async t => {
   const directory = (name: string) => new Names([
     { address: { to: "person", person: "alice" }, names: ["Alice"] },
     { address: { to: "agent", person: "alice", agent: "alphaino" }, names: [name, "alphaino"] },
   ], true);
   const roster = state(directory("Alice’s helper"));
-  const of = contract({ id: "names", gives: [give(mentionReads, { id: "names.read", feature: "mention.names", data: {} })] });
-  const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
-    of, load: async () => ({ default: implement(of, () => ({ gives: { "names.read": reader(() => roster.value) } })) }),
-  }] });
-  await h.share("");
+  const h = await withNames(t, roster);
   const thread = await h.sayOn(A, null, "@{Alice@alphaino} **check** `@{Alice@alphaino}`");
   const first = () => h.content()?.cards.find(card => card.id === thread)?.brief.text;
   const expected = "@Alice/Alice’s helper check @{Alice@alphaino}";

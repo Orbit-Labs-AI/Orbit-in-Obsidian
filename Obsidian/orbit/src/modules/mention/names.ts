@@ -134,7 +134,11 @@ export function fieldTree(): (text: string) => MarkdownTree {
 
 export const nowhere: Look = { place: () => null, is: () => "unknown" };
 
-export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved, ranges?: readonly Span[]): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
+export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved, ranges?: readonly Span[]) {
+  return scan(tree, names, look, block => [tree.locate(block).own], saved, ranges);
+}
+
+function scan(tree: MarkdownTree, names: Names, look: Look, spans: (block: Block) => readonly Span[], saved?: Saved, ranges?: readonly Span[]): { readonly names: readonly Read[]; readonly unclear: readonly Unclear[] } {
   const found: Read[] = [], unclear: Unclear[] = [];
   const seen = new Set<Block>();
   const visit = (index: number): void => {
@@ -146,13 +150,16 @@ export function read(tree: MarkdownTree, names: Names, look: Look, saved?: Saved
       if (parent.kind === "quote") quoted = true;
     }
     if (block.kind === "properties" || block.kind === "code" || block.kind === "formula" || block.kind === "comment") return;
-    const own = tree.locate(block).own;
     if (leaf(block) || block.kind === "heading" || block.kind === "callout") {
-      const text = tree.text.slice(own.from, own.to), at = (span: Span): Span => ({ from: span.from - own.from, to: span.to - own.from });
-      const links = tree.inline(block).filter(part => part.kind === "link"), literal = [...tree.literals(block), ...links, ...tree.inline(block).filter(part => part.kind === "wikilink" || part.kind === "reference" || part.kind === "address")].map(at);
-      const here = namesIn(text, literal, names, saved);
-      for (const name of here.names) found.push({ ...name, from: name.from + own.from, to: name.to + own.from, block, quoted });
-      for (const one of here.unclear) unclear.push({ ...one, from: one.from + own.from, to: one.to + own.from });
+      const parts = tree.inline(block), links = parts.filter(part => part.kind === "link");
+      const literal = [...tree.literals(block), ...links, ...parts.filter(part => part.kind === "wikilink" || part.kind === "reference" || part.kind === "address")];
+      for (const { from, to } of spans(block)) {
+        const text = tree.text.slice(from, to);
+        if (!text.includes("@")) continue;
+        const here = namesIn(text, literal.map(span => ({ from: span.from - from, to: span.to - from })), names, saved);
+        for (const name of here.names) found.push({ ...name, from: name.from + from, to: name.to + from, block, quoted });
+        for (const one of here.unclear) unclear.push({ ...one, from: one.from + from, to: one.to + from });
+      }
       for (const link of links) {
         const target = link.kind === "link" && !link.embed ? linked(link.address, names, look) : null, { from, to } = link;
         if (typeof target === "string") unclear.push({ from, to, words: tree.text.slice(from, to), why: target, could: [] });
@@ -208,8 +215,9 @@ export function display(names: Names, target: Address, everyone: string): string
 }
 
 export function withDisplayNames(text: string, names: Names, everyone: string): string {
+  const tree = parse(text);
   let out = "", start = 0;
-  for (const { from, to, target } of read(parse(text), names, nowhere).names) {
+  for (const { from, to, target } of scan(tree, names, nowhere, block => tree.shown(block)).names) {
     const label = isAddress(target) && display(names, target, everyone);
     if (!label) continue;
     out += text.slice(start, from) + "@" + label.replace(MARKUP, "\\$&");
