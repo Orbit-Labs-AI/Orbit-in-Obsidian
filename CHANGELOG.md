@@ -11,6 +11,13 @@ All notable changes to Orbit in Obsidian are recorded here, newest first. The fo
 
 Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). Changelogs of the earlier separate plugins stay linked under [Earlier release lines](#earlier-release-lines) and are not copied here.
 
+## [Unreleased]
+
+### Fixed
+
+- A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
+- Importing again no longer shows the person who reacted to a comment as the one who wrote it.
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 This is a development build. Try it in a test vault first, back up a real vault before you open it with this build, and read [what does not work yet](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet).

@@ -191,8 +191,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         if (!existing) return;
         const saidStamp = look.wrote(comments, destKey, "said");
         const retained = (mark: string) => {
-          const latest = reactInfo?.events.reduce((a, b) => earlier(a, b) > 0 ? a : b);
-          const record = buildRec(latest ?? win, existing.said.text, { bound: existing.$.made.old?.bound ?? fullBound, mark });
+          const record = buildRec(win, existing.said.text, { bound: existing.$.made.old?.bound ?? fullBound, mark });
           return { key, record, private: hidden, later: extraLater, ...deletion };
         };
         if (saidStamp && !saidStamp.old) {
