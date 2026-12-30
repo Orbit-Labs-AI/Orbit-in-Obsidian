@@ -1,8 +1,8 @@
 import type { WalkWindow } from "./window.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pastFirstPage } from "../hand.ts";
-import { differs, ENTER, MOD, moved, oldTeam, previous, person, wait } from "./kit.ts";
+import { MOD, pastFirstPage } from "../hand.ts";
+import { differs, ENTER, moved, oldTeam, previous, person, wait } from "./kit.ts";
 
 declare const window: WalkWindow;
 

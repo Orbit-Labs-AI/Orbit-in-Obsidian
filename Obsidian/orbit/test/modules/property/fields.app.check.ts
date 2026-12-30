@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["team", "solo", "phone", "credit"] as const;
 const { part: scenario, shots } = appCheckArgs(appParts), inTeam = scenario !== "solo", DELTA = "Projects/Delta.md", COAST = "Projects/Coast.md", TEMPLATE = "Templates/Meeting.md";
@@ -17,7 +17,6 @@ const session = await openOrbitApp({ name: "property-" + scenario, deadlineMs: 1
 await installWith(session.pluginDir, "../../test/modules/property/page/inside.ts", "modules", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
-const MOD = process.platform === "darwin" ? 4 : 2;
 
 const row = (name: string) => `.workspace-leaf.mod-active .metadata-property[data-property-key="${name.toLowerCase()}"]`;
 /** Who stands in a row, as it is read; null where the field is Obsidian's own. */

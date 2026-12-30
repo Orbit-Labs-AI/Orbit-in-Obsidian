@@ -8,7 +8,7 @@ import { createTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { fields, type FieldsService } from "../../../src/contracts/editor.ts";
 import { offer, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { reviewForget } from "../../../src/modules/memory/page/actions.ts";
+import { memoryActions, reviewForget, type Actions } from "../../../src/modules/memory/page/actions.ts";
 import { batches, fromSelection, inItem, recentlyRemembered, sumUp, timeline } from "../../../src/modules/memory/page/presentation.ts";
 import { belowComment, inDetails } from "../../../src/modules/memory/ways/beside.ts";
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
@@ -16,7 +16,6 @@ import { standIn } from "../detail/page/fields.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { asking, around, desk, memory } from "./fixture.ts";
-import type { Actions } from "../../../src/modules/memory/page/actions.ts";
 import { memoryView } from "../../../src/modules/memory/page/index.ts";
 
 test("Remember this keeps the exact quote and a long selection without splitting the last character", () => {
@@ -183,15 +182,44 @@ function drawMemoryPage(here: Awaited<ReturnType<typeof screenDesk>>) {
   const end = new AbortController(), one = here.orbit.stay(here.me, end.signal);
   const calls: { readonly id: string; readonly input: unknown }[] = [];
   const stay = Object.create(one, { call: { value: (operation: { readonly id: string }, input: unknown, ...rest: unknown[]) => { calls.push({ id: operation.id, input }); return (one.call as unknown as (...all: unknown[]) => Promise<unknown>)(operation, input, ...rest); } } }) as typeof one;
-  const actions = { open() {}, tools: () => [], forget() {}, still() {}, replace() {}, merge() {}, rename() {}, reverse() {}, done() {} } as unknown as Actions;
+  const actions = memoryActions(stay, here.ui as unknown as Screens, () => assert.fail("no sharing in a private view"), () => here.world.now);
   const screen = { el, host: here.dom.host, signal: end.signal, input: {}, look: {}, keep: () => undefined, title() {}, close() {}, pressed: () => undefined };
   memoryView({ use: () => here.ui } as never, () => actions)(screen as never, stay);
   const settle = async () => { for (let i = 0; i < 8; i += 1) { await here.world.run(); here.dom.flushFrames(); await new Promise(done => setImmediate(done)); } };
   const rows = () => [...el.querySelectorAll<HTMLElement>("[role=row][data-id], [role=listitem][data-id]")].map(clean);
   const controls = (name: string) => [...here.dom.win.document.querySelectorAll<HTMLElement>("button, [role=button], [role=option], [role=radio]")].filter(one => clean(one).startsWith(name) || one.getAttribute("aria-label") === name);
   const press = async (name: string) => { const found = controls(name).at(-1); assert.ok(found, "no control " + name); found.click(); await settle(); };
-  return { el, stay, calls, settle, rows, controls, press, end, done: () => { end.abort(); here.dom.dispose(); } };
+  return { el, stay, actions, calls, settle, rows, controls, press, end, done: () => { end.abort(); here.dom.dispose(); } };
 }
+
+test("memory edits show the exact entries or subject before committing the change", async t => {
+  for (const action of ["merge", "rename", "replace"] as const) await t.test(action, async t => {
+    const here = await screenDesk([memory]);
+    t.after(() => here.close());
+    const first = await here.write({ text: "North Press prints the labels.", about: ["Printers"] });
+    const second = await here.write("Lotus Print binds the pages.");
+    const page = drawMemoryPage(here);
+    t.after(() => page.done());
+    await page.settle();
+    const selected = [first, second].map(entry => ({ entry, revision: here.row(entry)!.$.revision }));
+    if (action === "merge") page.actions.merge(selected);
+    if (action === "rename") page.actions.rename("Printers", () => assert.fail("no rename before confirmation"));
+    if (action === "replace") page.actions.replace(selected[0]!);
+    await page.settle();
+    const dialog = here.dom.win.document.querySelector<HTMLElement>(".orbit-dialog");
+    assert.ok(dialog, action);
+    if (action === "rename") {
+      assert.match(clean(dialog), /Rename subject/);
+      assert.equal(dialog.querySelector("input")?.value, "Printers");
+    } else {
+      assert.match(clean(dialog), /North Press prints the labels/);
+      if (action === "merge") assert.match(clean(dialog), /Lotus Print binds the pages/);
+      else assert.match(clean(dialog), /Record change/);
+    }
+    assert.deepEqual(selected.map(({ entry }) => here.row(entry)!.$.revision), selected.map(one => one.revision));
+    assert.deepEqual(here.dom.errors, []);
+  });
+});
 
 test("browsing memories filters by changed sources, ended entries and what agents remembered, and narrows to a subject of one's own", { tags: ["memory.browse"] }, async t => {
   const here = await screenDesk([asking, memory, ...modules.filter(({ of }) => of.id === "task")]);
