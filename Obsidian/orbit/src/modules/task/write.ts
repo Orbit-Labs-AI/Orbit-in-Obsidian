@@ -58,7 +58,7 @@ export function writes(work: Work): Writes {
 
   function check(tx: Tx, row: Task, action: TaskAction) {
     const { may, refusal } = rights(context, tx, tx.by, row, action === "restore", work.identity);
-    if (!may(action)) throw refusal(action);
+    if (!may(action)) throw work.knowsPeople(row) ? refusal(action) : changed();
   }
 
   function visible(tx: Tx, key: TaskKey): Task | undefined {

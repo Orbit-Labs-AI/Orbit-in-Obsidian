@@ -192,11 +192,14 @@ for (const how of ["finish", "skip"] as const) {
     let heard = true;
     const { world, device, call, make, row, next, close } = await seat({ isCurrent: () => heard });
     t.after(() => device.close());
-    const key = await make({ assignees: helpers });
+    const key = await make({ assignees: helpers, editing: "participants" });
     await world.finish(call(setAcceptor, { tasks: [key], acceptor: "gh-bob" }));
     heard = false;
-    await assert.rejects(world.finish(close[how](key)), only("changed"));
-    assert.deepEqual([row(key).status, next()], ["todo", undefined]);
+    for (const role of ["maintainer", null] as const) {
+      device.orbit.setRole(role);
+      await assert.rejects(world.finish(close[how](key)), only("changed"));
+      assert.deepEqual([row(key).status, next()], ["todo", undefined]);
+    }
     heard = true;
     await world.finish(close[how](key));
     assert.deepEqual([row(key).status, kept(next())], [how === "finish" ? "done" : "canceled", whole]);
