@@ -1,6 +1,6 @@
 import type { Gesture } from "../../kernel/index.ts";
 import type { Offer, Remote } from "../../contracts/mention.ts";
-import { asWritten, confirm, fill, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, claimKeys, confirm, fill, sentence, type Screens, type Words } from "../../ui/index.ts";
 import type { Shown } from "./ask.ts";
 import { words } from "./words.ts";
 
@@ -31,9 +31,22 @@ export function askPerson(ui: Screens, shown: Shown, signal: AbortSignal, nameOf
   const { here } = ui;
   return new Promise(resolve => {
     let yes: Gesture | undefined;
-    const at = here.win.peek().document.body, spec = { ...questionOf(shown, nameOf, accountName), tone: "main" as const, act: { label: words.request, onPress: ({ event }: { event: Event }) => { yes = ui.pressed(event); } } };
-    const layer = signal.aborted ? null : confirm(spec)({ at, ground: here, life: here.view, event: new (here.win.peek().Event)("question") });
+    const { publish } = shown;
+    const names = shown.terms.map(nameOf);
+    const details = shown.terms.flatMap(term => "remote" in term
+      ? [fill(words.cost, { device: term.remote.on, payer: term.remote.payer })]
+      : [fill(words.uses, { model: term.model, to: term.destination }), fill(words.account, { account: accountName?.(term.account) ?? term.account }),
+         ...term.tools.map(({ tool, to }) => fill(words.tool, { tool, to }))]);
+    const spec = {
+      ...publish ? {
+        title: fill(words.askWho, { agent: [names.map(([zh]) => zh).join("、"), names.map(([, en]) => en).join(", ")] }),
+        says: asWritten(shown.content),
+        also: sentence(words.why, { why: together([publish === "comment" ? words.byComment : words.byMessage, ...details]) }, "side"),
+      } : questionOf(shown, nameOf, accountName),
+      tone: "main" as const, act: { label: publish ? words.send : words.request, onPress: ({ event }: { event: Event }) => { yes = ui.pressed(event); } } };
+    const layer = signal.aborted ? null : confirm(spec)({ at: here.win.peek().document.body, ground: here, life: here.view, event: new (here.win.peek().Event)("question") });
     if (!layer) return resolve(undefined);
+    if (publish) claimKeys(here, layer.life, event => event.key === "Enter" && event.repeat && event.composedPath().includes(layer.element));
     const over = AbortSignal.any([signal]);
     over.onabort = () => layer.close("closed");
     layer.life.own(() => { over.onabort = null; resolve(yes); });

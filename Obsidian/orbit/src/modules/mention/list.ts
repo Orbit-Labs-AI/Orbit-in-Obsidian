@@ -14,7 +14,7 @@ import type { FileKey } from "../../contracts/document.ts";
 import { reference, type Passage } from "./places/sentences.ts";
 import { words } from "./words.ts";
 
-export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly program?: ProgramChoice; readonly place?: Place; readonly owner?: string; readonly device?: string }
+export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly program?: ProgramChoice; readonly place?: Place; readonly owner?: string; readonly device?: string; readonly via?: "comment" | "message" }
 export interface EntryRow { readonly is: "entry"; readonly entry: MentionEntry }
 export interface SaysRow { readonly is: "says"; readonly says: Words }
 export type Row = AgentRow | EntryRow | NoteRow | HeadingRow | Passage | SaysRow;
@@ -75,7 +75,12 @@ export function listOf({ host, notes, agents, names, fileOf, register, extra }: 
       const [note] = inside;
       if (note?.is === "note") return within(note, query, inside, signal);
       if (note?.is === "entry") return Promise.resolve(extra?.(asking) ?? []).then(found => found.map((entry): EntryRow => ({ is: "entry", entry })));
-      const mine = agents().filter(row => !row.place || sends && asksAgents);
+      const via = asking.where === "note" ? "comment" : asksAgents === "message" ? "message" : null;
+      const mine = agents().flatMap((row): AgentRow[] => {
+        if (!row.place) return [row];
+        if (via) return row.place.mine ? [] : [{ ...row, via }];
+        return sends && asksAgents ? [row] : [];
+      });
       const head: Row[] = [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent)];
       const tail: Row[] = [...notes?.find(query) ?? []];
       if (!extra) return [...head, ...tail];
@@ -148,6 +153,8 @@ const label = (one: AgentRow, value?: string): string => value && !isOpaqueId(va
 function agentNote(agents: readonly AgentRow[], row: AgentRow, say: (words: Words) => string): string {
   const remote = row.place && !row.place.mine, owner = remote && label(row, row.owner);
   const detail = detailOf(agents, row);
+  if (row.via && row.can) return [owner && say(fill(words.owner, { owner })), detail !== owner && detail,
+    say(row.via === "comment" ? ["以评论提问", "asks by comment"] : ["以消息提问", "asks by message"])].filter(Boolean).join(" · ");
   const who = owner && !detail && say(fill(words.owner, { owner }));
   return [who, detail || label(row, row.place?.on), say(!row.can ? words.cannot : remote ? words.ready : words.agent)].filter(Boolean).join(" · ");
 }
@@ -168,6 +175,11 @@ function detailOf(agents: readonly AgentRow[], row: AgentRow): string {
 export function nameOf(agents: readonly AgentRow[], { person, agent }: { readonly person: string; readonly agent: string }): Words {
   const row = agents.find(one => one.agent.person === person && one.agent.agent === agent);
   if (!row) return words.agent;
+  const owner = label(row, row.owner);
+  if (owner && row.place && !row.place.mine) {
+    const agent = titleOf(row.place);
+    return [`${owner}的 ${agent}`, `${owner}’s ${agent}`];
+  }
   const name = titleOf(row), detail = detailOf(agents, row);
   return detail ? [`${name}（${detail}）`, `${name} (${detail})`] : asWritten(name);
 }

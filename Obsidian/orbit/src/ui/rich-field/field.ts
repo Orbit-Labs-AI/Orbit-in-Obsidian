@@ -9,7 +9,7 @@ import type { FieldClock } from "./ports.ts";
 import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
 import { registeredTriggers } from "./triggers.ts";
-import type { Field, FieldHost, FieldOptions, Picked, PicksChangeReason, Trigger } from "./types.ts";
+import type { Asking, Field, FieldHost, FieldOptions, Picked, PicksChangeReason, Trigger } from "./types.ts";
 import { standalone, FIELD_WORDS, say } from "./words.ts";
 
 export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string {
@@ -21,7 +21,7 @@ export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string 
 export interface Inner {
   readonly triggers?: Iterable<Trigger>;
   readonly sends?: boolean;
-  readonly asksAgents?: boolean;
+  readonly asksAgents?: Asking["asksAgents"];
   readonly clock?: FieldClock;
   readonly pasting?: Extension;
   onUpdate?(typed: boolean, update: ViewUpdate): void;
@@ -59,7 +59,7 @@ export class OrbitField extends Component implements Field {
       text: options.text ?? "",
       hint: hint.of(shown ? placeholder(shown) : []), language,
       get enterSends() { return shape === "line" || options.enter === "send" && !(win && onScreenKeyboard(win)); },
-      sends: inner.sends ?? false, asksAgents: inner.asksAgents === true,
+      sends: inner.sends ?? false, asksAgents: inner.asksAgents ?? false,
       ...(inner.clock ? { clock: inner.clock } : {}),
       ...(inner.pasting ? { pasting: inner.pasting } : {}),
       note: this.#note,
