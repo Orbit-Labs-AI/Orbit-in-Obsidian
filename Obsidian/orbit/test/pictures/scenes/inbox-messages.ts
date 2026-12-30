@@ -68,19 +68,9 @@ async function cleanHeights(stage: Stage, selector: string, maxH: number): Promi
     const place = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).at(-1)!;
     const top = Math.round(place.getBoundingClientRect().top), left = place.getBoundingClientRect().left, right = place.getBoundingClientRect().right;
     const bad = new Set<number>();
-    const walker = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || !p.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(p.tagName)) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0 || r.right <= left || r.left >= right) continue;
-        if (r.bottom - top <= 1 || r.top - top >= maxH + 1) continue;
-        for (let h = Math.max(440, Math.floor(r.top - top) + 1); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 1); h += 1) bad.add(h);
-      }
+    for (const { rect: r } of window.orbitPictureLines(place)) {
+      if (r.right <= left || r.left >= right || r.bottom - top <= 1 || r.top - top >= maxH + 1) continue;
+      for (let h = Math.max(440, Math.floor(r.top - top) + 1); h <= Math.min(maxH, Math.ceil(r.bottom - top) - 1); h += 1) bad.add(h);
     }
     for (const el of place.querySelectorAll<HTMLElement>("[role='row'], .orbit-list-line, .orbit-card")) {
       if (!el.getClientRects().length) continue;

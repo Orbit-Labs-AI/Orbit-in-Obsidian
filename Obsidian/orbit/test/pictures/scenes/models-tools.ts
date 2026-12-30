@@ -85,31 +85,15 @@ function settingsSlices(kind: Kind, minH: number, maxH: number): Array<{ h: numb
     const heads = [...content.querySelectorAll<HTMLElement>("h3, .orbit-setting-part-title")]
       .filter(h => h.getClientRects().length && h.getBoundingClientRect().height >= 18 && (h.innerText || "").trim().length > 0 && h.getBoundingClientRect().bottom <= firstTop - 2 && h.getBoundingClientRect().bottom >= firstTop - 380);
     const head = heads.at(-1) ?? accessEls[0]!;
-    const hWalker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
-    let hn: Node | null, hTextTop = Infinity;
-    while ((hn = hWalker.nextNode())) {
-      if (!hn.textContent || !hn.textContent.trim()) continue;
-      const rg = document.createRange(); rg.selectNodeContents(hn);
-      for (const r of rg.getClientRects()) if (r.width > 0 && r.height > 0) hTextTop = Math.min(hTextTop, r.top);
-    }
+    let hTextTop = Infinity;
+    for (const { rect } of window.orbitPictureLines(head)) hTextTop = Math.min(hTextTop, rect.top);
     const aTop = Number.isFinite(hTextTop) ? hTextTop : head.getBoundingClientRect().top;
     anchorTopRel = Math.round(aTop) - cy;
     targetT = Math.min(anchorTopRel, Math.min(...rects.map(r => r.top)) - cy);
     targetB = Math.max(...rects.map(r => r.bottom)) - cy;
     targetL = 0; targetR = w;
   }
-  const walker = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
-  const ts: Array<{ t: number; b: number; l: number; r: number }> = [];
-  let n: Node | null;
-  while ((n = walker.nextNode())) {
-    if (!n.textContent || !n.textContent.trim()) continue;
-    const p = n.parentElement;
-    if (!p || !p.getClientRects().length) continue;
-    const cs = getComputedStyle(p);
-    if (cs.display === "none" || cs.visibility === "hidden") continue;
-    const rg = document.createRange(); rg.selectNodeContents(n);
-    for (const r of rg.getClientRects()) if (r.width > 0 && r.height > 0) ts.push({ t: r.top - cy, b: r.bottom - cy, l: r.left - cx, r: r.right - cx });
-  }
+  const ts = Array.from(window.orbitPictureLines(modal), ({ rect }) => ({ t: rect.top - cy, b: rect.bottom - cy, l: rect.left - cx, r: rect.right - cx }));
   const cut = (topRel: number, h: number) => {
     const e0 = topRel, e1 = topRel + h;
     for (const iv of ts) {
@@ -136,19 +120,8 @@ function settingsSlices(kind: Kind, minH: number, maxH: number): Array<{ h: numb
 
 function logSlices(minH: number, maxH: number): number[] {
   const view = document.querySelector<HTMLElement>('[data-pic="mt-logs"]')!;
-  const vrRaw = view.getBoundingClientRect();
-  const vy = Math.round(vrRaw.top);
-  const vr = { top: vy };
-  const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
-  const ts: Array<{ t: number; b: number }> = [];
-  let n: Node | null;
-  while ((n = walker.nextNode())) {
-    if (!n.textContent || !n.textContent.trim()) continue;
-    const p = n.parentElement;
-    if (!p || !p.getClientRects().length) continue;
-    const rg = document.createRange(); rg.selectNodeContents(n);
-    for (const r of rg.getClientRects()) if (r.width > 0 && r.height > 0) ts.push({ t: r.top - vy, b: r.bottom - vy });
-  }
+  const vy = Math.round(view.getBoundingClientRect().top);
+  const ts = Array.from(window.orbitPictureLines(view), ({ rect }) => ({ t: rect.top - vy, b: rect.bottom - vy }));
   const out: number[] = [];
   for (let h = minH; h <= maxH; h++) {
     const cut = ts.some(iv => { if (iv.b <= 0.5 || iv.t >= h - 0.5) return false; return iv.t < -1 || iv.b > h + 1; });
@@ -278,22 +251,8 @@ export default async function modelsTools(stage: Stage): Promise<void> {
     const lr2 = await stage.rect(LOGS_MARK);
     const clean = await stage.hand.run(({ sel, clip }: { sel: string; clip: { x: number; y: number; width: number; height: number } }) => {
       const scope = document.querySelector<HTMLElement>(sel)!;
-      let cutY = 0;
-      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-      let node: Node | null;
-      while ((node = walker.nextNode())) {
-        if (!node.textContent || !node.textContent.trim()) continue;
-        const parent = node.parentElement;
-        if (!parent || !parent.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(parent.tagName)) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        for (const r of range.getClientRects()) {
-          if (r.width <= 0 || r.height <= 0) continue;
-          if (r.right <= clip.x || r.left >= clip.x + clip.width || r.bottom <= clip.y || r.top >= clip.y + clip.height) continue;
-          if (r.top < clip.y - 1 || r.bottom > clip.y + clip.height + 1) cutY++;
-        }
-      }
-      return cutY === 0 && scope.innerText.trim().length >= 80;
+      for (const line of window.orbitPictureLines(scope, clip)) if (line.cutY) return false;
+      return scope.innerText.trim().length >= 80;
     }, { sel: LOGS_MARK, clip: { x: Math.round(lr2.x), y: Math.round(lr2.y), width: 570, height: h } });
     const ok = clean && Math.round(lr.height) === h && Math.round(lr2.height) === h;
     checkCache.set(h, ok);

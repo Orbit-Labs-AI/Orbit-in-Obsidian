@@ -40,6 +40,32 @@ export const CHAT = '.workspace-leaf-content[data-type="orbit-alphaino.chat"]';
 
 const CLOCK = "orbit-pictures-clock", PROFILE = "orbit:profile", QUIET_MS = 200, DIALOG_EDGE = 8, GROUND = 16;
 
+declare global {
+  interface Window { orbitPictureLines: typeof pictureLines }
+}
+
+function* pictureLines(root: Element, clip?: Rect) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent?.trim(), parent = node.parentElement;
+    if (!text || !parent || parent.closest("script, style, [hidden]")) continue;
+    const style = getComputedStyle(parent);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
+    const body = clip && parent.closest(".orbit-page-body")?.getBoundingClientRect();
+    const top = Math.max(clip?.y ?? -Infinity, body?.top ?? -Infinity);
+    const bottom = Math.min(clip ? clip.y + clip.height : Infinity, body?.bottom ?? Infinity);
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height || rect.bottom <= top + 0.5 || rect.top >= bottom - 0.5) continue;
+      if (clip && (rect.right <= clip.x || rect.left >= clip.x + clip.width)) continue;
+      const cutY = rect.top < top - 1 || rect.bottom > bottom + 1;
+      const cutX = !!clip && (rect.left < clip.x - 1 || rect.right > clip.x + clip.width + 1);
+      yield { rect, text, style, cutX, cutY };
+    }
+  }
+}
+
 /** Runs in the window before anything else: the story has a day of its own, so a picture taken again next month shows the same week. */
 const storyClock = (key: string) => {
   const Real = Date, begun = Real.now(), stored = Number(localStorage.getItem(key));
@@ -79,7 +105,7 @@ export class Stage {
     const stage = new Stage(session, options);
     try {
       await session.launch({ enableOrbit: true });
-      await stage.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${storyClock})(${JSON.stringify(CLOCK)})` });
+      await stage.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${storyClock})(${JSON.stringify(CLOCK)}); window.orbitPictureLines = ${pictureLines};` });
       await stage.send("Emulation.setScrollbarsHidden", { hidden: true });
       return stage;
     } catch (error) { await session.close(); throw error; }
@@ -367,8 +393,7 @@ export class Stage {
       const ink: DOMRect[] = [];
       for (const page of document.querySelectorAll<HTMLElement>(".markdown-source-view .cm-content, .markdown-preview-view")) {
         ink.push(...[...page.querySelectorAll("tr, img, svg, .orbit-card-box")].map(one => one.getBoundingClientRect()));
-        const words = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), range = document.createRange();
-        while (words.nextNode()) if (words.currentNode.textContent!.trim()) { range.selectNodeContents(words.currentNode); ink.push(...range.getClientRects()); }
+        for (const { rect } of window.orbitPictureLines(page)) ink.push(rect);
       }
       let edge = height;
       for (const { top, bottom } of ink.filter(one => one.width && one.height).sort((a, b) => a.top - b.top)) if (top < edge && bottom + ground > edge) edge = Math.ceil(bottom + ground);
@@ -616,21 +641,7 @@ async function snap(
     }
     const notices = [...document.querySelectorAll<HTMLElement>(".notice, .orbit-toast-card")].filter(e => within(e.getBoundingClientRect())).length;
     let cutY = 0;
-    const walker = document.createTreeWalker(scopeEl, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const parent = node.parentElement;
-      if (!parent || !parent.getClientRects().length || /^(?:SCRIPT|STYLE)$/.test(parent.tagName)) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom <= clip.y + 0.5 || r.top >= clip.y + clip.height - 0.5) continue;
-        if (r.right <= clip.x || r.left >= clip.x + clip.width) continue;
-        if (r.top < clip.y - 1 || r.bottom > clip.y + clip.height + 1) cutY++;
-      }
-    }
+    for (const line of window.orbitPictureLines(scopeEl, clip)) if (line.cutY) cutY++;
     const joined = texts.join(" ").replace(/\s+/g, " ").trim();
     return {
       day: new Date().toISOString().slice(0, 10),
@@ -673,24 +684,10 @@ async function auditShot(stage: Stage, clip: Rect): Promise<{ cutY: number; cutX
   return stage.hand.run((clip: Rect) => {
     const fonts: number[] = [];
     let cutY = 0, cutX = 0;
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || /^(?:SCRIPT|STYLE)$/.test(p.tagName) || p.closest("[hidden]")) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (r.bottom <= clip.y + 0.5 || r.top >= clip.y + clip.height - 0.5) continue;
-        if (r.right <= clip.x || r.left >= clip.x + clip.width) continue;
-        if (r.top < clip.y - 1 || r.bottom > clip.y + clip.height + 1) cutY++;
-        if (r.left < clip.x - 1 || r.right > clip.x + clip.width + 1) cutX++;
-        fonts.push(parseFloat(cs.fontSize));
-      }
+    for (const line of window.orbitPictureLines(document.body, clip)) {
+      if (line.cutY) cutY++;
+      if (line.cutX) cutX++;
+      fonts.push(parseFloat(line.style.fontSize));
     }
     const notices = [...document.querySelectorAll<HTMLElement>(".notice, .orbit-toast-card")].filter(e => {
       const r = e.getBoundingClientRect();
@@ -725,18 +722,7 @@ export async function measureIntervals(stage: Stage, scope: string, boxSel = "")
     const root = [...document.querySelectorAll<HTMLElement>(scope)].filter(e => e.getClientRects().length).at(-1);
     if (!root) throw new Error("nothing visible at " + scope);
     const rr = root.getBoundingClientRect(), intervals: { t: number; b: number }[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || /^(?:SCRIPT|STYLE)$/.test(p.tagName) || p.closest("[hidden]")) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) intervals.push({ t: r.top, b: r.bottom });
-    }
+    for (const { rect } of window.orbitPictureLines(root)) intervals.push({ t: rect.top, b: rect.bottom });
     if (boxSel) for (const el of root.querySelectorAll<HTMLElement>(boxSel)) {
       if (!el.getClientRects().length) continue;
       const cs = getComputedStyle(el);

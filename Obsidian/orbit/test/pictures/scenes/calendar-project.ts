@@ -73,17 +73,9 @@ async function statsGeom(stage: Stage): Promise<{ scrollerBottomRel: number; tex
     const scroller = view.querySelector<HTMLElement>(".orbit-page-body") ?? view;
     const br = scroller.getBoundingClientRect();
     let textBottom = 0, allTextBottom = 0;
-    const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent?.trim()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        if (r.width <= 0 || r.height <= 0) continue;
-        allTextBottom = Math.max(allTextBottom, r.bottom - vr.top);
-        if (r.bottom - vr.top <= br.bottom - vr.top + 1) textBottom = Math.max(textBottom, r.bottom - vr.top);
-      }
+    for (const { rect } of window.orbitPictureLines(view)) {
+      allTextBottom = Math.max(allTextBottom, rect.bottom - vr.top);
+      if (rect.bottom <= br.bottom + 1) textBottom = Math.max(textBottom, rect.bottom - vr.top);
     }
     return { scrollerBottomRel: br.bottom - vr.top, textBottomRel: textBottom, allTextBottomRel: allTextBottom };
   }, VIEW);

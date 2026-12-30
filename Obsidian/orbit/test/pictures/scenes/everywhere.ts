@@ -115,18 +115,7 @@ export default async function everywhere(stage: Stage): Promise<void> {
     const modal = document.querySelector<HTMLElement>(".modal.mod-settings")!;
     const top = modal.getBoundingClientRect().top;
     let bottom = 0;
-    const walker = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const p = node.parentElement;
-      if (!p || !p.getClientRects().length) continue;
-      const cs = getComputedStyle(p);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const b of range.getClientRects()) if (b.width > 0 && b.height > 0) bottom = Math.max(bottom, b.bottom - top);
-    }
+    for (const { rect } of window.orbitPictureLines(modal)) bottom = Math.max(bottom, rect.bottom - top);
     for (const el of modal.querySelectorAll<HTMLElement>("button, input, .orbit-setting-find")) {
       if (el.getClientRects().length) bottom = Math.max(bottom, el.getBoundingClientRect().bottom - top);
     }
@@ -151,16 +140,8 @@ export default async function everywhere(stage: Stage): Promise<void> {
   await stage.still();
   const phoneIvRows = await stage.hand.run(() => {
     const out: { t: number; b: number }[] = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      if (!node.textContent || !node.textContent.trim()) continue;
-      const el = node.parentElement;
-      if (!el || el.closest("[hidden]")) continue;
-      const cs = getComputedStyle(el);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
-      const range = document.createRange(); range.selectNodeContents(node);
-      for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= 391 && r.top > 2 && r.bottom < 895) out.push({ t: r.top, b: r.bottom });
+    for (const { rect: r } of window.orbitPictureLines(document.body)) {
+      if (r.left >= -1 && r.right <= 391 && r.top > 2 && r.bottom < 895) out.push({ t: r.top, b: r.bottom });
     }
     return out;
   });
