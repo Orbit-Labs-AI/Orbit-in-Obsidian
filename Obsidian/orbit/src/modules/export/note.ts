@@ -97,10 +97,12 @@ async function resolveNoteEmbed(
   }
 
   if (!resolved) {
+    const privateTarget = Boolean(ref.target && state.ways.privateTarget?.(ref.target, ctx.file));
+    const sample = privateTarget ? undefined : ref.target ? stripVaultPath(ref.target) : ref.heading ?? ref.block ?? "";
     if (ctx.depth >= state.maxEmbedDepth) {
-      state.omissions.add("embed-depth", 1, ref.target ? stripVaultPath(ref.target) : ref.heading ?? ref.block ?? "");
+      state.omissions.add("embed-depth", 1, sample);
     } else {
-      state.omissions.add("embed-missing", 1, ref.target ? stripVaultPath(ref.target) : ref.heading ?? ref.block ?? "");
+      state.omissions.add("embed-missing", 1, sample);
     }
     return [];
   }

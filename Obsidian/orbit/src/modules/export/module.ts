@@ -89,9 +89,12 @@ export class ExportModule {
       }
       const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, settings.lastDir || undefined);
       if (!target || job.destroyed || pdf.unloaded) return;
+      const privateCopy = Boolean(this.adapter.privateNote?.(note.path));
+      if (privateCopy) await desktop.checkPrivatePlace?.(target, "file");
       const bytes = await job.printToBytes(settings);
       await job.checkSources?.();
       if (job.destroyed || pdf.unloaded) return;
+      if (privateCopy) await desktop.checkPrivatePlace?.(target, "file");
       await desktop.writeFile(target, bytes);
       await pdf.rememberSettings(null, desktop.dirnamePath(target));
       if (pdf.unloaded) return;

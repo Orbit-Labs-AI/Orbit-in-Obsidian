@@ -2,13 +2,14 @@ import {
   createDecision, decisionDrafts, decisionStates, discardDecisionDraft, importLegacyDecisionDrafts,
   listDecisions, restoreDecisionDraft, turned,
 } from "../../contracts/decision.ts";
+import { openBoard } from "../../contracts/board.ts";
 import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
 import { identityChanged } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Draw, type Key, type Of, type Rec, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { readLegacyStorageEntries } from "./drafts.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, Chip, dayWords, EmptyState, fill, FootLine, h, list, mount, Page, pair, sentence, state, toast, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, Chip, dayWords, EmptyState, fill, FootLine, h, list, mount, Page, pair, sentence, state, toast, withoutMarks, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
@@ -122,7 +123,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
       const error = result.error.value ? why(result.error.value) : failure.value;
       const draftBanner = pendingDraft && h(AlertBar, {
         key: `draft:${pendingDraft.key}`,
-        text: fill(["“{title}”有尚未保存的内容。", "“{title}” has unsaved changes."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
+        text: fill(["“{title}”有尚未保存的内容。", "“{title}” has unsaved changes."], { title: pendingDraft.question ? asWritten(withoutMarks(pendingDraft.question)) : ["未命名决策", "Untitled decision"] }),
         exits: [
           { label: ["接着写", "Continue"], onPress: ({ event }: From) => { void resumeDraft(pendingDraft, event); } },
           { label: ["丢弃", "Discard"], onPress: ({ event }: From) => { void discardDraft(pendingDraft, event); } },
@@ -138,7 +139,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
         find: { label: inTrash ? ["查找已删除的决策", "Find deleted decisions"] : ["查找决策", "Find decisions"], value: search },
         ...(!inTrash ? {
           views: { label: ["哪些决策", "Which decisions"], value: tab, options: tabs },
-          more: () => [{ id: "decision.trash", label: trashTitle, icon: "trash-2", onPress: () => { tab.value = "trash"; } }],
+          more: () => [{ id: "decision.board", label: ["表格与分列", "Table and columns"], icon: "table", section: "open", onPress: () => stay.call(openBoard, { of: "decision" }) }, { id: "decision.trash", label: trashTitle, icon: "trash-2", onPress: () => { tab.value = "trash"; } }],
         } : {}),
         news: errorBanner || draftBanner || undefined,
         foot: (page?.more || after.value) && h(FootLine, {}, [
@@ -146,7 +147,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
           !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }),
         ]),
       }, page && list({
-        label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
+        label: title, place: "decision.list", formatted: true, rows, id: row => row.key, name: row => row.question,
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
         after: row => {

@@ -1,6 +1,5 @@
-import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, openOnStart, taskChangeWriter, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
-import { syncChanged, syncModule, syncStatus } from "../../contracts/sync.ts";
-import { implement, Refusal, type Eye, type Name, type Speaker } from "../../kernel/index.ts";
+import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, taskChangeWriter, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
+import { implement, Refusal, type Eye, type Name } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -9,7 +8,7 @@ import { Commits } from "./commits.ts";
 import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
 import { noteDown, NoteLog, notesSource } from "./notes.ts";
 import { oldTasks, takeNotes } from "./old.ts";
-import { asksFor, page } from "./page.ts";
+import { page } from "./page.ts";
 import { recordsSource } from "./records.ts";
 import { Things } from "./things.ts";
 
@@ -19,7 +18,6 @@ const words = {
 } as const;
 /** A person sees at once what is there; an agent rather waits for all of it. */
 const PATIENCE = { soon: 300, whole: 10_000 }, READING = { soon: 150, whole: 2_000 };
-const STARTUP_WAIT = 120_000, STARTUP_ALARM = "activity.startup", STARTUP_CHECK = "activity.startup-check";
 /** That a note was moved says little beside its new name, so it is told only to somebody who asks for it. */
 const MOVED = "document.moved";
 const DAYS: Partial<Record<Period, number>> = { today: 0, week: 6, month: 29 };
@@ -28,42 +26,7 @@ const morning = (now: number, days: number): string => new Date(`${addDays(local
 export default implement(activityModule, context => {
   const things = new Things(context);
   let sources: readonly Source[] = [], turns = 0, log: NoteLog | undefined;
-  let waiting = false, forced = false, opened = false;
-  let syncState = "off";
   context.items(happened, all => { sources = all; });
-  const finishStartup = () => {
-    waiting = false;
-    context.work.forget(STARTUP_ALARM);
-    context.work.forget(STARTUP_CHECK);
-  };
-  context.defer(finishStartup);
-  const checkStartup = async (caller: Speaker) => {
-    if (!waiting || opened || !context.setting(openOnStart) || !context.has(screens)) return finishStartup();
-    const ui = context.use(screens);
-    if (ui.visible?.(activityMain)) return finishStartup();
-    if (!forced && syncState !== "off" && syncState !== "failed") {
-      if (syncState === "starting") return;
-      try {
-        if ((await caller.call(syncStatus, {})).out.phase === "working") return;
-      } catch (error) {
-        if (!(error instanceof Refusal && ["off", "failed", "unknown"].includes(error.reason))) throw error;
-      }
-    }
-    const { out } = await caller.call(listActivity, { ...asksFor({ period: "fresh" }, context.workspace.kind === "team"), git: false, limit: 1 });
-    finishStartup();
-    if (!context.signal.aborted && !opened && !ui.visible?.(activityMain) && context.setting(openOnStart) && out.lines.length) {
-      opened = true;
-      await ui.open(activityMain, { period: "fresh" });
-    }
-  };
-  const scheduleStartupCheck = () => {
-    if (waiting) context.work.once(STARTUP_CHECK, "soon", checkStartup);
-  };
-  context.modules(all => {
-    syncState = all.find(one => one.of.id === syncModule.id)?.state ?? "off";
-    scheduleStartupCheck();
-  });
-  context.hear(syncChanged, scheduleStartupCheck);
 
   const fitting = (eye: Eye, { period, who, what, where, search, concerns, own }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns" | "own"]?: unknown }) => {
     const people = who as readonly string[] | undefined, kinds = what as readonly string[] | undefined, place = where as string | undefined, asked = foldText(search as string ?? "").trim();
@@ -80,13 +43,7 @@ export default implement(activityModule, context => {
     alarms: () => {
       if (log) return;
       const mine = log = new NoteLog(context, things);
-      context.work.once("activity.closed", "idle", async () => {
-        await mine.catchUp();
-        if (!context.setting(openOnStart) || context.signal.aborted) return;
-        waiting = true;
-        context.work.after(STARTUP_WAIT, STARTUP_ALARM, () => { forced = true; scheduleStartupCheck(); });
-        scheduleStartupCheck();
-      });
+      context.work.once("activity.closed", "idle", () => mine.catchUp());
     },
     operations: {
       importTeam: taskChangeWriter.take, importSolo: taskChangeWriter.take, takeOver: takeNotes(context, things),
@@ -123,12 +80,12 @@ export default implement(activityModule, context => {
         else tx.create(here, seen, { key: thisDevice });
       },
       async openActivity(filters, { by }) {
-        const ui = context.use(screens), open = () => { opened = true; return ui.open(activityMain, filters); };
+        const ui = context.use(screens), open = () => ui.open(activityMain, filters);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true });
+        toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
     },
-    gives: { "activity.old": oldTasks, "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things, () => { opened = true; }) },
+    gives: { "activity.old": oldTasks, "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
   };
 });

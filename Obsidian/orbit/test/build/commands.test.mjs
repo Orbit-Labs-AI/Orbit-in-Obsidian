@@ -4,8 +4,27 @@ import { cpSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } 
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { API } from "typescript/sync";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
+import { imports, paths } from "../../scripts/imports.ts";
 import { fixture, pluginManifest } from "./fixture.ts";
+
+const orbit = fileURLToPath(new URL("../../", import.meta.url));
+
+/** The scripts come whole, and with them what they import from the tests, followed to the end: a list kept by hand was short after each new import. */
+function testsOfScripts() {
+  const api = new API(), found = new Set(), open = paths(orbit, "scripts/**/*.ts");
+  try {
+    for (const file of open) {
+      for (const { target } of imports(api, orbit, file)) {
+        if (!target?.startsWith("test/") || found.has(target)) continue;
+        found.add(target);
+        open.push(target);
+      }
+    }
+  } finally { api.close(); }
+  return Object.fromEntries([...found].map(file => ["Obsidian/orbit/" + file, readFileSync(join(orbit, file))]));
+}
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -35,14 +54,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/day-of-work.ts": readFileSync(new URL("../kit/two-host/day-of-work.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/identity.ts": readFileSync(new URL("../kit/two-host/identity.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/journeys.ts": readFileSync(new URL("../kit/two-host/journeys.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/seed.ts": readFileSync(new URL("../kit/two-host/seed.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/two-host/types.ts": readFileSync(new URL("../kit/two-host/types.ts", import.meta.url)),
-    "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
-    "Obsidian/orbit/test/e2e/app.ts": readFileSync(new URL("../e2e/app.ts", import.meta.url)),
-    "Obsidian/orbit/test/e2e/hand.ts": readFileSync(new URL("../e2e/hand.ts", import.meta.url)),
+    ...testsOfScripts(),
     "Obsidian/orbit-collab-core/e2e/host.mjs": readFileSync(new URL("../../../orbit-collab-core/e2e/host.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',

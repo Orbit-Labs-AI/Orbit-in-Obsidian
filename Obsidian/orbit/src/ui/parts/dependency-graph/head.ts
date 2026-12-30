@@ -16,7 +16,7 @@ import { Time } from "../time/time.ts";
 const SEARCH_ABOVE = 8;
 const WORDS = {
   back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"], looseOne: ["1 项没有关联的任务", "1 task without relations"],
-  ready: ["能开始 {count}", "Ready {count}"], decideFirst: ["先决定“{name}”", "Decide “{name}” first"], decisionFirst: ["先要作出决定", "Begins with a decision"],
+  decideFirst: ["先决定“{name}”", "Decide “{name}” first"], decisionFirst: ["先要作出决定", "Begins with a decision"],
   contradict: ["日期矛盾 {count}", "Date conflicts {count}"], some: ["日期有矛盾", "dates contradict each other"],
 } as const satisfies Record<string, Words>;
 
@@ -46,30 +46,29 @@ export interface Heading { readonly at: Here["at"]; readonly goals: Opens; back(
 
 export const Head = component({
   id: "dependency-graph-head", name: ["依赖图的标题", "Title of the dependency graph"], role: "none", keys: [], words: {}, states: {},
-  purpose: ["左边是终点与日期，右边同排列出能开始数、日期矛盾数、步数或先要作出的决定。", "Goal and date on the left; ready count, date conflicts, step count or blocking decision link on the right."],
+  purpose: ["左边是终点与日期，右边是日期矛盾数和已结束数；没有能开始的时，是先要作出的决定。", "Goal and date on the left; date conflicts and ended count on the right, or the blocking decision when nothing can begin."],
   props: {
     goal: s.own<MapGoal>(), name: s.text(), label: s.text(), back: s.optional(s.text()), ask: s.optional(s.text()),
-    others: s.flag(), marked: s.flag(), wrong: s.number(), faults: s.own<Words | null>(), told: s.flag(), doing: s.own<Heading>(),
+    others: s.flag(), wrong: s.number(), faults: s.own<Words | null>(), told: s.flag(), doing: s.own<Heading>(),
     narrow: s.flag(),
     ended: s.optional(s.words()), endedOpen: s.optional(s.flag()),
   },
 }, ui => {
   const { doing } = ui.props.peek(), { at } = doing, here: Here = { at, say: words => ui.say(words) }, title = pressing(ui, () => ({ onPress: doing.goals, blocked: undefined }));
-  return ({ goal, name, label, back, ask, others, marked, wrong, faults, told, narrow, ended, endedOpen }) => {
+  return ({ goal, name, label, back, ask, others, wrong, faults, told, narrow, ended, endedOpen }) => {
     const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
-    const hasMeta = goal.steps > 0 || wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0 || ended !== undefined;
+    const hasMeta = wrong > 0 || ask !== undefined || (goal.asks ?? 0) > 0 || ended !== undefined;
     return createElement("header", at("head"),
       back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),
       createElement("div", at("bar"),
         createElement("h3", { ...at("heading"), id: label }, others ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, says, createElement(Icon, { name: "chevron-down" })) : says),
         hasMeta && createElement("div", at("says"),
           goal.now > 0
-            ? createElement("span", { ...at("leads", { active: marked }), key: "now", role: "button", tabIndex: 0, "data-leads": "now", "aria-pressed": marked, onClick: doing.now, onKeyDown: byKeys(doing.now) }, ui.say(fill(WORDS.ready, { count: goal.now })))
+            ? null
             : ask !== undefined
               ? leads(here, "ask", fill(WORDS.decideFirst, { name: ask }), doing.ask)
               : (goal.asks ?? 0) > 0 && createElement("span", { ...at("together"), key: "asks" }, ui.say(WORDS.decisionFirst)),
           wrong > 0 && !narrow && leads(here, "wrong", fill(WORDS.contradict, { count: wrong }), doing.wrong, { tone: "warn" }),
-          goal.steps > 0 && createElement("span", { ...at("quiet"), key: "steps" }, ui.say(counted(goal.steps, "步", "step", "steps"))),
           ended !== undefined && leads(here, "ended", ended, doing.ended, { expanded: endedOpen === true }))),
       faults !== null && createElement("div", at("fault-says"), createElement(Icon, { name: "circle-alert" }), leads(here, "faults", faults, doing.faults, { expanded: told })));
   };

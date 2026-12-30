@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { groups, identityLink, identityModule, invite, join, known, linkRecords, memberFolders, members, people, removeDevice, trustDevice, type Members } from "../../../src/contracts/identity.ts";
 import { Orbit, undo } from "../../../src/kernel/index.ts";
-import { comparison } from "../../../src/modules/identity/team/devices/view.ts";
 import { available } from "../../../src/modules/identity/team/devices/devices.ts";
 import { screens } from "../../../src/ui/host.ts";
 import { readLink, registerLinks } from "../../../src/ui/shell/links.ts";
+import { review } from "./review.ts";
 import { meet, Seat } from "./seats.ts";
 
 async function seat(t: TestContext, name: string, team = true) {
@@ -107,20 +107,6 @@ test("a confirmed computer does not sign a shared name change made by a tablet i
   assert.equal(reader.roster!.of(bob.person)?.name, "Robert");
 });
 
-type Control = { props: { label?: readonly string[]; checked?: { value: boolean }; blocked?: unknown; onPress?: (from: object) => Promise<void> } };
-
-async function review(at: Awaited<ReturnType<typeof seat>>, source: string) {
-  const surface = { stay: at.orbit.me, screen: { pressed: () => at.orbit.press() } };
-  const ui = comparison(surface as unknown as Parameters<typeof comparison>[0], at.roster!, () => {});
-  const rows = await at.devices();
-  ui.prepare(rows);
-  return () => {
-    const page = ui.draw(rows, at.identity.here(), source);
-    const children = (page.props as { children: (Control | false)[] }).children;
-    return children.filter((child): child is Control => !!child);
-  };
-}
-
 test("an invite opens only the named vault's review, with nothing checked, even on replay or a changed key", { tags: ["identity.invite"] }, async t => {
   const lin = await seat(t, "iPad");
   await lin.press(join, { name: "Lin" });
@@ -158,6 +144,23 @@ test("an unchecked colleague invitation names the colleague, not a claim of loca
   await lin.press(join, { name: "Lin" });
   await meet(lin, ada);
   const draw = await review(ada, lin.host.key!);
+  const actions = draw().filter(c => c.props.label?.[1]?.startsWith("Confirm as"));
+  assert.deepEqual(actions.map(c => c.props.label?.[1]), ["Confirm as devices of Lin"]);
+  assert.ok(actions[0]?.props.blocked);
+  assert.equal(ada.identity.owner(lin.host.key!), null);
+});
+
+test("an invitation names the colleague from its link while their join does not count here yet", { tags: ["identity.invite"] }, async t => {
+  const lin = await seat(t, "iPad");
+  await lin.press(join, { name: "Lin" });
+  const { address } = (await lin.orbit.me.call(invite, {})).out;
+  const fields = Object.fromEntries(new URL(address).searchParams);
+  const ada = await seat(t, "Mac");
+  for (const [path, text] of lin.disk.data) if (!text.includes("identity.join")) ada.disk.data.set(path, text);
+  ada.disk.notify();
+  await ada.rest();
+  assert.equal(ada.roster!.of(lin.person), null);
+  const draw = await review(ada, lin.host.key!, fields.invitedBy);
   const actions = draw().filter(c => c.props.label?.[1]?.startsWith("Confirm as"));
   assert.deepEqual(actions.map(c => c.props.label?.[1]), ["Confirm as devices of Lin"]);
   assert.ok(actions[0]?.props.blocked);

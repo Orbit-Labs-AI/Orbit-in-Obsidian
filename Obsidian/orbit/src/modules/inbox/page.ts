@@ -17,7 +17,7 @@ const SCROLL_BANNER_PX = 24;
 
 const words = {
   title: ["收件箱", "Inbox"], which: ["显示哪些", "What is shown"], waiting: ["等你处理", "Waiting"], progress: ["进度", "Progress"], away: ["已收起", "Put away"], search: ["搜索收件箱", "Search the inbox"],
-  all: ["全部标为已读", "Mark all as read"], unreadCount: ["{n} 条未读", "{n} unread"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
+  all: ["全部标为已读", "Mark all as read"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
   setDue: ["设置截止日期", "Set due date"], changeDue: ["修改截止日期", "Change due date"],
   read: ["标为已读", "Mark as read"], unread: ["标为未读", "Mark as unread"], put: ["收起", "Put away"], back: ["放回收件箱", "Put back"], later: ["稍后提醒", "Snooze"],
   expand: ["展开原文", "Expand excerpt"], collapse: ["收起原文", "Collapse excerpt"],
@@ -25,11 +25,11 @@ const words = {
   renewing: ["正在更新…", "Updating…"],
   none: ["没有等你处理的事", "Nothing waits for you"], what: ["等你验收的任务、等你回复的评论和快到期的任务会出现在这里。", "Tasks to accept, comments to answer and tasks that are due soon appear here."],
   noneProgress: ["还没有进度动态", "No progress updates yet"], noneAway: ["没有已收起或稍后提醒的条目", "Nothing is put away or snoozed"], noFit: ["没有符合的条目", "No entry fits"], clear: ["清除搜索", "Clear the search"],
-  shown: ["共 {n} 条", "{n} in all"], shownUnread: ["共 {n} 条，{unread} 条未读", "{n} in all, {unread} unread"], more: ["再显示一些", "Show more"], some: ["显示前 {n} 条，共 {all} 条", "The first {n} of {all}"],
+  more: ["再显示一些", "Show more"], some: ["显示前 {n} 条，共 {all} 条", "The first {n} of {all}"],
   missing: ["有些内容没能读取，列表不完整：{why}", "Some of it could not be read, so this list is not complete: {why}"], failed: ["没有完成：{why}", "That did not work: {why}"], again: ["重试", "Try again"],
   newRows: ["上方有 {n} 条新内容", "{n} new items above"], jumpNew: ["查看新内容", "Jump to new"],
   settledNote: ["近期已结清 {n} 条：{summary}", "{n} recently settled: {summary}"],
-  since: ["等待时间", "Waiting since"], where: ["在哪里", "Where"],
+  task: ["任务", "Task"], since: ["等待起始时间", "Waiting since"], where: ["在哪里", "Where"],
 } as const satisfies Record<string, Words>;
 
 /** What is asked, who asks it where that is somebody else, and the place where words are the question themselves. A task that is due says so by its date. */
@@ -142,8 +142,8 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       if (!shown.length) return;
       return guarded(() => leavingFlush.track(markShownRead(stay, shown)), shown[0]?.entry);
     };
-    const open = async (one: Listed) => {
-      const act = sourceOf(one)?.opens?.(one);
+    const open = async (one: Listed, beside = false) => {
+      const act = sourceOf(one)?.opens?.(one, beside);
       if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item }), one.entry) && readOnOpen(one)) await set([one], { read: true });
     };
     const putOff = (one: Listed, ms: number) => set([one], { until: new Date(context.now() + ms).toISOString() });
@@ -208,6 +208,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
+      for (const type of ["keydown", "click", "auxclick", "contextmenu", "pointerdown"] as const) own.on(element, type, event => { event.stopPropagation(); });
       const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
         ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
@@ -255,7 +256,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     };
     const ask = (one: Listed): Words | null => {
       if (one.until) return fill(words.until, { time: time(one.until) });
-      if (one.kind === "due") return null;
+      if (one.kind === "due") return words.task;
       if (one.kind === "decide" && one.line) return asWritten(one.line);
       const who = whoOf(one), [alone, by, at] = asks[one.kind];
       return !who ? alone : at && one.where ? fill(at, { who, where: asWritten(one.where) }) : fill(by, { who });
@@ -268,14 +269,15 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       const counts = (result.value.value ?? (!search.value.trim() ? readCachedSnapshot(stay, of.value) : null))?.counts;
       const hasProgress = progressSources.value.length > 0 || of.value === "progress";
       return [
-        { id: "waiting", label: words.waiting },
+        { id: "waiting", label: words.waiting, count: counts?.waiting || undefined },
         ...(hasProgress ? [{ id: "progress", label: words.progress }] : []),
         { id: "away", label: words.away, count: counts?.away || undefined },
       ];
     });
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry;
     const belongs = (one: Listed) => one.kind === "due" && one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway();
-    const more = (one: Listed) => view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
+    const more = (one: Listed) => replying.value?.entry === one.entry ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) })
+      : view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
     const again = { label: words.again, onPress: () => { dismissedMissing.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
@@ -283,10 +285,10 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       : mentions.value ? h(EmptyState, { reason: view.empty }) : of.value === "progress" ? h(EmptyState, { reason: words.noneProgress, icon: "activity" })
       : of.value === "away" ? h(EmptyState, { reason: words.noneAway, icon: "archive" }) : h(EmptyState, { reason: words.none, detail: words.what, icon: "circle-check" });
     const foot = (answer: Answer): Child => {
-      const { entries, all, counts } = answer, unreadCount = !mentions.value && of.value === "waiting" ? counts.unread : 0;
-      return h(FootLine, {}, [
-        sentence(entries.length < all ? fill(words.some, { n: entries.length, all }) : unreadCount > 0 ? fill(words.shownUnread, { n: all, unread: unreadCount }) : fill(words.shown, { n: all }), {}),
-        entries.length < all && h(Button, { label: words.more, onPress: () => { limit.value = Math.min(limits.most, limit.value + limits.atOnce); } }),
+      const { entries, all } = answer;
+      return entries.length < all && h(FootLine, {}, [
+        sentence(fill(words.some, { n: entries.length, all }), {}),
+        h(Button, { label: words.more, onPress: () => { limit.value = Math.min(limits.most, limit.value + limits.atOnce); } }),
       ]);
     };
 
@@ -314,12 +316,13 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       };
       return h(Page, {
         title: words.title,
-        ...some && { more: [...view.lines(), ...unreadCount > 0 ? [{ id: "inbox.read-all", label: words.all, note: fill(words.unreadCount, { n: unreadCount }), icon: "check-check", onPress: () => readAll() }] : []] },
+        ...some && { more: view.lines() },
+        ...unreadCount > 0 && { tools: [{ id: "inbox.read-all", label: words.all, icon: "check-check", onPress: readAll }] },
         ...some && { find: { label: words.search, value: search } },
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
         ...renewing && { beside: words.renewing },
         news: [view.narrowed(), news()],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after: ask, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

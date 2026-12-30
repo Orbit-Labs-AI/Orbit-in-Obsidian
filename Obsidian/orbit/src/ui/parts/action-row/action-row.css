@@ -5,6 +5,20 @@
     gap: 4px 12px;
   }
 
+  /* A number in the row keeps to its line: its name, its value and what changed stand side by side. */
+  .orbit-action-row:has(> .orbit-metric[data-chosen]) {
+    align-items: flex-start;
+    gap: 12px 32px;
+    margin-block-end: 8px;
+  }
+
+  .orbit-action-row > .orbit-metric:not([data-chosen], [data-other]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75em;
+  }
+
   /* A sentence gives way, so that what one can do about it stays at its end. */
   .orbit-action-row > .orbit-sentence-pattern {
     flex: 1 1 11em;
@@ -60,5 +74,11 @@
 
   .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
     margin-inline-end: var(--orbit-hang);
+  }
+
+  @media (hover: none) {
+    .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+      margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+    }
   }
 }

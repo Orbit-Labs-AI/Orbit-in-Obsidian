@@ -13,9 +13,9 @@ Keep files private and check unexpected deletions.
 
 ## Settings
 
-### Deletion limit (`guard.deletion-limit`)
+### Mass-deletion limit (`guard.deletion-limit`)
 
-Ask before deleting more files than this in ten minutes. The lowest limit applies.
+Pauses sync and asks for confirmation when more than this many files are deleted or reverted within 10 minutes, from 0 to 100. Where several rules apply, the lowest limit counts.
 
 | Property | Value |
 | --- | --- |
@@ -30,7 +30,7 @@ Ask before deleting more files than this in ten minutes. The lowest limit applie
 
 ### Additional private folder (`guard.private-folder`)
 
-Enter one folder name. Matching folders at any depth stay private. By default no extra folder is set. The built-in English and Chinese private folder names and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read.
+Enter one folder name. Matching folders at any depth stay private, along with the built-in English and Chinese private folder names and Git-ignored files. Sending pauses until a maintainer confirms the additional private folder or selects none, or while team choices conflict or a legacy protection file cannot be read.
 
 | Property | Value |
 | --- | --- |
@@ -42,7 +42,7 @@ Enter one folder name. Matching folders at any depth stay private. By default no
 
 | Value | Sentence |
 | --- | --- |
-| `null` | The legacy protection file could not be read, so the additional private folder is not confirmed. |
+| `null` | The additional private folder is not confirmed, so sending is paused until it is confirmed. |
 | `""` | No additional private folders. |
 | Text | Folders named … also stay private. |
 
@@ -96,6 +96,33 @@ Maintainers record or remove approved build digests for team plugins; pulled bui
 | --- | --- |
 | `invalid-digest` | Build digests must be 64-character lowercase hex digests. |
 | `unverified` | This device has not verified maintainer authority yet. |
+
+### Start team setup (`guard.begin-team`)
+
+I will become this team's first super administrator, able to appoint maintainers, and confirm the additional private folder below.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; uses `host.team-origin` |
+| Feature | `guard.hand-over-maintainers` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `folder` | `string (<= 201)` | Yes | Additional private folder, blank for none |
+| `yieldTo` | `string (<= 120)` | No | Person ID or confirmed GitHub login |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `existing` | A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history. |
 
 ### Confirm deletions or restore files (`guard.deletions`)
 
@@ -182,6 +209,7 @@ Only the super administrator can appoint or remove maintainers or transfer autho
 | --- | --- | --- | --- |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | Yes | — |
 | `diverged` | `boolean` | Yes | — |
+| `keptAdministrator` | `boolean` | No | — |
 
 #### Refusals
 
@@ -209,6 +237,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -232,6 +261,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -255,6 +285,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -278,6 +309,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -301,6 +333,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -324,6 +357,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -347,6 +381,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -370,6 +405,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -393,6 +429,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -416,6 +453,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -458,6 +496,32 @@ Check personal/team vault markers, folder identity, settings and build files bef
   }
 }
 ```
+
+### Keep accepted shared erases (`guard.keep-erases`)
+
+Called by Orbit itself: a present maintainer signs previously accepted shared erases when a signing key is removed.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space; Maintainer |
+| Feature | `guard.hand-over-maintainers` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (>= 0)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `denied` | Only a verified maintainer can sign accepted erases. |
 
 ### List kept versions (`guard.list-versions`)
 
@@ -688,7 +752,7 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `obsidianSync` | `object` | Yes | — |
 | `none` | `object` | Yes | — |
 | `held` | `array<object> (<= 200)` | Yes | — |
-| `counts` | `array<object> (<= 14)` | Yes | — |
+| `counts` | `array<object> (<= 15)` | Yes | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 
@@ -720,6 +784,8 @@ No input.
 | --- | --- | --- | --- |
 | `verified` | `boolean \| null` | Yes | — |
 | `administrator` | `string (<= 120) \| null` | Yes | Person ID or confirmed GitHub login |
+| `canBegin` | `boolean` | No | — |
+| `founders` | `array<string (<= 120)> (<= 100)` | No | — |
 | `maintains` | `boolean \| null` | Yes | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | Yes | — |
 | `diverged` | `boolean` | Yes | — |
@@ -727,10 +793,12 @@ No input.
 | `protection` | `object` | Yes | — |
 | `signerState` | `enum: off \| pinned \| ambiguous \| unmatched \| missing \| untrusted` | Yes | — |
 | `signingUnavailable` | `boolean` | Yes | — |
+| `refusedWrites` | `array<object> (<= 20)` | No | — |
 | `heldConfigCount` | `integer (>= 0)` | Yes | — |
 | `heldConfig` | `array<object> (<= 100)` | Yes | — |
 | `hookStatus` | `enum: installed \| removed \| skipped \| off \| unavailable` | Yes | — |
 | `lastPrivateSort` | `object \| null` | Yes | — |
+| `hasAcceptedErases` | `boolean` | No | — |
 
 #### Example
 

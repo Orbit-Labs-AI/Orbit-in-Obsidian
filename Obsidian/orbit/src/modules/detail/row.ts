@@ -64,6 +64,8 @@ export function buildFactRow(
   lines: readonly Line[] = [],
   lineWords?: (line: Line) => Words,
   extra: readonly Property[] = [],
+  more: readonly string[] = [],
+  end?: Child,
 ): { readonly child: Child; readonly attached: ReadonlySet<string> } {
   const { fields, workspace, compact, language, factsLabel } = host;
   const values = host.values();
@@ -100,35 +102,23 @@ export function buildFactRow(
   };
 
   const properties: Property[] = [];
-  let addedExtra = false;
-  for (const fieldName of ordered) {
-    if (fieldName === "state") {
-      if (stateProp) properties.push(stateProp);
-      if (extra.length) { properties.push(...extra); addedExtra = true; }
-      continue;
-    }
-    if (fieldName === "where") {
-      if (whereProp) properties.push(whereProp);
-      continue;
-    }
+  const factOf = (fieldName: string, zhText: string, enText: string, short: boolean): Property | null => {
     const field = fields[fieldName];
-    if (!field) continue;
+    if (!field) return null;
     const rawValue = values[fieldName], hasVal = hasValue(rawValue);
-    const zhText = zhByField.get(fieldName) ?? `{${fieldName}}`;
-    const enText = enByField.get(fieldName) ?? `{${fieldName}}`;
     const attached = attachedLines.get(fieldName);
     const person = personSignOf(host, fieldName, rawValue);
     const sign = person.sign;
     const icon = sign ? undefined : (field.icon ?? person.icon);
     const action = host.rowAction(fieldName);
     const missRaw = pair(field.empty ?? nameOfField(field, workspace));
-    const missing: Words = compact ? [missRaw[0], capEn(missRaw[1])] : [fillClause(zhText, "zh"), fillClause(enText, "en")];
+    const missing: Words = short ? [missRaw[0], capEn(missRaw[1])] : [fillClause(zhText, "zh"), fillClause(enText, "en")];
 
     let shownValue: Words | undefined;
     let tone: Line["tone"];
     if (hasVal) {
       const clausePlaces = placesOf(zhText);
-      const baseWords: Words = compact
+      const baseWords: Words = short
         ? clausePlaces.length <= 1
           ? (host.said(fieldName, rawValue) ?? missing)
           : [
@@ -145,34 +135,37 @@ export function buildFactRow(
       }
     }
 
-    if (field.write && host.may(fieldName)) {
-      properties.push({
-        id: fieldName, name: host.nameOf(fieldName),
-        ...(icon && { icon }), ...(sign && { sign }),
-        ...(shownValue && { value: shownValue }), missing,
-        ...(tone && { tone }), ...(action && { action }),
-        change: { slip: close => host.opened(fieldName, close) },
-      });
-    } else if (field.write) {
-      const locked = host.whyNot(fieldName);
-      if (locked) {
-        properties.push({
-          id: fieldName, name: host.nameOf(fieldName),
-          ...(icon && { icon }), ...(sign && { sign }),
-          ...(shownValue && { value: shownValue }), missing,
-          ...(tone && { tone }), locked: pair(locked),
-          change: { slip: close => host.opened(fieldName, close) },
-        });
-      } else {
-        const display = shownValue ?? missing;
-        const draw = person.draw ? person.draw(display[language === "zh" ? 0 : 1]) : display;
-        properties.push({
-          id: fieldName, name: host.nameOf(fieldName),
-          ...(icon && { icon }), quiet: false,
-          draw,
-        });
-      }
+    const about = { id: fieldName, name: host.nameOf(fieldName), ...(icon && { icon }) };
+    const writable = field.write && host.may(fieldName), locked = field.write && !writable ? host.whyNot(fieldName) : undefined;
+    if (writable || locked) return {
+      ...about, ...(sign && { sign }),
+      ...(shownValue && { value: shownValue }), missing,
+      ...(tone && { tone }),
+      ...(locked ? { locked: pair(locked) } : action && { action }),
+      change: { slip: close => host.opened(fieldName, close) },
+    };
+    const display = shownValue ?? missing;
+    return { ...about, quiet: false, draw: person.draw ? person.draw(display[language === "zh" ? 0 : 1]) : display };
+  };
+  let addedExtra = false;
+  for (const fieldName of ordered) {
+    if (fieldName === "state") {
+      if (stateProp) properties.push(stateProp);
+      if (extra.length) { properties.push(...extra); addedExtra = true; }
+      continue;
     }
+    if (fieldName === "where") {
+      if (whereProp) properties.push(whereProp);
+      continue;
+    }
+    const fact = factOf(fieldName, zhByField.get(fieldName) ?? `{${fieldName}}`, enByField.get(fieldName) ?? `{${fieldName}}`, compact);
+    if (fact) properties.push(fact);
+  }
+  /** A fact without a clause of its own says its name, unless its sign does. */
+  for (const fieldName of more) {
+    const [zh, en] = host.nameOf(fieldName), signed = fields[fieldName]?.icon !== undefined;
+    const fact = factOf(fieldName, signed ? `{${fieldName}}` : `${zh}：{${fieldName}}`, signed ? `{${fieldName}}` : `${en}: {${fieldName}}`, false);
+    if (fact) properties.push(fact);
   }
 
   if (!addedExtra && extra.length) properties.unshift(...extra);
@@ -186,7 +179,12 @@ export function buildFactRow(
   }
 
   const notes = placesOf(said.en).filter(place => place !== "state" && place !== "where").map(place => host.restoredFieldLine(place, true)).filter(Boolean);
-  const measure = h(Native, { key: "facts-measure", mount: (el: HTMLElement, life: Life) => { el.hidden = true; if (el.parentElement) host.measure(el.parentElement, life); } });
-  const row = properties.length > 0 ? h(PropertyList, { key: "facts-row", label: factsLabel, along: "row", properties }) : null;
+  const measure = h(Native, { key: "facts-measure", mount: (el: HTMLElement, life: Life) => {
+    el.hidden = true;
+    const at = el.nextElementSibling;
+    if (at?.classList.contains("orbit-property-list")) at.setAttribute("role", "row");
+    if (el.parentElement) host.measure(el.parentElement, life);
+  } });
+  const row = properties.length > 0 ? h(PropertyList, { key: "facts-row", label: factsLabel, along: "row", properties, ...(end && { end }) }) : null;
   return { child: [measure, row, ...notes], attached: new Set(attachedLines.keys()) };
 }

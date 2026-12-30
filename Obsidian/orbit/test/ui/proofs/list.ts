@@ -306,6 +306,115 @@ export const list: readonly Proof[] = [
     await screen.key("Meta+a");
     assert.equal(await screen.run(() => held.chosen.value.size), 40);
   } },
+  { name: "in a page headings and signs begin at its edge, signs stand in the middle of their names, and the box to choose comes with the pointer", async run({ screen }) {
+    await screen.size(1100, 700);
+    await screen.run(() => {
+      type Task = { readonly id: string; readonly of?: string };
+      const { createElement, h, state } = orbit, rows: Task[] = [{ id: "a" }, { id: "b", of: "a" }, { id: "c", of: "b" }, { id: "d" }], chosen = state<ReadonlySet<string>>(new Set());
+      orbit.stand("page", () => h(orbit.Page, { title: ["任务", "Tasks"] }, orbit.list<Task>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "edges", rows, id: row => row.id, name: row => "Row " + row.id, parent: row => row.of ?? null, facts: [],
+        group: () => "tide", groups: [{ id: "tide", name: ["潮汐", "Tide log"] }], sign: () => createElement(orbit.StateMark, { state: "todo", words: "none" }), chosen,
+      })), "width:1100px;height:600px");
+      Object.assign(window, { held: { chosen } });
+    });
+    await screen.rest(60);
+    const look = () => {
+      const all = (selector: string) => [...document.querySelectorAll<HTMLElement>("#page " + selector)], mid = (one: HTMLElement) => { const { top, height } = one.getBoundingClientRect(); return top + height / 2; };
+      const edge = all(".orbit-page-title")[0]!.getBoundingClientRect().left;
+      return {
+        heading: all(".orbit-list-heading")[0]!.getBoundingClientRect().left - edge,
+        signs: all(".orbit-stem-sign > *").map(one => Math.round(one.getBoundingClientRect().left - edge)),
+        level: all('.orbit-list-line[data-kind="row"]').map(row => Math.round(Math.abs(mid(row.querySelector<HTMLElement>(".orbit-stem-sign > *")!) - mid(row.querySelector<HTMLElement>(".orbit-list-words")!)) * 10) / 10),
+        boxes: all(".orbit-stem-pick").map(one => getComputedStyle(one).opacity), left: Math.min(...all(".orbit-stem-pick").map(one => one.getBoundingClientRect().left)),
+      };
+    };
+    const rest = await screen.run(look);
+    assert.ok([rest.heading, rest.signs[0]!, rest.signs[3]!].every(off => Math.abs(off) <= 1), JSON.stringify(rest));
+    assert.ok(Math.abs(rest.signs[2]! - 2 * rest.signs[1]! + rest.signs[0]!) <= 1, "every level goes in by one step");
+    assert.ok(rest.level.every(off => off <= 0.5), JSON.stringify(rest.level));
+    assert.deepEqual(rest.boxes, ["0", "0", "0", "0"]);
+    assert.ok(rest.left >= 0, "the box stays inside the pane");
+    await screen.move(await screen.at('#page [data-id="b"]'));
+    await screen.rest(250);
+    assert.deepEqual((await screen.run(look)).boxes, ["0", "1", "0", "0"]);
+    await screen.run(() => { held.chosen.value = new Set(["d"]); });
+    await screen.rest(250);
+    assert.deepEqual((await screen.run(look)).boxes, ["1", "1", "1", "1"]);
+  } },
+  { name: "the facts of a row end at the edge of the list, its acts come before them, clear of its name and its middle, and nothing moves when they come", async run({ screen }) {
+    for (const width of [1100, 700, 380]) {
+      await screen.size(width, 700);
+      await screen.run((width: number) => {
+        orbit.clear();
+        const pressed: string[] = [], act = (id: string) => ({ id, icon: "trash-2", label: ["删除", "Delete"] as const, onPress: () => { pressed.push(id); } });
+        orbit.stand("acts", () => orbit.list<number>({
+          label: ["草稿", "Drafts"], empty: ["空", "Empty"], place: "acts", rows: [1, 2, 3], id: row => String(row), name: row => "A draft with a name that is far longer than the room of its row could ever hold " + row,
+          facts: [{ id: "when", name: ["时间", "When"], width: 90, end: true, draw: () => "today" }], actions: row => Array.from({ length: row }, (_, index) => act(row + "-" + index)), onOpen: row => { pressed.push("open " + row); },
+        }), "width:" + (width - 40) + "px");
+        Object.assign(window, { held: { pressed } });
+      }, width);
+      await screen.rest(60);
+      const boxes = () => [...document.querySelectorAll<HTMLElement>("#acts .orbit-list-line")].map(row => {
+        const at = (selector: string) => row.querySelector(selector)!.getBoundingClientRect(), line = row.getBoundingClientRect(), acts = at(".orbit-list-actions button"), words = at(".orbit-list-words"), range = document.createRange();
+        range.selectNodeContents(row.querySelector(".orbit-list-fact")?.lastChild ?? row.querySelector(".orbit-list-cell")!);
+        const fact = range.getBoundingClientRect(), last = [...row.querySelectorAll(".orbit-list-actions button")].at(-1)!.getBoundingClientRect();
+        return { words: [Math.round(words.left), Math.round(words.right)], fact: [Math.round(fact.left), Math.round(fact.right)], acts: [Math.round(acts.left), Math.round(last.right)], end: Math.round(line.right), middle: line.left + line.width / 2 };
+      });
+      const rest = await screen.run(boxes);
+      for (const row of rest) assert.ok(Math.abs(row.fact[1]! - row.end) <= 1 && row.acts[0]! >= row.words[1]! && row.acts[1]! <= row.fact[0]! && row.acts[0]! > row.middle, width + ": " + JSON.stringify(row));
+      for (const index of [0, 1, 2]) await screen.click(await screen.at("#acts .orbit-list-line", index));
+      assert.deepEqual(await screen.run(boxes), rest);
+      assert.deepEqual(await screen.run(() => (window as unknown as { held: { pressed: string[] } }).held.pressed), ["open 1", "open 2", "open 3"]);
+    }
+  } },
+  { name: "in a narrow place one line of facts stands below a name: the day whole and first, then what the row is, and the project gives way", async run({ screen }) {
+    for (const [width, touch] of [[300, false], [360, true]] as const) for (const language of ["zh", "en"] as const) {
+      await screen.size(width, 700, touch);
+      await screen.run(({ width, language }: { width: number; language: "zh" | "en" }) => {
+        orbit.clear();
+        orbit.speak(language);
+        orbit.stand("inbox", () => orbit.list<string>({
+          label: ["收件箱", "Inbox"], empty: ["空", "Empty"], place: "inbox", rows: ["a", "b", "c"], id: row => row, name: row => row === "c" ? "Finish chapter three: 28 species pages, checked one by one" : "Draw the tide chart again",
+          after: () => ["任务", "Task"], belongs: row => row === "b" ? null : ["交付《长江口海岸候鸟手册》第一版给印厂", "Hand the first edition of the guide to the printer"],
+          facts: [{ id: "when", name: ["时间", "When"], width: 104, end: true, draw: row => orbit.createElement(orbit.EditableWord, { name: ["截止日期", "Due"], value: row === "b" ? ["今天", "Today"] : ["逾期 1 天", "1 day overdue"], change: { turn: () => {} } }) }],
+          actions: () => [{ id: "a", icon: "check", label: ["通过", "Accept"], onPress: () => {} }, { id: "b", icon: "archive", label: ["归档", "Archive"], onPress: () => {} }], onOpen: () => {},
+        }), "width:" + (width - 32) + "px");
+      }, { width, language });
+      await screen.rest(80);
+      const seen = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#inbox .orbit-list-line")].map(row => {
+        const under = row.querySelector<HTMLElement>(".orbit-list-under")!, parts = [...under.children].map(one => one.getBoundingClientRect()), day = under.querySelector<HTMLElement>("[data-end]")!;
+        return { high: Math.round(row.getBoundingClientRect().height), first: under.firstElementChild === day, whole: day.scrollWidth <= Math.ceil(day.getBoundingClientRect().width), line: parts.every(one => one.height < 24), apart: parts.slice(1).every((one, at) => one.left - parts[at]!.right <= 12.5 && one.left >= parts[at]!.right), inside: parts.at(-1)!.right <= row.getBoundingClientRect().right + 0.5 };
+      }));
+      assert.deepEqual(seen.map(({ high: _, ...rest }) => rest), Array(3).fill({ first: true, whole: true, line: true, apart: true, inside: true }), `${language} at ${width}: ${JSON.stringify(seen)}`);
+      assert.ok(seen.every(({ high }) => Math.abs(high - 60) <= 4 && high === seen[0]!.high), JSON.stringify(seen));
+    }
+  } },
+  { name: "on a phone a row is its sign, its name and one line: no box and no more-sign at rest, 44 px or 60 px high, and a path never lies over itself", async run({ screen }) {
+    await screen.size(390, 800, true);
+    await screen.run(() => {
+      const { state, createElement } = orbit, chosen = state<ReadonlySet<string>>(new Set()), word = (value: readonly [string, string]) => createElement(orbit.EditableWord, { name: ["截止日期", "Due"], value, change: { turn: () => {} } });
+      const steps = [{ id: "p", name: ["长江口海岸候鸟手册", "Spring bird guide"] as const }, { id: "1", name: ["交付《长江口海岸候鸟手册》第一版给印厂", "Hand over the first edition"] as const }, { id: "2", name: ["定稿第三章：鸻鹬类 28 个物种页", "Finish chapter three"] as const }];
+      const act = [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => {} }];
+      orbit.stand("rows", () => orbit.list<string>({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "phone", rows: ["bare", "day", "path", "both"], id: row => row, name: row => "Row " + row, sign: () => createElement(orbit.StateMark, { state: "todo", words: "none" }), chosen,
+        after: row => row === "both" ? createElement(orbit.Tooltip, { says: ["3 个子任务", "3 subtasks"] }, "1/3") : null,
+        belongs: row => row === "path" || row === "both" ? createElement(orbit.Path, { steps, most: row === "both" ? 1 : 3, line: true }) : null,
+        facts: [{ id: "due", name: ["截止日期", "Due"], width: 90, end: true, draw: row => row === "day" ? word(["今天", "Today"]) : row === "both" ? word(["1月4日周一", "Mon 4 Jan"]) : null }], actions: () => act, onOpen: () => {},
+      }), "width:334px");
+      Object.assign(window, { held: { chosen } });
+    });
+    await screen.rest(80);
+    const look = () => [...document.querySelectorAll<HTMLElement>("#rows .orbit-list-line")].map(row => {
+      const shown = (selector: string) => [...row.querySelectorAll<HTMLElement>(selector)].filter(one => one.checkVisibility()).length, steps = [...row.querySelectorAll<HTMLElement>(".orbit-path-step")].map(one => one.getBoundingClientRect());
+      return { high: Math.round(row.getBoundingClientRect().height), boxes: shown(".orbit-stem-pick"), more: shown(".orbit-list-actions"), buttons: shown(".orbit-path [role=button]"), over: steps.slice(1).some((one, at) => one.left < steps[at]!.right) };
+    });
+    const rest = await screen.run(look), still = { boxes: 0, more: 0, buttons: 0, over: false };
+    assert.deepEqual(rest.map(({ high: _, ...row }) => row), [still, still, still, still]);
+    assert.ok(rest[0]!.high === 44 && rest[1]!.high === 44 && Math.abs(rest[2]!.high - 60) <= 4 && rest[3]!.high === rest[2]!.high, JSON.stringify(rest));
+    await screen.run(() => { held.chosen.value = new Set(["day"]); });
+    await screen.rest(40);
+    assert.deepEqual((await screen.run(look)).map(row => row.boxes), [1, 1, 1, 1], "with the first choice every row shows its box");
+  } },
   { name: "checkboxes of notes keep the edge of a list whose rows can be chosen", async run({ screen }) {
     await screen.run(() => {
       const { createElement, Checkbox, state } = orbit, rows = ["a", "b"], chosen = state<ReadonlySet<string>>(new Set()), checked = state(false);

@@ -154,7 +154,7 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
     if (seen.has(line.id)) continue;
     seen.add(line.id);
     menu.addItem(item => {
-      item.setSection("orbit").onClick(event => press(line, event));
+      item.onClick(event => press(line, event));
       menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
       if (line.icon) item.setIcon(line.icon);
       if (line.section === "danger") item.setSection("danger").setWarning(true);

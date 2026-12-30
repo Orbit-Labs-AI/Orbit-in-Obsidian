@@ -9,6 +9,24 @@ interface TaskEvent {
   readonly place: OldPlace; readonly raw: string; readonly sort: string; readonly writer: string;
 }
 interface Wrote { readonly rev: number; readonly given: number; readonly writer: string; readonly place: OldPlace }
+interface CopyLine {
+  readonly id: string; readonly at: number; readonly rev: number; readonly record: Given; readonly place: OldPlace; readonly sort: string;
+}
+const fromDbStatus: Readonly<Record<string, string>> = { doing: "in-progress", "in-review": "in-review", done: "done", cancelled: "canceled" };
+function dbGiven(r: Given): Given {
+  const text = (value: unknown) => value || "", items = (value: unknown): unknown[] => Array.isArray(value) ? [...value] : [];
+  const fromStatus = typeof r.status === "string" && Object.hasOwn(fromDbStatus, r.status) ? fromDbStatus[r.status] : undefined;
+  return {
+    title: text(r.title), description: text(r.body || r.description), status: text(r.boardStatus || fromStatus || "todo"), priority: text(r.priority || "none"),
+    labels: items(r.tags || r.labels), project: text(r.project), cycle: text(r.cycle), due: text(r.due), note: text(r.note), links: items(r.links),
+    decisionId: text(r.decisionId), blockedBy: items(r.blockedBy), related: items(r.relatedIds || r.related),
+    rank: typeof r.rank === "number" && Number.isFinite(r.rank) ? r.rank : 1024, archived: Boolean(r.archived), parentId: text(r.parentId),
+    permission: text(r.permission || "team"), owner: text(r.owner), createdAt: text(r.createdAt), assignees: items(r.assignees),
+    updatedAt: text(r.updatedAt || r.createdAt),
+    ...(typeof r.createdBy === "string" && { createdBy: r.createdBy }),
+    ...(typeof r.updatedBy === "string" && { updatedBy: r.updatedBy }),
+  };
+}
 
 const says = {
   line: { zh: "这一行任务记录已损坏，未导入。原文附在这里。", en: "This line of the task log is damaged and was not imported. The original line is preserved here." },
@@ -24,7 +42,7 @@ export interface TaskLog { readonly path: string; readonly text: string }
 export interface Gone { readonly rev?: number; readonly id: string; readonly at: string; readonly place: OldPlace }
 export interface OldTasks { readonly revisions?: ReadonlyMap<string, { at: string; rev?: number; deletedRev?: number }>; readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
-function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[]) {
+function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[], copies: CopyLine[]) {
   const lines = linesOf(text), sides = conflictSides(text, lines), file = path.slice(path.lastIndexOf("/") + 1);
   if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
@@ -33,19 +51,29 @@ function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent
     let read: unknown;
     try { read = JSON.parse(raw); } catch { read = null; }
     const op = plain(read) ? operations.find(one => one === (read as Given).op) : undefined, when = plain(read) && typeof read.at === "string" ? read.at : "", at = timeOf(when);
-    const payload = plain(read) ? (plain(read.values) ? read.values : op === "migrate" && plain(read.record) ? read.record : null) : null;
-    const updated = payload ? payload.updatedAt : undefined;
-    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !Number.isFinite(at) || (op !== "delete" && !payload) ||
+    if (plain(read) && read.op === "migrate" && read.record !== undefined) {
+      const record = plain(read.record) ? read.record : null, id = record && typeof record.id === "string" ? record.id : "";
+      if (!record || read.schema !== 1 || !UUID.test(id) || !Number.isFinite(at)) {
+        const isNewer = typeof read.schema === "number" && read.schema > 1;
+        remarks.push({ is: "damaged", says: isNewer ? says.newer : says.line, words: raw, path, line, endLine: line });
+      } else {
+        const rev = read.rev ?? record.rev;
+        copies.push({ id, at, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, record, place: { path, line, endLine: line }, sort: canonical(read) });
+      }
+      continue;
+    }
+    const updated = plain(read) && plain(read.values) ? read.values.updatedAt : undefined;
+    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !Number.isFinite(at) || (op !== "delete" && !plain(read.values)) ||
         updated !== undefined && (typeof updated !== "string" || !Number.isFinite(timeOf(updated)))) {
       const isNewer = plain(read) && typeof read.schema === "number" && read.schema > 1;
       remarks.push({ is: "damaged", says: isNewer ? says.newer : says.line, words: raw, path, line, endLine: line });
       continue;
     }
-    const { changed, rev } = read, place = { path, line, endLine: line }, isSound = (one: unknown) => typeof one === "string" && !!payload && Object.hasOwn(payload, one);
+    const { changed, rev } = read, place = { path, line, endLine: line }, isSound = (one: unknown) => typeof one === "string" && Object.hasOwn(read.values as Given, one);
     if (op !== "delete" && (changed !== undefined && !(Array.isArray(changed) && changed.every(isSound)) || rev !== undefined && !(typeof rev === "number" && Number.isFinite(rev))))
       remarks.push({ is: "damaged", says: says.part, words: raw, ...place, id: read.id });
     events.push({
-      id: read.id, op, at, when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: payload ?? {},
+      id: read.id, op, at, when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: plain(read.values) ? read.values : {},
       changed: Array.isArray(changed) ? new Set(changed.filter(isSound) as string[]) : null, place, raw, sort: canonical(read), writer: file + (sides[n] === "both" ? "" : "\0" + sides[n]),
     });
   }
@@ -74,9 +102,9 @@ class Story {
 }
 
 export const readTaskLogs = uninterrupted(logSteps);
-export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
-  const remarks: Remark[] = [], events: TaskEvent[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
-  for (const file of [...files].sort((a, b) => compare(a.path, b.path))) yield* eventsOf(file, remarks, events);
+export function *logSteps(files: Iterable<TaskLog>, omit: ReadonlySet<string> = new Set<string>()): Generator<void, OldTasks> {
+  const remarks: Remark[] = [], events: TaskEvent[] = [], copies: CopyLine[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
+  for (const file of [...files].sort((a, b) => compare(a.path, b.path))) yield* eventsOf(file, remarks, events, copies);
   events.sort((a, b) => a.at - b.at || a.rev - b.rev);
   for (const event of events) {
     yield;
@@ -112,6 +140,20 @@ export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
     if (fields) tasks.push({ ...titled(fields, { ...place!, id }, remarks), id, edition: "personal", kind: "events", place: place!, ...(end && { deletedAt: end.when }) });
     else gone.push({ id, at: end!.when, place: place!, ...(deletedRev && Number.isSafeInteger(deletedRev) && deletedRev > 0 && { rev: deletedRev }) });
   }
+  const merged = new Map<string, { record: Given; place: OldPlace }>(), seenCopy = new Set<string>();
+  for (const copy of [...copies].sort((a, b) => a.at - b.at || a.rev - b.rev || compare(a.place.path, b.place.path) || a.place.line - b.place.line)) {
+    yield;
+    if (seenCopy.has(copy.sort)) continue;
+    seenCopy.add(copy.sort);
+    if (copy.record.deleted === true) { merged.delete(copy.id); continue; }
+    merged.set(copy.id, { record: { ...(merged.get(copy.id)?.record ?? {}), ...copy.record, id: copy.id }, place: copy.place });
+  }
+  for (const [id, { record, place }] of [...merged].sort(([a], [b]) => compare(a, b))) {
+    yield;
+    if (omit.has(id) || stories.has(id)) continue;
+    tasks.push({ ...readFields(dbGiven(record), { ...place, id }, remarks), id, edition: "team", kind: "events", place });
+  }
+  tasks.sort((a, b) => compare(a.id, b.id));
   const told = new Map(remarks.map(one => [canonical([one.is, one.id, one.field, one.words, ...(one.id ? [] : [one.path])]), one]));
   return { tasks, remarks: [...told.values()], gone, revisions };
 }

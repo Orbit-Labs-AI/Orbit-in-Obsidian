@@ -223,7 +223,7 @@
   .orbit-diagram-loading,
   .orbit-diagram-empty,
   .orbit-empty-state-detail,
-  .orbit-chat-line,
+  .orbit-chat-line .orbit-unfolding-action,
   .orbit-tool-key-note,
   .orbit-block-vote-facts,
   .orbit-block-says,
@@ -304,9 +304,8 @@
     cursor: pointer;
   }
 
-  .orbit-menu-note,
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-seek,
-  .orbit-page-top:is([data-fold="3"], [data-fold="4"], [data-fold="5"], [data-turn="4"]) .orbit-page-more[data-folded],
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .orbit-page-seek,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-turn="4"]) .orbit-page-more[data-folded],
   .orbit-list-fill,
   .orbit-table-fill,
   .orbit-columns-fill,
@@ -742,8 +741,7 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-field-frame,
-  .orbit-block-long {
+  .orbit-field-frame {
     display: grid;
     gap: 3px;
     min-inline-size: 0;
@@ -876,6 +874,7 @@
     padding-block: 16px;
   }
 
+  .orbit-columns-fact .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]),
   :is(.orbit-step-rows-fact, .orbit-dependency-graph-fact) > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
     background-image: none;
   }
@@ -1126,8 +1125,7 @@
   }
 
   .orbit-picker-list-foot,
-  .orbit-date-field-slip-foot,
-  .orbit-confirm-foot {
+  .orbit-date-field-slip-foot {
     display: flex;
     justify-content: flex-end;
   }
@@ -1187,7 +1185,7 @@
   .orbit-page-second,
   .orbit-bar-chart-more,
   .orbit-diagram-source,
-  .orbit-chat-line {
+  :is(.orbit-chat-line, .orbit-composer-strip, .orbit-note-panel) .orbit-sentence-pattern + .orbit-action-row {
     margin-block-start: 8px;
   }
 

@@ -53,10 +53,10 @@
 
 「Feature 1」轮：Diagrams 加入套件，笔记打开时插件更新也能加载，套件有了自己的版本号。
 
-- **Diagrams 加入套件。** Obsidian 插件 Diagrams（`orbit-diagrams`，曾单独发布为 0.0.1）从本版起随 Orbit Collab 发布，版本为 0.0.2。Orbit Identity 和 Orbit Sync 运行时，它跟随套件的语言和团队设置。与 Split Explorer 一样，它的 `main.js` 就是源码，不使用核心模块（[卡片和图表](../../docs/agent/orbit-collab/contract/cards-and-diagrams.zh-CN.md)）。
+- **Diagrams 加入套件。** Obsidian 插件 Diagrams（`orbit-diagrams`，曾单独发布为 0.0.1）从本版起随 Orbit Collab 发布，版本为 0.0.2。Orbit Identity 和 Orbit Sync 运行时，它跟随套件的语言和团队设置。与 Split Explorer 一样，它的 `main.js` 就是源码，不使用核心模块（[卡片和图表](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/cards-and-diagrams.zh-CN.md)）。
 - **笔记打开时插件更新也能加载。** Orbit Sync 的空闲检查不再把 Obsidian 自己的输入区域（标签页标题、页内标题、属性、查找栏）当作未保存的文字，因此同步来的插件构建会在下次停下操作时重新加载，而不是只能等到重启。新增的一条状态文字位于共享翻译（`locales/sync-config.js`），因此每个打包插件的构建都多了这一行。
 - **套件版本（新增 `suite.json`）。** Orbit Collab 有了自己的版本：`suite.json` 记录每次套件发布的版本、日期和其中每个插件的版本，本包的版本与套件版本相同。插件只在发布的文件有变化时升版本；Identity 携带套件版本，设备记录因此写出套件构建号。发布策略检查以上全部规则（[Orbit Collab 的版本（英文）](../../docs/releases.md#orbit-collab-versions)）。
-- **Agent 桥接不再损坏大段文字。** `agent.mjs` 不再通过 Obsidian CLI 传送请求。Obsidian 的 CLI 服务端把长参数分段解码（macOS 上每段 8 KiB），跨两段的字符会变成 U+FFFD，请求却仍报告成功：2026-10-27 一次 42 KB 的 `document.create` 把 `操作` 写成了 `操` 加三个 U+FFFD 字符。现在桥接程序按严格的 UTF-8 读取请求（无效字节直接拒绝），交给 Obsidian 一份私有临时副本，只发送 ASCII 代码；这段代码先校验副本的 SHA-256，插件才收到请求；不一致时以代码 `damaged` 失败，不写入任何内容。已安装的插件版本即可使用：更新 Orbit Tools 检出即可，无需更新插件（见[传输](../../docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md)）。
+- **Agent 桥接不再损坏大段文字。** `agent.mjs` 不再通过 Obsidian CLI 传送请求。Obsidian 的 CLI 服务端把长参数分段解码（macOS 上每段 8 KiB），跨两段的字符会变成 U+FFFD，请求却仍报告成功：2026-10-27 一次 42 KB 的 `document.create` 把 `操作` 写成了 `操` 加三个 U+FFFD 字符。现在桥接程序按严格的 UTF-8 读取请求（无效字节直接拒绝），交给 Obsidian 一份私有临时副本，只发送 ASCII 代码；这段代码先校验副本的 SHA-256，插件才收到请求；不一致时以代码 `damaged` 失败，不写入任何内容。已安装的插件版本即可使用：更新 Orbit Tools 检出即可，无需更新插件（见[传输](../../docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.zh-CN.md)）。
 - **状态栏顺序固定、不再重复。** 每个插件为自己的状态栏条目设置 CSS 顺序：文档优先级标记紧跟笔记的条目，Orbit 分组位于右端（身份、待办计数、Orbit Sync），重新加载后也不变。Notify 新增的**待办**计数就是其待办标签页的未完成列表，由 `todoList(…, {record: false})` 计算，不写入任何数据；Identity 的提醒计数（`reminders.js`，现为**提醒：{count}**）成为备用显示，Notify 运行时隐藏。Orbit Sync 同步这台设备时，Obsidian Git 的状态栏条目会隐藏。改名的提醒文字位于共享翻译（`locales/identity.js`），因此每个打包插件的构建都会变化。
 - **桥接结果改为文件返回。** 桥接程序的结果也不再经过 CLI 的输出：Obsidian 在请求副本旁边最后、原子地写出结果文件，桥接程序最多等两分钟读取它。2026-10-27 慢请求（多行任务修改、带链接更新的改名）尚在运行时，CLI 已无输出返回，桥接程序报告没有结果，实际写入却已成功。
 

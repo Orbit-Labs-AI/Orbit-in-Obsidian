@@ -70,7 +70,6 @@ export default class OrbitPlugin extends Plugin {
   #diagrams: ObsidianDiagramRuntime | undefined;
   #diagramStop: (() => void) | undefined;
   #languageStop: (() => void) | undefined;
-  #shell: Shell | undefined;
   #closing: Promise<void> | undefined;
   #clearWarning: (() => void) | undefined;
   #pendingRestart: PromiseWithResolvers<void> | undefined;
@@ -416,7 +415,7 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
-      const shell = this.shell = this.#shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
+      const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
       const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
@@ -446,13 +445,14 @@ export default class OrbitPlugin extends Plugin {
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
-      }, guide: shell.host.guide, language: () => shell.host.language.peek() });
+      }, guide: shell.host.guide, language: () => shell.host.language.peek(), whenShown: open => { shell.notice("settings", "config.tab", open); } });
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
       if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, current());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         language,
+        writing: shell.host.writing,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
         pasting: shell.pastingExtension,
@@ -480,7 +480,7 @@ export default class OrbitPlugin extends Plugin {
       const legacy = legacyVault(this.app, () => {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
-      });
+      }, services.desktop);
       return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document, person => gate.previousGuide(person))), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
@@ -688,13 +688,8 @@ export default class OrbitPlugin extends Plugin {
           finally {
             this.#editor?.dispose();
             this.#editor = undefined;
-            try { await this.#services?.dispose(); }
-            finally {
-              this.#services = undefined;
-              const shell = this.#shell;
-              this.#shell = undefined;
-              await shell?.closed;
-            }
+            await this.#services?.dispose();
+            this.#services = undefined;
           }
         }
       }

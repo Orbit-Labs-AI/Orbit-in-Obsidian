@@ -1,7 +1,7 @@
 import * as c from "../../contracts/cite.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { undo, type Context, type Draw, type Key, type Of } from "../../kernel/index.ts";
-import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, TextField, toast, Toolbar,
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, popover, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, TextField, toast, Toolbar,
   type Entries, type Fact, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
 import { parseFile } from "./files.ts";
 import { insert } from "./interact.ts";
@@ -17,6 +17,7 @@ const factLabel:Record<keyof typeof c.referenceFacts,Words>={
   url:["网址","Web address"],language:["语言","Language"],seen:["访问日期","Read on"],abstract:["摘要","Abstract"],more:["其他字段","Other fields"],
 };
 const empty:Words=["没有匹配的文献","No matching references"];
+const none:Words=["还没有文献","No references yet"], noneMore:Words=["添加的文献会列在这里，可以在任何笔记中引用。","References you add are listed here, ready to cite in any note."];
 const authorText=(people:readonly c.Author[]|undefined)=>people?.map(a=>a.whole || [a.family,a.given].filter(Boolean).join(", ")).join("; ")??"";
 const names=(s:string)=>s.split(/[;；]/).map(s=>s.trim()).filter(Boolean).map(s=>{
   const [family,given]=s.split(/[,，]\s*/,2);
@@ -33,7 +34,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     const kept=(screen.look??{}) as {readonly query?:unknown;readonly unconfirmed?:unknown;readonly dupes?:unknown};
     const query=state(bib?.title??args?.text??(typeof kept.query==="string"?kept.query:"")), candidates=state<readonly c.Candidate[]>([]), last=state(""),report=state("");
     const title=pair(cite?c.citeDialog.name:c.referencesView.name);
-    const filter=state(kept.unconfirmed===true),dupes=state(kept.dupes===true),narrow=state(true),exporting=state(false),dest=state("References.bib");
+    const filter=state(kept.unconfirmed===true),dupes=state(kept.dupes===true),narrow=state(true),dest=state("References.bib");
     const picked=c.openReferences.input.check(screen.input);
     if(!cite && picked.ok && picked.value.reference) void ui.open(c.referenceDialog,{reference:picked.value.reference});
     async function choose(reference:Reference) {
@@ -69,10 +70,17 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
         const entries:Entries<Ref>={
           label:title,place:"cite.references",rows:local,id:r=>r.key,name:r=>r.title,
           facts:narrow.value?facts:[...facts,{id:"status",name:["核实状态","Verification"],width:132,draw:r=>pair(c.states[status(r)])}],
-          onOpen:r=>choose(r.key),empty:h(EmptyState,{reason:empty})
+          onOpen:r=>choose(r.key),empty:h(EmptyState,{reason:query.value.trim()?empty:none})
         };
         const tools:Tool[]=[{id:"lookup",label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup}];
-        if(!cite) tools.push({id:"export",label:pair(c.exportReferences.name!),icon:"file-output",onPress:()=>{exporting.value=!exporting.peek();}});
+        if(!cite) tools.push({id:"export",label:pair(c.exportReferences.name!),icon:"file-output",onPress:popover({title:pair(c.exportReferences.name!),draw:close=>[
+          h(PlainField,{label:["仓库中的文件","File in the vault"],kind:"path",value:dest,first:true}),
+          h(ActionRow,{label:pair(c.exportReferences.name!)},h(Button,{label:["导出","Export"],tone:"main",onPress:async()=>{
+            const {out}=await stay.call(c.exportReferences,{path:dest.peek()});
+            close();
+            toast(ui.here,{text:fill(["已导出到 {path}","Exported to {path}"],{path:out.path})});
+          }})),
+        ]})});
         const results=last.value===query.value.trim()?candidates.value:[];
         const addManual=()=>ui.open(c.referenceDialog,{...cite && path?{path}:{},title:query.peek()});
         const unconfirmed=rows.filter(r=>!r.confirmed).length;
@@ -85,22 +93,14 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
           results.length?list<c.Candidate>({label:pair(c.listCandidates.name!),place:"cite.found",rows:results,id:r=>r.id,name:r=>r.title,empty,
             facts:[{id:"source",name:["来源","Source"],width:120,draw:r=>r.register},{id:"author",name:["作者","Authors"],width:160,draw:r=>r.authors}],
             onOpen:async r=>choose(r.kept??(await stay.call(c.createReference,{id:r.id,...cite&&path?{note:path}:{}})).out.reference)}):null,
-          local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
+          !rows.length && !cite && !query.value.trim() && !bib?h(EmptyState,{reason:none,detail:noneMore})
+            :local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
         ];
-        if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual})},
+        if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual}),beside:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})},
           h(PlainField,{label:findLabel,placeholder:search,value:query,kind:"words",icon:"search",clearable:true,first:true}),
-          h(ActionRow,{label:pair(c.listCandidates.name!),end:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})}),
           ...content);
         return h(Page,{title,find:{label:search,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},
-          news:exporting.value?h(ActionRow,{
-            label:["导出到仓库中的文件","Export to a file in the vault"],
-            end:h(Button,{label:pair(c.exportReferences.name!),onPress:async()=>{
-              const {out}=await stay.call(c.exportReferences,{path:dest.peek()});
-              exporting.value=false;
-              toast(ui.here,{text:fill(["已导出到 {path}","Exported to {path}"],{path:out.path})});
-            }}),
-          },h(PlainField,{label:["导出到仓库中的文件","Export to a file in the vault"],kind:"path",value:dest})):null,
           ...!cite&&counts.length?{counts}:{}},
           ...content);
       };

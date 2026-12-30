@@ -1,14 +1,17 @@
 import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
-import type { Guard, Moving } from "../../../contracts/guard.ts";
-import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
+import type { Guard, IncomingHoldInfo, IncomingProof, Moving } from "../../../contracts/guard.ts";
+import type { CarrierPort, FilePlace, HeldAction, HeldWhy, IncomingComparison, Piece } from "../../../contracts/sync.ts";
 import { versions } from "./joins.ts";
 import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
-import { commitTitle, Conversions, revisions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
+import { commitTitle, Conversions, revisions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged, logPieces } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import { verifyRetirement } from "./retirement.ts";
 import type { DesktopGuard } from "../guard-git.ts";
@@ -51,6 +54,29 @@ interface Parts {
 const away = (error: unknown): never => {
   throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
 };
+const insideVault = (path: string) => path.length > 0 && !path.includes("\\") && !path.includes("\0")
+  && !(process.platform === "win32" && path.includes(":"))
+  && path.split("/").every(part => part && part !== "." && part !== ".." && !/^\.git$/i.test(part))
+  && Buffer.from(path).toString() === path;
+async function soundPath(root: string, path: string): Promise<boolean> {
+  const parts = path.split("/");
+  try {
+    for (let at = 0; at < parts.length; at++) {
+      const current = join(root, ...parts.slice(0, at + 1));
+      const info = await lstat(current);
+      if (info.isSymbolicLink()) return false;
+      if (!info.isDirectory()) { if (at < parts.length - 1) return false; continue; }
+      const nested = await lstat(join(current, ".git")).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      });
+      if (nested) return false;
+    }
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
 const foldPath = (path: string) => path.normalize("NFC").toLowerCase();
 function sharesCaseRename(from: string, to: string): boolean {
   if (foldPath(from) === foldPath(to)) return true;
@@ -87,6 +113,9 @@ export class Exchange {
 
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
+  readonly #wanted = new Set<string>();
+  #warming: Promise<void> | undefined;
+  #epoch = 0;
   #refresh = true;
   #generation = -1;
   #guard?: Guard;
@@ -94,7 +123,10 @@ export class Exchange {
   #conversions = new Conversions();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
-  readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
+  readonly #picks = new Map<string, { version: string; action: HeldAction; why?: HeldWhy; applied: boolean }>();
+  readonly #origins = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] }>();
+  readonly #logTrees = new Map<string, string | null>();
+  readonly #sshAuthors = new Map<string, string | null>();
   readonly #sending = new Set<string>();
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
@@ -119,9 +151,46 @@ export class Exchange {
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
 
-  invalidateRules() {
+  async ask(path: string, signal: AbortSignal): Promise<boolean | null> {
+    if (!insideVault(path) || !await soundPath(this.#is.repo.root, path)) return null;
+    if (this.#coverage.has(path)) return this.#coverage.get(path)!;
+    const epoch = this.#epoch;
+    const ignored = await ignoredPaths(this.#is, [path], this.#rules, signal).catch(() => null);
+    if (!ignored) return null;
+    const answer = ignored.has(path);
+    if (epoch === this.#epoch) this.#coverage.set(path, answer);
+    return answer;
+  }
+
+  warm(path: string, signal: AbortSignal): void {
+    if (this.#coverage.has(path) || !insideVault(path) || this.#wanted.has(path) || this.#wanted.size >= 5000) return;
+    this.#wanted.add(path);
+    this.#warming ??= this.#drain(signal).finally(() => { this.#warming = undefined; });
+  }
+
+  async #drain(signal: AbortSignal): Promise<void> {
+    while (this.#wanted.size && !signal.aborted) {
+      const paths = [...this.#wanted].splice(0, 500);
+      for (const path of paths) this.#wanted.delete(path);
+      const ready = (await Promise.all(paths.map(path => soundPath(this.#is.repo.root, path))))
+        .flatMap((ok, at) => ok ? [paths[at]!] : []);
+      if (!ready.length) continue;
+      const epoch = this.#epoch;
+      const ignored = await ignoredPaths(this.#is, ready, this.#rules, signal).catch(() => null);
+      if (!ignored) { this.#wanted.clear(); return; }
+      if (epoch === this.#epoch) for (const path of ready) this.#coverage.set(path, ignored.has(path));
+    }
+  }
+
+  #forget() {
+    this.#epoch++;
+    this.#wanted.clear();
     this.#coverage.clear();
     this.#refresh = true;
+  }
+
+  invalidateRules() {
+    this.#forget();
     this.#is.ignoresChanged();
   }
 
@@ -180,7 +249,7 @@ export class Exchange {
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
-        if (this.#started && !this.#refresh && policy !== folder.policy) this.invalidateRules();
+        if (policy !== folder.policy) { if (this.#started) this.invalidateRules(); else this.#forget(); }
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
         if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
@@ -244,8 +313,10 @@ export class Exchange {
     const why = neverMoves(path);
     if (why === "excluded") return false;
     if (/(^|\/)\.gitignore$/.test(path)) {
-      if (this.#started && !this.#refresh) this.invalidateRules();
-      if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+      if (oid !== (this.#rules.get(path) ?? null)) {
+        if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+        if (this.#started) this.invalidateRules(); else this.#forget();
+      }
     }
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
@@ -293,29 +364,191 @@ export class Exchange {
     if (pending) { copy.pending = undefined; await copy.save(); }
   }
 
+  async #verifySshAuthor(commitId: string, signal: AbortSignal, tip?: string): Promise<string | null> {
+    if (this.#sshAuthors.has(commitId)) return this.#sshAuthors.get(commitId)!;
+    const author = await this.#is.team.verifyCommitAuthor(commitId, signal, tip);
+    if (this.#sshAuthors.size >= 64) this.#sshAuthors.clear();
+    this.#sshAuthors.set(commitId, author);
+    return author;
+  }
+
+  async #logTreeOf(commitId: string, signal: AbortSignal): Promise<string | null> {
+    if (this.#logTrees.has(commitId)) return this.#logTrees.get(commitId)!;
+    let oid: string | null = null;
+    for await (const item of this.#is.repo.objects([{ oid: commitId, path: logFolder.slice(0, -1) }], { signal, check: true })) {
+      if (item?.type === "tree") oid = item.oid;
+    }
+    if (this.#logTrees.size >= 64) this.#logTrees.clear();
+    this.#logTrees.set(commitId, oid);
+    return oid;
+  }
+
+  async #priorLogsFor(
+    origin: { readonly commit: string; readonly parent: string | null; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] },
+    signal: AbortSignal,
+  ): Promise<readonly { readonly path: string; readonly oid: string }[]> {
+    const seen = new Set<string>();
+    const out: { readonly path: string; readonly oid: string }[] = [];
+    const add = (path: string, oid: string) => {
+      const key = path + "\0" + oid;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ path, oid });
+    };
+    for (const item of origin.priorLogs ?? []) add(item.path, item.oid);
+    for (const [path, before] of this.#apart) {
+      if (before && path.startsWith(logFolder) && path.endsWith(".jsonl")) add(path, before);
+    }
+    if (!origin.priorLogs && origin.parent) {
+      const parentTree = await this.#logTreeOf(origin.parent, signal);
+      const commitTree = await this.#logTreeOf(origin.commit, signal);
+      if (parentTree && parentTree !== commitTree) {
+        for await (const entry of this.#is.repo.tree(origin.parent, signal, [logFolder.slice(0, -1)])) {
+          if (entry.type === "blob" && entry.path.startsWith(logFolder) && entry.path.endsWith(".jsonl")) {
+            add(entry.path, entry.oid);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  async #readLogsAt(
+    commitId: string,
+    priorLogs: readonly { readonly path: string; readonly oid: string }[],
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, string>> {
+    const { repo } = this.#is;
+    const entries: { path: string; oid: string }[] = [];
+    const currentOids = new Map<string, string>();
+    for await (const entry of repo.tree(commitId, signal, [logFolder.slice(0, -1)])) {
+      if (entry.type === "blob" && entry.path.startsWith(logFolder) && entry.path.endsWith(".jsonl")) {
+        entries.push({ path: entry.path, oid: entry.oid });
+        currentOids.set(entry.path, entry.oid);
+      }
+    }
+    const files = new Map<string, string>();
+    if (entries.length) {
+      let index = 0;
+      for await (const object of repo.objects(entries.map(entry => ({ oid: entry.oid })), { signal, maxBytes: 5_000_000 })) {
+        const entry = entries[index++]!;
+        if (object && !object.truncated && isUtf8(object.bytes)) {
+          files.set(entry.path.slice(orbitFolder.length), object.bytes.toString());
+        }
+      }
+    }
+    const extras = priorLogs.filter(item => currentOids.get(item.path) !== item.oid);
+    if (extras.length) {
+      let index = 0;
+      let extraIndex = 0;
+      for await (const object of repo.objects(extras.map(item => ({ oid: item.oid })), { signal, maxBytes: 5_000_000 })) {
+        const item = extras[index++]!;
+        if (!object || object.truncated || !isUtf8(object.bytes)) continue;
+        const priorText = object.bytes.toString();
+        const rel = item.path.slice(orbitFolder.length);
+        const existing = files.get(rel);
+        if (existing === undefined) {
+          files.set(rel, priorText);
+        } else if (!existing.startsWith(priorText)) {
+          const slash = rel.lastIndexOf("/");
+          const dir = slash >= 0 ? rel.slice(0, slash + 1) : "";
+          const sum = createHash("sha256").update(priorText.replaceAll("\r\n", "\n")).digest("hex").slice(0, 20);
+          const tag = "prior" + String(++extraIndex).padStart(10, "0");
+          files.set(dir + tag + "-1-1." + sum + ".jsonl", priorText);
+        }
+      }
+    }
+    return files;
+  }
+
+  async #originOf(path: string, signal: AbortSignal): Promise<{ readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] } | null> {
+    const cached = this.#origins.get(path);
+    if (cached) return cached;
+    if (!this.#tip) return null;
+    for await (const commit of this.#is.repo.history(this.#tip, { firstParent: true, paths: [path], limit: 1, signal })) {
+      const diff = commit.diffs[0];
+      if (!diff) break;
+      const parent = commit.parents[0] ?? null;
+      const at = Number.isFinite(commit.author.at) ? commit.author.at : this.#is.now();
+      for (const { path: current, oldPath, status, before, after } of diff.changes) {
+        if (status === "R") {
+          if (current === path) {
+            const origin = { commit: commit.oid, parent, at, before: null, after, from: oldPath };
+            this.#origins.set(path, origin);
+            return origin;
+          }
+          if (oldPath === path) {
+            const origin = { commit: commit.oid, parent, at, before, after: null };
+            this.#origins.set(path, origin);
+            return origin;
+          }
+        } else if (current === path) {
+          const origin = { commit: commit.oid, parent, at, before, after };
+          this.#origins.set(path, origin);
+          return origin;
+        }
+      }
+    }
+    return null;
+  }
+
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
     if (tip === this.#tip) return;
     const { repo, guard } = this.#is;
     const changes = await differences(repo, this.#tip, tip, sent ? undefined : this.#renames, signal);
-    const audit = !sent && guard.audit;
-    if (audit && changes.size) {
-      for await (const commit of repo.history(tip, { after: this.#tip, signal })) {
-        const person = /^(?:\d+\+)?([\w-]{1,80})@users\.noreply\.github\.com$/i.exec(commit.author.email)?.[1]?.toLowerCase() ?? null;
-        if (!Number.isFinite(commit.author.at) || !commit.diffs[0]) continue;
-        const files: Moving[] = [];
-        for (const { path, oldPath, status, before, after } of commit.diffs[0].changes) {
-          if (neverMoves(path) || guard.privacy(path, false) !== "shared") continue;
-          files.push({ path, gone: !after, tracked: !!before, ignored: false, ...(!before && { created: true }),
-            ...(status === "R" && { from: oldPath }), ...(after && { version: after }),
-            ...revisions(repo, signal, path, before, after) });
+    if (!sent && changes.size) {
+      const seen = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string }>();
+      const commitLogPriors: { readonly commit: string; readonly items: { readonly path: string; readonly oid: string }[] }[] = [];
+      const legacyAudit = !guard.incomingInfo ? guard.audit : undefined;
+      for await (const commit of repo.history(tip, { after: this.#tip, firstParent: true, signal })) {
+        const diff = commit.diffs[0];
+        if (!diff) continue;
+        const parent = commit.parents[0] ?? null;
+        const at = Number.isFinite(commit.author.at) ? commit.author.at : this.#is.now();
+        const auditFiles: Moving[] = [];
+        const logPriors: { readonly path: string; readonly oid: string }[] = [];
+        for (const { path, oldPath, status, before, after } of diff.changes) {
+          if (before && path.startsWith(logFolder) && path.endsWith(".jsonl") && before !== after) {
+            logPriors.push({ path, oid: before });
+          }
+          if (status === "R" && before && oldPath.startsWith(logFolder) && oldPath.endsWith(".jsonl")) {
+            logPriors.push({ path: oldPath, oid: before });
+          }
+          if (status === "R") {
+            if (!seen.has(path)) seen.set(path, { commit: commit.oid, parent, at, before: null, after, from: oldPath });
+            if (!seen.has(oldPath)) seen.set(oldPath, { commit: commit.oid, parent, at, before, after: null });
+          } else if (!seen.has(path)) {
+            seen.set(path, { commit: commit.oid, parent, at, before, after });
+          }
+          if (legacyAudit && Number.isFinite(commit.author.at) && !neverMoves(path) && guard.privacy(path, false) === "shared") {
+            auditFiles.push({ path, gone: !after, tracked: !!before, ignored: false, ...(!before && { created: true }),
+              ...(status === "R" && { from: oldPath }), ...(after && { version: after }),
+              ...revisions(repo, signal, path, before, after) });
+          }
         }
-        if (files.length) await audit({ commit: commit.oid, at: commit.author.at, person, files });
+        commitLogPriors.push({ commit: commit.oid, items: logPriors });
+        if (legacyAudit && auditFiles.length) {
+          const person = await this.#verifySshAuthor(commit.oid, signal, tip);
+          await legacyAudit({ commit: commit.oid, at: commit.author.at, person, files: auditFiles });
+        }
+      }
+      const priorAt = new Map<string, readonly { readonly path: string; readonly oid: string }[]>();
+      const accumulated: { readonly path: string; readonly oid: string }[] = [];
+      for (const entry of commitLogPriors.toReversed()) {
+        for (const item of entry.items) accumulated.push(item);
+        if (accumulated.length) priorAt.set(entry.commit, [...accumulated]);
+      }
+      for (const [path, origin] of seen) {
+        const priorLogs = priorAt.get(origin.commit);
+        this.#origins.set(path, priorLogs ? { ...origin, priorLogs } : { ...origin, priorLogs: [] });
       }
     }
     for (const [path, { mode, before, after }] of changes) {
       if (!this.#set(path, mode, after)) continue;
-      if (sent) this.#apart.delete(path);
-      else if (!this.#apart.has(path)) this.#apart.set(path, before);
+      if (sent) {
+        this.#apart.delete(path);
+        this.#origins.delete(path);
+      } else if (!this.#apart.has(path)) this.#apart.set(path, before);
       this.held.delete(path);
       this.#open.add(path);
     }
@@ -325,19 +558,80 @@ export class Exchange {
 
   #version(path: string) { return (this.#is.folder.files.get(path)?.oid ?? "-") + ":" + (this.#there.get(path) ?? "-"); }
 
+  incomingDetails(path: string): IncomingHoldInfo | null {
+    if (this.held.get(path) !== "incoming-rights") return null;
+    return this.#is.guard.incomingInfo?.(path) ?? null;
+  }
+
+  async compare(path: string, signal: AbortSignal): Promise<IncomingComparison | null> {
+    if (this.held.get(path) !== "incoming-rights") return null;
+    const info = this.#is.guard.incomingInfo?.(path);
+    if (!info) return null;
+    const { repo, folder } = this.#is;
+    const readBlob = async (oid: string | null | undefined): Promise<{ text: string | null; binary: boolean }> => {
+      if (!oid) return { text: null, binary: false };
+      for await (const object of repo.objects([{ oid }], { signal, maxBytes: 2_000_000 })) {
+        if (!object) return { text: null, binary: false };
+        if (object.truncated || !isUtf8(object.bytes)) return { text: null, binary: true };
+        return { text: object.bytes.toString(), binary: false };
+      }
+      return { text: null, binary: false };
+    };
+    let local: string | null = null;
+    let binary = false;
+    if (folder.files.has(path)) {
+      let bytes: Uint8Array | null = null;
+      try {
+        bytes = await folder.prior(path);
+      } catch {
+        if (insideVault(path) && await soundPath(repo.root, path)) {
+          bytes = await readFile(join(repo.root, path)).catch(() => null);
+        }
+      }
+      if (bytes) {
+        if (bytes.byteLength > 2_000_000 || !isUtf8(bytes)) binary = true;
+        else local = Buffer.from(bytes).toString();
+      }
+    }
+    const incomingBlob = await readBlob(this.#there.get(path));
+    const baseOid = this.#apart.has(path) ? this.#apart.get(path) : null;
+    const baseBlob = await readBlob(baseOid);
+    return {
+      path,
+      version: this.#version(path),
+      local,
+      incoming: incomingBlob.text,
+      base: baseBlob.text,
+      binary: binary || incomingBlob.binary || baseBlob.binary,
+      info,
+    };
+  }
+
   choices(path: string) {
     const reason = this.held.get(path);
     if (reason === "rights") return { version: this.#version(path), actions: ["take"] as const };
-    return reason === "emptied" || reason === "uncertain" || reason === "checkout"
+    return reason === "incoming-rights" || reason === "emptied" || reason === "uncertain" || reason === "checkout"
       ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
   }
 
   async choose(path: string, version: string, action: HeldAction, run: () => Promise<void>) {
+    const reason = this.held.get(path);
     const offered = this.choices(path);
     if (!offered || offered.version !== version || !offered.actions.some(one => one === action) || this.#picks.has(path) || !await this.#is.folder.unchanged(path)) return false;
-    const pick = { version, action, applied: false };
-    this.#picks.set(path, pick);
-    try { await run(); return pick.applied; } finally { this.#picks.delete(path); }
+    const targets = reason === "incoming-rights"
+      ? [...new Set([path, ...(this.#is.guard.incomingInfo?.(path)?.group ?? [])])].filter(member => this.held.get(member) === "incoming-rights")
+      : [path];
+    for (const member of targets) {
+      if (member !== path && (this.#picks.has(member) || !await this.#is.folder.unchanged(member))) return false;
+    }
+    const picks = targets.map(member => [member, { version: this.#version(member), action, ...(reason && { why: reason }), applied: false }] as const);
+    for (const [member, pick] of picks) this.#picks.set(member, pick);
+    try {
+      await run();
+      return picks.every(([, pick]) => pick.applied);
+    } finally {
+      for (const [member] of picks) this.#picks.delete(member);
+    }
   }
 
   #way(path: string) {
@@ -372,6 +666,7 @@ export class Exchange {
       this.#reviewed.delete(path);
       this.#is.folder.resolved(path);
       this.held.delete(path);
+      this.#origins.delete(path);
       if (this.#apart.delete(path)) this.#dirty = true;
       this.#is.copy.removed.delete(path);
     }
@@ -553,7 +848,11 @@ export class Exchange {
         if (wait) this.held.set(path, wait);
       }
     }
-    const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
+    const isTakingBack = (path: string) => {
+      const pick = this.#picks.get(path);
+      return pick?.why === "incoming-rights" && pick.action === "send" && pick.version === this.#version(path);
+    };
+    const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out" && !isTakingBack(path)) : [];
     const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
     const roots = new Map<string, number>();
     if (way === "going") for (const path of list) {
@@ -561,21 +860,63 @@ export class Exchange {
       const root = path.slice(0, path.indexOf("/"));
       roots.set(root, (roots.get(root) ?? this.#roots.get(root) ?? 0) + Number(folder.files.has(path)) - Number(this.#there.has(path)));
     }
-    const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
+    const renameFrom = new Map<string, string>();
+    if (way === "coming") for (const [oldPath, newPath] of this.#renames) renameFrom.set(newPath, oldPath);
+    const active = list.filter(path => !this.held.has(path));
+    const proofs = new Map<string, { readonly proof: IncomingProof; readonly from?: string }>();
+    if (way === "coming" && guard.incomingInfo) {
+      for (const path of active) {
+        if (path.startsWith(logFolder) || neverMoves(path)) continue;
+        const origin = await this.#originOf(path, signal);
+        if (!origin) continue;
+        const [rawLogTree, sshAuthor, priorLogs] = await Promise.all([
+          this.#logTreeOf(origin.commit, signal),
+          this.#verifySshAuthor(origin.commit, signal, this.#tip || undefined),
+          this.#priorLogsFor(origin, signal),
+        ]);
+        const logTree = priorLogs.length
+          ? (rawLogTree ?? "none") + "+" + priorLogs.map(item => item.path + ":" + item.oid).sort().join(",")
+          : rawLogTree;
+        const from = origin.from ?? renameFrom.get(path);
+        proofs.set(path, {
+          proof: {
+            commit: origin.commit,
+            parent: origin.parent,
+            at: origin.at,
+            logTree,
+            commitBefore: origin.before,
+            commitAfter: origin.after,
+            sshAuthor,
+            readLogs: () => this.#readLogsAt(origin.commit, priorLogs, signal),
+          },
+          ...(from && { from }),
+        });
+      }
+    }
+    const files = active.map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
       const root = path.slice(0, path.indexOf("/"));
+      const takingBack = way === "going" && isTakingBack(path);
+      const base = this.#apart.has(path) ? this.#apart.get(path)! : there ?? null;
+      const revertsToBase = takingBack && (here ?? null) === base;
+      const incomingData = way === "coming" ? proofs.get(path) : undefined;
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
         ...(way === "going" && revisions(repo, signal, path, there, here, folder)),
+        ...(way === "coming" && incomingData && revisions(repo, signal, path, incomingData.proof.commitBefore ?? base, incomingData.proof.commitAfter ?? there)),
+        ...(way === "coming" && incomingData?.from && { from: incomingData.from }),
+        ...(way === "coming" && incomingData && { incoming: incomingData.proof }),
         ...(way === "coming" && this.#tip && { tip: this.#tip }),
+        ...(takingBack && { takingBack: true as const }),
+        ...(revertsToBase && { revertsToBase: true as const }),
         ...(roots.has(root) && (!this.#roots.has(root) || !roots.get(root)) && { topLevelChange: true }),
         ...(version && { version }), ...(arriving && !current && { created: true }),
         ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
     });
     let turned = false;
-    const logs = await this.#logs(files, signal);
+    const logs = await this.#logs(way, files, signal);
     this.#authorized();
     for (const [path, why] of await guard[way](files, signal, logs)) {
       if (why === "restore") { this.#apart.set(path, way === "going" ? folder.files.get(path)?.oid ?? null : null); turned = true; }
@@ -596,28 +937,8 @@ export class Exchange {
     }
   }
 
-  async #logs(files: Moving[], signal: AbortSignal) {
-    const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
-      ? [[file.path, file.version] as const] : []));
-    if (!missing.size) return;
-    const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
-    const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
-      && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
-    const removed = new Map<string, string>(), kept = new Map<string, string>();
-    const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
-    let total = 0, i = 0;
-    for await (const object of repo.objects(specs, { signal, check: true })) {
-      if (!object || (total += object.size) > 64 * 1024 * 1024) return;
-    }
-    for await (const object of repo.objects(specs, { signal })) {
-      const path = names[i++]!;
-      if (!object || !isUtf8(object.bytes)) return;
-      if (missing.has(path)) removed.set(path, object.bytes.toString());
-      else if (await folder.unchanged(path)) kept.set(path, object.bytes.toString());
-    }
-    return { removed, kept };
+  async #logs(way: "going" | "coming", files: Moving[], signal: AbortSignal) {
+    return logPieces(this.#is, files, this.#there, this.#open, way === "going", path => this.#way(path) === (way === "going" ? "out" : "in"), signal);
   }
 
   async #history(signal: AbortSignal): Promise<string[] | HeldWhy> {
@@ -703,7 +1024,38 @@ export class Exchange {
       const checked = !plan.sign && history?.some(path => plan.required.has(path)) ? undefined : history;
       history = undefined;
       if (!selected.length && !checked) continue;
-      const names = selected.map(page => page.path);
+      const outbound: Page[] = [...selected];
+      const nonLogs = outbound.filter(page => !page.path.startsWith(logFolder));
+      if (nonLogs.length && this.#is.guard.attestOutgoing) {
+        const attested = await this.#is.guard.attestOutgoing({
+          base: this.#tip,
+          files: nonLogs.map(page => ({
+            path: page.path,
+            before: this.#there.get(page.path) ?? null,
+            after: page.bytes ? blobId(repo.objectFormat, page.bytes) : null,
+          })),
+        }, signal);
+        if (attested) {
+          const dir = join(repo.root, logFolder, attested.device);
+          const entries = await readdir(dir).catch(() => [] as string[]);
+          const logPaths = entries.filter(name => name.endsWith(".jsonl")).map(name => logFolder + attested.device + "/" + name);
+          if (logPaths.length) {
+            await folder.look(logPaths, signal);
+            for (const logPath of logPaths) {
+              this.#touched.delete(logPath);
+              const oidNow = folder.files.get(logPath)?.oid;
+              if (!oidNow || oidNow === this.#there.get(logPath)) continue;
+              const bytes = await folder.frozen(logPath);
+              if (!bytes) continue;
+              this.#open.add(logPath);
+              const existing = outbound.findIndex(page => page.path === logPath);
+              if (existing >= 0) outbound[existing] = { path: logPath, bytes };
+              else outbound.push({ path: logPath, bytes });
+            }
+          }
+        }
+      }
+      const names = outbound.map(page => page.path);
       await copy.verify(signal);
       if (!await this.#approved(names, signal, checked)) continue;
       this.#authorized();
@@ -711,7 +1063,7 @@ export class Exchange {
       const first = !this.#tip;
       let commit;
       try {
-        commit = await repo.build(this.#tip || null, selected, { author, message, at }, signal, {
+        commit = await repo.build(this.#tip || null, outbound, { author, message, at }, signal, {
           sign: plan.sign && (async (draft, env) => {
             const signed = await plan.sign!(draft, env);
             if (!signed) {
@@ -746,7 +1098,7 @@ export class Exchange {
       if (!commit) continue;
       await passed("pushed");
       if (moving) copy.moves.complete(move.selected);
-      for (const { path, bytes, mode } of selected) {
+      for (const { path, bytes, mode } of outbound) {
         if (moving) {
           this.#set(path, mode ?? "100644", bytes && blobId(repo.objectFormat, bytes));
           this.#apart.delete(path);
@@ -883,6 +1235,10 @@ export class Exchange {
       }
       await folder.look(paths, signal, path => this.held.set(path, "busy"));
       for (const { from, to } of pairs) if (moved.get(from) === null) {
+        for (const member of [from, to]) {
+          const pick = this.#picks.get(member);
+          if (pick && pick.action === "take") pick.applied = true;
+        }
         if (!this.#there.has(from) && !folder.files.has(from)) brought.push({ path: from, gone: true });
         if (this.#way(to) === "settled") brought.push({ path: to });
       }

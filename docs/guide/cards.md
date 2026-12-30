@@ -10,7 +10,7 @@ Paste a web address on an empty line to insert a link card without changing your
 
 ## Which links can be cards
 
-Orbit draws cards for X posts (with text, up to four uncropped photos, inline video, quotes, link previews, articles, community notes, and counts), GitHub repositories, issues, pull requests and commits, and any public `https` web page. To load a preview, Orbit connects to the website; if you use a proxy, Orbit asks Cloudflare for the site's address, or AliDNS if Cloudflare does not answer, so they see only the site's name and never the page or your note. Private GitHub repositories load through your GitHub connection on a computer without writing to the device cache.
+Orbit draws cards for X posts (with text, up to four uncropped photos, inline video, quotes, link previews, articles, community notes, and counts), GitHub repositories, issues, pull requests and commits, and any public `https` web page. To load a preview, Orbit checks with Cloudflare, or AliDNS if Cloudflare does not answer, that the site's addresses are public; the resolver sees the site's name, never the page or your note. Through a proxy, Orbit asks the proxy to connect by the site's name; on a fake-IP TUN network it dials the address the system gave for the site. Private or reserved addresses are always refused, and the site's TLS certificate is always checked. Private GitHub repositories load through your GitHub connection on a computer without writing to the device cache.
 
 ## Change its size, or make it a link again
 
@@ -22,4 +22,4 @@ Open Settings under **Writing and export** to toggle **Paste links as cards** an
 
 ## When a card stays empty
 
-Fresh vaults start with **Fetch link cards online** off so background fetches wait until you turn it on; links you paste and cards you press still load directly. On a phone or tablet, each uncached card and picture waits for your tap. Private network addresses and unsafe redirects are refused on purpose. Run **Renew the link cards of this note** to retry, or open **Find in settings** and search **Link cards don't appear** to check whether the feature is off, cards are hidden, the device is offline, the note is archived, the link is not alone on its line, or the site refused the request.
+Fresh vaults start with **Fetch link cards online** off, so background fetches wait until you turn it on. A pasted address becomes a link card without a network request; an uncached card waits for your press before it loads, on a computer too. On a phone or tablet, each uncached card and picture waits for your tap. Private network addresses and unsafe redirects are refused on purpose. Run **Renew the link cards of this note** to retry, or open **Find in settings** and search **Link cards don't appear** to check whether the feature is off, cards are hidden, the device is offline, the note is archived, the link is not alone on its line, or the site refused the request.

@@ -51,7 +51,7 @@ class Page {
   period() { return this.screen.run(() => document.querySelector('.orbit-page-views [aria-checked="true"] .orbit-segmented-name')!.textContent!); }
   /** What narrows the page, and what is said about its numbers, without the names that only a screen reader says. */
   above() {
-    return this.screen.run(() => [".orbit-page-counts", ".orbit-page-news"].map(at => {
+    return this.screen.run(() => [".orbit-page-counts > .orbit-filter-chip", ".orbit-page-news", ".orbit-page-foot"].map(at => {
       const copy = document.querySelector(at)?.cloneNode(true) as HTMLElement | undefined;
       for (const one of copy?.querySelectorAll("[data-unseen], [hidden]") ?? []) one.remove();
       return copy?.textContent ?? "";
@@ -80,14 +80,15 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     const { screen } = page;
     assert.deepEqual(await screen.run(() => [
       document.querySelectorAll(".orbit-metric").length,
+      document.querySelectorAll(".orbit-metric[data-chosen]").length,
       document.querySelectorAll(".orbit-page-more button").length,
       document.querySelectorAll(".orbit-chart-grid, .orbit-heatmap, .orbit-disclosure-body").length,
       document.querySelectorAll(".orbit-trend-chart").length,
       document.documentElement.scrollWidth <= innerWidth,
-    ]), [1, 1, 0, 1, true]);
+    ]), [3, 1, 1, 0, 1, true]);
     assert.equal((await page.asked()).some(q => q.startsWith("371 ")), false);
     await page.press("完成的任务", ".orbit-action-row", narrow);
-    await page.until("the new subject", () => statistics.look().centre === "tasks" && document.querySelector(".orbit-metric-label")?.textContent === "完成的任务");
+    await page.until("the new subject", () => statistics.look().centre === "tasks" && document.querySelector(".orbit-metric[data-chosen] .orbit-metric-label")?.textContent === "完成的任务");
     await page.press("现在", ".orbit-disclosure", narrow);
     await page.until("daily details", () => !!document.querySelector(".orbit-disclosure-body [role=gridcell]"));
     await page.press("更多", ".orbit-page-more", narrow);
@@ -95,6 +96,23 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the whole grid", () => statistics.look().all && !!document.querySelector('[data-tile="year"]'));
     await page.tool("返回", narrow);
     await page.until("the subject stayed", () => !statistics.look().all && statistics.look().centre === "tasks" && !!document.querySelector(".orbit-disclosure-body"));
+  }));
+
+  for (const narrow of [false, true]) test(`without data one sentence stands there and no chart; the state of Git stands by itself at the foot (${narrow ? "phone" : "desktop"})`, { timeout: 40_000, tags: ["metrics.statistics", "metrics.partial-results"] }, () => stand({ front: true, size: narrow ? [390, 844, true] : [1100, 800] }, async page => {
+    const { screen } = page, top = await screen.run(() => {
+      const chart = document.querySelector(".orbit-trend-chart")!, line = chart.querySelector('line[stroke="var(--orbit-line)"]')!.getBoundingClientRect().top, lines = [...chart.querySelectorAll("line")].map(one => one.getBoundingClientRect().top);
+      return { room: Math.min(line, ...lines) - Math.max(0, ...[...chart.querySelectorAll(".orbit-trend-chart-readout > *")].map(one => one.getBoundingClientRect().bottom)), signs: chart.querySelectorAll("button").length };
+    });
+    assert.ok(top.room >= 0, `what is read at the last point lies ${-top.room} px over the uppermost line`);
+    assert.equal(top.signs, 0, "the sign for the table stands in the line of the page");
+    if (narrow) await page.tool("查看数据表", true); else await page.press("查看数据表", ".orbit-page-counts");
+    await page.until("the table", () => !!document.querySelector(".orbit-trend-chart table"));
+    await screen.run(() => statistics.vault("empty"));
+    await page.until("one sentence", () => /没有可统计的内容/.test(document.querySelector(".orbit-page-main")!.textContent!));
+    assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-metric, .orbit-trend-chart, .orbit-page-counts .orbit-unfolding-action").length, (document.querySelector(".orbit-page-main")!.textContent!.match(/没有/g) ?? []).length]), [0, 1]);
+    await screen.run(() => statistics.vault("failed"));
+    await page.until("the state of Git", () => /Git/.test(document.querySelector(".orbit-page-foot")?.textContent ?? ""));
+    assert.doesNotMatch(await screen.run(() => document.querySelector(".orbit-disclosure")!.textContent!), /Git/);
   }));
 
   test("the front exports the period directly, asks for the squares only for a year, and follows the selected number", { timeout: 40_000, tags: ["metrics.statistics", "metrics.heatmap", "metrics.daily"] }, () => stand({ front: true, lang: "en" }, async page => {
@@ -110,10 +128,10 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.press("Year", ".orbit-page-views");
     await page.until("the year only", () => !!document.querySelector(".orbit-heatmap") && !document.querySelector(".orbit-trend-chart"));
     assert.ok((await page.asked()).includes("371 to today"));
-    await page.press("Other numbers", ".orbit-action-row");
+    await page.press("More", ".orbit-page-more");
     await page.press("Comments", ".orbit-layer");
     await page.until("comments for the year", () => statistics.look().centre === "comments" && !!document.querySelector(".orbit-heatmap"));
-    assert.equal(await screen.run(() => document.querySelectorAll(".orbit-metric").length), 1);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-metric")].map(one => [one.querySelector(".orbit-metric-label")!.textContent, one.hasAttribute("data-chosen")])), [["My words", false], ["Notes edited", false], ["Tasks done", false], ["Comments", true]]);
   }));
 
   for (const span of [1, 365]) test(`the other widgets share the period and offer their tables, including long folder names (${span})`, { timeout: 40_000, tags: ["metrics.hours", "metrics.folder-links", "metrics.score"] }, () => stand({
@@ -274,8 +292,8 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   test("numbers that can't be read are said and asked for again; a module that is off takes its numbers along", { timeout: 40_000, tags: ["metrics.partial-results"] }, () => stand({ off: "comment", vault: "failed" }, async page => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
-    assert.match(await page.screen.run(() => document.querySelector(".orbit-page-foot .orbit-foot-line")?.textContent ?? ""), /暂时读不了 Git 历史，已有的数字保持不变。/);
-    assert.match(await page.above(), /暂时读不了Git历史重试$/);
+    assert.match(await page.above(), /暂时无法读取Git历史，已有统计数据保持不变。重试$/);
+    assert.equal(await page.screen.run(() => (document.body.innerText.replace(/\s+/g, "").match(/暂时无法读取Git历史/g) ?? []).length), 1, "it is said once");
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });
     await page.until("the error replaces the warning", () => !!document.querySelector('.orbit-alert-bar[role="alert"]'));
@@ -285,9 +303,9 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     await page.press("重试", ".orbit-alert-bar");
     await page.until("asked again", (before: number) => statistics.questions.length > before, before);
     await page.screen.run(() => { statistics.breaks(false); });
-    await page.until("the history warning returns", () => !!document.querySelector('.orbit-alert-bar[role="status"]'));
+    await page.until("the state of Git returns", () => !!document.querySelector(".orbit-page-foot .orbit-button") && !document.querySelector(".orbit-alert-bar"));
     await page.screen.run(() => { statistics.vault("first"); });
-    await page.until("only coverage remains", () => !document.querySelector(".orbit-alert-bar") && document.querySelector(".orbit-page-foot")?.textContent?.includes("写作从"));
+    await page.until("only coverage remains", () => !document.querySelector(".orbit-alert-bar, .orbit-page-foot") && document.querySelector(".orbit-page-title")?.textContent?.includes("写作从"));
     assert.equal(await page.above(), "");
   }));
 

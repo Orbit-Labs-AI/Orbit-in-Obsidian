@@ -23,9 +23,9 @@ Tracks review rounds on a note by its lasting file key, approves one version, re
 
 ## Settings
 
-### How many have to approve (`review.enough`)
+### Required approvals (`review.enough`)
 
-If everybody must approve, the person requesting a review cannot loosen that rule.
+Sets how many reviewers must approve when several members are asked: any one reviewer, or everybody. When set to everybody, the requester cannot lower the requirement.
 
 | Property | Value |
 | --- | --- |
@@ -40,9 +40,9 @@ If everybody must approve, the person requesting a review cannot loosen that rul
 | `one` (One approval is enough) | When several people review a note, one approval is enough. |
 | `every` (Everybody has to approve) | When several people review a note, everybody has to approve. |
 
-### Properties exempt from review (`review.free-properties`)
+### Review-exempt properties (`review.free-properties`)
 
-An approval still counts if only these properties change.
+Changes limited to these properties keep an existing approval valid; any other edit is marked as changed since approval. Leave empty to require re-review after any property edit.
 
 | Property | Value |
 | --- | --- |
@@ -102,6 +102,7 @@ Approves the version of a note that the person saw and keeps its text, so later 
 | `not-asked` | You weren’t asked to review this note. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `unsaved` | This note has changes that aren’t saved yet. Wait a moment, then decide. |
 | `unseen` | You haven’t seen this version yet. Open the note first. |
 
@@ -258,7 +259,7 @@ Called once by an agent that has finished: one sentence of summary with the note
 | `notes` | `array<string (<= 1000)> (<= 20)` | No | — |
 | `tasks` | `array<string> (<= 20)` | No | — |
 | `decisions` | `array<string> (<= 20)` | No | — |
-| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 
 #### Answer
 
@@ -288,6 +289,54 @@ Called once by an agent that has finished: one sentence of summary with the note
   }
 }
 ```
+
+### Import from an older store: Reviews (`review.import-reviews`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `review.legacy` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Reviews (`review.import-reviews-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `review.legacy` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### Remember the version that was shown (`review.keep-seen`)
 
@@ -485,7 +534,7 @@ Opens a small dialog to choose who reviews the note, by when and how many have t
 | `review` | `key(review)` | No | Review key (review:…) |
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
-| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
 | `note` | `string (<= 2000)` | No | — |
@@ -531,7 +580,7 @@ Places an approved note back into review for a new round. Only a person can do t
 | `review` | `key(review)` | No | Review key (review:…) |
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
-| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
 
@@ -560,6 +609,7 @@ Places an approved note back into review for a new round. Only a person can do t
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
 | `unknown-person` | This member can’t be found, or has left the team. |
@@ -669,6 +719,7 @@ Requests changes to the current version of a note, with a reason. Only a person 
 | `not-asked` | You weren’t asked to review this note. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `unsaved` | This note has changes that aren’t saved yet. Wait a moment, then decide. |
 | `unseen` | You haven’t seen this version yet. Open the note first. |
 
@@ -700,7 +751,7 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `review` | `key(review)` | No | Review key (review:…) |
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
-| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
 | `note` | `string (<= 2000)` | No | Optional note on what changed |
@@ -730,6 +781,7 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
 | `unknown-person` | This member can’t be found, or has left the team. |
@@ -789,6 +841,7 @@ Adds or takes off reviewers, changes the day or how many have to approve. Answer
 | `not-yours` | Only whoever asked for the review, or a maintainer, can do that. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
 | `unknown-person` | This member can’t be found, or has left the team. |

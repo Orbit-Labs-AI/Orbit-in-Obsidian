@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atOnce, listParts, startPart, stopPart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
+import { atOnce, crewRefusals, listParts, startPart, stopPart, swarmDialog, swarmParts, updatePart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
+import { collaborationPages } from "../../../src/modules/config/collaboration-pages.ts";
+import { partRows } from "../../../src/modules/agent/swarm-view.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { Bench, reply } from "./bench.ts";
 
@@ -72,9 +74,9 @@ test("one owner stops a branch including waiting work, then stops the request; d
   await assert.rejects(bench.soon(crew.start(assignment("overflow"), "overflow")), refused("parts-limit"));
   assert.equal(started.length, atOnce.normal);
   assert.match(atOnce.name.en, /Swarm subtasks/);
-  assert.match(atOnce.name.zh, /分工子任务/);
-  assert.match(atOnce.what.en, /one request at a time/i);
-  assert.match(atOnce.what.zh, /每次只处理一个请求/);
+  assert.match(atOnce.name.zh, /Swarm 子任务/);
+  assert.match(atOnce.what.en, /all requests together/i);
+  assert.match(atOnce.what.zh, /所有请求合计/);
   const other = bench.orbit.as({ person: "lin" }, "automatic");
   await assert.rejects(bench.soon(other.call(startPart, { root, parent: root, ...assignment("denied") })), Refusal);
   await bench.soon(bench.orbit.me.call(stopPart, { part: first.part }, { press: bench.orbit.press() }));
@@ -84,4 +86,28 @@ test("one owner stops a branch including waiting work, then stops the request; d
   assert.ok(started.every(p => p.signal.aborted));
   assert.equal((await bench.soon(bench.orbit.me.call(listParts, { root }))).out.active, 0);
   assert.equal(bench.replies().length, 0);
+});
+
+test("Q26 Chinese Swarm labels say Swarm rather than 分工", { tags: ["agent.swarm"] }, () => {
+  for (const label of [swarmDialog.name, swarmParts.name, atOnce.name, listParts.name, startPart.name, updatePart.name, stopPart.name]) {
+    assert.ok(label);
+    assert.match(label.zh, /Swarm/, label.en);
+    assert.doesNotMatch(label.zh, /分工/, label.en);
+    assert.match(label.en, /swarm/i);
+  }
+  assert.match(atOnce.says.some!.zh, /Swarm/);
+  assert.doesNotMatch(atOnce.says.some!.zh, /分工/);
+  for (const refusal of [crewRefusals["depth-limit"], crewRefusals["not-trusted"]]) {
+    assert.match(refusal.zh, /Swarm/);
+    assert.doesNotMatch(refusal.zh, /分工/);
+  }
+  const topic = collaborationPages.flatMap(page => page.advanced ?? []).find(item => item.of?.includes("agent.at-once"));
+  assert.ok(topic);
+  assert.match(topic.zh, /Swarm/);
+  assert.doesNotMatch(topic.zh, /分工/);
+
+  const row = { part: "part:p1", root: "request:r1", agent: "pi", title: "Part one", state: "answered", activity: "", why: null } as unknown as Parameters<typeof partRows>[0][number];
+  const folded = partRows([row], null, () => async () => {}, true) as { props: { label: readonly [string, string] } };
+  assert.match(folded.props.label[0], /Swarm/);
+  assert.doesNotMatch(folded.props.label[0], /分工/);
 });

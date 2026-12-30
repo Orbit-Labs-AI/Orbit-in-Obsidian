@@ -11,25 +11,6 @@ Opens any item in one dialog, the same from everywhere.
 | Availability | Can be switched off |
 | Platforms | 11 all, 2 different ([details](platforms.md)) |
 
-## Settings
-
-### Open notes from items (`detail.open-notes`)
-
-With Ctrl or ⌘ held, always in a new tab.
-
-| Property | Value |
-| --- | --- |
-| Normal | `known` (The tab that shows it) |
-| Type and limits | `known` (The tab that shows it), `current` (The current tab), `new` (A new tab) |
-| Who may set it | This device only |
-| Level | Advanced |
-
-| Value | Sentence |
-| --- | --- |
-| `known` (The tab that shows it) | On this device, a note opened from an item or a message uses the tab that shows it already. |
-| `current` (The current tab) | On this device, a note opened from an item or a message uses the current tab. |
-| `new` (A new tab) | On this device, a note opened from an item or a message uses a new tab. |
-
 ## Operations
 
 ### Copy link (`detail.copy-link`)

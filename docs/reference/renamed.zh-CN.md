@@ -36,7 +36,6 @@
 | `personal/orbit-notify/setting/foldMinutes` | 设置 | [`notify.group-minutes`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | 设置 | [`notify.agents`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
-| `personal/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `personal/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | 视图 | [`inbox.main`](inbox.zh-CN.md) | — |
@@ -68,6 +67,8 @@
 | `personal/orbit-personal/event/orbit-comments:ready` | 事件 | 已停用 | — |
 | `personal/orbit-personal/event/orbit-comments:unload` | 事件 | 已停用 | — |
 | `personal/orbit-personal/event/orbit-comments:views` | 事件 | 已停用 | — |
+| `personal/orbit-personal/event/orbit-moves:changed` | 信号 | [`document.changed`](document.zh-CN.md) | — |
+| `personal/orbit-personal/event/orbit-reviews:changed` | 事件 | [`review.changed`](review.zh-CN.md) | — |
 | `personal/orbit-personal/fence/orbit-choice` | 代码块 | [`component.old-choice`](component.zh-CN.md) | — |
 | `personal/orbit-personal/operation/board.layout.get` | 操作 | [`graph.list-places`](graph.zh-CN.md) | — |
 | `personal/orbit-personal/operation/board.layout.set` | 操作 | [`graph.move-card`](graph.zh-CN.md) | — |
@@ -127,8 +128,10 @@
 | `personal/orbit-personal/property/added` | 属性 | [`added`](property.zh-CN.md) | — |
 | `personal/orbit-personal/property/editor-width` | 属性 | [`editor-width`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/property/updated` | 属性 | [`updated`](property.zh-CN.md) | — |
+| `personal/orbit-personal/property/workspace` | 属性 | [`workspace`](split.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | 记录 | [`decision.decisions`](decision.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/record/Orbit/data/history/<YYYY-MM>/<device>.jsonl` | 记录 | [`activity.task-changes`](activity.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json` | 记录 | [`graph.places`](graph.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json` | 记录 | [`lifecycle.outcomes`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
@@ -140,11 +143,10 @@
 | `personal/orbit-personal/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `personal/orbit-personal/setting/language` | 设置 | [`ui.language`](ui.zh-CN.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | 设置 | [`calendar.reminders`](calendar.zh-CN.md) | — |
-| `personal/orbit-personal/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
-| `personal/orbit-personal/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `personal/orbit-personal/setting/textWidthDefault` | 设置 | [`layout.text-width-default`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | 设置 | [`layout.status-bar-entries`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/setting/watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
+| `personal/orbit-personal/view/orbit-changes` | 视图 | [`history.note`](history.zh-CN.md) | — |
 | `personal/orbit-personal/view/orbit-comments-sidebar` | 视图 | [`comment.side`](comment.zh-CN.md) | — |
 | `personal/orbit-projects/command/bind-folder` | 命令 | 已停用 | 在项目的弹窗里，或文件夹的菜单里。 |
 | `personal/orbit-projects/command/open-projects` | 命令 | [`forge.open`](forge.zh-CN.md) | — |
@@ -156,19 +158,21 @@
 | `personal/orbit-projects/record/Orbit/projects.json` | 记录 | [`project.projects`](project.zh-CN.md) | — |
 | `personal/orbit-projects/view/orbit-projects-view` | 视图 | [`forge.github`](forge.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/move-to-agent` | 命令 | [`split.move-to-agent`](split.zh-CN.md) | — |
-| `personal/orbit-split-explorer/command/move-to-folder` | 命令 | 已停用 | Obsidian 自带同样的命令：将文件移动到… |
+| `personal/orbit-split-explorer/command/move-to-folder` | 命令 | [`split.open-folder-picker`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/move-to-human` | 命令 | [`split.move-to-human`](split.zh-CN.md) | — |
-| `personal/orbit-split-explorer/command/save-split` | 命令 | 已停用 | 在分栏视图的菜单里。 |
+| `personal/orbit-split-explorer/command/save-split` | 命令 | [`split.create-snapshot`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/show-agent-section` | 命令 | [`split.open-agent`](split.zh-CN.md) | — |
-| `personal/orbit-split-explorer/command/show-audits` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
-| `personal/orbit-split-explorer/command/show-history` | 命令 | 已停用 | 在分栏视图的菜单里。 |
-| `personal/orbit-split-explorer/command/show-records` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
+| `personal/orbit-split-explorer/command/show-audits` | 命令 | [`split.toggle-agent-notes`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/command/show-history` | 命令 | [`split.open-history`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/command/show-records` | 命令 | [`split.toggle-logs`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/show-review` | 命令 | [`review.open-list`](review.zh-CN.md) | — |
-| `personal/orbit-split-explorer/command/toggle-section-agent` | 命令 | 已停用 | 按一下这一栏的标题。 |
-| `personal/orbit-split-explorer/command/toggle-section-middle` | 命令 | 已停用 | 按一下这一栏的标题。 |
-| `personal/orbit-split-explorer/command/toggle-section-upper` | 命令 | 已停用 | 按一下这一栏的标题。 |
+| `personal/orbit-split-explorer/command/toggle-section-agent` | 命令 | [`split.toggle-agent`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/command/toggle-section-middle` | 命令 | [`split.toggle-middle`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/command/toggle-section-upper` | 命令 | [`split.toggle-upper`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/command/toggle-unified-view` | 命令 | [`split.toggle-unified`](split.zh-CN.md) | — |
-| `personal/orbit-split-explorer/command/undo-last-change` | 命令 | [`ops.undo`](ops.zh-CN.md) | — |
+| `personal/orbit-split-explorer/command/undo-last-change` | 命令 | [`split.undo-last-change`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/event/orbit-split-view:changed` | 事件 | [`split.place-changed`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/record/.split-explorer` | 记录 | [`split.vault-rules`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/archive` | 设置 | [`lifecycle.archive-folder`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/hidden` | 设置 | [`split.hidden-exceptions`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/hiddenExtensions` | 设置 | [`split.hidden-extensions`](split.zh-CN.md) | — |
@@ -177,10 +181,13 @@
 | `personal/orbit-split-explorer/setting/language` | 设置 | [`ui.language`](ui.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/layout` | 设置 | [`split.layout`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/moves` | 设置 | [`split.default-move-scope`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/setting/newestFirst` | 设置 | [`split.newest-first`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/property` | 设置 | [`split.section-property`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/rules` | 设置 | [`split.device-rules`](split.zh-CN.md) | — |
 | `personal/orbit-split-explorer/setting/showHidden` | 设置 | [`split.show-hidden`](split.zh-CN.md) | — |
-| `personal/orbit-split-explorer/setting/splitOff` | 设置 | [`split.layout`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/setting/splitActive` | 设置 | [`split.layout`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/view/split-explorer-agent` | 视图 | [`split.previous-agent`](split.zh-CN.md) | — |
+| `personal/orbit-split-explorer/view/split-explorer-middle` | 视图 | [`split.previous-middle`](split.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/toggle-offline` | 命令 | [`card.set-online`](card.zh-CN.md) | — |
@@ -198,9 +205,6 @@
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | 记录 | [`graph.places`](graph.zh-CN.md) | — |
 | `team/orbit-board/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
-| `team/orbit-board/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
-| `team/orbit-board/setting/scope.rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
-| `team/orbit-board/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/view/orbit-board` | 视图 | [`board.main`](board.zh-CN.md) | — |
 | `team/orbit-comments/command/comment-document` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
@@ -224,6 +228,8 @@
 | `team/orbit-comments/setting/showResolved` | 设置 | [`comment.show-resolved`](comment.zh-CN.md) | — |
 | `team/orbit-comments/view/orbit-comments-sidebar` | 视图 | [`comment.side`](comment.zh-CN.md) | — |
 | `team/orbit-comments/view/settings:orbit-comments` | 视图 | 已停用 | — |
+| `team/orbit-core/property/orbit_author` | 属性 | [`Author`](property.zh-CN.md) | — |
+| `team/orbit-core/property/type` | 属性 | [`Types`](property.zh-CN.md) | — |
 | `team/orbit-decisions/command/insert-decision` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/open-decision` | 命令 | [`decision.open`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/start-vote` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
@@ -270,6 +276,7 @@
 | `team/orbit-identity/event/orbit-access:changed` | 事件 | [`access.rule-changed`](access.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-board-layout:changed` | 事件 | [`graph.card-moved`](graph.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-identity:changed` | 信号 | [`identity.updated`](identity.zh-CN.md) | — |
+| `team/orbit-identity/event/orbit-moves:changed` | 信号 | [`document.changed`](document.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-reminders:changed` | 信号 | [`calendar.reminded`](calendar.zh-CN.md) | — |
 | `team/orbit-identity/event/orbit-reviews:changed` | 事件 | [`review.changed`](review.zh-CN.md) | — |
 | `team/orbit-identity/fence/orbit-access` | 代码块 | [`component.old-access`](component.zh-CN.md) | — |
@@ -331,6 +338,7 @@
 | `team/orbit-identity/operation/task.unlink` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/task.update` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/team.get` | 操作 | [`transfer.list-devices`](transfer.zh-CN.md) | — |
+| `team/orbit-identity/operation/team.set` | 操作 | [`decision.set-tie-breaker`](decision.zh-CN.md) | — |
 | `team/orbit-identity/operation/workspace.canvas` | 操作 | [`graph.create-canvas`](graph.zh-CN.md) | — |
 | `team/orbit-identity/operation/workspace.query` | 操作 | [`task.list`](task.zh-CN.md) | — |
 | `team/orbit-identity/property/Agent` | 属性 | [`Agent`](property.zh-CN.md) | — |
@@ -339,15 +347,24 @@
 | `team/orbit-identity/property/Reviewer` | 属性 | [`Reviewer`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/Types` | 属性 | [`Types`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/added` | 属性 | [`added`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/created` | 属性 | [`added`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/editor-width` | 属性 | [`editor-width`](layout.zh-CN.md) | — |
 | `team/orbit-identity/property/orbit_notify_rewrites` | 属性 | [`orbit_notify_rewrites`](mention.zh-CN.md) | — |
 | `team/orbit-identity/property/orbit_notify_round` | 属性 | [`orbit_notify_round`](mention.zh-CN.md) | — |
 | `team/orbit-identity/property/orbit_notify_senders` | 属性 | [`orbit_notify_senders`](mention.zh-CN.md) | — |
+| `team/orbit-identity/property/orbit_owner` | 属性 | [`Owner`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/orbit_reviewers` | 属性 | [`Reviewer`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/updated` | 属性 | [`updated`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/workspace` | 属性 | [`workspace`](split.zh-CN.md) | — |
+| `team/orbit-identity/record/<member folder>/orbit-member-folder.json` | 记录 | [`identity.earlier-names`](identity.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/log/documents/<id>.json` | 记录 | [`document.files`](document.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/log/flags/<uuid>.json` | 记录 | [`decision.decisions`](decision.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/log/history/<uuid>.json` | 记录 | [`activity.task-changes`](activity.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json` | 记录 | [`lifecycle.outcomes`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/log/packs/history/<uuid>.json` | 记录 | [`activity.task-changes`](activity.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | 记录 | [`identity.devices`](identity.zh-CN.md) | — |
+| `team/orbit-identity/record/Collaboration/team/folders/<login>.json` | 记录 | [`identity.earlier-names`](identity.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/team/members.json` | 记录 | [`identity.earlier-names`](identity.zh-CN.md) | — |
 | `team/orbit-identity/setting/access.enforce` | 设置 | [`access.enforce-rules`](access.zh-CN.md) | — |
 | `team/orbit-identity/setting/autoAttributeNewNotes` | 设置 | [`property.auto-author`](property.zh-CN.md) | — |
@@ -356,10 +373,11 @@
 | `team/orbit-identity/setting/language` | 设置 | [`ui.language`](ui.zh-CN.md) | — |
 | `team/orbit-identity/setting/memberRoot` | 设置 | [`identity.member-folder`](identity.zh-CN.md) | — |
 | `team/orbit-identity/setting/remindersEnabled` | 设置 | [`calendar.reminders`](calendar.zh-CN.md) | — |
+| `team/orbit-identity/setting/team.tieBreaker` | 设置 | [`decision.tie-breaker`](decision.zh-CN.md) | — |
 | `team/orbit-identity/setting/textWidthDefault` | 设置 | [`layout.text-width-default`](layout.zh-CN.md) | — |
 | `team/orbit-identity/setting/textWidthSlider` | 设置 | [`layout.status-bar-entries`](layout.zh-CN.md) | — |
-| `team/orbit-identity/setting/tieBreaker` | 设置 | [`decision.tie-breaker`](decision.zh-CN.md) | — |
 | `team/orbit-identity/setting/weeklyFolder` | 设置 | [`identity.weekly-folder`](identity.zh-CN.md) | — |
+| `team/orbit-identity/view/orbit-changes` | 视图 | [`history.note`](history.zh-CN.md) | — |
 | `team/orbit-notify/command/mark-all-read` | 命令 | [`inbox.mark-read`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/command/mark-all-read` | 命令 | [`inbox.open`](inbox.zh-CN.md) | — |
 | `team/orbit-notify/command/open-bulletin` | 命令 | [`activity.open`](activity.zh-CN.md) | — |
@@ -393,8 +411,8 @@
 | `team/orbit-notify/setting/kinds.mention` | 设置 | [`notify.mentions`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.review` | 设置 | [`notify.reviews`](notify.zh-CN.md) | — |
 | `team/orbit-notify/setting/kinds.task` | 设置 | [`notify.tasks`](notify.zh-CN.md) | — |
-| `team/orbit-notify/setting/openIn` | 设置 | [`detail.open-notes`](detail.zh-CN.md) | — |
 | `team/orbit-notify/setting/previews` | 设置 | [`notify.system-banners`](notify.zh-CN.md) | — |
+| `team/orbit-notify/view/orbit-changes` | 视图 | [`history.note`](history.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | 视图 | [`activity.main`](activity.zh-CN.md) | — |
 | `team/orbit-notify/view/orbit-notify-inbox` | 视图 | [`inbox.main`](inbox.zh-CN.md) | — |
 | `team/orbit-projects/command/bind-folder` | 命令 | 已停用 | 在项目的弹窗里，或文件夹的菜单里。 |
@@ -412,19 +430,20 @@
 | `team/orbit-projects/setting/source` | 设置 | [`forge.auth-source`](forge.zh-CN.md) | — |
 | `team/orbit-projects/view/orbit-projects` | 视图 | [`forge.github`](forge.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/move-to-agent` | 命令 | [`split.move-to-agent`](split.zh-CN.md) | — |
-| `team/orbit-split-explorer/command/move-to-folder` | 命令 | 已停用 | Obsidian 自带同样的命令：将文件移动到… |
+| `team/orbit-split-explorer/command/move-to-folder` | 命令 | [`split.open-folder-picker`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/move-to-human` | 命令 | [`split.move-to-human`](split.zh-CN.md) | — |
-| `team/orbit-split-explorer/command/save-split` | 命令 | 已停用 | 在分栏视图的菜单里。 |
+| `team/orbit-split-explorer/command/save-split` | 命令 | [`split.create-snapshot`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/show-agent-section` | 命令 | [`split.open-agent`](split.zh-CN.md) | — |
-| `team/orbit-split-explorer/command/show-audits` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
-| `team/orbit-split-explorer/command/show-history` | 命令 | 已停用 | 在分栏视图的菜单里。 |
-| `team/orbit-split-explorer/command/show-records` | 命令 | 已停用 | 在 Agent 栏的顶部切换。 |
+| `team/orbit-split-explorer/command/show-audits` | 命令 | [`split.toggle-agent-notes`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/command/show-history` | 命令 | [`split.open-history`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/command/show-records` | 命令 | [`split.toggle-logs`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/show-review` | 命令 | [`review.open-list`](review.zh-CN.md) | — |
-| `team/orbit-split-explorer/command/toggle-section-agent` | 命令 | 已停用 | 按一下这一栏的标题。 |
-| `team/orbit-split-explorer/command/toggle-section-middle` | 命令 | 已停用 | 按一下这一栏的标题。 |
-| `team/orbit-split-explorer/command/toggle-section-upper` | 命令 | 已停用 | 按一下这一栏的标题。 |
+| `team/orbit-split-explorer/command/toggle-section-agent` | 命令 | [`split.toggle-agent`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/command/toggle-section-middle` | 命令 | [`split.toggle-middle`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/command/toggle-section-upper` | 命令 | [`split.toggle-upper`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/command/toggle-unified-view` | 命令 | [`split.toggle-unified`](split.zh-CN.md) | — |
-| `team/orbit-split-explorer/command/undo-last-change` | 命令 | [`ops.undo`](ops.zh-CN.md) | — |
+| `team/orbit-split-explorer/command/undo-last-change` | 命令 | [`split.undo-last-change`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/record/.split-explorer` | 记录 | [`split.vault-rules`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/archive` | 设置 | [`lifecycle.archive-folder`](lifecycle.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/hidden` | 设置 | [`split.hidden-exceptions`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/hiddenExtensions` | 设置 | [`split.hidden-extensions`](split.zh-CN.md) | — |
@@ -434,10 +453,13 @@
 | `team/orbit-split-explorer/setting/layout` | 设置 | [`split.layout`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/memberRoot` | 设置 | [`identity.member-folder`](identity.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/moves` | 设置 | [`split.default-move-scope`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/setting/newestFirst` | 设置 | [`split.newest-first`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/property` | 设置 | [`split.section-property`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/rules` | 设置 | [`split.device-rules`](split.zh-CN.md) | — |
 | `team/orbit-split-explorer/setting/showHidden` | 设置 | [`split.show-hidden`](split.zh-CN.md) | — |
-| `team/orbit-split-explorer/setting/splitOff` | 设置 | [`split.layout`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/setting/splitActive` | 设置 | [`split.layout`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/view/split-explorer-agent` | 视图 | [`split.previous-agent`](split.zh-CN.md) | — |
+| `team/orbit-split-explorer/view/split-explorer-middle` | 视图 | [`split.previous-middle`](split.zh-CN.md) | — |
 | `team/orbit-sync/command/apply-team-layout` | 命令 | 已停用 | 设置，团队，团队推荐的布局。 |
 | `team/orbit-sync/command/clean-up` | 命令 | 已停用 | 设置，维护，修复 Orbit。 |
 | `team/orbit-sync/command/open-status` | 命令 | [`sync.open`](sync.zh-CN.md) | — |
@@ -459,7 +481,6 @@
 | `team/orbit-sync/record/Tools/obsidian/protection.json` | 记录 | [`guard.protected`](guard.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/sync.json` | 记录 | [`guard.maintainers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
-| `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | 设置 | [`git.check-interval`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/gitBinary` | 设置 | [`git.program`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/keepsAppearance` | 设置 | [`config.keep-own-appearance`](config.zh-CN.md) | — |
@@ -503,9 +524,9 @@
 | 旧版本 | 旧插件 | 旧键名 | 去向 |
 | --- | --- | --- | --- |
 | 团队版与个人版 | `orbit-board` | `projectRoot` | 改为数据记录 |
+| 团队版与个人版 | `orbit-notify` | `openIn` | 由程序自动决定 |
 | 团队版与个人版 | `orbit-notify` | `schema` | 改为状态记录 |
 | 团队版与个人版 | `orbit-split-explorer` | `labels` | 由程序自动决定 |
-| 团队版与个人版 | `orbit-split-explorer` | `newestFirst` | 自动记住上次选择 |
 | 团队版与个人版 | `orbit-split-explorer` | `position` | 由程序自动决定 |
 | 团队版与个人版 | `orbit-split-explorer` | `switcher` | 改为数据记录 |
 | 个人版 | `orbit-board` | `view.choiceScope` | 由界面记住 |
@@ -579,6 +600,7 @@
 | 团队版 | `orbit-projects` | `openIn` | 自动记住上次选择 |
 | 团队版 | `orbit-projects` | `projects.json` | 改为数据记录 |
 | 团队版 | `orbit-split-explorer` | `author` | 已移除 |
+| 团队版 | `orbit-sync` | `enabled` | 由程序自动决定 |
 | 团队版 | `orbit-sync` | `obsidianGit` | 改为状态记录 |
 | 团队版 | `orbit-sync` | `signersPin` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.defaults` | 合并入 `config.team-policy` |

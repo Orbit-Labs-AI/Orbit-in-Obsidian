@@ -25,7 +25,7 @@
 
 ### PDF 导出附加样式 (`export.pdf-custom-css`)
 
-排在 Orbit 自己的样式之后，只影响导出的文件。
+添加仅在导出 PDF 时生效的自定义 CSS 规则，加载顺序位于 Orbit 默认打印样式之后。不影响 Obsidian 编辑器内的界面或笔记显示。
 
 | 属性 | 值 |
 | --- | --- |
@@ -39,9 +39,9 @@
 | `""` | 导出的 PDF 不加自己写的 CSS。 |
 | 文本 | 导出的 PDF 加上你写的 CSS。 |
 
-### 替换自带 PDF 导出 (`export.replace-builtin-pdf`)
+### Orbit 的 PDF 导出 (`export.replace-builtin-pdf`)
 
-Orbit 的导出可以选择版式、字体、页眉和页脚。
+让这台设备上的“导出为 PDF”命令打开 Orbit 的导出弹窗，以支持纸张版式、字体、页眉页脚与书签设置。停用后恢复使用 Obsidian 自带的 PDF 导出。
 
 | 属性 | 值 |
 | --- | --- |

@@ -1,4 +1,4 @@
-import { ItemView, Keymap, type App, type Plugin, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, type App, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Live } from "../component.ts";
 import type { Line } from "../parts/menu/lines.ts";
 import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
@@ -29,11 +29,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
+const titleTarget = (view: View) => view.containerEl.querySelector<HTMLElement>(".orbit-page-title button") ?? view.containerEl.querySelector<HTMLElement>(".orbit-page-title");
 
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
 export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, pictures, stage, places }: Around, registeredAs = typeOf(declared)) {
-  const { icon, name } = declared.what, data = dataOf(declared);
+  const { icon, name } = declared.what, data = dataOf(declared), restoredAs = new WeakMap<object, string>();
   return class extends ItemView {
     override navigation = data.place === "main";
     /** The head of the view, which the types of Obsidian leave out. */
@@ -46,9 +47,12 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
     #untrack: (() => void) | null = null;
+    #ready = false;
+    #focusTitle = false;
     givesWay = true;
 
-    getViewType() { return data.keepLayout ? registeredAs : typeOf(declared); }
+    getViewType() { return restoredAs.get(this) ?? (data.keepLayout ? registeredAs : typeOf(declared)); }
+    restoreAs(type: string | null) { if (type === null) restoredAs.delete(this); else restoredAs.set(this, type); }
     getDisplayText() { return belongs() ? this.title ?? inLanguage([name.zh, name.en], language()) : NEUTRAL.title; }
     override getIcon() { return belongs() ? icon : NEUTRAL.icon; }
     override getState() { const look = this.#look?.key; return { ...super.getState(), ...this.#kept, ...look !== undefined && { look } }; }
@@ -67,7 +71,11 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
+    focusTitle() {
+      this.#focusTitle = !this.#ready;
+      titleTarget(this)?.focus({ preventScroll: true });
+    }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); this.#ready = false; this.#focusTitle = false; }
 
     #show(input: unknown, lost: boolean, known?: string) {
       this.#wait?.();
@@ -83,6 +91,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
+      this.#ready = false;
+      this.#focusTitle = false;
       const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
@@ -106,6 +116,14 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
             this.title = words;
             this.titleEl?.setText(words);
             (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          onReady: () => {
+            this.#ready = true;
+            if (!this.#focusTitle) return;
+            this.#focusTitle = false;
+            const doc = place.ownerDocument, active = doc.activeElement;
+            if (active && active !== doc.body && active !== place && active !== this.containerEl && !active.closest(".orbit-page-title")) return;
+            titleTarget(this)?.focus({ preventScroll: true });
           },
           close: () => this.leaf.detach(),
           draw: (code, screen, stay) => {
@@ -155,97 +173,58 @@ export function besideNow({ workspace }: App, declared: Declared) {
   return null;
 }
 
-interface ViewRegistryHost {
-  viewByType?: Record<string, unknown>;
-  registerView?(type: string, creator: (leaf: WorkspaceLeaf) => View): void;
-  unregisterView?(type: string): void;
-}
-
-const pendingUnregister = new WeakMap<App, Map<string, () => void>>();
-
-export function ownViews(plugin: Plugin) {
-  const { app } = plugin;
-  const registry = ("viewRegistry" in app ? app.viewRegistry : undefined) as ViewRegistryHost | undefined;
-  const canDefer = typeof registry?.registerView === "function" && typeof registry?.unregisterView === "function";
-  const deferred = new Map<string, () => void>();
-  return {
-    add(type: string, creator: (leaf: WorkspaceLeaf) => View, deferUnregister: boolean) {
-      if (!deferUnregister || !canDefer) {
-        plugin.registerView(type, creator);
-        return;
-      }
-      pendingUnregister.get(app)?.get(type)?.();
-      registry!.registerView!(type, creator);
-      let done = false;
-      const unregister = () => {
-        if (done) return;
-        done = true;
-        const pending = pendingUnregister.get(app);
-        if (pending?.get(type) === unregister) {
-          pending.delete(type);
-          if (!pending.size) pendingUnregister.delete(app);
-        }
-        if (!registry!.viewByType || registry!.viewByType[type] === creator) registry!.unregisterView!(type);
-      };
-      deferred.set(type, unregister);
-    },
-    release(waitFor: Promise<void> | null): Promise<void> {
-      const entries = [...deferred.entries()];
-      deferred.clear();
-      if (!entries.length) return waitFor ?? Promise.resolve();
-      if (!waitFor) {
-        for (const [, unregister] of entries) unregister();
-        return Promise.resolve();
-      }
-      let pending = pendingUnregister.get(app);
-      if (!pending) pendingUnregister.set(app, pending = new Map());
-      for (const [type, unregister] of entries) pending.set(type, unregister);
-      return waitFor.finally(() => {
-        for (const [, unregister] of entries) unregister();
-      });
-    },
-  };
-}
-
-export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void, before?: Promise<void>): () => Promise<void> {
+export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void) {
   const instead = dataOf(declared).instead;
-  if (!instead) return () => Promise.resolve();
+  if (!instead) return;
   const { workspace } = app, type = typeOf(declared);
   const left = (name: string) => workspace.getLeavesOfType(name).find(leaf => leaf.getRoot() === workspace.leftSplit);
-  let original: ViewState | undefined, ready = false, present = false, restored = false;
-  let pending = (before ?? Promise.resolve()).catch(() => {});
+  let original: ViewState | undefined, ready = false, present = false, wanted: boolean | undefined, running = false;
+  const waiters: (() => void)[] = [];
+  const settle = () => { if (!running && wanted === undefined) for (const done of waiters.splice(0)) done(); };
   const set = async (on: boolean) => {
     const ours = left(type);
     if (on) {
-      if (ours || restored || stay.signal.aborted) return;
+      if (ours || stay.signal.aborted) return;
       const native = left(instead.type);
       if (!native) return;
       original = native.getViewState();
       await native.setViewState({ type, active: false, state: {} });
     } else if (ours) {
-      if (left(instead.type)) ours.detach();
-      else await ours.setViewState({ ...original, type: instead.type, active: false });
+      const view = ours.view as (View & { restoreAs?(type: string | null): void }) | undefined;
+      if (left(instead.type)) {
+        view?.restoreAs?.(instead.type);
+        ours.detach();
+      } else {
+        const pending = ours.setViewState({ ...original, type: instead.type, active: false });
+        view?.restoreAs?.(instead.type);
+        await pending;
+        if (view && ours.view === view) view.restoreAs?.(null);
+      }
       original = undefined;
     }
   };
+  const pump = () => {
+    if (running || wanted === undefined) { settle(); return; }
+    const on = wanted;
+    wanted = undefined;
+    running = true;
+    void set(on).catch(report).finally(() => { running = false; pump(); });
+  };
   const move = () => {
-    if (!ready || restored) return;
-    const on = present && stay.setting(instead.when);
-    pending = pending.then(() => set(on)).catch(report);
+    if (!ready) return;
+    wanted = present && stay.setting(instead.when);
+    pump();
   };
   const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
   const stopSettings = stay.settings([instead.when], move);
-  workspace.onLayoutReady(() => { if (!restored && !stay.signal.aborted) { ready = true; move(); } });
-  let leaving: Promise<void> | undefined;
-  const restore = () => {
-    if (leaving) return leaving;
-    restored = true;
+  workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
+  stay.leaving(() => {
     stopItems();
     stopSettings();
-    return leaving = pending.then(() => set(false)).catch(report);
-  };
-  stay.leaving(restore);
-  return restore;
+    wanted = false;
+    pump();
+    return running || wanted !== undefined ? new Promise<void>(done => waiters.push(done)) : Promise.resolve();
+  });
 }
 
 export async function searchVault({ workspace }: App, query: string) {
@@ -311,5 +290,9 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-page-title button, .orbit-page-title")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) {
+    const view = leaf.view as View & { focusTitle?(): void };
+    if (view.focusTitle) view.focusTitle();
+    else titleTarget(leaf.view)?.focus({ preventScroll: true });
+  }
 }

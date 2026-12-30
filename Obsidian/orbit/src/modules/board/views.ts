@@ -16,12 +16,12 @@ export type Saved = SavedView | OwnSavedView
 
 const LIST = { layout: "list" }
 const BUILTINS = {
-  today: { name: { zh: "今天", en: "Today" }, view: { layout: "today" } },
-  all: { name: { zh: "全部任务", en: "All tasks" }, view: LIST },
-  mine: { name: { zh: "我的任务", en: "My tasks" }, view: { ...LIST, filters: { concerns: [{ ref: "me" }] } }, for: "team" },
-  agents: { name: { zh: "交给了 Agent", en: "With my agents" }, view: { ...LIST, filters: { assignees: [{ ref: "my-agents" }] } } },
-} as const satisfies Readonly<Record<string, { readonly name: Name; readonly view: BoardView; readonly for?: "team" }>>
-export const builtins = (workspace: "solo" | "team") => Object.entries(BUILTINS).filter(([, one]) => workspace === "team" || !("for" in one)).map(([start, { name, view }]) => ({ start, name, view: view as BoardView }))
+  today: { name: { zh: "今天", en: "Today" }, icon: "sun", view: { layout: "today" } },
+  all: { name: { zh: "全部任务", en: "All tasks" }, icon: "layers", view: LIST },
+  mine: { name: { zh: "我的任务", en: "My tasks" }, icon: "user", view: { ...LIST, filters: { concerns: [{ ref: "me" }] } }, for: "team" },
+  agents: { name: { zh: "交给了我的 Agent", en: "With my agents" }, icon: "orbit-agent", view: { ...LIST, filters: { assignees: [{ ref: "my-agents" }] } } },
+} as const satisfies Readonly<Record<string, { readonly name: Name; readonly icon: string; readonly view: BoardView; readonly for?: "team" }>>
+export const builtins = (workspace: "solo" | "team") => Object.entries(BUILTINS).filter(([, one]) => workspace === "team" || !("for" in one)).map(([start, { name, icon, view }]) => ({ start, name, icon, view: view as BoardView }))
 
 /** The record says "" where a view has no groups, since null there means that nobody has chosen. */
 export const recordOf = (view: BoardView) => ({ ...Object.fromEntries(viewFields.map(field => [field, view[field] ?? null])), group: view.group === null ? "" : view.group ?? null, filters: view.filters ?? {} })
@@ -68,7 +68,7 @@ export const unsupportedIn = ({ layout, swimlane }: BoardView, guests: readonly 
   ...swimlane ? [MISSING["swimlane"]!] : [],
 ]
 
-const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)
+const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device, { old: true })(row.$.made.by.person, row.$.made)
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
 export const mayChangeView: MayChange<typeof views> = (change, by) => recordAccess(

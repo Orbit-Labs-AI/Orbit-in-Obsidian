@@ -259,12 +259,6 @@
   .orbit-composer .orbit-field[data-shape="short"] .cm-content {
     min-height: calc(1lh + 13px) !important;
   }
-  .orbit-composer > .orbit-field {
-    border: 0;
-    border-block-end: 1px solid var(--orbit-line-below);
-    border-radius: 0;
-    background: none;
-  }
   .orbit-composer:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;
@@ -301,6 +295,13 @@
     line-height: 1.4 !important;
     box-shadow: none !important;
     cursor: pointer !important;
+  }
+  .orbit-composer button.mod-cta[data-sign] {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: var(--orbit-target);
+    padding: 0 !important;
   }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled):is(:hover, :active) {
     background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink, var(--text-normal))) !important;

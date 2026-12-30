@@ -1,4 +1,4 @@
-import { deviceState, openOffers, saveDeviceState, setStartupViews, startupConfig, teamTemplate, type LayoutHost } from "../../contracts/layout.ts";
+import { deviceState, openOffers, saveDeviceState, setStartupViews, startupConfig, teamTemplate, type LayoutHost, type StartupEntry } from "../../contracts/layout.ts";
 import { undo, type Context, type Of, type Speaker, type Stamp } from "../../kernel/index.ts";
 import { toast, type Screens, type Words } from "../../ui/index.ts";
 import { availableOffers, layoutNotice, offerOrder } from "./offers.ts";
@@ -7,6 +7,7 @@ type WindowLayout = Record<string, unknown>;
 type DevicePatch = Of<typeof saveDeviceState.input>;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const startupList = (entries: readonly StartupEntry[] | null | undefined): readonly StartupEntry[] => entries ?? [];
 const startupChanged: Words = ["已更新启动时打开的内容。", "Changed what opens at startup."];
 
 export function undoLayout(before: WindowLayout, after: WindowLayout, current: WindowLayout): WindowLayout | null {
@@ -29,8 +30,8 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
   const say = (key: string, text: Words, back: () => PromiseLike<unknown>) => {
     if (ui) toast(ui.host.home, { key, text, action: { label: ["撤销", "Undo"], onPress: () => !context.signal.aborted && back() } });
   };
-  const shared = (key: string, text: Words, { act, device, by }: Stamp) => {
-    if (device === context.device && by?.person === context.me) say(key, text, () => mine().call(undo, { act }));
+  const shared = (key: string, text: Words, { act, device, by, old }: Stamp) => {
+    if (!old && device === context.device && by?.person === context.me) say(key, text, () => mine().call(undo, { act }));
   };
 
   if (ui) {
@@ -39,12 +40,12 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
         shared("layout.start:" + row.owner, startupChanged, row.$.last);
       }
     }));
-    let previous = device()?.ownStartup;
+    let previous = startupList(device()?.ownStartup);
     context.defer(context.live(deviceState, { where: row => row.device === context.device }, ([row], change) => {
       const before = previous;
-      previous = row?.ownStartup;
-      if (!change.all && !same(before, previous)) say("layout.start:mine", startupChanged, () =>
-        mine().call(setStartupViews, { scope: "person", entries: before ?? [] }));
+      previous = startupList(row?.ownStartup);
+      if (!change.all && row && !row.$.last.old && !same(before, previous)) say("layout.start:mine", startupChanged, () =>
+        mine().call(setStartupViews, { scope: "person", entries: before }));
     }));
     if (context.workspace.kind === "team") {
       context.defer(context.live(teamTemplate, {}, (rows, change) => {
@@ -58,7 +59,7 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
         if (!latest || !host?.desktop || latest.publishedBy === context.me || offerOrder(latest) <= (own?.lastOfferShown ?? "")) return;
         context.work.once("layout-offered", "soon", async turn => {
           await turn.call(saveDeviceState, { lastOfferShown: offerOrder(latest) });
-          toast(ui.host.home, { key: "layout.available", text: layoutNotice("available", latest), action: {
+          toast(ui.host.home, { key: "layout.available", text: layoutNotice("available", latest), arrives: true, action: {
             label: ["查看", "View"], onPress: () => mine().call(openOffers, {}),
           } });
         });

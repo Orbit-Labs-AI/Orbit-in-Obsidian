@@ -14,7 +14,7 @@ export const replaceBuiltinPdf = setting({
   for: "device",
   level: "main",
   agent: "may",
-  name: { zh: "替换自带 PDF 导出", en: "Replace built-in PDF export" },
+  name: { zh: "Orbit 的 PDF 导出", en: "Replace built-in PDF export" },
   what: { zh: "让这台设备上的“导出为 PDF”命令打开 Orbit 的导出弹窗，以支持纸张版式、字体、页眉页脚与书签设置。停用后恢复使用 Obsidian 自带的 PDF 导出。", en: "Routes “Export to PDF” on this device to Orbit's export dialog, adding layout, font, header, footer, and bookmark options. Disable to use Obsidian's built-in PDF export instead." },
   words: [
     { zh: "导出 PDF 打印 排版 替换 菜单", en: "export pdf print replace builtin menu" },
@@ -168,7 +168,6 @@ export const exportModule = contract({
     way("menu", openExport, { id: "export.file", name: entry, at: "file", only: ["note", "folder"], icon, group: "copy" }),
     way("menu", openExport, { id: "export.files", name: entry, at: "files", only: ["note", "folder"], icon, group: "copy" }),
     command(openExport, { icon, needs: "note", replaces: ["personal/orbit-pdf/command/export"] }),
-    way("ribbon", openExport, { id: "export.ribbon", icon, needs: "note" }),
     command(openExport, { id: "export.run", name: { zh: "按上次的选项导出这篇笔记", en: "Export this note as last time" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
     markdownWays[3],
     command(openExport, { id: "export.run-word", name: { zh: "将这篇笔记导出为 Word", en: "Export this note to Word" }, input: { format: "docx" }, icon, needs: "note" }),

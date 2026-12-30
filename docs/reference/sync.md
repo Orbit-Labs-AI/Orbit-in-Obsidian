@@ -23,9 +23,9 @@ Keeps the devices of one vault in step and says truthfully where each file has a
 
 ## Settings
 
-### Sync this vault with Git (`sync.git`)
+### Git sync (`sync.git`)
 
-On this computer, sends changes to the remote of the vault's Git repository and brings in those of others.
+Automatically commit, push and pull changes through Git on this device. Turning this off does not enable Obsidian Sync or turn off a separate live Git backup.
 
 | Property | Value |
 | --- | --- |
@@ -37,12 +37,12 @@ On this computer, sends changes to the remote of the vault's Git repository and 
 
 | Value | Sentence |
 | --- | --- |
-| `true` | This computer sends and receives changes through Git. |
-| `false` | This computer doesn't use Git to send or receive changes. |
+| `true` | Git sync is on for this device. |
+| `false` | Git sync is off for this device. |
 
 ### Sync method (`sync.method`)
 
-How this device syncs; on a computer, Git also keeps earlier versions.
+Choose how this device syncs notes and Orbit records. Use Obsidian Sync or Git alone, combine Obsidian Sync with live Git backup on a computer, or work locally without syncing.
 
 | Property | Value |
 | --- | --- |
@@ -118,6 +118,40 @@ Keeps a copy of damaged settings, then leaves sync off or enables Git sync.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `enabled` | `boolean` | Yes | — |
+
+### Compare a held incoming change (`sync.compare-held`)
+
+Shows the local copy, the arriving version, the proven author, the rule and the commit of a held incoming change.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; Computer only; uses `transport` |
+| Feature | `sync.skipped-files` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+| `version` | `string (<= 200)` | Yes | — |
+| `local` | `string (<= 2000000) \| null` | Yes | — |
+| `incoming` | `string (<= 2000000) \| null` | Yes | — |
+| `base` | `string (<= 2000000) \| null` | Yes | — |
+| `binary` | `boolean` | Yes | — |
+| `detail` | `object` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | There is no held incoming change at this path. |
 
 ### Verify and close the held batch (`sync.end-hold`)
 
@@ -242,6 +276,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -265,6 +300,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

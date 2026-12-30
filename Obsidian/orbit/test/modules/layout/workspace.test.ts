@@ -36,6 +36,8 @@ import {
 } from "../../../src/modules/layout/workspace.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { pressedId, pressesOf } from "../../kit/lines.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 function fakeScreens(getOrbit: () => Orbit): Screens {
   return {
@@ -49,6 +51,29 @@ function fakeScreens(getOrbit: () => Orbit): Screens {
     open: async () => {},
     lines: () => [],
   };
+}
+
+function noticeScreens(getOrbit: () => Orbit) {
+  const env = domHost();
+  const screens: Screens = {
+    host: { home: env.ground, language: env.host.language, report: env.host.report, life: env.life } as never,
+    stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
+    again() {},
+    pressed: () => undefined,
+    here: env.ground,
+    note: { value: null, peek: () => null } as never,
+    notes: {} as never,
+    open: async () => {},
+    lines: () => [],
+  };
+  const shown = () => {
+    env.flushFrames();
+    return [...env.dom.document.querySelectorAll<HTMLElement>(".orbit-toast-card")].map(card => ({
+      text: card.querySelector<HTMLElement>(".orbit-toast-text")?.textContent ?? "",
+      actions: [...card.querySelectorAll<HTMLElement>(".orbit-toast-actions button")].map(button => button.textContent?.trim() ?? ""),
+    }));
+  };
+  return { env, screens, shown };
 }
 
 const sampleSnapshot = (label: string, extraTab?: string): SidebarSnapshot => ({
@@ -189,6 +214,7 @@ async function bootDevice(
     device?: Device;
     panels?: readonly Module[];
     privateFolders?: readonly string[];
+    notices?: boolean;
   } = {},
 ) {
   const extraPrivate = options.privateFolders;
@@ -228,17 +254,18 @@ async function bootDevice(
   const modules: readonly Module[] = [...guardMod, { of: layoutModule, load: async () => ({ default: layoutImpl }) }, ...options.panels ?? []];
   const dev = options.device ?? new Device(world, modules, "me", { carrier: { ...carrier(() => false), kind: "obsidian-sync" } });
   let orbit!: Orbit;
+  const notices = options.notices ? noticeScreens(() => orbit) : undefined;
   const base = dev.setup();
   orbit = await world.finish(Orbit.open(dev.host(), modules, {
     ...base,
     ...(options.workspace ? { workspace: options.workspace } : {}),
     environment: { device: fake.host.desktop ? "computer" : "phone", ...(options.role === "maintainer" ? { role: "maintainer" as const } : {}) },
-    services: [...(base.services ?? []), offer(layoutHost, fake.host), offer(screens, fakeScreens(() => orbit))],
+    services: [...(base.services ?? []), offer(layoutHost, fake.host), offer(screens, notices?.screens ?? fakeScreens(() => orbit))],
   }));
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
-  return { dev, orbit };
+  return { dev, orbit, notices };
 }
 
 describe("sidebar defaults", { tags: ["layout.sidebar-defaults"] }, () => {
@@ -319,7 +346,7 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
     const settings: Line[] = [];
     second.orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(second.orbit.me, rows => settings.push(...rows)));
     await world.finish(second.orbit.still());
-    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by === openStartupViews && (line.act.input as { scope: string }).scope === "team"), "a stored workspace can open the team’s list from Settings");
+    assert.ok(settings.flatMap(pressesOf).some(act => "by" in act && act.by === openStartupViews && (act.input as { scope: string }).scope === "team"), "a stored workspace can open the team’s list from Settings");
     const onDemandTeam = (await world.finish(second.orbit.me.call(openStartupViews, { scope: "team" }))).out;
     assert.deepEqual(onDemandTeam.opened, ["board.view"]);
     await assert.rejects(
@@ -352,6 +379,53 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
   });
 });
 
+describe("startup notices", { tags: ["layout.startup-views"] }, () => {
+  it("a first start says nothing about the start pages, alone or in a team", async () => {
+    const world = new World(31);
+    const solo = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const alone = await bootDevice(world, solo, { notices: true });
+    assert.deepEqual(alone.notices!.shown(), [], "no startup notice on a first start alone");
+    await world.finish(alone.orbit.close());
+    alone.notices!.env.dispose();
+
+    const team = createFakeWorkspaceHost({ hasStoredWorkspace: false });
+    const crew = await bootDevice(world, team, { notices: true, workspace: { kind: "team", name: "Crew" } });
+    assert.deepEqual(crew.notices!.shown(), [], "no startup notice on a first start in a team");
+    await world.finish(crew.orbit.close());
+    crew.notices!.env.dispose();
+  });
+
+  it("a person who adds or removes the last start page gets the notice with Undo, alone and in a team", async () => {
+    const world = new World(32);
+    const entry = { kind: "note", target: "Notes/a.md", place: "tab" } as const;
+    const solo = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const alone = await bootDevice(world, solo, { notices: true });
+    await world.finish(alone.orbit.still());
+    assert.deepEqual(alone.notices!.shown(), []);
+    await world.finish(alone.orbit.me.call(setStartupViews, { scope: "person", entries: [entry] }, { press: alone.orbit.press() }));
+    await world.finish(alone.orbit.still());
+    assert.ok(alone.notices!.shown().some(card => card.text.includes("Changed what opens at startup") && card.actions.includes("Undo")),
+      "first page added alone: " + JSON.stringify(alone.notices!.shown()));
+    await world.finish(alone.orbit.close());
+    alone.notices!.env.dispose();
+
+    const team = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const crew = await bootDevice(world, team, { notices: true, workspace: { kind: "team", name: "Crew" } });
+    await world.finish(crew.orbit.still());
+    assert.deepEqual(crew.notices!.shown(), []);
+    await world.finish(crew.orbit.me.call(setStartupViews, { scope: "person", entries: [entry] }, { press: crew.orbit.press() }));
+    await world.finish(crew.orbit.still());
+    assert.ok(crew.notices!.shown().some(card => card.text.includes("Changed what opens at startup") && card.actions.includes("Undo")),
+      "first page added in a team: " + JSON.stringify(crew.notices!.shown()));
+    await world.finish(crew.orbit.me.call(setStartupViews, { scope: "person", entries: [] }, { press: crew.orbit.press() }));
+    await world.finish(crew.orbit.still());
+    assert.ok(crew.notices!.shown().some(card => card.text.includes("Changed what opens at startup") && card.actions.includes("Undo")),
+      "last page removed in a team: " + JSON.stringify(crew.notices!.shown()));
+    await world.finish(crew.orbit.close());
+    crew.notices!.env.dispose();
+  });
+});
+
 describe("team sidebars (non-destructive offers, concurrent publishes, exact Undo)", { tags: ["layout.team-sidebars"] }, () => {
   it("a team layout is in Settings and the palette, never a waiting item in the status bar", async () => {
     const world = new World(), fake = createFakeWorkspaceHost({ hasStoredWorkspace: true });
@@ -362,7 +436,7 @@ describe("team sidebars (non-destructive offers, concurrent publishes, exact Und
     orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
     await world.finish(orbit.still());
     assert.ok(commands.includes("layout.open-offers"));
-    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by.id === "layout.open-offers"));
+    assert.ok(settings.flatMap(pressesOf).map(pressedId).includes("layout.open-offers"));
     assert.ok(!status.includes("layout.offers-status"));
   });
 
@@ -628,7 +702,7 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     route.kind = "git";
     const settings: Line[] = [];
     orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
-    assert.ok(settings.some(line => line.kind === "says" && line.says.en === "Open tabs stay on this device."));
+    assert.ok(settings.some(line => line.kind === "row" && line.note?.en === "Open tabs stay on this device."));
     fake.triggerLayoutChange();
     await world.finish(orbit.leaving());
     await world.finish(orbit.still());

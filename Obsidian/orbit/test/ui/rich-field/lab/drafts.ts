@@ -5,7 +5,7 @@ import { sleep, type LabHost, type Reporter } from "./harness.ts";
 export const setup = { alone: true } as const;
 
 export async function run(lab: LabHost, { check, note }: Reporter): Promise<void> {
-  const { box, open, close, focus, discard, get, state, log, texts, stored, trigger, told } = boxes(lab);
+  const { box, open, close, focus, discard, get, state, log, texts, stored, trigger, told } = boxes(lab, "en");
   const PLUGINS = ["orbit-field-lab", "nosy"];
 
   const key: DraftKey = ["comment", "thread-1"];

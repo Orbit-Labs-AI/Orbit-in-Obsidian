@@ -3,13 +3,13 @@ import { describe, test } from "node:test";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import {
-  CENTRE_LIMITS,
   CENTRE_METRICS,
   checkBaseline,
   formatBaselineDiff,
   formatExcesses,
   measureCentre,
   type BaselineEntry,
+  type CentreLimits,
   type CentreMeasure,
   type MeasureCentreOptions,
   type MeasuredSurface,
@@ -49,14 +49,15 @@ async function evalCentre(
   );
 }
 
-function fakeMeasure(counts: Record<(typeof CENTRE_METRICS)[number], number>, kind: "page" | "dialog" = "page"): CentreMeasure {
-  const limits = CENTRE_LIMITS[kind];
+const LIMITS: CentreLimits = { levels: 2, bars: 2, actions: 8, lineKinds: 4, columns: 1, accent: 2 };
+
+function fakeMeasure(counts: Record<(typeof CENTRE_METRICS)[number], number>): CentreMeasure {
   const metrics = Object.fromEntries(
     CENTRE_METRICS.map(m => [
       m,
       {
         count: counts[m],
-        limit: limits[m],
+        limit: LIMITS[m],
         items: Array.from({ length: counts[m] }, (_, i) => ({ words: m + "-" + String(i + 1) })),
       },
     ]),
@@ -64,7 +65,7 @@ function fakeMeasure(counts: Record<(typeof CENTRE_METRICS)[number], number>, ki
   const excesses = CENTRE_METRICS
     .filter(m => metrics[m].count > metrics[m].limit)
     .map(m => ({ metric: m, count: metrics[m].count, limit: metrics[m].limit, items: metrics[m].items }));
-  return { kind, viewport: { width: 1100, height: 800 }, metrics, excesses };
+  return { kind: "page", viewport: { width: 1100, height: 800 }, metrics, excesses };
 }
 
 describe("one-centre baseline ratchet and formatting", () => {
@@ -74,7 +75,7 @@ describe("one-centre baseline ratchet and formatting", () => {
       { page: "settings/general", size: "1100x800", owner: "ui", measure: fakeMeasure({ levels: 2, bars: 1, actions: 0, lineKinds: 4, columns: 1, accent: 2 }) },
     ];
     const baseline: BaselineEntry[] = [
-      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 1 },
+      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2 },
     ];
     const diff = checkBaseline(measured, baseline);
     assert.deepEqual(diff.regressions, []);
@@ -84,31 +85,31 @@ describe("one-centre baseline ratchet and formatting", () => {
 
   test("fails on new excesses, worsened excesses, lowered excesses, and fixed entries still listed", () => {
     const measured: MeasuredSurface[] = [
-      { page: "board/list", size: "1100x800", owner: "work", measure: fakeMeasure({ levels: 2, bars: 3, actions: 6, lineKinds: 4, columns: 1, accent: 10 }) },
-      { page: "decisions", size: "1100x800", owner: "work", measure: fakeMeasure({ levels: 2, bars: 2, actions: 2, lineKinds: 4, columns: 1, accent: 1 }) },
+      { page: "board/list", size: "1100x800", owner: "work", measure: fakeMeasure({ levels: 2, bars: 4, actions: 9, lineKinds: 4, columns: 1, accent: 10 }) },
+      { page: "decisions", size: "1100x800", owner: "work", measure: fakeMeasure({ levels: 2, bars: 3, actions: 2, lineKinds: 4, columns: 1, accent: 1 }) },
       { page: "inbox", size: "1100x800", owner: "talk", measure: fakeMeasure({ levels: 1, bars: 1, actions: 2, lineKinds: 4, columns: 1, accent: 1 }) },
     ];
     const baseline: BaselineEntry[] = [
-      { page: "board/list", size: "1100x800", owner: "work", metric: "bars", count: 2, limit: 1 },
+      { page: "board/list", size: "1100x800", owner: "work", metric: "bars", count: 3, limit: 2 },
       { page: "board/list", size: "1100x800", owner: "work", metric: "accent", count: 14, limit: 2 },
-      { page: "decisions", size: "1100x800", owner: "work", metric: "bars", count: 4, limit: 1 },
-      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 1 },
-      { page: "gallery/removed#0", size: "1100x800", owner: "ui", metric: "bars", count: 2, limit: 1 },
+      { page: "decisions", size: "1100x800", owner: "work", metric: "bars", count: 4, limit: 2 },
+      { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 2 },
+      { page: "gallery/removed#0", size: "1100x800", owner: "ui", metric: "bars", count: 3, limit: 2 },
     ];
     const diff = checkBaseline(measured, baseline);
     assert.equal(diff.regressions.length, 2);
     assert.equal(diff.regressions[0]!.metric, "bars");
-    assert.equal(diff.regressions[0]!.baseline, 2);
+    assert.equal(diff.regressions[0]!.baseline, 3);
     assert.equal(diff.regressions[1]!.metric, "actions");
     assert.equal(diff.regressions[1]!.baseline, null);
     assert.equal(diff.improvements.length, 4);
     const formatted = formatBaselineDiff(diff);
-    assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) bars: 3 > limit 1 (was 2)"));
-    assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) actions: 6 > limit 5 (new excess)"));
+    assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) bars: 4 > limit 2 (was 3)"));
+    assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) actions: 9 > limit 8 (new excess)"));
     assert.ok(formatted.includes("IMPROVED [work] board/list (1100x800) accent: 10 (limit 2, baseline 14) — lower baseline from 14 to 10"));
-    assert.ok(formatted.includes("IMPROVED [talk] inbox (1100x800) bars: 1 (limit 1, baseline 3) — now passes; remove from baseline"));
+    assert.ok(formatted.includes("IMPROVED [talk] inbox (1100x800) bars: 1 (limit 2, baseline 3) — now passes; remove from baseline"));
     const excessText = formatExcesses("board/list", "1100x800", measured[0]!.measure);
-    assert.ok(excessText.includes('board/list (1100x800): bars = 3 > limit 1 — "bars-1"'));
+    assert.ok(excessText.includes('board/list (1100x800): bars = 4 > limit 2 — "bars-1"'));
   });
 });
 
@@ -150,6 +151,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         `<main id="root">
           <header class="bar1"><h1>Overview</h1><button class="a">Act 1</button><button class="a">Act 2</button><button class="a">Act 3</button></header>
           <div class="bar2"><button>Act 4</button><button>Act 5</button><button>Act 6</button></div>
+          <div class="bar3"><button>Act 7</button><button>Act 8</button><button>Act 9</button></div>
           <div class="cols">
             <section class="card1">
               <div class="card2">
@@ -166,7 +168,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
           </div>
         </main>`,
         `#root{padding:16px}
-         .bar1,.bar2{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+         .bar1,.bar2,.bar3{display:flex;gap:8px;align-items:center;margin-bottom:8px}
          .bar1 h1{font-size:26px;font-weight:700;margin:0}
          button{font-size:14px;padding:6px 10px;background:transparent;border:none;color:#1f2328}
          button.a{background:#7c3aed;color:#ffffff}
@@ -186,8 +188,8 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       const excessMap = new Map(overAllSix.excesses.map(e => [e.metric, e]));
       for (const m of CENTRE_METRICS) assert.ok(excessMap.has(m), "expected excess on " + m);
       assert.ok(overAllSix.metrics.levels.count >= 3);
-      assert.ok(overAllSix.metrics.bars.count >= 2);
-      assert.equal(overAllSix.metrics.actions.count, 6);
+      assert.ok(overAllSix.metrics.bars.count >= 3);
+      assert.equal(overAllSix.metrics.actions.count, 9);
       assert.ok(overAllSix.metrics.lineKinds.count >= 5);
       assert.equal(overAllSix.metrics.columns.count, 2);
       assert.equal(overAllSix.metrics.accent.count, 3);
@@ -227,6 +229,64 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       );
       assert.deepEqual(flat.metrics.accent.items.map(i => i.words), ["New task", "Harbour"], "a flat button wears the accent; what is filled and what is no button counts");
       assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail?.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
+
+      const named = (id: string, control: string, says = true) => '<div role="group" class="set" aria-labelledby="' + id + '-n"' + (says ? ' aria-describedby="' + id + '-w"' : "") + '><div><span class="name" id="' + id + '-n">Name ' + id + '</span><p class="what" id="' + id + '-w">What ' + id + ' does, and what follows from it.</p></div><div>' + control + "</div></div>";
+      const rowsStyle = "#root{padding:16px}.set{display:grid;grid-template-columns:1fr auto;padding:16px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:4px 0 0}button{font-size:14px;background:none;border:none}.on{color:#7c3aed}";
+      const settings = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>") + named("b", '<button class="on">Open</button>') + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.deepEqual(settings.metrics.lineKinds.items.map(i => i.detail?.split(" ")[0]).sort(), ["heading", "row"], "a name with its explanation and its control is one kind of line");
+      const unexplained = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>", false) + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.ok(unexplained.metrics.lineKinds.count > 2, "a group that does not say which words explain it is counted line by line");
+
+      const figStyle = "#root{padding:16px}header,.views,.acts{display:flex;gap:12px;margin-bottom:10px}h1{font-size:22px;margin:0}button{font-size:14px;padding:4px 8px;background:none;border:none}.fig-head{display:flex;gap:6px;align-items:center}.fig-val{font-size:22px;font-weight:700;margin:4px 0}";
+      const figureGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Statistics</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">7 days</button><button role="radio">30 days</button></div>
+          <div role="group" aria-labelledby="fig-n">
+            <div class="fig-head"><span id="fig-n">My words</span><button>How it is counted</button></div>
+            <p class="fig-val">0 words</p>
+          </div>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(figureGroup.metrics.bars.count, 2, "a named group holding the first paragraph begins content at the group top");
+
+      const controlGroup = await evalCentre(
+        screen,
+        `<main id="root">
+          <header><h1>Tasks</h1><button>More</button></header>
+          <div class="views" role="radiogroup"><button role="radio">List</button><button role="radio">Board</button></div>
+          <div class="acts" role="group" aria-label="Filters"><button>Open</button><button>Mine</button></div>
+          <p>Main paragraph below the filter bar.</p>
+        </main>`,
+        figStyle,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(controlGroup.metrics.bars.count, 3, "a named group of controls only stays counted as a bar");
+
+      const sixKindsHtml = `<main id="root">
+        <h1>Notifications</h1>
+        <p class="intro">Manage system notification banners on this device.</p>
+        <div role="group" class="set" aria-labelledby="s-n" aria-describedby="s-w"><div><span class="name" id="s-n">System banners</span><p class="what" id="s-w">Controls whether banners appear.</p></div><div><button>On</button></div></div>
+        <div role="status" class="banner">Banners have not been tested yet.</div>
+        <p class="sub">Notification events</p>
+        <p class="tiny">Choose which events trigger notifications.</p>
+      </main>`;
+      const sixKindsCss = "#root{padding:16px}h1{font-size:22px;font-weight:700;margin:0 0 8px}.intro{font-size:14px;color:#656d76;margin:0 0 8px}.set{display:grid;grid-template-columns:1fr auto;padding:8px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:2px 0 0}button{font-size:14px;background:none;border:none}.banner{font-size:14px;color:#1f2328;margin:8px 0}.sub{font-size:14px;font-weight:700;color:#1f2328;margin:8px 0 4px}.tiny{font-size:12px;color:#656d76;margin:0}";
+      const settingsSix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "settings/notify" });
+      assert.equal(settingsSix.metrics.lineKinds.limit, 6, "settings pages allow six kinds of lines");
+      assert.equal(settingsSix.metrics.lineKinds.count, 6);
+      assert.equal(settingsSix.excesses.some(e => e.metric === "lineKinds"), false);
+      const identitySix = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "identity" });
+      assert.equal(identitySix.metrics.lineKinds.limit, 6, "identity allows six kinds of lines");
+      assert.equal(identitySix.excesses.some(e => e.metric === "lineKinds"), false);
+      const boardFour = await evalCentre(screen, sixKindsHtml, sixKindsCss, "#root", { kind: "page", page: "board/list" });
+      assert.equal(boardFour.metrics.lineKinds.limit, 4, "a board page still has a limit of four kinds of lines");
+      assert.equal(boardFour.excesses.some(e => e.metric === "lineKinds"), true);
 
       const exclusions = await evalCentre(
         screen,
@@ -483,7 +543,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         await screen.size(w, h, touch);
         const beforeRes = await evalCentre(screen, dialogBeforeHtml, dialogBeforeCss, "#dlg", { kind: "dialog" });
         const afterRes = await evalCentre(screen, dialogAfterHtml, dialogAfterCss, "#dlg", { kind: "dialog" });
-        assert.ok(beforeRes.excesses.length >= 3, "dialog-before must fail at " + String(w) + "x" + String(h) + ", got " + JSON.stringify(beforeRes.excesses));
+        assert.ok(beforeRes.excesses.length >= 2, "dialog-before must fail at " + String(w) + "x" + String(h) + ", got " + JSON.stringify(beforeRes.excesses));
         assert.deepEqual(afterRes.excesses, [], "dialog-after must pass at " + String(w) + "x" + String(h) + ": " + formatExcesses("dialog-after", String(w) + "x" + String(h), afterRes));
       }
 
@@ -526,9 +586,16 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       assert.deepEqual(clipped.metrics.actions.items.map(i => i.words), ["One", "Two", "More"], "only what the track shows is an action");
       assert.deepEqual(clipped.excesses, []);
 
-      const open = await evalCentre(screen, `<main id="root"><div class="bar"><div class="group">${buttons}</div></div>${content}</main>`, css, "#root", { kind: "page" });
-      assert.equal(open.metrics.actions.count, 6);
-      assert.ok(open.excesses.some(e => e.metric === "actions"), "six actions in view still fail");
+      const tools = (count: number) => `<div class="bar"><div class="group">${Array.from({ length: count }, (_, index) => `<button>T${index}</button>`).join("")}</div></div>`;
+      const switched = '<div class="bar"><div role="radiogroup"><button role="radio">List</button><button role="radio">Table</button></div><button aria-pressed="false">Overdue 4</button><button aria-pressed="false">Ready 32</button></div>';
+      const page = (top: string, options: MeasureCentreOptions = {}) => evalCentre(screen, `<main id="root">${top}${content}</main>`, css, "#root", { kind: "page", ...options });
+      const over = (measure: CentreMeasure) => measure.excesses.map(({ metric, count, limit }) => [metric, count, limit]);
+      assert.deepEqual(over(await page(tools(8) + switched)), [], "two lines, eight tools; the views and what filters by its count are no tools");
+      assert.deepEqual(over(await page(tools(9) + switched)), [["actions", 9, 8]]);
+      assert.deepEqual(over(await page(tools(3) + switched + tools(2))), [["bars", 3, 2]]);
+      assert.deepEqual(over(await page(tools(6), { viewportWidth: 390 })), [["actions", 6, 5]]);
+      assert.deepEqual(over(await page(tools(7), { kind: "dialog" })), [["actions", 7, 6]]);
+      assert.equal((await page(switched + switched)).metrics.actions.count, 1, "a second switch is a tool");
 
       const marks = await evalCentre(screen,
         `<main id="root"><section class="card"><div class="head"><h2>Today</h2><button class="chip">29</button><i class="seal" aria-hidden="true">S</i></div><p>One row of content inside the card.</p></section></main>`,

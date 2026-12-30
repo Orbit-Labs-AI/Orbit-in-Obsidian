@@ -2,7 +2,7 @@
 
 English | [简体中文](write.zh-CN.md)
 
-Task descriptions, comment boxes and decision fields use Obsidian's own editor, so writing there works much like writing in a note. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
+Wherever you write sentences, from task descriptions and comments to review notes, questions for an agent, memories, issues and forms inside a note, Orbit uses Obsidian's own editor, so writing there works much like writing in a note. Names, numbers, paths and searches stay plain fields. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
 
 ## Insert something with /
 
@@ -44,6 +44,12 @@ Split at a heading level to make a note for each section. Orbit checks all the n
 A discussion moves only when all its selected words move together and both notes are shared. A task follows its checkbox by ID, or by its unique position if it has no ID. A move or undo does not post a reply or wake an agent. Private discussions and tasks stay in place.
 
 Show a passage live to keep one editable original. Orbit adds a block ID if needed. A dated copy keeps the text and a source link, but editing it does not change the original.
+
+## Show a task, decision or message in the text
+
+A task, decision, thread or other item in a note appears as a link that shows its present title and state, or as a card with its title, state, one sentence and the next step when the link stands alone with `card` after its address. A task or decision on its own line can become a live block: tick it or answer it there, while its title and ID stay in the note. Paste an item's address to get its title at once and a strip for link, card or live block; change the form from its menu, which offers only what fits the place and kind.
+
+A card's button runs the next step with the same rights and Undo as on its own page. Opening a note never changes it; after a rename, an old title in a note changes only when the note check, an agent or you ask. A message in a note has its own block, described in [Show messages in a note](messages.md#show-messages-in-a-note).
 
 ## When the note changes while you write
 

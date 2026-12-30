@@ -67,7 +67,7 @@ await walk(session, hand, "activity", ready, [
     await hand.until("the task is closed", () => !document.querySelector(".orbit-dialog"));
   }],
   ["who did it narrows the list, and Back brings the choice again", async () => {
-    await hand.reach("more of the page", selector => document.querySelector(selector), view + " .orbit-page-more button");
+    await hand.reach("the filter of the page", selector => document.querySelector(selector), view + " .orbit-page-tool[data-tool='activity.filter'] button");
     await hand.reach("who did it", () => document.querySelector("[data-line='activity.who']"));
     await hand.reach("the agent", () => [...document.querySelectorAll<HTMLElement>("[data-line^='activity.who.']")].find(one => one.innerText.includes("AlphainO")));
     await hand.until("only what the agent did", (selector, mine) => { const all = [...document.querySelectorAll<HTMLElement>(selector)].map(el => el.innerText); return all.length > 0 && !all.some(text => text.includes(mine)); }, row, words.print);
@@ -114,8 +114,16 @@ await walk(session, hand, "activity", ready, [
     assert.deepEqual(lines.map((one: { path: string; from: string; times: number }) => [one.path, one.from]), [["Harbour guide.md", "here"]]);
     assert.ok(!JSON.stringify(await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return [...orbit.me.all(orbit.part("activity").of.collections.find((one: { id: string }) => one.id === "activity.notes"))]; })).includes("High water"));
     await hand.reach("the line of the note", (selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words)), row, edited);
-    await hand.until("the note is open", () => (window as any).app.workspace.getActiveFile()?.path === "Harbour guide.md");
+    await hand.until("the note is open in the place of the list", selector => {
+      const { workspace } = (window as any).app, view = workspace.activeLeaf?.view;
+      return !document.querySelector(selector) && workspace.getActiveFile()?.path === "Harbour guide.md"
+        && view?.getViewType?.() === "markdown" && Boolean(workspace.activeEditor?.editor?.hasFocus());
+    }, view);
     await open();
+    await hand.until("the list is back in front", selector => {
+      const el = document.querySelector<HTMLElement>(selector);
+      return !!el?.closest(".workspace-leaf.mod-active") && el.getClientRects().length > 0;
+    }, view);
   }],
   ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));

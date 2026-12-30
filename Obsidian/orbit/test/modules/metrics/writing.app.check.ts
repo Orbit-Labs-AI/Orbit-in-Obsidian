@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import type { Answer } from "../../../src/contracts/metrics.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { startOrbitTeam, type GuardCall } from "../../kit/two-host/team-guard.ts";
 
 const draft = "Notes/Draft.md", journal = "Private/Journal.md", history = "Notes/History.md";
 const session = await openOrbitApp({
@@ -43,6 +44,7 @@ async function write(path: string, text: string, expected: number) {
 
 try {
   await git("init", "-q", "-b", "main");
+  await git("config", "core.autocrlf", "false");
   await git("config", "user.name", "Ann");
   await git("config", "user.email", "ann@example.invalid");
   await git("add", "--", history);
@@ -53,6 +55,30 @@ try {
   await session.launch({ enableOrbit: true });
   await pastFirstPage(hand);
   assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+  await call("config.update", { for: "device", set: { "sync.git": true } });
+  await session.relaunch({ enableOrbit: true });
+  await hand.until("Orbit running after relaunch", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  await pastFirstPage(hand);
+  const teamCall: GuardCall = (operation, input = {}, press = false) => hand.run(async (operation: string, input: Record<string, unknown>, withPress: boolean) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    try {
+      const res = await orbit.me.call(orbit.named(operation), input, withPress ? { press: orbit.press() } : {});
+      return { ok: true, value: JSON.parse(JSON.stringify(res?.out ?? null)) };
+    } catch (error: any) {
+      return { ok: false, code: error?.code, error: error?.says?.en ? (error.code ?? "refused") + ": " + error.says.en : String(error?.message ?? error) };
+    }
+  }, operation, input, press);
+  const founded = await startOrbitTeam(teamCall, { folder: "Private", canFound: true });
+  assert.ok(founded.configured, JSON.stringify(founded));
+  await call("config.update", { for: "device", set: { "sync.git": false } });
+  await hand.until("shared privacy lookup ready", () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const gp = orbit.part("guard").of.points.find((p: any) => p.id === "guard.transfer");
+    let code: any;
+    const stop = orbit.me.items(gp, (items: any[]) => { code = code ?? items[0]?.code; });
+    stop();
+    return code?.privacy?.("Notes/Draft.md") === "shared";
+  });
   await hand.until("the existing notes form a baseline", async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     const { out } = await orbit.me.call(orbit.named("metrics.list"), { who: "me", metrics: ["metrics.vault-notes"], also: ["now"] });

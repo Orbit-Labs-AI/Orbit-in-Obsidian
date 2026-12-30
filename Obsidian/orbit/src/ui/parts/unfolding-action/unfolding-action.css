@@ -73,8 +73,16 @@
   }
 
   @media (hover: none) {
-    .orbit-unfolding-action[data-words="unfold"]:not([data-blocked], [data-tone="danger"]) {
-      color: var(--orbit-here);
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) > .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
 
@@ -111,7 +119,7 @@
       transition-delay: 0ms;
     }
 
-    .orbit-unfolding-action[data-words="unfold"][data-named]:not(:is([data-fold="0"], [data-fold="1"]) .orbit-page-tool > *) > .orbit-unfolding-action-words {
+    .orbit-unfolding-action[data-words="unfold"][data-named] > .orbit-unfolding-action-words {
       --orbit-gap: calc(100% - var(--orbit-inset) + 6px);
       margin-inline: calc(var(--orbit-inset) - 100%);
       outline: inherit;

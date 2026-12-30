@@ -7,7 +7,10 @@
     --orbit-lead: 1.4286em;
     --orbit-control: calc(var(--orbit-text) * 2.2857);
     --orbit-column: 208px;
+    /* No line of an explanation is longer than 560 px. */
+    --orbit-beside: max(0px, 100% - 560px);
     --orbit-side-room: 16px;
+    container: orbit-settings / inline-size;
     margin: 0 !important;
     font-size: var(--orbit-text);
     line-height: var(--orbit-lead);
@@ -30,16 +33,6 @@
     .orbit-settings .orbit-root {
       --orbit-target: max(44px, var(--orbit-control));
     }
-
-    .orbit-setting-row-head > .orbit-unfolding-action {
-      min-inline-size: 0;
-      max-inline-size: 100%;
-    }
-
-    .orbit-setting-row-head > .orbit-unfolding-action > .orbit-unfolding-action-words {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
   }
 
   .setting-item.orbit-settings-row[data-empty],
@@ -58,9 +51,22 @@
   }
 
   .orbit-settings > .setting-item-heading {
+    position: relative;
     margin: 0 !important;
     padding: 24px 0 8px !important;
     border: 0 !important;
+  }
+
+  /* The way to the guide stands at the right edge of the heading's first line, wherever its words end. */
+  .orbit-settings > .setting-item-heading > .setting-item-control {
+    position: absolute;
+    inset-block-start: 22px;
+    inset-inline-end: -4px;
+    block-size: 24px;
+  }
+
+  .orbit-settings > .setting-item-heading:has(> .setting-item-control > *) .orbit-settings-heading-scope {
+    margin-inline-end: 32px;
   }
 
   .orbit-settings + .orbit-settings:not(.orbit-settings-plain, :has(> .setting-item-heading)) {
@@ -77,6 +83,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 12px;
+    margin: 0 !important;
     padding: 0 !important;
     color: var(--text-normal) !important;
     font-size: var(--orbit-text) !important;
@@ -97,7 +104,7 @@
   .orbit-settings-heading-says,
   .orbit-setting-part-says {
     flex: 0 0 100%;
-    max-inline-size: 60em;
+    padding-inline-end: var(--orbit-beside);
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
     font-weight: 400;
@@ -117,8 +124,8 @@
     content: none !important;
   }
 
-  .orbit-settings:not(.orbit-settings-plain) .orbit-settings-row + .orbit-settings-row,
-  .orbit-settings:not(.orbit-settings-plain) .orbit-root > :is(.orbit-setting-row, .orbit-setting-state, .orbit-setting-item, .orbit-setting-todo) + :is(.orbit-setting-row, .orbit-setting-state, .orbit-setting-item, .orbit-setting-todo) {
+  .orbit-settings:not(.orbit-settings-plain) .orbit-settings-row:not([data-empty]) ~ .orbit-settings-row:not([data-empty]),
+  .orbit-settings:not(.orbit-settings-plain) .orbit-root > :is(.orbit-setting-row, .orbit-setting-state, .orbit-setting-item) + :is(.orbit-setting-row, .orbit-setting-state, .orbit-setting-item) {
     border-block-start: 1px solid var(--background-modifier-border) !important;
   }
 
@@ -185,7 +192,7 @@
 
   .orbit-setting-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--orbit-column, 208px);
+    grid-template-columns: minmax(0, 1fr) fit-content(var(--orbit-column, 208px));
     align-items: center;
     column-gap: 32px;
     padding: 16px 0;
@@ -210,26 +217,47 @@
     font-size: var(--orbit-small);
   }
 
-  /* Obsidian cuts the value of a page row that does not fit; here it wraps, so that the whole name is read. */
-  .orbit-settings .setting-item.mod-navigable .setting-item-value {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
+  /* In a narrow place the value stands on the line of the name, and the description has one line below them. */
+  @container orbit-settings (max-width: 560px) {
+    .orbit-settings .setting-item.mod-navigable {
+      display: grid !important;
+      gap: 2px 8px !important;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+
+    .orbit-settings .setting-item.mod-navigable > .setting-item-icon {
+      grid-row: 1 / 3;
+    }
+
+    .orbit-settings .setting-item.mod-navigable > .setting-item-info {
+      display: contents;
+    }
+
+    .orbit-settings .setting-item.mod-navigable > .setting-item-control {
+      grid-area: 1 / 3;
+      block-size: 20px;
+      min-block-size: 0 !important;
+      max-inline-size: none !important;
+    }
+
+    .orbit-settings .setting-item.mod-navigable .setting-item-description {
+      grid-area: 2 / 2 / 3 / -1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   .orbit-setting-row-name,
   .orbit-setting-state-name,
-  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name,
-  .orbit-settings .setting-item.mod-navigable .setting-item-name {
-    font-weight: 500;
+  .orbit-setting-item-name {
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
 
   .orbit-setting-row-what,
   .orbit-setting-state-says,
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
-    max-inline-size: 46em;
     margin-block-start: 4px;
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
@@ -239,9 +267,12 @@
   }
 
   .orbit-setting-row[data-wide] .orbit-setting-row-what,
+  .orbit-setting-state-words:only-child > .orbit-setting-state-says {
+    padding-inline-end: var(--orbit-beside, 0);
+  }
+
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
     display: block;
-    max-inline-size: 52em;
   }
 
   @supports (text-wrap: pretty) {
@@ -264,7 +295,7 @@
   }
 
   .orbit-setting-row-note[data-tone="warn"],
-  .orbit-setting-state[data-tone="warn"] > .orbit-setting-state-sign,
+  .orbit-setting-state[data-tone="warn"] .orbit-setting-state-sign,
   .orbit-setting-item-beside[data-waits] {
     color: var(--orbit-warn);
   }
@@ -291,8 +322,9 @@
     gap: 6px;
     max-inline-size: calc(100% + 10px);
     min-block-size: var(--orbit-target);
+    /* The sign, which has 4 px of room in itself, ends on the line on which switches and buttons end. */
     margin-inline-end: -10px;
-    padding: 0 10px;
+    padding: 0 6px 0 10px;
     border-radius: var(--orbit-round);
     text-align: end;
     cursor: pointer;
@@ -332,21 +364,26 @@
 
   .orbit-setting-state {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 8px 12px;
+    gap: 8px 32px;
     padding: 16px 0;
   }
 
+  .orbit-setting-state-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   .orbit-setting-state-sign {
-    align-self: start;
+    flex: none;
     display: grid;
     place-items: center;
-    block-size: 20px;
     color: var(--orbit-soft);
   }
 
-  .orbit-setting-state[data-tone="good"] > .orbit-setting-state-sign {
+  .orbit-setting-state[data-tone="good"] .orbit-setting-state-sign {
     color: var(--orbit-good);
   }
 
@@ -440,10 +477,12 @@
     border-block-start: 0 !important;
   }
 
+  /* They belong to the row above them, so they step in by one step. */
   .orbit-setting-switches > .orbit-switch {
     display: grid !important;
     align-items: center;
     padding: 8px 0;
+    padding-inline-start: 24px;
   }
 
   .orbit-setting-switches .orbit-switch-head {
@@ -458,15 +497,25 @@
 
   /* The pages of the settings. */
   .orbit-settings .setting-item.mod-navigable {
+    position: relative;
     margin-inline: -10px !important;
     padding: 12px 10px !important;
+    border: 0 !important;
     border-radius: var(--radius-m) !important;
   }
 
-  .orbit-settings .setting-item.mod-navigable + .setting-item.mod-navigable {
-    border-block-start: 1px solid var(--background-modifier-border);
-    border-start-start-radius: 0 !important;
-    border-start-end-radius: 0 !important;
+  .orbit-settings .setting-item.mod-navigable::before,
+  .orbit-settings .setting-item.mod-navigable::after {
+    content: none !important;
+  }
+
+  .orbit-settings .setting-item.mod-navigable + .setting-item.mod-navigable::before {
+    content: "" !important;
+    position: absolute;
+    inset: 0 10px auto !important;
+    block-size: 1px !important;
+    border: 0 !important;
+    background: var(--background-modifier-border) !important;
   }
 
   .orbit-settings .setting-item.mod-navigable > .setting-item-icon {
@@ -488,6 +537,10 @@
       margin-block: -2px;
     }
 
+    .orbit-setting-row .orbit-plain-field-input[type] {
+      font-size: var(--orbit-text);
+    }
+
     .orbit-setting-row-control .orbit-switch-control {
       min-inline-size: 0;
       min-block-size: 24px;
@@ -498,55 +551,39 @@
     }
   }
 
+  .orbit-setting-row-control:has(.orbit-plain-field-row:not([data-steps])) {
+    inline-size: var(--orbit-column, 208px);
+  }
+
+  /* The name and its control share the first line, the explanation has the whole width below them. What is too wide for that stands under it. All controls end on one edge. */
   @container orbit (max-width: 560px) {
-    .orbit-setting-row:not([data-small]) {
-      grid-template-columns: minmax(0, 1fr);
-      row-gap: 12px;
-    }
-
-    .orbit-setting-row:not([data-small]) .orbit-segmented[data-along="well"] {
-      justify-content: stretch;
-      margin-inline: 0;
-    }
-
-    .orbit-setting-row:not([data-small]) .orbit-segmented[data-along="well"] > .orbit-segmented-option {
-      flex: 1 1 0;
-      justify-content: center;
-    }
-
-    .orbit-setting-row:not([data-small]) .orbit-plain-field-row[data-steps] {
-      justify-content: flex-start;
-    }
-
-    .orbit-setting-row:not([data-small]) .orbit-setting-select {
-      justify-self: start;
-      margin-inline: -10px 0;
-      text-align: start;
-    }
-
-    .orbit-setting-row[data-small] {
-      grid-template-columns: minmax(0, 1fr) auto;
+    .orbit-setting-row:not([data-wide]) {
       column-gap: 16px;
     }
 
-    .orbit-setting-row-control > .orbit-button {
-      justify-self: stretch;
+    .orbit-setting-row:not([data-wide]) > .orbit-setting-row-text {
+      display: contents;
     }
 
-    .orbit-setting-state {
-      grid-template-columns: 16px minmax(0, 1fr);
+    .orbit-setting-row:not([data-wide]) > .orbit-setting-row-control {
+      grid-area: 1 / 2;
+      margin-block: -8px;
     }
 
-    .orbit-setting-state-acts {
+    .orbit-setting-row:not([data-wide]) :is(.orbit-setting-row-what, .orbit-setting-row-note) {
       grid-column: 1 / -1;
-      display: grid;
-      justify-content: stretch;
     }
-  }
 
-  .orbit-settings .orbit-setting-row .orbit-setting-select {
-    margin-inline: 0;
-    max-inline-size: 100%;
+    .orbit-setting-row:not([data-wide]) > .orbit-setting-row-control:has(.orbit-plain-field-row:not([data-steps])),
+    .orbit-setting-row:not([data-wide], [data-small]) > .orbit-setting-row-control:has(> .orbit-button) {
+      grid-area: auto / 1 / auto / -1;
+      inline-size: auto;
+      margin-block: 8px 0;
+    }
+
+    .orbit-setting-state:has(.orbit-setting-state-says) {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .orbit-settings .orbit-unfolding-action:is([data-words="unfold"], [data-words="shown"]):first-child {
@@ -588,15 +625,11 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: 4px 12px;
     margin-block-start: 10px;
     padding-block: 10px 6px;
     background: var(--orbit-ground);
-  }
-
-  .orbit-setting-sheet-main {
-    margin-inline-start: auto;
   }
 
   .orbit-setting-find,
@@ -665,8 +698,7 @@
     font-weight: 600;
   }
 
-  .orbit-setting-cause-says,
-  .orbit-setting-todo-text {
+  .orbit-setting-cause-says {
     margin: 0;
   }
 
@@ -686,23 +718,6 @@
     font-size: var(--orbit-side);
     line-height: 1.6;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-setting-todo-body {
-    min-inline-size: 0;
-    line-height: 1.6;
-  }
-
-  .orbit-setting-todo {
-    display: grid;
-    grid-template-columns: 22px minmax(0, 1fr);
-    gap: 0 10px;
-    padding: 4px 0 8px;
-  }
-
-  .orbit-setting-todo-icon {
-    color: var(--orbit-warn);
-    padding-top: 3px;
   }
 
   .orbit-setting-item {
@@ -733,6 +748,42 @@
     grid-column: 1 / -1;
   }
 
+  /* On a page of settings an entry is built like every other row: its name, below it what is to be said, and at the right edge what can be done. */
+  .orbit-settings .orbit-setting-item {
+    --orbit-setting-item-line: 20px;
+    padding: 16px 0;
+    border-radius: 0;
+  }
+
+  .orbit-settings .orbit-setting-item-body {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0 32px;
+  }
+
+  .orbit-settings .orbit-setting-item-main {
+    display: block;
+    padding-block: 0;
+  }
+
+  .orbit-settings .orbit-setting-item-name {
+    display: block;
+  }
+
+  .orbit-settings .orbit-setting-item-beside {
+    display: block;
+    margin-block-start: 4px;
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+  }
+
+  .orbit-settings .orbit-setting-item-acts {
+    flex: none;
+    max-inline-size: 60%;
+    justify-content: flex-end;
+    margin-inline-end: -10px;
+  }
+
   .orbit-setting-item-main {
     flex: 1 1 10em;
     display: flex;
@@ -745,6 +796,7 @@
   }
 
   .orbit-setting-row-said {
+    flex: 1 1 12em;
     -webkit-user-select: text;
     user-select: text;
     white-space: pre-wrap;
@@ -793,7 +845,6 @@
   }
 
   .orbit-setting-group {
-    max-inline-size: 45em;
     margin-block-start: 1.5em;
   }
 
@@ -845,6 +896,7 @@
   .orbit-setting-list-editor-add > .orbit-unfolding-action {
     align-self: center;
     min-block-size: var(--orbit-target);
+    margin-inline-end: -10px;
     color: var(--orbit-here);
   }
 
@@ -867,13 +919,4 @@
     }
   }
 
-  @container orbit (inline-size < 480px) {
-    .orbit-setting-sheet-act {
-      justify-content: stretch;
-    }
-
-    .orbit-setting-sheet-act > .orbit-button {
-      inline-size: 100%;
-    }
-  }
 }

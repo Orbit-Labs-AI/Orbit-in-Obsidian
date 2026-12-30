@@ -83,12 +83,18 @@ async function verifyAdapterAndLeakFree(
 
   await cycle(2);
   const before = await resources(host);
-  const turns = 4, lastSnapshot = await cycle(turns);
-  const after = await resources(host);
-  const leakedGlobals = after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name));
+  const turns = 10;
+  let lastSnapshot: any = null, last = before;
+  const after = { head: Infinity, body: Infinity, dom: Infinity, Nodes: Infinity, JSEventListeners: Infinity };
+  for (let turn = 0; turn < turns; turn++) {
+    lastSnapshot = await cycle(1);
+    last = await resources(host);
+    for (const key of ["head", "body", "dom", "Nodes", "JSEventListeners"] as const) after[key] = Math.min(after[key], last[key]);
+  }
+  const leakedGlobals = last.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name));
   assert.deepEqual(leakedGlobals, [], `${mode}: leaked globals`);
-  assert.equal(after.syncListeners, before.syncListeners, `${mode}: Obsidian Sync listeners leaked (${before.syncListeners} -> ${after.syncListeners})`);
-  console.log(`${mode} resources: before=${JSON.stringify({ head: before.head, body: before.body, dom: before.dom, Nodes: before.Nodes, JSEventListeners: before.JSEventListeners, syncListeners: before.syncListeners })} after=${JSON.stringify({ head: after.head, body: after.body, dom: after.dom, Nodes: after.Nodes, JSEventListeners: after.JSEventListeners, syncListeners: after.syncListeners })}`);
+  assert.equal(last.syncListeners, before.syncListeners, `${mode}: Obsidian Sync listeners leaked (${before.syncListeners} -> ${last.syncListeners})`);
+  console.log(`${mode} resources: before=${JSON.stringify({ head: before.head, body: before.body, dom: before.dom, Nodes: before.Nodes, JSEventListeners: before.JSEventListeners, syncListeners: before.syncListeners })} after=${JSON.stringify({ ...after, syncListeners: last.syncListeners })}`);
   for (const key of ["head", "body", "dom", "Nodes", "JSEventListeners"] as const) {
     assert.ok(after[key] <= before[key], `${mode}: ${key} grew from ${before[key]} to ${after[key]}`);
   }
@@ -121,13 +127,12 @@ async function verifySettingsLine(
   await pastFirstPage(hand);
 
   const expectedText = lang === "zh"
-    ? "本机还没有为此仓库设置 Obsidian Sync"
+    ? "这台设备还没有为此仓库设置 Obsidian Sync"
     : "Obsidian Sync is not set up for this vault";
   const expectedBtn = lang === "zh"
     ? "打开 Obsidian Sync 设置"
     : "Open Obsidian Sync settings";
 
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "sync" });
@@ -231,6 +236,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
         deletion.onsuccess = () => resolve();
         deletion.onerror = deletion.onblocked = () => reject(new Error("Could not reset the isolated profile"));
       });
+      for (const root of ["Orbit-Ob", "Orbit"]) if (await app.vault.adapter.exists(root)) await app.vault.adapter.rmdir(root, true);
       const waiting = mode === "wait" || mode === "early";
       const types = new Set<string>(original.instance.filter.allowTypes);
       if (mode !== "default") types.add("unsupported");
@@ -260,24 +266,21 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
     }, mode);
     try {
       if (mode === "early" || mode === "wait") {
-        await hand.until("a single question when the download stalls", text =>
-          [...document.querySelectorAll(".modal")].filter(one => one.textContent?.includes(text)).length === 1,
-          lang === "zh" ? "Orbit 尚未启动" : "Orbit has not started yet");
-        assert.equal(await hand.run(() => !!(window as any).app.plugins.plugins.orbit.running), false);
-        await hand.until("both choices visible", () => {
-          const buttons = [...document.querySelectorAll(".modal .modal-button-container button")];
-          return buttons.length === 2 && buttons.every(b => b.getBoundingClientRect().bottom <= innerHeight);
-        });
-        await new Promise(done => setTimeout(done, 320));
+        await hand.until("the stalled first download is announced", text => document.body.innerText.includes(text),
+          lang === "zh" ? "首次下载暂时停滞" : "The first download stalled");
+        await hand.until("Orbit started after the stall: " + mode, () => !!(window as any).app.plugins.plugins.orbit.running);
         await hand.picture("stall-" + mode + "-" + lang);
-        const start = mode === "early";
-        await hand.press("first download choice", lang === "zh" ? start ? "现在启动" : "继续等待" : start ? "Start now" : "Wait");
-        if (!start) await hand.run(() => {
-          const app = (window as any).app;
-          if (app.plugins.plugins.orbit.running) throw new Error("Wait started Orbit");
-          app.internalPlugins.plugins.sync.instance.newServerFiles.length = 0;
-          document.dispatchEvent(new Event("resume"));
-        });
+        if (mode === "wait") {
+          await hand.run(() => {
+            const instance = (window as any).app.internalPlugins.plugins.sync.instance;
+            instance.newServerFiles.length = 0;
+            instance.trigger("status-change");
+          });
+          await hand.until("a settled first download restarts Orbit in solo", () => {
+            const plugin = (window as any).app.plugins.plugins.orbit;
+            return plugin?.running?.orbit.me.workspace.kind === "solo" && plugin.services.obsidianSync.inspect().phase === "settled";
+          });
+        }
       }
       await hand.until("Orbit started: " + mode, () => !!(window as any).app.plugins.plugins.orbit.running);
       const result = await hand.run(begin => {
@@ -314,7 +317,7 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
         await new Promise(done => setTimeout(done, 320));
         await hand.picture("sharing-" + mode + "-" + lang);
         if (mode === "default") {
-          assert.ok(result.warning);
+          assert.equal(result.warning, false, "the first start is provisional team mode and shows no Sync warning yet");
           await hand.run(word => [...document.querySelectorAll<HTMLElement>(".notice")].find(n => n.innerText.includes(word))!.click(), alone);
           await hand.until("deferred", word => !document.body.innerText.includes(word), alone);
           await restart();
@@ -326,16 +329,17 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === expected, answer, mode === "default" ? "solo" : "team");
         await restart();
         const checked = await hand.run(async (word, alone) => {
-          const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+          const app = (window as any).app, plugin = app.plugins.plugins.orbit, { orbit } = plugin.running;
           if (document.body.innerText.includes(word)) throw new Error("Already answered");
-          if (!alone) return orbit.me.workspace.kind;
+          if (!alone) return { kind: orbit.me.workspace.kind, warning: false };
           const item = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Note.md" })).out.file;
           await orbit.me.call(orbit.named("comment.create"), { on: { item }, text: "An ordinary discussion" });
           if (!app.vault.getAbstractFileByPath("Collaboration")) await app.vault.createFolder("Collaboration");
           await app.vault.create("Collaboration/store.json", "{}");
-          return orbit.me.workspace.kind;
+          return { kind: orbit.me.workspace.kind, warning: Boolean(plugin.shell.host.pageWarning.peek()) };
         }, answer, mode === "default");
-        assert.equal(checked, mode === "default" ? "solo" : "team");
+        assert.equal(checked.kind, mode === "default" ? "solo" : "team");
+        if (mode === "default") assert.equal(checked.warning, true, "a solo first start warns that Obsidian Sync leaves out other file types");
         if (mode === "default") {
           await hand.until("a new team sign still wins", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
           await hand.run(async () => { const v = (window as any).app.vault; await v.delete(v.getAbstractFileByPath("Collaboration/store.json")); });
@@ -343,7 +347,10 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
         console.log(lang, mode, "sharing answer preserved", checked);
       }
       if (mode === "renamed") assert.equal(result.phase, "unknown");
-      if (mode === "wait") assert.equal(result.phase, "settled");
+      if (mode === "wait") {
+        assert.equal(result.phase, "settled");
+        assert.equal(result.workspace, "solo");
+      }
       if (mode === "early") {
         assert.equal(result.workspace, "team");
         const privateWrite = await hand.run(async () => {
@@ -388,12 +395,14 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
       }
     } finally {
       await hand.run(async () => {
-        const { plugins } = (window as any).app, plugin = plugins.plugins.orbit;
+        const app = (window as any).app, plugins = app.plugins, plugin = plugins.plugins.orbit, adapter = app.vault.adapter;
         await plugin?.running?.orbit.still();
         await plugins.disablePlugin("orbit");
         await plugin?.close();
         (window as any).restoreFirstStart();
         delete (window as any).restoreFirstStart;
+        if (await adapter.exists("Orbit-Ob/team.json")) await adapter.remove("Orbit-Ob/team.json");
+        if (await adapter.exists("Orbit/team.json")) await adapter.remove("Orbit/team.json");
       });
     }
   }

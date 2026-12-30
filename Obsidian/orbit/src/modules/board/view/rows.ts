@@ -51,14 +51,15 @@ export class Rows {
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
     const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
-    const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
+    const { all, done } = item.subtasks, told = fill(all === 1 ? words.child : words.children, item.subtasks)
+    const progress = all > 0 && h(Tooltip, { key: "subtasks", says: told }, h(Chip, { icon: "list-checks", label: told, count: done, of: all, words: "hidden" }))
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
-    const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
+    const waits = (layout === "list" || layout === "today") && !this.board.fields.value.includes("waits") && about(this.board, item, false)
     const holds = this.#holds(item)
     if (!repeat && !waits && !comments && !priv && !holds) return progress
     const parts: Child[] = []
     if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
-    if (progress) parts.push(sentence(progress, {}))
+    if (progress) parts.push(progress)
     if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
     if (repeat) {
       const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
@@ -78,7 +79,8 @@ export class Rows {
   open = (row: Row, beside = false) => this.board.open(row.item, beside)
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
-    if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
+    const today = this.board.layout.peek() === "today"
+    if (row.item.status === "archived" || today && !this.board.phone.peek() || actions.length === 1) return actions
     const chooseAction = {
       id: "choose-several",
       icon: "check-check",
@@ -89,7 +91,7 @@ export class Rows {
         this.board.chosen.value = next
       },
     }
-    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, chooseAction, ...actions.slice(1)]
+    return [actions[0]!, ...today ? [] : [{ id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }], chooseAction, ...actions.slice(1)]
   }
   defaults = (group: string) => {
     const field = this.board.asked.peek().group
@@ -105,14 +107,14 @@ export class Rows {
   belongs = ({ item, level }: Row, apart: boolean): Child => {
     const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || isProject(board.at.value) || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
     const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
-    const deepest = (board.slim?.value ?? board.phone?.value) ? DEEPEST.slim : DEEPEST.wide
+    const slim = board.slim?.value ?? board.phone?.value, deepest = slim ? DEEPEST.slim : DEEPEST.wide
     const clamped = !own && (layout === "list" || layout === "table") && level > deepest
     const ancestors = own ? item.path : clamped ? item.path.slice(-1) : []
     const steps: Step[] = [
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
-      ...ancestors.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: (beside: boolean) => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found, beside) } })),
+      ...ancestors.map(one => ({ id: one.key, name: asWritten(one.title), ...!board.phone?.value && { onOpen: (beside: boolean) => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found, beside) } } })),
     ]
-    return steps.length > 0 && h(Path, { steps, ...clamped && { most: 1 }, line: true })
+    return steps.length > 0 && h(Path, { steps, ...(clamped || slim) && { most: 1 }, line: layout !== "columns" })
   }
   about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")
@@ -120,7 +122,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...layout === "columns" && !board.fields.value.includes("waits") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, ...!board.phone.value && { actions: this.actions }, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...layout === "columns" && !board.fields.value.includes("waits") && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, ...(board.phone.value ? { menu: this.actions } : { actions: this.actions }), onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },

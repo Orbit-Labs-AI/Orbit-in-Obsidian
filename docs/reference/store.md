@@ -2,7 +2,7 @@
 
 English | [简体中文](store.zh-CN.md) | [Reference index](README.md)
 
-Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records.
+Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments.
 
 | Property | Value |
 | --- | --- |
@@ -114,7 +114,7 @@ Permanently removes words of the reviewed records from Orbit’s own logs, local
 | --- | --- |
 | Kind | External action |
 | Rights | Person only |
-| Feature | `store.erase-private` |
+| Feature | `store.erase-shared` |
 
 #### Input
 
@@ -122,6 +122,7 @@ Permanently removes words of the reviewed records from Orbit’s own logs, local
 | --- | --- | --- | --- |
 | `scope` | `enum: private \| shared` | Yes | Private or shared log |
 | `targets` | `array<object> (<= 500)` | Yes | Reviewed records with exact revisions |
+| `staying` | `array<object> (<= 10000)` | No | Dependent records shown as staying during preview |
 
 #### Answer
 
@@ -144,7 +145,7 @@ Permanently removes words of the reviewed records from Orbit’s own logs, local
 | `mixed-scope` | Erase private and shared items in separate steps. |
 | `not-allowed` | Only the author or a verified maintainer may erase a shared item for good. |
 | `stale` | Something changed after the preview. Check the list again before erasing for good. |
-| `too-many` | Erase at most 500 items at once. |
+| `too-many` | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
 
 #### Example
 
@@ -188,6 +189,8 @@ Lists every record and dependent item that would be erased for good, its exact r
 | `attachments` | `integer (0..100000)` | Yes | — |
 | `localCopies` | `integer (0..100000)` | Yes | — |
 | `limits` | `array<object> (<= 4)` | Yes | — |
+| `staying` | `array<object> (<= 100)` | No | — |
+| `stayingTargets` | `array<object> (<= 10000)` | No | — |
 
 #### Refusals
 
@@ -196,7 +199,7 @@ Lists every record and dependent item that would be erased for good, its exact r
 | `empty` | Choose at least one item to erase for good. |
 | `mixed-scope` | Erase private and shared items in separate steps. |
 | `not-allowed` | Only the author or a verified maintainer may erase a shared item for good. |
-| `too-many` | Erase at most 500 items at once. |
+| `too-many` | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
 
 #### Example
 
@@ -276,6 +279,50 @@ No input.
 ```json
 {
   "input": {}
+}
+```
+
+### Open the erase confirmation (`store.open-erase`)
+
+Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person only |
+| Feature | `store.erase-dialog` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | `string (<= 400)` | Yes | Which item |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `empty` | Choose at least one item to erase for good. |
+| `mixed-scope` | Erase private and shared items in separate steps. |
+| `not-allowed` | Only the author or a verified maintainer may erase a shared item for good. |
+| `too-many` | At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "item": "task:it12bhwxblp5xmmv"
+  },
+  "output": {
+    "shown": "here"
+  }
 }
 ```
 

@@ -13,14 +13,14 @@ export function folderMenu(context: Context, folders: ReturnType<typeof bindings
   function offer(path: string, make: boolean) {
     const ui = context.use(screens), operation = make ? makeProject : openProject;
     toast(ui.here, {
-      key: operation.id, text: make ? ["Agent 建议将此文件夹设为项目", "An agent suggests making this folder a project"] : ["Agent 建议查看此项目", "An agent suggests opening this project"],
+      key: operation.id, arrives: true, text: make ? ["Agent 建议将此文件夹设为项目", "An agent suggests making this folder a project"] : ["Agent 建议查看此项目", "An agent suggests opening this project"],
       action: { label: [operation.name.zh, operation.name.en], onPress: ({ event }) =>
         ui.stay(context.signal).call(operation, { path }, { press: ui.pressed(event) }) },
     });
     return { shown: "offered" as const };
   }
   function blocked(path: string, eye: Look, fresh = false) {
-    if (!localRights(context, eye.by).maintains) return "not-allowed";
+    if (!localRights(context, { person: eye.by.person }).maintains) return "not-allowed";
     const why = folders.forbidden(path, eye);
     if (why) return why;
     if (!folders.exists(path)) return "no-folder";

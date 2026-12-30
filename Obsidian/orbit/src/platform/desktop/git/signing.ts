@@ -72,6 +72,23 @@ export class GitSigning {
     return ids ? ids.split("\n").map(id => oid(id, this.#format)) : [];
   }
 
+  async emptyRosterHistory(empty: (text: string) => boolean, remotes: readonly string[], signal: AbortSignal): Promise<boolean> {
+    if (remotes.length) {
+      const tracked = (await this.#git.text(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { signal })).split("\n");
+      if (remotes.some(name => !tracked.some(ref => ref.startsWith("refs/remotes/" + name + "/")))) return false;
+    }
+    const logs = await this.#git.text(["log", "--all", "--reflog", "--full-history", "-1", "--format=%H", "--", ":(icase,literal)Orbit-Ob/log/"], { signal });
+    if (logs) return false;
+    const path = "Tools/obsidian/sync.json";
+    const history = await this.#git.text(["log", "--all", "--reflog", "--full-history", "--format=%H", "--", ":(icase,literal)" + path], { signal });
+    if (!history) return true;
+    const ids = history.split("\n").map(id => ({ oid: oid(id), path }));
+    for await (const file of objects(this.#git, this.#format, ids, { signal, maxBytes: 512 * 1024 })) {
+      if (!file || file.type !== "blob" || file.truncated || !isUtf8(file.bytes) || !empty(file.bytes.toString())) return false;
+    }
+    return true;
+  }
+
   async ledger(head: string, signal: AbortSignal): Promise<SignerLedger> {
     const history = await this.#git.text(["log", "--topo-order", "--reverse", "--format=%H%x00%P%x00%ae%x00%at", oid(head, this.#format), "--"], { signal });
     const order: SigningCommit[] = history.split("\n").map(row => {

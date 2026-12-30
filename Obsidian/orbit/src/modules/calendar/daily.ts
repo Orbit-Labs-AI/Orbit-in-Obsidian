@@ -1,4 +1,4 @@
-import { announce, announced, listReminders, markRead, openReminders, remind, reminded, reminderCount, type Reminding } from "../../contracts/calendar.ts";
+import { announce, announced, listReminders, markRead, openReminders, remind, reminded, type Reminding } from "../../contracts/calendar.ts";
 import { openItem } from "../../contracts/detail.ts";
 import type { Context, Day, Stay, Stop } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
@@ -13,8 +13,8 @@ export function daily(context: Context, dates: Dates) {
   let unread: readonly Reminding[] = [], visible: readonly Reminding[] = [];
   const told = new Set<string>();
   const watches = new Set<() => void>();
-  function status(stay: Stay, render: (state: { words: string }) => void) {
-    const refresh = () => render({ words: unread.length && stay.setting(reminderCount) ? String(unread.length) : "" });
+  function status(_: Stay, render: (state: { words: string }) => void) {
+    const refresh = () => render({ words: unread.length ? String(unread.length) : "" });
     watches.add(refresh);
     refresh();
     return () => { watches.delete(refresh); };
@@ -45,7 +45,7 @@ export function daily(context: Context, dates: Dates) {
       if (day === dates.today) await me.call(markRead, { reminders: rows.map(one => one.reminder) }, { press: ui.pressed(event) });
     };
     notice = toast(ui.here, {
-      key: "calendar.day", text: message(rows), lasting: true,
+      key: "calendar.day", text: message(rows), lasting: true, arrives: true,
       closed: event => { void read(event).catch(error => ui.host.report(error, ui.here)); },
       action: { label: ["查看", "Show"], onPress: async ({ event }) => {
         await read(event);
@@ -74,7 +74,6 @@ export function daily(context: Context, dates: Dates) {
   }
 
   context.defer(context.settings([remind], show));
-  context.defer(context.settings([reminderCount], count));
   context.defer(() => { stop?.(); withdraw(); });
   return { arm, status };
 }

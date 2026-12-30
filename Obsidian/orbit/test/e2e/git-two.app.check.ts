@@ -138,10 +138,23 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
   await read(ann, "Stay.md", "Ben kept writing.\n");
   await read(ben, "Stay.md", "Ben kept writing.\n");
   await read(ann, "Both.md", "Ann’s version.\n");
-  await read(ben, "Both.md", "Ben’s version.\n");
+  await read(ben, "Both.md", "Ann’s version.\n");
   assert.equal(await git(server, "show", "main:Both.md"), "Ann’s version.");
-  assert.equal((await call(ben, "sync.status", { file: "Both.md" })).file.at, "held-back");
-  said("after reconnecting, both versions survived, the edit won over deletion and the other note arrived");
+  const waiting = await call(ben, "sync.list-conflicts", {});
+  assert.deepEqual(waiting.entries.map((entry: any) => [entry.path, entry.kind, entry.state]).sort(),
+    [["Both.md", "text", "open"], ["Stay.md", "deleted", "open"]]);
+  assert.equal((await call(ben, "sync.status", { file: "Both.md" })).file.at, "elsewhere");
+  const both = waiting.entries.find((entry: any) => entry.path === "Both.md");
+  const seen = await call(ben, "sync.read-conflict", { conflict: both.conflict });
+  assert.deepEqual([seen.issue.first.words, seen.issue.second.words], ["Ann’s version.\n", "Ben’s version.\n"]);
+  assert.ok(seen.allowed.includes("second"));
+  assert.equal((await call(ben, "sync.resolve-conflict", { conflict: both.conflict, review: seen.review, take: "second" })).state, "chosen");
+  await read(ben, "Both.md", "Ben’s version.\n");
+  await sync(ben);
+  await sync(ann);
+  await read(ann, "Both.md", "Ben’s version.\n");
+  assert.equal(await git(server, "show", "main:Both.md"), "Ben’s version.");
+  said("after reconnecting, both versions survived in the conflict, the edit won over deletion and the other note arrived");
 }
 
 async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
@@ -158,9 +171,10 @@ try {
   await git(tmp, "init", "-q", "--bare", "-b", "main", server);
   await mkdir(seed);
   await git(seed, "init", "-q", "-b", "main");
+  for (const [key, value] of [["user.name", "Seed"], ["user.email", "seed@example.invalid"], ["core.autocrlf", "false"]]) await git(seed, "config", key!, value!);
   await writeFile(join(seed, "Plan.md"), "# Plan\n\nWe go on Friday.\n");
   await git(seed, "add", "-A");
-  await git(seed, "-c", "user.name=Seed", "-c", "user.email=seed@example.invalid", "commit", "-qm", "first");
+  await git(seed, "commit", "-qm", "first");
   await git(seed, "push", "-q", server, "main");
   const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
     const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
@@ -168,7 +182,7 @@ try {
     const road = join(tmp, name + ".git");
     await symlink(server, road, "junction");
     await git(app.vault, "init", "-q", "-b", "main");
-    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
+    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
     await git(app.vault, "fetch", "-q", "origin");
     await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
     await app.launch({ enableOrbit: true });

@@ -13,9 +13,9 @@
 
 ## 设置
 
-### 删除限额 (`guard.deletion-limit`)
+### 批量删除限额 (`guard.deletion-limit`)
 
-十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。
+10 分钟内删除或回退的文件超过此数量时，同步会暂停并等待确认，范围为 0 至 100 个。多处规则同时存在时，以最低的限额为准。
 
 | 属性 | 值 |
 | --- | --- |
@@ -30,7 +30,7 @@
 
 ### 额外的私有文件夹 (`guard.private-folder`)
 
-输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。
+输入一个文件夹名，任何层级下的同名文件夹都不共享，内置私有文件夹和 Git 忽略文件仍保持私密。在维护者确认额外的私有文件夹（或选择没有额外的私有文件夹）之前，或选择存在冲突、旧保护清单无法读取时，发送会暂缓。
 
 | 属性 | 值 |
 | --- | --- |
@@ -42,7 +42,7 @@
 
 | 取值 | 说明句 |
 | --- | --- |
-| `null` | 旧保护清单无法读取，额外的私有文件夹尚未确认。 |
+| `null` | 额外的私有文件夹尚未确认，确认前暂缓发送。 |
 | `""` | 没有额外的私有文件夹。 |
 | 文本 | 名为 … 的文件夹也不共享。 |
 
@@ -96,6 +96,33 @@
 | --- | --- |
 | `invalid-digest` | 构建校验值必须是 64 位小写十六进制摘要。 |
 | `unverified` | 这台设备尚未验证维护者身份，无法批准插件构建。 |
+
+### 开始团队设置 (`guard.begin-team`)
+
+我将成为这支团队的首位超级管理员，可以任命多位维护者，并确认下面的额外私有文件夹。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；依赖服务 `host.team-origin` |
+| 所属功能 | `guard.hand-over-maintainers` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `folder` | `string (<= 201)` | 是 | 额外的私有文件夹，留空表示没有 |
+| `yieldTo` | `string (<= 120)` | 否 | 成员编号或已确认的 GitHub 登录名 |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `existing` | 已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。 |
 
 ### 确认删除或恢复文件 (`guard.deletions`)
 
@@ -182,6 +209,7 @@
 | --- | --- | --- | --- |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | 是 | — |
 | `diverged` | `boolean` | 是 | — |
+| `keptAdministrator` | `boolean` | 否 | — |
 
 #### 拒绝情况
 
@@ -209,6 +237,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -232,6 +261,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -255,6 +285,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -278,6 +309,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -301,6 +333,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -324,6 +357,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -347,6 +381,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -370,6 +405,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -393,6 +429,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -416,6 +453,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -458,6 +496,32 @@
   }
 }
 ```
+
+### 续签已接受的彻底抹除清单 (`guard.keep-erases`)
+
+由 Orbit 自己调用：当某个签名密钥被移除后，由当前维护者重新签名确认此前已接受的共享抹除。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent；团队空间；维护者 |
+| 所属功能 | `guard.hand-over-maintainers` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `count` | `integer (>= 0)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `denied` | 只有已验证的维护者可以续签已接受的抹除清单。 |
 
 ### 列出保留版本 (`guard.list-versions`)
 
@@ -688,7 +752,7 @@
 | `obsidianSync` | `object` | 是 | — |
 | `none` | `object` | 是 | — |
 | `held` | `array<object> (<= 200)` | 是 | — |
-| `counts` | `array<object> (<= 14)` | 是 | — |
+| `counts` | `array<object> (<= 15)` | 是 | — |
 | `setup` | `object \| null` | 是 | — |
 | `waiting` | `array<object> (<= 2)` | 是 | — |
 
@@ -720,6 +784,8 @@
 | --- | --- | --- | --- |
 | `verified` | `boolean \| null` | 是 | — |
 | `administrator` | `string (<= 120) \| null` | 是 | 成员编号或已确认的 GitHub 登录名 |
+| `canBegin` | `boolean` | 否 | — |
+| `founders` | `array<string (<= 120)> (<= 100)` | 否 | — |
 | `maintains` | `boolean \| null` | 是 | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | 是 | — |
 | `diverged` | `boolean` | 是 | — |
@@ -727,10 +793,12 @@
 | `protection` | `object` | 是 | — |
 | `signerState` | `enum: off \| pinned \| ambiguous \| unmatched \| missing \| untrusted` | 是 | — |
 | `signingUnavailable` | `boolean` | 是 | — |
+| `refusedWrites` | `array<object> (<= 20)` | 否 | — |
 | `heldConfigCount` | `integer (>= 0)` | 是 | — |
 | `heldConfig` | `array<object> (<= 100)` | 是 | — |
 | `hookStatus` | `enum: installed \| removed \| skipped \| off \| unavailable` | 是 | — |
 | `lastPrivateSort` | `object \| null` | 是 | — |
+| `hasAcceptedErases` | `boolean` | 否 | — |
 
 #### 示例
 

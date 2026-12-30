@@ -20,9 +20,9 @@ Keeps questions to decide with their options, outcome and reason, so that they c
 
 ## Settings
 
-### Vote tie-breaker (`decision.tie-breaker`)
+### Default tie-breaker (`decision.tie-breaker`)
 
-Only for votes in which one option can be chosen.
+Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice. A default that no longer names a confirmed member is not used, and the owner breaks ties.
 
 | Property | Value |
 | --- | --- |
@@ -34,8 +34,8 @@ Only for votes in which one option can be chosen.
 
 | Value | Sentence |
 | --- | --- |
-| `""` | When a vote is tied, everybody votes again. |
-| Text | When a vote is tied, … decides. |
+| `""` | For new decisions, the owner breaks ties by default. |
+| Text | For new decisions, … breaks ties by default. |
 
 ## Operations
 
@@ -224,7 +224,7 @@ Writes down a question with its options, what speaks for and against them, backg
 | `majority` | `boolean` | No | Require more than half of the ballots for a single winner |
 | `quorum` | `integer (1..1000)` | No | How many people have to vote for it to count |
 | `voters` | `array<string (<= 80)> (<= 100)` | No | Who may vote; without one every member |
-| `tieBreaker` | `string (<= 80)` | No | Tie-breaker; defaults to the owner if left empty |
+| `tieBreaker` | `string (<= 80)` | No | Tie-breaker; a new decision uses the team default if omitted, or the owner if none is set |
 | `question` | `string (<= 300)` | Yes | What has to be decided |
 | `options` | `array<object> (<= 20)` | No | What can be chosen |
 | `background` | `string (<= 10000)` | No | What one should know before deciding |
@@ -446,6 +446,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -469,6 +470,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -982,6 +984,32 @@ Really changes the question, the options or how one answers. Everybody votes aga
 | `same-option` | This option is there already |
 | `two-options` | A vote needs two options |
 | `untitled` | It needs a question |
+
+### Set the default tie-breaker (`decision.set-tie-breaker`)
+
+Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice. A default that no longer names a confirmed member is not used, and the owner breaks ties.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `decision.tie-breaker` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tieBreaker` | `string (<= 80)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `voting-rules` | Check the voters and voting rules. |
 
 ### Start the vote (`decision.start`)
 

@@ -40,6 +40,26 @@ When edits are stopped, such notes open read-only and sync holds back edits agai
 
 ## Operations
 
+### Keep an arriving change (`access.approve-incoming`)
+
+Records that whoever looks after a place chose to keep a held incoming change so every device accepts it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation; Team space |
+| Feature | `access.enforce` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `entries` | `array<object> (<= 200)` | Yes | — |
+
+#### Answer
+
+No output.
+
 ### Ask to edit (`access.ask`)
 
 Makes a task for whoever is in charge that says who would like to edit which notes. It gives no right, and the same request isn't made twice while it is open.
@@ -70,6 +90,27 @@ Makes a task for whoever is in charge that says who would like to edit which not
 | --- | --- |
 | `may-already` | You can edit it already. |
 | `nobody` | Nobody is in charge here, and no maintainer is known. |
+
+### Record push author attestation (`access.attest-push`)
+
+Writes a device-signed author attestation before pushing shared files.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space |
+| Feature | `access.enforce` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `base` | `string (<= 80)` | Yes | — |
+| `files` | `array<object> (<= 5000)` | Yes | — |
+
+#### Answer
+
+No output.
 
 ### Take the rules along with a folder (`access.carry-rules`)
 
@@ -222,6 +263,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -245,6 +287,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -254,7 +297,7 @@ Keep the old source, author and date without editing the original.
 
 ### List changes against the rules (`access.list-crossings`)
 
-Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone.
+Lists changes that arrived from elsewhere against the edit rules; review, compare, take back or keep them on the Sync page.
 
 | Property | Value |
 | --- | --- |

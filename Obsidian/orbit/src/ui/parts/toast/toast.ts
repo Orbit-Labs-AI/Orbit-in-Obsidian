@@ -3,7 +3,7 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, watchRoom, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, watchLayers, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -13,7 +13,7 @@ import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
-import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
+import { act, arrived, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
 
 const words = {
   close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"],
@@ -37,19 +37,23 @@ export const Toast = component({
     action: ["可以撤销", "With a way to undo it"],
     trouble: ["没有成功，停留得久一些", "Something did not work; it stays longer"],
     lasting: ["一直留到有人处理", "Stays until somebody has decided"],
-    many: ["只显示最新一条", "Only the newest notice"],
+    many: ["只显示一条，撤销优先", "One notice at a time, an Undo first"],
   },
 }, ui => {
   const { shelf, ground } = ui.props.peek(), { life } = ui, stack = createRef<HTMLElement>();
   let back: HTMLElement | null = null;
   const corner = ui.props.peek().place === "corner";
+  const stood = new WeakSet<Note>();
   let waits: End | null = null;
   const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon);
   const ask = () => {
     if (!stack.current) return;
     if (corner) {
-      const note = shelf.current.peek(), banner = !!note && saying(note).tone !== "ink";
-      const { fits, fronts, feet } = settleIn(stack.current, ground, banner);
+      const note = shelf.current.peek();
+      if (note && !isCovered(ground)) stood.add(note);
+      /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
+      const tone = note && saying(note).tone, banner = !!note && tone !== "ink" && !stood.has(note);
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && !arrived(note.spec) });
       changes.watch([...fronts, ...feet]);
       shelf.stand.fits.value = fits;
     }
@@ -61,6 +65,9 @@ export const Toast = component({
   if (corner) {
     const win = ground.win.peek();
     watchRoom(win, life, soon);
+    const { main } = ground.host.front(win);
+    if (main) life.size(main, soon);
+    watchLayers(ground, life, soon);
     for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
@@ -103,7 +110,7 @@ export const Toast = component({
   };
   const draw = (note: Note, waits: boolean) => {
     const { spec: { action }, times, busy, id } = note, { text, tone } = saying(note), name = ui.id(`text-${id}`);
-    return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
+    return createElement("div", { ...ui.at("card", { tone, note: id, waits, lasting: Boolean(note.spec.lasting) }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
       createElement("p", { ...ui.at("text"), id: name },
         note.spec.note && createElement(ItemLink, { ...note.spec.note, bare: true, to: "note" }),

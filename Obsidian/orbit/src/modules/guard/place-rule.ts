@@ -208,17 +208,3 @@ export function evaluatePlaceRule(input: PlaceRuleInput, compiledCache?: Compile
 
   return { allowed: true };
 }
-
-export async function guardOutOfAppWrite(options: {
-  readonly path: string;
-  readonly localBytes: Uint8Array;
-  readonly teamBytes: Uint8Array | null;
-  readonly verdict: PlaceVerdict;
-  readonly beforeWrite: (path: string, previous: Uint8Array, reason: string) => Promise<void>;
-  readonly restoreTeam: (path: string, teamBytes: Uint8Array | null) => Promise<void>;
-}): Promise<{ readonly keptAside: boolean }> {
-  if (options.verdict.allowed) return { keptAside: false };
-  await options.beforeWrite(options.path, options.localBytes, options.verdict.reason);
-  await options.restoreTeam(options.path, options.teamBytes);
-  return { keptAside: true };
-}

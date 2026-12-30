@@ -4,38 +4,10 @@ import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 
 declare const orbit: Bench & { wear(theme: string, size: string): void };
-interface KnownGeometry {
-  readonly finding: string;
-  readonly code: Finding["code"];
-  readonly target: string;
-  readonly widths?: readonly number[];
-  readonly group?: "lists" | "the rest";
-  readonly language?: "zh" | "en";
-  readonly size?: "16" | "20";
-}
-const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
-  { finding: "ui-133", code: "target-too-small", target: "span.orbit-columns-full-word", widths: [360], group: "lists" },
-  { finding: "ui-133", code: "element-clipped", target: "div.orbit-table-empty>button.orbit-button", widths: [760, 1100, 1440], group: "lists" },
-];
-function isKnownGeometry(
-  finding: { readonly code: Finding["code"]; readonly target: string },
-  width: number,
-  group: "lists" | "the rest",
-  language: "zh" | "en",
-  size: "16" | "20",
-): boolean {
-  return KNOWN_GEOMETRY.some(rule =>
-    rule.code === finding.code
-    && (rule.target === "div" ? finding.target === "div" : finding.target.endsWith(rule.target))
-    && (!rule.widths || rule.widths.includes(width))
-    && (!rule.group || rule.group === group)
-    && (!rule.language || rule.language === language)
-    && (!rule.size || rule.size === size));
-}
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
-const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-schedule-timeline, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
+const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-icon-row-track, .orbit-schedule-timeline, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there, and each component is checked in its own bounded call. */
@@ -73,6 +45,13 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
         orbit.speak(language);
         orbit.wear(theme, size);
         await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+        if (theme === "default-light") {
+          const moving = document.getAnimations().filter(animation => {
+            const timing = animation.effect?.getComputedTiming() as { endTime?: unknown } | undefined;
+            return typeof timing?.endTime === "number" && Number.isFinite(timing.endTime);
+          });
+          await Promise.race([Promise.all(moving.map(animation => animation.finished.catch(() => undefined))), new Promise<void>(done => setTimeout(done, 400))]);
+        }
         const whole = document.querySelector<HTMLElement>("#whole")!;
         const edge = whole.getBoundingClientRect();
         let ms = 0;
@@ -82,7 +61,7 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
           const hits = orbit.inspect(whole, orbit.orbitInspectOptions({
             mode: width === 360 ? "touch" : "desktop",
             allowOverflow: ASIDE,
-            maxElements: 10000,
+            maxElements: 20000,
             maxFindings: 100,
             maxPerCode: 25,
           }));
@@ -113,7 +92,6 @@ export const sizes: readonly Proof[] = [1440, 1100, 760, 360].flatMap(width => [
       geomChecks += 1;
       geomMs += stage.geomMs;
       for (const hit of stage.geom) {
-        if (isKnownGeometry(hit, width, group as "lists" | "the rest", language, size)) continue;
         wrong.add(`${theme} ${language} ${size}: geometry ${hit.code}${hit.from ? ` [${hit.from}]` : ""}: ${hit.message}`);
       }
     }

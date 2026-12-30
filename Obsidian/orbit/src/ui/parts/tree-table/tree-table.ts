@@ -311,7 +311,8 @@ export const TreeTable = component({
       for (const type of ["wheel", "pointerdown", "touchmove"] as const) life.on(at, type, () => { kept = null; }, { passive: true });
       drag(ground, life, body.current!, dragRow, { hold: true });
       hint(ground, life, at, {
-        at: target => target.closest<HTMLElement>(".orbit-tree-table-cell, .orbit-tree-table-name") ?? null,
+        at: target => target.closest<HTMLElement>(".orbit-tree-table-cell, .orbit-tree-table-name")
+          ?? (target.matches(".orbit-tree-table-row:focus-visible") ? target as HTMLElement : null),
         text: cell => { const words = wordsOf(cell); return isCut(words) ? words.innerText : null; },
       });
     }

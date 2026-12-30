@@ -19,9 +19,9 @@ One entry, one page for each kind, found in one's own words.
 
 ## Settings
 
-### Keep my own appearance (`config.keep-own-appearance`)
+### Keep this device's appearance (`config.keep-own-appearance`)
 
-Theme, colors, fonts and snippets no longer follow the team.
+Keeps this device's theme, colors, fonts, and CSS snippets independent from team appearance updates. Disable to follow the team's appearance again.
 
 | Property | Value |
 | --- | --- |
@@ -40,7 +40,7 @@ Theme, colors, fonts and snippets no longer follow the team.
 
 ### Begin the first start (`config.begin-start`)
 
-Says which settings this device has not yet been told of on the first page; if Obsidian ended before it was closed, it comes once more.
+Says whether this device is starting for the first time or has settings not yet told of on the first page; if Obsidian ended before it was closed, it comes once more.
 
 | Property | Value |
 | --- | --- |
@@ -53,6 +53,7 @@ Says which settings this device has not yet been told of on the first page; if O
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `settings` | `array<string (<= 160)> (<= 200)` | Yes | — |
+| `welcome` | `boolean` | No | — |
 
 #### Answer
 

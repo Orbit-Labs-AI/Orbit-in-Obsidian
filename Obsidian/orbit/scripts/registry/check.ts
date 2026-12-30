@@ -1,6 +1,6 @@
 import type {
   ContractLike, Declaration, Feature, FeatureId, FeatureView, ItemView, Kind,
-  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, Solo, Takeover, TestState,
+  LabelEntry, MergeRow, Module, Name, Old, OldKey, Platforms, Ref, RegistryInput, RenamedLivesOn, Solo, SuccessorRef, SuccessorValue, Takeover, TestState,
 } from "./types.ts";
 import { kinds, platforms } from "./types.ts";
 import { taggedFeatures } from "../../test/kit/features.ts";
@@ -11,14 +11,318 @@ const idShape = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const kindSet: ReadonlySet<string> = new Set(kinds);
 const uniqueByKind = new Set<Kind>(["operation", "setting", "view"]);
 const freeId = new Set<Kind>(["property", "view", "fence", "link"]);
-const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms"]);
+const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "platformsZh"]);
 const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "from", "fate", "why"]);
 const platformKeys = new Set<string>([...platforms, "mobile"]);
 const platformNote = /^(?:another way|no): \S.*$/;
 const soloProduct = /^(?:hidden|changed: \S.*)$/;
 const soloMerge = /^(?:(?:same|hidden)(?:: \S.*)?|changed: \S.*)$/;
+const oldFields = new Set(["old", "to", "why", "reader", "test", "successor", "source", "fromContract"]);
+const symbolShape = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)?$/;
+const sourceShape = /^(?:owner:[0-9a-f]{7,40}#[A-Za-z0-9._/-]+|contract:src\/[A-Za-z0-9._/-]+\.ts|doc:[A-Za-z0-9._/-]+#[A-Za-z0-9._/-]+)$/;
 
 export const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+}
+
+function safeRepoPath(value: string): boolean {
+  return text(value) && value === value.trim() && !/\s/.test(value)
+    && !value.startsWith("/") && !value.includes("\\")
+    && value.split("/").every(part => part.length > 0 && part !== "." && part !== "..");
+}
+
+export function stripComments(source: string): string {
+  let out = "";
+  let i = 0;
+  let prev = "";
+  while (i < source.length) {
+    const ch = source[i]!;
+    const next = source[i + 1];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < source.length) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "\\" && i < source.length) {
+          out += source[i]!;
+          i++;
+          continue;
+        }
+        if (c === quote) break;
+      }
+      prev = quote;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      out += "  ";
+      while (i < source.length) {
+        const c = source[i]!;
+        if (c === "*" && source[i + 1] === "/") {
+          out += "  ";
+          i += 2;
+          break;
+        }
+        out += c === "\n" ? "\n" : " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && (!prev || "=([,:;!&|?{}+-*/%^~<>".includes(prev))) {
+      out += ch;
+      i++;
+      let inClass = false;
+      while (i < source.length) {
+        const c = source[i]!;
+        out += c;
+        i++;
+        if (c === "\\" && i < source.length) {
+          out += source[i]!;
+          i++;
+          continue;
+        }
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) break;
+        else if (c === "\n") break;
+      }
+      prev = "/";
+      continue;
+    }
+    out += ch;
+    if (!/\s/.test(ch)) prev = ch;
+    i++;
+  }
+  return out;
+}
+
+function hasSymbolDecl(stripped: string, name: string): boolean {
+  const esc = escapeRegex(name);
+  const decl = new RegExp(`\\b(?:function(?:\\s*\\*\\s*|\\s+)|(?:const|let|var|class|interface|type|enum)\\s+)${esc}\\b`);
+  if (decl.test(stripped)) return true;
+  const reExport = new RegExp(`\\bexport\\s*\\{[^}]*\\b${esc}\\b`);
+  if (reExport.test(stripped)) return true;
+  const member = new RegExp(`(?:^|[\\s{,;])(?:readonly\\s+|async\\s+|static\\s+|get\\s+|set\\s+)?${esc}\\s*(?:\\??\\s*:|\\(|<)`, "m");
+  return member.test(stripped);
+}
+
+export function hasDeclaredSymbol(source: string, symbol: string): boolean {
+  if (!symbolShape.test(symbol)) return false;
+  const stripped = stripComments(source);
+  const dot = symbol.indexOf(".");
+  if (dot < 0) return hasSymbolDecl(stripped, symbol);
+  const base = symbol.slice(0, dot);
+  const member = symbol.slice(dot + 1);
+  if (!hasSymbolDecl(stripped, base)) return false;
+  const escM = escapeRegex(member);
+  const propDef = new RegExp(`(?:^|[\\s{,;])(?:readonly\\s+|async\\s+|static\\s+|get\\s+|set\\s+)?(?:["']${escM}["']|${escM})\\s*(?:\\??\\s*:|\\(|<)`, "m");
+  if (propDef.test(stripped)) return true;
+  const dotted = new RegExp(`\\b${escapeRegex(base)}\\.${escM}\\b`);
+  return dotted.test(stripped);
+}
+
+const oldSettingsFile = /^Obsidian\/orbit\/src\/shared\/old-settings[^/]*\.ts$/;
+const transferPlacesFile = "Obsidian/orbit/src/modules/transfer/places.ts";
+
+function isDroppedListReader(file: string, sym: string): boolean {
+  const base = sym.split(".")[0] ?? "";
+  if (oldSettingsFile.test(file) && /^DROPPED(?:_|$)/.test(base)) return true;
+  if (file === transferPlacesFile && base === "left") return true;
+  return false;
+}
+
+function scanDelimited(source: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  let i = start;
+  let prev = "";
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < source.length) {
+        const c = source[i]!;
+        i++;
+        if (c === "\\" && i < source.length) { i++; continue; }
+        if (c === quote) break;
+      }
+      prev = quote;
+      continue;
+    }
+    if (ch === "/" && (!prev || "=([,:;!&|?{}+-*/%^~<>".includes(prev))) {
+      i++;
+      let inClass = false;
+      while (i < source.length) {
+        const c = source[i]!;
+        i++;
+        if (c === "\\" && i < source.length) { i++; continue; }
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) break;
+        else if (c === "\n") break;
+      }
+      prev = "/";
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    if (!/\s/.test(ch)) prev = ch;
+    i++;
+  }
+  return source.length;
+}
+
+function testCasesOf(source: string): readonly { readonly title: string; readonly body: string }[] {
+  const cases: { readonly title: string; readonly body: string }[] = [];
+  const re = /\b(?:test|it)\s*\(/g;
+  for (let match = re.exec(source); match !== null; match = re.exec(source)) {
+    const open = match.index + match[0].length - 1;
+    let i = open + 1;
+    while (i < source.length && /\s/.test(source[i]!)) i++;
+    let title = "";
+    const quote = source[i];
+    if (quote === '"' || quote === "'" || quote === "`") {
+      let j = i + 1;
+      while (j < source.length) {
+        if (source[j] === "\\") { j += 2; continue; }
+        if (source[j] === quote) break;
+        j++;
+      }
+      title = source.slice(i + 1, j);
+    }
+    cases.push({ title, body: source.slice(open, scanDelimited(source, open, "(", ")")) });
+  }
+  return cases;
+}
+
+function isStringNameList(stripped: string, base: string): boolean {
+  const re = new RegExp(`\\b(?:export\\s+)?const\\s+${escapeRegex(base)}\\b[^=;]*=\\s*\\[`);
+  const match = re.exec(stripped);
+  if (!match) return false;
+  const open = match.index + match[0].length - 1;
+  const end = scanDelimited(stripped, open, "[", "]");
+  const inner = stripped.slice(open + 1, Math.max(open + 1, end - 1));
+  const withoutStrings = inner
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, "")
+    .replace(/[\s,]+/g, "");
+  return inner.trim().length > 0 && withoutStrings.length === 0;
+}
+
+function splitDroppedBlocks(file: string, stripped: string): { active: string; dropped: string } {
+  if (!oldSettingsFile.test(file) && file !== transferPlacesFile) {
+    return { active: stripped, dropped: "" };
+  }
+  const ranges: [number, number][] = [];
+  if (oldSettingsFile.test(file)) {
+    const re = /\b(?:export\s+)?const\s+DROPPED(?:_[A-Z0-9_]*)?\b[^=]*=\s*\[/g;
+    for (let m = re.exec(stripped); m !== null; m = re.exec(stripped)) {
+      const openIdx = m.index + m[0].length - 1;
+      const endIdx = scanDelimited(stripped, openIdx, "[", "]");
+      ranges.push([m.index, endIdx]);
+      re.lastIndex = endIdx;
+    }
+  } else {
+    let i = 0;
+    let prev = "";
+    while (i < stripped.length) {
+      const ch = stripped[i]!;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < stripped.length) {
+          const c = stripped[i]!;
+          i++;
+          if (c === "\\" && i < stripped.length) { i++; continue; }
+          if (c === quote) break;
+        }
+        prev = quote;
+        continue;
+      }
+      if (ch === "/" && (!prev || "=([,:;!&|?{}+-*/%^~<>".includes(prev))) {
+        i++;
+        let inClass = false;
+        while (i < stripped.length) {
+          const c = stripped[i]!;
+          i++;
+          if (c === "\\" && i < stripped.length) { i++; continue; }
+          if (c === "[") inClass = true;
+          else if (c === "]") inClass = false;
+          else if (c === "/" && !inClass) break;
+          else if (c === "\n") break;
+        }
+        prev = "/";
+        continue;
+      }
+      if (stripped.startsWith("left", i)) {
+        const before = i > 0 ? stripped[i - 1]! : "";
+        const afterWord = stripped[i + 4] ?? "";
+        if (!/[A-Za-z0-9_$.]/.test(before) && !/[A-Za-z0-9_$]/.test(afterWord)) {
+          const prefix = stripped.slice(Math.max(0, i - 20), i);
+          let j = i + 4;
+          while (j < stripped.length && /\s/.test(stripped[j]!)) j++;
+          if (stripped[j] === "(" && !/\b(?:const|let|var|function)\s+$/.test(prefix)) {
+            const endIdx = scanDelimited(stripped, j, "(", ")");
+            ranges.push([i, endIdx]);
+            i = endIdx;
+            prev = ")";
+            continue;
+          }
+        }
+      }
+      if (!/\s/.test(ch)) prev = ch;
+      i++;
+    }
+  }
+  if (!ranges.length) return { active: stripped, dropped: "" };
+  let active = "";
+  let dropped = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    active += stripped.slice(cursor, start) + " ";
+    dropped += stripped.slice(start, end) + "\n";
+    cursor = end;
+  }
+  active += stripped.slice(cursor);
+  return { active, dropped };
+}
+
+function containsKey(source: string, fixed: string): boolean {
+  return source.includes(fixed) || source.replace(/\\([/.])/g, "$1").includes(fixed);
+}
+
+function literalPartsOf(key: OldKey): readonly string[] {
+  const parsed = parseOldKey(key);
+  if (!parsed) return [];
+  if (parsed.kind !== "record") return [parsed.id];
+  const trimmed = parsed.id.replace(/^<config>\/plugins\//, "");
+  const parts = trimmed
+    .split(/<[^>]+>/)
+    .map(p => p.replace(/^\/+|\/+$/g, ""))
+    .filter(p => p.length > 0);
+  const nonExt = parts.filter(p => !/^\.[a-z0-9]+$/i.test(p));
+  return nonExt.length ? nonExt : parts;
+}
+
+export function fixedPartOf(key: OldKey): string {
+  const pool = literalPartsOf(key);
+  return [...pool].sort((a, b) => b.length - a.length)[0] ?? "";
+}
 
 function isName(value: unknown): value is Name {
   return typeof value === "object" && value !== null && "zh" in value && "en" in value;
@@ -87,6 +391,32 @@ export function validatePlatforms(value: unknown, at: string, errors: string[]):
     });
     if (allNo) {
       errors.push(`${at}: platforms cannot mark all five platforms as "no"; a feature must work on at least one platform`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+export function validatePlatformsZh(value: unknown, platforms: Platforms | undefined, at: string, errors: string[]): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    errors.push(`${at}: platformsZh must be an object of Chinese platform sentences keyed by platform`);
+    return false;
+  }
+  let ok = true;
+  for (const [key, note] of Object.entries(value as Record<string, unknown>)) {
+    if (!platformKeys.has(key)) {
+      errors.push(`${at}: platformsZh.${key} names an unknown platform; use mac, windows, linux, tablet, phone or mobile`);
+      ok = false;
+      continue;
+    }
+    if (typeof platforms !== "object" || platforms === null || Array.isArray(platforms) || !(key in platforms)) {
+      errors.push(`${at}: platformsZh.${key} has no matching platform exception in platforms`);
+      ok = false;
+      continue;
+    }
+    if (!text(note)) {
+      errors.push(`${at}: platformsZh.${key} must be a non-empty Chinese sentence`);
       ok = false;
     }
   }
@@ -415,7 +745,7 @@ export function formatFeature(row: FeatureView): string {
 }
 
 export function check(input: RegistryInput, release = false) {
-  const { modules, words, released, awaited, live, rows: frozenRows, old, tools = [], tests, partial = false } = input;
+  const { modules, words, released, awaited, live, rows: frozenRows, old, tools = [], tests, partial = false, readFile } = input;
   const errors: string[] = [];
   const names = new Map<string, string>();
   const labels: (Name & { at: string })[] = [];
@@ -446,6 +776,24 @@ export function check(input: RegistryInput, release = false) {
   const there = new Map<OldKey, string>();
   const claims = new Map<OldKey, string>();
   const takeover: Takeover[] = [];
+  const renamedLivesOn: RenamedLivesOn[] = [];
+  const strippedCache = new Map<string, string | null>();
+  const readStripped = (repoPath: string): string | null => {
+    if (!readFile) return null;
+    if (strippedCache.has(repoPath)) return strippedCache.get(repoPath)!;
+    const raw = readFile(repoPath);
+    const val = raw === null ? null : stripComments(raw);
+    strippedCache.set(repoPath, val);
+    return val;
+  };
+  const casesCache = new Map<string, readonly { readonly title: string; readonly body: string }[]>();
+  const readCases = (repoPath: string, source: string) => {
+    const cached = casesCache.get(repoPath);
+    if (cached) return cached;
+    const cases = testCasesOf(source);
+    casesCache.set(repoPath, cases);
+    return cases;
+  };
   const refsToCheck: { moduleId: string; needs: readonly string[]; at: string; target: Ref; soft?: boolean }[] = [];
   const itemsByFeature = new Map<FeatureId, { thing: Declaration; at: string }[]>();
   const resolvedNames = new Map<Ref, Name>();
@@ -470,13 +818,14 @@ export function check(input: RegistryInput, release = false) {
       const at = `${m.id}/features#${f.id}`;
       const extra = Object.keys(f).filter(k => !featureFields.has(k));
       if (extra.length || !text(f.what) || (f.solo !== undefined && !soloProduct.test(f.solo)) || (f.level !== undefined && f.level !== "advanced")) {
-        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced") and platforms`);
+        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
       }
       if (f.platforms !== undefined) validatePlatforms(f.platforms, at, errors);
       else if (release) errors.push(`${at}: give platforms ("all" or platform exceptions) before release`);
       else if (anyPlatforms) {
         errors.push(`${at}: give platforms; ${m.id} already names platforms on another feature, so finish every row of ${m.id}`);
       }
+      validatePlatformsZh(f.platformsZh, f.platforms, at, errors);
       checkPrefix("feature", f.id, m.id);
       if (home.has(f.id)) errors.push(`${f.id}: in ${home.get(f.id)} and in ${m.id}; keep one`);
       else {
@@ -613,21 +962,173 @@ export function check(input: RegistryInput, release = false) {
     for (const from of tool.replaces ?? []) claim(from, ref, { from, to: `feature:${tool.feature}` });
   }
 
+  const hasRegisteredSuccessor = (ref: string): ref is SuccessorRef => {
+    const colon = ref.indexOf(":");
+    if (colon <= 0) return false;
+    const kind = ref.slice(0, colon);
+    const id = ref.slice(colon + 1);
+    if (kind === "feature") return home.has(id as FeatureId);
+    return kindSet.has(kind) && there.has(orbitKey(kind as Kind, id));
+  };
+
   const went = new Map<string, readonly FeatureId[]>();
-  for (const { old: key, to, why } of old) {
+  for (const row of old) {
+    const { old: key, to, why, reader, test: testRef, successor, source, fromContract } = row;
+    const extra = Object.keys(row).filter(k => !oldFields.has(k));
+    if (extra.length) errors.push(`${key}: unknown field(s) in old.jsonl: ${extra.join(", ")}`);
     const targets: FeatureId[] = to === undefined ? [] : Array.isArray(to) ? [...to] : [to];
     if (went.has(key)) errors.push(`${key}: appears twice in old.jsonl; keep one`);
     else went.set(key, targets);
+
+    const hasLivesOn = reader !== undefined || testRef !== undefined || successor !== undefined;
+    if (frozenRows.has(key)) {
+      if (hasLivesOn || source !== undefined) {
+        errors.push(`${key}: origin rows use only old, to, and why`);
+      }
+      if (targets.length ? !targets.every(t => home.has(t)) : !text(why)) {
+        errors.push(`${key}: point it at an existing feature or say why it goes`);
+      }
+      continue;
+    }
+
+    if (hasLivesOn) {
+      if (targets.length || why !== undefined || source !== undefined) {
+        errors.push(`${key}: lives-on rows use reader, test, and optional successor (not to, why, or source)`);
+      }
+      let readerActive: string | null = null;
+      let readerDropped = "";
+      let testSource: string | null = null;
+      if (!text(reader)) {
+        errors.push(`${key}: lives-on row requires reader as "<file>#<symbol>"`);
+      } else {
+        const hash = reader.indexOf("#");
+        const file = hash > 0 ? reader.slice(0, hash) : "";
+        const sym = hash > 0 ? reader.slice(hash + 1) : "";
+        if (hash < 0 || reader.indexOf("#", hash + 1) >= 0 || !safeRepoPath(file) || !file.startsWith("Obsidian/orbit/src/") || !/\.(?:ts|tsx|mts|js|mjs)$/.test(file) || !symbolShape.test(sym)) {
+          errors.push(`${key}: reader "${reader}" must be "Obsidian/orbit/src/<file>#<symbol>"`);
+        } else if (isDroppedListReader(file, sym)) {
+          errors.push(`${key}: reader "${reader}" points to a dropped-item list, not an active reader`);
+        } else if (readFile) {
+          const raw = readFile(file);
+          if (raw === null) {
+            errors.push(`${key}: reader file "${file}" does not exist in the repository`);
+          } else {
+            const stripped = readStripped(file);
+            if (stripped !== null) {
+              const split = splitDroppedBlocks(file, stripped);
+              readerActive = split.active;
+              readerDropped = split.dropped;
+            }
+            if (!hasDeclaredSymbol(raw, sym)) {
+              errors.push(`${key}: reader symbol "${sym}" is not declared in "${file}"`);
+            } else if (isStringNameList(stripComments(raw), sym.split(".")[0] ?? sym)) {
+              errors.push(`${key}: reader "${reader}" points to a constant name list, not an active reader`);
+            }
+          }
+        }
+      }
+      if (!text(testRef)) {
+        errors.push(`${key}: lives-on row requires test as "<test-file>#<probe>"`);
+      } else {
+        const hash = testRef.indexOf("#");
+        const file = hash > 0 ? testRef.slice(0, hash) : "";
+        const probe = hash > 0 ? testRef.slice(hash + 1) : "";
+        if (hash < 0 || !safeRepoPath(file) || !file.startsWith("Obsidian/orbit/test/") || !/\.test\.(?:ts|mts|cts|js|mjs|cjs)$/.test(file) || !text(probe) || probe.trim().length < 2) {
+          errors.push(`${key}: test "${testRef}" must be "Obsidian/orbit/test/<file>.test.<ext>#<probe>"`);
+        } else if (readFile) {
+          testSource = readStripped(file);
+          if (testSource === null) {
+            errors.push(`${key}: test file "${file}" does not exist in the repository`);
+          } else {
+            const cases = readCases(file, testSource);
+            if (!cases.length) {
+              errors.push(`${key}: test file "${file}" defines no test() or it() cases`);
+            } else if (!testSource.includes(probe)) {
+              errors.push(`${key}: test probe "${probe}" not found in "${file}"`);
+            } else if (!cases.some(one => one.title.includes(probe) || one.body.includes(probe))) {
+              errors.push(`${key}: test probe "${probe}" is outside any test() or it() case in "${file}"`);
+            }
+          }
+        }
+      }
+      let validSuccessor = false;
+      let normalizedSuccessor: SuccessorValue | undefined;
+      if (successor !== undefined) {
+        if (Array.isArray(successor)) {
+          if (!successor.length) {
+            errors.push(`${key}: successor list cannot be empty`);
+          } else {
+            const seenSucc = new Set<string>();
+            let allOk = true;
+            for (const item of successor) {
+              if (!text(item) || !hasRegisteredSuccessor(item)) {
+                errors.push(`${key}: successor "${String(item)}" is not a declared item or feature`);
+                allOk = false;
+              } else if (seenSucc.has(item)) {
+                errors.push(`${key}: duplicate successor "${item}"`);
+                allOk = false;
+              } else {
+                seenSucc.add(item);
+              }
+            }
+            if (allOk) {
+              validSuccessor = true;
+              normalizedSuccessor = successor as readonly SuccessorRef[];
+            }
+          }
+        } else if (!text(successor) || !hasRegisteredSuccessor(successor)) {
+          errors.push(`${key}: successor "${String(successor)}" is not a declared item or feature`);
+        } else {
+          validSuccessor = true;
+          normalizedSuccessor = successor;
+        }
+      }
+      const fixed = fixedPartOf(key as OldKey);
+      const droppedPart = readFile && readerActive !== null && readerDropped
+        ? literalPartsOf(key as OldKey).find(part => !containsKey(readerActive!, part) && containsKey(readerDropped, part))
+        : undefined;
+      if (droppedPart) {
+        errors.push(`${key}: reader "${reader}" only lists "${droppedPart}" as dropped/left, not as an active reader`);
+      }
+      const hasLiteral = Boolean(fixed) && Boolean(readerActive?.includes(fixed) || testSource?.includes(fixed));
+      if (readFile && readerActive !== null && testSource !== null && !hasLiteral) {
+        if (!validSuccessor) {
+          errors.push(`${key}: fixed part "${fixed}" does not appear in reader or test; name a registered successor`);
+        } else if (known(key as OldKey)) {
+          renamedLivesOn.push({ old: key as OldKey, successor: normalizedSuccessor!, reader: reader!, test: testRef! });
+        }
+      } else if (validSuccessor && known(key as OldKey)) {
+        renamedLivesOn.push({ old: key as OldKey, successor: normalizedSuccessor!, reader: reader ?? "", test: testRef ?? "" });
+      }
+      claim(key as OldKey, "old.jsonl", {
+        from: key as OldKey,
+        reader: reader ?? "",
+        test: testRef ?? "",
+        ...(successor ? { successor } : {}),
+      });
+      continue;
+    }
+
     if (targets.length ? !targets.every(t => home.has(t)) : !text(why)) {
       errors.push(`${key}: point it at an existing feature or say why it goes`);
     }
-    if (frozenRows.has(key)) continue;
-    if (known(key as OldKey) && targets.length && parseOldKey(key)?.kind !== "feature") {
+    const parsedOld = parseOldKey(key);
+    if (known(key as OldKey) && targets.length && parsedOld?.kind !== "feature") {
       errors.push(`${key}: put ${key} in replaces on its successor instead of old.jsonl`);
+    }
+    if (!targets.length && !fromContract && parsedOld && (parsedOld.product === "team" || parsedOld.product === "personal")) {
+      if (!text(source) || !sourceShape.test(source)) {
+        errors.push(`${key}: retiring a released key in old.jsonl requires a verifiable source (owner:<rev>#<id> or doc:<path>#<anchor>)`);
+      } else if (source.startsWith("doc:") && readFile) {
+        const docPath = source.slice(4, source.indexOf("#"));
+        if (!safeRepoPath(docPath) || readFile(docPath) === null) {
+          errors.push(`${key}: retirement source file "${docPath}" does not exist in the repository`);
+        }
+      }
     }
     const entry: Takeover = targets.length
       ? { from: key as OldKey, to: targets.length === 1 ? `feature:${targets[0]!}` : targets.map(t => `feature:${t}` as const) }
-      : { from: key as OldKey, why: why ?? "" };
+      : { from: key as OldKey, why: why ?? "", ...(source && !fromContract ? { source } : {}) };
     claim(key as OldKey, "old.jsonl", entry);
   }
 
@@ -691,5 +1192,6 @@ export function check(input: RegistryInput, release = false) {
   }
 
   takeover.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
-  return { errors, rows, takeover, names: [...there.keys()], claims };
+  renamedLivesOn.sort((a, b) => a.old < b.old ? -1 : a.old > b.old ? 1 : 0);
+  return { errors, rows, takeover, renamedLivesOn, names: [...there.keys()], claims };
 }

@@ -17,25 +17,55 @@ Shows what has happened in the vault, one thing after the other, and marks what 
 | --- | --- | --- | --- | --- |
 | `activity.open` | Open Activity | — | `activity.open` | — |
 
-## Settings
+## Operations
 
-### Open new activity on start (`activity.open-on-start`)
+### Import from an older store: Earlier task activity (`activity.import-task-changes`)
 
-Opens Activity on this device after startup sync when there is something new since your last visit.
+Keep the old source, author and date without editing the original.
 
 | Property | Value |
 | --- | --- |
-| Normal | `false` |
-| Type and limits | `boolean` |
-| Who may set it | This device only |
-| Level | Advanced |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `activity.partial-history` |
 
-| Value | Sentence |
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Earlier task activity (`activity.import-task-changes-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
 | --- | --- |
-| `true` | When this device starts with new activity, open Activity. |
-| `false` | When this device starts, don’t open Activity automatically. |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `activity.partial-history` |
 
-## Operations
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### List what has happened (`activity.list`)
 
@@ -178,3 +208,24 @@ Opens Activity, for a time, a person, a kind or a place if you like, for this vi
   }
 }
 ```
+
+### Import this device’s note activity (`activity.take-over`)
+
+Read this device’s Personal change log, keeping original dates, current activity and the source file.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only; uses `transfer.old-device` |
+| Feature | `activity.personal-log` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `taken` | `integer (0..1000000)` | Yes | — |
+| `left` | `array<object> (<= 500)` | Yes | — |

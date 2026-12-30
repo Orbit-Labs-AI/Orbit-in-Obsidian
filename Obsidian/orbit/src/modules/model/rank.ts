@@ -32,8 +32,8 @@ const answersIn = (said: unknown, count: number): readonly number[] => {
   });
 };
 
-export const ranker = (door: () => OwnDoor, allowed = () => true): Ranker => ({
-  rank: (question, finds, asking) => askOnce(door(), "ranking", { ...asking, leaves: () => allowed() && asking.leaves() }, (model, api) => {
+export const ranker = (door: () => OwnDoor): Ranker => ({
+  rank: (question, finds, asking) => askOnce(door(), "ranking", asking, (model, api) => {
     if (api === "rerank") return { model, query: question, documents: finds };
     if (api === "google-decisions") {
       const keyed = Object.fromEntries(finds.map((find, index) => [`find${index}`, find]));

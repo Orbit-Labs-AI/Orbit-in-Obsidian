@@ -601,7 +601,7 @@ test("blocker 4: oldThreads leaves task/decision claims unclaimed, orders resolv
   });
   await run();
   const report = reports[0]!;
-  assert.ok(report.remarks.some(r => r.is === "unknown" && r.field === "decision"));
+  assert.ok(!report.remarks.some(r => r.is === "unknown" && r.field === "decision"));
   assert.ok(report.remarks.some(r => r.is === "unknown" && r.field === "task"));
   const lateThread = me.get(threads, threadOf(key(rootLate)))!;
   assert.equal(lateThread.resolved, null);

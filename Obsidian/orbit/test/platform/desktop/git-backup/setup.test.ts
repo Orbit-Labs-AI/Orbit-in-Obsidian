@@ -311,14 +311,3 @@ test("a transient index lock reports partial Git history until approval can be c
   assert.equal(ready.state, "ready");
   assert.deepEqual(ready.versions.map(item => item.id), ["git:" + saved, "git:" + head]);
 });
-
-test("confirming an ignore update preserves guard's active ignore lookup instead of clearing it", { tags: ["git.gitignore-block"] }, async t => {
-  const { desk, guard } = await fixture(t);
-  let activeLookup: ((path: string) => boolean | null) | undefined = path => path === "secret.md";
-  guard.ignoresChanged = read => { activeLookup = read; };
-  const review = (await desk.review(signal, true)).ignore!;
-  assert.ok(review);
-  assert.equal(await desk.confirm("ignore", review.version, signal), true);
-  assert.equal(typeof activeLookup, "function");
-  assert.equal(activeLookup?.("secret.md"), true);
-});

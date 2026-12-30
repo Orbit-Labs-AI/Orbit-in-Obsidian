@@ -35,4 +35,9 @@
     min-block-size: 44px;
     justify-content: center;
   }
+
+  .orbit-thread .orbit-composer button.mod-cta:disabled {
+    font-size: var(--orbit-text) !important;
+    font-weight: 400 !important;
+  }
 }

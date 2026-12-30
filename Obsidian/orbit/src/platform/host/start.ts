@@ -2,13 +2,13 @@ import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/or
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
+import { gitDesk, receiptScope, type GitDesk } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
 import type { NoteVersionsController } from "../history/index.ts";
 import { deviceCare, sharedCare } from "../services/system-care.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
-import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
+import { guardGit, installPreflightHost, teamOrigin } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { syncDevice, transport } from "../../contracts/sync.ts";
 import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
@@ -21,7 +21,7 @@ import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
-import { monitor } from "./location.ts";
+import { markTeam, monitor, teamMarker } from "./location.ts";
 import { abortable, owner } from "./owner.ts";
 import {
   changePerson,
@@ -39,14 +39,18 @@ import {
 import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+import { vaultPrivacy } from "./privacy.ts";
 import { attachRole } from "./role.ts";
 import { guarded, offline, projection, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
+export function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
   renamed: (from: string, to: string, folder: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const brought = (path: string) => { if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length)); else arrived(path); };
+  const brought = (path: string) => {
+    if (path.startsWith(orbitFolder) && !path.includes("/.")) report?.(path.slice(orbitFolder.length));
+    arrived(path);
+  };
   const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
@@ -235,7 +239,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
-  let desk: { close(): Promise<void> } | undefined;
+  let desk: (Pick<GitDesk, "status" | "latest"> & { close(): Promise<void> }) | undefined;
   const stopCarrying = async () => {
     lifetime.abort();
     const active = desk;
@@ -314,6 +318,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
     const method = options.carrier ?? setup.environment?.carrier;
+    if (space.kind === "team" && !provisional && await markTeam(app.vault.adapter, tell)) git?.touched(orbitFolder + teamMarker);
     if (!provisional && memory.writable()) {
       let proof: Promise<boolean> | undefined;
       const excluded = async () => {
@@ -413,7 +418,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
-        privacy: { tell },
+        privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell, {
+          workspace: space.kind,
+          hasGitDir: async () => Boolean(await app.vault.adapter.stat(".git")),
+          desk: () => desk,
+        }),
         lacks: null, form: formBase, hash, random,
       };
       const opened = orbit = await open(host, {
@@ -524,10 +533,14 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const who = { id: current.id, name: current.name ?? (options.language() === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
-      disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
+      disk, carrier: forRecords(git ?? carrier, sync, { syncCarries: space.kind === "solo" }),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
-      privacy: { tell },
+      privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell, {
+        workspace: space.kind,
+        hasGitDir: async () => Boolean(await app.vault.adapter.stat(".git")),
+        desk: () => desk,
+      }),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };
@@ -554,9 +567,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         configured.push(offerService(gitDesk, backup));
       }
     }
-    if (git && method === "git" && space.kind === "team") {
-      configured.push(offerService(guardGit, git.team));
-      if (writable && memory.writable()) configured.push(sharedCare(git.cleanup));
+    if (git && space.kind === "team") {
+      configured.push(offerService(teamOrigin, { mayBegin: git.team.mayBegin.bind(git.team) }));
+      if (method === "git") {
+        configured.push(offerService(guardGit, git.team));
+        if (writable && memory.writable()) configured.push(sharedCare(git.cleanup));
+      }
     }
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles

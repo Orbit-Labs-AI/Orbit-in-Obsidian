@@ -14,7 +14,7 @@ team,orbit-sync,sync.json:plugins.*.keys,merged-into:config.team-policy,Read onc
 team,orbit-sync,sync.json:plugins.*.local,merged-into:config.team-policy,Superseded by per-setting layer declarations (device/person/team) in module contracts.,Obsidian/orbit-sync/src/config-policy.js:68
 team,orbit-sync,sync.json:plugins.*.defaults,merged-into:config.team-policy,Read once by transfer to seed team-layer default values for mapped settings.,Obsidian/orbit-sync/src/config-policy.js:68
 team,orbit-sync,sync.json:startup,record-not-setting,Migrated by transfer into layout module team startup view records.,Obsidian/orbit-sync/src/config-policy.js:75
-team,orbit-sync,signersPin,record-not-setting,"Kept as guard's typed device-local trust record (root, commit, accepted maintainer fingerprints) and shown via guard's own settings part; never converted to text.",Obsidian/orbit-sync/src/config-sync.js:2069
+team,orbit-sync,signersPin,record-not-setting,"Not carried over; signers-pin.json stays in .git/orbit-sync.",Obsidian/orbit-sync/src/config-sync.js:2069
 team,orbit-notify,threadFoldMinutes,decided-by-program,Discarded; had no UI while copy hardcoded 5 minutes; thread grouping stays fixed at 5 minutes.,Obsidian/orbit-core/collab/notifications.js:146
 both,orbit-notify,schema,state-not-setting,"Read by transfer to parse legacy notify data format, then superseded by dev.24 store schema.",Obsidian/orbit-core/collab/notifications.js:146; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/todos.js:15
 team,orbit-notify,actors,state-not-setting,"Migrated by transfer into per-person inbox, receipt, and fold records in the store.",Obsidian/orbit-core/collab/notifications.js:146
@@ -81,5 +81,7 @@ team,orbit-board,showDone,remembered-instead,Carried over once as a filter of th
 team,orbit-board,showCanceled,remembered-instead,"Carried over once as a filter of the board, beside finished tasks.","Obsidian/orbit-board/src/view-options.js:42,112"
 both,orbit-split-explorer,switcher,record-not-setting,Read once by transfer into the panes of split view (split.panes); the menu of a folder pins and unpins it.,Obsidian/orbit-core/split-explorer/settings-core.js:9
 team,orbit-notify,bulletinOnStart,remembered-instead,Carried over once: true leaves Activity open in the workspace; Obsidian opens again what was open.,Obsidian/orbit-notify/src/plugin.js:485
+both,orbit-notify,openIn,decided-by-program,"Discarded; a click opens the note in the current tab, Ctrl or ⌘ in a new one.",Obsidian/orbit-notify/src/plugin.js:484; wt/personal/Obsidian/orbit-personal/plugins/orbit-notify/src/plugin.js:284
 team,orbit-projects,openIn,remembered-instead,Carried over once as the place of the Projects view; Obsidian opens a view again where it was left.,Obsidian/orbit-projects/src/settings.js:14
 both,orbit-board,projectRoot,record-not-setting,"Read once by transfer; the subfolders are offered as projects (project.md, Settings: none).",Obsidian/orbit-board/src/view-options.js:117; wt/personal/Obsidian/orbit-personal/plugins/orbit-board/src/plugin.js:296
+team,orbit-sync,enabled,decided-by-program,"Old Git sync switch is not carried over; the takeover report says to turn on Git sync in Settings -> Sync.",Obsidian/orbit-sync/src/plugin.js:32

@@ -116,35 +116,27 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
         const target = join(root, to);
         signal.throwIfAborted();
         await link(source, target);
-        let linked = true;
-        const dropTarget = async (a?: Awaited<ReturnType<typeof inspect>>, b?: Awaited<ReturnType<typeof inspect>>) => {
-          if (!linked) return;
-          linked = false;
-          const targetStat = b === undefined ? await inspect(target).catch(() => null) : b;
-          if (!targetStat || targetStat.dev !== drive || !targetStat.isFile()) return;
-          const sourceStat = a === undefined ? await inspect(source).catch(() => null) : a;
-          if (targetStat.ino === ino || (sourceStat && targetStat.ino === sourceStat.ino && targetStat.nlink >= 2)) {
-            await unlink(target).catch(() => {});
+        const backOut = async () => {
+          const [a, b] = await Promise.all([inspect(source).catch(() => null), inspect(target).catch(() => null)]);
+          if (a && b && a.isFile() && b.isFile() && a.dev === drive && b.dev === drive && a.ino === ino && b.ino === ino && a.nlink >= 2 && b.nlink >= 2) {
+            try { await unlink(target); waiting++; return; } catch {}
           }
+          waiting++;
+          moved.push({ from, to });
         };
         try {
           const rulesIntact = await files.unchangedRules([from, to]);
           const [a, b] = await Promise.all([inspect(source), inspect(target)]);
-          if (!a || !b || a.dev !== drive || a.ino !== ino || b.ino !== ino || b.dev !== drive || a.nlink !== 2 || b.nlink !== 2 || !a.isFile() || !b.isFile()) {
-            await dropTarget(a, b);
-            waiting++;
-            continue;
-          }
-          if (!rulesIntact || opened(from) || signal.aborted) {
-            await dropTarget(a, b);
-            waiting++;
+          if (!rulesIntact || opened(from) || signal.aborted || !a || !b ||
+              a.dev !== drive || a.ino !== ino || b.ino !== ino || b.dev !== drive || a.nlink !== 2 || b.nlink !== 2 || !a.isFile() || !b.isFile()) {
+            await backOut();
             continue;
           }
           await unlink(source);
-          linked = false;
-        } catch (error) {
-          await dropTarget();
-          throw error;
+        } catch {
+          await backOut();
+          signal.throwIfAborted();
+          continue;
         }
         for (let i = 1; i < parts.length; i++) parents.add(parts.slice(0, i).join("/"));
       }
@@ -158,12 +150,10 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
     if (removed.length >= 200 || signal.aborted) break;
     try {
       if (!await upstream(dir + "/x", false)) continue;
-      const full = join(root, dir);
-      const entries = await readdir(full);
+      const full = join(root, dir), entries = await readdir(full);
       if (entries.length && entries.every(name => systems.has(name.toLowerCase()))) {
-        const rels = entries.map(name => dir + "/" + name);
-        const ignored = await repo.ignored(rels, { signal });
-        if (ignored.length === entries.length) {
+        const rels = entries.map(name => dir + "/" + name), ignored = new Set(await repo.ignored(rels, { signal }));
+        if (rels.every(rel => ignored.has(rel))) {
           for (const name of entries) {
             const item = join(full, name), info = await inspect(item);
             if (info?.isFile() && info.dev === drive && info.nlink === 1) await unlink(item);

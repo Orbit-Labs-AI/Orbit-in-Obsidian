@@ -173,16 +173,15 @@ export type LineWord =
       readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press; readonly sample?: Sample }[];
     };
 export type Line =
-  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
-  | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
+  /** One of several of a kind: an account, a device, an automation. */
+  | { readonly kind: "item"; readonly id: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly acts?: readonly Press[] }
   | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press }
   /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
   | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words; readonly says?: Words; readonly act?: Press; readonly or?: readonly Press[] }
   /** A heading; what follows stands in its box. */
   | { readonly kind: "section"; readonly id: string; readonly name: Words; readonly says?: Words; readonly scope?: "device" | "person" | "team" }
-  /** As a setting stands: its name, the full explanation, and its control at the right. */
-  | { readonly kind: "row"; readonly id: string; readonly name: Words; readonly what: Words; readonly control: LineWord; readonly note?: Words };
+  /** As a setting stands: its name, the full explanation, and at the right its control, or the button of what it does. A rule that nobody can change has none. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Words; readonly what: Words; readonly control?: LineWord; readonly note?: Words };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }
@@ -312,6 +311,7 @@ export type Says<T> =
 export interface Setting<T = any> extends Meta {
   readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
+  readonly unverified?: T;
   readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly private?: true; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];

@@ -46,6 +46,13 @@ const openMenu = async () => {
   await hand.until("views menu", () => document.querySelector(".orbit-menu"))
 }
 
+const openMore = async () => {
+  await hand.until("menu closed", () => !document.querySelector(".orbit-menu"))
+  await new Promise(done => setTimeout(done, 100))
+  await hand.clickOn(".orbit-page-more button")
+  await hand.until("More", () => document.querySelector(".orbit-menu"))
+}
+
 step("seed tasks, open board, save a filtered view via heading menu and Enter, verify board.list", async () => {
   await call("task.create", { title: "Print cover", priority: "high" })
   await call("task.create", { title: "Check binding", priority: "low" })
@@ -57,12 +64,14 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
   await openMenu()
   const menuText = await hand.run(() => document.querySelector(".orbit-menu")!.textContent!)
   assert.equal(/团队|共享|我的任务|Team|Shared|My tasks/i.test(menuText), false, `solo menu leaked team text: ${menuText}`)
+  await hand.key("Escape", "Escape", 27)
+  await openMore()
   await pressAny("save view", "保存视图", "Save view")
   await hand.until("save dialog", () => document.querySelector(".orbit-dialog input"))
   await hand.clickOn(".orbit-dialog input")
   await hand.type("Print pass")
   await hand.key(...ENTER)
-  await hand.until("heading updated", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print pass" && /^(Saved view|已保存的视图)$/.test(document.querySelector(".orbit-page-title .orbit-page-beside")?.textContent?.trim() ?? ""))
+  await hand.until("heading updated", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print pass")
 
   const listed = await call("board.list-views", {}) as { views: readonly { start: string; name: string }[] }
   const saved = listed.views.find(v => v.name === "Print pass")
@@ -74,18 +83,18 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
 step("edit layout, keep changes, Undo back, and rename", async () => {
   await pressAny("columns layout", "分列", "Columns")
   await hand.until("changed strip", () => /已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? ""))
-  await pressAny("keep changes", "存入", "Keep")
+  await pressAny("save changes", "保存修改", "Save changes")
   await hand.until("changes saved", () => !/已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? "") && Boolean(document.querySelector(".orbit-columns")))
   await pressAny("undo update", "撤销", "Undo")
   await hand.until("undone to list", () => Boolean(document.querySelector(".orbit-list")))
 
-  await openMenu()
+  await openMore()
   await pressAny("rename", "重命名", "Rename")
   await hand.until("rename dialog", () => document.querySelector(".orbit-dialog input"))
   await hand.run(() => { document.querySelector<HTMLInputElement>(".orbit-dialog input")!.select() })
   await hand.type("Print final")
   await hand.key(...ENTER)
-  await hand.until("renamed", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print final" && /^(Saved view|已保存的视图)$/.test(document.querySelector(".orbit-page-title .orbit-page-beside")?.textContent?.trim() ?? ""))
+  await hand.until("renamed", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print final")
 
   const listed = await call("board.list-views", {}) as { views: readonly { name: string }[] }
   assert.ok(listed.views.some(one => one.name === "Print final"))
@@ -129,7 +138,7 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
   await open()
   await hand.until("saved view survives relaunch", () => document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print final")
 
-  await openMenu()
+  await openMore()
   await pressAny("delete view", "删除视图", "Delete view")
   await hand.until("deleted back to all without confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() !== "Print final")
 

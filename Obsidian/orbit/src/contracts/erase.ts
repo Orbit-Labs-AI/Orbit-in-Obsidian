@@ -1,8 +1,9 @@
 import {
-  Refusal, collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, whole, writes,
-  type Context, type Speaker, type Act, type ActId, type By, type Key, type Language, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Words,
+  Refusal, collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, way, whole, writes,
+  type AnyCollection, type Context, type Speaker, type Act, type ActId, type By, type Json, type Key, type Language, type Look, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Watch, type Words,
 } from "../kernel/index.ts";
 import type { KeptVersions } from "./guard.ts";
+import { maintainers } from "./maintainers.ts";
 
 export const eraseLimits = {
   maxTargets: 500,
@@ -14,6 +15,9 @@ export const eraseLimits = {
 
 export const eraseScopes = ["private", "shared"] as const;
 export type EraseScope = typeof eraseScopes[number];
+
+export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads"] as const;
+export const canEraseShared = (of: string): boolean => (eraseSharedCollections as readonly string[]).includes(of);
 
 export const erasePlatforms = {
   "store.erase-private": "all",
@@ -104,7 +108,7 @@ export type ReviewedTarget = Of<typeof reviewedTarget>;
 
 const wordsShape = shape({ en: text(600), zh: text(600) });
 
-export const unreachableKinds = ["obsidian-sync", "git-history", "other-devices", "backups"] as const;
+export const unreachableKinds = ["obsidian-sync", "git-history", "git-unknown", "other-devices", "backups"] as const;
 export type UnreachableKind = typeof unreachableKinds[number];
 
 export interface EraseEnvironment {
@@ -113,7 +117,7 @@ export interface EraseEnvironment {
   readonly carrier: "git" | "obsidian-sync" | "folder" | "none";
   readonly gitBackup: boolean;
   readonly privateInBackup: boolean;
-  readonly privateWasTracked: boolean;
+  readonly privateWasTracked: boolean | "unknown";
   readonly otherDevices: boolean;
   readonly localOnly: boolean;
 }
@@ -127,6 +131,10 @@ export const unreachableWordings: Readonly<Record<UnreachableKind, Name>> = {
     en: "Orbit cannot remove older copies already saved in Git history or on GitHub.",
     zh: "Orbit 无法清除已进入 Git 历史或 GitHub 中的旧副本。",
   },
+  "git-unknown": {
+    en: "Orbit could not check whether Git history or GitHub still holds older copies.",
+    zh: "Orbit 无法确认 Git 历史或 GitHub 中是否仍保留旧副本。",
+  },
   "other-devices": {
     en: "Other devices keep their own copies until they come back online and sync.",
     zh: "其他设备在重新联网同步之前仍会保留各自的副本。",
@@ -137,7 +145,6 @@ export const unreachableWordings: Readonly<Record<UnreachableKind, Name>> = {
   },
 };
 
-/** Returns only the unreachable-place notices that actually apply to this erase scope and workspace setup. */
 export function unreachableLimits(env: EraseEnvironment): readonly { readonly kind: UnreachableKind; readonly says: Name }[] {
   const out: { readonly kind: UnreachableKind; readonly says: Name }[] = [];
   const leavesDevice = !env.localOnly && (env.scope === "shared" || env.workspace === "solo");
@@ -146,9 +153,11 @@ export function unreachableLimits(env: EraseEnvironment): readonly { readonly ki
   }
   const reachesGit = env.scope === "shared"
     ? (env.carrier === "git" || env.gitBackup)
-    : (env.privateInBackup || env.privateWasTracked);
+    : (env.privateInBackup || env.privateWasTracked === true);
   if (reachesGit) {
     out.push({ kind: "git-history", says: unreachableWordings["git-history"] });
+  } else if (env.scope === "private" && env.privateWasTracked === "unknown") {
+    out.push({ kind: "git-unknown", says: unreachableWordings["git-unknown"] });
   }
   if (leavesDevice && env.otherDevices && env.carrier !== "none") {
     out.push({ kind: "other-devices", says: unreachableWordings["other-devices"] });
@@ -172,6 +181,20 @@ const previewItem = shape({
 });
 export type PreviewItem = Of<typeof previewItem>;
 
+export const eraseStayingKinds = ["comments", "subtasks", "linked-tasks", "notes", "items"] as const;
+export type EraseStayingKind = typeof eraseStayingKinds[number];
+
+export const eraseStayingReasons = ["rights", "scope", "own"] as const;
+export type EraseStayingReason = typeof eraseStayingReasons[number];
+
+const stayingNotice = shape({
+  kind: one(eraseStayingKinds),
+  why: one(eraseStayingReasons),
+  count: whole(1, 1_000_000),
+  by: maybe(list(text(120), 50)),
+});
+export type EraseStayingNotice = Of<typeof stayingNotice>;
+
 export const eraseRefusals = {
   "mixed-scope": {
     en: "Erase private and shared items in separate steps.",
@@ -194,8 +217,8 @@ export const eraseRefusals = {
     zh: "请至少选择一项要彻底抹除的内容。",
   },
   "too-many": {
-    en: "Erase at most 500 items at once.",
-    zh: "一次最多彻底抹除 500 项内容。",
+    en: "At most 500 items can be erased at once. Erase comments in smaller batches first, then erase the item.",
+    zh: "一次最多彻底抹除 500 项内容。请先分批彻底抹除评论，再彻底抹除这项内容。",
   },
   "not-found": {
     en: "That scheduled erasure was already finished or canceled.",
@@ -240,7 +263,9 @@ export const previewErase = operation({
     items: list(previewItem, eraseLimits.maxTargets),
     attachments: whole(0, 100_000),
     localCopies: whole(0, 100_000),
-    limits: list(unreachableLimit, unreachableKinds.length),
+    limits: list(unreachableLimit, 4),
+    staying: maybe(list(stayingNotice, 100)),
+    stayingTargets: maybe(list(targetRef, 10_000)),
   }),
   refuses: {
     empty: eraseRefusals.empty,
@@ -251,10 +276,32 @@ export const previewErase = operation({
   example: { input: { targets: [{ of: "memory.entries", key: "memory:k7m2q9xd4p" }] } },
 });
 
+export const openErase = operation({
+  id: "store.open-erase",
+  inNotes: false,
+  feature: "store.erase-dialog",
+  does: "read",
+  agent: "never",
+  name: { en: "Open the erase confirmation", zh: "打开彻底删除确认" },
+  what: {
+    en: "Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.",
+    zh: "列出将被彻底删除的内容以及 Orbit 无法触及的位置，再由本人确认一次。本人确认前不会写入任何内容。",
+  },
+  input: shape({ item: text<Key>(400, { zh: "哪一条记录", en: "Which item" }) }),
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  refuses: {
+    "not-allowed": eraseRefusals["not-allowed"],
+    empty: eraseRefusals.empty,
+    "mixed-scope": eraseRefusals["mixed-scope"],
+    "too-many": eraseRefusals["too-many"],
+  },
+  example: { input: { item: "task:it12bhwxblp5xmmv" }, output: { shown: "here" } },
+});
+
 export const eraseNow = operation({
   id: "store.erase",
   inNotes: false,
-  feature: "store.erase-private",
+  feature: "store.erase-shared",
   does: "reach",
   agent: "never",
   name: { en: "Erase for good", zh: "彻底抹除" },
@@ -265,6 +312,7 @@ export const eraseNow = operation({
   input: shape({
     scope: one(eraseScopes, { en: "Private or shared log", zh: "私密日志或共享日志" }),
     targets: list(reviewedTarget, eraseLimits.maxTargets, { en: "Reviewed records with exact revisions", zh: "带精确版本的已核对记录" }),
+    staying: maybe(list(targetRef, 10_000, { en: "Dependent records shown as staying during preview", zh: "预览时已说明保留的关联记录" })),
   }),
   output: shape({
     act: text(100),
@@ -287,6 +335,47 @@ export const eraseNow = operation({
     ? "彻底抹除 " + targets.length + " 项内容"
     : "Erase " + (targets.length === 1 ? "1 item" : targets.length + " items") + " for good",
   example: { input: { scope: "private", targets: [{ of: "memory.entries", key: "memory:k7m2q9xd4p", revision: "rev" }] } },
+});
+
+export function isWatch(look: Look): look is Look & Watch {
+  const watch: Partial<Watch> = look;
+  return typeof watch.modules === "function" && typeof watch.items === "function";
+}
+
+export function fitsErase(about: Json | undefined, look: Look): boolean {
+  if (!about || typeof about !== "object" || Array.isArray(about) || typeof (about as Record<string, unknown>).item !== "string") return false;
+  if (look.by.agent || !isWatch(look)) return false;
+  const item = (about as { readonly item: string }).item, at = item.indexOf(":");
+  if (at <= 0) return false;
+  const prefix = item.slice(0, at);
+  let collection: AnyCollection | undefined;
+  const stopModules = look.modules(all => {
+    for (const part of all) for (const of of part.of.collections ?? []) {
+      if (of.place === "device") continue;
+      if (Object.values(of.key ?? {}).some(field => field.prefix === prefix)) collection = of;
+    }
+  });
+  stopModules();
+  if (!collection) return false;
+  const row = look.get(collection as never, item as never) as { readonly $?: { readonly private?: boolean; readonly made?: { readonly by?: { readonly person?: string } } } } | undefined;
+  if (!row?.$) return false;
+  if (row.$.private === true) return look.readPrivate();
+  if (!canEraseShared(collection.id)) return false;
+  if (row.$.made?.by?.person === look.by.person) return true;
+  let maintains = false;
+  const stopRoster = look.items(maintainers, ([item]) => { maintains = item?.code?.maintains(look.by.person) === true; });
+  stopRoster();
+  return maintains;
+}
+
+export const eraseMenu = way("menu", openErase, {
+  id: "store.erase-menu",
+  at: ["item", "alphaino.chat"],
+  group: "danger",
+  order: -1,
+  icon: "trash-2",
+  name: { zh: "彻底删除…", en: "Erase for good…" },
+  fits: fitsErase,
 });
 
 export const scheduleErase = operation({
@@ -484,9 +573,25 @@ export interface EraseDependentData {
   readonly of: string;
 }
 
+export interface EraseStayingDetail {
+  readonly of: string;
+  readonly key: string;
+  readonly kind: EraseStayingKind;
+  readonly by?: string | undefined;
+  readonly skipCount?: boolean | undefined;
+  readonly keep?: readonly TargetRef[] | undefined;
+}
+
+export interface EraseOwnStaying {
+  readonly kind: Exclude<EraseStayingKind, "comments">;
+  readonly count: number;
+}
+
 export interface EraseDependentResolver {
   dependents(keys: readonly string[]): Promise<readonly TargetRef[]> | readonly TargetRef[];
   attachments?(keys: readonly string[]): Promise<readonly string[]> | readonly string[];
+  describeStaying?(targets: readonly TargetRef[]): Promise<readonly EraseStayingDetail[]> | readonly EraseStayingDetail[];
+  staying?(keys: readonly string[], erasing: ReadonlySet<string>, allowPrivate?: boolean): Promise<readonly EraseOwnStaying[]> | readonly EraseOwnStaying[];
 }
 
 export const eraseDependents = point<EraseDependentData, EraseDependentResolver>({
@@ -505,27 +610,112 @@ export interface EraseDialogCopy {
   readonly tone: "danger";
 }
 
+function formatAuthors(names: readonly string[], lang: Language): string {
+  if (lang === "zh") return names.join("、");
+  if (names.length <= 1) return names[0] ?? "";
+  return names.slice(0, -1).join(", ") + " and " + names.at(-1);
+}
+
+function formatStayingNotice(entry: EraseStayingNotice): Name {
+  const { kind, why, count, by } = entry;
+  if (kind === "comments" && why === "rights") {
+    const authors = by?.filter(Boolean) ?? [];
+    if (authors.length > 0) {
+      return {
+        en: (count === 1 ? "1 comment" : count + " comments") + " by " + formatAuthors(authors, "en") + " cannot be erased by you and will stay.",
+        zh: formatAuthors(authors, "zh") + " 的 " + count + " 条评论你无权彻底抹除，将会保留。",
+      };
+    }
+    return {
+      en: (count === 1 ? "1 comment" : count + " comments") + " by others cannot be erased by you and will stay.",
+      zh: "他人的 " + count + " 条评论你无权彻底抹除，将会保留。",
+    };
+  }
+  if (kind === "comments" && why === "scope") {
+    return {
+      en: (count === 1 ? "1 comment" : count + " comments") + " in another privacy scope will stay; erase them separately.",
+      zh: "另有 " + count + " 条不同私密范围的评论将会保留，需单独彻底抹除。",
+    };
+  }
+  if (kind === "subtasks") {
+    return {
+      en: (count === 1 ? "1 subtask" : count + " subtasks") + " will stay.",
+      zh: count + " 项子任务将会保留。",
+    };
+  }
+  if (kind === "linked-tasks") {
+    return {
+      en: (count === 1 ? "1 linked task" : count + " linked tasks") + " will stay.",
+      zh: count + " 项关联任务将会保留。",
+    };
+  }
+  if (kind === "notes") {
+    return {
+      en: (count === 1 ? "1 linked note" : count + " linked notes") + " will stay.",
+      zh: count + " 篇关联笔记将会保留。",
+    };
+  }
+  if (why === "rights") {
+    return {
+      en: (count === 1 ? "1 dependent item" : count + " dependent items") + " cannot be erased by you and will stay.",
+      zh: count + " 项关联内容你无权彻底抹除，将会保留。",
+    };
+  }
+  if (why === "scope") {
+    return {
+      en: (count === 1 ? "1 dependent item" : count + " dependent items") + " in another privacy scope will stay; erase them separately.",
+      zh: "另有 " + count + " 项不同私密范围的关联内容将会保留，需单独彻底抹除。",
+    };
+  }
+  return {
+    en: (count === 1 ? "1 linked item" : count + " linked items") + " will stay.",
+    zh: count + " 项关联内容将会保留。",
+  };
+}
+
 export function eraseDialogCopy(
-  preview: Pick<Of<typeof previewErase.output>, "items" | "limits">,
+  preview: Pick<Of<typeof previewErase.output>, "items" | "limits" | "staying">,
   subject?: { readonly singular: Name; readonly plural: Name },
 ): EraseDialogCopy {
-  const count = preview.items.length;
+  const dependentComments = preview.items.filter(item => item.dependent && item.of === "comment.comments");
+  const visibleItems = preview.items.filter(item => !(item.dependent && (item.of === "comment.comments" || item.of === "comment.threads")));
+  const count = visibleItems.length;
+  const depCount = dependentComments.length;
   const noun = subject ?? {
     singular: { en: "item", zh: "项内容" },
     plural: { en: "items", zh: "项内容" },
   };
-  const title: Name = count === 1
-    ? { en: "Erase this " + noun.singular.en + " for good?", zh: "彻底抹除这 1 " + noun.singular.zh + "？" }
-    : { en: "Erase " + count + " " + noun.plural.en + " for good?", zh: "彻底抹除这 " + count + " " + noun.plural.zh + "？" };
+  const erasingComment = count > 0 && visibleItems.every(item => item.of === "comment.comments");
+  let title: Name;
+  if (depCount > 0 && erasingComment) {
+    const repliesEn = depCount === 1 ? "1 reply" : depCount + " replies";
+    title = count === 1
+      ? { en: "Erase this comment and " + repliesEn + " for good?", zh: "彻底抹除这条评论及 " + depCount + " 条回复？" }
+      : { en: "Erase " + count + " comments and " + repliesEn + " for good?", zh: "彻底抹除这 " + count + " 条评论及 " + depCount + " 条回复？" };
+  } else if (depCount > 0) {
+    const commentsEn = depCount === 1 ? "1 comment" : depCount + " comments";
+    title = count === 1
+      ? { en: "Erase this " + noun.singular.en + " and " + commentsEn + " for good?", zh: "彻底抹除这 1 " + noun.singular.zh + "及 " + depCount + " 条评论？" }
+      : { en: "Erase " + count + " " + noun.plural.en + " and " + commentsEn + " for good?", zh: "彻底抹除这 " + count + " " + noun.plural.zh + "及 " + depCount + " 条评论？" };
+  } else {
+    title = count === 1
+      ? { en: "Erase this " + noun.singular.en + " for good?", zh: "彻底抹除这 1 " + noun.singular.zh + "？" }
+      : { en: "Erase " + count + " " + noun.plural.en + " for good?", zh: "彻底抹除这 " + count + " " + noun.plural.zh + "？" };
+  }
   const base: Name = {
-    en: "Its words will be removed from Orbit’s own files on this device and cannot be undone.",
-    zh: "这些文字会从这台设备的 Orbit 文件中清除，且无法撤销。",
+    en: "Unlike Delete, which moves it to the trash and can be undone, erasing removes these words from Orbit’s own files on this device and cannot be undone.",
+    zh: "与“删除”不同：删除会把它移到回收站，之后还能恢复；彻底抹除会从这台设备的 Orbit 文件中清除这些文字，且无法撤销。",
   };
-  const join = (lang: Language) => [base[lang], ...preview.limits.map(limit => limit.says[lang])].join(lang === "zh" ? "" : " ");
+  const stayingLines = (preview.staying ?? []).map(formatStayingNotice);
+  const join = (lang: Language) => [
+    base[lang],
+    ...stayingLines.map(line => line[lang]),
+    ...preview.limits.map(limit => limit.says[lang]),
+  ].join(lang === "zh" ? "" : " ");
   return {
     title,
     says: { en: join("en"), zh: join("zh") },
-    items: preview.items.map(item => item.label),
+    items: visibleItems.map(item => item.label),
     actionLabel: { en: "Erase for good", zh: "彻底抹除" },
     tone: "danger",
   };

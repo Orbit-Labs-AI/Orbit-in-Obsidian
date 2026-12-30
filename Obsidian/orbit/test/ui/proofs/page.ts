@@ -5,6 +5,16 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const pages: readonly Proof[] = [
+  { name: "in a pane that is hardly wider than what one can read, a list and columns begin and end at the same place", async run({ screen }) {
+    await screen.size(1300, 700);
+    await screen.run(() => {
+      const { createElement: e, Page } = orbit;
+      for (const wide of [false, true]) orbit.stand(`page-${wide}`, () => e(Page, { title: ["全部任务", "All tasks"], wide, act: { label: ["新建", "New"], onPress: () => {} } }), "width:1056px;height:200px");
+    });
+    await screen.rest(60);
+    const [list, columns] = await screen.run(() => [...document.querySelectorAll(".orbit-page-bar")].map(bar => { const { left, right } = bar.getBoundingClientRect(); return [left, right]; }));
+    assert.deepEqual(list, columns);
+  } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");
@@ -104,6 +114,28 @@ export const pages: readonly Proof[] = [
       document.body.style.removeProperty("--view-bottom-spacing");
     });
   } },
+  { name: "the tools of a page rest as signs, say their names to a pointer at once and to the keyboard, and nothing moves meanwhile", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, state } = orbit, query = state(""), tool = (id: string, zh: string, en: string, icon: string, count?: number) => ({ id, label: [zh, en] as const, icon, ...count !== undefined && { count }, onPress: () => {} });
+      orbit.stand("tools", () => e(Page, { title: ["看板", "Board"], find: { label: ["搜索", "Search"], value: query }, tools: [tool("filter", "筛选", "Filter", "list-filter"), tool("display", "显示", "Display", "sliders-horizontal"), tool("inbox", "收件箱", "Inbox", "inbox", 3)], act: { label: ["新建", "New"], icon: "plus", tone: "main", onPress: () => {} } }), "width:900px;height:300px");
+    });
+    await screen.rest();
+    const wide = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-tool > button, .orbit-page-actions > .orbit-button, .orbit-page-title")].map(one => { const { left, width } = one.getBoundingClientRect(); return [Math.round(left), Math.round(width)]; }));
+    const said = () => screen.run(() => [...document.querySelectorAll(".orbit-layer:not([data-leaving])")].map(one => one.textContent));
+    const rest = await wide();
+    assert.equal(rest.length, 5);
+    assert.ok(rest.slice(1, 3).every(([, width]) => width! <= 32), `a tool is no wider than its sign: ${JSON.stringify(rest)}`);
+    await screen.move(await screen.at("[data-tool=display] button"));
+    await screen.rest(220);
+    assert.deepEqual([await said(), await wide()], [["显示"], rest]);
+    await screen.move({ x: 5, y: 290 });
+    await screen.rest(60);
+    await screen.run(() => document.querySelector<HTMLElement>("[data-tool=filter] button")!.focus());
+    await screen.key("Tab");
+    await screen.rest(60);
+    assert.deepEqual([await said(), await wide()], [["显示"], rest]);
+    await screen.run(() => (document.activeElement as HTMLElement).blur());
+  } },
   { name: "in a narrow place the search keeps its words through closing and opening again, Escape empties it before it closes, and what stands beside it stays where it was", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");
@@ -121,11 +153,11 @@ export const pages: readonly Proof[] = [
         place.style.inlineSize = `${width}px`;
         document.fonts.dispatchEvent(new Event("loadingdone"));
         const step = Number(top.dataset.fold);
-        if (step >= 1 && step <= 4) return step;
+        if (step >= 1 && step <= 3) return step;
       }
       return 0;
     });
-    assert.ok(fold >= 1 && fold <= 4, `the search stands as a magnifier at some width, not at fold ${fold}`);
+    assert.ok(fold >= 1 && fold <= 3, `the search stands as a magnifier at some width, not at fold ${fold}`);
     const state = () => screen.run(() => {
       const top = document.querySelector<HTMLElement>(".orbit-page-top")!, input = top.querySelector<HTMLInputElement>(".orbit-page-find input")!, chip = top.querySelector<HTMLElement>(".orbit-page-searched .orbit-filter-chip-words");
       return {
