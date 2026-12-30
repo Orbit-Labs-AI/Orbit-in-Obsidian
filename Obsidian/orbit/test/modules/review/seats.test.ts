@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { listWaiting } from "../../../src/contracts/inbox.ts";
 import {
-  approveReview, checkReview, evaluateReview, matchSeats, reopenReview, reviseReview, reviews, sendBackReview, submitReview, updateReview, versionOf,
-  type Review, type ReviewDecision, type ReviewRequest,
+  approveReview, checkReview, evaluateReview, giveBackReview, listReviews, matchSeats, reopenReview, reviseReview, reviews, sendBackReview, submitReview, updateReview, versionOf,
+  type Review, type ReviewDecision, type ReviewRequest, type ReviewSeat,
 } from "../../../src/contracts/review.ts";
 import { updateSettings, type Stamp } from "../../../src/kernel/index.ts";
 import { mayChangeReview } from "../../../src/modules/review/rule.ts";
+import { seatsSentence } from "../../../src/modules/review/told.ts";
 import { teamDesk } from "./crew.ts";
 
 const plan = "Notes/Plan.md", other = "Notes/Two.md", third = "Notes/Three.md";
@@ -113,7 +115,7 @@ test("a seat by group follows the group and somebody who left fills no waiting s
   await assert.rejects(world.finish(a.orbit.me.call(submitReview, { path: other, seats: [{ role: "QA", count: 1 }] })), { code: "seat-empty" });
 });
 
-test("a changed text asks every seat again, and sending back begins the next round with the same seats", { tags: ["review.changed", "review.revised", "review.approve", "review.what-counts"] }, async t => {
+test("a changed text asks every seat again, and sending back begins the next round with the same seats", { tags: ["review.revised", "review.approve", "review.what-counts"] }, async t => {
   const { world, a, check } = await seating(t);
   const seats = [{ role: "Development", count: 1, people: ["bob"] }, { role: "Maintenance", count: 1, people: ["carol"] }];
   const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats }))).out;
@@ -242,4 +244,187 @@ test("maintainers fill a maintainer seat only when they are not the submitter, a
   now = await check(a.orbit);
   assert.equal(now.state, "approved");
   assert.deepEqual(now.seats.map(one => one.filled), [["keeper"], ["bob"]]);
+});
+
+test("a group or maintainer seat review can be sent back and revised, reopened after approval, and a group reviewer can give it back", { tags: ["review.several", "review.revised", "review.reopen", "review.give-back"] }, async t => {
+  await t.test("group seat send-back then revise", async t => {
+    const { world, a, members, check } = await seating(t, 705);
+    group(members, "carol", ["qa"]);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+    const out = (await world.finish(a.orbit.as({ person: "carol" }, "window").call(sendBackReview, { path: plan, version: sent.version, reason: "Fix QA" }, { press: a.orbit.press() }))).out;
+    assert.equal(out.state, "sent-back");
+    assert.equal((await check(a.orbit)).state, "sent-back");
+    const revised = (await world.finish(a.orbit.me.call(reviseReview, { path: plan }, { press: a.orbit.press() }))).out;
+    assert.equal(revised.round, 2);
+    assert.equal(revised.state, "revised");
+    assert.equal((await check(a.orbit)).state, "revised");
+  });
+  await t.test("maintainer seat send-back then revise", async t => {
+    const { world, a, check } = await seating(t, 706);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Maintenance", count: 1, maintainers: true }] }))).out;
+    const out = (await world.finish(a.orbit.as({ person: "keeper" }, "window").call(sendBackReview, { path: plan, version: sent.version, reason: "Fix M" }, { press: a.orbit.press() }))).out;
+    assert.equal(out.state, "sent-back");
+    assert.equal((await check(a.orbit)).state, "sent-back");
+    const revised = (await world.finish(a.orbit.me.call(reviseReview, { path: plan }, { press: a.orbit.press() }))).out;
+    assert.equal(revised.round, 2);
+    assert.equal(revised.state, "revised");
+  });
+  await t.test("group seat reopen after approval", async t => {
+    const { world, a, members, check } = await seating(t, 707);
+    group(members, "carol", ["qa"]);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+    const approved = (await world.finish(a.orbit.as({ person: "carol" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }))).out;
+    assert.equal(approved.state, "approved");
+    assert.equal((await check(a.orbit)).approved, true);
+    const reopened = (await world.finish(a.orbit.me.call(reopenReview, { path: plan }, { press: a.orbit.press() }))).out;
+    assert.equal(reopened.state, "waiting");
+    assert.equal(reopened.round, 2);
+    assert.equal((await check(a.orbit)).state, "waiting");
+  });
+  await t.test("maintainer seat reopen after approval", async t => {
+    const { world, a, check } = await seating(t, 708);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Maintenance", count: 1, maintainers: true }] }))).out;
+    const approved = (await world.finish(a.orbit.as({ person: "keeper" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }))).out;
+    assert.equal(approved.state, "approved");
+    assert.equal((await check(a.orbit)).approved, true);
+    const reopened = (await world.finish(a.orbit.me.call(reopenReview, { path: plan }, { press: a.orbit.press() }))).out;
+    assert.equal(reopened.state, "waiting");
+    assert.equal(reopened.round, 2);
+    assert.equal((await check(a.orbit)).state, "waiting");
+  });
+  await t.test("group seat give-back releases the reviewer", async t => {
+    const { world, a, members, check } = await seating(t, 709);
+    group(members, "carol", ["qa"]);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+    const gave = (await world.finish(a.orbit.as({ person: "carol" }, "window").call(giveBackReview, { path: plan, note: "On holiday" }, { press: a.orbit.press() }))).out;
+    assert.equal(gave.state, "waiting");
+    const now = await check(a.orbit);
+    assert.equal(now.turn.includes("carol"), false);
+    assert.deepEqual(now.seats[0]!.waiting, []);
+  });
+});
+
+test("give-back releases a named-seat or group-seat reviewer from turn, waiting seats and the inbox", { tags: ["review.several", "review.give-back"] }, async t => {
+  for (const [seed, groupSeat] of [[710, false], [711, true]] as const) {
+    const { world, a, members, check } = await seating(t, seed);
+    if (groupSeat) { group(members, "bob", ["qa"]); group(members, "carol", ["qa"]); }
+    const seats = groupSeat ? [{ role: "QA", count: 1, group: "qa" }] : [{ role: "Development", count: 1, people: ["bob", "carol"] }];
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats }))).out;
+    await world.finish(a.orbit.part("inbox").start());
+    assert.equal((await world.finish(a.orbit.as({ person: "bob" }, "window").call(listWaiting, {}))).out.entries.some(one => one.item === sent.review), true);
+    await world.finish(a.orbit.as({ person: "bob" }, "window").call(giveBackReview, { path: plan, note: "Away" }, { press: a.orbit.press() }));
+    const bob = await check(a.orbit, "bob");
+    assert.equal(bob.turn.includes("bob"), false);
+    assert.equal(bob.seats.some(seat => seat.waiting.includes("bob")), false);
+    assert.equal(bob.seats.some(seat => seat.filled.includes("bob")), false);
+    assert.equal(bob.can.includes("approve"), false);
+    assert.equal(bob.can.includes("send-back"), false);
+    const inbox = (await world.finish(a.orbit.as({ person: "bob" }, "window").call(listWaiting, {}))).out;
+    assert.equal(inbox.entries.some(one => one.item === sent.review), false);
+    const listed = (await world.finish(a.orbit.as({ person: "bob" }, "window").call(listReviews, { person: "bob" }))).out;
+    assert.equal(listed.reviews.some(one => one.review === sent.review), false);
+  }
+});
+
+test("a departed member's approval fills no seat and approves nothing, in pure evaluation and with the roster", { tags: ["review.several", "review.people-decide"] }, async t => {
+  const seat = { id: "s1", role: "Dev", count: 1, people: ["bob", "carol"] };
+  const req: ReviewRequest = { id: "r1", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "alice", agent: null, at: "2026-12-30T01:00:00.000Z" };
+  const dec: ReviewDecision = { id: "d1", round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by: "carol", at: "2026-12-30T02:00:00.000Z", supersedes: [] };
+  const ev = evaluateReview({ requests: [req], decisions: [dec], seats: [seat] }, "v1", {
+    team: { asked: [], enough: "one", asker: "alice", author: "alice", seats: [seat], left: person => person === "carol", qualified: one => one.people },
+  });
+  assert.equal(ev.state, "waiting");
+  assert.deepEqual(ev.seats[0]?.filled, []);
+  await t.test("roster named seat", async t => {
+    const { world, a, members, check } = await seating(t, 712);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob", "carol"] }] }))).out;
+    await world.finish(a.orbit.as({ person: "carol" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }));
+    assert.equal((await check(a.orbit)).approved, true);
+    members.find(one => one.key === "carol")!.left = true;
+    const after = await check(a.orbit);
+    assert.equal(after.state, "waiting");
+    assert.equal(after.approved, false);
+    assert.equal(after.seats[0]!.filled.includes("carol"), false);
+    assert.equal(after.seats[0]!.waiting.includes("carol"), false);
+  });
+  await t.test("roster group seat", async t => {
+    const { world, a, members, check } = await seating(t, 713);
+    group(members, "carol", ["qa"]);
+    const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+    await world.finish(a.orbit.as({ person: "carol" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }));
+    assert.equal((await check(a.orbit)).approved, true);
+    members.find(one => one.key === "carol")!.left = true;
+    const after = await check(a.orbit);
+    assert.equal(after.state, "waiting");
+    assert.equal(after.approved, false);
+    assert.equal(after.seats[0]!.filled.includes("carol"), false);
+    assert.equal(after.seats[0]!.waiting.includes("carol"), false);
+  });
+});
+
+test("a maintainer re-submitting on a running round leaves every round author out of reviewer seats", { tags: ["review.several", "review.people-decide"] }, async t => {
+  const { world, a, openDevice, meet, members, check } = await seating(t, 714);
+  group(members, "alice", ["qa"]);
+  group(members, "carol", ["qa"]);
+  const keeper = await openDevice("keeper", { [plan]: "# Plan\nDraft.\n" });
+  keeper.orbit.setRole("maintainer");
+  await meet(a, keeper);
+  const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "QA", count: 1, group: "qa" }] }))).out;
+  await meet(a, keeper);
+  await assert.rejects(world.finish(a.orbit.me.call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() })), { code: "self-review" });
+  world.now += 60_000;
+  await world.finish(keeper.orbit.me.call(submitReview, { path: plan, note: "Maintainer nudge" }, { press: keeper.orbit.press() }));
+  await meet(a, keeper);
+  const now = await check(a.orbit);
+  assert.equal(now.turn.includes("alice"), false);
+  assert.deepEqual(now.turn, ["carol"]);
+  await assert.rejects(world.finish(a.orbit.me.call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() })), { code: "self-review" });
+  assert.equal((await check(a.orbit)).approved, false);
+});
+
+test("approve and send-back outputs report the same seat state as review.check", { tags: ["review.several", "review.approve"] }, async t => {
+  const { world, a, check } = await seating(t, 715);
+  const sent = (await world.finish(a.orbit.me.call(submitReview, { path: plan, seats: [{ role: "Dev", count: 1, people: ["bob"] }, { role: "Maint", count: 1, people: ["carol"] }] }))).out;
+  const first = (await world.finish(a.orbit.as({ person: "bob" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }))).out;
+  assert.equal(first.state, "waiting");
+  assert.equal((await check(a.orbit)).state, "waiting");
+  const second = (await world.finish(a.orbit.as({ person: "carol" }, "window").call(approveReview, { path: plan, version: sent.version }, { press: a.orbit.press() }))).out;
+  assert.equal(second.state, "approved");
+  assert.equal((await check(a.orbit)).state, "approved");
+  const otherSent = (await world.finish(a.orbit.me.call(submitReview, { path: other, seats: [{ role: "Dev", count: 1, people: ["bob"] }, { role: "Maint", count: 1, people: ["carol"] }] }))).out;
+  const back = (await world.finish(a.orbit.as({ person: "bob" }, "window").call(sendBackReview, { path: other, version: otherSent.version, reason: "Fix" }, { press: a.orbit.press() }))).out;
+  assert.equal(back.state, "sent-back");
+  assert.equal((await check(a.orbit, undefined, other)).state, "sent-back");
+});
+
+test("the store rule refuses seat edits after an answer on a maintainer or group seat", { tags: ["review.several", "review.people-decide"] }, () => {
+  const st = (person: string): Stamp => ({ act: "a.1", n: 1, by: { person }, device: person }) as Stamp;
+  const act = (person: string): AccessActor => ({ person, device: person, maintains: false, solo: false, now: 1000, restores: false });
+  const ask: ReviewRequest = { id: "r1", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "alice", agent: null, at: "2026-12-29T01:00:00.000Z" };
+  const dec = (by: string, id: string): ReviewDecision => ({ id, round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by, at: "2026-12-29T02:00:00.000Z", supersedes: [] });
+  const row = (seats: readonly ReviewSeat[], decisions: readonly ReviewDecision[]) => ({
+    review: "review:1", file: "file:1", requests: [ask], decisions, asked: [], enough: "one", seats, rule: "seats-v1", due: null,
+    $: { of: reviews.id, revision: "r1", made: st("alice"), last: st("alice"), private: false, open: [] },
+  }) as unknown as Review;
+  const change = (before: Review, field: "seats", next: readonly never[], history: Record<string, Stamp>) => ({
+    key: before.review, is: "change", field, old: before[field], new: next, before,
+    wrote: (f: keyof typeof reviews.fields, m?: string) => history[m ? f + ":" + m : f] ?? (f === "requests" && m === "r1" ? st("alice") : null), other: () => null,
+  }) as unknown as RecordChange<typeof reviews>;
+  const keeperSeat = row([{ id: "m", role: "M", count: 1, people: [], maintainers: true }], [dec("keeper", "d-keeper")]);
+  const keeperEdit = mayChangeReview(change(keeperSeat, "seats", [{ id: "m", role: "M", count: 1, people: ["bob"] }] as never, { ["decisions:d-keeper"]: st("keeper") }), act("alice"));
+  assert.equal(keeperEdit.yes, false);
+  assert.equal(keeperEdit.yes ? null : keeperEdit.code, "answered");
+  const groupSeat = row([{ id: "q", role: "QA", count: 1, people: [], group: "qa" }], [dec("carol", "d-carol")]);
+  const groupEdit = mayChangeReview(change(groupSeat, "seats", [{ id: "q", role: "QA", count: 1, people: ["bob"] }] as never, { ["decisions:d-carol"]: st("carol") }), act("alice"));
+  assert.equal(groupEdit.yes, false);
+  assert.equal(groupEdit.yes ? null : groupEdit.code, "answered");
+});
+
+test("seats sentence shows absent approvals for partial multi-person seats in English and Chinese", { tags: ["review.several", "review.line"] }, () => {
+  const looker = { me: "alice", nameOf: (person: string) => ({ zh: person, en: person[0]!.toUpperCase() + person.slice(1) }) };
+  assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 2, filled: ["bob"], waiting: ["carol"] }], looker), { zh: "Dev 1/2：bob 已通过；等待 carol", en: "Dev 1/2: approved by Bob; waiting for Carol" });
+  assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 2, filled: ["bob"], waiting: [] }], looker), { zh: "Dev 1/2：bob 已通过", en: "Dev 1/2: approved by Bob" });
+  assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 1, filled: ["bob"], waiting: [] }], looker), { zh: "Dev：bob 已通过", en: "Dev: approved by Bob" });
+  assert.deepEqual(seatsSentence([{ id: "dev", role: "Dev", count: 1, filled: [], waiting: ["bob", "carol"] }], looker), { zh: "Dev：等待 bob、carol", en: "Dev: waiting for Bob and Carol" });
+  assert.equal(seatsSentence([], looker), null);
 });

@@ -2,7 +2,7 @@ import { reviewLimits, reviewModule, reviews, type Enough, type Review, type Rev
 import { localRights } from "../../contracts/access.ts";
 import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
 import type { Prepared, Reviews } from "./read.ts";
-import { askerOf, type Held } from "./rights.ts";
+import type { Held } from "./rights.ts";
 import { createReview, entryId, filed, momentOf, prepare, refuse, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
@@ -35,7 +35,7 @@ function apply(tx: Tx, rows: readonly Review[], target: Review, plan: Plan, entr
 
 export function asking(context: Context, reads: Reviews): Pick<Ops, "submitReview" | "reviseReview" | "reopenReview" | "giveBackReview" | "updateReview" | "withdrawReview"> {
   const look = async (input: TargetInput, eye: Eye, needed = true) => reads.prepare(await prepare(input, eye, await reads.register(), reads.vault, needed), eye);
-  const seatsOf = (wanted: readonly ReviewSeatAsk[], author: string): readonly ReviewSeat[] => {
+  const seatsOf = (wanted: readonly ReviewSeatAsk[], authors: ReadonlySet<string>): readonly ReviewSeat[] => {
     if (reads.solo) refuse("seats-solo");
     if (wanted.length > reviewLimits.seats) refuse("too-many");
     const { reviewers } = reads, result: ReviewSeat[] = [], taken = new Set<string>();
@@ -43,7 +43,7 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       const role = seat.role.trim();
       if (!role) refuse("seat-role");
       const people = reviewers.people(seat.people ?? []);
-      if (people.includes(author)) refuse("self-review");
+      if (people.some(one => authors.has(one))) refuse("self-review");
       const group = seat.group?.trim() || undefined;
       if (group) {
         if (reviewers.groups() === undefined) refuse("members-unavailable");
@@ -86,10 +86,12 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
     };
     const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
     if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
-    const authorOfRound = askerOf({ requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [] })?.by ?? tx.by.person;
+    const authorsOfRound = new Set(entry && now && entry.round !== now.round ? [] : now?.authors ?? []);
+    if (entry && entry.kind !== "give-back") authorsOfRound.add(entry.by);
+    if (!authorsOfRound.size) authorsOfRound.add(tx.by.person);
     const plan: Plan = solo ? { asked: [], enough: "one", due: null, seats: [], rule: "flat-one" } : (() => {
       const { reviewers } = reads;
-      const wanted = changes.seats !== undefined && changes.seats.length > 0 ? seatsOf(changes.seats, authorOfRound) : previous?.seats ?? [];
+      const wanted = changes.seats !== undefined && changes.seats.length > 0 ? seatsOf(changes.seats, authorsOfRound) : previous?.seats ?? [];
       const names = changes.add ?? [];
       if (kind === "submit" && !names.length && !wanted.length) refuse("nobody-asked");
       const added = reviewers.people(names);
@@ -97,8 +99,8 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       const asked = [...new Set([...kept, ...added])];
       if (!wanted.length && kind !== "give-back" && kind !== "withdraw" && !asked.length) refuse("nobody-asked");
       if (asked.length > reviewLimits.people) refuse("too-many");
-      if (added.includes(authorOfRound)) refuse("self-review");
-      if (!wanted.length && kind !== "give-back" && kind !== "withdraw" && kind !== "revise" && asked.length > 0 && asked.filter(id => id !== authorOfRound).length === 0) refuse("self-review");
+      if (added.some(one => authorsOfRound.has(one))) refuse("self-review");
+      if (!wanted.length && kind !== "give-back" && kind !== "withdraw" && kind !== "revise" && asked.length > 0 && asked.every(id => authorsOfRound.has(id))) refuse("self-review");
       const enough = reviewers.enough(changes.enough, previous?.enough);
       const rule: ReviewRule = wanted.length ? "seats-v1" : enough === "every" ? "flat-every" : "flat-one";
       return { asked, enough, due: reviewers.day(changes.due, previous?.due ?? null), seats: wanted, rule };

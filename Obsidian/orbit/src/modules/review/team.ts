@@ -49,11 +49,11 @@ export class Reviewers {
     const result = new Set<string>();
     for (const id of seat.people) {
       const found = members.find(one => one.key === id || one.ids.includes(id));
-      if (found) result.add(found.key);
+      if (found && !found.left) result.add(found.key);
     }
     const group = seat.group ? this.group(seat.group) : undefined;
-    if (group) for (const one of group.members) { const found = members.find(member => member.key === one || member.ids.includes(one)); if (found) result.add(found.key); }
-    if (seat.maintainers) for (const one of members) if (one.maintains === true || this.#extras.maintains?.(one.key) === true) result.add(one.key);
+    if (group) for (const one of group.members) { const found = members.find(member => member.key === one || member.ids.includes(one)); if (found && !found.left) result.add(found.key); }
+    if (seat.maintainers) for (const one of members) if (!one.left && (one.maintains === true || this.#extras.maintains?.(one.key) === true)) result.add(one.key);
     return [...result];
   }
   maintains(person: string): boolean {

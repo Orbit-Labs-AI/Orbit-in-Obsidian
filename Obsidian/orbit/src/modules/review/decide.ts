@@ -51,9 +51,9 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     if (reads.solo && !local.solo) refuse("not-yours");
     const team = reads.solo || !now ? undefined : reads.reviewers.team(now.held);
     const actor = { person: tx.by.person, solo: local.solo, maintains: local.maintains, writes: !reads.solo || local.solo, ...tx.by.agent && { agent: tx.by.agent } };
-    const author = team?.author ?? team?.asker ?? null, can = mayDo(actor, now, author);
+    const author = team?.author ?? team?.asker ?? null, authors = new Set(now?.authors ?? (author !== null ? [author] : [])), can = mayDo(actor, now, author);
     if (!can.includes(kind)) {
-      if (!local.solo && (kind === "approve" || kind === "send-back") && now && author !== null && author === tx.by.person) refuse("self-review");
+      if (!local.solo && (kind === "approve" || kind === "send-back") && now && authors.has(tx.by.person)) refuse("self-review");
       const own = now?.people.find(one => one.person === tx.by.person);
       if (kind === "approve" && (reads.solo ? now?.state === "approved" && now.approvedVersion !== null : own?.is === "approved" && Boolean(own.decision?.version))) refuse("already-approved");
       refuse("not-asked");
@@ -75,7 +75,11 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     const key = existing?.review ?? createReview(tx, file, { requests: [], decisions: [entry], rule: "flat-one" }, seen.private);
     if (existing) tx.change(reviews, key, { decisions: { add: [entry] } });
     keepText(tx, file, seen.note, seen.private);
-    const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version, { ...team && { team }, holds: seen.holds });
+    const { state } = evaluateReview(
+      { requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry], ...(now ? { seats: now.held.seats, rule: now.held.rule } : {}) },
+      version,
+      { ...team && { team }, holds: seen.holds },
+    );
     return { review: key, file, round, state, version };
   };
 

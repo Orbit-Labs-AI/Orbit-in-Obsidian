@@ -1,12 +1,12 @@
 import {
-  evaluateReview, reviewRefusals, reviewRights, reviews, reviewTexts,
+  evaluateReview, reviewRefusals, reviewRights, roundAuthors, reviews, reviewTexts,
   type Review, type ReviewAction, type ReviewDecision, type ReviewRequest,
 } from "../../contracts/review.ts";
 import type { Actor as AccessActor, MayChange } from "../../contracts/access.ts";
 import type { FieldOf, Look, May, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, type Who } from "../../shared/held.ts";
-import { askerOf, heldOf, mayDo, teamOf } from "./rights.ts";
+import { askerOf, heldOf, mayDo, recordQualified, teamOf } from "./rights.ts";
 
 const yes: May = { yes: true };
 const no = (code: string, zh: string, en: string): May => ({ yes: false, code, says: { zh, en } });
@@ -36,12 +36,12 @@ const requestAction = (kind: ReviewRequest["kind"]): ReviewAction =>
 
 function standingFor(rows: readonly Review[], look: Pick<Look, "wrote">, by: AccessActor, who: Who) {
   const held = heldOf(rows, look, who, by.solo);
-  const team = by.solo ? undefined : teamOf(held);
+  const team = by.solo ? undefined : teamOf(held, undefined, recordQualified(held, by.person));
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
-  const asker = team ? team.asker : askerOf(held)?.by || null;
+  const asker = team ? team.asker : askerOf(held)?.by || null, authors = new Set(evaluation.authors);
   const can = (version: ReviewRequest["version"] | null) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
-  return { held, evaluation, asker, can };
+  return { held, evaluation, asker, authors, can };
 }
 
 function decisionEntryAllowed(entry: ReviewDecision, by: AccessActor, who: Who): boolean {
@@ -109,7 +109,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       return peer ? peer.wrote(field as FieldOf<typeof reviews>, member) : key === before.review ? wrote(field as FieldOf<typeof reviews>, member) : null;
     },
   };
-  const { held, evaluation, asker, can } = standingFor(rows, look, by, who);
+  const { held, evaluation, authors, can } = standingFor(rows, look, by, who);
 
   if (change.field === "file") {
     if (change.old === null && change.new !== null) return yes;
@@ -137,7 +137,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       touched++;
       if (!decisionEntryAllowed(next, by, who)) return personOnly;
       if (!by.solo) {
-        if (asker === by.person) return selfReview;
+        if (authors.has(by.person)) return selfReview;
         if (evaluation.state === "withdrawn") return notAsked;
         if (held.seats.length > 0) {
           const fitsSeat = held.seats.some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person) || seat.group !== undefined || seat.maintainers === true);
@@ -187,7 +187,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     return askerOf({ requests: ownHeld.requests, decisions: ownHeld.decisions })?.by === by.person
       && ownHeld.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === by.person);
   });
-  const isUpdater = by.solo || by.maintains || asker === by.person || ownRow;
+  const isUpdater = by.solo || by.maintains || authors.has(by.person) || ownRow;
   const rowKeys = new Set<string>(rows.map(row => row.review));
   const batchRequests = change.batch
     ? change.batch.flatMap(item => item.in !== reviews.id || !rowKeys.has(item.id) ? [] : Object.entries(item.set)
@@ -198,17 +198,18 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   const priorIds = new Set(priorRequests.map(one => one.id));
   const newRequests = [...new Map(batchRequests.map(one => [one.id, one])).values()].filter(one => !priorIds.has(one.id));
   const afterRequests = [...new Map([...priorRequests, ...batchRequests].map(one => [one.id, one])).values()];
+  const afterRound = Math.max(evaluation.round, ...afterRequests.map(one => one.round));
   const opensOwnRound = !by.solo && newRequests.length > 0
     && newRequests.some(one => one.kind === "submit" || one.kind === "reopen" || one.kind === "revise")
     && newRequests.every(one => requestEntryAllowed(one, by, who, can(one.version)))
-    && askerOf({ requests: afterRequests, decisions: held.decisions })?.by === by.person;
-  const canUpdateRound = isUpdater || opensOwnRound;
+    && roundAuthors(afterRequests, afterRound).includes(by.person);
+  const nextAuthors = opensOwnRound ? new Set(roundAuthors(afterRequests, afterRound)) : new Set(authors), canUpdateRound = isUpdater || opensOwnRound;
 
   if (change.field === "seats" || change.field === "rule") {
     if (!canUpdateRound) return notAllowed;
     if (change.field === "seats") {
       if (evaluation.people.some(one => one.decision !== null)) return answeredRefusal;
-      if (!by.solo && asker !== null && (change.new ?? []).some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person))) return selfReview;
+      if (!by.solo && (change.new ?? []).some(seat => seat.people.some(one => nextAuthors.has(one) || nextAuthors.has(who(one, { device: by.device }) ?? "")))) return selfReview;
     }
     return yes;
   }
@@ -231,8 +232,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       const entry = evaluation.people.find(one => one.person === person);
       if (entry?.decision !== null && entry?.decision !== undefined) return answeredRefusal;
     }
-    const nextAsker = opensOwnRound ? by.person : asker;
-    if (!by.solo && nextAsker !== null && added.includes(nextAsker)) return selfReview;
+    if (!by.solo && added.some(one => nextAuthors.has(one))) return selfReview;
 
     if (by.restores && added.length === 1 && added[0] === by.person && !removed.length) {
       const left = wrote("asked", by.person);

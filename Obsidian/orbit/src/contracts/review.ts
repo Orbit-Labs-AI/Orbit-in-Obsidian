@@ -212,6 +212,7 @@ export interface ReviewTeam {
   readonly left?: (person: string) => boolean;
   readonly seats?: readonly ReviewSeat[];
   readonly qualified?: (seat: ReviewSeat) => readonly string[];
+  readonly authors?: readonly string[];
 }
 export interface ReviewKnown {
   /** Without it the workspace belongs to one person, and every decision in it is his. */
@@ -228,7 +229,7 @@ export interface ReviewPerson { readonly person: string; readonly is: PersonStat
 export interface ReviewSeatState { readonly id: string; readonly role: string; readonly count: number; readonly filled: readonly string[]; readonly waiting: readonly string[] }
 
 export interface ReviewEvaluation {
-  readonly round: number; readonly state: ReviewState; readonly holding: ReviewDecision | null;
+  readonly round: number; readonly authors: readonly string[]; readonly state: ReviewState; readonly holding: ReviewDecision | null;
   /** What the same person decided on another device without knowing of what holds. */
   readonly others: readonly ReviewDecision[]; readonly latestRequest: ReviewRequest | null;
   readonly approvedVersion: string | null; readonly reason: string; readonly note: string;
@@ -243,9 +244,16 @@ export interface ReviewEvaluation {
  * A person's last decision of the round is his answer. A request for changes stands until the next round, until he answers anew or, where one
  * approval is enough, until somebody approves who knew of it. An approval counts for the text it was given for.
  */
-export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { readonly seats?: readonly ReviewSeat[]; readonly rule?: ReviewRule }, currentVersion?: string | null, { team, holds = version => version === currentVersion }: ReviewKnown = {}): ReviewEvaluation {
+export function reviewRound(row: Pick<Review, "requests" | "decisions">): number {
   let round = 1;
   for (const one of [...row.requests, ...row.decisions]) if (one.round > round) round = one.round;
+  return round;
+}
+export function roundAuthors(requests: readonly ReviewRequest[], round: number): readonly string[] {
+  return [...new Set(requests.filter(one => one.round === round && one.kind !== "give-back" && one.by).map(one => one.by))];
+}
+export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { readonly seats?: readonly ReviewSeat[] | null; readonly rule?: ReviewRule | null }, currentVersion?: string | null, { team, holds = version => version === currentVersion }: ReviewKnown = {}): ReviewEvaluation {
+  const round = reviewRound(row);
   const latestRequest = row.requests.filter(one => one.round === round && one.kind !== "give-back")
     .toSorted((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))[0] ?? null;
   const seatList = team ? team.seats ?? row.seats ?? [] : [];
@@ -253,11 +261,15 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { r
   const withdrawn = latestRequest?.kind === "withdraw";
   const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const left = (one: string) => team?.left?.(one) ?? false;
+  const authors = new Set(team?.authors ?? roundAuthors(row.requests, round));
+  if (team) { const fixed = team.author ?? team.asker; if (fixed) authors.add(fixed); }
+  const authorList = [...authors];
 
   if (team && seatList.length > 0) {
-    const author = team.author ?? team.asker, qualified = seatList.map(seat => [...new Set((team.qualified ? team.qualified(seat) : seat.people).filter(one => one !== author))]);
+    const gave = new Set(row.requests.filter(one => one.round === round && one.kind === "give-back").map(one => one.by));
+    const qualified = seatList.map(seat => [...new Set((team.qualified ? team.qualified(seat) : seat.people).filter(one => !authors.has(one) && !gave.has(one) && !left(one)))]);
     const eligible = new Set(qualified.flat());
-    const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && eligible.has(one.by)).toSorted((a, b) => compareDecisions(a, b, currentVersion));
+    const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && eligible.has(one.by) && !left(one.by)).toSorted((a, b) => compareDecisions(a, b, currentVersion));
     const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && one.by === old.by;
     const open = given.filter(old => !given.some(one => settles(one, old)));
     const answers = new Map<string, ReviewDecision>();
@@ -288,7 +300,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { r
       return { id: seat.id, role: seat.role, count: seat.count, filled, waiting: open > 0 ? waiters.filter(one => qualified[at]!.includes(one)) : [] };
     });
     return {
-      round, state, holding, others: open.filter(one => answers.get(one.by) !== one), latestRequest, approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "",
+      round, authors: authorList, state, holding, others: open.filter(one => answers.get(one.by) !== one), latestRequest, approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "",
       waiting, since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn, rule, seats,
     };
   }
@@ -302,7 +314,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { r
 
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
-  const author = team ? team.author ?? team.asker : null, missing = asked.filter(one => !answers.has(one) && one !== author), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
+  const missing = asked.filter(one => !answers.has(one) && !authors.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
   const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
     : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
@@ -312,14 +324,14 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions"> & { r
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
   const last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
-  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => one !== author || answers.has(one)).map((one): ReviewPerson => {
+  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => !authors.has(one) || answers.has(one)).map((one): ReviewPerson => {
     const decision = last(one);
     return { person: one, decision, is: !decision ? left(one) ? "left" : "waiting" : decision.kind === "send-back" ? "sent-back" : fits(decision) ? "approved" : "changed" };
   });
   const called = (state === "changed" ? lapsed.map(whose) : waiting ? [...missing, ...every ? lapsed.map(whose) : []] : []).filter(one => !left(one));
   const turn = !team || state === "approved" || state === "withdrawn" ? [] : called.length ? called : team.asker ? [team.asker] : [];
   return {
-    round, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
+    round, authors: authorList, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
     approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "", waiting,
     since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn, rule, seats: [],
   };

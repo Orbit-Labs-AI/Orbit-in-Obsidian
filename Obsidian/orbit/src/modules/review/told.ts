@@ -22,9 +22,19 @@ export function peopleOf(all: readonly string[], { me, nameOf }: Pick<Looker, "m
 /** Which seat is filled by whom and which one waits for whom, in one line. */
 export function seatsSentence(seats: Standing["seats"] | undefined, looker: Pick<Looker, "me" | "nameOf">): Name | null {
   if (!seats?.length) return null;
-  const names = (all: readonly string[]) => peopleOf(all, looker);
-  const zh = seats.map(seat => seat.filled.length ? `${seat.role}：${names(seat.filled).zh} 已通过` : seat.waiting.length ? `${seat.role}：等待${names(seat.waiting).zh}` : `${seat.role}：等待指派`).join("；");
-  const en = seats.map(seat => seat.filled.length ? `${seat.role}: approved by ${names(seat.filled).en}` : seat.waiting.length ? `${seat.role}: waiting for ${names(seat.waiting).en}` : `${seat.role}: waiting for someone`).join("; ");
+  const named = (all: readonly string[]) => { const one = peopleOf(all, looker); return { zh: one.zh.trim(), en: one.en }; };
+  const zh = seats.map(seat => {
+    const filled = named(seat.filled).zh, waiting = named(seat.waiting).zh;
+    if (seat.filled.length >= seat.count) return `${seat.role}：${filled} 已通过`;
+    if (seat.filled.length > 0) return waiting ? `${seat.role} ${seat.filled.length}/${seat.count}：${filled} 已通过；等待 ${waiting}` : `${seat.role} ${seat.filled.length}/${seat.count}：${filled} 已通过`;
+    return waiting ? `${seat.role}：等待 ${waiting}` : `${seat.role}：等待指派`;
+  }).join("；");
+  const en = seats.map(seat => {
+    const filled = named(seat.filled).en, waiting = named(seat.waiting).en;
+    if (seat.filled.length >= seat.count) return `${seat.role}: approved by ${filled}`;
+    if (seat.filled.length > 0) return waiting ? `${seat.role} ${seat.filled.length}/${seat.count}: approved by ${filled}; waiting for ${waiting}` : `${seat.role} ${seat.filled.length}/${seat.count}: approved by ${filled}`;
+    return waiting ? `${seat.role}: waiting for ${waiting}` : `${seat.role}: waiting for someone`;
+  }).join("; ");
   return { zh, en };
 }
 function askerOf({ askedBy }: Standing, looker: Looker): Name | null {
