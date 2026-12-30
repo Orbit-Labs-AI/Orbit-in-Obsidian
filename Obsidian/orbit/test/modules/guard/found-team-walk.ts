@@ -1227,13 +1227,14 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
       await hand.picture("proof-" + label + "-list");
     });
     for (const [whose, token] of [["forged", forged], ["hers", hers]] as const) await reader.step(label + " opened", async () => {
+      await closeTopDialogs(hand);
       await show(token);
       await openRecord(hand, PLACES.rows, token);
       await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
       await dismissCoachCards(hand);
       if (label === "project") {
         await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="detail.history"]')].find(one => one.getClientRects().length));
-        await hand.until("history of the project is read", () => [...document.querySelectorAll(".orbit-dialog time")].some(one => one.getClientRects().length));
+        await hand.until("history of the project is read", (made: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(one => one.innerText.includes(made)), W(zh, "新建了这一条", "created this."));
       }
       await reader[whose](label + " opened", PLACES.page, token);
       await hand.picture("proof-" + label + "-" + whose);
