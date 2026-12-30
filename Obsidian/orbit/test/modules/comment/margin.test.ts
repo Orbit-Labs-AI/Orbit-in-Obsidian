@@ -8,7 +8,7 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { drafts, setDraft } from "../../../src/contracts/editor.ts";
-import { listDevices, openIdentity, type DeviceRow } from "../../../src/contracts/identity.ts";
+import { identityChanged, listDevices, openIdentity, type DeviceRow } from "../../../src/contracts/identity.ts";
 import { mentionReads } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, updateSettings } from "../../../src/kernel/index.ts";
 import { cardOf, reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
@@ -249,18 +249,26 @@ test("an unidentified note hides counts and writing, leads to the former device 
     source, former, name: source, form: "computer", code: "123456", is: "waiting", whose: null, person: former ? "me" : "lin",
     stoppedBy: [], knowsMe: false, removedMe: false, removedBefore: false, elsewhere: [], lastSeen: null,
   });
-  const of = contract({ id: "identity", operations: { listDevices, openIdentity } });
+  let setWaiting!: (waiting: boolean) => void;
+  const of = contract({ id: "identity", operations: { listDevices, openIdentity }, signals: [identityChanged] });
   const h = await withMargin(t, { ...TEAM, extra: [...TEAM.extra!, {
-    of, load: async () => ({ default: implement(of, () => ({ operations: {
-      listDevices: () => [device("other", false), device("former", true)],
-      openIdentity: ({ source }) => { visits.push(source ?? ""); },
-    } })) }),
+    of, load: async () => ({ default: implement(of, context => {
+      let waiting = false;
+      setWaiting = next => { waiting = next; context.emit(identityChanged, null); };
+      return { operations: {
+        listDevices: () => [device("other", false), ...waiting ? [device("former", true)] : []],
+        openIdentity: ({ source }) => { visits.push(source ?? ""); },
+      } };
+    }) }),
   }] });
   await h.share("");
   const thread = await h.sayOn(A, null, "Existing comment");
   const view = await h.open();
   assert.deepEqual(view.rows(), [thread]);
   await h.share(null);
+  h.dom.clock.pass(1000);
+  await h.settle();
+  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
   assert.match(view.text(), /Orbit can't tell yet which note this is, so its comments aren't listed\./);
   assert.doesNotMatch(view.text(), /No comments|Write a comment|Existing comment|\b0\b/);
   assert.ok(!h.content());
@@ -268,8 +276,13 @@ test("an unidentified note hides counts and writing, leads to the former device 
   assert.doesNotMatch(filtered.text(), /Existing|Write a comment|No comments/);
   assert.equal(filtered.all("input").length, 0);
   await filtered.close();
+  setWaiting(true);
+  await h.settle();
   await view.press("Show the devices");
   assert.deepEqual(visits, ["former"]);
+  setWaiting(false);
+  await h.settle();
+  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
   await h.share("");
   assert.deepEqual(view.rows(), [thread]);
   assert.equal(h.content()?.cards[0]?.id, thread);

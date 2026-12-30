@@ -351,7 +351,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       around: around(screen, stay), note: ui.note, enter,
       noteAt(path) {
         const key = keyOf(path) ?? null;
-        return { path, key, unidentified: !key && register.now?.privacy(path, context) === "unknown" };
+        return { path, key, unidentified: !key && (!register.now || register.now.privacy(path, context) === "unknown") };
       },
       isHere: element => element.ownerDocument.defaultView === ui.here.win.peek(),
     })(screen, stay);

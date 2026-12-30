@@ -26,7 +26,7 @@ Threads that are not resolved stand there in the order of the text, each with it
 
 To find a comment, press `/` and type a word from the comments, the passage or the name of the note. **More** also narrows the list to **Resolved**, **Mine**, **With agents** or **Passage not found**. One line below the title says what is in effect, and **Clear the filter** lifts it. **Everywhere** lists the threads of all notes and items below their names, those with the latest comment first; the threads of a deleted note can still be read there. When nothing fits, the list says which choice hides how many threads.
 
-If Orbit cannot tell which note this is yet, the sidebar says so. Choose **Show the devices** to review the devices listed under **Identity and devices**. When Orbit can identify the note again, its comments reappear without reopening the sidebar.
+If Orbit cannot tell which note this is yet, the sidebar says so. If a former device is waiting for confirmation, choose **Show the devices** to review it under **Identity and devices**. When Orbit can identify the note again, its comments reappear without reopening the sidebar.
 
 While the sidebar is closed, a mark in the note or a link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
 

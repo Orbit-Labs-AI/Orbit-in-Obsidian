@@ -12,7 +12,7 @@ import {
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
 import { creditsProof, proofOf as proofOfStamps, threadProofs } from "../proof.ts";
-import { listDevices, openIdentity, type RecordProof } from "../../../contracts/identity.ts";
+import { listDevices, openIdentity, type RecordProof, type Source } from "../../../contracts/identity.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { words as shared } from "../window/words.ts";
@@ -31,8 +31,7 @@ const words = {
 
 /** At once in the list of all notes and items, and as many more with each press. */
 const PAGE = 50;
-/** Longer than this nobody waits for the places of the passages, and the threads stand in the order in which they began. */
-const PLACES_MS = 400;
+const NOTE_WAIT_MS = 400;
 /** A sidebar that takes more of the window than this covers the note, as on a phone. */
 const COVERS = 0.6;
 
@@ -57,7 +56,7 @@ interface Open { readonly path: string; readonly key: FileKey | null; readonly u
 export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Draw => (screen, stay) => {
   const { host, same, about, show: goTo } = around, { el } = screen;
   mount(host, { ...screen, host, close: () => host.clearDrawers?.(el.ownerDocument.defaultView as Window & typeof globalThis) }, stay, surface => {
-    const { life, ground } = surface, open = state<Open | null>(null), whole = state(false), most = state(PAGE), waited = state<Key | null>(null), seen = state(false), nothing = state(false);
+    const { life, ground } = surface, open = state<Open | null>(null), whole = state(false), most = state(PAGE), waited = state<Open | null>(null), seen = state(false), nothing = state(false);
     surface.title(words.title);
 
     const intoThread = () => { [...el.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.focus({ preventScroll: true }); };
@@ -95,9 +94,12 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
     /** An answer about another note is none about this one. */
     const answer = derived(() => { const now = found.value, asked = question.value; return now && asked && now.asked.filter.on?.[0] === asked.filter.on?.[0] ? now : null; });
     life.effect(() => { nothing.value = answer.value?.rows.length === 0; });
-    const settled = derived(() => { const key = open.value?.key; return !isNote.value || key === passages.located.value || key === waited.value; });
+    const settled = derived(() => { const key = open.value?.key; return !isNote.value || key === passages.located.value || key === waited.value?.key; });
     const rows = derived(() => { const now = answer.value; return !now ? [] : isNote.value ? inOrderOfText(now.rows, passages.places.value) : now.rows; });
-    life.effect(() => { const key = open.value?.key ?? null; return key === null ? undefined : life.after(PLACES_MS, () => { waited.value = key; }); });
+    life.effect(() => {
+      const now = open.value;
+      if (now?.key || now?.unidentified) return life.after(NOTE_WAIT_MS, () => { waited.value = now; });
+    });
     life.effect(() => { void filter.asked.value; void filter.where.value; most.value = PAGE; });
 
     /** Where one was in each note: its open thread or the comment that is begun. */
@@ -129,7 +131,7 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
       const thread = bringing.value, on = desk.on.value;
       if (!thread || !on) return;
       const row = stay.get(threads, thread), anchors = row?.anchors ?? [];
-      if (anchors.length && passages.located.value !== on && waited.value !== on) return;
+      if (anchors.length && passages.located.value !== on && waited.value?.key !== on) return;
       bringing.value = null;
       const place = placeOf(thread, anchors);
       if (!about(on) || !place && note.peek()?.path === about(on)?.path) return;
@@ -205,10 +207,14 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
       },
     }));
 
-    const showDevices = () => env.attempt(async () => {
-      const { out } = await stay.call(listDevices, {});
-      const former = out.find(row => row.former && row.is === "waiting");
-      await stay.call(openIdentity, former ? { source: former.source } : {});
+    const former = state<Source | undefined>(undefined);
+    life.effect(() => {
+      former.value = undefined;
+      if (!isNote.value || !open.value?.unidentified || stay.workspace.kind !== "team" || !resolveIdentity(around.identity)) return;
+      if (!stay.may(listDevices).yes || !stay.may(openIdentity).yes) return;
+      return stay.answer(listDevices, {}, devices => {
+        former.value = devices.find(row => row.former && row.is === "waiting")?.source;
+      }, error => { former.value = undefined; host.report(error); });
     });
     const start = () => env.attempt(() => stay.call(openNew, {}));
     const nameOfNote = () => { const now = open.value; return (now?.key && about(now.key)?.name) ?? now?.path.split("/").at(-1)?.replace(/\.md$/, "") ?? ""; };
@@ -227,10 +233,14 @@ export const drawSide = ({ around, note, noteAt, enter, isHere }: SideNeed): Dra
     const notePage = (): Child => {
       const now = open.value, key = now?.key ?? null;
       if (!now) return h(EmptyState, { key: "no-note", reason: words.noNote, icon: "messages-square", exits: [{ label: words.all, onPress: () => { filter.where.value = "everywhere"; } }] });
-      if (now.unidentified) return h(EmptyState, {
-        key: "unidentified", reason: words.unidentified, primary: { label: words.devices, onPress: showDevices },
-      });
-      if (key && (!answer.value || !settled.value)) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 3 });
+      if (now.unidentified) {
+        const source = former.value;
+        if (source || waited.value === now) return h(EmptyState, {
+          key: "unidentified", reason: words.unidentified,
+          ...source && { primary: { label: words.devices, onPress: () => env.attempt(() => stay.call(openIdentity, { source })) } },
+        });
+      }
+      if (now.unidentified || key && (!answer.value || !settled.value)) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 3 });
       const writing = key && (whole.value || desk.note.drafted(key)) && desk.note.writer(key);
       if (filter.on.value) return [writing, shown.value.length ? talks({ id: "found", label: words.title, rows: shown.value, stay: rowStay, ...common }) : filter.nothing()];
       const live = shown.value.filter(one => !isResolved(one)), resolved = shown.value.filter(isResolved);
