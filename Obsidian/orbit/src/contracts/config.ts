@@ -618,6 +618,7 @@ export const shareObsidianFile = operation({
   output: shape({ path: line(240), removed: many(line(200), 1000) }),
   writes: [writes(sharedObsidian, { create: true, fields: ["kind", "content"] })],
   says: ({ path }, language) => language === "en" ? `Share Obsidian settings file ${path}.` : `共享 Obsidian 设置文件 ${path}。`,
+  saysField: "path",
 });
 
 export const saveAppearanceState = operation({

@@ -220,6 +220,7 @@ export const copyFound = operation({
   }),
   refuses: { "bad-words": badWords },
   says: ({ words }, language) => language === "zh" ? `复制“${words}”的搜索结果` : `Copy what was found for "${words}"`,
+  saysField: "words",
   example: { input: { words: "sediment core" } },
 });
 
@@ -243,6 +244,7 @@ export const saveSearch = operation({
   writes: [writes(savedSearches, { create: true, fields: ["name", "question"] })],
   refuses: { "no-name": { zh: "请填写搜索名称。", en: "Give this search a name." } },
   says: ({ name }, language) => language === "zh" ? `保存搜索“${name}”` : `Save the search "${name}"`,
+  saysField: "name",
   example: { input: { name: "Cores of this month", question: { words: "sediment core", changed: { ref: "this-month" } } } },
 });
 

@@ -103,6 +103,7 @@ export const createAutomation = operation({
   input: shape({ when, ask }), output: shape({ automation: automationKey }),
   writes: [writes(automations, { create: true, fields: ["when", "ask"] })],
   says: ({ ask }, language) => language === "zh" ? `拟一条自动化：“${ask}”` : `Draft an automation: “${ask}”`,
+  saysField: "ask",
   refuses: turnOn.refuses,
   example: { input: { when: "task.created", ask: example.en } },
 });

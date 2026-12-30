@@ -479,7 +479,7 @@ export const handIn = operation({
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
   refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("members-unavailable", "unknown-person") },
-  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
+  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, saysField: "summary", replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });
 

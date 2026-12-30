@@ -92,6 +92,7 @@ export const takeOut = operation({
   says: ({ file: old, title }, language, nameOf) => language === "zh"
     ? `从“${nameIn(nameOf, old)}”取出${title ? `“${title}”` : "几个块"}，成为新笔记`
     : `Make a new note${title ? ` "${title}"` : ""} of blocks from "${nameIn(nameOf, old)}"`,
+  saysField: "title",
   refuses,
   example: { input: { ...sampleBlocks, title: "Sediment cores" } },
 });

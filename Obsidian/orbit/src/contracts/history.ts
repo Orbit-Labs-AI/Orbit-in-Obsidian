@@ -179,6 +179,7 @@ export const restoreVersion = operation({
     const name = path.startsWith("file:") ? nameOf(path) : path;
     return language === "zh" ? `把“${name}”${passage ? "的一段" : ""}恢复为旧版本` : `Bring back ${passage ? "a passage" : "an earlier version"} of "${name}"`;
   },
+  saysField: "path",
 });
 
 export const looks = collection({

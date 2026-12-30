@@ -231,6 +231,7 @@ export const createComment = operation({
   with: [createAnchor],
   refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, ...notChosen },
   says: ({ text: body }, language) => language === "zh" ? `评论：“${start(body)}”` : `Comment: "${start(body)}"`,
+  saysField: "text",
   replaces: [
     "team/orbit-identity/operation/comment.add",
     "team/orbit-identity/operation/comment.post",
@@ -261,6 +262,7 @@ export const replyTo = operation({
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
   refuses: { ...itemRefusals, empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
+  saysField: "text",
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
 });
@@ -674,6 +676,7 @@ export const updateComment = operation({
     "unknown-author": { zh: "作者不明的评论不能修改，可以回复它", en: "Comments without a known author can’t be changed; you can reply" },
   },
   says: ({ text: body }, language) => language === "zh" ? `把评论改为：“${start(body)}”` : `Change the comment to "${start(body)}"`,
+  saysField: "text",
   replaces: ["team/orbit-identity/operation/comment.edit", "personal/orbit-personal/operation/comment.edit"],
   example: { input: { comment: "comment:k7m2q9xd4p", text: "Check the fee table before Thursday." } },
 });
