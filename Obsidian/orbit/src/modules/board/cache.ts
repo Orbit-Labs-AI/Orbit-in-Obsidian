@@ -37,7 +37,6 @@ interface TasksEntry {
   readonly device: string
   readonly today: string
   readonly identity: unknown
-  readonly identityTick: number | undefined
   readonly rightsRev: number
   readonly projectsRev: number
   readonly tiesRev: number
@@ -204,7 +203,6 @@ export class BoardCache {
       entry.device === asking.device &&
       entry.today === asking.today &&
       entry.identity === asking.identity &&
-      entry.identityTick === asking.identityTick &&
       entry.rightsRev === this.#rightsRev &&
       entry.projectsRev === this.#projectsRev &&
       entry.tiesRev === this.#tiesRev &&
@@ -219,7 +217,6 @@ export class BoardCache {
         device: asking.device,
         today: asking.today,
         identity: asking.identity,
-        identityTick: asking.identityTick,
         rightsRev: this.#rightsRev,
         projectsRev: this.#projectsRev,
         tiesRev: this.#tiesRev,
