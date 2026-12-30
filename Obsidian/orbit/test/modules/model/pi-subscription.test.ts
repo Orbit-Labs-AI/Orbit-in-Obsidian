@@ -22,10 +22,10 @@ const PI_MODEL = piModel(1, "openai-codex/gpt-5");
 const PI_TEXT_ONLY = piModel(1, "openai-codex/gpt-text");
 const PI_ACCOUNT = "account:pi-notice-1" as const;
 const PI_NOTICE: Words = {
-  zh: "你的问题、对话和图片会通过本机 Pi 发送给所选模型的服务商，使用你在 Pi 中登录的 ChatGPT 1 订阅。",
-  en: "Your questions, conversation and pictures go through Pi on this computer to the chosen model provider, using your ChatGPT 1 sign-in in Pi.",
+  zh: "你的问题和 Orbit 为回答而读到的笔记会随提问发送；选用它的模型时，AlphainO 也用这个登录回答你，对话、你写给 AlphainO 的说明和附上的图片会一起发送。\n内容发给 OpenAI，经由 Pi，在这台电脑上运行，由你在 Pi 中登录的 ChatGPT (Codex) 订阅承担，不计入每月费用上限。如需停止，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。\n它在一个空文件夹里运行。它只有 Orbit 的工具，可以在它的 Agent 权限内查阅 Orbit，读不到这台电脑上的其他文件。AlphainO 仍按自己的权限查阅和修改 Orbit。",
+  en: "Your questions and the notes that Orbit reads for them are sent. When you choose one of its models, AlphainO answers you with this sign-in too, sending the chat, your instructions and attached pictures.\nThey go to OpenAI, via Pi on this computer, covered by the ChatGPT (Codex) subscription you have signed in to in Pi, outside the monthly limit. To stop, disconnect Pi under Agent programs on this computer in Settings → Agents.\nIt runs in an empty folder. It has only the tools of Orbit: it can look things up in Orbit as far as its agent may, and can’t read other files on this computer. AlphainO still reads and changes Orbit within its own permissions.",
 };
-const PI_RECEIVES: Words = { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" };
+const PI_RECEIVES: Words = { zh: "OpenAI，经由 Pi", en: "OpenAI, via Pi" };
 const PHONE_BLOCKED: Words = {
   zh: "你在 Pi 中登录的订阅只能在电脑上使用，手机上无法调用；如需在手机上提问，请改选 API 模型。",
   en: "The subscription signed in to Pi only works on a computer, not on a phone. Choose an API model to ask from a phone.",
@@ -42,12 +42,12 @@ function makePiAccount(overrides: Partial<PiAccount> = {}): PiAccount {
     slot: 1,
     provider: "pi-1",
     account: PI_ACCOUNT,
-    label: "ChatGPT 1",
+    label: "ChatGPT (Codex)",
     receives: PI_RECEIVES,
     notice: PI_NOTICE,
     models: [
-      { model: PI_MODEL, name: "gpt-5 (openai-codex)", levels: ["low", "medium", "high"], blocked: null, sees: true },
-      { model: PI_TEXT_ONLY, name: "gpt-text (openai-codex)", levels: ["off"], blocked: null, sees: false },
+      { model: PI_MODEL, name: "gpt-5", levels: ["low", "medium", "high"], blocked: null, sees: true },
+      { model: PI_TEXT_ONLY, name: "gpt-text", levels: ["off"], blocked: null, sees: false },
     ],
     blocked: null,
     ...overrides,
@@ -181,7 +181,7 @@ test("Pi sign-in models list first with inPlan, choose without starting the cata
   strictEqual(listed.models[0]!.model, PI_MODEL);
   strictEqual(listed.models[0]!.inPlan, true);
   strictEqual(listed.models[0]!.provider, "pi-1");
-  strictEqual(listed.models[0]!.providerName, "ChatGPT 1");
+  strictEqual(listed.models[0]!.providerName, "ChatGPT (Codex)");
   strictEqual(listed.models[0]!.seesPictures, true);
   deepStrictEqual(listed.models[0]!.price, { read: 0, written: 0 });
   deepStrictEqual(listed.models[0]!.dearest, { read: 0, written: 0 });
@@ -191,6 +191,8 @@ test("Pi sign-in models list first with inPlan, choose without starting the cata
 
   const byPlan = (await it.world.finish(it.orbit.me.call(listModels, { find: "订阅" }))).out.models;
   deepStrictEqual(byPlan.map(m => m.model), [PI_MODEL, PI_TEXT_ONLY]);
+  const byCompany = (await it.world.finish(it.orbit.me.call(listModels, { find: "OpenAI" }))).out.models;
+  ok(byCompany.some(m => m.model === PI_MODEL), "searching by known company matches the Pi plan model");
   for (const work of ["vectors", "ranking"] as const) {
     const searchListed = (await it.world.finish(it.orbit.me.call(listModels, { work }))).out.models;
     ok(!searchListed.some(m => m.inPlan), `${work} must never include Pi sign-in models`);
@@ -199,7 +201,7 @@ test("Pi sign-in models list first with inPlan, choose without starting the cata
 
   const payers = (await it.world.finish(it.orbit.me.call(listAccounts, {}))).out.accounts;
   deepStrictEqual(payers, [{
-    account: PI_ACCOUNT, provider: "pi-1", label: "ChatGPT 1", state: "ready", inUse: true, blocked: null, usedUp: false,
+    account: PI_ACCOUNT, provider: "pi-1", label: "ChatGPT (Codex)", state: "ready", inUse: true, blocked: null, usedUp: false,
   }]);
 
   const startedBefore = it.fake.started.length;
@@ -212,9 +214,9 @@ test("Pi sign-in models list first with inPlan, choose without starting the cata
   const now = await it.ask();
   strictEqual(it.fake.started.length, startedBefore, "status for a Pi model does not start the catalogue worker");
   deepStrictEqual(now, {
-    choice: { model: PI_MODEL, name: "gpt-5 (openai-codex)", level: "medium" },
+    choice: { model: PI_MODEL, name: "gpt-5", level: "medium" },
     terms: null,
-    signIn: { account: PI_ACCOUNT, label: "ChatGPT 1", notice: PI_NOTICE, receives: PI_RECEIVES },
+    signIn: { account: PI_ACCOUNT, label: "ChatGPT (Codex)", notice: PI_NOTICE, receives: PI_RECEIVES },
     blocked: null,
   });
   strictEqual((await it.ask({ pictures: 1 })).blocked, null);
@@ -278,9 +280,9 @@ test("Agents page follows every state of plan-models.md: empty desktop vs phone,
   deepStrictEqual(paysRow.control.act.input, { page: "agents", setting: programPaths.id });
   const receivesRow = connected.lines().find(one => one.id === "model.receives");
   ok(receivesRow?.kind === "row");
-  match(receivesRow.what?.en ?? "", /go through Pi on this computer to the model’s provider/);
-  match(receivesRow.what?.zh ?? "", /经这台电脑上的 Pi 发送给所选模型的服务商/);
-  ok(receivesRow.control && "words" in receivesRow.control && receivesRow.control.words.en === "The provider of the model that Pi uses");
+  match(receivesRow.what?.en ?? "", /go to OpenAI through Pi on this computer/);
+  match(receivesRow.what?.zh ?? "", /经这台电脑上的 Pi 发送给 OpenAI/);
+  ok(receivesRow.control && "words" in receivesRow.control && receivesRow.control.words.en === "OpenAI, via Pi" && receivesRow.control.words.zh === "OpenAI，经由 Pi");
   ok(receivesRow.control && "act" in receivesRow.control && receivesRow.control.act && "opens" in receivesRow.control.act && receivesRow.control.act.opens === reading);
   ok(!connected.lines().some(one => one.id === "model.spent"), "no monthly API usage row when nothing spent on API");
 
@@ -350,27 +352,82 @@ test("PickModel renders the Pi sign-in group first with Included in your plan an
   const pick = await mountDialog(picker(async () => {}, () => []));
   const groups = [...pick.place.querySelectorAll(".orbit-picker-group-label, [role=presentation]")].map(el => el.textContent?.trim()).filter(Boolean);
   const textEn = pick.place.textContent ?? "";
-  match(textEn, /ChatGPT 1 · Pi subscription/);
+  match(textEn, /ChatGPT \(Codex\) · Pi subscription/);
   match(textEn, /Included in your plan/);
   ok(!textEn.includes("price unknown"), "Pi plan models never say price unknown");
-  match(textEn, /Covered by the ChatGPT 1 subscription you have signed in to in Pi. It doesn't count towards the monthly limit./);
-  ok(textEn.indexOf("ChatGPT 1 · Pi subscription") < textEn.indexOf("Google"), "Pi subscription group stands before API groups");
+  match(textEn, /Covered by the ChatGPT \(Codex\) subscription you have signed in to in Pi. It doesn't count towards the monthly limit./);
+  ok(textEn.indexOf("ChatGPT (Codex) · Pi subscription") < textEn.indexOf("Google"), "Pi subscription group stands before API groups");
   (env.host.language as { value: "zh" | "en" }).value = "zh";
   await new Promise(done => setTimeout(done, 0));
   env.flushFrames();
   const textZh = pick.place.textContent ?? "";
-  match(textZh, /ChatGPT 1 · Pi 订阅/);
+  match(textZh, /ChatGPT \(Codex\) · Pi 订阅/);
   match(textZh, /包含在订阅中/);
-  match(textZh, /由你在 Pi 中登录的 ChatGPT 1 订阅承担，不计入每月费用上限。/);
+  match(textZh, /由你在 Pi 中登录的 ChatGPT \(Codex\) 订阅承担，不计入每月费用上限。/);
   pick.end();
 
   await it.press(choose, { model: PI_MODEL, level: "medium" });
   (env.host.language as { value: "zh" | "en" }).value = "en";
   const termsDialog = await mountDialog(reader(() => []));
-  match(termsDialog.place.textContent ?? "", /using your ChatGPT 1 sign-in in Pi/);
+  const intros = [...termsDialog.place.querySelectorAll(".orbit-setting-intro")];
+  strictEqual(intros.length, 3, "ReadTerms renders three short paragraphs for Pi");
+  strictEqual(termsDialog.place.querySelectorAll("[data-lead]").length, 0, "ReadTerms uses normal weight with no bold lead paragraph");
+  strictEqual(termsDialog.place.querySelectorAll("button").length, 0, "ReadTerms omits Close button beside the dialog ×");
+  match(termsDialog.place.textContent ?? "", /OpenAI, via Pi/);
   match(termsDialog.place.textContent ?? "", /disconnect Pi under Agent programs on this computer/);
   termsDialog.end();
   deepStrictEqual(env.errors, []);
+});
+
+test("model.receives names OpenAI, GitHub, Google for known Pi providers and keeps general words for unknown providers", { tags: ["model.disclosure", "model.why-not"] }, async () => {
+  for (const [provider, label, company] of [
+    ["openai-codex", "ChatGPT (Codex)", "OpenAI"],
+    ["github-copilot", "GitHub Copilot", "GitHub"],
+    ["google-ai-ultra", "Google AI Ultra", "Google"],
+  ] as const) {
+    const model = piModel(1, `${provider}/m1`);
+    const it = await open({
+      pi: {
+        accounts: [makePiAccount({
+          label,
+          models: [{ model, name: "m1", levels: ["medium"], blocked: null, sees: true }],
+        })],
+      },
+    });
+    await it.press(choose, { model, level: "medium" });
+    const now = await it.ask();
+    deepStrictEqual(now.signIn?.receives, { zh: `${company}，经由 Pi`, en: `${company}, via Pi` });
+    const row = it.lines().find(one => one.id === "model.receives");
+    ok(row?.kind === "row");
+    match(row.what?.zh ?? "", new RegExp(`发送给 ${company}`));
+    match(row.what?.en ?? "", new RegExp(`go to ${company} through Pi`));
+    ok(row.control && "words" in row.control && row.control.words.zh === `${company}，经由 Pi` && row.control.words.en === `${company}, via Pi`);
+    it.end.abort();
+  }
+
+  const unknownModel = piModel(0, "custom-gateway/my-model");
+  const unknown = await open({
+    pi: {
+      accounts: [makePiAccount({
+        slot: 0,
+        provider: "pi-0",
+        label: "Pi",
+        receives: { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" },
+        models: [{ model: unknownModel, name: "my-model", levels: ["medium"], blocked: null, sees: true }],
+      })],
+    },
+  });
+  await unknown.press(choose, { model: unknownModel, level: "medium" });
+  const nowUnknown = await unknown.ask();
+  deepStrictEqual(nowUnknown.signIn?.receives, { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" });
+  const unknownRow = unknown.lines().find(one => one.id === "model.receives");
+  ok(unknownRow?.kind === "row");
+  match(unknownRow.what?.zh ?? "", /发送给所选模型的服务商/);
+  match(unknownRow.what?.en ?? "", /to the provider of the model that Pi uses/);
+  ok(unknownRow.control && "words" in unknownRow.control
+    && unknownRow.control.words.zh === "Pi 中所选模型的服务商"
+    && unknownRow.control.words.en === "The provider of the model that Pi uses");
+  unknown.end.abort();
 });
 
 test("real agent + model modules wire ownPi end-to-end: scan, connect, live listModels, choose, status, and disconnect", { tags: ["model.choose", "model.why-not", "agent.programs"] }, async () => {
@@ -447,8 +504,9 @@ test("real agent + model modules wire ownPi end-to-end: scan, connect, live list
   const models = (await world.finish(orbit.me.call(listModels, {}))).out.models;
   const piEntry = models[0]!;
   strictEqual(piEntry.model, piModel(1, "openai-codex/gpt-5.3-codex"));
+  strictEqual(piEntry.name, "gpt-5.3-codex");
   strictEqual(piEntry.inPlan, true);
-  strictEqual(piEntry.providerName, "ChatGPT (Codex) 1");
+  strictEqual(piEntry.providerName, "ChatGPT (Codex)");
   strictEqual(piEntry.seesPictures, true);
 
   await press(choose, { model: piEntry.model, level: "medium" });
@@ -457,8 +515,24 @@ test("real agent + model modules wire ownPi end-to-end: scan, connect, live list
   const activeStatus = (await world.finish(orbit.me.call(status, {}))).out;
   strictEqual(activeStatus.terms, null);
   strictEqual(activeStatus.blocked, null);
-  strictEqual(activeStatus.signIn?.label, "ChatGPT (Codex) 1");
-  ok(activeStatus.signIn?.notice.en.includes("ChatGPT (Codex) 1"));
+  strictEqual(activeStatus.signIn?.label, "ChatGPT (Codex)");
+  deepStrictEqual(activeStatus.signIn?.receives, { zh: "OpenAI，经由 Pi", en: "OpenAI, via Pi" });
+  ok(activeStatus.signIn?.notice.en.includes("ChatGPT (Codex)"));
+  ok(activeStatus.signIn?.notice.en.includes("OpenAI, via Pi"));
+  strictEqual(activeStatus.signIn?.notice.en.split("\n").length, 3);
+
+  // Adding a second sign-in of the same plan numbers both and invalidates the old consent
+  await press(scanPrograms, { kinds: ["pi"], pi: { slot: 2, add: "openai-codex" } });
+  const piSlot2 = (await world.finish(orbit.me.call(listPrograms, {}))).out.programs.find(one => one.kind === "pi")!;
+  await press(connectProgram, { kind: "pi", notice: piSlot2.notice.id });
+  const modelsSlot2 = (await world.finish(orbit.me.call(listModels, {}))).out.models;
+  strictEqual(modelsSlot2[0]!.providerName, "ChatGPT (Codex) 2");
+  await press(scanPrograms, { kinds: ["pi"], pi: { slot: 1 } });
+  const piSlot1After = (await world.finish(orbit.me.call(listPrograms, {}))).out.programs.find(one => one.kind === "pi")!;
+  strictEqual(piSlot1After.connected, false, "renumbered notice invalidates prior consent");
+  await press(connectProgram, { kind: "pi", notice: piSlot1After.notice.id });
+  const modelsSlot1 = (await world.finish(orbit.me.call(listModels, {}))).out.models;
+  strictEqual(modelsSlot1[0]!.providerName, "ChatGPT (Codex) 1");
 
   await press(disconnectProgram, { kind: "pi" });
   const afterDisconnect = (await world.finish(orbit.me.call(status, {}))).out;

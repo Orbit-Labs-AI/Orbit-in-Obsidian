@@ -1,4 +1,4 @@
-import { piModelOf } from "../../contracts/crew.ts";
+import { piCompany, piModelOf, piProvider } from "../../contracts/crew.ts";
 import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
 import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
@@ -32,6 +32,7 @@ const trying = (ui: { readonly ground: { report(error: unknown): void } }) => {
 
 /** The first paragraph says it, the others give the facts. */
 const paragraphs = ({ zh, en }: Words): Child => { const other = en.split("\n"); return zh.split("\n").map((one, at) => h(SettingIntro, { key: at, lead: at === 0, text: [one, other[at] ?? ""] })); };
+const plainParagraphs = ({ zh, en }: Words): Child => { const other = en.split("\n"); return zh.split("\n").map((one, at) => h(SettingIntro, { key: at, text: [one, other[at] ?? ""] })); };
 
 /** What only an account is missing for may be chosen: the page then asks for the account. */
 const lacksAccount = (blocked: Blocked) => /^(no-account|which-account|account-|accounts-)/.test(blocked.why);
@@ -77,7 +78,8 @@ const PickModel = component({
   const optionOf = (one: Option): PickerOption => {
     const { model, name, providerName, blocked } = one, plan = isPlan(one), refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
     const group: readonly [string, string] = plan ? (providerName === "Pi" ? ["Pi 订阅", "Pi subscription"] : [`${providerName} · Pi 订阅`, `${providerName} · Pi subscription`]) : asWritten(providerName);
-    const keywords = plan ? [model, providerName, "pi", "订阅", "subscription", "plan"] : [model, providerName];
+    const parsed = piModelOf(model), company = parsed && piCompany(piProvider(parsed.model));
+    const keywords = plan ? [model, providerName, ...(company ? [company] : []), "pi", "订阅", "subscription", "plan"] : [model, providerName];
     return { id: model, label: asWritten(name), group, keywords, ...(refused ? { refused } : { note: pair(priceOf(one)) }) };
   };
   const spec = {
@@ -156,18 +158,7 @@ const ReadTerms = component({
     const { terms, blocked, signIn } = now.value ?? {}, said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
     if (!now.value) return said || h(LoadingState, { kind: "line" });
     if (!terms) {
-      if (signIn) return h(SettingSheet, { act: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }) },
-        paragraphs(signIn.notice),
-        h(SettingIntro, { text: signIn.label === "Pi"
-          ? [
-              "由你在 Pi 中的登录承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。",
-              "Covered by your sign-in in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs on this computer in Settings → Agents.",
-            ]
-          : [
-              `由你在 Pi 中登录的 ${signIn.label} 订阅承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。`,
-              `Covered by the ${signIn.label} subscription you have signed in to in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs on this computer in Settings → Agents.`,
-            ] }),
-        said);
+      if (signIn) return [plainParagraphs(signIn.notice), said];
       return h(AlertBar, { tone: "warn", text: pair(blocked!.says) });
     }
     const open = blocked?.why === "consent", ready = plan.value?.notice === terms.notice;

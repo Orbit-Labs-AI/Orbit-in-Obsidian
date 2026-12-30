@@ -1,6 +1,6 @@
 import { requests, type RequestRow } from "../../contracts/agent.ts";
 import {
-  crewCannot, crewLimits, OWN_MODEL, probes, programKinds, programPaths, programs, type connectProgram, type PiProfile, type PiSelection, type ProgramBound, type ProgramKind, type ProgramModel, type ProgramRow, type ProgramSummary, type SignIn,
+  crewCannot, crewLimits, OWN_MODEL, piCompany, piReceives, probes, programKinds, programPaths, programs, type connectProgram, type PiProfile, type PiSelection, type ProgramBound, type ProgramKind, type ProgramModel, type ProgramRow, type ProgramSummary, type SignIn,
 } from "../../contracts/crew.ts";
 import { processes, type Processes } from "../../contracts/services.ts";
 import { outside, type Outside } from "../../contracts/tool.ts";
@@ -23,10 +23,6 @@ interface Program {
 const own = (name: string): Words => ({ zh: name, en: name });
 const NOTHING: Words = { zh: "它的工具全部关闭，读不到这台电脑上的其他文件。", en: "All its tools are switched off, so it can’t read other files on this computer." };
 const BY_ORBIT: Words = { zh: "它只有 Orbit 的工具，可以在它的 Agent 权限内查阅 Orbit，读不到这台电脑上的其他文件。", en: "It has only the tools of Orbit: it can look things up in Orbit as far as its agent may, and can’t read other files on this computer." };
-const FOR_ALPHAINO: Words = {
-  zh: "选用它的模型时，AlphainO 也用这个登录回答你；对话、你写给 AlphainO 的说明和附上的图片会随问题一起发送，AlphainO 仍按自己的权限查阅和修改 Orbit。",
-  en: " When you choose one of its models, AlphainO answers you with this sign-in too: the chat, your instructions for AlphainO and attached pictures then go along with the question, and AlphainO still reads and changes Orbit within its own permissions.",
-};
 
 export const PROGRAMS = {
   agy: {
@@ -44,7 +40,7 @@ export const PROGRAMS = {
     reaches: { zh: "Orbit 会逐项关闭它的工具，但不能保证新版本没有增加别的工具。", en: "Orbit switches off each of its tools, but can’t promise that a newer version has no others." },
   },
   pi: {
-    provider: null, receives: { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" }, bounds: "orbit-tools", version: /^(\d\S*)$/m,
+    provider: null, receives: piReceives(undefined), bounds: "orbit-tools", version: /^(\d\S*)$/m,
     levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], models: [], reaches: BY_ORBIT,
   },
 } as const satisfies Readonly<Record<ProgramKind, Program>>;
@@ -68,19 +64,51 @@ export function placesOf(entries: readonly string[]): Readonly<Partial<Record<Pr
 
 /** What the models of Pi are called, which of them think, and nothing about their price. */
 function modelsOf(told: string, levels: readonly string[], selected?: string): readonly ProgramModel[] {
-  return told.split("\n").flatMap(line => {
+  const found = told.split("\n").flatMap(line => {
     const [, provider, id, thinks, sees] = /^([^\s-]\S*) +([^\s-]\S*) +\S+ +\S+ +(yes|no) +(yes|no)\s*$/.exec(line) ?? [];
-    return provider && id && (!selected || selected === provider) ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null, sees: sees === "yes" }] : [];
+    return provider && id && (!selected || selected === provider)
+      ? [{ provider, id, levels: thinks === "yes" ? [...levels] : ["off"], sees: sees === "yes" }]
+      : [];
   }).slice(0, crewLimits.maxModels);
+  const counts = new Map<string, number>();
+  for (const { id } of found) counts.set(id, (counts.get(id) ?? 0) + 1);
+  return found.map(({ provider, id, levels: modelLevels, sees }) => ({
+    model: `${provider}/${id}`.slice(0, 200),
+    name: (!selected && (counts.get(id) ?? 0) > 1 ? `${id} (${provider})` : id).slice(0, 120),
+    levels: modelLevels,
+    blocked: null,
+    sees,
+  }));
 }
 
 function noticeOf(kind: ProgramKind, bounds: ProgramBound, isTeam: boolean, profile?: PiProfile, owner?: string, checked?: string): ProgramSummary["notice"] {
-  const { receives } = PROGRAMS[kind], name = profile ? profileName(profile) : programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", also: Words = kind === "pi" ? FOR_ALPHAINO : { zh: "", en: "" }, reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
+  const name = profile ? profileName(profile) : programKinds[kind].en, waits = isTeam && bounds === "unbounded-own", reaches: Words = bounds === "read-only" ? NOTHING : PROGRAMS[kind].reaches;
+  if (kind === "pi") {
+    const plan = profile && planAt(profile), receives = piReceives(plan), hasCompany = !!piCompany(plan);
+    const what = {
+      zh: "你的问题和 Orbit 为回答而读到的笔记会随提问发送；选用它的模型时，AlphainO 也用这个登录回答你，对话、你写给 AlphainO 的说明和附上的图片会一起发送。",
+      en: "Your questions and the notes that Orbit reads for them are sent. When you choose one of its models, AlphainO answers you with this sign-in too, sending the chat, your instructions and attached pictures.",
+    };
+    const who = hasCompany ? {
+      zh: `内容发给 ${receives.zh}，在这台电脑上运行，由你在 Pi 中登录的 ${name} 订阅承担，不计入每月费用上限。如需停止，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。`,
+      en: `They go to ${receives.en} on this computer, covered by the ${name} subscription you have signed in to in Pi, outside the monthly limit. To stop, disconnect Pi under Agent programs on this computer in Settings → Agents.`,
+    } : {
+      zh: `内容发给 ${receives.zh}，经这台电脑上的 Pi 运行，使用你在 Pi 中的登录，不计入每月费用上限。如需停止，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。`,
+      en: `They go to ${receives.en} through Pi on this computer, using your sign-in in Pi, outside the monthly limit. To stop, disconnect Pi under Agent programs on this computer in Settings → Agents.`,
+    };
+    const limit = {
+      zh: `它在一个空文件夹里运行。${reaches.zh}AlphainO 仍按自己的权限查阅和修改 Orbit。${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
+      en: `It runs in an empty folder. ${reaches.en} AlphainO still reads and changes Orbit within its own permissions.${waits ? " An answer for a place that others can read waits for you first." : ""}`,
+    };
+    const says = { zh: `${what.zh}\n${who.zh}\n${limit.zh}`, en: `${what.en}\n${who.en}\n${limit.en}` };
+    return { id: digest(JSON.stringify(profile ? [kind, says, owner, profile.slot, plan, profile.slot ? checked : null] : [kind, says])), says };
+  }
+  const { receives } = PROGRAMS[kind];
   const says = {
-    zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${also.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
-    en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${also.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
+    zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
+    en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
   };
-  return { id: digest(JSON.stringify(profile ? [kind, says, owner, profile.slot, planAt(profile), profile.slot ? checked : null] : [kind, says])), says };
+  return { id: digest(JSON.stringify([kind, says])), says };
 }
 
 function standing({ kind, status, connected, signIn, version }: Pick<ProgramSummary, "kind" | "status" | "connected" | "signIn" | "version">, isRenewed: boolean): Words {

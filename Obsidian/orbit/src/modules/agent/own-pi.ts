@@ -1,11 +1,11 @@
 import { cannot, requests, type Terms, type Why } from "../../contracts/agent.ts";
-import { OWN_MODEL, piModel, piModelOf, type OwnPi, type PiAccount, type PiErrand, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
+import { OWN_MODEL, piCompany, piModel, piModelOf, piProvider, piReceives, type OwnPi, type PiAccount, type PiErrand, type ProgramModel, type ProgramSummary } from "../../contracts/crew.ts";
 import type { Ask } from "../../contracts/mention.ts";
 import { digest, type Context, type Look, type Words } from "../../kernel/index.ts";
 import { converse } from "./converse.ts";
 import type { Harness, Launch } from "./harness.ts";
-import { piAccount, profileName } from "./pi-profile.ts";
-import { PROGRAMS, type Programs } from "./programs.ts";
+import { piAccount, planAt, profileName } from "./pi-profile.ts";
+import type { Programs } from "./programs.ts";
 import type { Starts } from "./starts.ts";
 
 const DESKTOP_ONLY: Words = {
@@ -40,11 +40,14 @@ const NO_PICTURES: Words = {
 const MAX_MODEL_NAME = 200;
 type Seen = Pick<Look, "get" | "all">;
 
-function prefixed(slot: number, models: readonly ProgramModel[]): readonly ProgramModel[] {
+function prefixed(slot: number, models: readonly ProgramModel[], stripProvider: boolean): readonly ProgramModel[] {
   return models.flatMap(one => {
     if (one.model === OWN_MODEL) return [];
     const model = piModel(slot, one.model);
-    return model.length <= MAX_MODEL_NAME ? [{ ...one, model }] : [];
+    if (model.length > MAX_MODEL_NAME) return [];
+    const provider = piProvider(one.model), suffix = provider ? ` (${provider})` : "";
+    const name = stripProvider && suffix && one.name.endsWith(suffix) ? one.name.slice(0, -suffix.length) : one.name;
+    return [{ ...one, model, name }];
   });
 }
 
@@ -52,7 +55,7 @@ function accountOf(known: Programs, seen: Seen): { readonly account: PiAccount; 
   if (!known.canRunHere) return null;
   const program = known.about("pi", seen), details = known.piDetails(seen);
   if (!details) return null;
-  const { slot } = details.profile, label = profileName(details.profile).slice(0, 60);
+  const { slot } = details.profile, plan = planAt(details.profile), label = profileName(details.profile).slice(0, 60);
   const blocked = !program.connected
     ? null
     : program.signIn === "out"
@@ -67,9 +70,9 @@ function accountOf(known: Programs, seen: Seen): { readonly account: PiAccount; 
       provider: `pi-${slot}`,
       account: piAccount(program.notice.id),
       label,
-      receives: PROGRAMS.pi.receives,
+      receives: piReceives(plan),
       notice: program.notice.says,
-      models: blocked ? [] : prefixed(slot, program.models),
+      models: blocked ? [] : prefixed(slot, program.models, !!plan),
       blocked,
     },
   };
@@ -114,7 +117,8 @@ export function ownPiOf(context: Context, known: Programs, starts: Starts, harne
       const blocked = whyNot(context, { model: wish.model, level: wish.thinking });
       if (blocked) throw cannot("unavailable", blocked.says);
       const program = known.about("pi", context), details = known.piDetails(context)!;
-      const destination = parsed.model.split("/")[0] || profileName(details.profile);
+      const provider = piProvider(parsed.model);
+      const destination = piCompany(provider) ?? (provider || profileName(details.profile));
       return {
         model: wish.model,
         thinking: wish.thinking,

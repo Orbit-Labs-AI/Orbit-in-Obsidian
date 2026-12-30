@@ -76,9 +76,11 @@ test("AlphainO answers an own question through Pi with Orbit tools, streams in p
   const [account] = pi.accounts(at.orbit.me);
   assert.equal(account?.slot, 1);
   assert.equal(account?.provider, "pi-1");
+  assert.equal(account?.label, "ChatGPT (Codex)");
+  assert.deepEqual(account?.receives, { zh: "OpenAI，经由 Pi", en: "OpenAI, via Pi" });
   assert.equal(account?.account, piAccount(profile.notice.id));
   assert.equal(account?.blocked, null);
-  assert.deepEqual(account?.models.map(one => [one.model, one.sees]), [[model, true]]);
+  assert.deepEqual(account?.models.map(one => [one.model, one.name, one.sees]), [[model, "pro", true]]);
 
   const request = await askBuiltIn(at, "pi-own");
   const grown: (string | null)[] = [];
@@ -106,6 +108,7 @@ test("AlphainO answers an own question through Pi with Orbit tools, streams in p
   const row = at.orbit.me.get(requests, request.ask.request)!;
   assert.equal(row.terms?.model, model);
   assert.equal(row.terms?.account, piAccount(profile.notice.id));
+  assert.equal(row.terms?.destination, "OpenAI");
   assert.equal(row.cost?.amount ?? null, null, "subscription never invents a USD cost");
 
   const folder = piFolderAt(at, { slot: 1 });

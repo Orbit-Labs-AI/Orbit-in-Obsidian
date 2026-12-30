@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, StandInProviders } from "../../kit/accounts.ts";
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import { VIEW } from "../comment/side-walk.ts";
 
-const [scenario = "en", shots] = process.argv.slice(2), zh = scenario === "zh";
+export const appParts = ["en", "zh"] as const;
+const { part: scenario, shots } = appCheckArgs(appParts), zh = scenario === "zh";
 const t = (chinese: string, english: string) => zh ? chinese : english;
 const providers = new StandInProviders(), server = await providers.serve();
 const dir = mkdtempSync(join(tmpdir(), "orbit-own-pi-")), program = join(dir, "pi.mjs");
@@ -165,11 +167,12 @@ const steps: [string, () => Promise<void>][] = [
     await openAgents();
     await says(t("尚未连接模型账号", "No model account connected yet"));
     await says(t("使用 Pi 订阅", "Use a Pi subscription"));
+    await shot("empty");
     assert.equal((await piAbout()).status, "unchecked");
     done(await call("agent.scan-programs", { pi: { slot: 1, add: "openai-codex" } }, true));
     assert.equal((await piAbout()).status, "ready");
     await openAdvanced();
-    await says("ChatGPT (Codex) 1");
+    await says("ChatGPT (Codex)");
     const folder = await hand.run(() => document.body.innerText.match(/~\/\.orbit-pi-[a-z0-9]{20}/)?.[0]);
     assert.ok(folder, "the page names the folder to set up in a terminal");
     mkdirSync(join(session.home, folder!.slice(2)));
@@ -189,49 +192,69 @@ const steps: [string, () => Promise<void>][] = [
     done(await call("agent.connect-program", { kind: "pi", notice: checked.notice.id }, true));
     assert.equal((await piAbout()).connected, true);
     await says("Pi");
-    await says("ChatGPT (Codex) 1");
+    await says("ChatGPT (Codex)");
   }],
   ["the models of the sign-in stand first, included in the plan, and one is chosen for AlphainO", async () => {
     const { models } = done(await call("model.list", {}));
     assert.equal(models[0].model, "pi-1/openai-codex/gpt-6.2");
+    assert.equal(models[0].name, "gpt-6.2");
     assert.equal(models[0].inPlan, true);
     assert.equal(models[0].provider, "pi-1");
-    assert.equal(models[0].providerName, "ChatGPT (Codex) 1");
+    assert.equal(models[0].providerName, "ChatGPT (Codex)");
     assert.deepEqual(models[0].levels, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
     const mini = models.find((one: any) => one.model === "pi-1/openai-codex/gpt-6.2-mini");
-    assert.deepEqual([mini.inPlan, mini.levels, mini.seesPictures], [true, ["off"], false]);
+    assert.deepEqual([mini.name, mini.inPlan, mini.levels, mini.seesPictures], ["gpt-6.2-mini", true, ["off"], false]);
     await openAgents();
     await says(t("尚未选择模型", "No model chosen yet"));
     await pressWord("the choose button", t("选择模型", "Choose a model"));
     await hand.until("the dialog with the models", () => !!document.querySelector(".orbit-dialog [role=option]"));
     await hand.until("the group of the sign-in", () => {
       const box = document.querySelector<HTMLElement>(".orbit-dialog");
-      return !!box && box.innerText.includes("ChatGPT (Codex) 1 · " + (box.innerText.includes("Pi 订阅") ? "Pi 订阅" : "Pi subscription"));
+      return !!box && box.innerText.includes("ChatGPT (Codex) · " + (box.innerText.includes("Pi 订阅") ? "Pi 订阅" : "Pi subscription")) && !box.innerText.includes("ChatGPT (Codex) 1");
     });
     await says(t("包含在订阅中", "Included in your plan"));
-    await hand.until("the sign-in's first model stands on top", () => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes("gpt-6.2 (openai-codex)"));
+    await hand.until("the sign-in's first model stands on top", () => {
+      const first = document.querySelector(".orbit-dialog [role=option]")?.textContent ?? "";
+      return first.includes("gpt-6.2") && !first.includes("(openai-codex)");
+    });
     await shot("models");
-    await pressWord("the use button", t("用 ", "Use ") + "gpt-6.2 (openai-codex)");
+    await pressWord("the use button", t("用 ", "Use ") + "gpt-6.2");
     await hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
     await says(t("Agent 可以回答提问", "Your agents can answer"));
     const now = done(await call("model.status", {}));
     assert.equal(now.choice.model, "pi-1/openai-codex/gpt-6.2");
+    assert.equal(now.choice.name, "gpt-6.2");
     assert.equal(now.choice.level, "medium");
-    assert.equal(now.signIn.label, "ChatGPT (Codex) 1");
+    assert.equal(now.signIn.label, "ChatGPT (Codex)");
+    assert.deepEqual(now.signIn.receives, { zh: "OpenAI，经由 Pi", en: "OpenAI, via Pi" });
     assert.equal(now.blocked, null);
     assert.equal(now.terms, null);
-    await says("gpt-6.2 (openai-codex)");
+    await says("gpt-6.2");
     await says(t("订阅", "Subscription"));
-    await says("ChatGPT (Codex) 1");
+    await says("ChatGPT (Codex)");
+    await says(t("OpenAI，经由 Pi", "OpenAI, via Pi"));
     await shot("agents");
   }],
-  ["the terms say that AlphainO uses the sign-in too, and the plan pays", async () => {
+  ["the terms say who receives it in three normal-weight paragraphs with no extra Close button", async () => {
     await pressRow(t("内容发送给", "Who receives what you ask"));
     await hand.until("the terms dialog", () => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("AlphainO"));
-    const words = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-    assert.ok(words.includes(t("由你在 Pi 中登录的 ChatGPT (Codex) 1 订阅承担，不计入每月费用上限。", "Covered by the ChatGPT (Codex) 1 subscription you have signed in to in Pi. It doesn't count towards the monthly limit.")), words.slice(0, 600));
+    const termsCheck = await hand.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body") ?? dialog;
+      return {
+        text: dialog.innerText,
+        intros: body.querySelectorAll(".orbit-setting-intro").length,
+        leads: body.querySelectorAll("[data-lead]").length,
+        bodyButtons: body.querySelectorAll("button").length,
+      };
+    });
+    assert.equal(termsCheck.intros, 3, "three short paragraphs");
+    assert.equal(termsCheck.leads, 0, "normal weight, no bold lead");
+    assert.equal(termsCheck.bodyButtons, 0, "no extra Close button beside ×");
+    assert.ok(termsCheck.text.includes(t("OpenAI，经由 Pi", "OpenAI, via Pi")), termsCheck.text.slice(0, 600));
+    assert.ok(termsCheck.text.includes(t("由你在 Pi 中登录的 ChatGPT (Codex) 订阅承担，不计入每月费用上限。", "covered by the ChatGPT (Codex) subscription you have signed in to in Pi, outside the monthly limit.")), termsCheck.text.slice(0, 600));
     await shot("terms");
-    await pressWord("the close button", t("关闭", "Close"));
+    await pressWord("the dialog × close button", t("关闭", "Close"));
     await hand.until("the terms dialog has closed", () => !document.querySelector(".orbit-dialog"));
   }],
   ["a question in a comment is answered through Pi, growing, and stands there", async () => {
@@ -253,6 +276,8 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("the chat shows the question", shows, AGAIN);
     await growTo(null, "Nine boats", ANSWER);
     await lastState("answered");
+    await says(t("OpenAI，经由 Pi", "OpenAI, via Pi"));
+    await shot("chat");
     assert.ok(seen().findLast(one => one.input !== undefined)!.input!.includes(AGAIN));
     const last = seen().findLast(one => one.pid)!;
     await until("the program ends after the chat answer", () => !isAlive(last.pid!) && !existsSync(last.cwd!));
@@ -288,14 +313,25 @@ const steps: [string, () => Promise<void>][] = [
     await pastFirstPage(hand);
     const now = done(await call("model.status", {}));
     assert.equal(now.choice.model, "pi-1/openai-codex/gpt-6.2");
-    assert.equal(now.signIn.label, "ChatGPT (Codex) 1");
+    assert.equal(now.signIn.label, "ChatGPT (Codex)");
     assert.equal(now.blocked, null);
     await openAgents();
     await says(t("Agent 可以回答提问", "Your agents can answer"));
-    await says("gpt-6.2 (openai-codex)");
-    await says("ChatGPT (Codex) 1");
+    await says("gpt-6.2");
+    await says("ChatGPT (Codex)");
+    await says(t("OpenAI，经由 Pi", "OpenAI, via Pi"));
     const page = await hand.run(() => document.body.innerText);
     assert.ok(!page.includes(".orbit-pi-") && !page.includes("auth.json"), "no private folder or credential file stands on the page");
+    assert.deepEqual(providers.asked, []);
+  }],
+  ["when Pi is signed out, the Agents page says so and guides back to Pi settings", async () => {
+    act("signed-out");
+    done(await call("agent.scan-programs", { kinds: ["pi"] }, true));
+    const now = done(await call("model.status", {}));
+    assert.equal(now.blocked?.why, "program-signed-out");
+    await openAgents();
+    await says(t("Pi 订阅未登录", "Pi subscription is signed out"));
+    await shot("signed-out");
     assert.deepEqual(providers.asked, []);
   }],
 ];

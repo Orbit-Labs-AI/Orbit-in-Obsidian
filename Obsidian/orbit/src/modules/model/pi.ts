@@ -1,4 +1,4 @@
-import { piModelOf, type OwnPi } from "../../contracts/crew.ts";
+import { piCompany, piModelOf, piProvider, piReceives, type OwnPi } from "../../contracts/crew.ts";
 import type { listAccounts, listModels, status } from "../../contracts/model.ts";
 import type { Look, Of } from "../../kernel/index.ts";
 import { blockedBy, type Choice, type Wanted } from "./selection.ts";
@@ -16,8 +16,10 @@ export function piModels(own: OwnPi | undefined, look: Look, choice: Choice | nu
   return own.accounts(look).flatMap(account => {
     if (account.blocked) return [];
     return account.models.flatMap(one => {
-      if (!piModelOf(one.model)) return [];
-      if (parts.length && !parts.every(part => `${one.name} ${one.model} ${account.label} pi 订阅 subscription plan`.toLowerCase().includes(part))) return [];
+      const parsed = piModelOf(one.model);
+      if (!parsed) return [];
+      const company = piCompany(piProvider(parsed.model)) ?? "";
+      if (parts.length && !parts.every(part => `${one.name} ${one.model} ${account.label} ${company} pi 订阅 subscription plan`.toLowerCase().includes(part))) return [];
       return [{
         model: one.model,
         name: one.name,
@@ -75,10 +77,11 @@ export function piStatus(own: OwnPi | undefined, look: Look, choice: Choice | nu
       blocked: blockedBy("changed", "模型、账号、密钥、价格或限额在你查看后已变化，因此没有发送。请先查看新的条件，再重新开始。", "Model, account, key, price, or limit changed since you checked, so nothing was sent. Check the new terms and start again."),
     };
   }
+  const receives = piReceives(piProvider(parsed.model));
   return {
     choice,
     terms: null,
-    signIn: { account: account.account, label: account.label, notice: account.notice, receives: account.receives },
+    signIn: { account: account.account, label: account.label, notice: account.notice, receives },
     blocked: null,
   };
 }

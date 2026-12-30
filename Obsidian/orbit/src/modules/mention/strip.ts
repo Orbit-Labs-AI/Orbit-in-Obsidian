@@ -1,5 +1,5 @@
 import type { PickedItem, StripNow, TriggerCode } from "../../contracts/editor.ts";
-import { OWN_MODEL, piModelOf } from "../../contracts/crew.ts";
+import { OWN_MODEL, piModelOf, piProvider, piReceives } from "../../contracts/crew.ts";
 import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -87,12 +87,15 @@ function payerOf({ account }: Runs, models: readonly Model[], payers: readonly P
   return payers.filter(one => one.provider === provider).length > 1 ? fill(words.oneAccount, { provider: name, label: payer.label }) : fill(words.onlyAccount, { provider: name });
 }
 
-export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => ({
-  model: modelLabel(runs.model, models.find(({ model }) => model === runs.model)?.name ?? runs.model),
-  account: payerOf(runs, models, payers),
-  level: runs.thinking === null ? null : thinking(runs.thinking),
-  to: asWritten(runs.destination),
-});
+export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => {
+  const parsed = piModelOf(runs.model), receives = parsed && piReceives(piProvider(parsed.model));
+  return {
+    model: modelLabel(runs.model, models.find(({ model }) => model === runs.model)?.name ?? runs.model),
+    account: payerOf(runs, models, payers),
+    level: runs.thinking === null ? null : thinking(runs.thinking),
+    to: receives ? [receives.zh, receives.en] as Words : asWritten(runs.destination),
+  };
+};
 
 function wordFor(name: Words, now: string | null, value: Words, options: readonly { readonly id: string; readonly label: Words; readonly blocked?: Words | undefined }[], change: (id: string | null) => void): Child {
   const all = [{ id: OWN, label: words.itsOwn }, ...options], held = state(now ?? OWN);

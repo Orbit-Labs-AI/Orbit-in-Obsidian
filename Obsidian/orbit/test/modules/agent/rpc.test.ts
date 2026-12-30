@@ -5,11 +5,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { probes, programs, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
+import { connectProgram, piCompany, piReceives, probes, programs, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
-import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { folderFor, piOwner, profileName, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { Line, type Launch, type Said } from "../../../src/modules/agent/harness.ts";
 import { programLines } from "../../../src/modules/agent/programs-view.ts";
 import { converse } from "../../../src/modules/agent/converse.ts";
@@ -353,6 +353,88 @@ test("Pi tries again by itself, so only its last word counts", { tags: ["agent.p
   assert.deepEqual(await at.over(request), ["answered", null]);
   assert.match(at.note, /Nine boats pay\./);
   assert.equal(at.starts(), 1);
+});
+
+test("Pi names companies for the three known plans, keeps general words for unknown providers, numbers only duplicate plans, uses short model names, and invalidates stale consent when terms change", { tags: ["agent.programs"] }, async t => {
+  assert.equal(profileName({ slot: 0, plans: [], ready: true }), "Pi");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex"], ready: true }), "ChatGPT (Codex)");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "github-copilot"], ready: true }), "ChatGPT (Codex)");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "github-copilot"], ready: true }), "GitHub Copilot");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "openai-codex"], ready: true }), "ChatGPT (Codex) 1");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "openai-codex"], ready: true }), "ChatGPT (Codex) 2");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "ChatGPT (Codex) 1");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "GitHub Copilot");
+  assert.equal(profileName({ slot: 3, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "ChatGPT (Codex) 2");
+
+  for (const [provider, company] of [["openai-codex", "OpenAI"], ["github-copilot", "GitHub"], ["google-ai-ultra", "Google"]] as const) {
+    assert.equal(piCompany(provider), company);
+    assert.deepEqual(piReceives(provider), { zh: `${company}，经由 Pi`, en: `${company}, via Pi` });
+  }
+  for (const unknown of ["anthropic", "local", "my-openai", "custom", "", null, undefined, "toString"]) {
+    assert.equal(piCompany(unknown), null);
+    assert.deepEqual(piReceives(unknown), { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" });
+  }
+
+  const at = await desk(t);
+  await at.install("pi");
+  at.acts("plan");
+
+  await select(at, { slot: 1, add: "openai-codex" });
+  const openai = await at.about("pi");
+  assert.deepEqual(openai.models.map(one => [one.model, one.name]), [["openai-codex/pro", "pro"]]);
+  assert.equal(openai.notice.says.zh.split("\n").length, 3);
+  assert.equal(openai.notice.says.en.split("\n").length, 3);
+  assert.match(openai.notice.says.zh, /OpenAI，经由 Pi/);
+  assert.match(openai.notice.says.en, /OpenAI, via Pi/);
+  assert.match(openai.notice.says.en, /ChatGPT \(Codex\) subscription/);
+  assert.doesNotMatch(openai.notice.says.en, /ChatGPT \(Codex\) 1/);
+  await at.connect("pi");
+  const firstNoticeId = openai.notice.id;
+
+  await select(at, { slot: 2, add: "github-copilot" });
+  const github = await at.about("pi");
+  assert.equal(github.notice.says.zh.split("\n").length, 3);
+  assert.equal(github.notice.says.en.split("\n").length, 3);
+  assert.match(github.notice.says.zh, /GitHub，经由 Pi/);
+  assert.match(github.notice.says.en, /GitHub, via Pi/);
+  assert.match(github.notice.says.en, /GitHub Copilot subscription/);
+
+  await select(at, { slot: 3, add: "google-ai-ultra" });
+  const google = await at.about("pi");
+  assert.equal(google.notice.says.zh.split("\n").length, 3);
+  assert.equal(google.notice.says.en.split("\n").length, 3);
+  assert.match(google.notice.says.zh, /Google，经由 Pi/);
+  assert.match(google.notice.says.en, /Google, via Pi/);
+  assert.match(google.notice.says.en, /Google AI Ultra subscription/);
+
+  // Adding a second openai-codex plan renumbers slot 1 -> "ChatGPT (Codex) 1" and slot 4 -> "ChatGPT (Codex) 2"
+  await select(at, { slot: 4, add: "openai-codex" });
+  const secondOpenai = await at.about("pi");
+  assert.match(secondOpenai.notice.says.en, /ChatGPT \(Codex\) 2 subscription/);
+  await select(at, { slot: 1 });
+  const firstRenumbered = await at.about("pi");
+  assert.match(firstRenumbered.notice.says.en, /ChatGPT \(Codex\) 1 subscription/);
+  assert.notEqual(firstRenumbered.notice.id, firstNoticeId, "changed notice text produces a new notice id");
+  assert.equal(firstRenumbered.connected, false, "older agreed notice id no longer counts after terms text changes");
+  await assert.rejects(
+    at.real(at.orbit.me.call(connectProgram, { kind: "pi", notice: firstNoticeId }, { press: at.orbit.press() })),
+    { code: "notice-changed" },
+  );
+
+  // Slot 0 keeps general words and short model names
+  await select(at, { slot: 0 });
+  const slot0 = await at.about("pi");
+  assert.equal(slot0.notice.says.zh.split("\n").length, 3);
+  assert.equal(slot0.notice.says.en.split("\n").length, 3);
+  assert.match(slot0.notice.says.zh, /Pi 中所选模型的服务商/);
+  assert.match(slot0.notice.says.en, /the provider of the model that Pi uses/);
+  assert.doesNotMatch(slot0.notice.says.en, /OpenAI|GitHub|Google/);
+  assert.deepEqual(slot0.models.map(one => [one.model, one.name]), [
+    ["default", "default"],
+    ["openai-codex/pro", "pro"],
+    ["anthropic/claude-opus-5-6", "claude-opus-5-6"],
+    ["local/small", "small"],
+  ]);
 });
 
 test("each end of Pi has its own reason, and another model than the chosen one is never asked", { tags: ["agent.programs", "agent.progress"] }, async t => {

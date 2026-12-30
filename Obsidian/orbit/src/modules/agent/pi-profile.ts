@@ -11,7 +11,11 @@ export const folderFor = (owner: string, profile: PiProfile) =>
   `~/.orbit-pi-${digest(JSON.stringify([owner, profile.slot, planAt(profile)]))}`;
 export const profileName = (profile: PiProfile) => {
   const plan = planAt(profile);
-  return plan ? `${piPlans[plan]} ${profile.slot}` : "Pi";
+  if (!plan) return "Pi";
+  const same = profile.plans.filter(one => one === plan).length;
+  if (same < 2) return piPlans[plan];
+  const order = profile.plans.slice(0, profile.slot).filter(one => one === plan).length;
+  return `${piPlans[plan]} ${order}`;
 };
 
 export function selectPi(before?: PiProfile | null, requested?: PiSelection | null): PiProfile {

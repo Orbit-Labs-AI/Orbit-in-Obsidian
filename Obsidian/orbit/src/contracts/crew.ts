@@ -49,6 +49,23 @@ export const piPlans = {
   "google-ai-ultra": "Google AI Ultra",
 } as const;
 export type PiPlan = keyof typeof piPlans;
+export const piCompanies = {
+  "openai-codex": "OpenAI",
+  "github-copilot": "GitHub",
+  "google-ai-ultra": "Google",
+} as const satisfies Record<PiPlan, string>;
+export const piProvider = (rawModel: string): string => {
+  const slash = rawModel.indexOf("/");
+  return slash > 0 ? rawModel.slice(0, slash) : "";
+};
+export const piCompany = (provider: string | null | undefined): string | null =>
+  provider && Object.hasOwn(piCompanies, provider) ? piCompanies[provider as PiPlan] : null;
+export const piReceives = (provider: string | null | undefined): Words => {
+  const company = piCompany(provider);
+  return company
+    ? { zh: `${company}，经由 Pi`, en: `${company}, via Pi` }
+    : { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" };
+};
 export const maxPiProfiles = 100;
 const piSlot = whole(0, maxPiProfiles), piPlan = one(...Object.keys(piPlans) as PiPlan[]);
 const piSelection = shape({ slot: piSlot, add: maybe(piPlan) });
