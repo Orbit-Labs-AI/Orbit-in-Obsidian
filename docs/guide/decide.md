@@ -9,18 +9,18 @@ A decision keeps a question, its options, what speaks for and against each, and 
 Start a decision when you want to weigh options in one place and keep the reason for later.
 
 1. Run **New decision** from the command palette.
-2. Type the question. Only the question is required; you can set a deadline with **no deadline** or record what it replaces under **Add details** now or later.
+2. Type the question. Only the question is required; you can set a deadline with **no deadline**, add **Background** or record what it replaces under **Add details** now or later.
 3. Press **Create** (or Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux). Typing the question alone creates nothing.
 
 If you close the window before pressing **Create**, your draft is kept. Next time you run **New decision**, press **Go on with it** to bring it back or **Throw it away** to drop it.
 
-After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, but only you can decide.
+After you create the decision, it opens in **New option, Enter to add**. Type an option and press Enter to add it. Later, press **Add details**, then **Edit options and points**, to add another option, change wording, remove an option with **Remove**, or add notes under **Add a point for** and **Add a point against** (press Enter after each). Press **Done editing** to finish. An agent can prepare questions, options, and points, and can draft an answer with its reason and task changes for your turn. What it drafts shows only when you decide and changes no task before you press **Decide**; only you can decide.
 
 ## Decide, with a reason
 
 Picking an option doesn't settle the decision right away, so you can record why you chose it and when to revisit it before confirming.
 
-Select an option, or choose **Something else** to write your own answer. Set a **Day to look again** or **Reason** if helpful, then press **Decide** (or **Cancel** to back out). If options change while you are choosing, Orbit clears your selection and asks you to read it again; your draft reason stays on this device and returns when you pick an option again.
+Select an option, or choose **Something else** to write your own answer. The sentence above **Decide** says what comes with the decision: the **Day to look again** (**no day to look again** by default), and what happens to the open tasks that wait for this decision or are linked to it. In its words you can choose **Leave as is**, **Start it** or **Cancel it** for a task, and type a title under **New follow-up task, Enter to add** to make a new task with the decision. Add a **Reason** if helpful, then press **Decide** (or **Cancel** to back out). One **Undo** on the notice takes the decision and those task changes back. If a related task changed since it was listed, Orbit stops the decision, names the change and shows the effects again before you press once more. If options change while you are choosing, Orbit clears your selection and asks you to read it again; your draft reason stays on this device and returns when you pick an option again.
 
 To change your mind later, press **Decide again** at the top, pick an option, and adjust or clear the previous reason before pressing **Decide**. Leaving the reason empty clears the current reason while the earlier record stays in history.
 
@@ -48,4 +48,4 @@ Run **Open decisions** from the command palette to look up past choices or tidy 
 
 Switch between **Current**, **Archive**, and **Trash** below the title, and use **Find decisions** to search questions, options, outcomes, background, and reasons. On a phone, the three are under **More**.
 
-Use **Archive** (under **All actions**) to put a decision aside while keeping it readable; it can't be edited and releases waiting tasks. Use **Delete** (also under **All actions**) to move it to **Trash**: Orbit asks first and lists open tasks that will stop waiting. Press **Restore** inside the open decision, or find it in **Archive** or **Trash** and press **Restore**, to bring it back. An agent asks before archiving, deleting, or restoring.
+Use **Archive** (under **All actions**) to put a decision aside while keeping it readable; it can't be edited and releases waiting tasks. Use **Delete** (also under **All actions**) to move it to **Trash**: Orbit asks first and lists open tasks that will stop waiting. Press **Restore** inside the open decision, or find it in **Archive** or **Trash** and press **Restore**, to bring it back. An agent can archive, delete or restore a decision directly; the notice offers **Undo**.
