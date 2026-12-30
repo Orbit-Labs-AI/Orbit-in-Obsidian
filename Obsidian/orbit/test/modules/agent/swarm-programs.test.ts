@@ -322,3 +322,22 @@ test("Antigravity by ACP and Pi by RPC take parts, Pi with a subscription profil
   assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why, row.result]), [["agy", "answered", null, "Nine boats pay."], ["pi", "answered", null, "Nine boats pay."]]);
   assert.deepEqual(started(at.seen()).map(one => one.kind).toSorted(), ["agy", "pi"]);
 });
+
+test("a waiting part that goes on after a restart answers with its question", { tags: ["agent.swarm", "agent.programs"] }, async t => {
+  const { at, seen, acts } = await scripted(t);
+  acts("hangs");
+  await at.soon(at.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 1 } }, press(at)));
+  let turns = 0;
+  at.door.play = sent => {
+    if (++turns === 1) { sent.bytes(piece([call("one", BUOYS, "claude"), call("two", RINGS, "codex")])); return sent.end(); }
+    sent.say("First done.");
+    sent.end();
+  };
+  const first = await askRoot(at, "Count the buoys and the rings", "resumed"), root = first.ask.request;
+  await until(at, "one part at work and one waiting", () => { const rows = rowsOf(at, root); return seen.length === 1 && rows.length === 2 && rows.some(row => row.state === "working") && rows.some(row => row.state === "waiting"); });
+  acts("", "Seven buoys.");
+  await reopen(at);
+  await until(at, "the waiting part answered", () => rowsOf(at, root).some(row => row.agent === "codex" && row.state === "answered"), 8_000);
+  assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why, row.result]), [["claude", "failed", "interrupted", null], ["codex", "answered", null, "Seven buoys."]]);
+  assert.equal(seen.find(one => one.kind === "codex")!.input, RINGS);
+});

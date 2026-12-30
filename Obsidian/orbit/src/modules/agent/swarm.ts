@@ -20,6 +20,15 @@ const running = (row: SwarmPartRow) => isActive(row.state);
 const isWhy = (code: string): code is Why => Object.hasOwn(reasons, code);
 const whyOf = (error: unknown): Why => error instanceof Refusal ? isWhy(error.code) ? error.code : "rule" : "provider";
 
+export function endsOf(rows: readonly SwarmPartRow[], session: string, why: Why | null): Update[] {
+  if (why === "interrupted") {
+    return rows.flatMap(row => (row.state === "working" || row.state === "publishing") && row.session === session
+      ? [{ part: row.part, run: runOf(row.part), state: "failed" as const, why: "interrupted" as const }] : []);
+  }
+  const pending = rows.find(row => running(row) && row.session === session);
+  return pending ? [{ part: pending.part, state: "stopped" }] : [];
+}
+
 export function rowsOf(look: Pick<Eye, "get">, root: RequestKey): SwarmPartRow[] {
   const rows: SwarmPartRow[] = [];
   for (let slot = 0; slot < crewLimits.maxParts; slot++) {
@@ -188,9 +197,8 @@ export class Swarm {
     await record(end);
   }
 
-  ended(tx: Tx, root: RequestKey, retired: readonly RequestKey[]): void {
-    const pending = rowsOf(tx, root).find(row => running(row) && row.session === this.#session);
-    const updates: Update[] = pending ? [{ part: pending.part, state: "stopped" }] : [];
+  ended(tx: Tx, root: RequestKey, retired: readonly RequestKey[], why: Why | null = null): void {
+    const updates: Update[] = endsOf(rowsOf(tx, root), this.#session, why);
     for (const request of retired) {
       const part = keyOf(request, 0);
       if (tx.get(swarmParts, part)) updates.push({ part });
