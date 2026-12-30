@@ -9,7 +9,7 @@
 | 模块 | `guard` |
 | 依赖 | `host`、[`ops`](ops.zh-CN.md) |
 | 适用范围 | 始终启用 |
-| 平台 | 9 全平台，9 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 8 全平台，10 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 设置
 

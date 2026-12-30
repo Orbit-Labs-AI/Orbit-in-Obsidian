@@ -48,7 +48,7 @@
 | [`genui`](genui.zh-CN.md) | 交互块 | 笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。 | [`component`](component.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 9 全平台 |
 | [`git`](git.zh-CN.md) | Git | 用 Git 同步或单独备份，查看保存的版本与工作树。 | [`guard`](guard.zh-CN.md)、`host`、[`sync`](sync.zh-CN.md) | 可开关 | 27 有差异 |
 | [`graph`](graph.zh-CN.md) | 关联 | 知道谁属于谁、谁要等谁，并从头到尾画出来。 | [`board`](board.zh-CN.md)、[`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 13 全平台，2 有差异 |
-| [`guard`](guard.zh-CN.md) | 保护 | 保护私有文件，检查意外删除。 | `host`、[`ops`](ops.zh-CN.md) | 始终启用 | 9 全平台，9 有差异 |
+| [`guard`](guard.zh-CN.md) | 保护 | 保护私有文件，检查意外删除。 | `host`、[`ops`](ops.zh-CN.md) | 始终启用 | 8 全平台，10 有差异 |
 | [`history`](history.zh-CN.md) | 历史 | 看清一篇笔记怎样变成现在的样子，并取回旧的内容。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 7 全平台，1 有差异 |
 | `host` | 宿主适配 | 通向 Obsidian、文件、进程、网络、密钥和平台的唯一入口。 | `jobs`、[`runtime`](runtime.zh-CN.md) | — | 3 全平台，4 有差异 |
 | [`identity`](identity.zh-CN.md) | 身份 | 谁在这里做事：我、我的设备和我的 Agent。 | `host`、[`store`](store.zh-CN.md) | 始终启用 | 19 全平台，1 有差异 |
