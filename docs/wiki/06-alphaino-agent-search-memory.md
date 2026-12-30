@@ -71,7 +71,7 @@ AlphainO is Orbit's built-in agent, running inside Orbit on its own worker throu
 
 Select a passage, start **New chat**, **New private chat** or **New team chat** (or mention notes with `@`), and add files with **Attach**, drag or paste. The passage stays underlined across open panes without changing the note. The preview keeps out and lists unreadable pictures, oversized, locked or damaged files, image-only scans, unsupported types, excluded folders and files not yet here.
 
-AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context).
+AlphainO packs the marked passages and the newest complete exchanges into 60,000 characters and says how many earlier entries were left out. While the [Tools](#tools-tool) module is on, it can also look up how Orbit works, read more, make changes under your rules and ask you back; with the module off, it answers only from what was read. Before the call it rechecks rights, consent and keys; any change stops the run unsent. Before writing, **What was read** records sources and versions (**Changed since it was read**, **No longer there**, **Not on this device yet**); unviewable sources hide titles and addresses, and other-viewer checks live in [Context](#context-context). The line below the answer also names the notes AlphainO read by itself while answering, each with the version it read; a private note read that way stays out of an answer others can see.
 
 Reuse an answer once with **Put into the note**, **As a comment**, **New note** or **Copy**, without calling the model again. New questions wait while busy (press **Stop** first to redirect). Stopped or interrupted runs keep partial words with **Go on** (same question only) and **Undo** unless place or sharing needs review. While an answer for a place in a note is being made, its text grows at that place over the editor and not in the file; the note changes once, when the finished answer is put in. Undo reverts only unchanged edits, names what stayed and why, and can redo once more.
 
@@ -127,7 +127,7 @@ Under **Other agent programs**, Claude Code, Codex, Antigravity and Pi answer as
 | Codex | Tools close by name (extra tools in new versions cannot be guaranteed off); team answers for others wait for you. |
 | Antigravity | Own permission settings; Orbit refuses every request and stops it if it acts unasked; team answers for others wait for you. |
 
-An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices).
+An active own request can split into Swarm parts (at most 12 total, 2 levels, 4 concurrent; **Parallel Swarm subtasks** defaults to 2, capped at 4), joined once in **Swarm progress** with de-duplicated cost. **Daily remote requests** caps other members at 20 per day (0 refuses all, resets at local midnight, excludes your own devices). After a restart a waiting part of a connected program goes on; a part that was working is closed as interrupted.
 
 ### What an agent can do
 
@@ -166,7 +166,7 @@ Press **Agree** to send; any change to account, key, model, address, price or wo
 
 On a computer, **Own model server** adds Ollama, LM Studio, vLLM or llama.cpp (https across the internet; http local or private). Keyless servers get a no-key account; keyed ones bind keys to the address. Only you check the model list (no note text, free, no consent). Removing leaves the server running; changing address, key setting or model list ends consent even if restored.
 
-For local meaning search with llama.cpp's embedding program, **Check the local search model** opens **Find by meaning on this device** for EmbeddingGemma 2. **Check download details** fetches metadata only. **Agree and download** checks licence, size, free space and SHA-256, runs a two-text test and saves outside the vault (no bundled weights; vault caches and symlinks are refused). **Turn off** or **Remove the local model** keeps the file while another member uses it.
+For local meaning search with llama.cpp's embedding program, **Check the local search model** opens **Find by meaning on this device** for EmbeddingGemma 2. **Check size on Hugging Face** fetches metadata only. Where the computer has no llama.cpp, Orbit downloads the official build llama.cpp b13805 (MIT) together with the model, checks its SHA-256 and keeps it in its cache outside the vault; the build never updates itself, and a computer with no build for its system is told that the local model cannot run. **Agree and download** checks licence, size, free space and SHA-256, runs a two-text test and saves outside the vault (no bundled weights; vault caches and symlinks are refused). While another member uses the model, **Turn off** or **Remove the local model** only clears your choice and keeps the model file and the build; otherwise removing the local model deletes the model file and any llama.cpp build Orbit downloaded on this computer.
 
 You can instead pick own-server or Google vector or ranking models on a computer. Local runs need no account or network. Remote vectors send permitted non-private, non-excluded passages and query; ranking sends query and up to 20 summaries. Each member approves each use and account; switching payers stops searches, and changing or disabling a model revokes consent without auto-restore ([Search](#search-search)).
 
@@ -303,7 +303,7 @@ Tools connects declared Orbit operations to AlphainO and desktop external progra
 
 ### Reversible changes first, ask once
 
-An agent groups one answer's edits into a single `tool.run-steps` call. Independent reversible steps run together, dependent steps wait in order, and **Stop** halts cleanly between steps. Below the answer, links lead to each item with **Take back this change** or **Undo**, and interrupted runs report what ran and what did not.
+An agent groups one answer's edits into a single `tool.run-steps` call. Independent reversible steps run together, dependent steps wait in order, and **Stop** halts cleanly between steps. Below the answer, links lead to each item with **Take back this change** or **Undo**, and interrupted runs report what ran and what did not. The `read` tool calls only operations that change nothing: operations that act, and operations that open a page, a note or a setting, are refused.
 
 Permanent deletions, outbound sends, permission or cost-limit changes, shared writes after reading private records, and non-reversible steps merge into one confirmation card. Allow the group, pick individual steps, decline with instructions, or set exceptions in **When agents ask me first**. Edits removing a quarter of a 600-character or longer note, or keeping under 60% of its lines, are flagged as substantial rewrites.
 
@@ -339,7 +339,7 @@ On the receiving device, **Your approval is needed** offers **Allow once** or **
 | **Received on the other device** | Arrival confirmed, not work started. |
 | **Working** | Start was reported by the receiving device. |
 | **Answered** | Earned only by a reply from this run, by the addressed agent, in the original thread. |
-| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). |
+| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). It also ends a run that failed, was stopped or was refused on the other device and gives its reason, so the sender can ask again; an answer that arrived wins over a refusal. |
 
 On finish, the owner's device rechecks the request and permission and records the final receipt before starting the next item. Before start is reported, you or another verified device can press **Withdraw** (**Withdrawal sent. Waiting for a reply**; still no proof work never ran). After sleep or offline time, arrivals check before old work, oldest eligible first up to its latest start time; interrupted requests do not auto-restart. Status cannot yet separate unsent from taken-by-sync or show when a device was last heard from.
 

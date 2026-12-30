@@ -35,11 +35,11 @@
 
 Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向托管模型服务商发起的请求、超出套餐额度的 GitHub 用量或付费同步服务，可能按各自服务商的条款收费。在任何提示词发出前，Orbit 都会显示哪个服务商和账号将收到内容、估算价格和你的月度限额，并要求你同意。
 
-## 可以直接用 Claude、ChatGPT 或 Google AI Ultra 订阅登录 AlphainO 吗？
+## 可以用 Claude、ChatGPT 或 Google AI Ultra 订阅让 AlphainO 回答吗？
 
-目前在 AlphainO 自身内部不能直接这样登录。AlphainO 的直接模型账号只接受 API 密钥（`auth.accounts` 只允许 `api-key` 方式）或你自己的模型服务器。Anthropic 的订阅说明行写明 Anthropic 不允许其他程序用 Claude 订阅登录；在 `src/modules/auth/providers.ts` 中，Orbit 也未注册 OpenAI ChatGPT 或 Google AI Ultra 的直接登录入口。
+ChatGPT（Codex）、GitHub Copilot 和 Google AI Ultra 可以，条件是在电脑上通过你自己的 [Pi](https://pi.dev)。在 **其他 Agent 程序** 下添加 Pi 配置档案，用 Pi 自己的命令登录，点 **连接**，再到 **选择模型** 里选它的模型，这些模型单独列为一组。之后，AlphainO 会用这个订阅回答你本人在这台电脑上的提问；其他成员的提问不会用到它。Claude 订阅不行，因为 Anthropic 不允许其他程序用它登录。在手机和平板上，AlphainO 需要 API 密钥。
 
-在电脑上（已用 Pi 1.12 测试），你可以另外在 **其他 Agent 程序** 下添加 Pi 配置档案，登录 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，然后在呼叫 `@Pi` 时使用。该 Pi 档案通过在终端运行 Pi 自己的登录命令完成授权，密钥目录在仓库之外。它不会让 AlphainO 登录，也不会把令牌交给 AlphainO；当 Pi 未登录时，也不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
+同一个档案（已用 Pi 1.12 测试）也用于回答你对 `@Pi` 的提问。登录信息保存在仓库之外的目录里；Orbit 只启动 Pi，从不读取或保存令牌。Pi 未登录时，Orbit 会如实说明，不会自动改用 API 密钥扣费。详见[选择模型并限制费用](guide/models.zh-CN.md)。
 
 ## Orbit 断网时能用吗？
 
@@ -69,7 +69,7 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 ## Agent 能替我批准审阅、投有约束力的票，或同意把我的笔记发给模型吗？
 
-不能。批准审阅、要求修改审阅、重新打开已通过的审阅以及推翻既有批准，都只能由人完成（`review.people-decide`）。授予模型发送同意（`model.create-consent`）限定只能由本人操作（`agent: "never"`）。在 Git 上确认批量删除也要求本人在窗口中对确切审阅过的版本确认，Agent 不能批准批次。Agent 可以把笔记提交审阅、把修改后的笔记标记为已修订以进入下一轮、起草供你批准的方案，以及按请求撤回模型发送同意。
+不能。批准审阅、要求修改审阅、重新打开已通过的审阅以及推翻既有批准，都只能由人完成（`review.people-decide`）。授予模型发送同意（`model.create-consent`）限定只能由本人操作（`agent: "never"`）。在 Git 上确认批量删除也要求本人在窗口中对确切审阅过的版本确认，Agent 不能批准批次。Agent 可以把笔记提交审阅、把修改后的笔记标记为已修订以进入下一轮、起草供你批准的方案，以及按请求撤回模型发送同意。在**按席位会签**的审阅里，本轮提交人、其 Agent 代为提交的人以及 Agent 都不占席位。
 
 ## Claude Code、Codex 或其他外部 Agent 怎样通过 MCP 接入？
 

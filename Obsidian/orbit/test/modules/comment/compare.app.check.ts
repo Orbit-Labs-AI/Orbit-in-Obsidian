@@ -144,8 +144,14 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   ["and on a phone", async () => {
     await mobile("phone");
     await note(FEES);
+    await until("the note stands open on the phone", path => {
+      const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0];
+      return leaf?.view?.file?.path === path && leaf.view.contentEl.getClientRects().length > 0;
+    }, FEES);
+    await until("the note shows the comment mark on the last paragraph", () => [...document.querySelectorAll<HTMLElement>('[data-orbit-mark-owner="comment.marks"]')].some(one => one.innerText.includes("last paragraph")));
+    await change("stays.", "remains.");
     await command("comment.open-list");
-    await row("Which b?");
+    await row("Why the last?");
     await pressed("what it was", "Same words, but the paragraph around them changed");
     await until("the comparison", view => document.querySelector(view + " .orbit-diff-line"), VIEW);
     await hand.picture("10-phone");

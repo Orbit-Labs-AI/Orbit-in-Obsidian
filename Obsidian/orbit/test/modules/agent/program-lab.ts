@@ -68,7 +68,7 @@ export type Desk = Harbour & {
 /** A computer with real child processes behind the real admission of the host. Nothing here reaches a network. */
 export async function desk(t: TestContext, { more = [], onComputer = true, isTeam = false }: { readonly more?: readonly Module[]; readonly onComputer?: boolean; readonly isTeam?: boolean } = {}): Promise<Desk> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-crew-"))), life = new AbortController();
-  const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4, home: dir }), access = new DeviceAccess(), notes = new MemoryPages();
+  const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4, home: dir, state: join(dir, "state") }), access = new DeviceAccess(), notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
   const lab = new Lab({ notes, more: [...parts, ...more, ...isTeam ? [shares] : []] }), setup = lab.device.setup;
   lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, ...isTeam && { workspace: { kind: "team", name: "Harbour" } as const }, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };

@@ -20,10 +20,11 @@ export function partRows(rows: readonly Row[], total: CostRecord | null, stop: (
   const draw = () => rows.map(row => {
     const doing = isActive(row.state), agent = Object.hasOwn(programKinds, row.agent) ? written(programKinds[row.agent as ProgramKind]) : asWritten(row.agent);
     const now = doing && row.activity ? asWritten(row.activity) : written(row.why ? reasons[row.why] : states[row.state]);
-    const paid = costOf(row.cost);
+    const said = "result" in row && row.result ? asWritten(row.result) : null, paid = costOf(row.cost);
     return h(ActionRow, { key: row.part, label: agent },
       sentence(["{agent} · {task}", "{agent} · {task}"], { agent, task: row.title }),
       sentence(["{now}", "{now}"], { now }, "side"),
+      said && sentence(["{said}", "{said}"], { said }, "side"),
       paid && sentence(["{paid}", "{paid}"], { paid }, "side"),
       doing && h(Button, { label: ["停止", "Stop"], icon: "circle-stop", onPress: stop(row.part) }));
   });

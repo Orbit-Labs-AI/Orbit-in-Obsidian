@@ -16,7 +16,7 @@ const MOD = process.platform === "darwin" ? 4 : 2;
 const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign[- ]?in|log[- ]?in|teams?)\b|成员|同事|团队|登录/i;
 
 async function peerFiles(name: string, form: "tablet" | "phone", language: "zh" | "en"): Promise<readonly (readonly [string, string])[]> {
-  const seat = await Seat.at(name, { form, language });
+  const seat = await Seat.at(name, { form, language, signedLog: true });
   const files = [...seat.disk.data.entries()];
   await seat.orbit.close();
   return files;

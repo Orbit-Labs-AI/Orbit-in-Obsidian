@@ -35,7 +35,7 @@ async function homeOf(t: TestContext) {
   equal(homedir(), home);
   await mkdir(vault);
   const programs = new EmbeddingPrograms(signal);
-  const use = (where = vault) => desktopEmbeddings(where, processes.service, net, programs).for({ module: "model", by: { person: "me" }, signal });
+  const use = (where = vault) => desktopEmbeddings(where, processes.service, net, programs, undefined).for({ module: "model", by: { person: "me" }, signal });
   return { home, vault, use, signal, net, processes, dir: join(home, ".cache", "orbit", "embeddinggemma-2", digest(vault)) };
 }
 

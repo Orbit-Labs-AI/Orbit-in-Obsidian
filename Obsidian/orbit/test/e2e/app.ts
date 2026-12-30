@@ -652,10 +652,18 @@ export class OrbitAppSession {
         commands: app.commands.listCommands().filter(({ id }) => id === "orbit" || id.startsWith("orbit:")).length,
       };
     }, budget);
-    const pageErrors = this.#host?.consoleErrors.slice(-8) ?? [];
-    const failureDetail = " " + JSON.stringify({ ...state, loadsSettled }) + (pageErrors.length ? " console: " + pageErrors.join(" || ") : "");
-    assert.equal(state.loaded, true, "orbit plugin must finish loading on startup:" + failureDetail);
-    assert.equal(state.running, true, "OrbitPlugin.ready must settle with plugin.running:" + failureDetail);
+    assert.equal(state.loaded, true, "orbit plugin must finish loading on startup: " + JSON.stringify({ ...state, loadsSettled }));
+    if (state.running !== true) {
+      const page = await this.host.eval(() => {
+        const doc = (globalThis as unknown as { document: any }).document;
+        const words = (one: any) => String(one.innerText ?? one.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+        return {
+          notices: [...doc.querySelectorAll(".notice, .orbit-toast")].filter((one: any) => one.getClientRects().length).map(words),
+          transfer: [...doc.querySelectorAll("[data-orbit-transfer]")].map(words),
+        };
+      }).catch(() => null);
+      assert.fail("OrbitPlugin.ready must settle with plugin.running: " + JSON.stringify({ ...state, loadsSettled, consoleErrors: (this.#host?.consoleErrors ?? []).slice(-20), page }));
+    }
   }
 
   async keepStored(key: string): Promise<void> {

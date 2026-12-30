@@ -1,17 +1,89 @@
-# Automations (`flow`)
+# Flows and automations (`flow`)
 
 English | [简体中文](flow.zh-CN.md) | [Reference index](README.md)
 
-When something happens, asks your agent by itself.
+Versioned flow templates with approval gates, emergency exceptions and declarative rules, beside automations that ask your agent when something happens.
 
 | Property | Value |
 | --- | --- |
 | Module | `flow` |
-| Needs | [`agent`](agent.md), [`task`](task.md) |
+| Needs | [`access`](access.md), [`agent`](agent.md), [`task`](task.md) |
 | Availability | Can be switched off |
-| Platforms | 2 all |
+| Platforms | 6 all |
 
 ## Operations
+
+### Approve a gate step (`flow.approve`)
+
+A qualified person approves one step of the project’s flow. Whoever did the work cannot approve a separated step, and approvals start again after a send-back.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.gate` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | Yes | Which project |
+| `step` | `string (<= 60)` | Yes | Step ID |
+| `note` | `string (<= 400)` | No | Note |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `key(flow-action)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-approved` | This step is already satisfied |
+| `no-step` | This template has no such step |
+| `no-template` | There is no such flow template |
+| `not-approval-step` | This step is decided by a review or a decision; it cannot be approved directly |
+| `not-approver` | You are not among the approvers of this step |
+| `not-open` | Earlier steps are not done yet; finish them first |
+| `separation` | Whoever did it cannot approve this step |
+
+### Bind a flow template to a project (`flow.bind-template`)
+
+Binds a project to the current version of a template; a project bound to an older version moves only on an explicit upgrade.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.gate` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | Yes | Which project |
+| `template` | `string (<= 80)` | Yes | Template ID |
+| `version` | `integer (1..10000)` | No | A version; latest without it |
+| `upgrade` | `boolean` | No | Explicitly upgrade the existing binding |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | Yes | Which project |
+| `template` | `string (<= 80)` | Yes | — |
+| `version` | `integer (1..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `already-bound` | The project is bound to another version; choose upgrade to move it |
+| `no-project` | The project cannot be found |
+| `no-template` | There is no such flow template |
+| `not-lead` | Only the project lead or a maintainer can set rules or bind a template |
 
 ### Change an automation and agree to it (`flow.change`)
 
@@ -97,6 +169,36 @@ Deletes an automation. The answers it brought stay; undoing brings it back turne
 
 No output.
 
+### Switch an automatic rule off (`flow.disable-rule`)
+
+Switches a rule off when it runs round in a causal chain, leaving the reason.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `flow.rule` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rule` | `key(flow-rule)` | Yes | — |
+| `why` | `enum: loop` | Yes | — |
+| `at` | `date-time` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rule` | `key(flow-rule)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+
 ### Forget an old run (`flow.forget-run`)
 
 Done only by automations themselves: the newest runs are kept.
@@ -116,6 +218,44 @@ Done only by automations themselves: the newest runs are kept.
 #### Answer
 
 No output.
+
+### Grant an emergency exception (`flow.grant-exception`)
+
+The emergency member named in the template grants a one-off time-limited exception for a guarded act, with a mandatory reason and expiry, and a follow-up task is made. Basic rights, human-only approvals, open conflicts, and every agent are refused.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.exception` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | Yes | Which project |
+| `kind` | `enum: task-done \| project-close \| note-publish` | Yes | — |
+| `reason` | `string (<= 400)` | Yes | Why the exception is needed |
+| `expiresAt` | `date-time` | Yes | When it expires |
+| `step` | `string (<= 60)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `exception` | `key(flow-exception)` | Yes | — |
+| `followUp` | `key(task)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `conflict` | A conflict is open, so no exception can be granted |
+| `no-reason` | An exception needs a reason |
+| `no-template` | There is no such flow template |
+| `not-emergency` | Only the emergency member named in the template can grant an exception |
+| `not-waivable` | Basic rights and human-only approvals cannot be waived |
+| `past` | An exception must expire in the future |
 
 ### List automations (`flow.list`)
 
@@ -145,6 +285,39 @@ No input.
 }
 ```
 
+### Post a rule message (`flow.record-notice`)
+
+Records a notice, deadline reminder or switch-off explanation from a rule; one ID is kept once.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `flow.rule` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `notice` | `key(flow-notice)` | Yes | Notice ID |
+| `rule` | `key(flow-rule)` | No | — |
+| `project` | `key(project)` | No | Which project |
+| `why` | `enum: post \| deadline \| loop` | Yes | — |
+| `at` | `date-time` | Yes | — |
+| `text` | `string (<= 400)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `notice` | `key(flow-notice)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | Rule notices and switch-offs are recorded only by the rule itself |
+
 ### Record a run (`flow.record-run`)
 
 Recorded only by automations themselves: what started one and how far it came.
@@ -170,6 +343,110 @@ Recorded only by automations themselves: what started one and how far it came.
 #### Answer
 
 No output.
+
+### Write a flow template (`flow.save-template`)
+
+A maintainer writes a flow template with named steps, approvals and separation of duties. A real change makes a new version; bound projects keep theirs and new projects take the new one.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.template` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `template` | `string (<= 80)` | No | Template ID; omit for a new one |
+| `name` | `string (<= 120)` | Yes | Name |
+| `guards` | `array<enum: task-done \| project-close \| note-publish> (<= 3)` | Yes | Which acts it guards |
+| `stages` | `array<array<object> (<= 20)> (<= 20)` | Yes | — |
+| `emergency` | `string (<= 80) \| null` | No | Emergency member |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `template` | `string (<= 80)` | Yes | — |
+| `version` | `integer (1..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `invalid` | A template needs at least one step, unique step IDs, and a required count no larger than the approvers |
+| `not-maintainer` | Only a maintainer can write a flow template |
+
+### Send a gate step back (`flow.send-back`)
+
+An approver sends a step back for changes; this step and later ones start a new round of approvals.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.gate` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | Yes | Which project |
+| `step` | `string (<= 60)` | Yes | Step ID |
+| `note` | `string (<= 400)` | No | Note |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `key(flow-action)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-step` | This template has no such step |
+| `no-template` | There is no such flow template |
+| `not-approval-step` | This step is decided by a review or a decision; it cannot be approved directly |
+| `not-approver` | You are not among the approvers of this step |
+| `not-open` | Earlier steps are not done yet; finish them first |
+| `separation` | Whoever did it cannot approve this step |
+
+### Set an automatic rule (`flow.set-rule`)
+
+The project lead or a maintainer declares a rule: when this happens, post this notice. A rule can only call a registered action, fires at most once per event, switches itself off with a notice after three steps in a chain, and a deadline only reminds and never approves.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `flow.rule` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `project` | `key(project)` | No | Which project |
+| `when` | `enum: task-created \| task-done \| subtasks-done \| notice-posted` | Yes | — |
+| `action` | `enum: post` | Yes | — |
+| `title` | `string (<= 120)` | Yes | Notice title |
+| `words` | `string (<= 400)` | Yes | Notice words |
+| `deadline` | `date-time` | No | When to remind; reminds only, never approves |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `rule` | `key(flow-rule)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `invalid` | A template needs at least one step, unique step IDs, and a required count no larger than the approvers |
+| `no-project` | The project cannot be found |
+| `not-lead` | Only the project lead or a maintainer can set rules or bind a template |
 
 ### Turn off (`flow.turn-off`)
 

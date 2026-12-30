@@ -24,7 +24,7 @@ To change **Model** or **Thinking level** for this request only, select the curr
 
 Above the send button (**Who is asked when you send**) or below a waiting name (**Who is asked**), Orbit shows the agent, model, thinking level, account and destination before anything leaves your device. To keep the name without sending a request, open the arrow beside that agent in the comment box and select **Don’t ask it, keep only the name**.
 
-Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources.
+Right when you send, Orbit gathers the question together with the passage or comment thread, its headings, and nearby paragraphs or table rows (up to 60,000 characters total). Each source is checked again just before it leaves; anything changed, missing, or too long is reported as omitted rather than guessed. If a file moves, disappears, or changes sharing scope, Orbit cannot send the earlier copy. Only a request to your own agent can include your private sources. When Tools is on, notes AlphainO reads by itself while answering are listed below the answer with their versions too; a private note it reads that way stays out of an answer others can see.
 
 ## Follow it, correct it, stop it
 
