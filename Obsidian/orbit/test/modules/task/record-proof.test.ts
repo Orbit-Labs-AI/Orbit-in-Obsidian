@@ -10,7 +10,7 @@ import { createTask, deleteTask, getTask, listDeleted, listTasks, nameOfAssignee
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { listedPair } from "../delivery/pair.ts";
-import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Day, type Module } from "../../../src/kernel/index.ts";
 import { needsUnprovenSign, proofStandIn, type ProofStandInAnswer } from "../../../src/shared/record-proof.ts";
 import { recordProofOf } from "../../../src/shared/record-credit.ts";
 import { Device, only, taskModules } from "./fixture.ts";
@@ -59,9 +59,9 @@ const proofFor = (rule: { answer: (wrote: Wrote) => ProofStandInAnswer | undefin
 
 test("a listed assignee can submit once confirmed by the assigner; both names count once", { tags: ["task.permission", "task.acceptance"] }, async t => {
   const { writer, phone, key } = await listedPair(t, true);
-  const day = localDay(writer.clock.now());
+  const day = localDay(writer.clock.now()) as Day;
   const make = async (people: string[]) => (await writer.press(createTask, {
-    title: "Proofread", due: addDays(day, 1), editing: "asker", assignees: people.map(person => ({ to: "person" as const, person })),
+    title: "Proofread", due: addDays(day, 1) as Day, editing: "asker", assignees: people.map(person => ({ to: "person" as const, person })),
   })).tasks[0] as TaskKey;
   const task = await make([key]), both = await make([key, phone.person]);
   const names = async (task: TaskKey) => (await phone.orbit.me.call(getTask, { task })).out.assignees.rows.map(a => a.person);
