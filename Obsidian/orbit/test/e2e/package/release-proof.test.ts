@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fixture } from "../../build/fixture.ts";
 import * as engine from "../../../scripts/test-run.ts";
 import { appLimits, treeMiB, type Check } from "../../../scripts/apps.ts";
 
@@ -21,6 +24,26 @@ test("the limit follows this scenario, counting its Obsidian children but not a 
   ] }]);
   assert.deepEqual(limit(one), { ms: 660_000, mib: 7680 });
   assert.ok(limit({ ...one, part: "found" }).ms > 220_000);
+});
+
+test("empty vaults on both Macs receive the same three files, even with different checkout roots", async t => {
+  const { stagePeerBuild, peerBuildPath } = await import("../../kit/two-host/seed.ts");
+  const root = fixture(t, {
+    "package/manifest.json": JSON.stringify({ id: "orbit", version: "test" }),
+    "package/styles.css": "test styles", "package/main.js": "candidate bytes",
+  });
+  const here = join(root, "here"), mini = join(root, "mini");
+  const folder = join(here, "peer-stage");
+  mkdirSync(folder, { recursive: true });
+  const staged = await stagePeerBuild(join(root, "package"), folder);
+  cpSync(here, mini, { recursive: true });
+  for (const checkout of [here, mini]) {
+    const path = await peerBuildPath(checkout, staged);
+    assert.equal(readFileSync(join(path, "main.js"), "utf8"), "candidate bytes");
+  }
+  writeFileSync(join(mini, "peer-stage", "styles.css"), "changed");
+  await assert.rejects(peerBuildPath(mini, staged), /differ/);
+  await assert.rejects(peerBuildPath(root, staged));
 });
 
 test("a direct release forwards the complete explicit trio; a community build carries no receiver", async () => {
