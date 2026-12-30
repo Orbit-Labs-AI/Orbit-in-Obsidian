@@ -32,6 +32,11 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - Menus, dialogs and notices open in the window where you acted, even after moving a tab or opening Settings in a separate window. Closing a second window no longer causes errors from pending timers.
 - When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
 - On a narrow screen, you can undo a sidebar reset without closing Settings.
+- On the Sync page, **Set up Git sync** now appears as the main button below the explanation, aligned with its first word.
+- In a decision, tables share the left edge and spacing of the surrounding paragraphs. The points for and against each option line up with the option text.
+- The focus ring around the first control in a dialog is no longer cut off at the top.
+- In History, the snapshot name field fills the space beside **Save snapshot**, and the button lines up with the text.
+- Narrow dialogs give the title all the space up to the first tool before wrapping.
 - Selection boxes stay inside the table. On phones, long parent names leave room for due dates, and the calendar shows the full date range and both navigation arrows. In the dependency graph, hover over a shortened name, focus the row or hold the name to read it in full.
 - In a discussion, the buttons next to the author no longer overlap the steps below. Beside a short note, the first comment stays below the toolbar even when the top margin changes.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
