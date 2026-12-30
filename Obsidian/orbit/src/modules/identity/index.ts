@@ -574,8 +574,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             } else if ([...eye.all(devices)].some(d => d.key !== me.key)) {
               return { done: true as const };
             }
-            const allowUnowned = [...eye.all(devices)].every(d => d.key === me.key);
-            const sums = await proof.ownUnsignedGroups(allowUnowned);
+            const sums = await proof.ownUnsignedGroups();
             return { done: true as const, sums };
           },
           do(tx, _, founding?: { readonly done: true; readonly sums?: readonly string[] }) {

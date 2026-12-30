@@ -1,13 +1,15 @@
 import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
 import { devices, join, linkRecords, members, people, trustDevice, update, type Members } from "../../../src/contracts/identity.ts";
+import { PlainField } from "../../../src/ui/index.ts";
+import { joining } from "../../../src/modules/identity/team/join/view.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { readLine, type Seal } from "../../../src/kernel/store/act.ts";
 import { logKeys } from "../../../src/platform/host/device.ts";
 import { meet, Seat } from "./seats.ts";
 
-async function open(t: TestContext, name: string, options: { readonly unsignedLog?: boolean } = {}) {
-  const seat = await Seat.at(name, { team: true, unsignedLog: true, ...options });
+async function open(t: TestContext, name: string, options: { readonly signedLog?: boolean } = {}) {
+  const seat = await Seat.at(name, { team: true, ...options });
   t.after(async () => {
     assert.deepEqual(seat.orbit.problems.map(p => p.where), []);
     await seat.orbit.close();
@@ -86,7 +88,7 @@ test("recognising my earlier writing lets me join under its key once; undo remov
 });
 
 test("a Seat signs its log lines with its device key, so a host with keys verifies the joined name it delivers", { tags: ["identity.join"] }, async t => {
-  const pad = await open(t, "Pad", { unsignedLog: false });
+  const pad = await open(t, "Pad", { signedLog: true });
   await pad.press(join, { name: "Lin" });
   const keys = logKeys(pad.host, pad.person)!;
   const files = [...pad.disk.data].filter(([name]) => (name.startsWith("log/") || name.includes("/log/")) && name.endsWith(".jsonl"));
@@ -115,4 +117,22 @@ test("two people who chose the same name apart both stay and neither gains the o
     assert.deepEqual(seat.roster.list().map(row => row.key).sort(), [a.person, b.person].sort());
     assert.deepEqual(seat.identity.mine(), [seat.person]);
   }
+});
+
+test("the join form starts with the name he already typed and puts its label directly above the input", () => {
+  const form = joining({ screen: {}, stay: {} } as never, { list: () => [] } as never, null, () => {});
+  form.begin(undefined, "陈默");
+  const drawn = form.draw(undefined) as { props?: { children?: unknown } };
+  const found: { value?: { peek(): string }; place?: string }[] = [];
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+    const vnode = node as { type?: unknown; props?: Record<string, unknown> & { children?: unknown } };
+    if (vnode.type === PlainField) found.push(vnode.props as never);
+    walk(vnode.props?.children);
+  };
+  walk(drawn);
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.value?.peek(), "陈默", "join field starts with the name already given in the guide");
+  assert.equal(found[0]!.place, "dialog", "a person's name field stands with its label above it, not far to the right in a settings row");
 });

@@ -13,7 +13,7 @@ export interface SeatOptions {
   readonly team?: boolean;
   readonly form?: Card["form"];
   readonly unsigned?: boolean;
-  readonly unsignedLog?: boolean;
+  readonly signedLog?: boolean;
   readonly language?: "zh" | "en";
   readonly called?: string;
   readonly services?: readonly ReturnType<typeof offer>[];
@@ -24,7 +24,7 @@ export class Seat {
   readonly name: string;
   readonly form: Card["form"];
   readonly unsigned: boolean;
-  readonly unsignedLog: boolean;
+  readonly signedLog: boolean;
   language: "zh" | "en";
   readonly called: string;
   readonly services: readonly ReturnType<typeof offer>[];
@@ -44,7 +44,7 @@ export class Seat {
     this.name = name;
     this.form = options.form ?? "computer";
     this.unsigned = !!options.unsigned;
-    this.unsignedLog = !!options.unsignedLog;
+    this.signedLog = !!options.signedLog;
     this.language = options.language ?? "en";
     this.called = options.called ?? "";
     this.services = options.services ?? [];
@@ -86,7 +86,7 @@ export class Seat {
     this.host = await this.#makeHost();
     this.person = (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
-    const keys = this.unsigned || this.unsignedLog ? undefined : logKeys(host, this.person);
+    const keys = !this.unsigned && this.signedLog ? logKeys(host, this.person) : undefined;
     const module = { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") };
     this.orbit = await Orbit.open(
       {

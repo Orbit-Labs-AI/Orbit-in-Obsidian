@@ -11,6 +11,7 @@
   }
 
   .orbit-dialog {
+    --orbit-head-height: 0px;
     position: absolute;
     pointer-events: auto;
     display: flex;
@@ -247,9 +248,24 @@
     scroll-padding-block: 8px;
   }
 
+  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-inside {
+    scroll-padding-block-start: var(--orbit-head-height, 0px);
+  }
+
   .orbit-dialog[data-short] .orbit-dialog-head {
     grid-template: "title tools" auto / minmax(0, 1fr) auto;
     padding-block-start: 4px;
+  }
+
+  .orbit-dialog[data-short][data-keeps-head] {
+    contain: layout;
+  }
+
+  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    background: var(--orbit-ground);
   }
 
   .orbit-dialog[data-short] .orbit-dialog-head[data-leads] {
@@ -265,10 +281,14 @@
     grid-template: "path" auto "title" auto "tools" auto / minmax(0, 1fr);
   }
 
+  .orbit-dialog[data-short][data-keeps-head] .orbit-dialog-controls {
+    position: fixed;
+  }
+
   .orbit-dialog[data-short] .orbit-dialog-controls {
     position: absolute;
     inset: 0 0 auto 0;
-    z-index: 1;
+    z-index: 4;
     align-items: center;
     block-size: calc(var(--orbit-target) + 8px);
     padding: 4px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));

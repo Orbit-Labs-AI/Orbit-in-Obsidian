@@ -31,7 +31,7 @@ export interface Head {
   pendingEraseFiles?: string[];
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
   personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
-  catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean, (string | null)?, string?][]; held?: [ActId, "signature" | "device"][]; unproven?: [ActId, number][];
+  catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean, (string | null)?, string?][]; held?: [ActId, "signature" | "device"][]; unproven?: [ActId, number][]; writers?: [string, string, number][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
 type HeldReason = "signature" | "device";
@@ -173,7 +173,7 @@ export class Store {
     },
   };
   #stampOf = (act: Act): Stamp => {
-    const key = this.log.signers.get(act);
+    const key = this.#team ? this.log.signers.get(act) : undefined;
     if (key !== undefined) return stampOf(act, { key });
     const group = this.log.groupSums.get(act);
     return group !== undefined ? stampOf(act, { group }) : stampOf(act);
@@ -199,6 +199,7 @@ export class Store {
   readonly #approved = new WeakSet<Act>();
   readonly #proven = new Map<string, true | ReadonlySet<string>>();
   readonly #unprovenSeen = new Map<ActId, number>();
+  readonly #writerClaim = new Map<string, { readonly device: string; readonly number: number }>();
   readonly #unconfirmed = new Map<ActId, HeldAct[]>();
   readonly #unconfirmedRestore = new Map<ActId, HeldReason>();
   readonly #proofWatchers = new Set<() => void>();
@@ -250,8 +251,8 @@ export class Store {
       else this.#retry.clear();
     });
   }
-  ownUnsignedGroups(allowUnowned = false): Promise<readonly string[]> {
-    return this.log.ownUnsignedGroups(this.person, allowUnowned);
+  ownUnsignedGroups(): Promise<readonly string[]> {
+    return this.log.ownUnsignedGroups(this.person);
   }
   #changeNeedsProof(c: Act["do"][number]): boolean {
     const rule = this.#proven.get(c.in);
@@ -285,14 +286,76 @@ export class Store {
     const verdict = this.#decide(act);
     return verdict === "yes" || verdict === "wait" && this.#order.seen.has(act.act);
   };
+  #claimWriter(writer: string, device: string, number: number): "mine" | "other" | "changed" {
+    const held = this.#writerClaim.get(writer);
+    if (!held) {
+      this.#writerClaim.set(writer, { device, number });
+      return "mine";
+    }
+    if (held.device === device) {
+      if (number < held.number) this.#writerClaim.set(writer, { device, number });
+      return "mine";
+    }
+    if (number < held.number) {
+      this.#writerClaim.set(writer, { device, number });
+      return "changed";
+    }
+    return "other";
+  }
+  #learnWriters(acts: readonly Act[]): boolean {
+    const best = new Map<string, { readonly device: string; readonly number: number }>();
+    const earlier = (device: string, number: number, held: { readonly device: string; readonly number: number }): boolean =>
+      number < held.number
+      || (number === held.number && device === this.device && held.device !== this.device)
+      || (number === held.number && device !== this.device && held.device !== this.device && device < held.device);
+    const consider = (writer: string, device: string, number: number): void => {
+      const held = best.get(writer);
+      if (!held || earlier(device, number, held)) best.set(writer, { device, number });
+    };
+    consider(this.log.shared.name, this.device, 0);
+    for (const [writer] of this.log.origins.runs()) consider(writer, this.device, 0);
+    for (const act of acts) {
+      const [writer, number] = splitId(act.act);
+      if (this.#ownAct(act)) { consider(writer, this.device, 0); continue; }
+      if (!this.#team || !this.#host.keys || !this.#prover) continue;
+      const key = this.log.signers.get(act);
+      if (!key) continue;
+      let verdict: ProofAnswer;
+      try { verdict = this.#prover(key, act); } catch { continue; }
+      if (verdict === "yes") consider(writer, act.device, number);
+    }
+    let changed = false;
+    for (const [writer, claim] of best) {
+      const held = this.#writerClaim.get(writer);
+      if (!held) this.#writerClaim.set(writer, claim);
+      else if (claim.device !== held.device && earlier(claim.device, claim.number, held)) {
+        this.#writerClaim.set(writer, claim);
+        changed = true;
+      } else if (claim.device === held.device && claim.number < held.number) this.#writerClaim.set(writer, claim);
+    }
+    return changed;
+  }
   #rankAct = (act: Act): number => {
     if (!this.#admitsAct(act)) return 0;
     if (!this.#team || !this.#host.keys || this.privateAct(act.act)) return 3;
-    if (this.#ownAct(act)) return 3;
+    const [writer, number] = splitId(act.act);
+    if (this.#ownAct(act)) {
+      this.#claimWriter(writer, this.device, 0);
+      return 3;
+    }
     const key = this.log.signers.get(act);
     if (!key) return 1;
     if (!this.#prover) return 2;
-    try { return this.#prover(key, act) === "yes" ? 3 : 2; } catch { return 2; }
+    let verdict: ProofAnswer;
+    try { verdict = this.#prover(key, act); } catch { return 2; }
+    if (verdict !== "yes") return 2;
+    const claim = this.#claimWriter(writer, act.device, number);
+    if (claim === "other") return 2;
+    if (claim === "changed" && this.ready && !this.#during) {
+      this.#late = true;
+      void this.#work.once("kernel:writer-owner", "now", () => this.#rebuild());
+    }
+    return 3;
   };
   #holdAct(raw: Act, line: Act, past: boolean, mine: boolean, verdict: ProofAnswer, seen = false): void {
     const reason: HeldReason = verdict === "no" ? "signature" : "device";
@@ -1044,6 +1107,8 @@ export class Store {
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
     this.log.admit = act => this.#rankAct(act);
+    this.log.taken = id => this.#order.seen.has(id) || this.#order.blocked.has(id);
+    this.#claimWriter(this.log.shared.name, this.device, 0);
     if (team) {
       this.log.checkWriter = () => true;
       this.teamRights = new TeamRights({
@@ -1105,6 +1170,9 @@ export class Store {
     this.#began = head.began;
     const order = this.#order;
     this.log.origins = Seen.from(head.origins);
+    this.#claimWriter(this.log.shared.name, this.device, 0);
+    for (const [writer] of this.log.origins.runs()) this.#claimWriter(writer, this.device, 0);
+    for (const [writer, device, number] of head.writers ?? []) this.#claimWriter(writer, device, number);
     this.#n = head.n;
     this.log.shared.mine = head.mine;
     if (head.personal) {
@@ -1434,7 +1502,7 @@ export class Store {
       ...(solo && this.log.groups.size > 1 && { link: { author: this.person, groups: [...this.log.groups] } }) };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal, onSaved) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
-      if (!local) { onSaved?.(act); this.#receive(act, false, mine); this.#tell(); }
+      if (!local) { onSaved?.(act); this.#claimWriter(splitId(act.act)[0], this.device, 0); this.#receive(act, false, mine); this.#tell(); }
       else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
       return act;
     }).finally(() => {
@@ -1724,6 +1792,7 @@ export class Store {
           await this.#work.breathe();
         }
       } finally { this.#during = undefined; }
+      if (this.#learnWriters(acts)) this.#late = true;
       if (request) {
         await request.verify(acts);
         request.stop.throwIfAborted();
@@ -1966,6 +2035,7 @@ export class Store {
       fresh.set(this.#index, JSON.stringify([...this.#privateIds]));
       this.#indexed = this.#privateIds.size;
     }
+    const writers = [...this.#writerClaim].filter(([, claim]) => claim.device !== this.device).map(([writer, claim]) => [writer, claim.device, claim.number] as [string, string, number]);
     const head: Head = {
       v: 1, owner: this.person, ...(this.log.linked && { author: this.log.linked }), device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
       ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
@@ -1983,6 +2053,7 @@ export class Store {
       }), skips: [...order.skipped], names: [...order.names], first: [...order.first],
       ...(this.#unconfirmed.size && { held: [...this.#unconfirmed].flatMap(([id, list]) => list.length ? [[id, list[0]!.reason] as [ActId, HeldReason]] : []) }),
       ...(this.#unprovenSeen.size && { unproven: [...this.#unprovenSeen] }),
+      ...(writers.length && { writers }),
       images: [...this.#images], more: this.#more(),
     };
     const text = JSON.stringify(head);

@@ -29,7 +29,7 @@ async function listOf(seat: Seat): Promise<Members> {
 }
 async function team(t: { after(run: () => unknown): void }, ...called: string[]): Promise<{ readonly seat: Seat; readonly list: Members }[]> {
   return Promise.all(called.map(async name => {
-    const seat = await Seat.at(name, { team: true, unsignedLog: true });
+    const seat = await Seat.at(name, { team: true });
     t.after(() => seat.orbit.close());
     return { seat, list: await listOf(seat) };
   }));

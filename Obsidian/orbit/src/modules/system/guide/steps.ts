@@ -1,7 +1,7 @@
 import { listThreads, openNew as openComment } from "../../../contracts/comment.ts";
 import { openSettings } from "../../../contracts/config.ts";
 import { openNew } from "../../../contracts/detail.ts";
-import { getIdentity, identityChanged, update } from "../../../contracts/identity.ts";
+import { getIdentity, join, people } from "../../../contracts/identity.ts";
 import { surroundingsChanged } from "../../../contracts/services.ts";
 import { openSync, syncChanged, syncStatus } from "../../../contracts/sync.ts";
 import { noteSeen, startTour } from "../../../contracts/system-guide.ts";
@@ -46,11 +46,18 @@ const waitsForSomebody: ReadonlySet<string> = new Set(["not-set-up", "stopped", 
 
 export const steps: readonly Step[] = [
   {
-    id: "name", team: true, needs: [getIdentity, update], how: "identity.alias",
+    id: "name", team: true, needs: [getIdentity, join], how: "identity.alias",
     name: { zh: "填写你的名字", en: "Say what the others call you" },
     says: { zh: "其他人会在任务和评论里看到它。", en: "They see it beside your tasks and comments." },
     does: { zh: "填写名字", en: "Say your name" },
-    done: asked(getIdentity, () => ({}), ({ called }) => called.trim() !== "", identityChanged),
+    done: (stay, show, failed) => {
+      try {
+        return stay.live(people, {}, rows => show(rows.some(row => !row.left && row.ids.includes(stay.me))));
+      } catch (error) {
+        failed(error);
+        return () => {};
+      }
+    },
     act: sayName,
   },
   {

@@ -26,7 +26,7 @@ export interface RecordProofContext {
 }
 
 export const needsUnprovenSign = (proof: RecordProof): boolean =>
-  proof.state === "unknown" || (proof.state === "unproven" && proof.why !== "old");
+  (proof.state === "unknown" && proof.why !== "loading") || (proof.state === "unproven" && proof.why !== "old");
 
 const severity = (proof: RecordProof): number => {
   if (proof.state === "unproven") return proof.why === "old" ? 2 : 0;

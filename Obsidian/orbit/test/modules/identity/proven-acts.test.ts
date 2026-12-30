@@ -730,14 +730,15 @@ async function foundedFromSolo(t: TestContext, seed: number, planted: readonly {
 
   const plantedSums: string[] = [];
   for (const p of planted) {
+    const device = p.device === "own" ? host.id : p.device;
     const act = {
-      v: 1, act: p.writer + ".1", n: 1, at: AT, device: p.device, by: { person: p.person }, via: "window", op: "comment.create",
+      v: 1, act: p.writer + ".1", n: 1, at: AT, device, by: { person: p.person }, via: "window", op: "comment.create",
       do: [{ in: orbit.comment.comments.id, id: "c:planted-" + p.writer, made: true, seen: [], set: { said: { text: "Planted " + p.writer, names: [] } } }],
     };
     const line = JSON.stringify(act) + "\n";
     const sum = sha20(line);
     const body = line + JSON.stringify({ seal: "", of: 1, sum }) + "\n";
-    disk.data.set(`log/${p.device}/${p.writer}-1-1.${sha20(body)}.jsonl`, body);
+    disk.data.set(`log/${device}/${p.writer}-1-1.${sha20(body)}.jsonl`, body);
     plantedSums.push(sum);
   }
   if (!keepLocal) for (const name of [...local.data.keys()]) local.data.delete(name);
@@ -789,15 +790,16 @@ test("core-181: planted unsigned 32-hex-person group in a solo vault is not take
   assert.equal(founderId.author(planted.$.made), null, "nobody is credited for planted words");
 });
 
-test("core-181: foreign-device unsigned group with me or founder person is not brought without local origins, while the founder's own solo words are", async t => {
-  const { founder, founderId, key, plantedSums, realSum } = await foundedFromSolo(t, 6308, [
+test("core-181: without local origins no unsigned group is brought, whether foreign-device or planted under the founder's own device id", async t => {
+  const { founder, founderId, key, plantedSums } = await foundedFromSolo(t, 6308, [
     { writer: "evilwriter123", device: "evil-device-0001", person: "me" },
     { writer: "evilwriter456", device: "evil-device-0001", person: "admin" },
+    { writer: "evilwriter789", device: "own", person: "admin" },
   ], false);
   const brought = founder.me.get(orbit.identity.known, key)?.card?.brought ?? [];
-  assert.ok(brought.includes(realSum), "founder's own solo group on the founder's device is brought even with local origins dropped");
+  assert.equal(brought.length, 0, "no unsigned group is brought once the local origins are gone");
   for (const sum of plantedSums) assert.ok(!brought.includes(sum), "planted group is not in Card.brought");
-  for (const writer of ["evilwriter123", "evilwriter456"]) {
+  for (const writer of ["evilwriter123", "evilwriter456", "evilwriter789"]) {
     const row = founder.me.get(orbit.comment.comments, "c:planted-" + writer)!;
     assert.equal(row?.said.text, "Planted " + writer, "planted words stay readable");
     const proof = founderId.proof(row.$.made);
@@ -805,8 +807,183 @@ test("core-181: foreign-device unsigned group with me or founder person is not b
     assert.equal(founderId.author(row.$.made), null, writer + ": nobody is credited for planted words");
   }
   const real = founder.me.get(orbit.comment.comments, "c:solo-real")!;
+  assert.equal(real?.said.text, "Real solo words", "the founder's own solo words stay readable");
   const proof = founderId.proof(real.$.made);
-  assert.equal(proof.state, "proven");
-  assert.equal(proof.why, "before-team");
-  assert.equal(founderId.author(real.$.made), "admin");
+  assert.notEqual(proof.state, "proven", "own solo words without local origins are not before-team proven: " + JSON.stringify(proof));
+  assert.equal(founderId.author(real.$.made), null, "nobody is credited from unmarked unsigned words");
+});
+
+test("core-181: a signed solo record with person me keeps the founder's name on a colleague's computer", async t => {
+  const { needsUnprovenSign } = await imp("src/shared/record-proof.ts");
+  const net = new Net(6309);
+  const soloDisk = new orbit.diskMod.Disk();
+  const soloLocal = new orbit.diskMod.Disk();
+  const soloSecrets = orbit.storageHost.projection();
+  const records = orbit.kernel.contract({ id: "records", ...RECORDS });
+  const mods = [
+    { of: orbit.access.accessModule, load: () => imp("src/modules/access/index.ts") },
+    { of: orbit.identity.identityModule, load: () => imp("src/modules/identity/index.ts") },
+    { of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) },
+    { of: orbit.guard.guardModule, load: () => imp("src/modules/guard/index.ts") },
+  ];
+  const founderHost = await orbit.deviceHost.device(soloSecrets, async () => {});
+  const founderKeys = orbit.deviceHost.logKeys(founderHost, "admin")!;
+  const random = (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[net.pick(36)]).join("");
+
+  // 1. Founder writes a comment alone with device keys present: the group is sealed and signed, by.person is "me".
+  const soloOrbit = await orbit.kernel.Orbit.open({
+    disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: founderHost.id }, keys: founderKeys,
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "solo", name: "MyVault" }, person: "me",
+    services: [...orbit.kernelHost.deviceServices(founderHost, { name: "Founder Mac", form: "computer", called: "Alice" })],
+  });
+  await soloOrbit.caughtUp();
+  await soloOrbit.store.load(orbit.comment.comments);
+  const soloAct = await soloOrbit.store.commit({
+    by: { person: "me" }, op: "comment.create", via: "window",
+    do: [soloOrbit.store.table(orbit.comment.comments).change("c:solo-signed", { said: { text: "Signed solo comment", names: [] } }, true)],
+  });
+  await soloOrbit.store.saveNow();
+  await soloOrbit.close();
+  const soloFiles = [...soloDisk.data.entries()].filter(([n]) => n.startsWith("log/") && n.endsWith(".jsonl"));
+  assert.ok(soloFiles.length > 0, "solo wrote a log file");
+  const soloText = soloFiles.map(([, raw]) => raw).join("");
+  assert.ok(soloText.includes(`"seal":"${founderHost.key!}"`), "the solo group is sealed by the founder device key");
+  assert.ok(soloText.includes('"sig":"'), "the solo group carries a signature");
+  assert.ok(soloText.includes('"person":"me"'), "the signed solo act claims the person me");
+  assert.equal(soloAct.by.person, "me");
+  const joinedName = `log/${founderHost.id}/joined.${sha20(soloText)}.jsonl`;
+  for (const [n] of soloFiles) soloDisk.data.delete(n);
+  soloDisk.data.set(joinedName, soloText);
+
+  // 2. Founder opens the same vault as a team with keys and begins the team.
+  const founderOrbit = await orbit.kernel.Orbit.open({
+    disk: soloDisk, local: soloLocal, clock: net.clock, device: { id: founderHost.id }, keys: founderKeys,
+    hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} }, random,
+  }, mods, {
+    workspace: { kind: "team", name: "FoundedTeam" }, person: "admin",
+    services: [
+      ...orbit.kernelHost.deviceServices(founderHost, { name: "Founder Mac", form: "computer", called: "Alice" }),
+      orbit.kernel.offer(orbit.guardTeam.teamOrigin, { mayBegin: async () => true }),
+      orbit.kernel.offer(orbit.guardTeam.guardGit, {
+        replayMaintainers: async () => ({ verified: false, genesis: null, maintainers: [], diverged: false, terms: [] }),
+        signerStatus: async () => ({ state: "off", pinned: null, required: false, candidates: [], untrustedKeys: [], signing: { key: "", unavailable: true, retryAt: null } }),
+        verifyTeamFile: async () => { throw new Error("unused"); },
+        syncPreCommitHook: async () => { throw new Error("unused"); },
+        checkBinaryAttributes: async () => [],
+        sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+      }),
+    ],
+  });
+  t.after(() => founderOrbit.close());
+  let founderId: any;
+  founderOrbit.me.items(orbit.identity.identityReads, ([item]: any[]) => { if (item?.code) founderId = item.code; });
+  await founderOrbit.caughtUp();
+  await founderOrbit.part("access").start();
+  await founderOrbit.part("identity").start();
+  await founderOrbit.part("guard").start();
+  await founderOrbit.store.load(orbit.comment.comments);
+  await founderOrbit.me.call(orbit.guardTeam.beginTeam, { folder: "" }, { press: founderOrbit.press() });
+  for (let i = 0; i < 12; i++) { await founderOrbit.still(); await new Promise(r => setImmediate(r)); }
+
+  const fComment = founderOrbit.me.get(orbit.comment.comments, "c:solo-signed")!;
+  assert.equal(fComment.said.text, "Signed solo comment");
+  const fProof = founderId.proof(fComment.$.made);
+  assert.equal(fProof.state, "proven");
+  assert.equal(fProof.person, "admin");
+  assert.equal(needsUnprovenSign(fProof), false);
+  assert.equal(founderId.author(fComment.$.made), "admin");
+
+  // 3. A second person joins, receives the founder's files and confirms the founder's device.
+  const bob = await net.open(t, "bob", "Bob-1");
+  await bob.load();
+  const founderFiles = [...soloDisk.data.entries()].filter(([n]) => n.startsWith("log/") && n.endsWith(".jsonl"));
+  await bob.receive(founderFiles);
+  await bob.inst.me.call(orbit.identity.trustDevice, { key: founderHost.key!, person: "admin" }, { press: bob.inst.press() });
+  await bob.rest();
+
+  const bComment = bob.inst.me.get(orbit.comment.comments, "c:solo-signed")!;
+  const bProof = bob.idApi.proof(bComment.$.made);
+  assert.equal(bProof.state, "proven");
+  assert.equal(bProof.person, "admin");
+  assert.equal(needsUnprovenSign(bProof), false);
+  assert.equal(bob.idApi.author(bComment.$.made), "admin");
+  assert.equal(bob.idApi.byline(bComment.$.made).person, "admin");
+  assert.equal(bob.idApi.byline(bComment.$.made).name, "Alice");
+});
+
+test("core-181: an offline legitimate act supersedes a colleague's proven pre-squat on a third peer", async t => {
+  const net = new Net(6311);
+  const alice = await net.open(t, "alice", "Alice-1");
+  const bob = await net.open(t, "bob", "Bob-1");
+  const carol = await net.open(t, "carol", "Carol-1");
+  await net.trustAll(alice, bob, carol);
+  for (const s of [alice, bob, carol]) await s.load();
+  await net.syncAll(alice, bob, carol);
+
+  await alice.commit(orbit.comment.comments, "c:before", { said: { text: "Before", names: [] } }, "comment.create");
+  await net.syncAll(alice, bob, carol);
+  let writer = "", last = 0;
+  for (const [path] of alice.files()) {
+    if (!path.startsWith("log/" + alice.id() + "/")) continue;
+    const match = /\/([a-z0-9]+)-(\d+)-(\d+)\.[0-9a-f]{20}\.jsonl$/.exec(path);
+    if (match) { writer = match[1]!; last = Math.max(last, Number(match[3])); }
+  }
+  assert.ok(writer && last > 0);
+
+  await alice.commit(orbit.comment.comments, "c:after", { said: { text: "After offline", names: [] } }, "comment.create");
+  const nextId = writer + "." + (last + 1);
+  assert.ok(alice.files().some(([, text]) => text.includes(nextId)), "Alice's offline act took the next ActId");
+  const squat = {
+    v: 1, act: nextId, n: last + 1, at: AT, device: bob.id(), by: { person: "bob" },
+    via: "window", op: "comment.create",
+  };
+  const squatFile = await signedFile(bob, squat, {
+    in: orbit.comment.comments.id, id: "c:bob-squat", made: true, seen: [],
+    set: { said: { text: "Bob pre-squat", names: [] } },
+  });
+  await carol.receive([squatFile]);
+  assert.equal(carol.inst.me.get(orbit.comment.comments, "c:bob-squat")?.said.text, "Bob pre-squat", "the pre-squat lands on the third peer as unproven rank");
+
+  await carol.receive(alice.files());
+  const after = carol.inst.me.get(orbit.comment.comments, "c:after");
+  assert.equal(after?.said.text, "After offline", "Alice's offline act supersedes the colleague's pre-squat on the third peer");
+});
+
+test("core-181: a bad-signature group cannot impersonate a confirmed colleague in comments, tasks or messages", async t => {
+  const { needsUnprovenSign } = await imp("src/shared/record-proof.ts");
+  const { net, bob, carol } = await team(t, 6210);
+  const base = { v: 1, at: AT, device: bob.id(), by: { person: "bob" }, via: "window" };
+  const acts = [
+    { ...base, act: "badsigcomment.1", n: 900, op: "comment.create", do: [{ in: orbit.comment.comments.id, id: "c:bad-sig", made: true, seen: [], set: { said: { text: "Impersonated comment", names: [] } } }] },
+    { ...base, act: "badsigmessage.1", n: 901, op: "message.send", do: [{ in: orbit.message.messages.id, id: "m:bad-sig", made: true, seen: [], set: { title: "Impersonated notice", body: "Fake" } }] },
+    { ...base, act: "badsigtask0001.1", n: 902, op: "task.create", do: [{ in: orbit.task.tasks.id, id: "t:bad-sig", made: true, seen: [], set: { title: "Impersonated task", status: "todo" } }] },
+  ];
+  const lines = acts.map(act => JSON.stringify(act) + "\n").join("");
+  const sig = Array.from({ length: 86 }, (_, i) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[(i * 17 + 5) % 64]).join("");
+  const body = lines + JSON.stringify({ seal: bob.key(), of: acts.length, sum: sha20(lines), sig }) + "\n";
+  const file: LogFile = [`log/${bob.id()}/badsigcomment-1-1.${sha20(body)}.jsonl`, body];
+  await carol.receive([file]);
+
+  const rows = [
+    [carol.inst.me.get(orbit.comment.comments, "c:bad-sig")!, "comment"],
+    [carol.inst.me.get(orbit.message.messages, "m:bad-sig")!, "message"],
+    [carol.inst.me.get(orbit.task.tasks, "t:bad-sig")!, "task"],
+  ] as const;
+  for (const [row, label] of rows) {
+    assert.ok(row, label + " words stay readable");
+    const pf = carol.idApi.proof(row.$.made);
+    assert.equal(pf.state, "unproven", label + ": bad signature is unproven");
+    assert.equal(pf.why, "unsigned", label + ": bad signature has no proof of signing");
+    assert.equal(needsUnprovenSign(pf), true, label + ": the unproven sign is shown");
+    assert.equal(carol.idApi.author(row.$.made), null, label + ": nobody is credited");
+    const line = carol.idApi.byline(row.$.made);
+    assert.equal(line.person, null, label + ": byline names no person");
+    assert.equal(line.sure, "open", label + ": byline stays open");
+    assert.ok(!line.name.includes("bob") && !line.name.includes("Bob"), label + ": byline never names Bob, got " + JSON.stringify(line.name));
+  }
+  assert.equal(rows[0][0].said.text, "Impersonated comment");
+  assert.equal(rows[1][0].title, "Impersonated notice");
+  assert.equal(rows[2][0].title, "Impersonated task");
 });
