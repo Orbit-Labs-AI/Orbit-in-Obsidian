@@ -1,7 +1,5 @@
 import { compressedBytes } from "../shared/compressed-bytes.ts";
-import { unpackGuideOwners, type GuideBody, type GuideMeta, type GuideOwners, type PackedGuide } from "../shared/guide/book.ts";
-
-declare const ORBIT_GUIDE: PackedGuide | undefined;
+import { bundledGuide, unpackGuideOwners, type GuideBody, type GuideMeta, type GuideOwners, type PackedGuide } from "../shared/guide/book.ts";
 
 const EMPTY_META: GuideMeta = {
   groups: [],
@@ -47,7 +45,7 @@ class GuidePackCache {
 
   #current(): PackedGuide | undefined {
     if (this.#override !== undefined) return this.#override ?? undefined;
-    return typeof ORBIT_GUIDE !== "undefined" ? ORBIT_GUIDE : undefined;
+    return bundledGuide;
   }
 
   owners(): GuideOwners | undefined {

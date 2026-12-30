@@ -489,7 +489,7 @@
 | `transfer.keep-both-tasks` | 旧版重复转换冲突时保留两个任务 | 平板、手机 | 换一种方式 | 由电脑迁移旧记录，随后这些记录会随同步到达这里 |
 | `transfer.legacy-personal-preflight` | 遇到不支持的 0.0.1 仓库时，在修改前停止升级 | 平板、手机 | 换一种方式 | 手机或平板不迁移记录，这一步由电脑完成 |
 | `transfer.legacy-task-fields` | 读取旧任务笔记的作者与权限字段 | 平板、手机 | 换一种方式 | 由电脑迁移旧记录，随后这些记录会随同步到达这里 |
-| `transfer.plugin-takeover` | 在重启时切换 Orbit 插件 | 平板、手机 | 换一种方式 | 这里只运行旧插件中的链接卡片和示意图功能，且不保留记录；Orbit 会通过 Obsidian 的插件列表关闭它们并重新开始 |
+| `transfer.plugin-takeover` | 在重启时切换 Orbit 插件 | 平板、手机 | 换一种方式 | 手机和平板上可以查看切换条件。请在电脑上切换插件。 |
 | `transfer.quarantine-unreadable-note` | 隔离损坏的旧任务笔记并指出位置 | 平板、手机 | 换一种方式 | 由电脑迁移旧记录，随后这些记录会随同步到达这里 |
 | `transfer.quarterly-task-archive` | 读取按季度归档的旧已完成任务笔记 | 平板、手机 | 换一种方式 | 由电脑迁移旧记录，随后这些记录会随同步到达这里 |
 

@@ -673,6 +673,38 @@ describe("Pages contract tokens", () => {
   });
 });
 
+for (const prefix of ["", "Log: "]) it(`closing the other split during a write cannot restore an undone answer${prefix ? ", even with a separate edit" : ""}`, async t => {
+  const h = createObsidianHarness();
+  t.after(() => h.dispose());
+  const path = "notes/answer.md", question = "How many boats pay?", answer = "\n\nNine boats pay.";
+  h.seed(path, question);
+  const other = h.openPane(path), active = h.openPane(path);
+  active.focus();
+  let closing: Promise<boolean> | undefined;
+  h.setBeforeProcess(() => {
+    h.setBeforeProcess(null);
+    assert.equal(active.undo(), true);
+    assert.equal(active.text(), question);
+    if (prefix) other.type(prefix, 0, 0);
+    closing = h.closePane(other);
+  });
+  const saved = await h.service.turn(path, ORBIT, now => {
+    now.panes.forEach((pane, i) => pane.dispatch({
+      changes: { from: question.length, insert: answer },
+      userEvent: i ? "orbit.mirror" : "orbit.write",
+      annotations: i ? Transaction.addToHistory.of(false) : isolateHistory.of("full"),
+    }));
+    return { write: question + answer, then: done => done };
+  }, new AbortController().signal);
+  assert.equal(saved, true);
+  assert.equal(await closing, true);
+  await h.save(path);
+  assert.equal(h.readDisk(path), prefix + question, "file after saving the undo");
+  assert.equal(active.text(), prefix + question, "editor after the split has closed");
+  await h.closePane(active);
+  assert.equal(h.openPane(path).text(), prefix + question, "reopened note");
+});
+
 for (const isDispatched of [true, false]) for (const end of ["written", "cancelled", "refused by the disk"]) {
   it(`a note that is open as a page to read: what is ${end}${isDispatched ? " by a module that changes the editor itself" : ""} ${end === "written" ? "stands everywhere" : "stays nowhere"}`, async t => {
     const h = createObsidianHarness();

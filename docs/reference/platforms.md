@@ -489,7 +489,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | `transfer.keep-both-tasks` | Keep both tasks after an old ID collision | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
 | `transfer.legacy-personal-preflight` | Stop before touching an unsupported 0.0.1 vault | Tablet, Phone | Another way | a phone or tablet brings no records over, so the computer says it |
 | `transfer.legacy-task-fields` | Preserve people and permissions in legacy task notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
-| `transfer.plugin-takeover` | Switch between Orbit installations on restart | Tablet, Phone | Another way | only Link cards and Diagrams of the old plugins run here and keep no records; Orbit switches them off through the list of Obsidian and starts anew |
+| `transfer.plugin-takeover` | Switch between Orbit installations on restart | Tablet, Phone | Another way | You can check what is needed on a phone or tablet. Switch plugins on a computer. |
 | `transfer.quarantine-unreadable-note` | Quarantine unreadable legacy task notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
 | `transfer.quarterly-task-archive` | Read legacy quarterly archived task notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
 

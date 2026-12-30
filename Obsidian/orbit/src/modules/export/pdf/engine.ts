@@ -4,7 +4,7 @@ import type {
   PdfRenderHost, PdfPrintOptions, PdfSettings, PrintSurfaceHandle, PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
 import { ExportSources, mergeOmissions } from "../prepare-word.ts";
-import { noteLanguage } from "../note.ts";
+import { noteLanguage, repeatsTitle } from "../note.ts";
 import { describeOmission, OmissionLog, type ExportOmission } from "../note/omissions.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
@@ -431,6 +431,10 @@ export class PrintDocument {
         child => !child.classList.contains("mod-ui") && !child.classList.contains("markdown-preview-pusher"),
       );
       firstBlock?.classList.add("pf");
+      const heading = firstBlock?.classList.contains("el-h1") && firstBlock.querySelector("h1");
+      if (heading && repeatsTitle(entry.file.basename, heading.textContent ?? "")) {
+        entry.sz.querySelector(":scope > .mod-header > .inline-title")?.remove();
+      }
     }
     this.links = resolvePageLinks(this.docs, this.host);
     this.callouts = qsa(this.root!, ".callout.is-collapsed");
