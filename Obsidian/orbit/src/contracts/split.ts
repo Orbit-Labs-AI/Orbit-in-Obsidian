@@ -399,7 +399,7 @@ export const moveDeviceRulesToVault = operation({
 });
 
 export const openFolderPicker = operation({
-  id: "split.open-folder-picker", feature: "split.move-to-folder", does: "read", agent: "may",
+  id: "split.open-folder-picker", feature: "split.move-to-folder", does: "read", agent: "may", opens: "page",
   name: { zh: "移动到文件夹…", en: "Move to a folder…" },
   what: { zh: "打开文件夹选择器，将所选文件或文件夹移到目标文件夹。", en: "Opens the folder picker to move the chosen files or folders into a destination folder." },
   input: shape({ path: maybe(pathText), paths: maybe(list(pathText, 10_000)) }), output: shape({ opened: flag() }),
@@ -434,7 +434,7 @@ export const openAgent = operation({
 });
 
 export const openHistory = operation({
-  id: "split.open-history", feature: "split.section-history", does: "read", agent: "may",
+  id: "split.open-history", feature: "split.section-history", does: "read", agent: "may", opens: "page",
   name: { zh: "打开分区操作历史", en: "Open file section history" },
   what: { zh: "打开分区操作历史与本机快照弹窗。", en: "Opens the Section History and snapshots dialog." },
   input: emptyInput,
