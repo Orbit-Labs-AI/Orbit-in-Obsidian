@@ -1,5 +1,4 @@
 import { collection, digest, key, maybe, moment, one, operation, shape, text, writes, type Key, type Look, type Name, type Of, type Rec, type Watch } from "../kernel/index.ts";
-import { authorOf } from "../shared/author.ts";
 import { decisions, type DecisionKey } from "./decision.ts";
 import { fileKey, fileRegister, type FileKey, type FileRegister } from "./document.ts";
 import { projects, type ProjectKey } from "./project.ts";
@@ -69,7 +68,7 @@ export function subscriptionSubject(look: Look, subject: Subject, files?: FileRe
   const row = kind === "task" ? look.get(tasks, id as TaskKey)
     : kind === "decision" ? look.get(decisions, id as DecisionKey) : look.get(projects, id as ProjectKey);
   if (!row) return;
-  const author = authorOf(row.$.made);
+  const author = row.$.made.by;
   return { title: look.nameOf(id), mine: author?.person === look.by.person && !author.agent, kind, input: { item: id as TaskKey | ProjectKey | DecisionKey } };
 }
 

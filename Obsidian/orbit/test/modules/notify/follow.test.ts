@@ -19,7 +19,6 @@ import { Device } from "../task/fixture.ts";
 const notify = { of: notifyModule, load: () => import("../../../src/modules/notify/index.ts") };
 const inbox = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
 const subscribe = notifyModule.operations.setSubscription;
-const tags = ["notify.news"];
 
 function withNotices(base: Setup, sent: string[]): Setup {
   return { ...base, language: "en", services: [...base.services!, offer(banners, {
@@ -50,7 +49,7 @@ async function team(t: TestContext) {
   return { world, writer, reader, write, read, sync, sent, hub };
 }
 
-test("notification help and offered operations do not advertise automatic note tracking", { tags }, async t => {
+test("notification help and offered operations do not advertise automatic note tracking", { tags: ["notify.news"] }, async t => {
   const world = new Clock(748), device = new Device(world, [notify, {
     of: toolModule, load: () => import("../../../src/modules/tool/index.ts"),
   }], "bob", { privacy: { tell() {} } });
@@ -63,7 +62,7 @@ test("notification help and offered operations do not advertise automatic note t
   assert.deepEqual([offered.includes("notify.track-notes"), help.includes("notify.track-notes")], [false, false]);
 });
 
-test("team readers have follow controls for a project they did not create", { tags }, async t => {
+test("team readers have follow controls for a project they did not create", { tags: ["notify.news"] }, async t => {
   const { write, read, reader, sync } = await team(t);
   const { project } = (await write(createProject, { name: "Coast" })).out;
   await sync();
@@ -83,7 +82,7 @@ test("team readers have follow controls for a project they did not create", { ta
   assert.equal(checked(), false);
 });
 
-test("a project removed on a teammate’s device disappears from an open subscription list", { tags }, async t => {
+test("a project removed on a teammate’s device disappears from an open subscription list", { tags: ["notify.news"] }, async t => {
   const { following } = await import("../../../src/modules/notify/subscriptions.ts");
   const { read, write, reader, writer, sync, sent } = await team(t);
   const { project } = (await write(createProject, { name: "Coast" })).out;
@@ -104,7 +103,7 @@ test("a project removed on a teammate’s device disappears from an open subscri
   assert.equal(count(), "", "the open list still includes a project that no longer exists");
 });
 
-test("a direct vote invitation is not folded into an earlier update after mute", { tags }, async t => {
+test("a direct vote invitation is not folded into an earlier update after mute", { tags: ["notify.news"] }, async t => {
   const { read, write, sync, sent } = await team(t);
   const decision = (await write(createDecision, {
     question: "Which pier?", options: [{ words: "West" }, { words: "East" }], voters: [],
@@ -126,7 +125,7 @@ test("a direct vote invitation is not folded into an earlier update after mute",
   assert.match(sent[0]!, /waits for your decision/);
 });
 
-test("undo restores a task follow and clearing both choices leaves no shared preferences", { tags }, async t => {
+test("undo restores a task follow and clearing both choices leaves no shared preferences", { tags: ["notify.news"] }, async t => {
   const { read, write, reader, sync, world, sent, hub } = await team(t);
   const task = (await write(createTask, { title: "Jetty", due: null })).out.tasks[0]!;
   const { project } = (await write(createProject, { name: "Coast" })).out;
@@ -168,7 +167,7 @@ async function notes(t: TestContext, name: string) {
   return { app, sent, edit };
 }
 
-test("following a registered note follows its identity through rename, not the next file at its old path", { tags }, async t => {
+test("following a registered note follows its identity through rename, not the next file at its old path", { tags: ["notify.news"] }, async t => {
   const { preference } = await import("../../../src/contracts/subscriptions.ts");
   const { app, edit, sent } = await notes(t, "Coast"), moved = "Notes/Pier.md";
   const { file } = (await app.press(ensureFile, { path: note })).out;
@@ -181,7 +180,7 @@ test("following a registered note follows its identity through rename, not the n
   assert.deepEqual({ choices, sent }, { choices: ["follow", undefined], sent: [] });
 });
 
-test("a private choice on an unregistered note moves with its folder without registering it for the team", { tags }, async t => {
+test("a private choice on an unregistered note moves with its folder without registering it for the team", { tags: ["notify.news"] }, async t => {
   const { preference } = await import("../../../src/contracts/subscriptions.ts");
   const { app, edit, sent } = await notes(t, "Coast");
   const shared = () => app.disk.names("log/").map(path => app.disk.peek(path)).join("");
@@ -196,7 +195,7 @@ test("a private choice on an unregistered note moves with its folder without reg
   assert.deepEqual(sent, []);
 });
 
-test("one direct mention on a followed note does not silence an unrelated edit hours later", { tags }, async t => {
+test("one direct mention on a followed note does not silence an unrelated edit hours later", { tags: ["notify.news"] }, async t => {
   const { app, sent, edit } = await notes(t, "Coast");
   await app.press(subscribe, { path: note, mode: "follow" });
   await edit("Harbour plan");
@@ -223,7 +222,7 @@ test("one direct mention on a followed note does not silence an unrelated edit h
   assert.match(sent[0]!, /You follow it/);
 });
 
-test("the same person in another team does not inherit a follow; mute still allows direct mentions", { tags }, async t => {
+test("the same person in another team does not inherit a follow; mute still allows direct mentions", { tags: ["notify.news"] }, async t => {
   const { preference } = await import("../../../src/contracts/subscriptions.ts");
   const first = await notes(t, "Coast"), second = await notes(t, "Inland");
   await first.app.press(subscribe, { path: note, mode: "follow" });

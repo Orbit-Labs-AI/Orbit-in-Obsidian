@@ -46,10 +46,10 @@ export function choices(context: Context, register: () => FileRegister | undefin
     });
   };
   if (context.workspace.kind === "team") {
-    context.live(subscriptions, {}, rows => {
+    context.defer(context.live(subscriptions, {}, rows => {
       paths = rows.flatMap(row => row.path && row.choice && ownSubscription(row, context.me) ? [row.path] : []);
       track();
-    });
+    }));
     context.hear(filesChanged, change => {
       if (paths.length && (change.moved.length || change.files.some(file => file.is === "deleted"))) track(change);
     });

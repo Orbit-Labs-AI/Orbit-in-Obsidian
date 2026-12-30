@@ -61,10 +61,10 @@ export default implement(notifyModule, context => {
     if (sign(items) !== asked || missing.size > 0) { if (ready) ask(); else ticked = true; }
   });
   context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
-  context.items(fileRegister, items => { files = items[0]?.code; schedule(); });
+  context.defer(context.items(fileRegister, items => { files = items[0]?.code; schedule(); }));
   context.hear(registerChanged, schedule);
-  context.rights(schedule);
-  context.live(subscriptions, {}, schedule);
+  context.defer(context.rights(schedule));
+  context.defer(context.live(subscriptions, {}, schedule));
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);

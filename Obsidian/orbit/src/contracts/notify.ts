@@ -216,7 +216,7 @@ const menuSubject = (input: Json | undefined): Subject => {
   return parsed.ok ? parsed.value : {};
 };
 
-const subscriptionMenus = (["follow", "mute"] as const).map(mode => way("menu", setSubscription, {
+const subscriptionMenu = (mode: "follow" | "mute") => way("menu", setSubscription, {
   id: `notify.${mode}`, at: ["item", "file"], only: ["note"], group: "change", input: { mode }, when: { workspace: "team" },
   name: modes[mode],
   icon: mode === "follow" ? "bell" : "pause", menuGroup: 2.5, menuOrder: mode === "follow" ? 10 : 20,
@@ -228,16 +228,17 @@ const subscriptionMenus = (["follow", "mute"] as const).map(mode => way("menu", 
     return !!value && (mode === "mute" || !value.mine);
   },
   checked: (input: Json | undefined, look: Look) => preference(look, menuSubject(input))?.mode === mode,
-}));
+});
 
 export const notifyModule = contract({
   id: "notify", name: { zh: "通知", en: "Notifications" }, what: { zh: "你不在看 Obsidian 时，把等你处理的事用系统横幅告诉你；每件事只说一次。", en: "Tells you with a banner of the system what waits for you while you aren’t looking at Obsidian, and each thing only once." },
   /** Nobody opens notify, so only its alarms start it. */
   alarms: true, uses: [banners],
-  collections: [here, told, subscriptions], reads: [choices, noteDays, projects, registeredFiles, work],
-  operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, setSubscription, testBanner, trackSubscriptions, withdrawTold },
+  collections: [here, subscriptions, told], reads: [choices, noteDays, projects, registeredFiles, work],
+  operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, testBanner, setSubscription, trackSubscriptions, withdrawTold },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
-  gives: [...subscriptionMenus, subscriptionsLine, subscriptionsDialog, mobileBanners, give(reportSources, { id: "notify.personal-reports", feature: "notify.personal-device-migration", data: {} }), command(testBanner, { icon: "bell-ring", replaces: [
+  gives: [subscriptionMenu("follow"), subscriptionsDialog, subscriptionsLine, mobileBanners, subscriptionMenu("mute"),
+    give(reportSources, { id: "notify.personal-reports", feature: "notify.personal-device-migration", data: {} }), command(testBanner, { icon: "bell-ring", replaces: [
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
   ] }), checkLine],
   skill: {
