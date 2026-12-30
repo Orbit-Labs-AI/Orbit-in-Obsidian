@@ -736,7 +736,7 @@
 | `no-template` | [`template.create-note`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.get`](template.zh-CN.md) | 没有这个模板。 |
 | `no-template` | [`template.insert`](template.zh-CN.md) | 没有这个模板。 |
-| `no-text` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件只有图像，没有文字，可能是扫描件 |
+| `no-text` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件中没有找到可搜索的文字。 |
 | `no-time` | [`memory.create`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.rename-subject`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |
 | `no-time` | [`memory.replace`](memory.zh-CN.md) | 时间请写成年月、年和周次或年月日，例如 time/2026-12、time/2026-W52 或 time/2026-12-29 |

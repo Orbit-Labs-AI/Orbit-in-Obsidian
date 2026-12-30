@@ -149,7 +149,7 @@ export const drawList: DrawList = ({ context, screens, surface: { stay, screen, 
           onPress: async from => {
             const press = screen.pressed(from.event);
             if (act && press) {
-              const res = await stay.call(undo, { act }, { press: press as never });
+              const res = await stay.call(undo, { act }, { press });
               if (res.out.undone > 0) { tick.value += 1; return; }
             }
             const gone = context.deleted(chats, row.chat);

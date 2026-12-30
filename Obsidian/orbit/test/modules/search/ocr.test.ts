@@ -84,11 +84,12 @@ const worldVault = () => {
   return new Device(world, []).clock;
 };
 
-test("PNG, JPEG, WebP and HEIC words come from local OCR at page 1, once per content, anew after change, gone on deletion", async () => {
+test("PNG, JPEG, WebP, HEIC and BMP words come from local OCR at page 1, once per content, anew after change, gone on deletion", async () => {
   const vault = new VaultMem(), life = new AbortController(), calls: Uint8Array[] = [];
   const engine = fakeOcr(image => image[0] === 7 ? "旧的潮汐" : "harbour lantern 星光", calls);
   const files = new SearchFiles({ vaultFiles: vault.vaultFiles, closed: () => false, mobile: false, signal: life.signal, ocr: engine });
-  for (const ext of ["png", "jpg", "jpeg", "webp", "heic"]) {
+  const formats = ["png", "jpg", "jpeg", "webp", "heic", "BMP"];
+  for (const [index, ext] of formats.entries()) {
     const path = "Pics/photo." + ext;
     const bytes = Uint8Array.of(1, 2, 3, ext.length);
     const meta = vault.seed(path, bytes);
@@ -97,18 +98,18 @@ test("PNG, JPEG, WebP and HEIC words come from local OCR at page 1, once per con
     assert.deepEqual(first.parts, [{ from: 0, at: "page=1", page: 1 }], ext);
     const again = await files.words(meta, life.signal);
     assert.equal(again.text, first.text);
-    assert.equal(calls.length, ext === "png" ? 1 : ext === "jpg" ? 2 : ext === "jpeg" ? 3 : ext === "webp" ? 4 : 5);
+    assert.equal(calls.length, index + 1);
     const list = await files.listExcerpts({ file: path }, life.signal);
     assert.deepEqual(list.excerpts, [{ at: "page=1", page: 1, text: "harbour lantern 星光" }]);
     assert.equal(list.pages, 1);
     assert.deepEqual(list.unread, []);
   }
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, formats.length);
 
   const pngPath = "Pics/photo.png";
   const changed = vault.seed(pngPath, Uint8Array.of(7, 9, 9), vault.meta(pngPath)!.changed + 10);
   assert.equal((await files.words(changed, life.signal)).text, "旧的潮汐");
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, formats.length + 1);
 
   const renamedPath = "Pics/moved.png";
   await files.forget({ files: [], moved: [{ from: pngPath, to: renamedPath, folder: false, origin: { is: "other" } }] });
@@ -116,14 +117,14 @@ test("PNG, JPEG, WebP and HEIC words come from local OCR at page 1, once per con
   vault.seed(renamedPath, Uint8Array.of(7, 9, 9));
   const movedMeta = vault.meta(renamedPath)!;
   assert.equal((await files.words(movedMeta, life.signal)).text, "旧的潮汐");
-  assert.equal(calls.length, 6, "rename of the same bytes does not run OCR again");
+  assert.equal(calls.length, formats.length + 1, "rename of the same bytes does not run OCR again");
 
   await files.forget(changeOf(renamedPath, "deleted"));
   vault.drop(renamedPath);
   vault.seed(renamedPath, Uint8Array.of(7, 9, 9));
   const reseeded = vault.meta(renamedPath)!;
   assert.equal((await files.words(reseeded, life.signal)).text, "旧的潮汐");
-  assert.equal(calls.length, 7, "deletion forgets the kept words so a later file of the same bytes is read fresh");
+  assert.equal(calls.length, formats.length + 2, "deletion forgets the kept words so a later file of the same bytes is read fresh");
   life.abort();
 });
 
@@ -243,7 +244,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
   life.abort();
 });
 
-test("without local OCR on a computer pictures and scans are found by name and reported, and phones never call local OCR", async () => {
+test("blank pictures and scans and unsupported files match only by name; phones never call OCR", async () => {
   const runLeft = async (options: { readonly mobile: boolean; readonly ocr?: Ocr }) => {
     const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
     const events: FromIndex[] = [];
@@ -251,43 +252,44 @@ test("without local OCR on a computer pictures and scans are found by name and r
       store: new VectorDisk().store(), ...sheetEngine(), now: () => clock.now(), later: (ms, run) => { world.later(ms, run); },
       send: event => { events.push(event); },
     });
-    const vault = new VaultMem(), calls: Uint8Array[] = [];
-    const picMeta = vault.seed("A/photo.png", Uint8Array.of(1)), pdfMeta = vault.seed("A/scan.pdf", Uint8Array.of(2));
+    const vault = new VaultMem();
+    const wanted = [vault.seed("A/photo.BMP", Uint8Array.of(1)), vault.seed("A/scan.pdf", Uint8Array.of(2)), vault.seed("A/layout.psd", Uint8Array.of(3))];
     const pdfService = fakePdf([null, null]);
     const ocrFiles = new SearchFiles({
       vaultFiles: vault.vaultFiles, closed: () => false, mobile: options.mobile, signal: life.signal, pdf: pdfService,
       ...(options.ocr ? { ocr: options.ocr } : {}), store: memoryKeep(),
     });
     post({ do: "hold", room: 40_000, ahead: true, inside: !options.mobile });
-    post({ do: "files", files: [picMeta, pdfMeta], gone: [] });
+    post({ do: "files", files: wanted, gone: [] });
     await new Promise(resolve => setImmediate(resolve));
-    const wanted: NamedFile[] = [picMeta, pdfMeta];
     for (const meta of wanted) {
       const read = await ocrFiles.words(meta, life.signal);
       post(read.text === null
         ? { do: "text", ...meta, text: null, left: read.why }
         : { do: "text", ...meta, text: read.text, parts: read.parts });
     }
-    post({ do: "ask", ask: 1, set: null, today: "2026-12-30", limits: indexLimits, input: { words: "photo OR scan" } });
+    post({ do: "ask", ask: 1, set: null, today: "2026-12-30", limits: indexLimits, input: { words: "photo OR scan OR layout" } });
     for (let turn = 0; turn < 5; turn++) { await world.run(); await new Promise(resolve => setImmediate(resolve)); }
     const answer = events.filter((event): event is Extract<FromIndex, { is: "found" }> => event.is === "found" && event.last).at(-1)!.answer;
     life.abort();
-    return { answer, calls };
+    assert.deepEqual(answer.found.map(hit => [hit.file, hit.places[0]?.in]).sort(), wanted.map(file => [file.path, "name"]).sort());
+    return answer.left.map(entry => entry.why + "/" + entry.what).sort();
   };
 
-  const unsupported = await runLeft({ mobile: false, ocr: fakeOcr(() => "should not run", [], false) });
-  assert.deepEqual(unsupported.calls, []);
-  const leftKeys = unsupported.answer.left.map(entry => entry.why + "/" + entry.what).sort();
-  assert.deepEqual(leftKeys, ["names-only/picture", "no-text/pdf"]);
-  assert.equal(unsupported.answer.found.length, 2, "both files are still found by name");
+  const calls: Uint8Array[] = [];
+  const names = ["names-only/picture", "names-only/psd", "no-text/pdf"];
+  assert.deepEqual(await runLeft({ mobile: false, ocr: fakeOcr(() => "should not run", calls, false) }), names);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await runLeft({ mobile: false }), names);
 
-  const absent = await runLeft({ mobile: false });
-  assert.deepEqual(absent.answer.left.map(entry => entry.why + "/" + entry.what).sort(), ["names-only/picture", "no-text/pdf"]);
+  const blank = await runLeft({ mobile: false, ocr: fakeOcr(() => "", calls) });
+  assert.deepEqual(blank, ["names-only/psd", "no-text/pdf", "no-text/picture"]);
+  assert.equal(calls.length, 3, "one picture and two scanned pages, never the unsupported file");
 
   const phoneCalls: Uint8Array[] = [];
   const phone = await runLeft({ mobile: true, ocr: fakeOcr(() => "must not run on phone", phoneCalls, true) });
   assert.deepEqual(phoneCalls, [], "phones and tablets do not run local OCR");
-  assert.ok(phone.answer.left.some(entry => entry.why === "inside-on-computer"));
+  assert.ok(phone.includes("inside-on-computer/picture"));
 });
 
 test("searchFiles wires the host ocr service and leaves it off on mobile", async () => {
@@ -350,6 +352,7 @@ test("excluded and closed places are never recognized, and closing one mid-OCR s
 test("opening a picture hit at page=1 counts as an exact place, while a PDF hit still passes its page", async () => {
   const vault = new VaultMem();
   vault.seed("P/a.png", Uint8Array.of(1));
+  vault.seed("P/b.BMP", Uint8Array.of(3));
   vault.seed("D/a.pdf", Uint8Array.of(2));
   const shown: { path: string; page: number | undefined }[] = [];
   const context = Object.assign({} as Context, {
@@ -361,9 +364,10 @@ test("opening a picture hit at page=1 counts as an exact place, while a PDF hit 
   }) as Context;
   const picExact = await showPlace(context, { file: "P/a.png", at: "page=1" }, () => false);
   assert.equal(picExact, true);
+  assert.equal(await showPlace(context, { file: "P/b.BMP", at: "page=1" }, () => false), true);
   const pdfExact = await showPlace(context, { file: "D/a.pdf", at: "page=2" }, () => false);
   assert.equal(pdfExact, true);
-  assert.deepEqual(shown, [{ path: "P/a.png", page: undefined }, { path: "D/a.pdf", page: 2 }]);
+  assert.deepEqual(shown, [{ path: "P/a.png", page: undefined }, { path: "P/b.BMP", page: undefined }, { path: "D/a.pdf", page: 2 }]);
 });
 
 test("searchFiles gives SearchFiles the gate of the host ocr service and foreground reads never park on it", async () => {

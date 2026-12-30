@@ -1,3 +1,4 @@
+// Two devices with a Sync stand-in: node test/e2e/sync-backup.app.check.ts [sync-and-backup|git|neither|sync|both] [folder for pictures]
 import assert from "node:assert/strict";
 import { readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,8 +9,8 @@ import type { OrbitAppSession } from "./app.ts";
 import { call, git, twoDevices, waitFor, write } from "./git-devices.ts";
 import { Hand, pastFirstPage } from "./hand.ts";
 
-export const appParts = ["sync-and-backup", "git", "neither"] as const;
-type Mode = "both" | "sync" | "git" | "neither";
+export const appParts = ["sync-and-backup", "git", "neither", "sync", "both"] as const;
+type Mode = Exclude<(typeof appParts)[number], "sync-and-backup">;
 const plan = "Plan.md", draft = "Draft.md", moved = "Route.md", gone = "Cancelled.md";
 const original = "# Plan\n\nTake the train.\n\nTravel on Friday.\n";
 const route = "# Route\n\nMeet outside the station.\n", edited = route + "\nBring a map.\n";
@@ -303,7 +304,7 @@ async function scenario(part: Mode, ann: OrbitAppSession, ben: OrbitAppSession, 
 }
 
 const run = (mode: Mode) => twoDevices(seed, mode === "both" || mode === "git", (...args) => scenario(mode, ...args));
-const { part } = appCheckArgs([...appParts, "sync", "both"] as const);
+const { part } = appCheckArgs(appParts);
 if (part === "sync-and-backup") {
   const withoutGit = await run("sync");
   assert.deepEqual(await run("both"), withoutGit, "backup must not replay edits or add conflict copies");

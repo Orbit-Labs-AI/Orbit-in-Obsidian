@@ -1,9 +1,15 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-zh-dark.svg">
-    <img src="docs/assets/readme/hero-banner-zh-light.svg" alt="Orbit in Obsidian：让人和 Agent 在 Obsidian Markdown 笔记中协作的插件" width="100%">
-  </picture>
+  <img src="docs/assets/readme/orbit-o.svg" alt="Orbit" width="80" height="80">&emsp;
+  <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
+  <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
+</p>
+
+<h1 align="center">Orbit in Obsidian</h1>
+
+<p align="center">
+  让人和 Agent 在 Obsidian Markdown 笔记中协作的插件<br>
+  内置 AlphainO · 一个插件，个人与团队通用 · 笔记始终是 Markdown 文件
 </p>
 
 <p align="center">
@@ -73,7 +79,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型，在你同意下载以后在电脑上运行，搜索时什么都不上传。如果你改用某个服务的模型，搜索词和匹配的段落会发给那个服务，同样要先经过你同意。手机和平板按字词和名称搜索。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，由电脑自带的文字识别读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)），图片不会为此上传。
+搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型，在你同意下载以后在电脑上运行，搜索时什么都不上传。如果你改用某个服务的模型，搜索词和匹配的段落会发给那个服务，同样要先经过你同意。手机和平板按字词和名称搜索笔记，按文件名搜索附件。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，但不按画面相似度查找图片。文字由电脑自带的识别功能读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)），图片不会为此上传。
 
 回答问题的模型，可以用十家服务商之一的 API 密钥，例如 Anthropic、OpenAI、Google 和 DeepSeek，也可以用自己的模型服务器，例如 Ollama。在电脑上，用 Pi 登录过的 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅也能用。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 

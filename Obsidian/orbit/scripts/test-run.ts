@@ -4,16 +4,26 @@ import { run } from "node:test";
 export type Fault = { readonly at: string; readonly name: string; readonly late: boolean; readonly text: string };
 export type CaseVerdict = { readonly id: string; readonly result: "passed" | "failed" | "skipped" };
 export type NamedCaseVerdict = CaseVerdict & { readonly name: string };
+export type Measurement = { readonly durationMs: number; readonly peakMiB?: number };
+
+export function limits(last: Measurement | undefined, coldMs: number, coldMiB = 2048) {
+  return {
+    ms: last?.durationMs ? Math.max(30_000, Math.ceil(last.durationMs * 3)) : coldMs,
+    mib: last?.peakMiB ? Math.max(2048, Math.ceil(last.peakMiB * 1.5)) : coldMiB,
+  };
+}
+
 export type Answer = {
+  readonly peakMiB?: number;
   readonly file: string; readonly ms: number; readonly cases: number; readonly skipped: number; readonly faults: readonly Fault[];
   readonly tagged?: readonly NamedCaseVerdict[];
 };
 export type Red = { readonly at: string; readonly name: string; readonly cause: "wrong" | "hung"; readonly text: string };
-export type Verdict = {
-  readonly file: string; readonly status: "pass" | "fail" | "skip" | "slow"; readonly durationMs: number; readonly cases: number; readonly skipped: number;
+export type Verdict = Measurement & {
+  readonly file: string; readonly status: "pass" | "fail" | "skip" | "slow"; readonly cases: number; readonly skipped: number;
   readonly red?: readonly Red[]; readonly slow?: readonly string[]; readonly tagged?: readonly CaseVerdict[];
 };
-type Question = { readonly limit: number; readonly signal: AbortSignal; readonly without?: readonly string[] };
+type Question = { readonly limit: number; readonly mib?: number; readonly signal: AbortSignal; readonly without?: readonly string[] };
 type Told = {
   readonly type: string;
   readonly data: {
@@ -41,12 +51,12 @@ function words(error: Error) {
 const isLate = (error: Error & { readonly failureType?: string }) =>
   outOfTime.has(error.failureType ?? "") || (error.cause as { code?: unknown } | undefined)?.code === "ERR_TOO_LATE";
 
-export async function ask(dir: string, file: string, { limit, signal, without = [] }: Question): Promise<Answer> {
+export async function ask(dir: string, file: string, { limit, mib = 2048, signal, without = [] }: Question): Promise<Answer> {
   const path = join(dir, file), began = performance.now(), faults: Fault[] = [], tagged: NamedCaseVerdict[] = [];
   let cases = 0, skipped = 0, printed = "";
   const placeOf = ({ file: declared = path, line = 1, column = 1 }: Told["data"]) => `${relative(dir, declared).split(sep).join("/")}:${line}:${column}`;
   const events: AsyncIterable<Told> = run({
-    files: [path], cwd: dir, timeout: limit, signal, execArgv: ["--import", guard],
+    files: [path], cwd: dir, timeout: limit, signal, execArgv: ["--import", `${guard}?ms=${limit}&mib=${mib}`],
     testSkipPatterns: without.map(endsWith),
   });
   for await (const { type, data } of events) {
@@ -72,7 +82,8 @@ export async function ask(dir: string, file: string, { limit, signal, without = 
           : "failed";
     for (const tag of new Set(data.tags)) tagged.push({ name: data.name, id: tag.toLowerCase(), result });
   }
-  return { file, ms: Math.round(performance.now() - began), cases, skipped, faults, tagged };
+  const peakMiB = Number(/ORBIT_PEAK (\d+)/.exec(printed)?.[1]);
+  return { file, ms: Math.round(performance.now() - began), cases, skipped, faults, tagged, ...peakMiB ? { peakMiB } : {} };
 }
 
 function tagSummary(tagged: readonly NamedCaseVerdict[] = []): CaseVerdict[] {
@@ -87,8 +98,8 @@ function tagSummary(tagged: readonly NamedCaseVerdict[] = []): CaseVerdict[] {
   return [...results].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, result]) => ({ id, result }));
 }
 
-const verdict = ({ file, ms, cases, skipped, tagged }: Answer, red: readonly Red[] = []): Verdict => ({
-  file, status: red.length ? "fail" : cases > skipped ? "pass" : "skip", durationMs: ms, cases, skipped,
+const verdict = ({ file, ms, cases, skipped, tagged, peakMiB }: Answer, red: readonly Red[] = []): Verdict => ({
+  file, status: red.length ? "fail" : cases > skipped ? "pass" : "skip", durationMs: ms, cases, skipped, ...peakMiB ? { peakMiB } : {},
   ...red.length ? { red } : {}, tagged: tagSummary(tagged),
 });
 const redOf = ({ at, name, late, text }: Fault): Red => ({ at, name, cause: late ? "hung" : "wrong", text });
@@ -106,15 +117,19 @@ export async function judge(first: Answer, again: (without: readonly string[]) =
   return verdict({ ...others, ms: first.ms, tagged }, [...hung, ...rest].map(redOf));
 }
 
-type Run = { readonly atOnce: number; readonly limit: number; readonly signal: AbortSignal; readonly told: (verdict: Verdict) => void };
+type Run = { readonly history?: ReadonlyMap<string, Measurement>; readonly atOnce: number; readonly limit: number; readonly signal: AbortSignal; readonly told: (verdict: Verdict) => void };
 
 /** Tells each verdict as soon as it is known and gives back the files that were not judged, because SIGNAL ended the run. */
-export async function runTests(dir: string, files: readonly string[], { atOnce, limit, signal, told: tell }: Run): Promise<string[]> {
+export async function runTests(dir: string, files: readonly string[], { atOnce, limit, signal, told: tell, history }: Run): Promise<string[]> {
   const queue = files.values(), doubtful: Answer[] = [], open = new Set(files);
+  const budget = (file: string) => {
+    const { ms, mib } = limits(history?.get(file), limit);
+    return { limit: ms, mib, signal };
+  };
   const told = (verdict: Verdict) => { if (open.delete(verdict.file)) tell(verdict); };
   const lane = async () => {
     for (const file of queue) {
-      const answer = await ask(dir, file, { limit, signal });
+      const answer = await ask(dir, file, budget(file));
       if (signal.aborted) return;
       if (answer.faults.some(({ late }) => late)) doubtful.push(answer);
       else told(await judge(answer, () => Promise.resolve(answer)));
@@ -122,7 +137,7 @@ export async function runTests(dir: string, files: readonly string[], { atOnce, 
   };
   await Promise.all(Array.from({ length: atOnce }, lane));
   for (const first of doubtful) {
-    const said = await judge(first, without => ask(dir, first.file, { limit, signal, without }));
+    const said = await judge(first, without => ask(dir, first.file, { ...budget(first.file), without }));
     if (signal.aborted) break;
     told(said);
   }
