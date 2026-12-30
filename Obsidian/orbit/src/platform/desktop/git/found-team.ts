@@ -20,6 +20,7 @@ import { hasRosterInLogHistory, ROSTER_SEARCH_TIMEOUT } from "./signing.ts";
 const ROSTER_LOG_REGEX = /(^|[^\\])"in"\s*:\s*"guard\.maintainers"/;
 const MAX_REMOTE_DISPLAY = 1_000;
 const MAX_WORKING_LOG_BYTES = 8 * 1024 * 1024;
+type LocalSigns = "team" | "unchecked" | "none";
 
 export interface FoundTeamEvent {
   readonly name: string;
@@ -82,9 +83,9 @@ async function hasExistingMarkerFile(root: string): Promise<boolean> {
   return false;
 }
 
-async function hasWorkingTreeRoster(root: string, signal: AbortSignal): Promise<boolean> {
+async function hasWorkingTreeRoster(root: string, signal: AbortSignal): Promise<LocalSigns> {
   const top = await readDirSafe(root);
-  if (!top) return false;
+  if (!top) return "none";
   const roots = top.filter(entry =>
     entry.isDirectory() && (entry.name.toLowerCase() === orbitRoot.toLowerCase() || entry.name.toLowerCase() === legacyOrbitRoot.toLowerCase()),
   );
@@ -105,21 +106,21 @@ async function hasWorkingTreeRoster(root: string, signal: AbortSignal): Promise<
             stack.push(full);
           } else if (entry.isFile()) {
             const info = await lstat(full).catch(() => null);
-            if (!info || info.size > MAX_WORKING_LOG_BYTES) return true;
+            if (!info || info.size > MAX_WORKING_LOG_BYTES) return "unchecked";
             const bytes = await readFile(full, { signal });
-            if (!isUtf8(bytes) || ROSTER_LOG_REGEX.test(bytes.toString("utf8"))) return true;
+            if (!isUtf8(bytes) || ROSTER_LOG_REGEX.test(bytes.toString("utf8"))) return "team";
           }
         }
       }
     }
   }
-  return false;
+  return "none";
 }
 
-async function hasLocalTeamSigns(root: string, configDir: string, signal: AbortSignal): Promise<boolean> {
-  if (await hasExistingMarkerFile(root)) return true;
+async function hasLocalTeamSigns(root: string, configDir: string, signal: AbortSignal): Promise<LocalSigns> {
+  if (await hasExistingMarkerFile(root)) return "team";
   const top = await readDirSafe(root);
-  if (!top) return false;
+  if (!top) return "none";
   const dirsToCheck: readonly (readonly string[])[] = [
     ["Collaboration"],
     ["Agent", "collaboration"],
@@ -144,7 +145,7 @@ async function hasLocalTeamSigns(root: string, configDir: string, signal: AbortS
           const full = join(cur.disk, entry.name);
           const rel = cur.rel ? cur.rel + "/" + entry.name : entry.name;
           if (!entry.isDirectory()) {
-            if (matchTeamSign(rel, configDir)) return true;
+            if (matchTeamSign(rel, configDir)) return "team";
             continue;
           }
           next.push({ disk: full, rel });
@@ -161,14 +162,14 @@ async function hasLocalTeamSigns(root: string, configDir: string, signal: AbortS
         const rel = folder.rel + "/" + entry.name;
         const kind = matchTeamSign(rel, configDir);
         if (!kind) continue;
-        if (kind === "team") return true;
+        if (kind === "team") return "team";
         const full = join(folder.disk, entry.name);
         try {
           const bytes = await readFile(full, { signal });
-          if (!isUtf8(bytes) || sharedSync(bytes.toString("utf8"))) return true;
+          if (!isUtf8(bytes) || sharedSync(bytes.toString("utf8"))) return "team";
         } catch (error) {
           if (signal.aborted) throw error;
-          return true;
+          return "unchecked";
         }
       }
     }
@@ -469,9 +470,9 @@ async function inspectCore(
       for (const p of remoteScan.privatePaths) privatePaths.add(p);
     }
 
-    if (remoteTeamHit || await hasLocalTeamSigns(options.root, options.configDir, signal)) {
-      return fail("already-team", displayRemote);
-    }
+    const localSigns = remoteTeamHit ? "team" : await hasLocalTeamSigns(options.root, options.configDir, signal);
+    if (localSigns === "team") return fail("already-team", displayRemote);
+    if (localSigns === "unchecked") return fail("unchecked", displayRemote);
 
     const localScan = await scanGitTree(repo.process, repo.objectFormat, options.configDir, folder, signal, {
       includeIndex: true,
