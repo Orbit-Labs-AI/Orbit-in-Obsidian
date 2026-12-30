@@ -13,6 +13,7 @@ export type Part<T> = { readonly id: string; readonly row: T; readonly depth: nu
 /** One family: a task with those of its parts that stand in the same column, or several parts whose whole stands elsewhere. */
 export type Card<T> = {
   readonly id: string;
+  readonly band?: string;
   readonly parts: readonly Part<T>[];
   /** What the card is a part of, from the outermost on. It is a way there, not a row of this column. */
   readonly path: readonly Part<T>[];
@@ -58,10 +59,10 @@ export function families<T>({ rows, id, name, parent, band }: Shape<T>, laneOf: 
     const first = tops[0]!, path: Part<T>[] = [];
     for (let up = over[first]!; up >= 0; up = over[up]!) path.unshift(part(up, 0));
     const card: Card<T> = {
-      id: `${lane}\n${keys[first]}`, parts, path, apart: above[first] !== null && over[first]! < 0 && above[first] !== keys[first],
+      id: `${lane}\n${keys[first]}`, parts, path, ...bands && { band: bands[first]! }, apart: above[first] !== null && over[first]! < 0 && above[first] !== keys[first],
       high: 3 + (path.length ? 1.4 : 0) + parts.slice(0, PARTS).reduce((sum, { row }) => sum + lines(name(row), 5) * 1.5 + 1.6, 0),
     };
-    const old = before.get(card.id), list = result.get(lane), shown = old && old.apart === card.apart && same(old.parts, parts) && same(old.path, path) ? old : card;
+    const old = before.get(card.id), list = result.get(lane), shown = old && old.band === card.band && old.apart === card.apart && same(old.parts, parts) && same(old.path, path) ? old : card;
     if (list) list.push(shown); else result.set(lane, [shown]);
   }
   return result;

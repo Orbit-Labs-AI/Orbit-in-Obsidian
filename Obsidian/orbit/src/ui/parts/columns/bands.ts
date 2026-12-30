@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Child, State, Ui } from "../../component.ts";
-import { drawCell, isNothing, type Row, type Verdict } from "../../entries.ts";
+import type { Row, Verdict } from "../../entries.ts";
 import { Icon } from "../../icon.ts";
 import type { Words } from "../../words.ts";
 import type { Lane } from "./columns.ts";
@@ -58,8 +58,7 @@ export function drawBands({ at, say, single, lanes, bands, open, widths, moving,
       }, createElement("span", at("fold"), createElement(Icon, { name: closed ? "chevron-right" : "chevron-down" })),
       band.sign && createElement("span", at("sign"), band.sign),
       createElement("span", at("title"), say(band.name)),
-      createElement("span", at("count"), total),
-      !isNothing(band.more) && createElement("span", at("late"), drawCell(say, band.more))),
+      createElement("span", at("count"), total)),
       !closed && open.map(({ lane }, i) => {
         const lists = tracks[i]!, target = moving?.verdict && moving.to === lane.id && moving.toBand === band.id && (moving.from !== lane.id || moving.fromBand !== band.id) ? Array.isArray(moving.verdict) ? "yes" : "no" : null;
         return createElement("div", {

@@ -3,9 +3,8 @@ import { templateDialog, templateModule, templateRuns } from "../../contracts/te
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { drawTemplateDialog } from "./dialog.ts";
-import { fillTemplate } from "./fill.ts";
 import { startFolderTemplates } from "./for-folder.ts";
-import { getTemplateHost, listVaultTemplates, loadTemplate } from "./list.ts";
+import { listVaultTemplates, loadTemplate } from "./list.ts";
 import { createMaker } from "./make.ts";
 import { createSaver } from "./save.ts";
 import { createTemplateTrigger } from "./typing.ts";
@@ -25,14 +24,7 @@ export default implement(templateModule, context => {
       listTemplates: (input, eye) => listVaultTemplates(context, eye, input.words),
       async getTemplate(input, eye) {
         const loaded = await loadTemplate(context, eye, input.template);
-        const host = getTemplateHost(context);
-        const filled = fillTemplate(loaded.raw, {
-          host,
-          now: context.now(),
-          ...(input.title ? { title: input.title } : {}),
-          ...(input.answers ? { answers: input.answers } : {}),
-          loadInclude: loaded.loadInclude,
-        });
+        const filled = loaded.fill(input.title, input.answers);
         return {
           template: loaded.path,
           name: loaded.name,

@@ -71,7 +71,7 @@
   }
 
   .orbit-columns-top {
-    container: orbit-columns-top / inline-size;
+
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -117,7 +117,7 @@
 
   .orbit-columns-fold,
   .orbit-columns-count,
-  .orbit-columns-late,
+
   .orbit-columns-tab,
   .orbit-columns-heading,
   .orbit-columns-foot {
@@ -126,15 +126,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-columns-late {
-    white-space: nowrap;
-  }
-
-  @container orbit-columns-top (inline-size < 18em) {
-    .orbit-columns-late {
-      display: none;
-    }
-  }
 
   .orbit-columns-strip {
     flex: none;
@@ -149,7 +140,7 @@
     background: color-mix(in srgb, var(--orbit-ink) 9%, var(--orbit-ground));
   }
 
-  .orbit-columns-strip > :is(.orbit-columns-title, .orbit-columns-late) {
+  .orbit-columns-strip > .orbit-columns-title {
     max-height: 14em;
     overflow: hidden;
     writing-mode: vertical-rl;

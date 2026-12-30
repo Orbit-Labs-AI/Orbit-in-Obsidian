@@ -2,7 +2,7 @@ import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawnName } from "../../entry-grid.ts";
-import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
+import { assertFacts, assertWidth, drawCell, entryProps, isNothing, type Entries, type Fact, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { foldingAt } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
@@ -28,8 +28,7 @@ export type Lane = {
   readonly name: Words;
   /** Before the name, such as the sign of a status. */
   readonly sign?: Child;
-  /** Beside the number of its rows, such as how many are overdue. */
-  readonly more?: Cell;
+
   /** A strip until somebody opens it: for what is finished. */
   readonly folded?: boolean;
   /** As in `Group`. */
@@ -305,7 +304,7 @@ export const Columns = component({
     };
     if (group) for (const head of heads.values()) section(head);
     for (const card of list) {
-      const part = section(group ? heads.get(group(card.parts[0]!.row)) ?? null : null);
+      const part = section(group ? heads.get(card.band ?? group(card.parts[0]!.row)) ?? null : null);
       part.tracks[part.next++ % count]!.push(card);
       part.rows += card.parts.length;
     }
@@ -599,15 +598,14 @@ export const Columns = component({
   });
 
   const head = (lane: Lane, count: number, open: boolean) => {
-    const key = laneKey(lane.id), tab = single.value, name = ui.say(lane.name), more = lane.more, now = liveMoving.value;
+    const key = laneKey(lane.id), tab = single.value, name = ui.say(lane.name), now = liveMoving.value;
     return createElement("div", {
       ...ui.at(tab ? "tab" : open ? "head" : "strip", { target: now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null && !open ? isRefused(now.verdict) ? "no" : "yes" : null }), key, "data-id": key, style: !tab && !open && banded.value ? { blockSize: `${high.value}px` } : undefined, ...tab || !open ? { "data-lane": lane.id } : {}, role: tab ? "tab" : "button", tabIndex: here.value === key ? 0 : -1, "aria-selected": tab ? open : undefined, "aria-expanded": tab ? undefined : open,
     },
     !tab && open && createElement("span", ui.at("fold"), createElement(Icon, { name: "chevron-down" })),
     lane.sign && createElement("span", ui.at("sign"), lane.sign),
     createElement("span", ui.at("title"), name),
-    createElement("span", ui.at("count"), count),
-    !isNothing(more) && createElement("span", ui.at("late"), drawCell(ui.say, more)));
+      createElement("span", ui.at("count"), count));
   };
 
   return ({ label, rows, empty, onAdd, onOpen, widths }) => {
