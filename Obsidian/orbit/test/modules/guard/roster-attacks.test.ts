@@ -373,7 +373,7 @@ test("the first appointment on a migrated roster takes effect under verified Git
   assert.equal(st.administrator, "gh-bob", "first appointment on migrated old roster with verified Git must take effect");
 });
 
-for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "empty setup list", "legacy team"] as const) {
+for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team"] as const) {
   test(`a founding and a legacy list keep the original team's administrator: ${order}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
     const world = await SigningWorld.withPeople(8301, ["alice", "bob", "carol"]), hub = new Hub(world);
     const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
@@ -394,8 +394,9 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     if (order === "legacy team") await commitList();
     for (const path of alice.dev.disk.names("log/")) await write("Orbit-Ob/" + path, alice.dev.disk.peek(path)!);
     await commit("Start the team");
-    if (order === "merged from an older base") await git("switch", "-qc", "side", base);
+    if (order === "merged from an older base" || order === "own side first") await git("switch", "-qc", "side", base);
     if (order !== "legacy team") await commitList();
+    if (order === "own side first") await git("merge", "-q", "--no-edit", "main");
     if (order === "merged from an older base") {
       await git("switch", "-q", "main");
       await git("merge", "-q", "--no-edit", "side");
