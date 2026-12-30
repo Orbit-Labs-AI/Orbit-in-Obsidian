@@ -57,6 +57,7 @@
 | `file` | `string (<= 1100)` | 是 | 从哪篇笔记：在仓库中的路径或持久编号（file:…） |
 | `at` | `string (<= 2000)` | 是 | 引用的位置 |
 | `since` | `string (<= 40)` | 是 | 引用所在笔记的版本 |
+| `source` | `string (<= 1100)` | 否 | 打开原文时的笔记路径 |
 | `sourceSince` | `string (<= 40)` | 否 | 读这些块时笔记的版本，照抄 docmodel.get 的 version |
 | `text` | `string (<= 200000)` | 是 | 新的原文，不含块编号 |
 

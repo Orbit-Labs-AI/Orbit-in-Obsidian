@@ -3,7 +3,7 @@ import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Of } from "../../kernel/index.ts";
 import { drag } from "./drag.ts";
-import { subject, windowFor } from "./window.ts";
+import { editWindow, subject, windowFor } from "./window.ts";
 import { asWritten, screens, toast } from "../../ui/index.ts";
 import { Journal } from "./journal.ts";
 import { joining } from "./join.ts";
@@ -106,6 +106,6 @@ export default implement(composeModule, async context => {
       followMove: (event, caller) => journal.delivered(event, caller),
       followUndo: (event, caller) => journal.delivered(event, caller),
     },
-    gives: { "compose.window": windowFor(journal), "compose.notes": notes => door.resolve(notes) },
+    gives: { "compose.window": windowFor(journal), "compose.original": editWindow(journal), "compose.notes": notes => door.resolve(notes) },
   };
 });

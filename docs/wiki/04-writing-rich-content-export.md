@@ -131,7 +131,7 @@ Reorganizing notes by copying and deleting leaves broken links, orphaned footnot
 
 Select any blocks or a section and choose **Move to another note…** to search notes and headings together, with your last destination listed first, or type a new title to turn the selection into a new note. The setting **Leave in place after extract** decides whether the original spot keeps nothing, a link or the live text itself. **Split at headings…** checks every target file name before writing and splits a note at one heading level while leaving links in the original note. **Join notes…** combines several notes in your chosen order, merges tags and alternative names into the first note's properties, redirects incoming links and moves the merged notes to the trash only after saving the result.
 
-When one passage should appear in two notes instead of moving, choose **Show in another note…**. Pick **Live embed** to keep one editable original (adding a block ID if needed, editable in place by anyone allowed to edit the source). Pick **Dated copy** to keep a snapshot with its date and source link that stays independent of later edits.
+To show one passage in two notes, choose **Show in another note…** and **Live embed**. Orbit adds a block ID if needed. From the editor menu on a standalone live embed, choose **Edit original…**. Check the note path and block ID, then choose **Save original**. Only people who can edit the source note can save changes. A **Dated copy** keeps a snapshot and a source link, without the option to edit the original.
 
 ### Why nothing disappears halfway
 

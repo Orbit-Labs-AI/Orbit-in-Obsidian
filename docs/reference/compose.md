@@ -57,6 +57,7 @@ Edits the source of a standalone live embed, preserving its block ID. Not for co
 | `file` | `string (<= 1100)` | Yes | The note they come from: its path in the vault or its lasting key (file:…) |
 | `at` | `string (<= 2000)` | Yes | Place of the embed |
 | `since` | `string (<= 40)` | Yes | Version of the note containing the embed |
+| `source` | `string (<= 1100)` | No | Source note path when opened |
 | `sourceSince` | `string (<= 40)` | No | The version returned by docmodel.get when these blocks were read |
 | `text` | `string (<= 200000)` | Yes | Replacement Markdown without the block ID |
 

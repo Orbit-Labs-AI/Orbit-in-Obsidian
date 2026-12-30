@@ -150,15 +150,25 @@ export const showElsewhere = operation({
   example: { input: { ...sample, block: "/7mq2c1xd", to: "Projects/Estuary.md" } },
 });
 
+const embed = { file: from.file, at: place({ zh: "引用的位置", en: "Place of the embed" }) };
 export const editThrough = operation({
   ...noteWork("compose.edit-through"),
   name: { zh: "在引用处修改原文", en: "Edit the original at an embed" },
   what: { zh: "通过独占一段的实时引用修改原文，保留块编号。副本不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies." },
-  input: shape({ file: from.file, at: place({ zh: "引用的位置", en: "Place of the embed" }), since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }), sourceSince: from.since, text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }) }),
+  input: shape({
+    ...embed, since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }),
+    source: maybe(file({ zh: "打开原文时的笔记路径", en: "Source note path when opened" })), sourceSince: from.since,
+    text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }),
+  }),
   output: showElsewhere.output,
   says: ({ file }, language, nameOf) => language === "zh" ? `修改“${nameIn(nameOf, file)}”中引用的原文` : `Edit the original embedded in “${nameIn(nameOf, file)}”`,
   refuses,
   example: { input: { file: "Report.md", at: "/7mq2c1xd", since: "k3f9x2ab01", text: "High water." } },
+});
+
+export const originalDialog = dialog({
+  id: "compose.original", feature: editThrough.feature, main: editThrough, input: shape(embed),
+  name: { zh: "修改原文", en: "Edit original" }, icon: "pencil", size: "medium",
 });
 
 export const undoWork = operation({
@@ -322,7 +332,8 @@ export const composeModule = contract({
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
     way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split, menuGroup: 2, menuOrder: 30 }),
     command(openCompose, { id: "compose.split-note", ...split, needs: "note" }),
-    composeDialog,
+    way("menu", editThrough, { id: "compose.edit-original", at: "editor-embed", group: "change", direct: true, icon: originalDialog.icon, name: { zh: "修改原文…", en: "Edit original…" } }),
+    composeDialog, originalDialog,
   ],
   skill: {
     zh: "跨笔记移动请用 compose.move、compose.take-out、compose.split 或 compose.join。勿手动复制再删除，以免遗漏脚注、链接、讨论和任务。用一句话向用户说明 along 和 stayed。撤销用 compose.undo。",

@@ -43,7 +43,7 @@ Split at a heading level to make a note for each section. Orbit checks all the n
 
 A discussion moves only when all its selected words move together and both notes are shared. A task follows its checkbox by ID, or by its unique position if it has no ID. A move or undo does not post a reply or wake an agent. Private discussions and tasks stay in place.
 
-Show a passage live to keep one editable original. Orbit adds a block ID if needed. A dated copy keeps the text and a source link, but editing it does not change the original.
+Choose **Show in another note…** and **Live embed** to keep one editable original. Orbit adds a block ID if needed. In the other note, put the cursor in the standalone embed and choose **Edit original…** from the editor menu. Check the source path and block ID above the text before you press **Save original**. If either note changes or you cannot edit the source, the dialog keeps your words so you can copy them. A **Dated copy** has a source link but no option to edit the original.
 
 ## Show a task, decision or message in the text
 

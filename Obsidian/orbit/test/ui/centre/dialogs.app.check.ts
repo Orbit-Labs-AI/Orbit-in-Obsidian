@@ -227,6 +227,7 @@ const NOT_OPENED: Readonly<Record<string, string>> = {
   "contract:agent.swarm": "opened from the Agents settings page's program controls",
   "contract:card.look": "opened from the Link cards row in settings",
   "contract:cite.reference": "opened by pressing a citation in a note or choosing a reference in the reference view",
+  "contract:compose.original": "needs a live block embed and its source note; covered at both widths and in both languages by test/modules/compose/move.app.check.ts",
   "contract:flow.automation-dialog": "opened from the Add and Edit controls of the Automations settings page",
   "contract:genui.edit": "opened from the Edit menu of a rendered interactive block",
   "contract:graph.canvas": "opened from the board's Export canvas menu item",
