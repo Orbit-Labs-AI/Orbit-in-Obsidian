@@ -11,7 +11,7 @@ import { writingOf } from "../../../src/modules/metrics/writing.ts";
 import { addDays } from "../../../src/shared/day.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { Seated as TeamDevice, taskModules } from "../task/fixture.ts";
+import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
 
 test("dev.23 caps each day before summing and awards half the points at one quarter of the target", { tags: ["metrics.daily-score", "metrics.period-score"] }, () => {
   const table = [{ ...scores.solo[0], weight: 30, daily: 100, full: 700 }];

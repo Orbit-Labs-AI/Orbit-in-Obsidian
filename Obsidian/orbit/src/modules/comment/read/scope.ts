@@ -4,7 +4,8 @@ import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads, RecordProof } from "../../../contracts/identity.ts";
 import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
-import { creditsProof, proofNeedsSign, proofOf as proofOfStamps } from "../proof.ts";
+import { creditsProof, proofOf as proofOfStamps } from "../../../shared/record-credit.ts";
+import { proofNeedsSign } from "../../../shared/record-proof.ts";
 import { authorPerson, commentAuthor, creditFor, myIdsFor, type CommentIdentity } from "../rules.ts";
 
 export interface Writer {

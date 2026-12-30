@@ -65,7 +65,7 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
 
 const images = new WeakMap<Local, Files>();
 
-function whole(files: Pick<Files, "list" | "read" | "write" | "readBytes" | "writeBytes" | "stat" | "remove" | "watch" | "logs">): Files {
+function whole(files: Pick<Files, "list" | "read" | "write" | "readMany" | "writeMany" | "readBytes" | "writeBytes" | "stat" | "remove" | "watch" | "logs">): Files {
   const split = async (): Promise<never> => { throw new Error("This host only accepts whole writes"); };
   return { ...files, writeWhole: files.write, flush: split, rename: split };
 }
@@ -90,6 +90,8 @@ export function localDisk(local: Local): Files {
         if (value !== undefined && typeof value !== "string") throw new Error("Invalid local record " + path);
         return value;
       },
+      readMany: paths => local.read(paths),
+      writeMany: (put, remove) => local.write(put, remove),
       write: (path, text) => local.write(new Map([[path, text]])),
       async readBytes(path) {
         const value = (await local.read([path])).get(path);

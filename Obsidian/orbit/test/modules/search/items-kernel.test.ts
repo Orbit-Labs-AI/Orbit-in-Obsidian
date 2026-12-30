@@ -33,7 +33,7 @@ function extra(id: string, entries?: ItemSource["entries"]): Module {
   const of = contract({ id, name, gives: [give(itemSources, { id: key, feature: "search.items", data: { kind: id, name: { en: id, zh: id }, icon: "check" } })] });
   return { of, load: async () => {
     if (!entries) throw new Error("load failed");
-    return { default: implement(of, () => ({ gives: { [key]: { entries, watch: () => () => {} } } })) };
+    return { default: implement(of, () => ({ gives: { [key]: { tables: [], entries, watch: () => () => {} } } })) };
   } };
 }
 

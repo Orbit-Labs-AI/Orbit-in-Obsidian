@@ -1,6 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
+import type { SkillTexts } from "../src/contracts/tool.ts";
+import {
+  guideOwners,
+  type GuideBody, type GuideMeta, type GuideOwner, type GuideOwners, type GuidePageMeta, type GuidePageText,
+  type PackedFeatureGroup, type PackedGuide, type PackedOwnerGroup,
+} from "../src/shared/guide/book.ts";
+import type { PagesBook } from "./docs/types.ts";
 
 export function packBytes(source: string) {
   const compressed = gzipSync(source, { level: 9 });
@@ -30,12 +37,6 @@ export function packBytes(source: string) {
   }
   return packed.toString("ascii");
 }
-import {
-  guideOwners,
-  type GuideBody, type GuideMeta, type GuideOwner, type GuideOwners, type GuidePageMeta, type GuidePageText,
-  type PackedFeatureGroup, type PackedGuide, type PackedOwnerGroup,
-} from "../src/shared/guide/book.ts";
-import type { PagesBook } from "./docs/types.ts";
 
 const IMAGE_REF = /!\[[^\]]*\]\(([^)\s]+\.svg)\)/gi;
 
@@ -60,12 +61,44 @@ export function packGuideOwners(owners: GuideOwners): PackedGuide["owners"] {
   return { table, groups };
 }
 
-function encodeGuide(meta: GuideMeta, body: GuideBody): PackedGuide {
+export const orbitSkillNames = [
+  "orbit",
+  "answer-call",
+  "work-on-task",
+  "write-note",
+  "discuss",
+  "look-after-vault",
+  "work-with-agents",
+  "remember",
+] as const;
+
+function readSkills(root: string): SkillTexts {
+  const plugin = join(root, "Obsidian", "orbit");
+  if (!existsSync(plugin)) return {};
+  const read = (...parts: string[]) => {
+    const path = join(plugin, "skills", ...parts);
+    const text = readFileSync(path, "utf8");
+    if (!text.trim()) throw new Error(`Empty skill: ${path}`);
+    return text;
+  };
+  const skills: Record<string, SkillTexts[string]> = {};
+  for (const name of orbitSkillNames) {
+    skills[name] = { en: read(`${name}.md`), zh: read(`${name}.zh-CN.md`) };
+  }
+  for (const name of ["json-canvas", "obsidian-bases", "obsidian-markdown"]) {
+    const text = read("obsidian-skills", name, "SKILL.md");
+    skills[name] = { en: text, zh: text };
+  }
+  return skills;
+}
+
+function encodeGuide(meta: GuideMeta, body: GuideBody, skills: SkillTexts): PackedGuide {
   return {
     v: 1,
     owners: packGuideOwners(guideOwners(meta)),
     meta: packBytes(JSON.stringify(meta)),
     body: packBytes(JSON.stringify(body)),
+    skills: packBytes(JSON.stringify(skills)),
   };
 }
 
@@ -73,7 +106,7 @@ function normalizeNewlines(text: string): string {
   return text.replace(/\r\n/g, "\n");
 }
 
-export function emptyPackedGuide(): PackedGuide {
+export function emptyPackedGuide(skills: SkillTexts = {}): PackedGuide {
   const meta: GuideMeta = {
     groups: [],
     top: { everybody: [], team: [], maintainer: [] },
@@ -82,14 +115,15 @@ export function emptyPackedGuide(): PackedGuide {
     written: [],
   };
   const body: GuideBody = { pages: {}, drawings: {} };
-  return encodeGuide(meta, body);
+  return encodeGuide(meta, body, skills);
 }
 
 export function packGuide(repoRoot: string, options: { readonly usage?: boolean } = {}): PackedGuide {
   const includeUsage = options.usage ?? true;
   const guideDir = join(repoRoot, "docs", "guide");
   const pagesPath = join(guideDir, "pages.json");
-  if (!existsSync(pagesPath)) return emptyPackedGuide();
+  const skills = readSkills(repoRoot);
+  if (!existsSync(pagesPath)) return emptyPackedGuide(skills);
 
   const book = JSON.parse(readFileSync(pagesPath, "utf8")) as PagesBook;
   const pagesText: Record<string, GuidePageText> = {};
@@ -153,11 +187,11 @@ export function packGuide(repoRoot: string, options: { readonly usage?: boolean 
     written,
   };
 
-  return encodeGuide(meta, { pages: pagesText, drawings });
+  return encodeGuide(meta, { pages: pagesText, drawings }, skills);
 }
 
 if (import.meta.main) {
   const root = resolve(import.meta.dirname, "../../..");
   const packed = packGuide(root);
-  console.log(`guide-pack: meta=${packed.meta.length} chars, body=${packed.body.length} chars, total=${Buffer.byteLength(JSON.stringify(packed))} bytes`);
+  console.log(`guide-pack: meta=${packed.meta.length} chars, body=${packed.body.length} chars, skills=${packed.skills.length} chars, total=${Buffer.byteLength(JSON.stringify(packed))} bytes`);
 }
