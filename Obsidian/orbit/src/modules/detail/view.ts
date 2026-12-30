@@ -9,7 +9,7 @@ import { localDay } from "../../shared/day.ts";
 import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, confirm, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, needsUnprovenSign, notes, Pair, popover, ProofMark, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type Fold, type From, type Half, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import type { DraftTarget, SavedDraft } from "./drafts.ts";
@@ -631,11 +631,11 @@ export class PageView extends View {
     }
     return button(words.add, menu(() => addable.map(one => ({ id: `detail.tab-add.${one.name}`, label: pair(one.data.add!.name), onPress: (from: From) => popover({ title: pair(one.data.add!.name), head: "heard", draw: close => this.add(one, close) })(from) }))));
   }
-  folds(attached?: ReadonlySet<string>): readonly Fold[] {
+  folds(attached?: ReadonlySet<string>, firstVisible = true): readonly Fold[] {
     const { page } = this, shown = shownOf(page.now.value), { folded, advanced } = this.arranged.value, facts = this.settled(this.arranged.value.facts).rest;
     const rawLines = shown?.lines ?? [];
     const visibleLines = attached ? rawLines.filter(line => !line.of || !attached.has(line.of)) : rawLines;
-    const lines = visibleLines.slice(1), n = facts.length + lines.length;
+    const lines = visibleLines.slice(firstVisible ? 1 : 0), n = facts.length + lines.length;
     type Group = { readonly id: string; readonly name: Words; readonly order: number; readonly grouped: boolean; readonly parts: Part[] };
     const groups: Group[] = [], byTab = new Map<string, Group>();
     for (const name of folded) {
@@ -765,14 +765,15 @@ export class PageView extends View {
     const { child: factsRow, attached } = this.factRow(said, stateProp, this.whereProp(), now.fate === "deleted" ? [] : shown.lines, line => this.lineWords(line), extraProps, this.settled(facts).row, adding);
     const unattached = shown.lines.filter(line => !line.of || !attached.has(line.of));
     const proof = this.proof(), proofLine = proof && h(ProofMark, { key: "proof", proof, mode: "line", onInspect: (one: KeyText) => this.inspectDevice(one) });
-    const folds = this.folds(attached), typing = main && this.#typing.value === main.name;
+    const waiting = !this.otherAccount && page.waitingForChanges;
+    const folds = this.folds(attached, !waiting), typing = main && this.#typing.value === main.name;
     const steps = page.question.value || editing || typing ? {} : this.steps(folds.length > 0);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
       factsRow,
       proofLine,
-      now.fate === "deleted" ? this.gone(now) : unattached.slice(0, 1).map((line, at) => this.line(line, at)),
+      now.fate === "deleted" ? this.gone(now) : waiting ? this.waiting(waiting) : unattached.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),
       this.troubles(),
@@ -789,6 +790,18 @@ export class PageView extends View {
       page.report.value && this.line(page.report.value, -1),
       page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : typing ? this.typing(main) : steps.row,
     ];
+  }
+  waiting(revision: Revision): Child {
+    const { page } = this, label = ["不再等待", "Stop waiting"] as const;
+    const onPress = confirm(() => ({
+      title: ["不再等待缺失的修改？", "Stop waiting for the missing changes?"],
+      says: ["仅当那台设备再也无法同步时，才选择不再等待。所有设备都会跳过缺失的修改，显示后续修改。此条目仍会标为不完整。", "Only do this if the device will never sync again. All devices will show later changes without the missing ones. This item will stay marked incomplete."],
+      act: {
+        label, onPress: ({ event }: From) => page.stopWaiting(revision, event),
+        ...((this.otherAccount || page.waitingForChanges !== revision) && { blocked: ["此条目已变化，请重新查看。", "This item has changed. Check it again."] as const }),
+      },
+    }));
+    return h(AlertBar, { key: "waiting", tone: "warn", text: ["有修改尚未到达，请先让另一台设备完成同步。", "An earlier change hasn’t arrived. Let the other device sync first."], exits: [{ label, onPress }] });
   }
   gone({ lines: [line], steps: [step] }: Extract<ItemNow, { readonly fate: "deleted" }>): Child {
     return h(AlertBar, { key: "deleted", tone: "warn", text: line ? this.lineWords(line) : words.deleted, ...(step && !this.page.question.value && { exits: [{ label: pair(step.name), onPress: (from: From) => this.take(step, from) }] as const }) });
