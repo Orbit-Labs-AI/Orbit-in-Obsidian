@@ -144,6 +144,7 @@ async function syncPage(device: OrbitAppSession, branch?: string) {
     return page?.includes(line) && (!branch || page.includes("Last backup to " + branch + ":"));
   }, line, branch);
   const page = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText);
+  assert.equal(page.includes("Review 1 conflict"), carries);
   assert.equal(page.includes("Sync now"), carries);
   assert.equal(page.includes("Back up now"), backup);
 }
@@ -216,11 +217,26 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
     await publish(devices, gone, null, ann.name);
     await records(devices, ann);
   }
-  if (carries) { await sync(ben); await sync(ann); await sync(ben); }
+  if (carries) {
+    await sync(ben);
+    await sync(ann);
+    await sync(ben);
+    const conflicts = await Promise.all(devices.map(async device => {
+      const { entries } = await call(device, "sync.list-conflicts");
+      assert.deepEqual(entries.map(({ path, kind, state }: Record<string, string>) => [path, kind, state]),
+        [[draft, "deleted", "open"]]);
+      const { conflict } = entries[0];
+      const { issue, current } = await call(device, "sync.read-conflict", { conflict });
+      assert.deepEqual([issue.base, issue.first.words, issue.second.words, current], [route, edited, null, edited]);
+      assert.equal(await read(device, draft), edited);
+      return conflict;
+    }));
+    assert.equal(conflicts[0], conflicts[1], "both devices offer the same edit-versus-deletion decision");
+  }
   for (const device of devices) {
     const separate = part === "neither", alone = separate && device === ben;
     const expectedPath = alone ? draft : moved;
-    const expectedWords = separate && device === ann ? route : edited;
+    const expectedWords = carries || separate && device === ann ? route : edited;
     await until(device.name + " keeps the right route", async () => device.host.eval(async (name: string, words: string) => {
       const { vault } = (window as any).app, file = vault.getFileByPath(name);
       return !!file && await vault.read(file) === words;
@@ -234,6 +250,9 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
     const before = saved.get(device);
     if (before) {
       assert.equal(await backUp(device, server), before.branch);
+      assert.equal(await read(device, plan), both);
+      assert.equal(await read(device, moved), edited);
+      await assert.rejects(read(device, gone), { code: "ENOENT" });
       assert.equal(await git(server, "show", before.branch + ":" + moved), edited.trim());
       assert.deepEqual(await checkout(device), before.user);
       await history(device, before.branch, device === ann ? a : b, both);
