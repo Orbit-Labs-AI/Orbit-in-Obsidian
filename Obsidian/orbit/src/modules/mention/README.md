@@ -8,7 +8,9 @@ A name alone never sends a request. Send asks the agents picked from the list wh
 
 Only terms visible in this field count. The chat line shows the agent, model, thinking level, paying account and destination before Send. Its menu updates when the offer from `agent` arrives. A line in another window cannot authorize a request. If the choice or terms have changed since the press, the draft stays and the new terms must be shown before sending.
 
-In a shared comment, choose an agent on a particular trusted device. The line above Send identifies the agent, device, payer and what the agent can read. Confirm the first request from this device to that person’s agent on that device. Later sends still require the current terms on screen, but no second question. Only composers that set `asksAgents` can offer remote agents. A different device cannot take the request over. [Delivery](../delivery/README.md) verifies it and brings the receipts back. In a solo workspace, only your own devices are offered.
+In a shared comment, choose an agent on a particular trusted device. The line above Send identifies the agent, device, payer and what the agent can read. Confirm the first request from this device to that person’s agent on that device. Later sends still require the current terms on screen, but no second question. Outside note paragraphs, only composers that set `asksAgents` offer remote agents. A different device cannot take the request over. [Delivery](../delivery/README.md) verifies it and brings the receipts back. In a solo workspace, only your own devices are offered.
+
+Each request from a shared paragraph or private chat needs a fresh review. A note posts a comment on the checked passage; your local agent still answers in the note. A private chat publishes only the approved question as a message, never the chat, its attachments or earlier turns. An agent may propose an addressed question in its reply. Only the person can send it.
 
 Nobody asks on terms that he hasn't seen. The line above Send and the one below a waiting name show what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. What counts is what stood there at the press: take `terms()` of the asker in the event itself, before anything is awaited, and hand it to `send()` or, for what was not asked yet, to `again()`, with `line()` drawn beside that offer. If one of them differs, or nothing stood there yet, the line shows the present terms, and nothing is written or sent.
 
@@ -23,6 +25,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | `names.ts` | Reads and writes names in a text |
 | `ask.ts`, `sendings.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
 | `waiting.ts` | An agent's name in the text of a note: it waits with Ask beside it, and what is below the paragraph |
+| `note-calls.ts`, `chat-calls.ts` | Prepare the comment or message behind a reviewed question and link back to the reply |
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
 | `question.ts` | The question before another person’s agent or an external tool gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
