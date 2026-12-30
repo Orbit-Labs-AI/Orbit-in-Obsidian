@@ -2,114 +2,127 @@
 
 English | [简体中文](04-writing-rich-content-export.zh-CN.md)
 
-Every note in Orbit stays a plain Markdown file on disk, yet behaves like a living workspace while you write. After this chapter, you will know how Orbit edits notes safely, tracks moved files, and turns short text blocks into charts, forms, diagrams, link cards, citations and embedded items. You will also know how to catch broken links before sharing and export clean PDF, Word and Markdown files.
+A table in a Markdown note can supply both the latest figures and a chart. Change the table and the note updates; [export](#export-export) a copy and your readers get the results at that moment. Before sharing, [check the note](#note-checks-lint) for broken links and decide whether a PDF should include links back into your vault.
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: writing -->
 <p align="center">
   <img src="../assets/readme/plate-writing-en.png" alt="One note in two panes. Left: its plain Markdown with a footnote, two orbit blocks, a link and a table. Right: the same note in reading view with the numbers 268 and 180, a line chart from August to November in which B2 drops and C3 stays level, and a link card." width="100%"><br>
-  <em>Numbers, charts and link cards come from a few lines of Markdown, so the note stays readable without Orbit.</em>
+  <em>The November figures and the last points on both lines come from the same row of the table.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
 ## The modules of this chapter
 
-| Module | What it does | Can it be switched off | Read more |
+| Module | What it does | Optional | Guide |
 | --- | --- | --- | --- |
-| [Document model (`docmodel`)](#document-model-docmodel) | Parses notes into addressed blocks and acts as the single verified path for writing into Markdown files. | No; always on | — |
-| [Notes and files (`document`)](#notes-and-files-document) | Assigns lasting keys so records follow renamed or moved files, checks new file names, and sets scan scope. | No; always on | [Keep files in order](../guide/files.md) |
-| [Editor (`editor`)](#editor-editor) | Brings Obsidian's Live Preview editor, slash menu, pasting and device-local drafts to every Orbit text field. | No; always on | [Write and rearrange](../guide/write.md) |
-| [Block reuse (`compose`)](#block-reuse-compose) | Moves, extracts, splits, joins and reuses blocks across notes while carrying footnotes, links, threads and tasks along. | Yes | [Write and rearrange](../guide/write.md#move-split-and-reuse-blocks) |
-| [Component framework (`component`)](#component-framework-component) | Mounts interactive blocks inside notes, isolates failures, keeps form drafts, and freezes blocks for export and agents. | No; always on | [Put live parts into a note](../guide/live-parts.md) |
-| [Interactive blocks (`genui`)](#interactive-blocks-genui) | Provides charts, summary numbers, tables of contents, buttons and forms written in plain Markdown blocks. | Yes | [Put live parts into a note](../guide/live-parts.md) |
-| [Embedded items (`embed`)](#embedded-items-embed) | Displays tasks, decisions, threads and other items inside a note as live links, cards or interactive blocks. | Yes | [Write and rearrange](../guide/write.md) |
-| [Diagrams (`diagram`)](#diagrams-diagram) | Styles Mermaid diagrams with the workspace theme, draws heatmaps and live folder maps, and enlarges or copies them as PNG. | Yes | [Draw diagrams and maps](../guide/diagrams.md) |
-| [Link cards (`card`)](#link-cards-card) | Turns standalone X, GitHub and web addresses into cached preview cards while blocking private network destinations. | Yes | [Show links as cards](../guide/cards.md) |
-| [Citations (`cite`)](#citations-cite) | Keeps each reference once, inserts footnotes and bibliographies in academic styles, checks retractions, and reads local Zotero. | Yes | [Cite sources](../guide/cite.md) |
-| [Templates (`template`)](#templates-template) | Creates notes or inserts passages from reusable templates with blanks, forms and tasks, reversible in one step. | Yes | [Begin notes from a template](../guide/templates.md) |
-| [Properties (`property`)](#properties-property) | Maintains ordered note properties, records authors and dates on lasting edits, and previews batch tidying with undo. | Yes | [Keep properties tidy](../guide/properties.md) |
-| [Note checks (`lint`)](#note-checks-lint) | Finds broken links, unfinished Markdown, citation issues and outdated item titles, and applies repairs on request. | Yes | [Check a note](../guide/check-note.md) |
-| [Export (`export`)](#export-export) | Produces PDF, Word and clean Markdown files with live parts frozen and private content stripped before leaving the vault. | No; always on | [Make a PDF, Word or Markdown file](../guide/export.md) |
+| [Document model (`docmodel`)](#document-model-docmodel) | Locates blocks and checks proposed edits against the note you read. | No; always on | — |
+| [Notes and files (`document`)](#notes-and-files-document) | Tracks files across moves and renames, checks filenames and sets the scan area. | No; always on | [Keep files in order](../guide/files.md) |
+| [Editor (`editor`)](#editor-editor) | Provides Markdown editing, shortcuts, paste handling and local drafts. | No; always on | [Write and rearrange](../guide/write.md) |
+| [Block reuse (`compose`)](#block-reuse-compose) | Moves, extracts, splits, joins or shares passages while keeping related material together. | Yes | [Write and rearrange](../guide/write.md#move-split-and-reuse-blocks) |
+| [Component framework (`component`)](#component-framework-component) | Displays blocks, protects form drafts and supplies static copies for export. | No; always on | [Put live parts into a note](../guide/live-parts.md) |
+| [Interactive blocks (`genui`)](#interactive-blocks-genui) | Builds charts, summary figures, contents, buttons and forms from short text blocks. | Yes | [Put live parts into a note](../guide/live-parts.md) |
+| [Embedded items (`embed`)](#embedded-items-embed) | Shows an item in a note as a link, card or live block. | Yes | [Write and rearrange](../guide/write.md) |
+| [Diagrams (`diagram`)](#diagrams-diagram) | Draws Mermaid diagrams, heatmaps and folder maps that you can enlarge or copy. | Yes | [Draw diagrams and maps](../guide/diagrams.md) |
+| [Link cards (`card`)](#link-cards-card) | Previews standalone web links and caches cards on this device. | Yes | [Show links as cards](../guide/cards.md) |
+| [Citations (`cite`)](#citations-cite) | Manages references, inserts citations, checks for retractions and searches local Zotero. | Yes | [Cite sources](../guide/cite.md) |
+| [Templates (`template`)](#templates-template) | Creates notes or inserts text from templates with blanks, forms and tasks. | Yes | [Begin notes from a template](../guide/templates.md) |
+| [Properties (`property`)](#properties-property) | Orders properties, records dates and authors, and previews batch changes. | Yes | [Keep properties tidy](../guide/properties.md) |
+| [Note checks (`lint`)](#note-checks-lint) | Finds broken links, incomplete Markdown, outdated titles and citation problems. | Yes | [Check a note](../guide/check-note.md) |
+| [Export (`export`)](#export-export) | Creates PDF, Word or Markdown copies and shows what they include. | No; always on | [Make a PDF, Word or Markdown file](../guide/export.md) |
 
 ## How they work together
 
-Suppose Qing Lin starts the autumn survey report for the intertidal station from a weekly report template. The template asks for the station name and date, writes the headings and initial properties into a new note, and creates a linked follow-up task in the body. Underneath the barnacle survey table, Qing Lin inserts a chart block through the slash menu so the numbers appear as bars right below the table. When she pastes a GitHub release link on an empty line, it turns into a link card. After a key observation, she types `[^` to open her references, picks a marine ecology paper, and Orbit writes both the citation mark and the formatted bibliography entry at the bottom of the note.
+Qing Lin starts the autumn survey report from a template. It prompts for a station name and date, supplies headings and properties and creates a follow-up task. She uses the slash menu to add a line chart of mussel density. The chart reads the table below it, so a correction to the November count also corrects the graph.
 
-Meanwhile, another member leaves margin comments (see [Chapter 5](05-collaboration-comments-messages.md#comments-comment)), and Qing Lin drops a task into the text as a live block so anyone reading the report can tick it off in place. Before sending the report to the reserve office, Qing Lin runs **Check this note**. The check flags a heading link whose target was renamed during editing and offers the matching destination; one click fixes it in a single undo step.
+She pastes a field manual link on a line of its own, types `[^` to cite a paper and embeds the recount task beside the table. A colleague leaves a [margin comment](05-collaboration-comments-messages.md#comments-comment). Before sending the report, Qing runs **Check this note** and repairs a link to a heading she renamed.
 
-Qing Lin then opens **Export this note** and chooses PDF. Every live part freezes to what it shows on that day: the chart keeps its current bars, the embedded task turns into its title, state and date, and the bibliography renders separately from ordinary footnotes. Before writing the file, Orbit strips margin comments, hidden markers and unchecked properties, and warns that internal links would carry vault paths unless switched to plain words. Qing Lin picks **Keep the text only** and exports a clean PDF while the source note remains plain Markdown in the vault.
+In **Export this note**, Qing chooses PDF. The reserve office needs the findings, not the vault name or paths, so she chooses **Keep the text only** for links to other notes. She checks the preview and saves the PDF. The team can still update the original Markdown note.
 
 ```mermaid
-flowchart LR
-  T["Template and properties"] --> D["Draft note in Markdown"]
-  D --> L["Live parts: chart, link card, citation, task"]
-  L --> C["Note checks fix broken links"]
-  C --> F["Freeze live parts and strip private content"]
-  F --> E["PDF for outside readers"]
+flowchart TD
+  T["Start a report from a template"] --> D["Edit the survey table"]
+  D --> L["The chart updates"]
+  L --> C["Check the report and repair the link"]
+  C --> F["Preview the PDF without vault paths"]
+  F --> E["Save the PDF for the reserve office"]
+  C --> M["Keep editing the Markdown note"]
+
 ```
 
 ## Document model (`docmodel`)
 
-People never open a page for this module, yet every feature that reads or edits a note depends on it. It parses each note into an ordered tree of blocks exactly as Obsidian renders it, skipping code blocks, formulas, hidden comments and Excalidraw drawings while leaving properties, byte order marks and Windows line endings intact. It is also the sole door through which Orbit modules and agents write back into Markdown files.
+The document model works behind the scenes. It divides a note into an ordered tree of blocks so an edit can target one passage. It distinguishes ordinary text from code, formulas, hidden comments and Excalidraw drawings, and preserves properties, byte order marks and Windows line endings.
 
-Without this single verified door, concurrent edits would quietly destroy text. Suppose an agent reads a section and prepares to rewrite a paragraph while you edit that same paragraph in Obsidian, or while merge conflict markers still sit in the file. Every write carries the note version from the read and the exact block place. If the block changed, became ambiguous or sits inside a conflict, Orbit refuses the patch instead of guessing and reports what stands there now. A patch enters as one undo step and returns its inverse edits. By contrast, automatic bookkeeping that Orbit performs on its own—such as updating a date, author or moved link—stays outside your typing undo history.
+Suppose an agent reads a paragraph and you edit it before the agent replies. Orbit checks the version and block location from the original read. If the target changed, is ambiguous or contains a merge conflict, it refuses the edit and reports the current content. A successful patch is one undo step and includes the changes needed to reverse it. Automatic updates to dates, authors and moved links stay out of your typing history.
 
-Several safeguards live at this layer. Regions that a module manages for votes, reviews or task pages can only be changed through their own operation, even when triggered from a note button. An agent's streaming answer grows in a preview below the target block before entering the file, checking edit access both when streaming starts and when it commits. A run that has read a private note may write only into notes readable by that person alone. External Markdown renders safely without vault access, active HTML or loaded media, and a failing block never stops surrounding blocks from drawing.
+A note button cannot edit a managed vote, review or task section directly. It must use the corresponding module’s operation. A streaming agent reply appears first in a preview below the target block. Orbit checks editing rights at the start and again before writing. A run that reads a private note may write only where that person alone can read.
+
+When Orbit displays external Markdown, it does not give it vault access, run active HTML or load media. An error in one block does not prevent adjacent blocks from displaying.
 
 ### What an agent can do
 
-An agent reads a long note in two steps: first the outline, then the specific sections or blocks it needs, including unsaved words open in the editor.
+For a long note, read the outline first, then the sections you need. The block read includes unsaved editor text. Use that read’s version and locations for the edit, even if you started with a line excerpt.
 
 | Purpose | Operations |
 | --- | --- |
 | Read headings, blocks or line excerpts | `docmodel.get-outline`, `docmodel.get`, `docmodel.excerpt` |
-| Replace, insert, remove, move or pin blocks | `docmodel.patch` |
+| Replace, insert, remove or move blocks, or give a block a stable ID | `docmodel.patch` |
 
-Input fields, receipts and refusal codes are in the [`docmodel` reference](../reference/docmodel.md).
-
-### Alone and on a phone
-
-This layer works identically in personal and team workspaces, and across desktop, tablet and phone.
+The same checks apply in both workspace types on computers, tablets and phones. See the [document model reference](../reference/docmodel.md).
 
 ## Notes and files (`document`)
 
-Notes move between folders and change titles all the time. This module assigns each note and attachment a lasting file key in Orbit's records, without writing anything into the note text, so comments, tasks, reviews and anchors stay attached across renames and moves even without Git. In the interface you meet it in **New note** and in the **Scanned folders** and **Excluded folders** settings.
+Rename a note and its comments, tasks, reviews and passage links follow it, even without Git. Orbit keeps a stable identifier for each note and attachment in its own records, not in the note body. Deleting a file and creating one at the same path gives the new file its own identity.
 
-Run **New note** from the command palette or a folder menu to create a file safely. As you type a title, Orbit checks cross-platform naming rules—reserved names, illegal characters, trailing dots or spaces, and collisions across letter case or Unicode forms—and previews the final path. Pressing Enter creates and opens the file without overwriting an existing one. In a team workspace, you can pick co-authors right in the dialog; if the team keeps 7 properties with automatic credit switched off, **Credit me on this note only** adds your name to that single note without altering the team setting.
+Choose **New note** from the command palette or folder menu. Orbit previews the path and checks for reserved names, invalid characters, trailing dots or spaces and names that differ only in case or Unicode representation. Enter creates and opens the note without overwriting an existing file.
 
-Under settings, **Scanned folders** and **Excluded folders** (alongside the archive folder and Obsidian's excluded files) decide where Orbit looks for tasks and mentions. Excluding a folder stops automatic scans and automatic property edits there while still allowing explicit changes you request. For archiving, deleting and restoring files together with their tasks, see [Archive and delete](01-architecture-kernel-store.md#archive-and-delete-lifecycle).
+In a team you can choose co-authors here. If the team uses 7 properties with automatic credit off, **Credit me on this note only** adds your name without changing the team setting.
 
-### How file tracking holds up
+**Scanned folders**, **Excluded folders**, the archive and Obsidian’s exclusions determine where Orbit looks for tasks and mentions. Excluding a folder stops automatic scans and property edits there. You can still request explicit changes. For file recovery and related tasks, see [Archive and delete](01-architecture-kernel-store.md#archive-and-delete-lifecycle).
 
-Suppose you rename a draft note while it is open in a tab and other notes link to it. Orbit keeps your tab, cursor position and undo history intact, updates indexed links and names any link it could not repair. If you delete a note and later create a new note with the same name, Orbit does not mistake the replacement for the deleted file. Private paths never enter a shared file key, and an open private file counts as private even before a key is assigned.
+### Moving an open note
+
+When you move or rename an open note, Orbit keeps the tab, cursor position and undo history, updates indexed links and lists links it cannot repair. Private paths stay out of shared file identifiers. Even before a file has an identifier, Orbit treats an open private file as private.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Check a file name, scan scope or lasting key | `document.check-name`, `document.check`, `document.get-key` |
-| Create a note safely | `document.create` |
+| Check a filename, scan scope or file identifier | `document.check-name`, `document.check`, `document.get-key` |
+| Create a note without replacing a file | `document.create` |
 | Assign or update file keys and snapshots | `document.ensure-key`, `document.update-register`, `document.save-snapshot` |
 
-Full fields and refusals are in the [`document` reference](../reference/document.md); archiving and file care steps are in [Keep files in order](../guide/files.md).
+See the [notes and files reference](../reference/document.md).
 
 ### Alone and on a phone
 
-In a personal workspace there are no co-authors, team owners or reviewers; automatic creation records only dates and local agents. Recognizing renames pulled through Git runs on computers only, while phones and tablets receive moved files through Obsidian Sync.
+A personal workspace has no team co-authors, owners or reviewers to select. Orbit can recognize renames during a Git sync on computers. Phones and tablets can receive moved files through Obsidian Sync in a personal workspace.
 
 ## Editor (`editor`)
 
-Writing in a task description, comment box, decision reason, message or chat input should feel the same as writing in a note. The editor module places Obsidian's own Live Preview editor inside every multi-line Orbit field, while keeping single-line fields (such as titles and vote options) on one line with working links, mentions and formulas.
+Orbit uses Obsidian’s Live Preview for multi-line fields such as task descriptions, comments, decision reasons, messages and chat. Titles and vote options stay on one line and support links, mentions and formulas.
 
-Rendered titles and descriptions stay interactive where they stand: follow a link, click a tag or tick a checkbox directly, then click the text to edit it in place and leave the field to save. Typing `/` at the start of a line, after a space or after an opening bracket opens a command menu for headings, lists, links, tables, callouts, math, attachments and formatting. Single-line fields offer inline formatting and links only; properties, code, formulas, comments and text right after `[[` stay quiet. Pasting or dropping a picture saves it beside the note and inserts an embed; pasted web text converts to Markdown; a pasted `@` name remains plain text and wakes nobody.
+In a title or description, follow a link, select a tag or tick a checkbox directly. Select the text to edit it and leave the field to save.
 
-Keyboard habits follow the role of each field. Cmd+Enter (Ctrl+Enter on Windows and Linux) submits a field or sends waiting mentions in the current note paragraph. Escape leaves a composer while keeping the draft, saves an in-place multi-line field, or restores a single-line field. Tab advances to the next control outside lists and code blocks. Pressing F6 or running **Focus note panel** moves keyboard focus into an open panel below a paragraph, and Escape returns to the cursor. None of these shortcuts interrupt an input method while composing words.
+Type `/` at the start of a line, after a space or after an opening bracket for headings, lists, links, tables, callouts, math, attachments and formatting. Single-line fields offer only inline formatting and links. The menu stays closed in properties, code, formulas and comments, and immediately after `[[`.
 
-### Drafts and live edits
+Paste or drop an image to save it as an attachment and insert an embed. Pasted web text becomes Markdown. A pasted `@` name remains text and does not wake an agent.
 
-Everything you type into a composer saves to this device immediately and survives closing a window or restarting Obsidian without sending anything on its own. Run **Open unsent drafts** to review every unsent draft on this device, jump back to finish it, copy its text or delete it with **Undo**. Up to 200 drafts are kept on a device, and closed drafts unchanged for 90 days of use are cleared automatically.
+| Key | Effect |
+| --- | --- |
+| Cmd+Enter (Ctrl+Enter on Windows and Linux) | Submit the field or send pending mentions in the current note paragraph. |
+| Escape | Leave a composer and keep the draft, save a multi-line edit in place or restore a single-line field. |
+| Tab | Move to the next control outside lists and code blocks. |
+| F6 or **Focus note panel** | Focus an open panel below a paragraph. Escape returns to the cursor. |
 
-When another device or an external program changes the same field while you are typing, non-overlapping edits blend in without moving your cursor or adding an undo step. If both sides change the same words, Orbit pauses, shows the other version below the field and offers **Keep mine** and **Take theirs** so nothing is overwritten quietly. If a future Obsidian release removes an internal hook that native fields require, Orbit switches to a plain Markdown editor with preview and reports what is missing.
+The shortcuts do not interrupt text composition with an input method.
+
+### Drafts and simultaneous edits
+
+A composer saves unsent text on this device across window closures and restarts. It does not send anything automatically. **Open unsent drafts** lets you resume, copy or delete a draft. **Undo** reverses deletion. A device keeps up to 200 drafts and clears closed drafts after 90 days of use without changes.
+
+Edits from another device or program merge without moving the cursor or adding an undo step if they affect different text. For overlapping edits, compare the other version below the field, then choose **Keep mine** or **Take theirs**. If the native editor is unavailable, Orbit reports the missing support and uses a plain Markdown field with preview.
 
 ### What an agent can do
 
@@ -117,27 +130,33 @@ When another device or an external program changes the same field while you are 
 | --- | --- |
 | List or open unsent drafts on this device | `editor.list-drafts`, `editor.open-drafts` |
 | Save or delete a local draft | `editor.set-draft`, `editor.delete-draft` |
-| Inspect native or fallback editor status | `editor.status` |
+| Check which editor is active and what is missing | `editor.status` |
 
-Deleting a draft through an agent always asks first. Full details are in the [editor reference](../reference/editor.md) and [Write and rearrange](../guide/write.md).
+An agent must ask before deleting a draft. See the [editor reference](../reference/editor.md).
 
 ### Alone and on a phone
 
-In a personal workspace, incoming edits come from your own other devices or external programs rather than other members. On phones and tablets you tap **Send** and panel buttons directly, paste through the system menu or mobile toolbar, and use **Focus note panel** instead of F6 when on a hardware keyboard.
+In a personal workspace, simultaneous edits can come from your other devices or programs. On phones and tablets, tap **Send** or a panel button and paste from the system menu or mobile toolbar. With an external keyboard, use **Focus note panel** in place of F6.
 
 ## Block reuse (`compose`)
 
-Reorganizing notes by copying and deleting leaves broken links, orphaned footnotes and detached comments behind. Block reuse moves, extracts, splits, joins and reuses passages across notes while carrying their supporting pieces along. Open it from the selection menu (**Move to another note…** or **Show in another note…**) or the file menu (**Split at headings…** or **Join notes…**). You can also use the command palette or the desktop drag handle at the top of a note.
+Moving a section by hand can leave its footnotes, links and discussions behind. To keep them together, use the selection menu for a passage or the file menu for whole notes. The commands also appear in the command palette. On desktop you can drag the selection handle at the top of a note.
 
-Select any blocks or a section and choose **Move to another note…** to search notes and headings together, with your last destination listed first, or type a new title to turn the selection into a new note. The setting **Leave in place after extract** decides whether the original spot keeps nothing, a link or the live text itself. **Split at headings…** checks every target file name before writing and splits a note at one heading level while leaving links in the original note. **Join notes…** combines several notes in your chosen order, merges tags and alternative names into the first note's properties, redirects incoming links and moves the merged notes to the trash only after saving the result.
+- **Move to another note…** searches notes and headings together, with the last destination first. Enter a new title to extract the selection into a new note. **Leave in place after extract** controls whether the original location stays empty, links to the new note or shows the live text.
+- **Split at headings…** checks every filename first, then splits at the chosen heading level and leaves links in the original.
+- **Join notes…** combines notes in your chosen order, merges tags and aliases into the first note’s properties and redirects incoming links. Orbit saves the result before moving the other originals to the trash.
 
-When one passage should appear in two notes instead of moving, choose **Show in another note…**. Pick **Live embed** to keep one editable original (adding a block ID if needed, editable in place by anyone allowed to edit the source). Pick **Dated copy** to keep a snapshot with its date and source link that stays independent of later edits.
+To reuse a passage without moving it, choose **Show in another note…**. A **Live embed** keeps a single original and adds a block ID if needed. Anyone with permission to edit the source can edit it in place. A **Dated copy** includes the date and a source link but does not follow later edits.
 
-### Why nothing disappears halfway
+### If a move is interrupted
 
-Suppose Obsidian quits in the middle of moving a section with footnotes, threads and tasks. Orbit always writes the blocks to the destination before removing them from the source and records each step on this device. On restart, it verifies both notes: if the source has not changed it finishes cleanly, and if someone edited the source meanwhile it keeps both copies for inspection rather than discarding either.
+Orbit writes to the destination before removing text from the source and records its progress on this device. After a restart, it checks both notes. If the source is unchanged it can finish the move. If someone edited the source, it keeps both copies for inspection.
 
-Footnotes and link definitions move along, renaming clashes automatically while keeping shared definitions in the original note. If a link in another note cannot be updated, Orbit leaves a link at the old spot even when your setting leaves nothing. A thread moves only when all of its selected words move together between shared notes, and tasks follow by ID or unique line. Private threads and tasks stay in place, and moving or undoing never posts replies or wakes agents. Pressing **Undo** in the confirmation prompt takes the entire move, split or join back across every touched note, restoring originals before removing copies and keeping any later edits intact.
+Footnotes and link definitions move with the passage. Orbit renames conflicting definitions, keeps those still in use at the source and leaves a link behind if an incoming link cannot be updated, even if you chose to leave nothing.
+
+A discussion follows only if its entire passage moves between shared notes. Tasks follow by ID or a unique matching line. Private discussions and tasks stay put. Neither moving nor undoing posts replies or wakes agents.
+
+Choose **Undo** in the notice to reverse the move, split or join across the affected notes. Orbit restores originals before removing copies and preserves later edits.
 
 ### What an agent can do
 
@@ -145,13 +164,13 @@ Footnotes and link definitions move along, renaming clashes automatically while 
 | --- | --- |
 | Move, extract, split or join notes | `compose.move`, `compose.take-out`, `compose.split`, `compose.join` |
 | Embed a block or edit its original in place | `compose.show`, `compose.edit-through` |
-| List, recover or undo rearrangements | `compose.list`, `compose.recover`, `compose.undo`, `compose.open` |
+| Open, list, recover or undo rearrangements | `compose.list`, `compose.recover`, `compose.undo`, `compose.open` |
 
-Input schemas and refusals are in the [block reuse reference](../reference/compose.md), with step-by-step examples in [Write and rearrange](../guide/write.md#move-split-and-reuse-blocks).
+See the [block reuse reference](../reference/compose.md).
 
 ### Alone and on a phone
 
-In a personal workspace only your own links, footnotes and tasks follow, with no shared team threads. On phones and tablets there is no dragging between panes; choosing destinations opens in a sheet above the keyboard from the selection menu.
+Personal workspaces have no shared team discussions to move. On phones and tablets, choose the destination from the selection menu in a sheet above the keyboard. You cannot drag between panes.
 
 ## Component framework (`component`)
 
@@ -278,65 +297,77 @@ In a team workspace, shared diagram settings show lock indicators when synced ac
 
 ## Link cards (`card`)
 
-A bare web address in a report tells a reader very little until they open it. Link cards turn standalone URLs on their own line into cached preview cards while leaving links inside code, math, comments, properties or marked `nocard` as plain text. X posts render with text, up to 4 uncropped images, inline video, quotes, articles, community notes and metrics without signing in. GitHub repositories, issues, pull requests and commits, along with any public HTTPS page marked with the title `card`, render as cards too.
+A standalone link can display a preview. X posts can show text, up to 4 uncropped images, inline video, quotes, articles, community notes and metrics without sign-in. GitHub cards cover repositories, issues, pull requests and commits. Other public HTTPS links can use the link title `card`. Links inside code, math, comments or properties and links marked `nocard` stay as text.
 
-Pasting a web address on an empty line formats it as a link card without making a network request; pasting inside a sentence inserts a short link instead, with a reversible strip to switch between **Link card**, **Short link** and **Plain address**. Put the cursor on any standalone link and run **Turn a link into a card or back**, or drag a side handle on desktop to save a custom width in the link text. Open **Customize card look** to tune density, width, media height, alignment, color scheme, date format and X display options beside a live sample card.
+With **Paste links as cards** enabled, pasting on an empty line creates a card; pasting in a sentence creates a short link. Formatting the paste makes no network request. The strip lets you return to **Plain address** or **Short link**. It offers **Link card** only for standalone addresses. You can also run **Turn a link into a card or back** on a standalone link.
 
-### Network safety and offline caching
+On a computer, drag the side handle to save the width in the link itself. **Customize card look** previews density, width, media height, alignment, colors, date format and X display options.
 
-Suppose a shared note includes a link pointing to a local router address or a public page that redirects into a private network. Orbit fetches only public HTTPS addresses, checks every redirect and the site's certificate again, and refuses private or reserved addresses with an explanation and **Retry**. Before it connects, it asks Cloudflare, or AliDNS if that fails, whether the site has a public address; the resolver sees only the domain name, never the page or the note. Proxies and TUN networks work as well.
+### When a card connects to a site
 
-Fresh vaults start with **Fetch link cards online** switched off: opening a note reads only the device cache (up to 300 cards) and waits for your press before contacting a site. When online fetching is on (on desktop), uncached cards within 600 px of the view load after 300 ms at rest, up to 4 at once with a 20-second timeout. Archived, private and excluded notes never trigger network requests. Private GitHub repositories load on desktop through the workspace's GitHub connection (see [Chapter 3](03-tasks-board-workflow.md#github-forge)) without entering the local cache.
+**Fetch link cards online** is off by default. Opening a note uses the device cache; an uncached card waits for you to request it. The cache defaults to 300 cards. Set the limit from 0 to 1,000; 0 disables caching. Private and excluded notes are skipped. Archived notes are skipped unless you enable **Show cards in archived notes**, which uses the same network settings.
+
+On a computer with online fetching on, uncached cards within 600 px of the view load after 300 ms at rest. Up to 4 requests run at once, with a 20-second timeout. Private GitHub repositories use the workspace’s [GitHub connection](03-tasks-board-workflow.md#github-forge) and stay out of the cache.
+
+On desktop, Orbit checks public HTTPS destinations, certificates and visible redirects, including when using a proxy or TUN. It can verify the hostname through Cloudflare or AliDNS. The resolver sees the domain, not the path or your note. A private or reserved address is refused. Check the explanation before choosing **Retry**.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| List cards, check cache status or diagnose missing cards | `card.list`, `card.status`, `card.check` |
-| Load, fetch or refresh cards of a note | `card.get`, `card.fetch`, `card.refresh` |
-| Switch card form, adjust width, toggle online mode or clear cache | `card.update`, `card.set-online`, `card.delete-cache` |
+| List cards, check the cache or diagnose a missing card | `card.list`, `card.status`, `card.check` |
+| Read, fetch or refresh cards | `card.get`, `card.fetch`, `card.refresh` |
+| Change form or width, set online access or clear the cache | `card.update`, `card.set-online`, `card.delete-cache` |
 
-Changing device online mode through an agent always asks first. Full options and refusal codes are in the [link cards reference](../reference/card.md) and [Show links as cards](../guide/cards.md).
+An agent needs your confirmation to change online access. See the [link cards reference](../reference/card.md).
 
-### Alone and on a phone
+### Shared settings and mobile limits
 
-In a team workspace, shared card appearance settings can sync and lock while offline mode and cache remain device-local, and read-only edit rules hide resize handles and refuse card edits. On a phone or tablet, redirects cannot be checked locally, so every uncached card—and each picture inside it—waits for your tap; width changes use **Wider** and **Narrower** in the bottom menu, and private GitHub cards open the web page instead of signing in on mobile.
+Teams can sync and lock appearance settings. Online access and cache stay local. Read-only notes hide resize handles and reject card edits.
+
+On phones and tablets, tap to load each uncached card and each image. Orbit cannot verify the resolved address or hidden redirects, stop a download in progress or limit its size before it finishes. Private GitHub cards open the website instead of signing in. To change card width, use **Wider** or **Narrower** in the bottom menu.
 
 ## Citations (`cite`)
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: references -->
 <p align="center">
-  <img src="../assets/readme/plate-references-en.png" alt="Four windows. Top left: a note with two link cards, for a mussel monitoring manual and an October B2 wave gauge record. Top right: the Cite dialog with four references, their authors, years and verification status. Bottom left: a note in reading view with two citations in one sentence and the bibliography below it. Bottom right: Note checks on a draft with two Broken items, a table with different cell counts and a block ID used twice, and two Suggestions, links to notes that do not exist yet; both groups are shown whole." width="100%"><br>
-  <em>Link cards and citations stand in the note itself, and note checks keep what is broken apart from what could be improved.</em>
+  <img src="../assets/readme/plate-references-en.png" alt="Top: two link cards and the citation picker showing four unconfirmed works. Below: a note with two citations and a bibliography. Note checks flags inconsistent table rows and a duplicate block ID separately from two links to notes not yet created." width="100%"><br>
+  <em>The citation picker shows whether a work has been verified. Note checks lists problems in the draft separately from suggestions.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Copying references by hand across notes invites typos and broken numbers every time a paragraph moves. Citations keep each work once for the workspace while writing standard Markdown footnotes into your notes, so every note still reads cleanly without Orbit.
+Keep a work once and cite it in several notes. Orbit writes standard Markdown footnotes, so the citations remain readable without Orbit.
 
-Type `[^` followed by part of a title, an author (including Pinyin), a year or an identifier, or run **Cite…** to pick a work. Orbit inserts both the citation mark and the formatted entry at the bottom of the note in one undo step; citing the same work again reuses one entry. Pasting a DOI, arXiv, PubMed or ISBN identifier or a BibTeX entry leaves the pasted text alone until you press **Cite this work**. Run **Open the references** to search kept works, inspect citing notes or merge **Possible duplicates** (both old and new citation labels keep working, and a merge can be undone).
+Type `[^` or run **Cite…**. Search by title, author (including Pinyin), year or identifier. Orbit inserts the citation mark and the formatted entry at the end of the note in one undoable edit. Citing it again reuses the entry. A pasted DOI, arXiv, PubMed or ISBN identifier or BibTeX entry stays as pasted until you choose **Cite this work**.
 
-Under settings, **Citation style** offers Orbit plain, GB/T 7714—2025, APA and IEEE for Chinese and other languages, with per-folder overrides in **Folder styles**. Running **Tidy the bibliography of this note** sorts entries in order of first use, keeps remarks you added after an entry, and names any entry you reworded manually instead of overwriting it.
+Use **Open the references** to search saved works, find citing notes or merge **Possible duplicates**. Both citation labels still work after a merge, and you can undo it.
 
-### Checking works, Zotero and reference files
+Choose Orbit plain, GB/T 7714—2025, APA or IEEE under **Citation style**. Use **Folder styles** for exceptions. **Tidy the bibliography of this note** sorts by first citation, preserves remarks after entries and flags manually edited entries without overwriting them.
 
-Both **Online reference lookup** and **Search in Zotero** are device-local settings switched off by default; typing and pasting never send a request. Only when you ask to look up an identifier or title does Orbit query Crossref, DataCite, Europe PMC or Open Library, sending nothing from your note body. The result records whether the work exists, was retracted, doubted or corrected, or whether a preprint has been published. Unconfirmed or retracted citations show a quiet mark in the note; editing a work's title, authors, date or identifier clears confirmation so it must be checked again.
+### Checking a reference and searching Zotero
 
-On a computer, Zotero connects read-only over loopback without extra plugins (pausing 30 seconds after a connection failure). On any device, add `.bib` or CSL JSON paths to **Reference files in the vault** to search them alongside kept references, or export non-private references back to a `.bib` or `.json` file. Note checks report missing, unused, inline, duplicate, outdated or retracted citations and can turn hand-written footnotes into kept references. In PDF and Word exports, numbered references appear in a bibliography separated from ordinary footnotes.
+**Online reference lookup** and **Search in Zotero** are off by default on each device. Typing and pasting do not start an online lookup. When you request one, Orbit sends the identifier or title to Crossref, DataCite, Europe PMC or Open Library, not your note body.
+
+Results can confirm a work, flag a retraction, expression of concern or correction, or identify a published preprint. Unconfirmed and retracted citations are marked in the note. Editing the title, authors, date or identifier clears confirmation.
+
+On a computer, Orbit reads local Zotero over a read-only connection without extra plugins. A failed connection pauses requests for 30 seconds. On any device, add `.bib` or CSL JSON paths under **Reference files in the vault** to search those files alongside saved works.
+
+[Note checks](#note-checks-lint) flags missing, unused, inline, duplicate, outdated or retracted citations. You can convert handwritten footnotes to saved references. PDF and Word separate numbered references from ordinary footnotes.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
 | Search, read or list citations in a note | `cite.list-references`, `cite.get-reference`, `cite.list-citations`, `cite.open`, `cite.open-cite` |
-| Keep a looked-up work, cite it, adopt a footnote or tidy a bibliography | `cite.create-reference`, `cite.add-citation`, `cite.update-citation`, `cite.update-bibliography` |
-| Correct, merge, delete or export references (asks first) | `cite.update-reference`, `cite.merge-references`, `cite.delete-reference`, `cite.export-references` |
+| Save supplied details, cite a work, convert a footnote or tidy the bibliography | `cite.create-reference`, `cite.add-citation`, `cite.update-citation`, `cite.update-bibliography` |
+| Correct, merge, delete or export references with confirmation | `cite.update-reference`, `cite.merge-references`, `cite.delete-reference`, `cite.export-references` |
 
-An agent must look a work up before keeping it and never fills bibliographic facts from memory; online lookup and Zotero checks are triggered only by a person. Full rules are in the [citations reference](../reference/cite.md) and [Cite sources](../guide/cite.md).
+An agent can save details you supply as unconfirmed. Give it the source rather than asking it to guess missing fields. Only people can run online or Zotero lookups and save the pending results. See the [citations reference](../reference/cite.md).
 
-### Alone and on a phone
+### Private references and mobile search
 
-Private notes keep private reference records under separate keys that never merge into shared references and stay out of exported reference files. On phones and tablets, local Zotero is unavailable; search a `.bib` or CSL JSON export in the vault or kept references instead.
+Private references have separate records. They never merge with shared works or enter exported `.bib` or `.json` files. Phones and tablets cannot read local Zotero. Search saved works or a reference file in the vault instead.
 
 ## Templates (`template`)
 
@@ -428,47 +459,59 @@ Note checks behave the same in personal and team workspaces and across desktop, 
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-en.png" alt="Two export dialogs. Top: the autumn report as a PDF, its 2 A4 pages side by side, with paper size, orientation, pages and file size above them. Bottom: the recount summary as Markdown; a list at the right names what stays in the vault, four properties and three links to other notes that became plain words." width="100%"><br>
-  <em>The preview shows what the file will look like. For Markdown, a list beside it names what stays in the vault; for PDF, a line below the preview names what it leaves out.</em>
+  <em>In the PDF preview, check the page breaks. In the Markdown preview, check which properties and links will stay in the vault.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-When a note needs to reach people outside Obsidian, export turns one note, a selection or a whole folder into PDF, Word or clean Markdown while leaving the original note untouched. It stays always on and continues working even if every optional module is switched off.
+Export creates a copy without changing the original note. It stays available even if you turn off every optional module. On desktop you can export one note, several selected notes or a folder. In a personal workspace you can export a private note you can read. In a team workspace the source note must be confirmed shared.
 
-Run **Export this note** (or open export from the ribbon or file menu) to switch between PDF, Word and Markdown in one window. Direct commands also open **Export this note to Word**, **Export this note to Markdown**, **Export this note as last time** and **Copy as Markdown**.
+Run **Export this note** or choose **Export…** from the file menu. Switch formats in the same window or open **Export this note to Word** or **Export this note to Markdown** directly. **Copy as Markdown** copies the selected text or the whole note, without the body of embedded notes. To include those, preview a Markdown file instead.
 
-For PDF, Orbit renders the note with Obsidian's live styling, waits for math, embeds and images, preserves selectable Chinese, Japanese and Korean text with font controls, and previews whole pages side by side. Below the preview, a line names what the PDF leaves out, and the notice after saving repeats it. Click a page to inspect it at reading size, click a page number to leave that page out, or type page ranges. Layout controls cover paper presets, custom sizes or one long page, margins, headers and footers, heading bookmarks, optional properties, wrapped code, wide-table shrinking and **Extra CSS for PDF export** (affecting exported PDFs alone). **Replace built-in PDF export** routes Obsidian's own PDF command to Orbit and remembers your dialog options and last save folder on this device.
+### Choose a format
 
-For Word, Orbit writes portable `.docx` files and reports any differences before saving. For Markdown, choose **For whom** (GitHub or another editor or mail), save as a **Folder** or **ZIP archive**, pick which **Properties** to keep (none by default), and review **Source**, **Going along** and **Stays in the vault** before saving. To publish a note straight to a GitHub pull request or issue, see [Chapter 3](03-tasks-board-workflow.md#github-forge) and [Put a note on GitHub](../guide/publish.md).
+For PDF, Orbit uses Obsidian’s styling and waits for math, embeds and images. Font controls keep Chinese, Japanese and Korean text selectable. Inspect pages side by side, enlarge a page, click its number to exclude it or enter page ranges. Check omissions below the preview and in the notice after saving.
 
-### Freezing live parts and the privacy gate
+Desktop PDF options include paper presets, custom sizes, a single long page, margins, headers and footers, heading bookmarks, properties, code wrapping and scaling for wide tables. **Extra CSS for PDF export** affects only the PDF. **Replace built-in PDF export** routes Obsidian’s PDF command to Orbit. Options and the last save folder stay on this device. **Export this note as last time** reuses the previous PDF settings for one note on desktop.
+
+For an editable Word document, check the differences under **Options** before saving the `.docx` file.
+
+For Markdown, choose **For whom** (GitHub, another editor or email), then **Folder** or **ZIP archive**. Select any **Properties** to include; none are selected by default. Review **Source**, **Going along** and **Stays in the vault**. For publishing directly to an issue or pull request, see [GitHub](03-tasks-board-workflow.md#github-forge).
+
+### What leaves the vault
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: export-gate -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
-    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The export to Markdown lists this beforehand." width="100%">
+    <img src="../assets/readme/export-gate-en-light.svg" alt="A team note and its exported copy. The chart shows a fixed result, the link becomes text and the mention loses its @. Hidden comments, margin comments and a private embed stay in the vault. PDF has additional link options." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out. The export to Markdown lists beforehand what stays; for PDF, a line below the preview names what it leaves out; for Word, the differences stand under Options.</em>
+  <em>In this example the recipient can read the result without seeing the team’s discussion or opening the source note.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Before any file or clipboard copy leaves the vault, live parts freeze to what they show on that day. Interactive blocks keep their current values, Mermaid diagrams and heatmaps render as images on white paper, embedded items become title, state and date, and citations build one bibliography separate from ordinary footnotes.
+Interactive blocks become static results. Embedded items can show a title, status and date without buttons. PDF and Word render diagrams and heatmaps on white backgrounds and separate the bibliography from ordinary footnotes. GitHub Markdown can retain Mermaid source. For other Markdown readers, Orbit can convert a Mermaid diagram to PNG if rendering succeeds. Clipboard text does not guarantee an image or a separately formatted bibliography.
 
-At the same time, Orbit strips unchecked properties, hidden comments, margin comments, review lines, hidden markers, block IDs, queries, local addresses and link-card marks, and shows you what stayed behind before saving. Word and PDF exports stop if any needed note or attachment is private or cannot be confirmed as shared. In PDF, links to outside notes default to opening in Obsidian, which embeds the vault name and paths. Orbit therefore warns you above **Export** with **Preview linked notes** and **Keep the text only**, while **Options** adds path text and embedded previews. Quick export also opens the dialog whenever internal links would leave the vault; Word and Markdown always turn outside links into plain text.
+Orbit removes unselected properties, hidden and margin comments, review lines, hidden markers, block IDs, queries, local addresses and card markers. It omits or replaces content from private or unverified targets. If a source already included fails a later check, export stops. On desktop, save a private copy in a private folder or outside the vault.
+
+By default, PDF links to notes outside the export open in Obsidian and include the vault name and note paths. Above **Export**, choose **Preview linked notes** to inspect them or **Keep the text only** to remove the links. **Options** also offers path text or embedded previews. Even quick export opens the dialog when internal links would leave the vault.
+
+Word and Markdown turn links to vault notes outside the export into text. Markdown can retain links between exported notes and to included headings. This rule does not remove ordinary web links.
 
 ### What an agent can do
 
 | Purpose | Operations |
 | --- | --- |
-| Build clean Markdown with a list of omissions and inclusions (writes no file) | `export.get-markdown` |
-| Open the export dialog or save remembered options | `export.open`, `export.remember` |
+| Prepare Markdown and list what it includes and omits, without writing a file | `export.get-markdown` |
+| Offer to open the dialog or remember options on this device | `export.open`, `export.remember` |
 
-Clipboard copying (`export.copy-markdown`) is triggered only by a person. Full options are in the [export reference](../reference/export.md) and [Make a PDF, Word or Markdown file](../guide/export.md).
+When an agent offers to open the dialog, choose **Open** yourself. Only a person can copy Markdown to the clipboard (`export.copy-markdown`). See the [export reference](../reference/export.md).
 
-### Alone and on a phone
+### On phones and tablets
 
-Export works identically in personal and team workspaces while enforcing private-file boundaries. On phones and tablets, Word `.docx` files and Markdown `.zip` archives save into the vault root with numbered suffixes on name collisions; on Obsidian 1.16 or newer with native printing, PDF exports one note at a time with standard paper presets and internal-link warnings (without page ranges, custom sizes, CSS headers and footers, PDF bookmarks or multi-note PDFs).
+Word documents (`.docx`) and Markdown archives (`.zip`) normally go to the vault root. Private copies default to `Private/`. If a name is taken, Orbit adds a number.
+
+With Obsidian 1.16 or later and native printing, you can export one note at a time to PDF with standard paper sizes and internal-link warnings. For page ranges, custom sizes, CSS headers and footers, PDF bookmarks or a combined PDF of several notes, use a computer.
 
 ## Related pages
 
