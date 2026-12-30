@@ -157,6 +157,9 @@ function findFaults(en: string, zh: string, expectedName?: string): string[] {
           const owner = declaredIds.get(dotted!);
           if (!owner) faults.push(`${language}: no declared operation/command/setting ${dotted}`);
           else if (!allowed.includes(owner)) faults.push(`${language}: ${dotted} stands outside "with: ${owner}"`);
+          else if (operations.get(dotted!)?.when?.workspace === "team" && !allowed.includes("team")) {
+            faults.push(`${language}: ${dotted} stands outside "with: team"`);
+          }
         }
       }
       for (const [, module] of slice.matchAll(notePattern)) {
@@ -297,6 +300,7 @@ for (const [label, patch, expected] of [
   ["misspelled module", (en: string) => en.replace("`task.update`", "`tasx.update`"), /no declared operation/],
   ["misspelled operation", (en: string) => en.replace("`task.get-description`", "`task.get-descripton`"), /no declared operation/],
   ["operation outside its module", (en: string) => en + "\nCheck `decision.list`.\n", /decision\.list stands outside/],
+  ["team operation outside a team", (en: string) => en + "\nCheck `task.set-permission`.\n", /task\.set-permission stands outside "with: team"/],
   ["note outside its module", (en: string) => en + "\n<!-- note: decision -->\n", /note of decision stands outside/],
   ["thread word outside with: comment", (en: string) => en.replace("Read the notes in", "Read the thread and the notes in"), /threads are named outside/],
   ["unclosed with block", (en: string) => en + "\n<!-- with: comment -->\nExtra.\n", /unmatched or malformed/],

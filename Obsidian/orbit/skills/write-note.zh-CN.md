@@ -43,5 +43,9 @@ needs: [docmodel]
 <!-- end -->
 
 <!-- with: property -->
-修改支持的日期、Agent 或类型用 `property.update` `{"path":"Plan.md","types":["Plan"]}`。不要把笔记开头的属性区当作正文修改。团队空间里按要求调整作者或审阅人时用 `property.update-people` `{"path":"Plan.md","reviewers":{"add":["…"]}}`。转交所有权需另行确认。
+修改支持的日期、Agent 或类型用 `property.update` `{"path":"Plan.md","types":["Plan"]}`。不要把笔记开头的属性区当作正文修改。
+<!-- end -->
+
+<!-- with: team -->
+调整作者或审阅人时，在 `help` 中把 `about` 设为 `property`，查找修改人员的操作。找不到就停下。转交所有权需另行确认。
 <!-- end -->

@@ -43,5 +43,9 @@ Verify the work with `cite.list-references` `{"words":"…"}`. If found, insert 
 <!-- end -->
 
 <!-- with: property -->
-For supported dates, agents and types, use `property.update` `{"path":"Plan.md","types":["Plan"]}`. Never edit frontmatter as body text. In a team use `property.update-people` `{"path":"Plan.md","reviewers":{"add":["…"]}}` for requested author or reviewer changes. Ownership requires separate confirmation.
+For supported dates, agents and types, use `property.update` `{"path":"Plan.md","types":["Plan"]}`. Never edit frontmatter as body text.
+<!-- end -->
+
+<!-- with: team -->
+For author or reviewer changes, look up the people operation in `help` with `about` set to `property`. If unavailable, stop. Transferring ownership needs separate confirmation.
 <!-- end -->
