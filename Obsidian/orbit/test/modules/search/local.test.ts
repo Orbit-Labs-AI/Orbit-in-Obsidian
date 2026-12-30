@@ -189,7 +189,7 @@ async function firstSearch(t: TestContext, local: ReturnType<typeof fixture>["lo
     equal(doc.querySelector<HTMLInputElement>(".orbit-page-find input")?.value, "whale");
     match(doc.querySelector(".orbit-search .orbit-list-line")?.textContent ?? "", /Note/);
   };
-  await checkScope("Searched 1 note");
+  await checkScope("1 note, some skipped, by words only");
   wordsStillWork();
   deepEqual(opened, [searchView.id]);
   return { s, dom, doc, opened, button, click, wordsStillWork };
@@ -205,7 +205,7 @@ test("attachment scope stays available before and after typing; local setup keep
   match(doc.body.textContent ?? "", /Apache 2\.0/);
   await click("Cancel");
   wordsStillWork();
-  ok(button("Searched 1 note"));
+  ok(button("1 note, some skipped, by words only"));
   await click(localSearch.name.en);
   state.license = "unknown";
   await click("Check size on Hugging Face");

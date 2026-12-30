@@ -103,6 +103,7 @@ test("a row keeps the place for the longest words, and folds from the end when t
   assert.equal(fitting(icons, words, 32, 46, 293), 4);
   assert.equal(fitting(icons, words, 32, 46, 202), 3);
   assert.equal(fitting(icons, words, 32, 46, 100), 0);
+  assert.equal(fitting([32], [96], 32, 46, 32), 1, "one action alone keeps its own sign instead of a More that holds nothing else");
   assert.equal(fitting([84, 96, 96], [0, 0, 0], 70, 0, 276), 3, "for a finger the words are part of the width");
   assert.equal(fitting([84, 96, 96], [0, 0, 0], 70, 0, 275), 2);
 });

@@ -10,12 +10,12 @@ A pull request puts a file in a branch of a GitHub repository. An issue puts the
 
 Orbit checks the note, embedded notes, attachments and linked files before sending. A private, missing or unclassified file stops publication, even if you press Publish. If a file changes, check the new preview first.
 
-Read the **Preview**. Links to other notes become plain words, and mentions lose their `@`. Comments, review lines, hidden Orbit marks, block IDs, queries and local addresses stay out. Look under **Stays here** for what was left out. Select only the properties and embedded notes you want to include, then read the preview again.
+Read the **Preview**. Links to other notes become plain words, and mentions lose their `@`. Comments, review lines, hidden Orbit marks, block IDs, queries and local addresses stay out. Below the title and publishing options, expand the groups marked with counts to check what was omitted or changed. Select only the properties and embedded notes you want to include, then read the preview again.
 
 ## Publish as a pull request
 
-1. Under **Publish as**, choose **Pull request**. Check **Path in repository** and the list of files. You can include pictures and other attachments here.
-2. Choose **New pull request** or one of your open pull requests if offered. Check the title and description. Select **Replace existing file** only if you mean to replace the file at that path.
+1. Choose **Pull request** beside the preview controls. Check **Path in repository** and expand **Files to send**. You can include pictures and other attachments here.
+2. Orbit creates a new pull request by default. If a list appears, choose **New pull request** or one of your open pull requests. Check the title and description. Select **Replace existing file** only if you mean to replace the file at that path.
 3. Read the repository and account on the publish button. Press it to send the files and open or update the pull request.
 
 ## Publish as an issue

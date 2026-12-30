@@ -23,6 +23,22 @@ export const diff: readonly Proof[] = [
         [...root.querySelectorAll("mark")].some(mark => mark.textContent === "冬")];
     }), [0, true, true, true, true, true, false, true]);
   } },
+  { name: "one form has one heading: a line at the left above one column, or one name above each of two", async run({ screen }) {
+    for (const wide of [false, true]) {
+      await screen.run((wide: boolean) => {
+        orbit.stand("heading", () => orbit.h(orbit.Diff, { before: "The fee rises.", after: "The fee rises with the tide." }));
+        document.querySelector<HTMLElement>(".orbit-diff")!.style.width = wide ? "760px" : "480px";
+      }, wide);
+      await screen.rest();
+      const { split, gap, second, half } = await screen.run(() => {
+        const root = document.querySelector(".orbit-diff")!, box = root.getBoundingClientRect(), [first, after] = [...root.querySelectorAll(".orbit-diff-head > *")].map(one => one.getBoundingClientRect());
+        return { split: root.hasAttribute("data-split"), gap: after!.left - first!.right, second: after!.left - box.left, half: box.width / 2 };
+      });
+      assert.equal(split, wide);
+      if (wide) assert.ok(Math.abs(second - half) < 10, `above its column: ${second}/${half}`);
+      else assert.ok(gap < 24, `beside the other name: ${gap}`);
+    }
+  } },
   { name: "the keyboard opens and closes a gap in a megabyte note without losing focus or drawing 10000 lines", async run({ screen }) {
     await screen.run(() => {
       const lines = Array.from({ length: 10_000 }, (_, i) => String(i) + "春".repeat(100));

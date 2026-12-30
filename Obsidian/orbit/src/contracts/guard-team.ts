@@ -238,6 +238,7 @@ export interface GitSignerStatus {
 }
 
 export interface GitMaintainerSnapshot {
+  readonly orbit?: "founded" | "appointed" | "mixed";
   readonly verified: boolean | null;
   readonly genesis: string | null;
   readonly maintainers: readonly string[];
@@ -268,6 +269,9 @@ export interface SignerLedger {
   readonly order: readonly SigningCommit[];
   readonly signers: ReadonlyMap<string, string | null>;
   readonly rosters: ReadonlyMap<string, string | null>;
+  readonly foundings?: readonly string[];
+  readonly takeovers?: readonly string[];
+  readonly earlierRecords?: readonly string[];
   verify(ids: readonly string[], keys: string): Promise<ReadonlyMap<string, { principal: string; fingerprint: string }>>;
 }
 
@@ -284,6 +288,7 @@ export interface TeamChecks {
   covers(path: string): boolean;
   readonly revision: number;
   readonly active?: boolean;
+  readonly readRoster?: boolean;
 }
 
 export function gitLogin(mail: string): string {
@@ -518,6 +523,10 @@ export const teamGuardStatus = operation({
     verified: orNull(flag()),
     administrator: orNull(personId),
     canBegin: maybe(flag()),
+    waitingForRoster: maybe(one({
+      team: { en: "Waiting for the team's maintainer list", zh: "正在等待团队维护者名单" },
+      takeover: { en: "Waiting for an earlier team’s maintainer to import the list", zh: "正在等待旧版团队的维护者接管名单" },
+    })),
     founders: maybe(list(personId, MOST_MAINTAINERS)),
     maintains: orNull(flag()),
     maintainers: list(personId, MOST_MAINTAINERS),

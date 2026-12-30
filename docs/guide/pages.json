@@ -76,6 +76,7 @@
     {
       "id": "start",
       "group": "begin",
+      "walked": "1c926de25036",
       "en": "Start with Orbit",
       "zh": "开始使用 Orbit",
       "question": {
@@ -178,6 +179,7 @@
     {
       "id": "settings",
       "group": "begin",
+      "walked": "15be72077311",
       "en": "Make Orbit fit you",
       "zh": "按你的习惯设置 Orbit",
       "question": {
@@ -295,6 +297,7 @@
     {
       "id": "earlier",
       "group": "begin",
+      "walked": "1c926de25036",
       "en": "Come from an earlier Orbit",
       "zh": "从旧版本换过来",
       "question": {
@@ -382,6 +385,7 @@
     {
       "id": "trouble",
       "group": "begin",
+      "walked": "831ba5c70fe4",
       "en": "When something is wrong",
       "zh": "出了问题",
       "question": {
@@ -1646,6 +1650,7 @@
     {
       "id": "calendar",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "See your days",
       "zh": "按日期安排",
       "question": {
@@ -1797,6 +1802,7 @@
     {
       "id": "projects",
       "group": "work",
+      "walked": "05884ef186e0",
       "en": "Keep a project together",
       "zh": "管理项目",
       "question": {
@@ -1966,6 +1972,7 @@
     {
       "id": "automate",
       "group": "work",
+      "walked": "4560f1100b77",
       "en": "Let something happen by itself",
       "zh": "让事情自动进行",
       "question": {
@@ -2872,6 +2879,7 @@
     {
       "id": "notices",
       "group": "see",
+      "walked": "4560f1100b77",
       "en": "Be told without being disturbed",
       "zh": "收到通知，又不被打扰",
       "question": {
@@ -3003,6 +3011,7 @@
     {
       "id": "numbers",
       "group": "see",
+      "walked": "4560f1100b77",
       "en": "Read your numbers",
       "zh": "看懂统计数字",
       "question": {
@@ -3081,6 +3090,7 @@
     {
       "id": "files",
       "group": "keep",
+      "walked": "1c926de25036",
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
@@ -3143,6 +3153,7 @@
     {
       "id": "panes",
       "group": "keep",
+      "walked": "15be72077311",
       "en": "Arrange the file list",
       "zh": "整理文件列表",
       "question": {
@@ -3246,6 +3257,7 @@
     {
       "id": "versions",
       "group": "keep",
+      "walked": "831ba5c70fe4",
       "en": "Get an earlier version back",
       "zh": "找回以前的版本",
       "question": {
@@ -3332,6 +3344,7 @@
     {
       "id": "devices",
       "group": "keep",
+      "walked": "53de1aa81bcd",
       "en": "Keep your computers in step",
       "zh": "让几台设备保持同步",
       "question": {
@@ -3465,6 +3478,7 @@
     {
       "id": "two-versions",
       "group": "keep",
+      "walked": "831ba5c70fe4",
       "en": "When two devices changed the same thing",
       "zh": "两台设备改了同一处时",
       "question": {
@@ -3557,6 +3571,7 @@
     {
       "id": "github",
       "group": "github",
+      "walked": "831ba5c70fe4",
       "en": "Work with GitHub",
       "zh": "使用 GitHub",
       "question": {
@@ -3684,6 +3699,7 @@
     {
       "id": "publish",
       "group": "github",
+      "walked": "1a956b9636e6",
       "en": "Put a note on GitHub",
       "zh": "把笔记发布到 GitHub",
       "question": {

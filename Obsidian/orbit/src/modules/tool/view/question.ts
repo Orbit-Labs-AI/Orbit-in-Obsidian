@@ -6,44 +6,46 @@ import {
   agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount,   screens, sentence, state, toast, UnfoldingAction,
-  WritingField, type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
+  ActionRow, AlertBar, Button, derived, EmptyState, fill, h, menu, mount, screens, state, toast, UnfoldingAction,
+  WritingField, type Child, type From, type Line, type Live, type PersonNames, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
+import { questionTitle, type Operations, type Reader } from "./fields.ts";
 import { liveReports } from "./history.ts";
-import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, undoFeedback } from "./shared.ts";
+import { aside, drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, readerFor, textNode, undoFeedback } from "./shared.ts";
 import {
-  agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
-  hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
-  summarizeSteps, toggleSelection, words,
+  agentLabel, both, canAllowNow, GUARD_MS,
+  hasDestructiveReason, isForGood, questionFingerprint, reasonsAbove, reasonsLine,
+  toggleSelection, words,
 } from "./words.ts";
 
 export interface QuestionCardOptions {
   readonly plan: Live<Plan | undefined>;
   readonly approvals: Live<readonly Approval[]>;
-  readonly operations: Live<ReadonlyMap<string, AnyOperation>>;
-  readonly inline?: boolean;
+  readonly operations: Live<Operations>;
+  readonly reader: Reader;
   /** In a window of its own what is asked is the title of the window. */
   readonly titled?: boolean;
 }
 
+const next = (plan: Plan) => plan.steps.filter(step => step.state === "next");
+
+/** What an agent wants to change, for the person to allow: what is asked, why, every change open, and the decision at the foot. */
 export function renderQuestionCard(surface: Surface<Screen, Stay>, options: QuestionCardOptions): () => Child {
   const { stay, screen, life, ground } = surface;
   const { clock } = ground.host;
 
-  const detailsOpen = state<Opened>(null);
-  const showWhy = state(false);
   const declining = state(false);
   const declineNote = state("");
   const trouble = state<Words | null>(null);
   const guardTick = state(0);
-  const toggling = state(false);
+  const all = state(false);
   const feedback = undoFeedback(surface, () => options.plan.value ? [options.plan.value] : []);
   const boxes = new Map<number, State<boolean>>();
+  /** What the person has ticked, until the plan holds it. */
+  let wanted: readonly number[] | null = null;
 
   let lastFingerprint = "";
   let readyAt = 0;
-  let initializedOpen = false;
-  let hadAlwaysAsk = false;
   let cancelGuard: (() => void) | null = null;
   let recentPress: Gesture | undefined;
 
@@ -64,6 +66,18 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
     });
   };
 
+  const boxFor = (stepNumber: number, checked: boolean): State<boolean> => {
+    let box = boxes.get(stepNumber);
+    if (!box) boxes.set(stepNumber, box = state(checked));
+    return box;
+  };
+  const tick = (plan: Plan, chosen: readonly number[]) => {
+    for (const index of plan.steps.keys()) {
+      const box = boxFor(index + 1, chosen.includes(index + 1));
+      if (box.peek() !== chosen.includes(index + 1)) box.value = chosen.includes(index + 1);
+    }
+  };
+
   life.effect(() => {
     const plan = options.plan.value;
     if (!plan || plan.state !== "waits") {
@@ -71,86 +85,40 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
       cancelGuard = null;
       return;
     }
-    const ops = options.operations.value;
-    const waitingSteps = plan.steps.filter(step => step.state === "next");
-    const alwaysOpen = hasAlwaysAskReason(waitingSteps, ops);
-    if (!initializedOpen) {
-      detailsOpen.value = alwaysOpen ? "steps" : null;
-      initializedOpen = true;
-      hadAlwaysAsk = alwaysOpen;
-    } else if (alwaysOpen && !hadAlwaysAsk) {
-      detailsOpen.value = "steps";
-      hadAlwaysAsk = true;
-    }
     const fingerprint = questionFingerprint(plan);
     if (fingerprint !== lastFingerprint) armGuard(fingerprint);
-    for (let index = 0; index < plan.steps.length; index += 1) {
-      const stepNumber = index + 1;
-      const want = plan.chosen.includes(stepNumber);
-      let box = boxes.get(stepNumber);
-      if (!box) {
-        box = state(want);
-        boxes.set(stepNumber, box);
-      } else if (box.peek() !== want) {
-        box.value = want;
-      }
-    }
+    tick(plan, wanted ?? plan.chosen);
   });
-
-  const checkboxFor = (stepNumber: number, checked: boolean): State<boolean> => {
-    const existing = boxes.get(stepNumber);
-    if (existing) return existing;
-    return {
-      get value() { return checked; },
-      set value(_next: boolean) {},
-      peek: () => checked,
-    } as State<boolean>;
-  };
 
   const headline = derived((): Words => {
     const plan = options.plan.value;
-    if (!plan) return words.noPlan;
-    const ops = options.operations.value;
-    const active = plan.chosen
-      .map(n => plan.steps[n - 1])
-      .filter((step): step is Plan["steps"][number] => !!step && step.state === "next");
-    return summarizeSteps(agentLabel(plan.agent.id), active, ops);
+    return plan ? questionTitle(agentLabel(plan.agent.id), next(plan), options.operations.value, options.reader) : words.noPlan;
   });
   if (options.titled) surface.title(derived((): Words => options.plan.value?.state === "waits" ? headline.value : words.dialogTitle));
 
-  const reasonText = derived((): Words | null => {
-    const plan = options.plan.value;
-    if (!plan || plan.state !== "waits") return null;
-    const pending = plan.chosen.length
-      ? plan.chosen.map(n => plan.steps[n - 1]).filter((step): step is Plan["steps"][number] => !!step && step.state === "next")
-      : plan.steps.filter(step => step.state === "next");
-    return reasonsLine(collectReasons(pending));
-  });
-
-  const onToggleStep = (stepNumber: number, next: boolean) => {
+  const onToggleStep = (stepNumber: number, on: boolean) => {
     const plan = options.plan.peek();
     if (!plan || plan.state !== "waits") return;
-    const updated = toggleSelection(plan.steps, plan.chosen, stepNumber, next);
-    const press = recentPress;
+    const mine = toggleSelection(plan.steps, wanted ?? plan.chosen, stepNumber, on), press = recentPress;
     recentPress = undefined;
     trouble.value = null;
-    toggling.value = true;
-    void Promise.resolve(stay.call(chooseSteps, { plan: plan.plan, steps: updated }, { ...press && { press } }))
-      .catch(error => {
-        trouble.value = errorWords(error);
-        const latest = options.plan.peek();
-        if (latest) {
-          for (const [n, box] of boxes.entries()) box.value = latest.chosen.includes(n);
-        }
-      })
+    wanted = mine;
+    tick(plan, mine);
+    void Promise.resolve(stay.call(chooseSteps, { plan: plan.plan, steps: mine }, { ...press && { press } }))
+      .catch(error => { trouble.value = errorWords(error); })
       .finally(() => {
-        toggling.value = false;
+        if (wanted !== mine) return;
+        wanted = null;
+        if (trouble.peek() === words.syncingQuestion) trouble.value = null;
+        const latest = options.plan.peek();
+        if (latest) tick(latest, latest.chosen);
       });
   };
 
   const onAllow = async (from: From) => {
     const plan = options.plan.peek();
     if (!plan) return;
+    if (wanted) { trouble.value = words.syncingQuestion; return; }
     const check = canAllowNow(plan, clock.now(), readyAt);
     if (!check.ok) {
       if (check.reason === "empty") trouble.value = words.selectAtLeastOne;
@@ -195,201 +163,124 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
     if (!plan || plan.state !== "waits") return [];
     const ops = options.operations.peek();
     const rules = options.approvals.peek();
-    const lines: Line[] = [];
-
-    lines.push({
+    const lines: Line[] = [{
       id: "tool.decline-note",
       label: words.declineWithNote,
       icon: "message-square",
       section: "other",
       order: 10,
       onPress: () => {
-        declining.value = !declining.peek();
+        declining.value = true;
+        life.frame(() => screen.el.querySelector<HTMLElement>(".orbit-writing-field [contenteditable], .orbit-writing-field textarea")?.focus());
       },
-    });
-
-    if (plan.why) {
-      lines.push({
-        id: "tool.why",
-        label: showWhy.peek() ? words.hideWhy : words.showWhy,
-        icon: "info",
-        section: "other",
-        order: 20,
-        onPress: () => {
-          showWhy.value = !showWhy.peek();
-        },
-      });
-    }
+    }];
 
     const seenOps = new Set<string>();
-    const waitingSteps = plan.steps.filter(step => step.state === "next");
-    for (const step of waitingSteps) {
+    for (const step of next(plan)) {
       const op = ops.get(step.operation);
       if (!op || seenOps.has(op.id)) continue;
       seenOps.add(op.id);
-
-      if (canGoAhead(op)) {
-        const askRule = rules.find(rule =>
-          rule.decision.agent === plan.agent.id
-          && rule.decision.rule.kind === "ask"
-          && rule.decision.rule.operation === op.id);
-        if (askRule) {
-          lines.push({
-            id: `tool.without-asking.${op.id}`,
-            label: fill(words.withoutAsking, { name: both(op.name) }),
-            icon: "check-check",
-            section: "change",
-            order: 10,
-            onPress: async from => {
-              trouble.value = null;
-              try {
-                const press = screen.pressed(from.event) as Gesture | undefined;
-                await stay.call(deleteApproval, { approval: askRule.approval }, { expect: askRule.$.revision, ...press && { press } });
-                toast(ground, { key: `tool-pref-${op.id}`, text: words.savedPreference });
-              } catch (error) {
-                trouble.value = errorWords(error);
-              }
-            },
-          });
-        }
-      }
-
+      const askRule = canGoAhead(op) && rules.find(rule =>
+        rule.decision.agent === plan.agent.id
+        && rule.decision.rule.kind === "ask"
+        && rule.decision.rule.operation === op.id);
+      if (!askRule) continue;
+      lines.push({
+        id: `tool.without-asking.${op.id}`,
+        label: fill(words.withoutAsking, { name: both(op.name) }),
+        icon: "check-check",
+        section: "change",
+        order: 10,
+        onPress: async from => {
+          trouble.value = null;
+          try {
+            const press = screen.pressed(from.event) as Gesture | undefined;
+            await stay.call(deleteApproval, { approval: askRule.approval }, { expect: askRule.$.revision, ...press && { press } });
+            toast(ground, { key: `tool-pref-${op.id}`, text: words.savedPreference });
+          } catch (error) {
+            trouble.value = errorWords(error);
+          }
+        },
+      });
     }
-
     return lines;
   };
+
+  const troubleBar = (key: string): Child => trouble.value && h(AlertBar, {
+    key,
+    tone: "warn",
+    text: trouble.value,
+    onDismiss: () => { trouble.value = null; },
+  });
 
   return () => {
     void guardTick.value;
     const plan = options.plan.value;
     if (!plan) return h(EmptyState, { reason: words.noPlan, icon: "list-checks" });
+    if (plan.state === "working") return [troubleBar("working-trouble"), drawWorkingPlan(plan, stay, trouble)];
+    if (plan.state !== "waits") return [
+      troubleBar("report-trouble"),
+      drawPlanReportBody(surface, plan, options.operations.value, options.approvals.value, feedback, trouble),
+    ];
 
-    if (plan.state === "working") {
-      return [
-        trouble.value && h(AlertBar, {
-          key: "working-trouble",
-          tone: "warn",
-          text: trouble.value,
-          onDismiss: () => { trouble.value = null; },
-        }),
-        drawWorkingPlan(plan, stay, trouble),
-      ];
-    }
-
-    if (plan.state !== "waits") {
-      return [
-        trouble.value && h(AlertBar, {
-          key: "report-trouble",
-          tone: "warn",
-          text: trouble.value,
-          onDismiss: () => { trouble.value = null; },
-        }),
-        drawPlanReportBody(surface, plan, options.operations.value, options.approvals.value, feedback, trouble),
-      ];
-    }
-
-    const ops = options.operations.value;
-    const waitingSteps = plan.steps.filter(step => step.state === "next");
-    const activeSteps = plan.chosen
-      .map(n => plan.steps[n - 1])
-      .filter((step): step is Plan["steps"][number] => !!step && step.state === "next");
+    const waiting = next(plan), chosen = waiting.filter(step => plan.chosen.includes(plan.steps.indexOf(step) + 1));
+    const reasons = reasonsAbove(waiting), mild = reasonsLine(reasons.filter(reason => !isForGood(reason))), grave = reasonsLine(reasons.filter(isForGood));
     const allowCheck = canAllowNow(plan, clock.now(), readyAt);
-    const allowBlocked = allowCheck.ok
+    const allowBlocked = allowCheck.ok || allowCheck.reason === "guard" || allowCheck.reason === "over"
       ? undefined
-      : allowCheck.reason === "empty"
-        ? words.selectAtLeastOne
-        : allowCheck.reason === "syncing"
-          ? words.syncingQuestion
-          : undefined;
-    const allowTone = hasDestructiveReason(activeSteps) ? "danger" : "main";
+      : allowCheck.reason === "empty" ? words.selectAtLeastOne : words.syncingQuestion;
 
     return [
       !options.titled && textNode(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
-      reasonText.value && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonText.value),
-      showWhy.value && Boolean(plan.why) && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
-      trouble.value && h(AlertBar, {
-        key: "question-trouble",
-        tone: "warn",
-        text: trouble.value,
-        onDismiss: () => { trouble.value = null; },
+      Boolean(plan.why) && aside(fill(words.agentReason, { why: [plan.why!, plan.why!] })),
+      mild && aside(mild),
+      grave && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonsLine(reasonsAbove(next(options.plan.value ?? plan)).filter(isForGood))),
+      drawAskSteps({
+        plan,
+        ground,
+        said: reasonsLine(reasons),
+        operations: options.operations.value,
+        reader: options.reader,
+        all: all.value,
+        onAll: () => { all.value = true; },
+        checkboxFor: boxFor,
+        onToggle: onToggleStep,
       }),
-      h(ActionRow, { key: `acts-${plan.plan}`, label: words.actions }, [
-        h(Button, {
-          key: "allow",
-          tone: allowTone,
-          label: words.allow,
-          blocked: allowBlocked,
-          onPress: onAllow,
-        }),
-        h(Button, {
-          key: "dont",
-          tone: "quiet",
-          label: words.dont,
-          onPress: from => onDecline(from),
-        }),
-        h(UnfoldingAction, {
-          key: "more",
-          icon: "ellipsis",
-          words: "icon",
-          label: words.more,
-          onPress: menu(moreLines, { label: words.more }),
-        }),
-      ]),
-      declining.value && [
-        h(WritingField, {
-          key: `decline-field-${plan.plan}`,
-          label: words.declineNoteLabel,
-          placeholder: words.declineNoteHint,
-          value: declineNote,
-          first: true,
-        }),
-        h(ActionRow, { key: `decline-acts-${plan.plan}`, label: words.declineNoteLabel }, [
+      troubleBar("question-trouble"),
+      declining.value && h(WritingField, {
+        key: `decline-field-${plan.plan}`,
+        label: words.declineNoteLabel,
+        placeholder: words.declineNoteHint,
+        value: declineNote,
+        first: true,
+      }),
+      declining.value
+        ? h(ActionRow, { key: `acts-${plan.plan}`, label: words.declineNoteLabel }, [
+          h(Button, { key: "send-decline", tone: "main", label: words.declineSend, onPress: from => onDecline(from, declineNote.peek()) }),
+          h(Button, { key: "cancel-decline", label: words.cancel, onPress: () => { declining.value = false; declineNote.value = ""; } }),
+        ])
+        : h(ActionRow, {
+          key: `acts-${plan.plan}`,
+          label: words.actions,
+          end: h(UnfoldingAction, { key: "more", icon: "ellipsis", words: "icon", label: words.more, onPress: menu(moreLines, { label: words.more }) }),
+        }, [
           h(Button, {
-            key: "send-decline",
-            tone: "quiet",
-            label: words.declineSend,
-            onPress: from => onDecline(from, declineNote.peek()),
+            key: "allow",
+            tone: hasDestructiveReason(chosen) ? "danger" : "main",
+            label: !chosen.length || chosen.length === waiting.length ? words.allow : chosen.length === 1 ? words.allowOne : fill(words.allowSome, { n: chosen.length }),
+            blocked: allowBlocked,
+            onPress: onAllow,
           }),
-          h(Button, {
-            key: "cancel-decline",
-            tone: "quiet",
-            label: words.cancel,
-            onPress: () => {
-              declining.value = false;
-              declineNote.value = "";
-            },
-          }),
+          h(Button, { key: "dont", label: words.dont, onPress: from => onDecline(from) }),
         ]),
-      ],
-      h(Disclosure, {
-        key: `steps-${plan.plan}`,
-        label: words.region,
-        place: `tool.question.${plan.plan}`,
-        open: detailsOpen,
-        folds: [{
-          id: "steps",
-          says: countChangesTitle(waitingSteps.length),
-          draw: () => [
-            Boolean(plan.why) && !showWhy.value && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
-            drawAskSteps({
-              plan,
-              said: reasonText.value,
-              operations: ops,
-              nameOf: key => stay.nameOf(key),
-              checkboxFor,
-              onToggle: onToggleStep,
-              busy: toggling.value,
-            }),
-          ],
-        }],
-      }),
     ];
   };
 }
 
 export function drawPlanDialog(
   context: Context,
-  initialOperations?: () => ReadonlyMap<string, AnyOperation>,
+  initialOperations?: () => Operations,
+  people?: PersonNames,
 ): Draw {
   return (screen, stay) => {
     const host = screen.host ?? (context.has(screens) ? context.use(screens).host : undefined);
@@ -404,7 +295,7 @@ export function drawPlanDialog(
       const rows = surface.live<Plan>(plans, { where: (row: Plan) => row.plan === planKey });
       const rules = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
-      const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
+      const ops = derived((): Operations => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const reports = liveReports(surface, rows, modules);
       const current = derived(() => reports.value[0]);
 
@@ -412,6 +303,7 @@ export function drawPlanDialog(
         plan: current,
         approvals: rules,
         operations: ops,
+        reader: readerFor(stay, people),
         titled: true,
       });
 

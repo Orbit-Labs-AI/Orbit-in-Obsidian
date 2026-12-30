@@ -78,13 +78,4 @@
     gap: 2px;
     max-inline-size: 100%;
   }
-
-  @media (hover: hover) {
-    .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern > .orbit-sentence-pattern-place > .orbit-unfolding-action {
-      position: static;
-      inset: auto;
-      opacity: 1;
-      background: none;
-    }
-  }
 }

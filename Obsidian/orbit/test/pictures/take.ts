@@ -18,6 +18,7 @@ const START_MS = 60_000, SCENE_MS = 60_000;
 const given = process.argv.slice(2), languages = (["zh", "en"] as const).filter(one => !given.some(two => two === "zh" || two === "en") || given.includes(one));
 const names = given.filter(one => one !== "zh" && one !== "en"), unknown = names.filter(one => !(one in plates)), scenes = names.length ? names : Object.keys(plates), out = resolve(process.env["ORBIT_GATE_OUT"] ?? "pictures-taken");
 if (unknown.length) throw new Error("no plate is called " + unknown.join(", "));
+scenes.sort((a, b) => Number(b === "first-window") - Number(a === "first-window"));
 const began = Date.now(), since = () => Math.round((Date.now() - began) / 1000) + " s";
 
 const accepted = new Map<string, boolean>(), reasons = new Map<string, string>();
@@ -44,32 +45,43 @@ const compose = (language: string, okScenes: readonly string[]) => new Promise<v
   });
 });
 
+// Each Git demonstration must start without the other repository's device-local checkpoint.
+const batches: string[][] = [];
+for (const scene of scenes) {
+  const previous = batches.at(-1);
+  if (scene === "sync" || scene === "vault-care") batches.push([scene]);
+  else if (!previous || previous[0] === "sync" || previous[0] === "vault-care") batches.push([scene]);
+  else previous.push(scene);
+}
+
 await mkdir(out, { recursive: true });
 await built(async () => {
   await Promise.all(languages.map(async language => {
-    const stage = await Stage.open({ language, out, deadlineMs: START_MS + scenes.length * SCENE_MS });
-    try {
-      for (const scene of scenes) {
-        for (const one of windowsOf(plates[scene as keyof typeof plates])) {
-          await rm(join(out, language, `${scene}-${one.name}.png`), { force: true });
+    for (const batch of batches) {
+      const stage = await Stage.open({ language, out, deadlineMs: START_MS + batch.length * SCENE_MS });
+      try {
+        for (const scene of batch) {
+          for (const one of windowsOf(plates[scene as keyof typeof plates])) {
+            await rm(join(out, language, `${scene}-${one.name}.png`), { force: true });
+          }
+          await rm(join(out, "plates", `plate-${scene}-${language}.png`), { force: true });
+          const { default: play } = await import(`./scenes/${scene}.ts`) as { default: Scene };
+          try {
+            await play(stage);
+            sceneOk.get(language)!.add(scene);
+            console.log(`${language} ${scene} scene finished after ${since()}`);
+          } catch (error) {
+            const why = error instanceof Error ? error.stack ?? error.message : String(error);
+            reasons.set(`${language} ${scene}`, why.split("\n")[0] ?? "");
+            console.error(`RED ${language} ${scene} after ${since()}: ${why}`.slice(0, 1500));
+            console.error("console: " + stage.session.host.consoleErrors.splice(0).slice(-5).join(" | ").slice(0, 800));
+            const { data } = await stage.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+            await mkdir(join(out, "red"), { recursive: true });
+            await writeFile(join(out, "red", `${scene}-${language}.png`), Buffer.from(data, "base64"));
+          }
         }
-        await rm(join(out, "plates", `plate-${scene}-${language}.png`), { force: true });
-        const { default: play } = await import(`./scenes/${scene}.ts`) as { default: Scene };
-        try {
-          await play(stage);
-          sceneOk.get(language)!.add(scene);
-          console.log(`${language} ${scene} scene finished after ${since()}`);
-        } catch (error) {
-          const why = error instanceof Error ? error.stack ?? error.message : String(error);
-          reasons.set(`${language} ${scene}`, why.split("\n")[0] ?? "");
-          console.error(`RED ${language} ${scene} after ${since()}: ${why}`.slice(0, 1500));
-          console.error("console: " + stage.session.host.consoleErrors.splice(0).slice(-5).join(" | ").slice(0, 800));
-          const { data } = await stage.send("Page.captureScreenshot", { format: "png" }) as { data: string };
-          await mkdir(join(out, "red"), { recursive: true });
-          await writeFile(join(out, "red", `${scene}-${language}.png`), Buffer.from(data, "base64"));
-        }
-      }
-    } finally { await stage.end(); }
+      } finally { await stage.end(); }
+    }
   }));
 });
 

@@ -10,19 +10,19 @@ Choose 7, 30, 90 or 365 days. If the preceding period of the same length has com
 
 In the page menu, choose **All numbers** → **Customize**. Move, resize, hide or bring back charts, or restore the original layout on this device. Choose **Done** to finish.
 
-To track selected figures together, open **Metric pages** → **New metric page**. A page saves which questions to ask and where to show each answer. Orbit recalculates the answers when you open it. Personal pages stay on this device and never sync to your other devices. Shared pages exist only in a shared vault; only people who can manage the vault can publish or change them, and anyone with access there can view them.
+To track several figures together, choose **Metric pages** from the page menu, then **New metric page**. Name the page, choose **Add** beside each metric and press **Save page**. A page saves which questions to ask and where to show each answer. Orbit recalculates the answers when you open it. Personal pages stay on this device and never sync to your other devices. Shared pages exist only in a shared vault; only people who can manage the vault can publish or change them, and anyone with access there can view them.
 
-Choose **Explain** beside a figure to see the formula, definition version, numerator, denominator and missing data. Under **Forecast**, enter **Items remaining** and choose 28 or 56 days of past task completions. P50 and P85 are the dates by which 50% and 85% of simulated runs finish. They’re estimates, not deadlines.
+On the saved page, choose **Explain** beside a figure to see the formula, definition version, numerator, denominator and missing data. Under **Forecast**, set the number of items remaining with the minus and plus buttons and choose 28 or 56 days of past task completions. By the **P50 completion** and **P85 completion** dates, 50% and 85% of simulated runs have finished, respectively. They’re estimates, not deadlines.
 
 ## Read a chart
 
-Choose a figure in **Trend**. A gap in the line or a blank cell in **Daily details** means it wasn’t measured. Zero means it was measured but nothing counted.
+In **All numbers**, select the metric name in the daily chart heading to change it. A gap in the line or a blank cell in **Daily details** means it wasn’t measured. Zero means it was measured but nothing counted.
 
 Select a day on the chart or a row in **Daily details** to focus on it. Clear the date at the top to return to the whole period. Use **Copy as CSV** in the page menu to paste the daily rows and headings into a spreadsheet.
 
 Only known values appear as numbers. Other states distinguish a missing denominator, incomplete data with bounds, a disabled source module and an unknown result. Individual figures are private. Totals for several people are hidden when fewer than four count.
 
-In **The year**, darker days mean more of the selected activity. Check the unit: if word counts are missing, you may see notes instead. **Estimated** uses file dates to count changed notes, not words written.
+On the chart for the past year, darker days mean more of the selected activity. Check the unit: if word counts are missing, you may see notes instead. **Estimated** uses file dates to count changed notes, not words written.
 
 ## What is counted, and what isn't
 

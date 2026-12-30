@@ -7,6 +7,7 @@ declare module "*orbit-testkit/old-stores/index.mjs" {
     readonly secretStorage: Readonly<Record<string, string>>;
     readonly sha256: string;
   }
+  export const FIXTURE_CLOCK: string;
   export function readStore(name: string): OldStoreBundle;
   export function readExpected(name: string): Record<string, unknown>;
 }

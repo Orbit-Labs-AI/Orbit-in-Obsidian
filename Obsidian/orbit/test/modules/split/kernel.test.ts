@@ -76,9 +76,9 @@ test("path inspection explains the effective property, inherited folder, rule sc
     noteMeta: path => path === "Notes/plan.md" ? { frontmatter: { WorkSpace: "agent" }, tags: [] } : null,
   } });
   const reason = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out.summary;
-  assert.match(await reason("Notes/plan.md"), /(?=.*Agent 分区)(?=.*WorkSpace)(?=.*agent)/);
-  assert.match(await reason("Notes"), /(?=.*人工分区)(?=.*默认)/);
-  assert.match(await reason("Orbit/state.jsonl"), /(?=.*Agent 分区)(?=.*Orbit)(?=.*记录)/);
+  assert.match(await reason("Notes/plan.md"), /(?=.*“Agent”)(?=.*WorkSpace)(?=.*agent)/);
+  assert.match(await reason("Notes"), /(?=.*“资料”)(?=.*默认)/);
+  assert.match(await reason("Orbit/state.jsonl"), /(?=.*“Agent”)(?=.*Orbit)(?=.*记录)/);
   assert.match(await reason(".hidden"), /(?=.*隐藏)(?=.*默认)/);
   const longPath = "Drafts/" + "field-trip/".repeat(34) + "checklist.md";
   await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [
@@ -87,9 +87,11 @@ test("path inspection explains the effective property, inherited folder, rule sc
   ] }));
   assert.ok((await reason(longPath)).includes("/" + longPath), "a valid rule still fits with its explanation");
   assert.match(await reason("Drafts"), /(?=.*仓库)(?=.*规则)(?=.*\/Drafts)/);
-  assert.match(await reason("Drafts/idea.md"), /(?=.*Agent 分区)(?=.*继承)(?=.*Drafts)/);
+  assert.match(await reason("Drafts/idea.md"), /(?=.*“Agent”)(?=.*继承)(?=.*Drafts)/);
   await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "human", scope: "device" }));
-  assert.match(await reason("Drafts/idea.md"), /(?=.*人工分区)(?=.*本机)(?=.*指定)/);
+  assert.match(await reason("Drafts/idea.md"), /(?=.*“资料”)(?=.*本机)(?=.*指定)/);
+  await world.finish(orbit.me.call(updatePane, { action: "update", pane: "middle", name: { zh: "考察资料", en: "Field notes" } }));
+  assert.match(await reason("Notes"), /默认归入“考察资料”/);
   await world.finish(orbit.close());
 });
 

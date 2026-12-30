@@ -171,11 +171,15 @@ export class Proven {
   readonly card: Card;
   readonly signatures: readonly string[];
   readonly versions: readonly Card[];
+  readonly listed: readonly [KeyText, PersonId][];
 
   private constructor(card: Card, signatures: readonly string[], versions: readonly Card[]) {
     this.card = card;
     this.signatures = signatures;
     this.versions = versions;
+    const known = new Set(card.knows);
+    for (const key of card.gone) known.delete(key);
+    this.listed = Object.entries(card.listed ?? {}).filter(([key, id]) => known.has(key) && isListed(id) && id !== card.person);
   }
 
   static async read(signed: Signed): Promise<Proven | null> {
@@ -191,12 +195,14 @@ export class Proven {
   static together(versions: readonly Proven[]): Proven | undefined {
     const [shown] = versions;
     if (!shown || versions.length === 1) return shown;
-    const cards = versions.map(one => one.card), { until: _, knew: __, ...first } = shown.card;
+    const cards = versions.map(one => one.card), { until: _, knew: __, listed, ...first } = shown.card;
+    const agreedNames = Object.entries(listed ?? {}).filter(([key, person]) => cards.every(card => card.listed?.[key] === person));
     return new Proven({
       ...first,
       n: Math.max(...cards.map(card => card.n)),
       agents: agreed(shown.card.agents, cards),
       knows: shown.card.knows.filter(key => cards.every(card => card.knows.includes(key) && !card.gone.includes(key))),
+      ...agreedNames.length && { listed: Object.fromEntries(agreedNames) },
       gone: [...new Set(cards.flatMap(card => card.gone))].sort(),
       ...untilOf(cards),
       ...cards.some(card => card.knew) && { knew: cards[0]!.knew?.filter(key => cards.every(card => card.knew?.includes(key))) ?? [] },
@@ -489,6 +495,8 @@ export function begin(
   return seeded;
 }
 
+const isListed = (person: PersonId) => person.startsWith("gh-") || person.startsWith("name:");
+
 export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null, admin: AdminCheck = null): Card {
   const own = list.get(me.key)!, { key, device, person, name, form, called } = own.card!;
   const others = [...new Set([...list.keys(), ...Object.keys(own.heard)])].filter(one => one !== me.key && !isOld(one) && !isUnsigned(one));
@@ -506,10 +514,16 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null, a
   });
   const knew = until.map(([one]) => one).filter(one => list.get(one)?.answer === "yes");
   const brought = own.card?.brought?.length ? own.card.brought : undefined;
+  const knows = others.filter(one => standing(list, me, one, admin) === "alive").slice(0, 500).sort();
+  const listed = knows.flatMap(one => {
+    const row = list.get(one);
+    return row?.whose && row.card && row.whose !== row.card.person && isListed(row.whose) ? [[one, row.whose] as const] : [];
+  });
   const says = {
     key, device, person, name, form, called,
     agents: agentsOf(own).map(one => ({ ...one, answers: answers(list, me, one.id, me.key, admin) })),
-    knows: others.filter(one => standing(list, me, one, admin) === "alive").slice(0, 500).sort(),
+    knows,
+    ...listed.length && { listed: Object.fromEntries(listed) },
     gone: out,
     ...(heard.length > 0 && { heard: Object.fromEntries(heard) }),
     ...(until.length > 0 && { until: Object.fromEntries(until) }),
@@ -540,15 +554,43 @@ const writerAt = (list: List, me: Me, { device, act }: Omit<Wrote, "by">, isPriv
   firstWriter(rowsOfDevice(list, device).filter(row => act === undefined ? !isGone(list, me, row.source, admin)
     : isPrivate || removals(list, me, row.source, row.card!.person, admin).every(seen => covers(seen, act))));
 
+export function listedFor(
+  list: List, me: Me, found: Found, wrote: Wrote, admin: AdminCheck = null, current = true,
+): ReadonlyMap<PersonId, PersonId> | undefined {
+  const { key, by, device, act } = wrote;
+  if (!current || !key || !device || !by || !act || wrote.old) return;
+  const writer = found.get(key);
+  if (!writer?.listed.length || writer.card.device !== device || writer.card.person !== by.person ||
+      proves(list, me, found, key, device, by.person, act, admin, current) !== "yes") return;
+  const result = new Map<PersonId, PersonId>();
+  for (const [source, id] of writer.listed) {
+    if (source === me.key) result.set(id, me.person);
+    else {
+      const row = list.get(source);
+      if (row?.whose && row.card && standing(list, me, source, admin) === "alive") {
+        if (result.get(id) !== me.person) result.set(id, row.whose);
+        if (row.card.person !== row.whose) result.set(row.card.person, row.whose);
+      }
+    }
+  }
+  return result;
+}
+
 export function who(
   list: List,
   me: Me,
   id: PersonId,
-  written: Omit<Wrote, "by">,
+  written: Wrote,
   isPrivate = false,
   admin: AdminCheck = null,
+  found?: Found,
+  current = true,
 ): PersonId | null {
   if (written.old) return null;
+  if (!isPrivate && found && isListed(id)) {
+    const listed = listedFor(list, me, found, written, admin, current)?.get(id);
+    if (listed) return listed;
+  }
   const writer = written.device === me.device ? null : writerAt(list, me, written, isPrivate, admin);
   if (written.device !== me.device && writer?.answer !== "yes") return null;
   if (id === ME) return written.device === me.device ? me.person : writer!.whose;

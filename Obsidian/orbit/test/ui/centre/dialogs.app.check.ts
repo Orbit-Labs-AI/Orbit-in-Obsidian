@@ -38,6 +38,7 @@ class Dialogs extends Full {
   longTask = "";
   thread = "";
   person = "";
+  server = "";
   static override async open(language: "zh" | "en", shots?: string) {
     const app = await openOrbitApp({ name: "dialogs-" + language, deadlineMs: 300_000, seedFiles: { "Guide.md": "# Guide\n", [REVIEW_PATH]: "- [ ] Check labels\n" } });
     return new Dialogs(app, new Hand((method, params) => app.host.cdp!.send(method, params), shots, 15_000), language);
@@ -59,6 +60,11 @@ class Dialogs extends Full {
       if (!app.vault.getAbstractFileByPath(path)) await app.vault.create(path, "# 潮汐观测记录与候鸟迁徙核对表\n\n把观测塔上的旧雷达拆下来，登记编号后运到新址。\n");
     }, DEEP_PATH);
     await this.call("document.ensure-key", { path: DEEP_PATH });
+    if (form === "wide") {
+      this.server = (await this.call("model.create-server", {
+        address: "https://models.salt-marsh-observatory.example.org:11434/v1", name: "观测站地下室的工作站 · Workstation in the basement of the observatory", keyed: true,
+      })).server;
+    }
     const { thread } = await this.call("comment.create", { on: { item: this.longTask }, text: "The crane company says Thursday has the least wind." });
     this.thread = thread;
     const identity = await this.call("identity.get", {});
@@ -107,6 +113,8 @@ type Entry = {
   readonly covers: readonly string[];
   readonly surface?: string;
   readonly kind?: "dialog" | "confirm" | "settings";
+  /** Where it exists, when that is not everywhere. */
+  readonly only?: "wide";
   readonly open: (host: Dialogs) => Promise<unknown>;
 };
 
@@ -128,6 +136,11 @@ const CATALOG: readonly Entry[] = [
   registered("graph.canvas", "work", host => ({ items: [host.longTask] })),
   registered("lifecycle.history", "core"),
   registered("store.diagnostics", "core"),
+  { ...registered("model.server", "agent", host => ({ server: host.server })), only: "wide" },
+  {
+    id: "dialog/section-reason", owner: "ui", covers: ["openDialog:src/modules/split/index.ts#openReason"],
+    open: host => host.call("split.open-reason", { path: DEEP_PATH }),
+  },
   {
     id: "dialog/quick-decision", owner: "work", covers: ["openDialog:src/modules/decision/quick.ts#layer"],
     open: async host => {
@@ -574,7 +587,8 @@ try {
   }
   for (const key of covered) if (!discovered.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: "catalog names a dialog source that no longer exists" });
   for (const key of discovered) if (!covered.has(key) && !delegated.has(key)) failures.push({ id: key, owner: "list", dress: "-", issue: "dialog source is neither opened here nor covered by a named check" });
-  for (const entry of CATALOG) {
+  const here = CATALOG.filter(({ only }) => !only || only === form);
+  for (const entry of here) {
     try {
       await clearAll(at);
       await resetLook(at);
@@ -588,7 +602,7 @@ try {
       await clearAll(at).catch(() => {});
     }
   }
-  console.log(`dialogs ${part}: ${CATALOG.length} dialogs, ${CATALOG.length * DRESSES.length} looks, ${failures.length} red, ${pictures.length} pictures, ${Date.now() - began} ms`);
+  console.log(`dialogs ${part}: ${here.length} dialogs, ${here.length * DRESSES.length} looks, ${failures.length} red, ${pictures.length} pictures, ${Date.now() - began} ms`);
   for (const failure of failures.slice(0, 60)) console.log(`RED\t${failure.owner}\t${failure.id}\t${failure.dress}\t${failure.issue}`);
   if (failures.length > 60) console.log(`... ${failures.length - 60} more`);
   failed = failures.length > 0;

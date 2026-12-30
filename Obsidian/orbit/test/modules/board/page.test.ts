@@ -680,7 +680,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, field = top.querySelector("input")!, find = field.closest(".orbit-page-find")!, box = Element.prototype.getBoundingClientRect, lost: string[] = [], steps: string[] = []
       let width = 0
       const look = (when: string) => { if (typing && (!field.getClientRects().length || document.activeElement !== field)) lost.push(`${width} ${when} ${top.dataset["fold"]}`) }
-        if (!typing) top.querySelector<HTMLButtonElement>(".orbit-page-find > button")!.click()
+        if (!typing) {
+          const cross = top.querySelector<HTMLButtonElement>(".orbit-page-find > button")!
+          if (field.value) cross.click()
+          cross.click()
+        }
       find.getBoundingClientRect = function () { look("tried"); return box.call(this) }
       for (width = 1440; width >= 320; width -= step) {
         place.style.inlineSize = `${width}px`

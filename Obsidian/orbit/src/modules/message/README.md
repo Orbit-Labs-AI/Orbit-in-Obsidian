@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The message board keeps what a person and their agents write to each other outside a note or item, plus workspace notices posted by Orbit itself ([contract](../../contracts/message.ts)). Who reads a message and who is called to act are kept separate: only an agent explicitly picked by a person (in **To** without choosing **Don’t ask it, keep only the name**, or with `@` outside quotes and code) starts on **Send**, locally or over signed remote delivery, and replies appear below the message. Read and put-away marks share the inbox’s `inbox.marks` collection through `markOf` and `readMarkState`, so marks stay in step across devices.
+The message board keeps what a person and their agents write to each other outside a note or item, plus workspace notices posted by Orbit itself ([contract](../../contracts/message.ts)). Who reads a message and who is called to act are kept separate: only an agent explicitly picked by a person (in **To** without choosing **Don’t ask for an answer**, or with `@` outside quotes and code) starts on **Send**, locally or over signed remote delivery, and replies appear below the message. Read and put-away marks share the inbox’s `inbox.marks` collection through `markOf` and `readMarkState`, so marks stay in step across devices.
 
 In the team composer, `askReply` names people whose replies the sender wants and `with` invites people or agents to co-send. Both groups can read the message. Neither choice starts an agent or adds a name to the byline. Each invitee must confirm. The device draft keeps the text, recipients, title and days, not these choices.
 
@@ -29,7 +29,7 @@ Personal reports are private. Only the owner in a solo workspace can read them. 
 
 Use “Write a message” on the board or in the command palette (`orbit:message.create`). The first words become the title unless you add one. “Advanced” lets you change how long the message stays on the board (1 to 90 days, default 30). After that you can still find it by search or a link.
 
-Press Ctrl+Enter to send (Command+Enter on Mac). Closing the dialog or restarting Obsidian keeps the draft on this device. A refusal leaves it open for correction. Before sending, check the summary line to see who reads the message and which agent will start with which model and thinking level; choose **Don’t ask it, keep only the name** to keep an agent as a reader without starting it. Agent-authored messages, automatic Orbit notices, private messages, legacy imported messages and wildcard recipients never wake an agent.
+Press Ctrl+Enter to send (Command+Enter on Mac). Closing the dialog or restarting Obsidian keeps the draft on this device. A refusal leaves it open for correction. Before sending, check the summary line to see who reads the message and which agent will start with which model and thinking level; choose **Don’t ask for an answer** to keep an agent as a reader without starting it. Agent-authored messages, automatic Orbit notices, private messages, legacy imported messages and wildcard recipients never wake an agent.
 
 Keys in the list: arrows move, Enter opens (and marks read), E puts away or puts back, U toggles read and unread, / focuses search.
 

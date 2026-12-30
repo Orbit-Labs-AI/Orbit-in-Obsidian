@@ -5,6 +5,7 @@ import { approvePluginBuild, approvedBuilds, beginTeam, beginTeamDialog, copyInv
 import { keptVersions, type KeptVersions, type Version } from "../../../src/contracts/guard.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../../src/contracts/sync.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { localDay, stampText } from "../../../src/shared/day.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { pressedId, pressesOf } from "../../kit/lines.ts";
@@ -94,6 +95,7 @@ test("Maintenance opens local copies and only a confirmed preview restores the s
   await settle();
   assert.deepEqual(offsets, []);
   await click("Show copies");
+  assert.ok(el.textContent?.includes(stampText(copies[0]!.at, "en", localDay(stay.now()))));
   assert.deepEqual(seen, []);
   const select = async (path: string) => {
     const file = [...el.querySelectorAll<HTMLElement>('[role="row"]')].find(item => item.textContent?.includes(path));
@@ -195,6 +197,16 @@ test("Team settings lead the founder: switch on Git sync first, wait for it, the
   assert.deepEqual(pressesOf(readyLine).map(pressedId), [beginTeamDialog.id]);
   assert.equal(pressesOf(readyLine)[0]?.name?.en, "Confirm and start");
   settled.end?.();
+
+  for (const waitingForRoster of ["team", "takeover"] as const) {
+    const pending = run({ ...empty, canBegin: false, waitingForRoster });
+    const notice = pending.lines[0]!;
+    assert.ok(notice.kind === "todo");
+    assert.match(notice.says.en, waitingForRoster === "team" ? /waiting for the team.*list/i : /earlier team/i);
+    assert.match(notice.says.zh, waitingForRoster === "team" ? /等待.*名单/ : /旧版团队/);
+    assert.deepEqual(pressesOf(notice), []);
+    pending.end?.();
+  }
 
   const known: Partial<Stay> = { nameOf: id => id === "alice" ? "Alice" : id === "bob" ? "Bob" : id };
   const team = run({ ...status, canBegin: false }, known);

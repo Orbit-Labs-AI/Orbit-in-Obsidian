@@ -19,6 +19,10 @@
     display: none;
   }
 
+  .orbit-search .orbit-page-top[data-finding] .orbit-page-actions > .orbit-page-more {
+    visibility: visible;
+  }
+
   .orbit-search .orbit-page-top .orbit-page-find[data-stays] {
     position: relative;
     inset: auto;
@@ -45,8 +49,11 @@
     display: none;
   }
 
+  .orbit-search .orbit-list-line[aria-level="2"] {
+    --orbit-sign: 0px;
+  }
+
   .orbit-search-excerpt {
-    display: inline;
     color: var(--orbit-ink);
     white-space: pre-wrap;
   }
@@ -66,10 +73,13 @@
 
   .orbit-search .orbit-foot-line > .orbit-button {
     color: var(--orbit-soft);
-    white-space: normal;
-    overflow-wrap: anywhere;
     min-inline-size: 0;
-    flex: 0 1 auto;
     margin-inline-end: auto;
+  }
+
+  .orbit-search .orbit-foot-line .orbit-button-words {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

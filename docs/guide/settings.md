@@ -12,7 +12,7 @@ Try an English or Chinese name, pinyin, a former name or a few words about the p
 
 ## Change a setting
 
-Each setting has a short explanation, with its switch, choice, number or text field beside it, or below it on a narrow screen. A change is saved immediately; text is saved when you leave the field. On a phone, **More** beside a model account lets you check it, replace its key, rename it or remove it.
+Each setting has a short explanation, with its switch, choice, number or text field beside it, or below it on a narrow screen. A change is saved immediately; text is saved when you leave the field. On a phone, **More** beside a model account lets you check it again, replace its key, rename it or remove it.
 
 Device settings stay on this device. Personal settings follow you when the vault syncs. Less common options are under **Advanced settings** at the bottom of a page. To take back a change, press the arrow beside the setting. It returns to the next value that applies, or to the built-in default. Locked settings can’t be changed here.
 
@@ -36,11 +36,11 @@ Choose **Still me** to keep your drafts and device list, an earlier name to retu
 
 ## What opens at the start, and what stands around
 
-In **General**, expand **Advanced settings** and find **Window**. Open **My startup views and notes** to add notes or views, choose a tab or sidebar for each, and use **More actions** to reorder, change or remove items. Save the list when you’re done.
+In **General**, expand **Advanced settings** and find **Window**. Choose **Edit list** beside **My startup views and notes**. Add notes or views. When selecting notes, choose **Done** to add them to the list. Choose a tab or sidebar for each item. Use **More actions** to reorder, replace or remove an item, then save the list.
 
 Orbit opens the notes and views on your personal startup list each time, skipping missing or already open items. In a personal workspace, when another device closes Obsidian or has been idle for ten minutes, Orbit can offer its open tabs, excluding private folders. You decide whether to open them and can undo the change.
 
-On a computer, **Default right sidebar tabs** lets you review what will change before resetting those tabs. **Undo** reverses the reset.
+On a computer, choose **Review reset** beside **Default right sidebar tabs** to see what would change. To proceed, choose **Reset tabs**. You can reverse the change with **Undo**.
 
 Select an Orbit page title to switch pages in the same tab or open settings. Views are below the title, search and tools on the right. Look under **More** for less common actions and anything that doesn’t fit.
 

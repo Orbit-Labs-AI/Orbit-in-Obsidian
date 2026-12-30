@@ -1,5 +1,5 @@
 import { canRemoveEntry, checkForget, entries, forgetEntries, forgotten, keysOf, memoryLimits, restsOn, type Memory, type MemoryKey } from "../../contracts/memory.ts";
-import { Refusal, type Eye, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Eye, type Look, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { missing, tracesOf } from "./entries.ts";
 import { refuse } from "./about.ts";
 
@@ -22,7 +22,7 @@ function cascade(eye: Look, which: readonly MemoryKey[]) {
   return { chosen, goes };
 }
 
-export function forgetting() {
+export function forgetting(nameOf: (stamp: Stamp) => string | null) {
   const allowed = (row: Memory, eye: Look) => canRemoveEntry(row, eye.by);
   return {
     checkForget({ entries: which }: Of<typeof checkForget.input>, eye: Eye): Of<typeof checkForget.output> {
@@ -32,7 +32,7 @@ export function forgetting() {
         goes: rows.filter(row => allowed(row, eye)).map(row => ({
           entry: row.key, revision: row.$.revision, text: row.text, more: row.details.length > 0, chosen: chosen.has(row.key), shared: !row.$.private,
         })),
-        stays: rows.filter(row => !allowed(row, eye)).map(row => ({ entry: row.key, text: row.text, by: row.$.made.by?.person ?? null })),
+        stays: rows.filter(row => !allowed(row, eye)).map(row => ({ entry: row.key, text: row.text, by: nameOf(row.$.made) })),
       };
     },
     forgetEntries(tx: Tx, { entries: which }: Of<typeof forgetEntries.input>) {
