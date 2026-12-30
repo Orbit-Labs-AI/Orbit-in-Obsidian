@@ -40,7 +40,7 @@ export function testAnnotations(output) {
 
 function runCommand(program, args, env) {
   console.log(">", program, ...args);
-  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
+  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "--test"].includes(arg));
   const options = { timeout: commandTimeout, stdio: "inherit", env };
   if (!hostedTest) return execFileSync(program, args, options);
   try {
@@ -108,10 +108,6 @@ export function discoverAffectedPackageTests(base, execPath = process.execPath) 
     { encoding: "utf8", timeout: 60000, maxBuffer: 16_000_000 }
   );
   return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).sort();
-}
-
-export function packageTestArgs(job, base) {
-  return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
 }
 
 export function checkLineEndings(execGit = git, log = console.log) {
@@ -229,6 +225,24 @@ export function verify(ref, io = {}) {
   const log = io.log ?? console.log;
   const execPath = io.execPath ?? process.execPath;
   const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
+  const runAffected = (base, job) => {
+    execNpm("test", "--", "--changed", "--base", base);
+    if (job.registryTests) execNpm("test", "--", "test/registry/");
+  };
+  const checkSelected = (base, job) => {
+    const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
+    const split = hostedTestGroups(affected);
+    if (phase === "fast" && split.length) return split;
+    if (split.length) {
+      for (const name of split) {
+        const args = packageGroupArgs(name, affected);
+        if (args) execNpm(...args);
+      }
+    } else if (job.scripts || affected.length) {
+      runAffected(base, job);
+    }
+    return [];
+  };
   const push = env.GITHUB_EVENT_NAME === "push";
   const baseline = push && /^0{40}$/.test(ref);
   const changes = () => {
@@ -312,7 +326,7 @@ export function verify(ref, io = {}) {
         runShard(partitionLegacyTests(job.tests), Number(legacy[1]) - 1);
         return;
       }
-      pool = job.scripts ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
+      pool = job.readers ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
     } else {
       pool = readPackageTests();
       if (!pool.length) throw new Error("No package tests discovered in Obsidian/orbit");
@@ -348,19 +362,9 @@ export function verify(ref, io = {}) {
 
   if (phase === "changed") {
     const job = plan(files, changed, read);
-    if (job.scripts) {
+    if (job.readers) {
       if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
-      const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
-      const split = hostedTestGroups(affected, false);
-      if (split.length) {
-        for (const name of split) {
-          const args = packageGroupArgs(name, affected);
-          if (args) execNpm(...args);
-        }
-      } else {
-        execNpm("run", "test:changed", "--", "--base", base);
-        if (job.registryTests) execNpm("test", "--", "test/registry/");
-      }
+      checkSelected(base, job);
     }
     return;
   }
@@ -385,8 +389,7 @@ export function verify(ref, io = {}) {
           log(`Windows targeted platform tests: ${platformTests.length} files`);
           execNpm("test", "--", ...platformTests);
         } else {
-          execNpm("run", "test:changed", "--", "--base", base);
-          if (job.registryTests) execNpm("test", "--", "test/registry/");
+          runAffected(base, job);
         }
       }
     }
@@ -441,26 +444,19 @@ export function verify(ref, io = {}) {
     if (job.scripts) {
       execNpm("run", "typecheck");
       execNpm("run", "check:boundaries");
+      execNpm("run", "check:settings");
       execNpm("run", "check:craft");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
+    }
+    if (job.readers) {
       if (hostedRound) {
         log(`Full Linux round in ${LINUX_PARTS.length} parts`);
       } else if (!job.fullTests) {
-        const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
-        const split = hostedTestGroups(affected, false);
-        if (phase === "fast" && split.length) {
-          testGroups = split;
+        testGroups = checkSelected(base, job);
+        if (testGroups.length) {
           testMode = "changed";
-          log(`Affected package tests split across parallel groups: ${split.join(", ")}`);
-        } else if (split.length) {
-          for (const name of split) {
-            const args = packageGroupArgs(name, affected);
-            if (args) execNpm(...args);
-          }
-        } else {
-          execNpm("run", "test:changed", "--", "--base", base);
-          if (job.registryTests) execNpm("test", "--", "test/registry/");
+          log(`Affected package tests split across parallel groups: ${testGroups.join(", ")}`);
         }
       } else if (phase === "fast") {
         testGroups = hostedTestGroups([], true);
@@ -486,7 +482,6 @@ export function verify(ref, io = {}) {
   if (phase === "fast") {
     writeOutput("test_groups", JSON.stringify(testGroups));
     writeOutput("test_mode", testMode);
-    writeOutput("windows_checks", !push && job.windowsChecks ? "true" : "false");
   }
 }
 
