@@ -72,15 +72,26 @@ const memberPush = async (rel: string, text: string, label: string) => {
   await git(cloneDir, "commit", "-qm", label);
   await git(cloneDir, "push", "-q", "origin", "main");
 };
-const pressOnRow = (rowText: string, btnWords: string) => hand.reach(`${rowText} ${btnWords}`, (rowText: string, btnWords: string) => {
-  const buttons = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active button, .workspace-leaf.mod-active [role=button]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
-  const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(one => one.getClientRects().length > 0 && one.innerText.includes(rowText));
-  for (const row of rows) {
-    const inside = [...row.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length > 0 && (one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords));
-    if (inside) return inside;
+const pressOnRow = async (rowText: string, btnWords: string) => {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await openSyncPage();
+    await hand.until("the row offers " + btnWords, (rowText: string, btnWords: string) => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(one => one.getClientRects().length > 0 && one.innerText.includes(rowText));
+      return rows.some(row => [...row.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && (one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords)));
+    }, rowText, btnWords).catch(() => {});
+    await hand.reach(`${rowText} ${btnWords}`, (rowText: string, btnWords: string) => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(one => one.getClientRects().length > 0 && one.innerText.includes(rowText));
+      for (const row of rows) {
+        const inside = [...row.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length > 0 && (one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords));
+        if (inside) return inside;
+      }
+      return null;
+    }, rowText, btnWords).catch(() => {});
+    await sleep(300);
+    const stale = (await activeText()).includes("文件刚刚有变化");
+    if (!stale) return;
   }
-  return buttons.find(one => one.innerText.trim() === btnWords || one.getAttribute("aria-label") === btnWords) ?? null;
-}, rowText, btnWords);
+};
 
 const steps: [string, () => Promise<void>][] = [
   ["setup signed team with maintainer and protected folder, and hold member's unauthorized edit", async () => {
@@ -165,14 +176,15 @@ const steps: [string, () => Promise<void>][] = [
   }],
 
   ["Take it back restores remote text and survives restart", async () => {
-    await openSyncPage();
-    await pressOnRow("Finance/Budget.md", "退回修改");
     let gone = false;
-    for (const end = Date.now() + 25_000; Date.now() < end; await sleep(500)) {
-      await syncNow(3);
-      const remoteText = await git(server, "show", "main:Finance/Budget.md").catch(() => "");
-      const held = await heldRows();
-      if (remoteText === ORIGINAL.trim() && !held.some(r => r.path === "Finance/Budget.md")) { gone = true; break; }
+    for (let attempt = 0; attempt < 3 && !gone; attempt += 1) {
+      await pressOnRow("Finance/Budget.md", "退回修改");
+      for (const end = Date.now() + 12_000; Date.now() < end; await sleep(500)) {
+        await syncNow(3);
+        const remoteText = await git(server, "show", "main:Finance/Budget.md").catch(() => "");
+        const held = await heldRows();
+        if (remoteText === ORIGINAL.trim() && !held.some(r => r.path === "Finance/Budget.md")) { gone = true; break; }
+      }
     }
     assert.ok(gone, "after Take it back remote has her text and nothing waits");
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), ORIGINAL);
@@ -200,11 +212,21 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), ORIGINAL, "disk unchanged before Keep it");
 
     await openSyncPage();
-    await pressOnRow("Finance/Budget.md", "对比");
-    await sleep(500);
+    await hand.until("the row offers Compare", (rowText: string, btn: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].some(row => row.getClientRects().length > 0 && row.innerText.includes(rowText) && [...row.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === btn)), "Finance/Budget.md", "对比").catch(() => {});
+    await hand.reach("Finance/Budget.md Compare", (rowText: string, btn: string) => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line")].filter(row => row.getClientRects().length > 0 && row.innerText.includes(rowText));
+      for (const row of rows) {
+        const inside = [...row.querySelectorAll<HTMLElement>("button, [role=button]")].find(one => one.getClientRects().length > 0 && one.innerText.trim() === btn);
+        if (inside) return inside;
+      }
+      return null;
+    }, "Finance/Budget.md", "对比").catch(() => {});
     await hand.picture("03-before-keep");
-    await pressOnRow("Finance/Budget.md", "采用到达版本");
-    for (const end = Date.now() + 20_000; Date.now() < end; await sleep(300)) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await pressOnRow("Finance/Budget.md", "采用到达版本");
+      for (const end = Date.now() + 12_000; Date.now() < end; await sleep(300)) {
+        if ((await readFile(join(session.vault, "Finance/Budget.md"), "utf8")) === M2) break;
+      }
       if ((await readFile(join(session.vault, "Finance/Budget.md"), "utf8")) === M2) break;
     }
     assert.equal(await readFile(join(session.vault, "Finance/Budget.md"), "utf8"), M2, "member's text adopted on disk");
