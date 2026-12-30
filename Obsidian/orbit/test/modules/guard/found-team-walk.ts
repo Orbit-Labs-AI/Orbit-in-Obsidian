@@ -1232,8 +1232,8 @@ export async function runRecordsProof(hand: Hand, zh: boolean, env: Channel, opt
       await hand.until(label + " opened", () => [...document.querySelectorAll(".orbit-dialog")].some(one => one.getClientRects().length > 0));
       await dismissCoachCards(hand);
       if (label === "project") {
-        await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="history"]')].find(one => one.getClientRects().length));
-        await hand.until("history of the project is read", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [id$="fold:history"], .orbit-dialog .orbit-disclosure')].some(one => /\d/.test(one.innerText)));
+        await hand.reach("history of the project", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [data-fold="detail.history"]')].find(one => one.getClientRects().length));
+        await hand.until("history of the project is read", () => [...document.querySelectorAll(".orbit-dialog time")].some(one => one.getClientRects().length));
       }
       await reader[whose](label + " opened", PLACES.page, token);
       await hand.picture("proof-" + label + "-" + whose);

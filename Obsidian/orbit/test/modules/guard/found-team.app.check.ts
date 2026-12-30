@@ -1,3 +1,5 @@
+// Founding a team and reading what its members wrote, in the real Obsidian: node test/modules/guard/found-team.app.check.ts [zh|en] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,11 +18,11 @@ import {
 
 export const appParts = ["zh", "en"] as const;
 
-const language = process.argv[2] === "en" ? "en" : "zh";
+const { part: language, shots } = appCheckArgs(appParts);
 const zh = language === "zh";
 const orbitDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const tmpRoot = mkdtempSync(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-found-walk-"));
-const shotsRoot = process.env.ORBIT_APP_PICTURES ?? join(tmpRoot, "shots");
+const shotsRoot = shots ?? join(tmpRoot, "shots");
 const distDir = join(tmpRoot, "dist");
 const remoteRoot = join(tmpRoot, "remote");
 const remote = join(remoteRoot, "team.git");
