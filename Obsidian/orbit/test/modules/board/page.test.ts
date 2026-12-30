@@ -531,6 +531,17 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close })
     await page.more("board.trash")
     await page.until("the trash with both, the day and who did it", (names: { parent: string; child: string }, all: number) => { const words = document.body.innerText; return document.querySelector("h2")!.innerText === "Trash" && [names.parent, names.child, "today", `${all} deleted`].every(one => words.toLowerCase().includes(one.toLowerCase())) && document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.innerText.startsWith(names.parent) }, names, all)
+    for (const width of [280, 390, 768, 1280]) {
+      await page.screen.size(width, 900, width === 390 || width === 768)
+      await page.screen.rest(60)
+      const returns = await page.screen.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
+        .filter(button => button.textContent?.trim() === "Back to the tasks")
+        .map(button => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return button.closest(".orbit-page-actions") !== null && !button.disabled && button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        }))
+      deepStrictEqual(returns, [true], `one reachable return in the header at ${width} px`)
+    }
     await page.screen.run((title: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.startsWith(title))!.setAttribute("data-try", "") }, names.parent)
     const restore = await page.screen.at("[data-try] .orbit-unfolding-action")
     await Promise.all([page.screen.click(restore), page.screen.click(restore)])

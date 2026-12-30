@@ -30,7 +30,7 @@ async function pictures() {
       const tag = [width, lang, dark ? "dark" : "light"].join("-");
       await hand.picture(tag);
       const inView = await hand.run(() => {
-        const targets = [...document.querySelectorAll<HTMLElement>(".orbit-popover button, .orbit-popover p")].filter(node => /Fri, Jan 28|1月28日 周五|^Apply$|^应用$/.test(node.innerText));
+        const targets = [...document.querySelectorAll<HTMLElement>(".orbit-popover button, .orbit-popover p")].filter(node => /Fri 28 Jan|1月28日周五|^Apply$|^应用$/.test(node.innerText));
         return targets.filter(node => {
           const r = node.getBoundingClientRect();
           return node.contains(document.elementFromPoint(r.left + 5, r.top + r.height / 2));
@@ -66,12 +66,12 @@ await walk(session, hand, "Task repeat", ready, [
     });
     await call("detail.open", { item });
     await hand.reach("the current rule", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(el => el.innerText.includes("Every working day")));
-    await hand.until("all three weekdays", () => ["Mon, Jan 10", "Tue, Jan 11", "Wed, Jan 12"].every(day => document.body.innerText.includes(day)));
+    await hand.until("all three weekdays", () => ["Mon 10 Jan", "Tue 11 Jan", "Wed 12 Jan"].every(day => document.body.innerText.includes(day)));
     await hand.run(() => new Promise<void>(done => setTimeout(done, 210)));
     await hand.picture("presets");
     await press("Custom");
     await press("Weeks");
-    await hand.until("weekly dates", shows, "Fri, Jan 28");
+    await hand.until("weekly dates", shows, "Fri 28 Jan");
     await pictures();
     await press("日期和结束");
     await hand.until("the last choice is available", shows, "按次数");

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createMemberNote } from "../../../src/contracts/board.ts";
 import { createNote, ensureFile } from "../../../src/contracts/document.ts";
-import { carryRules, checkAccess, deleteRule, listPlaces, places, protectPlace, setPriority, updateRule } from "../../../src/contracts/access.ts";
+import { carryRules, checkAccess, deleteRule, listPlaces, placeRules, places, protectPlace, setPriority, updateRule, type Touch } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { planFolder } from "../../../src/contracts/identity.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
-import { contract, implement, operation, shape, text, undo, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, operation, shape, text, undo, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { Home, home } from "./home.ts";
 
 const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
@@ -24,6 +25,27 @@ test("a member folder cannot be renamed inside a locked parent, but its complete
   const answer = one.orbit.me.may(planFolder, plan);
   assert.equal(answer.yes ? "yes" : answer.code, "locked");
   assert.equal(one.orbit.me.may(planFolder, mine).yes, true);
+});
+
+test("new notes and member boards check the new file inside Members and at the vault root", { tags: ["access.check", "document.agent-create-update", "board.visit-view"] }, async t => {
+  const targets = new Set<string>();
+  const of = contract({ id: "observer", gives: [give(placeRules, { id: "observer.paths", feature: "access.check", data: {} })] });
+  const observer: Module = { of, load: async () => ({ default: implement(of, () => ({
+    gives: { "observer.paths": (touch: Touch) => {
+      if (touch.does === "create") targets.add(touch.path);
+      return null;
+    } },
+  })) }) };
+  const one = await home({ "Members/Index.md": "# Ferry" }, { team: true, only: ["access", "document", "docmodel", "guard", "board"], more: [observer] });
+  t.after(() => one.close());
+  const member = { person: "yun", name: "小云" };
+  const note = { title: "Cafe\u0301.MD" };
+  assert.equal(one.offers(createNote, { ...note, path: "Members/" }), true);
+  assert.equal(one.offers(createNote, { ...note, path: "Members/Index.md" }), true);
+  assert.equal(one.offers(createMemberNote, { ...member, folder: "Members" }), true);
+  assert.deepEqual([...targets], ["Members/Café.md", one.orbit.me.say({ en: "Members/小云 Board.md", zh: "Members/小云的看板.md" })]);
+  assert.equal(one.offers(createNote, note), false);
+  assert.equal(one.offers(createMemberNote, member), false);
 });
 
 test("new notes ask about the destination folder, also when the caller names a note there", { tags: ["access.check", "access.explorer-changes"] }, async t => {

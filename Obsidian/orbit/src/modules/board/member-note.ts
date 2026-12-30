@@ -1,4 +1,4 @@
-import { boardLink, createMemberNote } from "../../contracts/board.ts"
+import { boardLink, createMemberNote, memberNoteTarget } from "../../contracts/board.ts"
 import { createNote } from "../../contracts/document.ts"
 import { tasks as taskRecords } from "../../contracts/task.ts"
 import { files, Refusal, type Context, type Eye, type Speaker } from "../../kernel/index.ts"
@@ -8,19 +8,6 @@ import { closed } from "../../shared/tasks.ts"
 import { linkAddress } from "../../ui/index.ts"
 
 const PROTECTED = new Set([".obsidian", ".git", ".trash", "orbit", "orbit-ob", "private", "私人", "私有"])
-
-function safeFolder(raw: string | undefined): string {
-  if (!raw || !raw.trim()) return ""
-  const parts = normalizeVaultPath(raw.trim()).split("/").filter(Boolean)
-  const out: string[] = []
-  for (const part of parts) {
-    if (part === "." || part === ".." || part.startsWith(".") || PROTECTED.has(part.toLowerCase())) {
-      throw new Refusal("not-written", createMemberNote.refuses!["not-written"]!)
-    }
-    out.push(portableFileName(part, "Members", 100))
-  }
-  return out.join("/")
-}
 
 export async function runCreateMemberNote(
   context: Pick<Context, "workspace" | "use" | "say">,
@@ -32,9 +19,10 @@ export async function runCreateMemberNote(
   }
   const person = input.person.trim()
   if (!person) throw new Refusal("missing", createMemberNote.refuses!.missing!)
-  const folder = safeFolder(input.folder)
-  const resolved = eye.nameOf(person)
-  const displayName = (input.name?.trim() || (resolved !== person ? resolved : "") || person).replace(/[\r\n]+/g, " ")
+  const { parts, folder, base, displayName } = memberNoteTarget(input, { nameOf: eye.nameOf, say: context.say, normalizeVaultPath, portableFileName })
+  if (parts.some(part => part.startsWith(".") || PROTECTED.has(part.toLowerCase()))) {
+    throw new Refusal("not-written", createMemberNote.refuses!["not-written"]!)
+  }
   const link = linkAddress(boardLink, { person }, context.workspace.name)
 
   const shown: string[] = []
@@ -61,7 +49,6 @@ export async function runCreateMemberNote(
     "",
   ]
   const markdown = lines.join("\n")
-  const base = portableFileName(context.say({ en: `${displayName} Board`, zh: `${displayName}的看板` }), context.say({ en: "Member Board", zh: "成员看板" }), 120)
   for (let i = 1; i <= 200; i += 1) {
     const title = i === 1 ? base : base + " " + i
     const may = eye.may(createMemberNote, { ...input, folder })

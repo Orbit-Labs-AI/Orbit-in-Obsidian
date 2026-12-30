@@ -2,7 +2,8 @@ import { createElement, createRef } from "preact";
 import type { StepRow } from "../../../shared/graph/map.ts";
 import type { Beside, StepRowsProps, Ties } from "../../causes.ts";
 import { component, derived, state, type Child, type State } from "../../component.ts";
-import { drawCell, entryProps, isNothing, isWords, type Cell, type Fact, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, isWords, type Cell, type Row } from "../../entries.ts";
+import { inlineFact } from "../../entry-grid.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
 import { named } from "../../named.ts";
@@ -224,10 +225,6 @@ export const StepRows = component({
       else if (event.key === "End") { event.preventDefault(); moveFocus(flatVisible, flatVisible.length - 1); }
     };
 
-    const drawFact = (fact: Fact<Row>, cell: Cell) => createElement("span", { ...ui.at("fact"), key: fact.id },
-      createElement("span", { ...ui.at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "),
-      drawCell(say, cell));
-
     const drawItem = (id: string, row: StepRow, rowIndex: number) => {
       const record = map.get(id);
       const known = record !== undefined;
@@ -243,6 +240,7 @@ export const StepRows = component({
         ? facts.map(fact => ({ fact, cell: fact.draw(record) })).filter(({ cell }) => !isNothing(cell))
         : [];
       const shownFacts = isChosen ? allFacts : allFacts.slice(-2);
+      const inline = opens && shownFacts.length === 2 && shownFacts.some(({ fact }) => fact.end);
       const stateFact = allFacts.find(({ fact }) => fact.id === "state" || fact.id === "status");
       const stateWord = stateFact
         ? textOf(stateFact.cell, say)
@@ -269,6 +267,8 @@ export const StepRows = component({
       const onItemClick = (event: MouseEvent) => {
         const current = event.currentTarget as Element;
         if (interactiveTarget(event.target, current)) return;
+        const win = current.ownerDocument.defaultView!;
+        if (inline && event.target instanceof win.Element && event.target.closest("[data-inline-facts]") && win.matchMedia("(hover: none)").matches) return onOpenClick(event);
         const selected = ui.ground.win.peek().getSelection()?.toString();
         if (selected && selected.length > 0) return;
         focusId.value = id;
@@ -335,7 +335,7 @@ export const StepRows = component({
         itemSign && createElement("span", ui.at("sign"), itemSign),
         createElement("div", ui.at("title"), openEl)),
       !isNothing(belongsCell) && createElement("div", ui.at("belongs"), drawCell(say, belongsCell!)),
-      shownFacts.length > 0 && createElement("div", ui.at("facts"), shownFacts.map(({ fact, cell }) => drawFact(fact, cell))),
+      shownFacts.length > 0 && createElement("div", { ...ui.at("facts"), "data-inline-facts": inline ? "" : undefined }, shownFacts.map(({ fact, cell }) => inlineFact(ui.at, say, fact, cell, fact.end))),
       !isNothing(moreCell) && createElement("div", ui.at("more-text"), drawCell(say, moreCell!)),
       hasTiesBar && createElement("div", { ...ui.at("ties"), onClick: (event: MouseEvent) => event.stopPropagation() },
         isChosen && chooseFor.value && createElement(Button, {

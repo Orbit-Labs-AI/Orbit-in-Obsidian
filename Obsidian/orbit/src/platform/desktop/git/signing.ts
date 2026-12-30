@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gitLogin, type SignerLedger, type SigningCommit } from "../../../contracts/guard-team.ts";
+import { emptyLegacyRoster } from "../../../shared/old-roster.ts";
 import { oid, pathOf } from "./format.ts";
 import { objects } from "./objects.ts";
 import { GitError, type GitProcess } from "./process.ts";
@@ -10,6 +11,8 @@ const sshConfig = ["-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen"];
 const batchSize = 128;
 export const ROSTER_LOG_PATTERN = '(^|[^\\\\])"in"[[:space:]]*:[[:space:]]*"guard\\.maintainers"';
 export const ROSTER_SEARCH_TIMEOUT = 15_000;
+const rosterLogs = [":(icase,literal)Orbit-Ob/log/", ":(icase,literal)Orbit/log/"];
+const foundingPattern = '(^|[^\\\\])"op"[[:space:]]*:[[:space:]]*"guard\\.begin-team"';
 
 export async function hasRosterInLogHistory(
   git: GitProcess,
@@ -21,7 +24,7 @@ export async function hasRosterInLogHistory(
     "log", "--all", ...(options.reflog === false ? [] : ["--reflog"]), "--full-history",
     "-m", "--text", "--no-ext-diff", "--no-textconv", "-1", "--format=%H",
     "-G", ROSTER_LOG_PATTERN,
-    "--", ":(icase,literal)Orbit-Ob/log/", ":(icase,literal)Orbit/log/",
+    "--", ...rosterLogs,
   ];
   const hit = await git.text(args, { signal, timeout, ...(options.env && { env: options.env }) });
   return hit.length > 0;
@@ -134,6 +137,24 @@ export class GitSigning {
     }
   }
 
+  // Follow the receiving branch: a list on a side branch counts from the merge, not its author's clock.
+  // This only closes legacy discovery. The store must still verify the founding act.
+  async #foundedBeforeList(head: string, commits: ReadonlyMap<string, SigningCommit>, rosters: ReadonlyMap<string, string | null>, signal: AbortSignal) {
+    const listed = new Set<string>();
+    for (const { id, parents } of commits.values()) {
+      const raw = rosters.get(id);
+      if (parents.some(parent => listed.has(parent)) || raw != null && !emptyLegacyRoster(raw)) listed.add(id);
+    }
+    let before: string | undefined = head;
+    while (before && listed.has(before)) before = commits.get(before)?.parents[0];
+    if (!before || before === head) return false;
+    const founding = await this.#git.text([
+      "log", "--first-parent", "--diff-merges=first-parent", "-1", "--format=%H",
+      "--text", "--no-ext-diff", "--no-textconv", "-G", foundingPattern, before, "--", ...rosterLogs,
+    ], { signal, timeout: ROSTER_SEARCH_TIMEOUT });
+    return !!founding;
+  }
+
   async ledger(head: string, signal: AbortSignal): Promise<SignerLedger> {
     const history = await this.#git.text(["log", "--topo-order", "--reverse", "--format=%H%x00%P%x00%ae%x00%at", oid(head, this.#format), "--"], { signal });
     const order: SigningCommit[] = history.split("\n").map(row => {
@@ -161,6 +182,7 @@ export class GitSigning {
       return result;
     };
     const [signers, rosters] = await Promise.all([versions("Tools/obsidian/allowed_signers"), versions("Tools/obsidian/sync.json")]);
+    if (rosters.size && await this.#foundedBeforeList(head, byId, rosters, signal)) rosters.clear();
     return { head, order, signers, rosters, verify: (ids, keys) => this.verify(ids, keys, signal) };
   }
 

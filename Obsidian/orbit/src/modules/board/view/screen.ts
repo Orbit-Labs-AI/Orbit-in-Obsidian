@@ -1,5 +1,6 @@
 import { kinds, layouts, refreshBoard, type BoardView, type KindData } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
+import { dateWords } from "../../../shared/day.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type State, type Surface, type Words,
@@ -130,7 +131,7 @@ const BoardPage = component({
     const guests = (board.guests.value ?? []).filter(({ data }) => !data.level || data.layout === board.layout.value).map(({ data }) => [data.layout, data.name] as const)
     return [...Object.entries(layouts), ...guests].map(([id, name]) => ({ id, label: pair(name), icon: SIGNS[id] ?? "workflow" }))
   })
-  const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
+  const date = derived(() => dateWords(board.today.value, { withWeekday: true, year: false }))
   return () => {
     if (board.trash.value) return h(Page, { title: trashWords.title, act: { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }, foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0

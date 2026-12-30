@@ -41,6 +41,8 @@ const checks: readonly Check[] = [
     ["contract:card.look"]],
   ["test/modules/cite/cite.app.check.ts", null,
     ["contract:cite.reference"]],
+  ["test/modules/compose/move.app.check.ts", null,
+    ["contract:compose.original"]],
   ["test/modules/flow/pi-dialog.test.ts", "flow automation dialog refuses a Pi sign-in with one bilingual sentence and blocks Turn on",
     ["contract:flow.automation-dialog"]],
   ["test/modules/genui/hand.app.check.ts", null,
