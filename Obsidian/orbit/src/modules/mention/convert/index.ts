@@ -22,7 +22,7 @@ function refuse(reason: "other-person" | "not-found" | "changed" | "duplicate"):
 
 export function conversion(context: Context, places?: Places): Ops {
   let read: Anchors | undefined;
-  context.items(anchors, ([item]) => { read = item?.code; });
+  context.defer(context.items(anchors, ([item]) => { read = item?.code; }));
   return {
     openConvert(input) { return context.use(screens).open(convertDialog, input); },
     convertMention: {
