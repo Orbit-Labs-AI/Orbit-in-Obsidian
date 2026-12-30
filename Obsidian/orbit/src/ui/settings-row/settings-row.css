@@ -618,6 +618,10 @@
     line-height: 1.6;
   }
 
+  .orbit-setting-sheet > .orbit-button {
+    justify-self: start;
+  }
+
   .orbit-setting-sheet-act {
     position: sticky;
     inset-block-end: calc(-1 * var(--orbit-foot, 0px));
@@ -630,6 +634,10 @@
     margin-block-start: 10px;
     padding-block: 10px 6px;
     background: var(--orbit-ground);
+  }
+
+  .orbit-dialog[data-page] .orbit-setting-sheet-act > .orbit-button[data-tone="main"] {
+    flex: 1 1 auto;
   }
 
   .orbit-setting-find,
