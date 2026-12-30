@@ -27,20 +27,22 @@ const isLook = (value: unknown): value is Look => typeof value === "object" && v
 const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 18, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
 const WORDS = entryWords;
 
+type DenseHow = EntryLayout & { readonly finger: boolean; readonly opens: boolean };
+
 /** What stands in a row. It reads the language, so it is drawn again only when that or one of its properties is another. */
-function Cells({ line, chosen, asked, how, doing }: EntryCells<EntryLayout>) {
+function Cells({ line, chosen, asked, how, doing }: EntryCells<DenseHow>) {
   const { at } = doing, language = doing.language.value, say = (words: Words) => inLanguage(words, language), { kind, row } = line;
   const title = (words: unknown[], extra?: Child) => createElement("div", { ...stemming(at("title"), "orbit-stem"), role: "gridcell" }, stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign }), createElement("span", at("words"), ...words as Child[]), extra);
   if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), groupCount(line, say))], doing.heading(line));
   if (kind === "rest") return title([say(fill(line.said ?? WORDS.rest, { count: line.count }))]);
-  const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
+  const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions, shows = Boolean(how.actions) && !(how.finger && how.opens);
   return [
     title(
       [...entryName(row, how, say, doing.host), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
       !isNothing(belongs) && createElement("span", at("belongs"), drawCell(say, belongs)),
     ),
     how.facts.map(fact => factCell(at, fact, drawCell(say, fact.draw(row)))),
-    how.actions && createElement("div", { ...at("actions"), role: "gridcell" },
+    shows && createElement("div", { ...at("actions"), role: "gridcell" },
       only && (actions.length === 1 ? entryAction(only) : moreActions(doing, line, asked))),
   ];
 }
@@ -75,7 +77,8 @@ const DenseTable = component({
   const column = state(0), place = state<number | null>(null), held = state(0);
   const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
   const needs = needing(ui, dense, em, () => facts.peek(), 1.2);
-  const space = derived(() => room.value - (outer.value.actions ? HIGH : 0));
+  const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
+  const space = derived(() => room.value - (outer.value.actions && !(finger.value && outer.value.onOpen) ? HIGH : 0));
   /** Until a person sets a width, the columns share the place; from then on each keeps its own. */
   const shared = derived(() => shares(facts.value.map(fact => {
     const own = look.value.widths[fact.id], need = own === undefined ? needs.widthOf(fact) : own / TEXT_PX;
@@ -87,7 +90,7 @@ const DenseTable = component({
     guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { steps } = set;
-  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen, formatted } = outer.value; return { name, title, sign, after, belongs, unread, actions, formatted, facts: facts.value, picks: chosen !== undefined }; });
+  const how = steady<DenseHow>(() => { const { name, title, sign, after, belongs, unread, actions, chosen, formatted, onOpen } = outer.value; return { name, title, sign, after, belongs, unread, actions, formatted, facts: facts.value, picks: chosen !== undefined, finger: finger.value, opens: onOpen !== undefined }; });
   const grid = entryGrid(set, at, host.language, how, Cells, false);
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });
@@ -190,7 +193,7 @@ const DenseTable = component({
   });
 
   return () => {
-    const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value;
+    const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value, shows = Boolean(actions) && !(how.value.finger && how.value.opens);
     const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
     return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, picked: (chosen?.value.size ?? 0) > 0, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
@@ -198,7 +201,7 @@ const DenseTable = component({
       before,
       createElement("div", {
         ...at("view"), ref: view, role: "treegrid", "aria-labelledby": idOfUi("label"), "aria-rowcount": list_.length + 1, "aria-colcount": names.length, "aria-multiselectable": chosen ? true : undefined,
-        style: { maxBlockSize: high.value ? `${high.value}px` : null, "--orbit-columns": [`calc(${width}em + var(--orbit-gutter))`, ...[...own.map(widthOf), ...actions ? [HIGH] : []].map(one => `${one}em`)].join(" ") },
+        style: { maxBlockSize: high.value ? `${high.value}px` : null, "--orbit-columns": [`calc(${width}em + var(--orbit-gutter))`, ...[...own.map(widthOf), ...shows ? [HIGH] : []].map(one => `${one}em`)].join(" ") },
         ...set.on, onKeyDown, onScroll: sides,
       },
       createElement("div", { ...at("head"), ref: head, role: "row", "aria-rowindex": 1 },

@@ -87,7 +87,11 @@ try {
     button?.click();
     return !!button;
   }, [label], { timeout: 8000, interval: 100, label });
-  const close = () => press("^(Close|关闭)$");
+  const close = () => host.waitFor(() => {
+    const button = document.querySelector<HTMLElement>(".orbit-dialog .orbit-dialog-controls > button:last-child");
+    button?.click();
+    return !!button;
+  }, [], { timeout: 8000, interval: 100, label: "close" });
   const proof = () => host.eval(() => {
     const orbit = (window as any).app.plugins.plugins.orbit;
     const yes = () => true;

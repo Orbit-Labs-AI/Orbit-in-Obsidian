@@ -28,7 +28,7 @@ When you save a view in a team workspace, check **Show it to everybody in the te
 
 ## Know who may change a task
 
-Under **Advanced** on a task, set **Permission** to the whole team (**The whole team**), participants only, or the asker only. **Can edit** lists extra people who may edit when permission is limited to participants. Orbit checks current editing rights before saving changes, undo, redo, or conflict choices.
+Under **Advanced settings** on a task, set **Permission** to the whole team (**The whole team**), participants only, or the asker only. **Can edit** lists extra people who may edit when permission is limited to participants. Orbit checks current editing rights before saving changes, undo, redo, or conflict choices.
 
 If a task belongs to a note, you must also be able to edit that note. Moving it to another note checks both locations. Attaching a note as a reference does not make it the task’s home. A maintainer can manage a restricted task, and the history names the person who made the change.
 
@@ -39,3 +39,13 @@ When you create a project, you become its **Lead**. The lead and maintainers can
 If you hand over a project you created, you can still edit, archive or unarchive it. If it has no lead, anyone on the team can do those three things. Only a maintainer can then name a lead, change members, delete the project or restore it from the trash. Being listed as a project member grants no management rights.
 
 In a team, only maintainers can link folders or add, remove or reorder GitHub repositories.
+
+## Pass a project gate
+
+Only a maintainer writes flow templates. The project lead or a maintainer binds a template to a project or explicitly upgrades its bound version. Steps run in order or side by side: parallel seats in one stage are matched together, so one person cannot fill two parallel seats alone. Separation of duties counts whoever did the work across every guarded action in the template. Sending a step back starts a new approval round for that step and every later step; approving or sending back a step whose earlier steps are not done is refused.
+
+A template also guards note publishing when it names that action. Tasks finished directly or created as done subtasks, archived projects and notes matched by folder or listed file must pass the bound gate. Switching off the flow module hides its pages without opening a project gate that was set, and folder or file matching works whatever letter case or leading slash a path has.
+
+Only the person in the window may approve a step or grant an exception; agents are always refused. The emergency person named in a template may grant one time-limited exception with a required reason, an expiry and an automatic follow-up task. A template with any human-only step or any step decided by a review or decision can never be waived, even by an earlier exception kept after an upgrade. Open data conflicts on the project, its tasks, its flow records, its reviews or its decisions (including files linked to a decision), and open decision objections, stop both granting and using an exception.
+
+Project leads and maintainers declare automatic rules. A rule fires only while its setter still has lead or maintainer rights and has not left the team. Notices and rule switch-offs are recorded only by the rules themselves: an agent, a non-lead or a maintainer cannot write them directly. A rule switches itself off with a notice after three steps in a chain, and disabled rules never post deadline reminders. A deadline only reminds and never approves.

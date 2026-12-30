@@ -74,7 +74,7 @@ export type KindReason =
   | { readonly by: "parent"; readonly parentPath: string }
   | { readonly by: "none" };
 
-export type HiddenBy = "shown" | "extension" | "dot-protected" | "dot-off" | "dot-rule" | "collapsed-kind";
+export type HiddenBy = "shown" | "extension" | "dot-protected" | "dot-off" | "dot-rule" | "records-off" | "collapsed-kind";
 
 export interface PathInspection {
   readonly path: string;
@@ -339,7 +339,7 @@ export const inspectPath = operation({
     kind: orNull(kindType),
     pane: paneIdText,
     visible: flag(),
-    hiddenBy: one(["shown", "extension", "dot-protected", "dot-off", "dot-rule", "collapsed-kind"]),
+    hiddenBy: one(["shown", "extension", "dot-protected", "dot-off", "dot-rule", "records-off", "collapsed-kind"]),
     summary: text(400),
   }),
 });
@@ -399,7 +399,7 @@ export const moveDeviceRulesToVault = operation({
 });
 
 export const openFolderPicker = operation({
-  id: "split.open-folder-picker", feature: "split.move-to-folder", does: "read", agent: "may",
+  id: "split.open-folder-picker", feature: "split.move-to-folder", does: "read", agent: "may", opens: "page",
   name: { zh: "移动到文件夹…", en: "Move to a folder…" },
   what: { zh: "打开文件夹选择器，将所选文件或文件夹移到目标文件夹。", en: "Opens the folder picker to move the chosen files or folders into a destination folder." },
   input: shape({ path: maybe(pathText), paths: maybe(list(pathText, 10_000)) }), output: shape({ opened: flag() }),
@@ -434,7 +434,7 @@ export const openAgent = operation({
 });
 
 export const openHistory = operation({
-  id: "split.open-history", feature: "split.section-history", does: "read", agent: "may",
+  id: "split.open-history", feature: "split.section-history", does: "read", agent: "may", opens: "page",
   name: { zh: "打开分区操作历史", en: "Open file section history" },
   what: { zh: "打开分区操作历史与本机快照弹窗。", en: "Opens the Section History and snapshots dialog." },
   input: emptyInput,
@@ -813,6 +813,22 @@ export const settingShowHidden = setting({
   replaces: fromBoth("showHidden", oldFlag),
 });
 
+export const settingShowRecords = setting({
+  id: "split.show-records", feature: "split.hidden-items", agent: "may",
+  type: flag(), normal: false, for: "device", level: "advanced",
+  at: "files/file-list-more", order: 25,
+  name: { zh: "显示 Orbit 记录文件夹", en: "Show Orbit's folder of records" },
+  what: { zh: "任务、评论、决策和设置保存在 Orbit-Ob 文件夹中，由 Orbit 读写，请勿手动修改。", en: "Tasks, comments, decisions and settings are kept in the folder Orbit-Ob. Orbit reads and writes them; please don't change them by hand." },
+  says: {
+    on: { zh: "这台设备的文件列表{显示} Orbit 的记录文件夹。", en: "On this device, the file list {shows} Orbit's folder of records." },
+    off: { zh: "这台设备的文件列表{不显示} Orbit 的记录文件夹。", en: "On this device, the file list {hides} Orbit's folder of records." },
+  },
+  words: [
+    { zh: "记录文件夹 Orbit 隐藏 显示 文件列表", en: "records folder Orbit-Ob hide show file list" },
+    { zh: "文件列表里出现 Orbit 记录文件夹", en: "Orbit-Ob folder shows in file list" },
+  ],
+});
+
 export const dialogHistory = dialog({
   id: "split.history-dialog", feature: "split.section-history",
   name: { zh: "分区操作历史", en: "File section history" },
@@ -821,7 +837,7 @@ export const dialogHistory = dialog({
 
 export const KIND_ICONS: Readonly<Record<AgentItemKind, string>> = { record: "scroll-text", audit: "bot-message-square" };
 const kindMenu = (id: string, kind: string, order: number, icon: string, zh: string, en: string) => way("menu", markKind, {
-  id, at: ["file", "folder", "files-multi"], group: "change", order, icon, name: { zh, en },
+  id, at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order, icon, name: { zh, en },
   input: { kind, marked: true },
 });
 
@@ -843,7 +859,7 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
   const logs = kind === "record";
   return way("menu", toggleKindVisibility, {
     id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
-    at: "folder", group: "open", order: logs ? 22 : 23, icon: KIND_ICONS[kind],
+    at: "folder", group: "open", menuGroup: 1, order: logs ? 22 : 23, icon: KIND_ICONS[kind],
     name: {
       zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
       en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
@@ -854,14 +870,14 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
-  at: ["file", "folder", "files-multi"], group: "change", order: 42, icon: "bot",
+  at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order: 42, icon: "bot",
   name: { zh: "切换到 Agent 分区", en: "Switch to Agent file section" },
   input: { section: "agent" },
 });
 
 export const menuSwitchHuman = way("menu", switchSection, {
   id: "split.menu-switch-human",
-  at: ["file", "folder", "files-multi"], group: "change", order: 43, icon: "user",
+  at: ["file", "folder", "files-multi"], group: "change", menuGroup: 4, order: 43, icon: "user",
   name: { zh: "切换到人工分区", en: "Switch to Human file section" },
   input: { section: "human" },
 });
@@ -902,6 +918,7 @@ export const revealFile = operation({
   input: shape({ path: pathText }),
   output: shape({ pane: orNull(paneIdText), why: orNull(one({
     hidden: { zh: "它是隐藏文件，列表现在不显示这类文件。", en: "It is a hidden file, and the list doesn't show those now." },
+    records: { zh: "记录文件夹已隐藏，列表现在不显示它。", en: "The records folder is hidden, so the list doesn't show it now." },
     extension: { zh: "列表设为不显示这种文件。", en: "The list is set to leave out files of this type." },
     missing: { zh: "找不到这个文件。", en: "There is no such file." },
   })) }),
@@ -1037,7 +1054,7 @@ export const splitModule = contract({
   signals: [splitChangedSignal],
   settings: [
     settingDefaultMoveScope, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
-    settingKeepHistory, settingLayout, settingMemberFolders, settingNewestFirst, settingSectionProperty, settingShowHidden,
+    settingKeepHistory, settingLayout, settingMemberFolders, settingNewestFirst, settingSectionProperty, settingShowHidden, settingShowRecords,
   ],
   properties: [workspaceProperty],
   gives: [
@@ -1051,7 +1068,7 @@ export const splitModule = contract({
     kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     way("menu", openFolderPicker, {
-      id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input",
+      id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input", direct: true, menuOrder: 50,
       name: { zh: "移动到文件夹…", en: "Move to a folder…" },
     }),
     menuNewFolder,

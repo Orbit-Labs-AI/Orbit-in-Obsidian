@@ -289,4 +289,49 @@ export const actions: readonly Proof[] = [
       [language, "Escape", null, "the action"],
     ]));
   } },
+  { name: "a SettingSheet keeps a direct button at the left edge and stretches its main act across a phone dialog", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.rest(60);
+    await screen.run(() => {
+      Object.assign(orbit.host.hands, { value: { form: "phone", keyboard: "screen" } });
+      orbit.stand("sheet-owner", () => null);
+      orbit.openDialog(orbit.grounds.get("sheet-owner")!, orbit.lives.get("sheet-owner")!, {
+        title: ["连接", "Connect"], key: "sheet:probe", start: {},
+        draw: () => orbit.h(orbit.SettingSheet, { act: orbit.h(orbit.Button, { label: ["保存", "Save"], tone: "main", onPress: () => {} }) },
+          orbit.h(orbit.Button, { label: ["刷新", "Refresh"], onPress: () => {} }),
+          orbit.sentence(["说明", "Explanation"], {})),
+      });
+    });
+    await screen.rest(90);
+    const seen = await screen.run(() => {
+      const sheet = document.querySelector<HTMLElement>(".orbit-dialog .orbit-setting-sheet")!;
+      const direct = sheet.querySelector<HTMLElement>(":scope > .orbit-button")!, words = direct.querySelector<HTMLElement>(".orbit-button-words")!;
+      const act = sheet.querySelector<HTMLElement>(".orbit-setting-sheet-act")!, main = act.querySelector<HTMLElement>('[data-tone="main"]')!;
+      const s = sheet.getBoundingClientRect(), d = direct.getBoundingClientRect(), w = words.getBoundingClientRect(), a = act.getBoundingClientRect(), m = main.getBoundingClientRect();
+      return { page: Boolean(document.querySelector(".orbit-dialog[data-page]")), wordLeft: Math.round(w.left - s.left), directWidth: Math.round(d.width), sheetWidth: Math.round(s.width), mainWidth: Math.round(m.width), actWidth: Math.round(a.width) };
+    });
+    assert.ok(seen.page, "a phone dialog takes the page");
+    assert.ok(Math.abs(seen.wordLeft) <= 1 && seen.directWidth < seen.sheetWidth / 2, JSON.stringify(seen));
+    assert.ok(Math.abs(seen.mainWidth - seen.actWidth) <= 1, JSON.stringify(seen));
+    await screen.key("Escape");
+  } },
+  { name: "a module's scoped rule sets the sentence's least width on a row with an end button", async run({ screen }) {
+    const seen = await screen.run(() => {
+      const { createElement: e, ActionRow, Button, sentence } = orbit;
+      const sheet = document.createElement("style");
+      sheet.id = "probe-scope";
+      sheet.textContent = "@layer orbit.parts { .orbit-scope .orbit-action-row > .orbit-sentence-pattern { min-inline-size: 0; } }";
+      document.head.append(sheet);
+      try {
+        const row = (label: readonly [string, string]) => e(ActionRow, { label, end: e(Button, { label: ["保存", "Save"], onPress: () => {} }) }, sentence(["定稿第三章", "Final chapter"], {}));
+        orbit.stand("scope-row", () => e("div", { class: "orbit orbit-scope", style: "display:block" }, row(["操作", "Actions"])), "width:360px;padding:20px");
+        orbit.stand("plain-row", () => row(["操作", "Actions"]), "width:360px;padding:20px");
+        return {
+          scoped: getComputedStyle(document.querySelector("#scope-row .orbit-sentence-pattern")!).minInlineSize,
+          plain: getComputedStyle(document.querySelector("#plain-row .orbit-sentence-pattern")!).minInlineSize,
+        };
+      } finally { sheet.remove(); }
+    });
+    assert.deepEqual(seen, { scoped: "0px", plain: "50%" });
+  } },
 ];

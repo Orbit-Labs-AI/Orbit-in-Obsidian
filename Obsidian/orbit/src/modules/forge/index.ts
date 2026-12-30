@@ -106,7 +106,7 @@ export default implement(forgeModule, ctx => {
         if (eye.by.person !== ctx.me) {
           return { status: "signed-out" as const, retryAt: null, attempts: 0, guidance: { zh: "只有当前用户可以查看或重试 GitHub 连接。", en: "Only the current user can inspect or retry the GitHub connection." } };
         }
-        return session.retryStatus(!!now);
+        return session.retryStatus(!!now && !eye.by.agent);
       },
       memberScope(_, eye) {
         if (eye.by.person !== ctx.me) return { isolated: false, storageKey: "", connected: false, copyCount: 0 };

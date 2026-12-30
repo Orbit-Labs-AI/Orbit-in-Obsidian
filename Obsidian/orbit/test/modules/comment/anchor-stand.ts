@@ -43,7 +43,8 @@ export const anchorStand: Module = {
       followAnchor: anchorMoves().write,
       setSeen: () => {},
       setStep: () => {},
+      scrubSeen: () => ({ removed: 0 }),
     },
-    gives: { "anchor.anchors": engine, "anchor.old-passages": oldPassages(context) },
+    gives: { "anchor.anchors": engine, "anchor.old-passages": oldPassages(context), "anchor.erase-copies": { scrub: async () => ({ scrubbed: 0 }) } },
   })) }),
 };

@@ -1,10 +1,18 @@
 import type { Why } from "../../contracts/agent.ts";
-import { crewLimits, type CostRecord, type ProgramKind, type ProgramModel } from "../../contracts/crew.ts";
+import { crewLimits, type CostRecord, type PiErrand, type PiTools, type ProgramKind, type ProgramModel } from "../../contracts/crew.ts";
 import type { ProcessHandle, ProcessOpenCommand } from "../../contracts/services.ts";
 import type { Door } from "./orbit-bridge.ts";
 
-/** `model` and `thinking` are null where the program follows its own settings. `door`: the way into Orbit that was opened for this run alone. */
-export interface Launch { readonly kind: ProgramKind; readonly executable: string; readonly folder?: string; readonly model: string | null; readonly thinking: string | null; readonly door?: Door | undefined }
+/** `model` and `thinking` are null where the program follows its own settings. `door`: the way into Orbit that was opened for this run alone. `voice`: who answers, where it isn't the program itself; its tools come back over the line. */
+export interface Launch {
+  readonly kind: ProgramKind;
+  readonly executable: string;
+  readonly folder?: string;
+  readonly model: string | null;
+  readonly thinking: string | null;
+  readonly door?: Door | undefined;
+  readonly voice?: { readonly says: string; readonly tools: PiTools | null };
+}
 
 /** `offers`: the models that the program names itself, for the next question. `text` is the whole answer as far as it has come. `answered` and `failed` are the last word, whatever the process does afterwards. */
 export type Said =
@@ -15,7 +23,7 @@ export type Said =
   | { readonly kind: "failed"; readonly why: Why };
 
 /** Asked when the program is ready to take the question, so that nothing leaves that was withdrawn while it started. */
-export type Question = () => Promise<{ readonly text: string } | { readonly why: Why }>;
+export type Question = PiErrand["question"];
 
 /** How Orbit talks with one kind of program. Nothing the person wrote stands in the command, where other programs could read it. */
 export interface Harness {
@@ -51,6 +59,8 @@ const notSignedIn = /\bnot logged in\b|\bno api key found\b/i;
 export const isSignedOut = (said: string): boolean => notSignedIn.test(said);
 
 export class TooMuch extends Error {}
+/** A program repeats what it was given in its records, pictures too, and that is no part of its answer. */
+const ECHOES = 6;
 
 function parsed(line: string): Fields | null {
   if (!line.startsWith("{")) return null;
@@ -61,6 +71,7 @@ function parsed(line: string): Fields | null {
 export class Line {
   readonly #handle: ProcessHandle;
   readonly #stop = new AbortController();
+  #given = 0;
   /** What the program is told when it is ended in the middle, so that it also stops what it has under way with its provider. */
   farewell: readonly Fields[] = [];
 
@@ -87,7 +98,10 @@ export class Line {
     if (!folder) throw new Error("A program runs in a folder of its own");
     return folder;
   }
-  send(text: string): Promise<void> { return this.#handle.write(text); }
+  send(text: string): Promise<void> {
+    this.#given += text.length;
+    return this.#handle.write(text);
+  }
   tell(message: Fields): Promise<void> { return this.send(`${JSON.stringify(message)}\n`); }
   async endInput(): Promise<void> { await this.#handle.closeInput?.(); }
   close(): void { this.#stop.abort(); }
@@ -96,7 +110,7 @@ export class Line {
     const decoder = new TextDecoder();
     let rest = "", bytes = 0;
     for await (const chunk of this.#handle.out) {
-      if ((bytes += chunk.byteLength) > crewLimits.maxOutputBytes) throw new TooMuch();
+      if ((bytes += chunk.byteLength) > crewLimits.maxOutputBytes + ECHOES * this.#given) throw new TooMuch();
       const more = decoder.decode(chunk, { stream: true });
       if (!more.includes("\n")) { rest += more; continue; }
       const lines = (rest + more).split("\n");

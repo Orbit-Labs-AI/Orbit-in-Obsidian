@@ -1,4 +1,5 @@
 // The export dialog in the real Obsidian, by real clicks: node test/modules/export/dialog.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,7 +8,8 @@ import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 import { pressMenuEntry } from "./helpers/menu-entry.ts";
 
-const [shots] = process.argv.slice(2);
+const MOD = process.platform === "darwin" ? 4 : 2;
+const { shots } = appCheckArgs();
 const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n\`\`\`mermaid\nflowchart LR\n  A[查潮位] --> B[进港]:::ok\n\`\`\`\n\n\`\`\`heatmap\ntitle: 一周的船\ncolumns [周一, 周二]\nrow 东侧 [2, 9]\n\`\`\`\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
 const session = await openOrbitApp({ name: "export-dialog", deadlineMs: 170_000, seedFiles: { "Harbour.md": guide, "Rules.md": "# Rules\n", "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "")), out = join(session.vault, "..", "exported");
@@ -97,7 +99,7 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
     await hand.until("both diagrams stand in the sheet", () => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].filter(one => one.naturalWidth > 200).length === 2);
     await hand.picture("3-word-en");
-    await hand.key("Enter", "Enter", 13, 4);
+    await hand.key("Enter", "Enter", 13, MOD);
     await gone();
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(join(out, "Harbour.docx")))), text = collectText(xml.get("word/document.xml")!);
     assert.deepEqual(errors, []);
@@ -177,7 +179,7 @@ await walk(session, hand, "export-dialog", ready, [
     await gone();
   }],
   ["on a phone without printing, Word saves in the vault", async () => {
-    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await new Promise(done => setTimeout(done, 2500));
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
@@ -187,6 +189,22 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
+    const geometry = await hand.run(() => {
+      const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), wrong: string[] = [];
+      const bar = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row:has(.orbit-picker-trigger)");
+      if (!bar) wrong.push("no narrow format bar");
+      else {
+        if (bar.scrollWidth > bar.clientWidth + 1) wrong.push("bar overflows horizontally");
+        for (const el of [bar, ...bar.querySelectorAll<HTMLElement>(".orbit-segmented-option, .orbit-picker-trigger, .orbit-picker-val")]) {
+          const rect = el.getBoundingClientRect(), range = document.createRange();
+          range.selectNodeContents(el);
+          if (!rect.width || rect.left < frame.left - 1 || rect.right > frame.right + 1 || rect.left < -1 || rect.right > innerWidth + 1) wrong.push("outside dialog/viewport: " + el.className);
+          if (el.scrollWidth > el.clientWidth + 1 || range.getBoundingClientRect().right > rect.right + 1) wrong.push("text clipped: " + el.className + " " + el.textContent);
+        }
+      }
+      return wrong;
+    });
+    assert.deepEqual(geometry, [], "format controls fit at 390x844 in real Obsidian");
     await hand.press("options", "选项");
     await says("保存在这个仓库里");
     if (!await hand.run(() => (window as any).app.plugins.plugins.orbit.exportModule.canPrint)) await says("1.16");

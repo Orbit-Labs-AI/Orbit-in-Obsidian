@@ -1,3 +1,5 @@
+// Sync in the real Obsidian: node test/modules/sync/sync.app.check.ts [alone|shared|deletions|own] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -8,7 +10,8 @@ import { promisify } from "node:util";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 
-const [shots, language = "en", part = "alone"] = process.argv.slice(2), zh = language === "zh", run = promisify(execFile);
+export const appParts = ["alone", "shared", "deletions", "own"] as const;
+const { part, shots } = appCheckArgs(appParts), language: string = "en", zh = language === "zh", run = promisify(execFile);
 const say = (chinese: string, english: string) => zh ? chinese : english;
 const env = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
 const git = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env, timeout: 15_000 })).stdout.trim();

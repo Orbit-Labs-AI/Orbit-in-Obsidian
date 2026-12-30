@@ -37,6 +37,8 @@ export function formatLine(line: Line | undefined, language: "zh" | "en"): strin
 
 const readOnly = { yes: false, code: "read-only", says: { zh: "读取条目时不能执行操作。", en: "An item snapshot cannot run an action." } } as const;
 
+const SNAPSHOT_WAIT_MS = 200;
+
 function mayOf(eye: Look): Stay["may"] | undefined {
   return "may" in eye && typeof eye.may === "function" ? eye.may.bind(eye) : undefined;
 }
@@ -108,6 +110,7 @@ export class KnownItems {
   #linkedKinds: readonly Item<LinkedKind, LinkedCode>[] = [];
   #blocks: readonly Item<KindData, KindCode>[] = [];
   #disposed = false;
+  #waitSeq = 0;
 
   constructor(context: Context) {
     this.#context = context;
@@ -250,19 +253,42 @@ export class KnownItems {
     }
 
     let now: LinkedNow | undefined;
-    const first = (value: LinkedNow) => { now ??= value; };
+    const arrived = Promise.withResolvers<void>();
+    const first = (value: LinkedNow) => {
+      if (now) return;
+      now = value;
+      arrived.resolve();
+    };
     let stop: Stop | undefined;
+    const wait = new AbortController();
     try {
       stop = provider.type === "detail"
         ? provider.code.watch(item, stay, value => first(itemNowToLinked(value, allowPrivate)))
         : provider.code.watch(item, stay, first);
-      if (!now) await Promise.resolve();
+      if (!now) await Promise.race([arrived.promise, this.#wait(SNAPSHOT_WAIT_MS, AbortSignal.any([stay.signal, wait.signal]))]);
     } catch {
       first({ is: "unknown" });
     } finally {
+      wait.abort();
       stop?.();
     }
     return this.describe(item, now ?? { is: "unknown" });
+  }
+
+  #wait(ms: number, signal: AbortSignal): Promise<void> {
+    const key = `embed.snapshot:${++this.#waitSeq}`;
+    const done = Promise.withResolvers<void>();
+    const finish = () => {
+      this.#context.work.forget(key);
+      done.resolve();
+    };
+    if (signal.aborted) finish();
+    else {
+      const link = AbortSignal.any([signal]);
+      link.onabort = finish;
+      this.#context.work.after(ms, key, finish);
+    }
+    return done.promise;
   }
 
   watch(item: Key, stay: Stay, show: (now: LinkedNow) => void): Stop {

@@ -73,9 +73,11 @@ test("the comment and passage counts share one line, while Resolve stays below R
   const about = head.querySelector(".orbit-thread-about")!;
   assert.match(about.textContent!, /^1 comment · /);
   assert.equal(about.querySelector(".orbit-disclosure-word")?.textContent?.trim(), "2 passages");
-  const back = head.querySelector(".orbit-thread-head-tools button")!;
-  assert.match(back.textContent!, /All threads/);
-  assert.equal(back.getAttribute("data-words"), "unfold");
+  assert.equal(head.querySelector(".orbit-thread-head-tools button"), null, "no back sign beside the facts line");
+  await h.view.openFoot();
+  const footItems = [...h.view.el.ownerDocument.querySelectorAll('[role="menuitem"]')].map(one => one.textContent?.trim());
+  assert.ok(footItems.includes("All threads"), "All threads stands in the foot menu: " + footItems.join(", "));
+  await h.view.openFoot();
   assert.equal(h.view.all(".orbit-thread-passage").length, 0);
   await h.view.press("2 passages");
   assert.equal(h.view.all(".orbit-thread[data-pointed] .orbit-thread-passage").length, 2);
@@ -252,7 +254,7 @@ test("a comparison begins folded after leaving the thread and coming back", { ta
   assert.equal(more(), 0, "a story begins folded");
   await h.view.press(story);
   assert.equal(more(), 1, "one press opens it");
-  await h.view.press("All threads");
+  await h.view.back();
   assert.match(h.view.text(), /Is 40 right\?/);
   h.view.row(h.thread).click();
   await h.settle();

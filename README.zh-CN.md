@@ -75,7 +75,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。如果在电脑上用 Pi 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，AlphainO 也能用它回答。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
+搜索既看字面，也看意思，换一种说法也能找到那一段。在 macOS 和 Windows 上，图片和扫描版 PDF 里的字也能搜到，由电脑自带的文字识别读取（Windows 需要安装对应的文字识别语言包，WebP 和 HEIC 还需要系统解码器），不用上传。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。如果在电脑上用 Pi 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，AlphainO 也能用它回答。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: agent-collaboration-flow -->
@@ -106,7 +106,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 ### 一个人用，或者一个团队用
 
-一个人用的时候，界面里只有你和你的 Agent，没有成员名单，也没有分配和投票。加入团队空间以后，同一个插件会显示成员、权限和共同的审阅，笔记的格式不变。已有团队的仓库，Orbit 会自动认出来；目前还不能在 Orbit 里新建团队。电脑、平板和手机装的是同一个插件。第一次打开看板、搜索或者别的功能时，会有一张小卡片指着按钮说明用法，随时可以跳过，以后在指南里还能重看。用不到的模块可以停用，设置用平常的话就能搜到。
+一个人用的时候，界面里只有你和你的 Agent，没有成员名单，也没有分配和投票。加入团队空间以后，同一个插件会显示成员、权限和共同的审阅，笔记的格式不变。自己的仓库有了 Git 远程仓库以后，在电脑上就能把它变成团队空间；已有团队的仓库，Orbit 会自动认出来。电脑、平板和手机装的是同一个插件。第一次打开看板、搜索或者别的功能时，会有一张小卡片指着按钮说明用法，随时可以跳过，以后在指南里还能重看。用不到的模块可以停用，设置用平常的话就能搜到。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->

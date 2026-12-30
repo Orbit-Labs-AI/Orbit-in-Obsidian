@@ -12,6 +12,7 @@ import { acp } from "./acp.ts";
 import { admit, checked, isPast, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawPrograms } from "./programs-view.ts";
+import { Starts } from "./starts.ts";
 import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
@@ -19,8 +20,9 @@ import { starting } from "./consent.ts";
 import { createAgentEraseCopy } from "./erase-copy.ts";
 import { passageAt, wordsOf } from "./note.ts";
 import { once } from "./once.ts";
+import { ownPiOf } from "./own-pi.ts";
 import { drawProposals } from "./proposals.ts";
-import { ProgramDriver, Starts } from "./program-driver.ts";
+import { ProgramDriver } from "./program-driver.ts";
 import { Programs } from "./programs.ts";
 import { Runs } from "./requests.ts";
 import { rpc } from "./rpc.ts";
@@ -84,6 +86,7 @@ export default implement(agentModule, async context => {
       "agent.below-comment": { draw, acts: undoBeside(answers) },
       "agent.proposals-below": { draw: drawProposals(() => ({ host: context.use(screens).host })) },
       "agent.requests-here": { draw },
+      "agent.own-pi-here": ownPiOf(context, known, starts, rpc),
       "agent.programs-now": known,
       "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
       "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),
@@ -186,7 +189,7 @@ export default implement(agentModule, async context => {
       moveRequest(tx, input) {
         const retired = runs.move(tx, input);
         for (const gone of retired) runs.forgetAsk(gone);
-        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
+        if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired, input.to === "failed" ? input.why ?? null : null);
         answers.forget(retired);
       },
       purgeAnswers(tx, input) {
@@ -222,7 +225,7 @@ export default implement(agentModule, async context => {
             removed++;
           }
         }
-        if (forgotten.length) answers.forget(forgotten);
+        if (forgotten.length) { answers.forget(forgotten); runs.swarm.erased(tx, forgotten); }
         return { removed };
       },
     },

@@ -80,6 +80,7 @@ export const openTransfer = operation({
   feature: "transfer.plugin-takeover",
   does: "read",
   agent: "may",
+  opens: "page",
   uses: [transferHost],
   name: { zh: "查看旧版插件", en: "Review legacy plugins" },
   what: { zh: "打开旧版插件接管状态与预览窗口。", en: "Opens the legacy plugin takeover status and preview dialog." },
@@ -408,7 +409,7 @@ export const transferModule = contract({
   },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
-    zh: "用 transfer.inspect 查看旧版插件，用 transfer.open 打开切换窗口。",
-    en: "Use transfer.inspect to check legacy plugins and transfer.open to open the switch dialog.",
+    zh: "用 transfer.inspect 查看旧版插件。",
+    en: "Use transfer.inspect to check legacy plugins.",
   },
 });

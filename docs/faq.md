@@ -10,7 +10,7 @@ They are replaced by one plugin, Orbit in Obsidian (plugin ID `orbit`, source pa
 
 ## Does Orbit work alone without showing colleagues, and how does it know I am on a team?
 
-Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for and is read-only. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
+Yes, in a personal workspace Orbit shows no colleague roster, assignment, or sign-in prompts. Whether a vault is a personal workspace or a team workspace is recognized from the records in the vault, not set by a package switch; the **Workspace** row under **General** settings shows who the vault is for. On a computer, a personal vault can be turned into a team workspace there. If you open a vault that already holds team records, Orbit treats it as a team workspace automatically. If you work alone with agents, you and your agents are your identities.
 
 ## Are my notes locked in a proprietary format?
 
@@ -51,7 +51,7 @@ In a personal workspace, choose one carrier for two-way file changes: Obsidian S
 
 With Obsidian Sync, Orbit checks two native settings and offers to turn them on only with your consent: Sync all other types (`obsidian-sync.enable-other-types`, so `.jsonl` event logs arrive with your notes) and **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`, so conflicts do not auto-merge record logs). Both operations refuse to run for an agent. Check Obsidian Sync's excluded folders on every device too.
 
-In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. A new team can't be founded inside Orbit yet: a vault opens as a team space when the records of a team are already in it. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
+In a team workspace, team sync requires Git on a computer and a shared Git remote; disconnect Obsidian Sync from that vault before Git sync will run. To found a team, press **Set up a team workspace** under **General** settings on a computer. A vault that already holds the records of a team opens as a team space by itself. See [Keep your computers in step](guide/devices.md) and [Set up a team space](guide/lead-start.md).
 
 ## What happens to private files when I use Git or join a team?
 
@@ -69,7 +69,7 @@ The minimum version is Obsidian `1.15.0` on desktop, and `manifest.json` declare
 
 ## Can an agent approve a review, cast a binding vote, or grant permission to send my notes to a model?
 
-No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request.
+No. Approving or requesting changes on a review, reopening a standing approval, and overriding an approval belong to people only (`review.people-decide`). Granting model-sending consent (`model.create-consent`) is restricted to a person (`agent: "never"`). Confirming a mass deletion over Git also requires a person in the dialog for the exact reviewed versions, and agents cannot approve a batch. Agents can submit a note for review, mark a revised note ready for another round, draft a plan for your approval, and withdraw model consent on request. In a review with **Sign-off seats**, the round's submitter, the person whose agent submitted it and agents fill no seat.
 
 ## How do Claude Code, Codex, or another external agent connect through MCP?
 

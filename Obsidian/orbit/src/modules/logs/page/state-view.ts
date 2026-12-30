@@ -15,11 +15,11 @@ const words = {
 const groups = (Object.entries(stateBuckets) as [StateEntry["bucket"], Name][]).map(([id, name]) => ({ id, name: pair(name) }));
 const id = (one: StateEntry) => one.id, group = (one: StateEntry) => one.bucket, title = (one: StateEntry) => pair(one.title), more = (one: StateEntry) => pair(one.reason);
 
-export function stateView(here: Here, head: () => Head): () => Child {
+export function stateView(here: Here, head: () => Head, shown: () => boolean): () => Child {
   const { stay, surface, problem, take } = here, turn = state(0), again = () => { problem.value = null; turn.value++; };
-  stay.on(stateChanged, () => { turn.value++; });
-  surface.life.on(surface.ground.win.peek(), "focus", () => { turn.value++; });
-  const now = surface.answer<Of<typeof getState.output>>(getState, () => { void turn.value; return {}; });
+  stay.on(stateChanged, () => { if (shown()) turn.value++; });
+  surface.life.on(surface.ground.win.peek(), "focus", () => { if (shown()) turn.value++; });
+  const now = surface.answer<Of<typeof getState.output>>(getState, () => { void turn.value; return shown() ? {} : null; });
   const first = derived(() => now.value.value?.items.find(one => one.action)?.id);
   const facts: readonly Fact<StateEntry>[] = [
     { id: "since", name: words.since, width: 104, end: true, draw: one => one.since && h(Time, { at: one.since }) },
