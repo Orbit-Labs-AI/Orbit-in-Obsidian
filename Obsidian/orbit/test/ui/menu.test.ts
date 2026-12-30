@@ -58,7 +58,7 @@ test("sixty data choices still fit the menu; longer lists mount only visible row
     doc.body.appendChild(at);
     const selected: string[] = [];
     const show = (n: number) => choiceMenu(["项目", "Project"], Array.from({ length: n }, (_, i) => i), i => ({
-      id: "project." + i, label: ["项目 " + i, "Project " + i], current: i === 0,
+      id: "project." + i, label: i === 1 ? ["封存项目", "Archived project"] : ["项目 " + i, "Project " + i], current: i === 0,
       ...(i === 1 && { blocked: ["只读", "Read only"] as const }),
       onPress: ({ event }) => selected.push(i + ":" + event.type),
     }));
@@ -68,14 +68,57 @@ test("sixty data choices still fit the menu; longer lists mount only visible row
     env.flushFrames();
     const options = doc.querySelectorAll<HTMLElement>("[data-opt]");
     assert.ok(options.length > 0 && options.length < 60, String(options.length));
-    doc.querySelector<HTMLElement>('[data-opt="project.1"]')!.click();
+    assert.ok([...options].every(option => option.getAttribute("aria-disabled") !== "true"));
+    const input = doc.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const list = doc.querySelector<HTMLElement>('[role="listbox"]')!;
+    const settle = async () => { await new Promise(resolve => setImmediate(resolve)); env.flushFrames(); };
+    const search = async (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+      await settle();
+    };
+    const lastRefusal = () => {
+      const option = list.lastElementChild as HTMLElement;
+      assert.equal(option.dataset.opt, "project.1", "the archived project is visible at the end");
+      assert.equal(option.getAttribute("aria-disabled"), "true");
+      assert.match(option.textContent ?? "", /Read only/);
+      return option;
+    };
+    const scroll = async (top: number) => {
+      list.scrollTop = top;
+      list.dispatchEvent(new env.win.Event("scroll"));
+      await settle();
+    };
+    // The test layout reads physical heights, including the spacer for rows not mounted yet.
+    list.style.overflow = "auto";
+    list.style.height = "240px";
+    env.dom.css('[role="option"]', { height: "44px" });
+    const spacer = list.lastElementChild as HTMLElement;
+    spacer.style.height = spacer.style.blockSize;
+    await scroll(list.scrollHeight);
+    assert.equal(lastRefusal().previousElementSibling?.getAttribute("data-opt"), "project.999");
+    await scroll(0);
+    assert.ok(!list.querySelector('[data-opt="project.1"]'));
+    const press = async (key: string) => {
+      const event = new env.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      input.dispatchEvent(event);
+      await settle();
+      return event.defaultPrevented;
+    };
+    assert.ok(await press("End"));
+    assert.equal(input.getAttribute("aria-activedescendant"), lastRefusal().id);
+    assert.equal(input.value, "");
+    await press("Enter");
     assert.equal(selected.length, 0);
     assert.ok(layer?.open);
-    const input = doc.querySelector<HTMLInputElement>('input[role="combobox"]')!;
-    input.value = "Project 999";
-    input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
-    await new Promise(resolve => setImmediate(resolve));
-    env.flushFrames();
+    await press("ArrowUp");
+    assert.equal(list.querySelector("[data-on]")?.getAttribute("data-opt"), "project.999");
+    await search("Archived project");
+    assert.equal(await press("End"), false, "End still moves the caret when there is search text");
+    lastRefusal().click();
+    assert.equal(selected.length, 0);
+    assert.ok(layer?.open);
+    await search("Project 999");
     doc.querySelector<HTMLElement>('[data-opt="project.999"]')!.click();
     assert.deepEqual(selected, ["999:click"]);
     assert.equal(layer.open, false);

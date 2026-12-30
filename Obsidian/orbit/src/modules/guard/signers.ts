@@ -63,9 +63,10 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   const before = (id: string, act: string) => id !== act && below(act, id);
   const priorLists = [...ledger.rosters].filter(([, raw]) => raw !== null && !emptyLegacyRoster(raw));
   const founded = foundings.some(act => !priorLists.some(([id]) => before(id, act)));
-  const mixed = foundings.length && ledger.earlierRecords?.some(id => !foundings.some(act => before(act, id)));
+  const noEarlierFounding = (id: string) => !foundings.some(act => before(act, id));
+  const earlierList = priorLists.findLast(([id]) => noEarlierFounding(id));
+  const mixed = foundings.length > 0 && earlierList && ledger.earlierRecords?.some(noEarlierFounding);
   const orbit = mixed ? "mixed" : founded ? "founded" : takeovers.length ? "appointed" : undefined;
-  const pending: GitMaintainerSnapshot = orbit ? { ...unknown, orbit } : unknown;
   const writes = new Map<string, MaintainerWrite>();
   if (legacy && orbit !== "founded") {
     for (const [id, raw] of ledger.rosters) {
@@ -75,6 +76,8 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       writes.set(id, { names: value && value.ok ? value.value.maintainers : null, author: login(id), isMerge: (parents.get(id)?.length ?? 0) > 1, isSigned: false });
     }
   }
+  const earlierMaintainers = earlierList && (!orbit || orbit === "mixed") ? writes.get(earlierList[0])?.names : null;
+  const pending: GitMaintainerSnapshot = { ...unknown, ...orbit && { orbit }, ...earlierMaintainers?.length && { earlierMaintainers } };
   const possible = legacy
     ? roots([...writes].filter(([, row]) => row.author && row.names?.includes(row.author)).map(([id]) => ({ id })))
     : [];

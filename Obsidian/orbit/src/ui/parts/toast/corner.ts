@@ -4,7 +4,7 @@ import { px, type Box } from "../../place.ts";
 
 /** In this order they are tried. A window as narrow as the messages has only two of them. */
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
-/** A refusal that no corner can hold whole stands in one of these on a compact window. */
+/** A refusal or an Undo can use a non-blocking banner on a compact window. */
 const BANNERS = ["above-start", "above-end", "below-start", "below-end"] as const;
 const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-composer, .orbit-writing-field, .cm-editor, .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides], .orbit-popover, [data-kind='popover']";
 /** So near to a message nothing begins that can be pressed. */
@@ -74,9 +74,9 @@ const held = (view: Document) =>
   !!view.querySelector(".orbit-dialog .orbit-setting-sheet")
   || [...view.querySelectorAll<HTMLElement>(".notice")].some(notice => !notice.hidden && !!notice.querySelector("button, [role='button']"));
 
-/** Whoever insists may lie over a dialog, where nothing can be pressed; everybody else waits for ground beside it. */
+/** Replies and failures may stand over a dialog where nothing can be pressed. Other notices wait for room beside it. */
 export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, arrives = false }: { readonly banner: boolean; readonly insists: boolean; readonly arrives?: boolean }) {
-  const win = ground.win.peek(), { elements, presses, bars, main, dialog } = ground.host.front(win), whole = roomOf(win);
+  const win = ground.win.peek(), { elements, presses, bars, main } = ground.host.front(win), whole = roomOf(win);
   const narrow = whole.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name)), room = areaOf(stack, ground, whole, main, narrow), feet = bottomFeet(ground, room);
   const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
   const fronts = [...inFront(ground), ...elements, ...cards];
@@ -85,7 +85,8 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, 
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];
   delete stack.dataset.fallback;
-  if (!card || arrives && held(win.document)) {
+  const over = !arrives || insists;
+  if (!card || !over && held(win.document)) {
     delete stack.dataset.asks;
     reserveRoom(stack, card, false, win.innerHeight);
     return { fits: false, fronts, feet };
@@ -93,14 +94,14 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, 
   lift(stack, ground, room, bars, feet);
   /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
   const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
-  if (!narrow && insists && (dialog || fronts.some(front => front.matches("[data-kind=dialog]")))) order.push("side-end", "side-start");
+  if (!narrow && !arrives && fronts.some(front => front.matches("[data-kind=dialog], .modal.mod-settings"))) order.push("side-end", "side-start");
   const faces = facesOf(fronts), free = (beside: boolean) => (corner: string) => {
     stack.dataset.corner = corner;
-    const { left, top, right, bottom } = card!.getBoundingClientRect();
-    return top >= room.top && bottom <= room.top + room.height && !(beside && faces.some(face => left < face.right && right > face.left && top < face.bottom && bottom > face.top)) && (!fronts.length || crowd(card!, fronts, all) === 0);
+    const { left, top, right, bottom } = card.getBoundingClientRect();
+    return top >= room.top && bottom <= room.top + room.height && !(beside && faces.some(face => left < face.right && right > face.left && top < face.bottom && bottom > face.top)) && (!fronts.length || crowd(card, fronts, all) === 0);
   };
-  const fits = !!card && (order.some(free(true)) || insists && faces.length > 0 && order.some(free(false)));
-  if (!fits && banner && card && narrow) {
+  const fits = order.some(free(true)) || over && faces.length > 0 && order.some(free(false));
+  if (!fits && banner && narrow) {
     let pick: string | undefined, least = Infinity;
     for (const corner of BANNERS) {
       stack.dataset.corner = corner;

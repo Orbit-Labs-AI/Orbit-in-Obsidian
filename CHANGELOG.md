@@ -169,6 +169,8 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 ### Fixed
 
+- If Git history contains an earlier team’s maintainer list, Team settings show the logins Orbit could read and explain why you need a new Git repository.
+- When a vault has earlier team records but no names on an earlier maintainer list, new members now see the person who started the team as its super administrator.
 - [Link cards](docs/guide/cards.md) load behind a proxy and in networks with fake-IP addresses, which dev.23 refused. Links to private addresses are still refused.
 
 Most of the entries in the groups below concern previews of this version.
@@ -187,7 +189,7 @@ Most of the entries in the groups below concern previews of this version.
 - When controls fill all four corners of Settings, the result of **Rebuild device caches** can appear along a free side.
 - The citation dialog keeps its search label for screen readers without repeating it above the field.
 - The Guide no longer offers a help button that leads back to itself.
-- On a narrow screen, you can undo a sidebar reset without closing Settings.
+- Ordinary notices wait until they can appear without covering a dialog’s controls. On a narrow screen, you can still undo a sidebar reset without closing Settings.
 - On the Sync page, **Set up Git sync** now appears as the main button below the explanation, aligned with its first word.
 - In a decision, tables share the left edge and spacing of the surrounding paragraphs. The points for and against each option line up with the option text.
 - The focus ring around the first control in a dialog is no longer cut off at the top.

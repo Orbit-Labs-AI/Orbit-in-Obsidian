@@ -239,6 +239,7 @@ export interface GitSignerStatus {
 
 export interface GitMaintainerSnapshot {
   readonly orbit?: "founded" | "appointed" | "mixed";
+  readonly earlierMaintainers?: readonly string[];
   readonly verified: boolean | null;
   readonly genesis: string | null;
   readonly maintainers: readonly string[];
@@ -387,6 +388,11 @@ export const teamOrigin = service<TeamOrigin>("host.team-origin", {
   en: "Start team setup on a computer that can read the vault and its Git history.",
 }, ["guard"]);
 
+export const earlierTeamNotice = (names: readonly string[]): Words => ({
+  en: `This vault’s Git history holds the maintainer list of an earlier team: ${names.join(", ")}. Start the new team in a new Git repository.`,
+  zh: `仓库的 Git 历史里有旧版团队的维护者名单：${names.join("、")}。请在新的 Git 仓库里创建团队。`,
+});
+
 export const beginTeam = operation({
   id: "guard.begin-team", feature: "guard.hand-over-maintainers", does: "write", agent: "never",
   when: teamOnly, uses: [teamOrigin], with: [updateSettings],
@@ -523,6 +529,7 @@ export const teamGuardStatus = operation({
     verified: orNull(flag()),
     administrator: orNull(personId),
     canBegin: maybe(flag()),
+    earlierMaintainers: maybe(list(loginName, MOST_MAINTAINERS)),
     waitingForRoster: maybe(one({
       team: { en: "Waiting for the team's maintainer list", zh: "正在等待团队维护者名单" },
       takeover: { en: "Waiting for an earlier team’s maintainer to import the list", zh: "正在等待旧版团队的维护者接管名单" },

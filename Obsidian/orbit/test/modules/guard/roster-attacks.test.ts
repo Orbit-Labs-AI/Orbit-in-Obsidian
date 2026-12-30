@@ -13,6 +13,8 @@ import { offer, settings, updateSettings, type Module, type Setup } from "../../
 import { resolveRoster, TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { DesktopGuard } from "../../../src/platform/desktop/guard-git.ts";
+import { emptyLegacyRoster } from "../../../src/shared/old-roster.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { SigningWorld } from "../../kit/world/signing-world.ts";
@@ -417,7 +419,39 @@ test("the first appointment on a migrated roster takes effect under verified Git
   assert.equal(st.administrator, "gh-bob", "first appointment on migrated old roster with verified Git must take effect");
 });
 
-for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team", "earlier team records", "same commit", "founding no longer at tip", "later copy of old records"] as const) {
+for (const names of [["alice", "carol"], ["carol"], null]) {
+  for (const removed of names ? [false, true] : [false]) {
+    test(`setup explains an earlier maintainer list: ${names?.join(", ") ?? "unreadable"}${removed ? " in history only" : ""}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
+      const { root, git, write, commit } = await lab(t);
+      await write("Collaboration/team/members.json", "{}");
+      await write("Tools/obsidian/sync.json", names ? JSON.stringify({ schema: 1, maintainers: names }) : "{");
+      await commit("Earlier team");
+      if (removed) {
+        await git("rm", "-qr", "Tools", "Collaboration");
+        await commit("Archive the earlier records");
+      }
+      const repo = await openLocalGit(root);
+      t.after(() => repo.dispose());
+      const world = await SigningWorld.withPeople(8302, ["alice", "carol"]);
+      const desk = new DesktopGuard(root, { now: () => world.now }, () => repo);
+      const mayBegin = await desk.mayBegin(emptyLegacyRoster, t.signal);
+      assert.equal(mayBegin, false);
+      const ledger = await repo.signing.ledger(await git("rev-parse", "HEAD"), t.signal);
+      const alice = await openSeat(t, world, "alice", { gitSnap: ledger, mayBegin: async () => mayBegin });
+      const status = await alice.status();
+      assert.equal(status.canBegin, false);
+      const says = names ? {
+        en: `This vault’s Git history holds the maintainer list of an earlier team: ${names.join(", ")}. Start the new team in a new Git repository.`,
+        zh: `仓库的 Git 历史里有旧版团队的维护者名单：${names.join("、")}。请在新的 Git 仓库里创建团队。`,
+      } : beginTeam.refuses.existing;
+      await assert.rejects(world.finish(alice.orbit.me.call(beginTeam, { folder: "" }, { press: alice.orbit.press() })), { reason: "existing", says });
+      assert.deepEqual(status.earlierMaintainers, names ?? undefined);
+      assert.equal(alice.orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY), undefined);
+    });
+  }
+}
+
+for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team", "earlier team records", "earlier records only", "earlier records with an empty list", "earlier records with a later list", "same commit", "founding no longer at tip", "later copy of old records"] as const) {
   test(`a founding and a legacy list keep the original team's administrator: ${order}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
     const world = await SigningWorld.withPeople(8301, ["alice", "bob", "carol"]), hub = new Hub(world);
     const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
@@ -428,8 +462,9 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
 
     const { root, write, commit, git } = await lab(t);
     await write("note.md", "First note");
-    if (order === "earlier team records") await write("Collaboration/team/members.json", "{}");
-    if (order === "empty setup list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
+    const noList = order === "earlier records only" || order === "earlier records with an empty list";
+    if (noList || order === "earlier team records" || order === "earlier records with a later list") await write("Collaboration/team/members.json", "{}");
+    if (order === "empty setup list" || order === "earlier records with an empty list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
     const base = await commit();
     const commitList = async () => {
       await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["carol"] }));
@@ -446,7 +481,7 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     if (order === "merged from an older base" || order === "own side first") await git("switch", "-qc", "side", base);
     if (order === "earlier team records") await git("switch", "-qc", "old", base);
     if (order === "later copy of old records") await write("Collaboration/team/members.json", "{}");
-    if (order !== "legacy team") await commitList();
+    if (order !== "legacy team" && !noList) await commitList();
     if (order === "earlier team records") await git("merge", "-q", "--no-edit", "main");
     if (order === "own side first") await git("merge", "-q", "--no-edit", "main");
     if (order === "merged from an older base") {
@@ -476,6 +511,14 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     const original = order === "legacy team" ? "carol" : "alice";
     assert.equal(bob.roles().administrator(), original);
     assert.deepEqual(bob.roles().people(), [original]);
+    if (noList) {
+      await bob.dev.close();
+      const again = await bob.dev.open();
+      await world.finish(again.part("identity").start());
+      await world.finish(again.part("guard").start());
+      await world.finish(again.still());
+      assert.equal((await world.finish(again.me.call(teamGuardStatus, {}))).out.administrator, "alice");
+    }
   });
 }
 

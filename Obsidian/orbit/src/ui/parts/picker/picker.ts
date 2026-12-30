@@ -253,9 +253,8 @@ export const PickerList = component({
   });
   const active = derived(() => {
     const { rows, count } = choices.value;
-    if (!count) return -1;
     const id = activeId.value, at = rows.findIndex(row => row.id === id);
-    return at >= 0 && at < count ? at : 0;
+    return at >= 0 ? at : count ? 0 : -1;
   });
 
   const pickOption = (option: PickerOption, event: Event) => {
@@ -300,10 +299,14 @@ export const PickerList = component({
     return true;
   };
 
-  const moveActive = (delta: number) => {
+  const moveActive = (key: "ArrowUp" | "ArrowDown" | "End") => {
     const { rows, count } = choices.peek();
-    if (!count) return;
-    const nextIdx = (active.peek() + delta + count) % count;
+    if (!rows.length || (!count && key !== "End")) return;
+    // End can focus a refusal to read its reason. Arrows cycle only through available choices.
+    const at = active.peek();
+    let nextIdx = rows.length - 1;
+    if (key === "ArrowDown") nextIdx = at + 1 < count ? at + 1 : 0;
+    if (key === "ArrowUp") nextIdx = (at > 0 ? Math.min(at, count) : count) - 1;
     const next = rows[nextIdx]!.id;
     activeId.value = next;
     const box = listRef.current;
@@ -317,7 +320,7 @@ export const PickerList = component({
       }
     }
     ui.life.frame(() => {
-      const el = listRef.current?.querySelector<HTMLElement>(`[data-opt="${CSS.escape(next)}"]`);
+      const el = listRef.current?.querySelector<HTMLElement>(`[data-opt="${ui.ground.win.peek().CSS.escape(next)}"]`);
       el?.scrollIntoView({ block: "nearest" });
     });
   };
@@ -334,9 +337,9 @@ export const PickerList = component({
       return;
     }
     if (!inList(target)) return;
-    if (key === "ArrowDown" || key === "ArrowUp") {
+    if (key === "ArrowDown" || key === "ArrowUp" || (key === "End" && !inline && !query.peek())) {
       event.preventDefault();
-      moveActive(key === "ArrowDown" ? 1 : -1);
+      moveActive(key);
       return;
     }
     if (key === "Backspace" && !query.peek() && onBackspaceEmpty) {
