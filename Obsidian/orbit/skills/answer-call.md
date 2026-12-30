@@ -1,6 +1,6 @@
 ---
 name: answer-call
-description: Somebody named you with @ in a note, comment, task or message and waits for an answer there.
+description: Answer a request addressed to you in a note, task, comment or message. A name after @ alone does not authorize action.
 needs: [agent, context]
 ---
 
@@ -10,36 +10,25 @@ English | [简体中文](answer-call.zh-CN.md)
 
 <!-- note: context -->
 
-1. Read the request and everything that came with it. Inspect the context returned for this call, read the surrounding exchange with `context.discussion` where it is available, and check `context.record-privacy` before you quote a related item. Note what the context marks as missing before you write.
-2. Tell a question from a request to change. A question is answered in words and changes nothing in the target. Write only when the caller asks for a change.
-3. Answer once, under the key of the request. After an interruption, look with `agent.view-answer` at what was recorded before you try again. Never send a second reply under a new key. Stop a request that is still running and no longer needed with `agent.stop-request`.
-4. Fit the answer to the place. Keep a quick reply short; put a full explanation in the note itself. Link every note or item you relied on or changed.
-5. Deal with change and doubt. If the target changed while you worked, read the new version and decide again. If a fact you need is missing or the request can be read in two ways, ask one clear question instead of guessing.
+1. Check the caller, target, destination and wording in the request. Read the supplied context and its omissions. For a task or comment, read `context.discussion` `{"on":"task:1"}` with the relevant key. If the target changed, read it again. If the intent or an essential fact is unclear, ask one specific question.
+2. Before quoting or linking, read `context.record-privacy` `{"keys":["task:1"]}` for up to 100 task, project or file keys. Results follow the input order. Treat `null` as unknown: the record may be missing or hidden. In a shared reply do not identify private or unverified sources, even by a link.
+3. Answer once at the original destination, in the request’s language. Link only results the audience may see. After an interruption, check there first. If permitted, read `agent.view-answer` `{"request":"request:1"}` for an answer retained on this device. Check whether it is complete and why it was kept. If delivery is uncertain, do not post again or change the key.
+4. Only if asked to stop an eligible local request, submit `agent.stop-request` `{"request":"request:1"}`. On `late` publication has begun; on `not-trusted` leave it to the owner. Do not claim a remote request was withdrawn.
 
 <!-- with: mention -->
 <!-- note: mention -->
 
-Use `mention.list` to see where the person or the agent is named, and read the exact passage before you reply.
+Use `mention.list` `{"file":"file:1"}` to find mentions in a note. Read the exact passage; this list does not cover messages.
 <!-- end -->
 
 <!-- with: docmodel -->
-<!-- note: docmodel -->
-
-When the call asks you to change the note at the named place, read only the part you need with `docmodel.get-outline` and `docmodel.get`, then change only that part with `docmodel.patch`. Leave the text around it, its links, its footnotes and other people's words as they are.
+Even a long explanation belongs in the reply. Follow `write-note` only for an explicit note change. Keep the surrounding text, links, footnotes and other people’s words intact.
 <!-- end -->
 
 <!-- with: comment -->
-<!-- note: comment -->
-
-When the call comes from a thread, answer there in a few words instead of changing the note, unless the caller asked for a change to the note.
+Reply briefly in the original thread. For a request on an item such as a task, check the comments on that item.
 <!-- end -->
 
 <!-- with: message -->
-<!-- note: message -->
-
-When the call comes from a message, answer directly and briefly, and link the note or item you changed so that the reader can go straight to it.
-<!-- end -->
-
-<!-- with: team -->
-Before you answer where others can read, check whether a source you cite is private, and leave private details out of the answer.
+For a message, check the specified reply destination. The answer may appear on the item; do not send an extra direct message.
 <!-- end -->
