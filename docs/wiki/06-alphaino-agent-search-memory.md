@@ -339,7 +339,7 @@ On the receiving device, **Your approval is needed** offers **Allow once** or **
 | **Received on the other device** | Arrival confirmed, not work started. |
 | **Working** | Start was reported by the receiving device. |
 | **Answered** | Earned only by a reply from this run, by the addressed agent, in the original thread. |
-| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). |
+| **Couldn’t answer** | Signed reason, separating an owner stop from a sender withdrawal (and model limits). It also ends a run that failed, was stopped or was refused on the other device and gives its reason, so the sender can ask again; an answer that arrived wins over a refusal. |
 
 On finish, the owner's device rechecks the request and permission and records the final receipt before starting the next item. Before start is reported, you or another verified device can press **Withdraw** (**Withdrawal sent. Waiting for a reply**; still no proof work never ran). After sleep or offline time, arrivals check before old work, oldest eligible first up to its latest start time; interrupted requests do not auto-restart. Status cannot yet separate unsent from taken-by-sync or show when a device was last heard from.
 
