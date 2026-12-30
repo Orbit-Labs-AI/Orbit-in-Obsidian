@@ -16,7 +16,7 @@ The list groups edits by the same writer on the same day. Expand a group to see 
 
 Choose **With previous** to see what changed in the selected version. If the history opens in a narrow right sidebar, drag its left edge to the left. Once the pane is wide enough, **Highlight in the note** locates the first change in the current note.
 
-To recover one passage, choose **With note now**. Find the passage and choose the button to keep the earlier version of that passage. In a wide pane, open **More** and choose **Diff layout**. Choose **Inline** for one column or **Split** to compare side by side.
+To recover one passage, choose **With note now**. Next to the passage, choose the button that keeps the earlier wording. In a wide pane, open **More** and choose **Diff layout**. Choose **Inline** for one column or **Split** to compare side by side.
 
 Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, choose **Refresh** from **More** and compare again before restoring.
 
