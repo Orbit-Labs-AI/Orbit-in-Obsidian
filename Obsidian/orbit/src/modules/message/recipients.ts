@@ -1,6 +1,7 @@
 import type { IdentityReads, Member, Place } from "../../contracts/identity.ts";
 import { concernOf, type CoSender, type Message, type Recipient } from "../../contracts/message.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
+import { creditedAuthor } from "../../shared/record-credit.ts";
 import { asWritten, fill, type Language, type PickerOption, type Words } from "../../ui/index.ts";
 import { mineOf, recipientWords, words, type NamingContext } from "./words.ts";
 
@@ -221,9 +222,10 @@ export function discoverTeamRecipients({
   }
   for (const row of history) {
     if (row.$.private || row.$.made.old) continue;
-    if (row.$.made.by) {
-      addPerson(row.$.made.by.person);
-      if (row.$.made.by.agent) addAgent(row.$.made.by.person, row.$.made.by.agent.id, row.$.made.by.agent.id);
+    const writer = creditedAuthor(row.$.made, row.$.last, { workspace: "team", identity });
+    if (writer && !departed.has(writer.person)) {
+      addPerson(writer.person);
+      if (writer.agent) addAgent(address.get(writer.person) ?? writer.person, writer.agent, writer.agent);
     }
     for (const one of row.to) {
       if (one.to === "person") addPerson(one.person);

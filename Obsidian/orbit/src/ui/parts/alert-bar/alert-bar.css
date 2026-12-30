@@ -36,6 +36,25 @@
     line-height: 1.5;
   }
 
+  .orbit-alert-bar[data-question] {
+    margin-block-end: 12px;
+  }
+
+  .orbit-alert-bar[data-question] > .orbit-alert-bar-inside {
+    justify-content: space-between;
+  }
+
+  .orbit-alert-bar[data-question] .orbit-alert-bar-text {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-alert-bar-question {
+    display: block;
+    margin-block-end: 4px;
+    color: var(--orbit-ink);
+    font-weight: 600;
+  }
+
   .orbit-alert-bar-text[data-brief] {
     display: -webkit-box;
     -webkit-box-orient: vertical;

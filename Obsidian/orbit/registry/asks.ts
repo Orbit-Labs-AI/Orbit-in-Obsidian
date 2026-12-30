@@ -353,6 +353,8 @@ export const stays = [
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/property/fields.ts#People.give", zone: "content", rule: "rights", why: "A person handing the note to someone else grants them ownership." },
   { kind: "confirm", id: "src/modules/split/view.ts#drawHistoryDialog.DialogBody.revertMulti", zone: "ui", rule: "only-person-knows", why: "The person confirms how many steps to undo and how many files or folders will move back." },
+  { kind: "confirm", id: "src/modules/store/erase/dialog.ts#cancelScheduled", zone: "core", rule: "only-person-knows", why: "Only the person can decide to stop the selected erasure and leave the chat in Deleted." },
+  { kind: "confirm", id: "src/ui/erase.ts#scheduleDeleted", zone: "core", rule: "irreversible", why: "After the displayed deadline, the reviewed private chat and its messages are erased permanently without another prompt." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
   { kind: "confirm", id: "src/modules/system/care/shared.ts#ask.layer", zone: "quality", rule: "irreversible", why: "Names the exact obsolete files and sizes before the shared deletion commit." },
   { kind: "setting", id: "access.enforce-rules", zone: "talk", rule: "rights", why: "Toggles enforcement of folder edit rules and read-only protection." },

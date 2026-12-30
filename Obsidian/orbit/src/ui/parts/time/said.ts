@@ -1,5 +1,6 @@
 import { clockText, dateWords, daysBetween, isDay, localDay } from "../../../shared/day.ts";
 import { asWritten, type Words } from "../../words.ts";
+import { dayWords } from "../date-field/calendar.ts";
 
 const LOCALES = ["zh-CN", "en-GB"] as const;
 const both = (date: Date, options: Intl.DateTimeFormatOptions) => LOCALES.map(locale => new Intl.DateTimeFormat(locale, options).format(date)) as unknown as Words;
@@ -27,6 +28,13 @@ export function ago(at: string, nowMs: number): Said {
   return { text, tone: "ink" };
 }
 
+const overdue = (days: number): Said => ({ text: [`逾期 ${days} 天`, `${days} ${days === 1 ? "day" : "days"} overdue`], tone: "crit" });
+
+export function listDay(at: string, today: string, closed = false): Said {
+  if (!isDay(at)) return { text: asWritten(at), tone: "ink" };
+  return !closed && at < today ? overdue(daysBetween(at, today)) : { text: dayWords(at, today), tone: "ink" };
+}
+
 /** When something is due, and how far that is as long as it still matters. */
 export function due(at: string, nowMs: number, closed: boolean): Said {
   const date = dateOf(at);
@@ -43,7 +51,7 @@ export function left(at: string, nowMs: number): Said {
   const date = dateOf(at);
   if (!date) return { text: asWritten(at), tone: "ink" };
   const days = daysTo(date, nowMs), text = day(date, nowMs);
-  if (days < 0) return { text: [`逾期 ${-days} 天`, `${-days} ${days === -1 ? "day" : "days"} overdue`], tone: "crit" };
+  if (days < 0) return overdue(-days);
   if (days < 2) return { text: ([["今天截止", "due today"], ["明天截止", "due tomorrow"]] as const)[days]!, tone: "near" };
   return { text: [`${text[0]}截止`, `due ${text[1]}`], tone: "ink" };
 }

@@ -10,6 +10,8 @@ import { settings, type Asked, type By, type Context, type Files, type Item, typ
 import { authorOf, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 import { cleaned, folderKey } from "../../shared/home.ts";
+import { portableFileName } from "../../shared/path.ts";
+import { parentOf } from "../../shared/paths.ts";
 import { ownsVote, uncertain, voteChange, voteOnly } from "./exceptions.ts";
 import { Judge, type Facts, type People, type Word, type Writer } from "./judge.ts";
 
@@ -47,8 +49,10 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
   const folderOf = (path: string) => {
     const at = cleaned(path);
     const file = at && vault?.get(at);
-    return file && !file.folder ? file.path.slice(0, Math.max(0, file.path.lastIndexOf("/"))) : at;
+    if (!file) return at;
+    return file.folder ? file.path : parentOf(file.path);
   };
+  const names = { folderOf, normalizeVaultPath: cleaned, portableFileName, nameOf: context.nameOf, say: context.say };
   const isTeam = context.workspace.kind === "team", who = identities(context.workspace.kind, context.me, context.device);
   const watching = new Set<() => void>();
   let isStale = true, newest: Stamp | undefined, located: readonly Located[] | null = null, judge: Judge | null = null;
@@ -242,7 +246,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
         if (!answer.yes) return answer;
       }
       const one = input === undefined ? undefined : said.get(operation.id);
-      for (const touch of one?.places(input, folderOf) ?? []) {
+      for (const touch of one?.places(input, names) ?? []) {
         const answer = may(touch, by);
         if (!answer.yes) return answer;
       }

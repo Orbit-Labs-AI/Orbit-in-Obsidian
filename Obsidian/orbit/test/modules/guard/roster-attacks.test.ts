@@ -6,7 +6,7 @@ import { deletionLimit, privateFolder } from "../../../src/contracts/guard.ts";
 import {
   approvedBuilds, beginTeam, guardGit, handOverMaintainers, importMaintainers, maintainerRoster, maintainers, protectedRules,
   teamGuardStatus, teamOrigin, updateProtectedPaths,
-  type GitMaintainerSnapshot, type GuardGit, type Maintainers, type TeamOrigin,
+  type GitMaintainerSnapshot, type GuardGit, type Maintainers, type SignerLedger, type TeamOrigin,
 } from "../../../src/contracts/guard-team.ts";
 import { watchedFolders } from "../../../src/contracts/document.ts";
 import { offer, settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
@@ -17,6 +17,7 @@ import { attachRole } from "../../../src/platform/host/role.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { Device } from "../../kit/world/world.ts";
+import { lab, openLocalGit } from "../../platform/desktop/git/lab.ts";
 import { fakeGuardGit, stubIdentityModule } from "./team-fixtures.ts";
 
 const sha20 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
@@ -46,7 +47,9 @@ async function openSeat(
   world: SigningWorld,
   person: string,
   opts: {
-    gitSnap?: GitMaintainerSnapshot;
+    gitSnap?: GitMaintainerSnapshot | SignerLedger;
+    preload?: Hub;
+    identityLast?: boolean;
     gitThrows?: boolean;
     mayBegin?: TeamOrigin["mayBegin"];
   } = {},
@@ -66,13 +69,18 @@ async function openSeat(
     ...modules.filter(m => ["guard", "access", "document", "lifecycle"].includes(m.of.id)),
   ];
   const dev = new SignedTeamDevice(world, mods, person, extra);
+  if (opts.preload) await world.finish(opts.preload.meet(dev, "sync"));
   const orbit = await dev.open();
   const stop = new AbortController();
   t.after(async () => { stop.abort(); await dev.close(); });
   attachRole(orbit, stop.signal);
-  await world.finish(orbit.part("identity").start());
+  if (!opts.identityLast) await world.finish(orbit.part("identity").start());
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("access").start());
+  if (opts.identityLast) {
+    await world.finish(orbit.still());
+    await world.finish(orbit.part("identity").start());
+  }
   await world.finish(orbit.still());
   let roles!: Maintainers;
   const unsub = orbit.me.items(maintainers, items => { roles = items[0]!.code!; });
@@ -364,6 +372,52 @@ test("the first appointment on a migrated roster takes effect under verified Git
   const st = await bob.status();
   assert.equal(st.administrator, "gh-bob", "first appointment on migrated old roster with verified Git must take effect");
 });
+
+for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "empty setup list", "legacy team"] as const) {
+  test(`a founding and a legacy list keep the original team's administrator: ${order}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
+    const world = await SigningWorld.withPeople(8301, ["alice", "bob", "carol"]), hub = new Hub(world);
+    const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
+    await world.finish(alice.orbit.me.call(beginTeam, { folder: "" }, { press: alice.orbit.press() }));
+    await world.finish(alice.orbit.still());
+    assert.equal(alice.roles().administrator(), "alice");
+    await world.finish(hub.meet(alice.dev, "sync"));
+
+    const { root, write, commit, git } = await lab(t);
+    await write("note.md", "First note");
+    if (order === "empty setup list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
+    const base = await commit();
+    const commitList = async () => {
+      await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["carol"] }));
+      await git("add", "-A");
+      await git("commit", "-qm", "List maintainers", "--author", "Carol <carol@users.noreply.github.com>");
+    };
+    if (order === "legacy team") await commitList();
+    for (const path of alice.dev.disk.names("log/")) await write("Orbit-Ob/" + path, alice.dev.disk.peek(path)!);
+    await commit("Start the team");
+    if (order === "merged from an older base") await git("switch", "-qc", "side", base);
+    if (order !== "legacy team") await commitList();
+    if (order === "merged from an older base") {
+      await git("switch", "-q", "main");
+      await git("merge", "-q", "--no-edit", "side");
+    }
+    const repo = await openLocalGit(root);
+    t.after(() => repo.dispose());
+    const ledger = await repo.signing.ledger(await git("rev-parse", "HEAD"), t.signal);
+    const bob = await openSeat(t, world, "bob", {
+      gitSnap: ledger, identityLast: order === "identity last", ...order === "roster last" ? {} : { preload: hub },
+    });
+    if (order === "roster last") {
+      assert.equal(bob.roles().administrator(), null);
+      assert.deepEqual(bob.roles().people(), []);
+      await world.finish(hub.meet(bob.dev, "sync"));
+      await world.finish(bob.orbit.still());
+      await world.run();
+    }
+    const original = order === "legacy team" ? "carol" : "alice";
+    assert.equal(bob.roles().administrator(), original);
+    assert.deepEqual(bob.roles().people(), [original]);
+  });
+}
 
 test("unreadable Git history refuses a remote beginning", async t => {
   const world = await SigningWorld.withPeople(8106, ["alice", "mallory"]);
