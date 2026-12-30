@@ -33,6 +33,12 @@ export const creditsProof = (proof: RecordProof): boolean =>
 export const isCredited = (stamp: ProofStamp | null | undefined, context: CreditContext): boolean =>
   isOpen(context) || Boolean(stamp) && creditsProof(proofOf(stamp, context));
 
+/** Whom it counts for: the one whom the proof names, or under a proven import the author whom the earlier Orbit wrote. */
+export function creditedPerson(stamp: ProofStamp | null | undefined, context: CreditContext): string | null {
+  const proof = proofOf(stamp, context);
+  return !creditsProof(proof) ? null : proof.state === "proven" ? proof.person : stamp?.by?.person ?? null;
+}
+
 export interface CreditedSubject {
   readonly person: string;
   readonly agent?: string | null | undefined;

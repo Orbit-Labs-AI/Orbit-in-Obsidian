@@ -9,7 +9,7 @@ import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as InTeam, taskModules } from "../task/fixture.ts";
 
 export const note: Key = "file:k7m2q9xd4p", DAY = 86_400_000, HOUR = 3_600_000;
-const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: () => null }) }) };
+export const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: () => null }) }) };
 export const activity: Module = { of: activityModule, load: () => import("../../../src/modules/activity/index.ts") };
 export const modules: readonly Module[] = [...taskModules, ...all.filter(one => one.of.id === "decision"), comment, activity];
 export type Asked = Of<typeof listActivity.input>;
