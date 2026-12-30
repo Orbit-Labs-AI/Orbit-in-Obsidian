@@ -33,7 +33,7 @@ import {
 } from "../kernel/index.ts";
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
-import type { FileInfo, Key, Look, Of, Speaker, Stop } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of, Speaker, Stop, Words } from "../kernel/index.ts";
 import { touching } from "./access-touches.ts";
 import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
@@ -60,6 +60,20 @@ export function canExportSource(
   if (!canRegisterPath(path)) return false;
   if (scope === "shared") return true;
   return workspace?.kind === "solo" && readPrivate && scope === "private";
+}
+
+const teamPrivateExportRefusal: Words = {
+  zh: "团队空间中的私有笔记暂不支持在此导出。",
+  en: "Private notes in a team workspace cannot be exported here yet.",
+};
+
+export function teamPrivateExportWords(
+  workspace: { readonly kind: "solo" | "team" } | undefined,
+  path: string,
+  scope: ExportPrivacy,
+  readPrivate: boolean,
+): Words | undefined {
+  return workspace?.kind === "team" && readPrivate && canRegisterPath(path) && scope === "private" ? teamPrivateExportRefusal : undefined;
 }
 
 export function canIncludeExportTarget(path: string, scope: ExportPrivacy): boolean {

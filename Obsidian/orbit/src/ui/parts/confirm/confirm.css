@@ -30,7 +30,7 @@
   .orbit-confirm-foot {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
     position: sticky;
     inset-block-end: 0;
     padding-block: 8px 16px;
