@@ -41,6 +41,8 @@ export default async function firstSteps(stage: Stage): Promise<void> {
 
   await closeModals(stage);
   await stage.bare();
+  const { width } = targetOf("first-steps", "progress");
+  await stage.size(width, height);
   await boardGuide(stage, { layout: "list", filters: { project: [project] } });
   await stage.hand.run((sel: string) => {
     const btn = [...document.querySelectorAll<HTMLElement>(sel)].find(el => el.getClientRects().length > 0);
@@ -51,12 +53,19 @@ export default async function firstSteps(stage: Stage): Promise<void> {
     return !!el && el.textContent.trim().startsWith("2");
   }, COACH_ASIDE);
   await stage.still();
-  const { width } = targetOf("first-steps", "progress");
   const rect = await stage.fit(VIEW, width, height);
   const card = await stage.rect(COACH);
   if (card.x < rect.x || card.y < rect.y || card.x + card.width > rect.x + rect.width || card.y + card.height > rect.y + rect.height) {
     throw new Error("coach card leaves the board");
   }
+  await stage.hand.run((view: string, card: { x: number; y: number; width: number; height: number }) => {
+    const root = document.querySelector<HTMLElement>(view)!;
+    for (const title of root.querySelectorAll<HTMLElement>(".orbit-list-words")) {
+      for (const { rect, text } of window.orbitPictureLines(title)) {
+        if (rect.right > card.x && rect.left < card.x + card.width && rect.top < card.y + card.height && rect.bottom > card.y) throw new Error("guide card covers " + text);
+      }
+    }
+  }, VIEW, card);
   await checkPageEnd(stage, VIEW);
   const shot = await shoot(stage, "first-steps-progress", rect);
   if (shot.cutY || shot.cutX || shot.notices) throw new Error("board cut or obscured: " + JSON.stringify(shot));
