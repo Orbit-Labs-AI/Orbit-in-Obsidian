@@ -417,7 +417,7 @@ test("the first appointment on a migrated roster takes effect under verified Git
   assert.equal(st.administrator, "gh-bob", "first appointment on migrated old roster with verified Git must take effect");
 });
 
-for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team", "earlier team records", "same commit", "founding no longer at tip", "later copy of old records"] as const) {
+for (const order of ["identity first", "identity last", "roster last", "merged from an older base", "own side first", "empty setup list", "legacy team", "earlier team records", "earlier records only", "earlier records with an empty list", "earlier records with a later list", "same commit", "founding no longer at tip", "later copy of old records"] as const) {
   test(`a founding and a legacy list keep the original team's administrator: ${order}`, { tags: ["guard.hand-over-maintainers"] }, async t => {
     const world = await SigningWorld.withPeople(8301, ["alice", "bob", "carol"]), hub = new Hub(world);
     const alice = await openSeat(t, world, "alice", { mayBegin: async () => true });
@@ -428,8 +428,9 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
 
     const { root, write, commit, git } = await lab(t);
     await write("note.md", "First note");
-    if (order === "earlier team records") await write("Collaboration/team/members.json", "{}");
-    if (order === "empty setup list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
+    const noList = order === "earlier records only" || order === "earlier records with an empty list";
+    if (noList || order === "earlier team records" || order === "earlier records with a later list") await write("Collaboration/team/members.json", "{}");
+    if (order === "empty setup list" || order === "earlier records with an empty list") await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: [] }));
     const base = await commit();
     const commitList = async () => {
       await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["carol"] }));
@@ -446,7 +447,7 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     if (order === "merged from an older base" || order === "own side first") await git("switch", "-qc", "side", base);
     if (order === "earlier team records") await git("switch", "-qc", "old", base);
     if (order === "later copy of old records") await write("Collaboration/team/members.json", "{}");
-    if (order !== "legacy team") await commitList();
+    if (order !== "legacy team" && !noList) await commitList();
     if (order === "earlier team records") await git("merge", "-q", "--no-edit", "main");
     if (order === "own side first") await git("merge", "-q", "--no-edit", "main");
     if (order === "merged from an older base") {
@@ -476,6 +477,14 @@ for (const order of ["identity first", "identity last", "roster last", "merged f
     const original = order === "legacy team" ? "carol" : "alice";
     assert.equal(bob.roles().administrator(), original);
     assert.deepEqual(bob.roles().people(), [original]);
+    if (noList) {
+      await bob.dev.close();
+      const again = await bob.dev.open();
+      await world.finish(again.part("identity").start());
+      await world.finish(again.part("guard").start());
+      await world.finish(again.still());
+      assert.equal((await world.finish(again.me.call(teamGuardStatus, {}))).out.administrator, "alice");
+    }
   });
 }
 

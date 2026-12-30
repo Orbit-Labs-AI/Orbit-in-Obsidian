@@ -63,7 +63,8 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
   const before = (id: string, act: string) => id !== act && below(act, id);
   const priorLists = [...ledger.rosters].filter(([, raw]) => raw !== null && !emptyLegacyRoster(raw));
   const founded = foundings.some(act => !priorLists.some(([id]) => before(id, act)));
-  const mixed = foundings.length && ledger.earlierRecords?.some(id => !foundings.some(act => before(act, id)));
+  const noEarlierFounding = (id: string) => !foundings.some(act => before(act, id));
+  const mixed = foundings.length > 0 && ledger.earlierRecords?.some(noEarlierFounding) && priorLists.some(([id]) => noEarlierFounding(id));
   const orbit = mixed ? "mixed" : founded ? "founded" : takeovers.length ? "appointed" : undefined;
   const pending: GitMaintainerSnapshot = orbit ? { ...unknown, orbit } : unknown;
   const writes = new Map<string, MaintainerWrite>();

@@ -169,6 +169,7 @@ This is a development build. Try it in a test vault first, back up a real vault 
 
 ### Fixed
 
+- When a vault has earlier team records but no names on an earlier maintainer list, new members now see the person who started the team as its super administrator.
 - [Link cards](docs/guide/cards.md) load behind a proxy and in networks with fake-IP addresses, which dev.23 refused. Links to private addresses are still refused.
 
 Most of the entries in the groups below concern previews of this version.
