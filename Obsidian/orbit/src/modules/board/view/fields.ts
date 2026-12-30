@@ -55,15 +55,15 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
   return h(EditableWord, { name: fieldLabel(board, field), ...value && { value }, missing: noneOf(board, field), ...priority && { sign: h(PriorityMark, { priority, words: "none" }) }, tone, change: { slip: slipOf(board, item, edits) } })
 }
 
-/** The fields that a view shows, in its order; a card says who does it and how urgent it is in one place. */
 export function factsOf(board: Board, fields: readonly BoardField[], layout: string): readonly Fact<Row>[] {
-  /* What the groups say already stands in no column. */
-  const grouped = board.asked.value.group, facts = fields.filter(id => layout === "list" || id !== grouped).map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true }, below: ({ item }) => {
-    if (id === "status") return item.status === "todo" ? "omit" : "spare"
-    return id === "due" && !item.due && !closed(item.row) ? "omit" : undefined
-  } }))
-  const who = facts.find(one => one.id === "assignees"), urgent = facts.find(one => one.id === "priority")
-  if (layout !== "columns" || !who || !urgent) return facts
-  const both: Fact<Row> = { ...who, draw: row => { const first = who.draw(row) as Child, second = urgent.draw(row) as Child; return first && second ? sentence(["{first}\u2003{second}", "{first}\u2003{second}"], { first, second }, "side") : first || second } }
-  return facts.filter(one => one !== urgent).map(one => one === who ? both : one)
+  const grouped = board.asked.value.group
+  return fields.filter(id => layout === "list" || id !== grouped).map((id): Fact<Row> => ({
+    id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0,
+    draw: row => cell(board, row.item, id, layout === "table"),
+    ...(AT_END.has(id) || layout === "columns" && id === "priority") && { end: true },
+    below: ({ item }) => {
+      if (id === "status") return item.status === "todo" ? "omit" : "spare"
+      return id === "due" && !item.due && !closed(item.row) ? "omit" : undefined
+    },
+  }))
 }

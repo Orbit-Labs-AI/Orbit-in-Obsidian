@@ -1,3 +1,4 @@
+import { perObject } from "../memo.ts"
 import type { Block, MarkdownTree } from "./tree.ts"
 
 const DIGITS = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -50,23 +51,18 @@ const settled = (block: Block, text: string) => (block.kind === "item" && block.
 /** A tick changes an item, but it doesn't make another one of it. */
 const unticked = (block: Block, text: string) => (block.kind === "item" && block.checkbox !== null ? text.replace(/\[.\]/, "[ ]") : text)
 
-const wholes = new WeakMap<Block, string>()
-const keys = new WeakMap<Block, string>()
+// Unchanged blocks retain their identity across versions. Only their text, never their position, is reusable.
+function perBlock<T>(derive: (tree: MarkdownTree, block: Block) => T) {
+  const known = perObject((block: Block, tree: MarkdownTree) => derive(tree, block))
+  return (tree: MarkdownTree, block: Block) => known(block, tree)
+}
+
 export function ownText(tree: MarkdownTree, block: Block): string {
   const { own } = tree.locate(block)
   return settled(block, undress(tree.text.slice(own.from, own.to), tree.prefix(block)))
 }
-/** Hash of the block with everything in it. The same object has the same source, so it is computed once. */
-export function wholeOf(tree: MarkdownTree, block: Block): string {
-  let known = wholes.get(block)
-  if (!known) wholes.set(block, (known = hash(settled(block, tree.source(block)))))
-  return known
-}
-export function keyOf(tree: MarkdownTree, block: Block): string {
-  let known = keys.get(block)
-  if (!known) keys.set(block, (known = hash(unticked(block, ownText(tree, block)))))
-  return known
-}
+export const wholeOf = perBlock((tree, block) => hash(settled(block, tree.source(block))))
+export const keyOf = perBlock((tree, block) => hash(unticked(block, ownText(tree, block))))
 
 export interface Units { readonly tree: MarkdownTree; readonly all: readonly Unit[]; readonly of: ReadonlyMap<Block, Unit>; readonly by: ReadonlyMap<string, readonly Unit[]>; near?: Map<string, Unit[]> }
 
@@ -81,47 +77,38 @@ class Placed implements Unit {
   get to() { return this.#tree.locate(this.block).own.to }
 }
 
-const known = new WeakMap<MarkdownTree, Units>()
-const byWholes = new WeakMap<MarkdownTree, ReadonlyMap<string, readonly Unit[]>>()
-/** The units of a root block. An unchanged root is the same object in the next version, with the same units. */
-const inRoot = new WeakMap<Block, readonly Block[]>()
-function unitsUnder(root: Block): readonly Block[] {
-  let units = inRoot.get(root) as Block[] | undefined
-  if (!units) {
-    units = []
-    const walk = (block: Block, parent: Block | null, index: number) => { if (standsAlone(block, parent, index)) units!.push(block); block.children.forEach((child, i) => walk(child, block, i)) }
-    walk(root, null, 0)
-    inRoot.set(root, units)
+const unitsUnder = perObject((root: Block): readonly Block[] => {
+  const units: Block[] = []
+  const walk = (block: Block, parent: Block | null, index: number) => {
+    if (standsAlone(block, parent, index)) units.push(block)
+    block.children.forEach((child, i) => walk(child, block, i))
   }
+  walk(root, null, 0)
   return units
+})
+
+function indexBy<T>(groups: Map<string, T[]>, key: string, item: T) {
+  const group = groups.get(key)
+  if (group) group.push(item)
+  else groups.set(key, [item])
 }
-export function unitsOf(tree: MarkdownTree): Units {
-  let found = known.get(tree)
-  if (!found) {
-    const all: Unit[] = [], of = new Map<Block, Unit>(), by = new Map<string, Unit[]>()
-    for (const root of tree.roots) for (const block of unitsUnder(root)) {
-      const unit = new Placed(tree, block, all.length, keyOf(tree, block)), twins = by.get(unit.key)
-      all.push(unit)
-      of.set(block, unit)
-      if (twins) twins.push(unit); else by.set(unit.key, [unit])
-    }
-    known.set(tree, (found = { tree, all, of, by }))
+
+export const unitsOf = perObject((tree: MarkdownTree): Units => {
+  const all: Unit[] = [], of = new Map<Block, Unit>(), by = new Map<string, Unit[]>()
+  for (const root of tree.roots) for (const block of unitsUnder(root)) {
+    const unit = new Placed(tree, block, all.length, keyOf(tree, block))
+    all.push(unit)
+    of.set(block, unit)
+    indexBy(by, unit.key, unit)
   }
-  return found
-}
-/** Units indexed by their whole hash, built once per tree so lookups are O(1). */
-export function byWhole(tree: MarkdownTree): ReadonlyMap<string, readonly Unit[]> {
-  let map = byWholes.get(tree)
-  if (!map) {
-    const built = new Map<string, Unit[]>()
-    for (const unit of unitsOf(tree).all) {
-      const whole = wholeOf(tree, unit.block), list = built.get(whole)
-      if (list) list.push(unit); else built.set(whole, [unit])
-    }
-    byWholes.set(tree, (map = built))
-  }
-  return map
-}
+  return { tree, all, of, by }
+})
+
+export const byWhole = perObject((tree: MarkdownTree): ReadonlyMap<string, readonly Unit[]> => {
+  const by = new Map<string, Unit[]>()
+  for (const unit of unitsOf(tree).all) indexBy(by, wholeOf(tree, unit.block), unit)
+  return by
+})
 
 const CJK = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}"
 const WORD = new RegExp(`[${CJK}]+|[[\\p{L}\\p{N}_]--[${CJK}]]+`, "gv"), IS_CJK = new RegExp(`^[${CJK}]`, "u")
@@ -136,26 +123,16 @@ export function* tokens(text: string): Iterable<string> {
 }
 
 export const TELLING = 8
-const telling = new WeakMap<Block, boolean>()
 /** With fewer different words a text says nothing by itself: "Owner: Bo" can stand anywhere. */
-export function isTelling(tree: MarkdownTree, block: Block): boolean {
-  let known = telling.get(block)
-  if (known === undefined) {
-    const seen = new Set<string>()
-    for (const word of tokens(ownText(tree, block))) if (seen.add(word).size >= TELLING) break
-    telling.set(block, (known = seen.size >= TELLING))
-  }
-  return known
-}
+export const isTelling = perBlock((tree, block) => {
+  const seen = new Set<string>()
+  for (const word of tokens(ownText(tree, block))) if (seen.add(word).size >= TELLING) return true
+  return false
+})
 /** A landmark: its text says enough and stands only once in the note. */
 export const isLandmark = ({ tree, by }: Units, unit: Unit) => by.get(unit.key)!.length === 1 && isTelling(tree, unit.block)
 
-const words = new WeakMap<Block, ReadonlySet<string>>()
-export function wordsOf(tree: MarkdownTree, block: Block): ReadonlySet<string> {
-  let set = words.get(block)
-  if (!set) words.set(block, (set = new Set(tokens(ownText(tree, block)))))
-  return set
-}
+export const wordsOf = perBlock((tree, block): ReadonlySet<string> => new Set(tokens(ownText(tree, block))))
 
 /** The share of words that two texts have in common, 0 to 1. */
 export function likeness(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
@@ -171,7 +148,7 @@ export function containment(a: ReadonlySet<string>, b: ReadonlySet<string>): num
  */
 export function likenessIn(units: Units): (words: ReadonlySet<string>) => { readonly like: (unit: Unit) => number; readonly holds: (unit: Unit) => number } {
   const { tree, all } = units, places = new Map<string, number[]>()
-  for (const { block, index } of all) for (const word of wordsOf(tree, block)) { const at = places.get(word); if (at) at.push(index); else places.set(word, [index]) }
+  for (const { block, index } of all) for (const word of wordsOf(tree, block)) indexBy(places, word, index)
   return words => {
     const shared = new Uint32Array(all.length)
     for (const word of words) for (const index of places.get(word) ?? []) shared[index]!++
@@ -188,27 +165,19 @@ function common(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 
 export const SLOTS = 16
 const turn = (base: number, slot: number) => { let v = Math.imul(base ^ Math.imul(slot + 1, 0x9e3779b1), 0x85ebca6b); v = Math.imul(v ^ (v >>> 13), 0xc2b2ae35); return (v ^ (v >>> 16)) >>> 0 }
-const sketches = new WeakMap<Block, string>()
 /**
  * One character for each of 16 smallest hashes: the share of equal ones estimates how many words two blocks share.
  * Short blocks carry no sketch; comparing across modes would collide by chance.
  */
-export function sketchOf(tree: MarkdownTree, block: Block): string {
-  let sketch = sketches.get(block)
-  if (sketch === undefined) {
-    if (!isTelling(tree, block)) sketch = ""
-    else {
-      const least = new Float64Array(SLOTS).fill(Infinity), set = wordsOf(tree, block)
-      for (const word of set) {
-        const base = mix(0, word) >>> 0
-        for (let i = 0; i < SLOTS; i++) { const value = turn(base, i); if (value < least[i]!) least[i] = value }
-      }
-      sketch = Array.from(least, value => DIGITS[value % 32]).join("")
-    }
-    sketches.set(block, sketch)
+export const sketchOf = perBlock((tree, block) => {
+  if (!isTelling(tree, block)) return ""
+  const least = new Float64Array(SLOTS).fill(Infinity)
+  for (const word of wordsOf(tree, block)) {
+    const base = mix(0, word) >>> 0
+    for (let i = 0; i < SLOTS; i++) { const value = turn(base, i); if (value < least[i]!) least[i] = value }
   }
-  return sketch
-}
+  return Array.from(least, value => DIGITS[value % 32]).join("")
+})
 export function agree(a: string, b: string): number {
   if (a.length < SLOTS || b.length < SLOTS) return 0
   let same = 0
@@ -218,15 +187,10 @@ export function agree(a: string, b: string): number {
 
 /** Per-tree cyclic 2-slot LSH index per kind group: finds the closest rival sketch in O(1) amortized instead of O(N). */
 interface RivalIndex { readonly groups: Map<string, readonly Map<string, Unit[]>[]>; readonly rivals: Map<Block, number> }
-const rivalIndices = new WeakMap<MarkdownTree, RivalIndex>()
+const indexFor = perObject((_tree: MarkdownTree): RivalIndex => ({ groups: new Map(), rivals: new Map() }))
 const groupOf = (block: Block) => (block.kind === "item" && block.checkbox !== null ? "box" : block.kind)
 
 const BANDS = SLOTS / 2
-function indexFor(tree: MarkdownTree): RivalIndex {
-  let index = rivalIndices.get(tree)
-  if (!index) rivalIndices.set(tree, (index = { groups: new Map(), rivals: new Map() }))
-  return index
-}
 function bandsFor(tree: MarkdownTree, group: string): readonly Map<string, Unit[]>[] {
   const index = indexFor(tree)
   let bands = index.groups.get(group)
@@ -236,10 +200,7 @@ function bandsFor(tree: MarkdownTree, group: string): readonly Map<string, Unit[
       if (groupOf(unit.block) !== group) continue
       const sk = sketchOf(tree, unit.block)
       if (sk.length < SLOTS) continue
-      for (let b = 0; b < BANDS; b++) {
-        const pairKey = sk.slice(b * 2, b * 2 + 2), list = bands[b]!.get(pairKey)
-        if (list) list.push(unit); else bands[b]!.set(pairKey, [unit])
-      }
+      for (let b = 0; b < BANDS; b++) indexBy(bands[b]!, sk.slice(b * 2, b * 2 + 2), unit)
     }
     index.groups.set(group, bands)
   }

@@ -15,6 +15,12 @@ test("Chinese counts by character, other words by word, an address as one and th
   ] as const) assert.equal(countWords(words), n, words);
 });
 
+test("a curly apostrophe still joins a word after the character cache turns over", { tags: ["metrics.words"] }, () => {
+  assert.equal(countWords("It’s"), 1);
+  countWords(Array.from({ length: 4_097 }, (_, i) => String.fromCodePoint(0x10000 + i)).join(""));
+  assert.equal(countWords("It’s"), 1);
+});
+
 test("a line counts as a reader sees it", { tags: ["metrics.words"] }, () => {
   assert.equal(visible("See [[Notes/Harbour map.md#North|the map]] and [[Notes/Quay.md]]"), "See the map and Quay");
   assert.equal(visible("[Fees](https://example.org/x) <b>now</b> ^abc-1").trim(), "Fees  now");
