@@ -60,7 +60,11 @@ export interface PackedGuide {
   readonly v: 1;
   readonly meta: string;
   readonly body: string;
+  readonly skills: string;
 }
+
+declare const ORBIT_GUIDE: PackedGuide | undefined;
+export const bundledGuide = typeof ORBIT_GUIDE === "undefined" ? undefined : ORBIT_GUIDE;
 
 export function unpackGuideOwners({ table, groups }: PackedGuide["owners"]): GuideOwners {
   const links = table.flatMap(([page, audience, ...sections]) =>
