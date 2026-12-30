@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2];
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({ name: "task-repeat", deadlineMs: 55_000, seedFiles: { "Index.md": "# Weekly checklist\n" } });
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params);
 const hand = new Hand(send, shots && join(shots, "repeat-"), 4_000);

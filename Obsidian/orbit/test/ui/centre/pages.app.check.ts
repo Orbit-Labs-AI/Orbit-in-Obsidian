@@ -1,10 +1,11 @@
-// Every page of the program opens and rests, and the title of a dialog is its largest type, also in the field of Obsidian: node test/ui/centre/pages.app.check.ts [wide|phone] [zh|en] [folder for pictures]
+// Every page of the program opens and rests, and the title of a dialog is its largest type, also in the field of Obsidian: node test/ui/centre/pages.app.check.ts [wide|phone] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { places, Stand } from "./stand.ts";
 
 export const appParts = ["wide", "phone"] as const;
-const [form = appParts[0], language = "en", shots] = process.argv.slice(2) as [(typeof appParts)[number]?, ("zh" | "en")?, string?];
+const { part: form, shots } = appCheckArgs(appParts), language: "en" | "zh" = "en";
 const stand = await Stand.open(language, shots && join(shots, `${language}-${form}-`)), began = Date.now();
 let failed = 0;
 async function titleRoom() {
