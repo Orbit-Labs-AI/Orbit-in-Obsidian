@@ -37,6 +37,50 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "page lists keep the title edge and a reachable selection box at every pointer width", async run({ screen }) {
+    for (const width of [280, 410, 700]) {
+      await screen.size(width, 380);
+      await screen.run(() => {
+        orbit.clear();
+        orbit.speak("en");
+        const chosen = orbit.state<ReadonlySet<string>>(new Set());
+        orbit.stand("memory", () => orbit.h(orbit.Page, { title: ["记忆", "Memory"] }, orbit.list<string>({
+          label: ["记忆", "Memory"], empty: ["空", "Empty"], place: "memory.list", chosen,
+          rows: ["Spring low tide 0.3 m", "Report due 27 November", "Whelks not the main cause", "Replace electrode past 0.2", "Recount past 5% difference"],
+          id: row => row, name: row => row, sign: () => null, belongs: () => ["秋季调查", "Autumn survey"], facts: [],
+        })), "width:100vw;height:360px");
+      });
+      await screen.rest(100);
+      const row = "#memory .orbit-list-line", pick = row + " .orbit-stem-pick";
+      const placement = () => screen.run(() => {
+        const title = document.querySelector("#memory .orbit-page-title")!.getBoundingClientRect();
+        const row = document.querySelector("#memory .orbit-list-line")!;
+        const name = row.querySelector(".orbit-list-words")!.getBoundingClientRect();
+        const pick = row.querySelector(".orbit-stem-pick")!, box = pick.getBoundingClientRect();
+        return { start: Math.round(name.left - title.left), inside: box.left >= 0 && box.right <= title.left,
+          visible: getComputedStyle(pick).opacity === "1", selected: row.getAttribute("aria-selected") === "true",
+          hit: pick.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) };
+      });
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.rest(180);
+      const rest = await placement();
+      assert.equal(rest.start, 0, width + ": " + JSON.stringify(rest));
+      assert.equal(rest.visible, false);
+      await screen.move(await screen.at(row));
+      await screen.rest(180);
+      const ready = { start: 0, inside: true, visible: true, selected: false, hit: true };
+      assert.deepEqual(await placement(), ready);
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.run(() => document.querySelector<HTMLElement>("#memory .orbit-list-line")!.focus());
+      await screen.rest(180);
+      assert.deepEqual(await placement(), ready);
+      await screen.click(await screen.at(pick));
+      await screen.move({ x: width - 2, y: 2 });
+      await screen.run(() => (document.activeElement as HTMLElement).blur());
+      await screen.rest(180);
+      assert.deepEqual(await placement(), { ...ready, selected: true });
+    }
+  } },
   { name: "a message preview keeps the title in place and a long recipient stays on one line", async run({ screen }) {
     for (const width of [1100, 390]) {
       await screen.size(width, 780, width === 390);
