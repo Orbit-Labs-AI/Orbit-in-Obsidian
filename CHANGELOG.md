@@ -19,7 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
-- In a new vault, asking AlphainO about selected text opens the chat on the first press and shows progress while you wait.
+- Asking AlphainO about selected text opens the chat on the first press, shows progress while you wait and keeps the original passage even if you switch notes or change the selection.
 - The installer no longer tells people with a Team 0.0.1 vault to install Orbit Personal.
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - On phones, badge icons in Reading view no longer make the line taller.

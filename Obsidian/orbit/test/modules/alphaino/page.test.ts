@@ -108,7 +108,7 @@ async function open(t: TestContext, cold?: { load(): Promise<void>; picked(): Pi
     page(screen as never, orbit.stay(orbit.me, stop.signal) as never);
     return { stop, place, above: () => place.querySelectorAll(".orbit-page-top input").length };
   };
-  return { orbit, me: orbit.me, disk, opened, dom, note, show, kept };
+  return { orbit, me: orbit.me, disk, opened, dom, note, notes: ui.notes, show, kept };
 }
 const on = (item: string): Handle => ({ on: { to: "item", item: `task:${item}` }, seen: null, words: item, why: "here" });
 
@@ -118,7 +118,7 @@ for (const during of ["same note", "another note", "new selection", "closed work
     const first = { path: "Harbour.md", text: "A tide rises here.", spans: [{ from: 2, to: 12 }] };
     const other = { path: "Tides.md", text: "Other passage", spans: [{ from: 0, to: 5 }] };
     let current = first;
-    const { orbit, me, dom, opened, note, show } = await open(t, {
+    const { orbit, me, dom, opened, note, notes, show } = await open(t, {
       load() { loading.resolve(); return release.promise; }, picked: () => current,
       async text(path) { return [first, other].find(note => note.path === path)?.text ?? null; },
     });
@@ -128,7 +128,7 @@ for (const during of ["same note", "another note", "new selection", "closed work
     const command = commands.find(one => one.id === openNew.id && one.data.kind === "command");
     assert.ok(command);
     stop();
-    const ask = goes({ orbit, note: first.path, dialogs: [], async open() { assert.fail("no dialog"); } }, command);
+    const ask = goes({ orbit, note: first.path, notes, dialogs: [], async open() { assert.fail("no dialog"); } }, command);
     assert.ok(!(ask instanceof Refusal));
     const result = ask(undefined, dom.ground);
     await loading.promise;
@@ -165,6 +165,17 @@ for (const during of ["same note", "another note", "new selection", "closed work
     assert.match(loadingText, /Ask AlphainO about this/);
   });
 }
+
+test("Ask requests a fresh selection instead of attaching the whole note when the span is uncertain", { tags: ["alphaino.attach"] }, async t => {
+  const path = "Harbour.md", text = "A tide rises here.";
+  const { me, opened } = await open(t, {
+    async load() {}, picked: () => ({ path, text, spans: [] }), async text() { return text; },
+  });
+  await assert.rejects(Promise.resolve(me.call(openNew, { path })), { code: "unproven", message: /select the passage again/i });
+  assert.deepEqual(opened, []);
+  assert.equal(me.get(nexts, nextOf(NEW)), undefined);
+  assert.equal([...me.all(requests)].length, 0);
+});
 
 test("a new chat on something keeps it on this device and opens the page without a word for the layout of the vault", { tags: ["alphaino.chat", "alphaino.attach"] }, async t => {
   const { me, opened, disk } = await open(t), kept = () => me.get(nexts, nextOf(NEW))?.about.map(({ words }) => words);

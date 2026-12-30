@@ -1,11 +1,13 @@
 import type { Menu, MenuItem, Plugin } from "obsidian";
+import { openNew } from "../../contracts/alphaino.ts";
 import { ribbonRegistration } from "../../contracts/layout.ts";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
 import { h, type Ground } from "../component.ts";
-import type { Host } from "../host.ts";
+import type { Host, Notes } from "../host.ts";
 import { mount } from "../mount.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
+import { noteSubjects } from "../selection.ts";
 import { asWritten, inLanguage, pair, type Language, type Words } from "../words.ts";
 import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
@@ -19,6 +21,7 @@ export type Offers = {
   readonly orbit: Orbit;
   /** The path of the open note. */
   readonly note?: string | null | undefined;
+  readonly notes?: Pick<Notes, "picked">;
   /** The standalone link line under the cursor in the open note, 1-based. */
   readonly link?: LinkSpot | null | undefined;
   readonly dialogs: readonly Declared[];
@@ -44,7 +47,7 @@ function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefi
 }
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask(offers: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+export function ask(offers: Offers, { data: { invokes, input, needs, at } }: AnyWay, about?: Json): Go | Refusal {
   const { orbit, note, dialogs, open } = offers;
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
   let spot: LinkSpot | null | undefined;
@@ -61,11 +64,17 @@ export function ask(offers: Offers, { data: { invokes, input, needs } }: AnyWay,
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async (press, ground) => {
+    const target = whole.one;
+    const question = invokes === openNew && offers.notes && isObject(target) && typeof target.path === "string" && !target.about
+      ? { input: target, path: target.path, picked: at === "file" && target.path !== note ? null : offers.notes.picked() }
+      : undefined;
     const progress = ground && mount(ground.host, ground.win.peek().document.body, () =>
       h(LoadingState, { kind: "inline", deadline: 0, status: pair(invokes.name) }));
     progress?.element.classList.add("orbit-way-progress");
-    try { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); }
-    finally { progress?.end(); }
+    try {
+      const request = question ? { ...question.input, about: await noteSubjects(orbit.me, question.path, question.picked) } : target;
+      await orbit.me.call(invokes as AnyOperation, request, { press });
+    } finally { progress?.end(); }
   };
   const dialog = dialogs.find(({ what }) => (what.data as DialogData).main === invokes), start = dialog && taken((dialog.what.data as DialogData).input, given);
   return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
