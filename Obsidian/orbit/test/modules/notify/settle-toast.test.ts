@@ -18,11 +18,13 @@ const addConflict = operation({
   name: { en: "Add a conflict", zh: "加一个冲突" }, what: { en: "Leaves a conflict waiting", zh: "留下一个等待处理的冲突" },
   input: shape({ title: text(80), since: text(40) }), output: shape({ conflict: key("conflict") }),
   writes: [writes(conflicts, { create: true })],
+  says: ({ title }, language) => language === "zh" ? "加一个冲突“" + title + "”" : "Add a conflict \"" + title + "\"",
 });
 const resolveConflict = operation({
   id: "conflicts.test-resolve", feature: "notify.system-banners", does: "write", agent: "may",
   name: { en: "Resolve a conflict", zh: "解决一个冲突" }, what: { en: "Resolves the conflict", zh: "解决这个冲突" },
   input: shape({ conflict: key("conflict") }), writes: [writes(conflicts, { delete: true })],
+  says: (_, language) => language === "zh" ? "解决一个冲突" : "Resolve a conflict",
 });
 const conflictsModule = contract({
   id: "conflicts-test", name: { en: "Conflicts test", zh: "冲突测试" }, what: { en: "A waiting source", zh: "一个等待来源" },
