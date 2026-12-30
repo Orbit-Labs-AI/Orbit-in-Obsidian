@@ -232,7 +232,7 @@
   }
 
   .orbit-list .orbit-sentence-pattern > :has(> .orbit-time, > .orbit-proof-mark),
-  .orbit-list-under > .orbit-list-fact:has(.orbit-time) ~ .orbit-list-fact {
+  .orbit-list-under > .orbit-list-fact:has(.orbit-sentence-pattern .orbit-time) + .orbit-list-fact {
     flex: none;
   }
 

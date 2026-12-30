@@ -96,7 +96,7 @@ A message covers one day (UTC) and one version on one device. It holds no names,
 | Field | Meaning |
 | --- | --- |
 | `v` | Number of the format, `1` |
-| `id` | Random number of 128 bits, new for each message, so that messages cannot be linked |
+| `id` | Random and new for each message, so that messages cannot be linked |
 | `day` | The day |
 | `version` | Version of Orbit |
 | `app` | Version of Obsidian without its last part |
@@ -105,16 +105,16 @@ A message covers one day (UTC) and one version on one device. It holds no names,
 | `carrier` | `none`, `git` or `obsidian-sync` |
 | `notes` | Size class of the vault from `0` to `4`, beginning at 0, 100, 1,000, 10,000 and 100,000 notes |
 | `first` | Whether this is the first message received from the device in this `day`, `week` (from Monday) or `month` |
-| `uses` | For each operation, and for `person`, `agent` or `itself`: how often it ran in under 0.1, under 1, under 10 and more seconds, up to 4 frequent refusal codes, and whether it is new this month |
-| `errors` | Up to 20 unexpected errors: the operation, the module or `orbit` (`in`), one of 12 kinds (`kind`), up to 8 places in Orbit's own program as `line:column` (`at`), how often (`times`) and whether it is new (`fresh`) |
+| `uses` | For each operation, and for `person`, `agent` or `itself`: how often it ran, grouped by how long it took, the most frequent refusal codes, and whether it is new this month |
+| `errors` | Unexpected errors: the operation, the module or `orbit` (`in`), the kind of error (`kind`), places in Orbit's own program as `line:column` (`at`), how often (`times`) and whether it is new (`fresh`) |
 
-Counts are given as classes that begin at 0, 1, 2, 6, 21 and 101. A message has at most 65,536 bytes.
+Counts are given as size classes, not as exact numbers.
 
 ### When it is sent and how long it is kept
 
-- A day is sent after it has ended, at a random time within 1 hour, when the device is online. After a failure Orbit tries again after 1, 4, 16 and then every 24 hours, and gives up after 14 days.
-- The answer `204` means received. After `400` or `413` the message is not sent again, and after `410` this version stops sending until you update Orbit. A redirect to another address is not followed.
-- Your device keeps settled messages for 30 days so that you can read them, and the list has at most 90 entries.
+- A day is sent after it has ended, at a random time within 1 hour, when the device is online. If that fails, Orbit tries again at growing intervals and gives up after 14 days.
+- A message that the receiver refuses is not sent again. The receiver can also tell this version to stop; it then sends nothing until you update Orbit. A redirect to another address is not followed.
+- Your device keeps settled messages for 30 days, 90 at most, so that you can read them.
 
 ## Check it yourself
 

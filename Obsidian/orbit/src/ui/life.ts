@@ -1,9 +1,46 @@
-import { effect, untracked, type ReadonlySignal } from "@preact/signals";
+import { effect, Signal, untracked, type ReadonlySignal } from "@preact/signals";
 import type { Clock } from "./draft.ts";
 import type { Size } from "./place.ts";
 
 export type Win = Window & typeof globalThis;
 export type End = () => void;
+
+type Movable = {
+  readonly ownerDocument?: { readonly defaultView?: unknown } | null;
+  onWindowMigrated?(run: () => void): End | void;
+};
+
+function windowOf(element: Movable): Win {
+  const win = element.ownerDocument?.defaultView;
+  if (!win) throw new Error("Expected an element in a window");
+  return win as Win;
+}
+
+/** Adoption can precede or skip Obsidian's callback. The hook wakes subscribers; only the element decides which window owns them. */
+export class ElementWindow extends Signal<Win> {
+  readonly #element: Movable;
+
+  constructor(element: Movable) {
+    let release: End | void;
+    super(windowOf(element), {
+      watched() { release = element.onWindowMigrated?.(() => this.peek()); },
+      unwatched() { release?.(); },
+    });
+    this.#element = element;
+  }
+
+  override peek() {
+    const win = windowOf(this.#element);
+    super.value = win;
+    return win;
+  }
+
+  override get value() {
+    this.peek();
+    return super.value;
+  }
+}
+
 /** Where something lives: the window it is in now, the clock, and who hears of errors. */
 export type Around = { readonly win: ReadonlySignal<Win>; readonly clock: Clock; report(error: unknown): void };
 
@@ -165,7 +202,10 @@ export class Life {
   seen(element: Element, run: (seen: boolean) => void, within?: number | string | { readonly root?: Element | null; readonly rootMargin?: string }): End {
     return this.#inWindow(win => {
       const options = typeof within === "number" ? { rootMargin: `${within}px` } : typeof within === "string" ? { rootMargin: within } : within;
-      const watch = new win.IntersectionObserver(entries => { const last = entries.at(-1); if (last) this.#safely(() => run(last.isIntersecting)); }, options);
+      const watch = new win.IntersectionObserver(entries => {
+        const last = entries.at(-1);
+        if (last && !this.ended && this.#around.win.peek() === win) this.#safely(() => run(last.isIntersecting));
+      }, options);
       watch.observe(element);
       return () => watch.disconnect();
     });

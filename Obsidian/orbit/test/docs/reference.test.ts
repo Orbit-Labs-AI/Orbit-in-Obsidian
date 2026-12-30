@@ -682,7 +682,7 @@ describe("reference generator and stale/name checks", () => {
     };
     const gen = await generateReference(repoRoot);
     const split = declared(splitModule as DeclaredContract);
-    assert.equal(split.ops.length, 37);
+    assert.equal(split.ops.length, 38);
     assert.equal(split.cmds.length, 13);
     assert.equal(split.sets.length, 12);
     const layout = declared(layoutModule as DeclaredContract);

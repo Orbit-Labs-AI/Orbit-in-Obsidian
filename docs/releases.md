@@ -39,7 +39,7 @@ Keep [CHANGELOG.md](../CHANGELOG.md) and [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN
 - In the release pull request, move only the entries that ship to `## [<version>] — <YYYY-MM-DD>`. Keep the brackets, matching dates, and nonempty text in both files. `orbitHeading` also accepts a hyphen in place of the em dash.
 - Write the release notes in `docs/release-notes/<version>.md` and `docs/release-notes/<version>.zh-CN.md`. See the [0.1.0-dev.24 notes](release-notes/0.1.0-dev.24.md).
 
-On 2026-12-30 both files began with `## [0.1.0-dev.24] — 2026-12-30` and had no Unreleased section. No `orbit-v*` tag existed at that check. A date in the changelog does not establish that a build has shipped.
+A date in the changelog does not prove that a build has shipped. Only its `orbit-v*` tag and the published release do.
 
 ## Release checks
 
@@ -85,15 +85,15 @@ The [draft verifier](../scripts/release-draft.mjs) requires exactly these nonemp
 | Offline installer and notices | `orbit-installer.zip`, `THIRD_PARTY_NOTICES.txt` |
 | Metadata and checksums | `release.json`, `SHA256SUMS` |
 
-- Each checksum line names one file other than the checksum list itself: 64 lowercase SHA-256 hex digits, two spaces, then the bare filename. Names and hashes must match the directory exactly.
-- The descriptor must match schema `1` exactly: plugin ID, name, version, tag, `minAppVersion` from the manifest, `prerelease` based on the version suffix, archive name, and `size` and `sha256` for the listed plugin files and assets. Extra keys fail verification.
+- `SHA256SUMS` lists every file except itself, one per line. Names and checksums must match the directory exactly.
+- `release.json` must agree with the manifest and the files: plugin ID, name, version, tag, minimum Obsidian version, whether it is a pre-release, archive name, and the size and checksum of each file. Extra fields fail verification.
 - Both archives are rebuilt in memory and compared byte for byte. The plugin archive contains the three build files. The offline installer contains the plugin archive, offline launchers, notices, descriptor, and checksums. The Windows launcher calls PowerShell; the macOS launcher calls the shell script. The command and shell scripts retain Unix execute permissions.
 
 ## Publishing a release by hand
 
 ### Verify the tag before pushing
 
-Check out the reviewed commit in a clean worktree. Set `COMMIT` to its full 40-character SHA and `TAG` to the approved tag. Fetch the remote branches and tags, confirm that the checkout matches, and create an annotated tag locally.
+Check out the reviewed commit in a clean worktree. Set `COMMIT` to its full, unshortened commit hash and `TAG` to the approved tag. Fetch the remote branches and tags, confirm that the checkout matches, and create an annotated tag locally.
 
 ```sh
 git fetch origin --tags &&
