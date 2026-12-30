@@ -59,15 +59,15 @@ Agent 可以起草代码、测试和文档，但没有决策权。[发起拉取�
 
 ## 公开前发布门槛
 
-公开 Git 仓库或申请进入 Obsidian 社区插件目录前，须在发布拉取请求中逐项记录检查依据。下列核查记录对应 2026-12-30 的提交 `40f9dc1148`。实际发布时要在发布提交上重新检查。
+公开 Git 仓库或申请进入 Obsidian 社区插件目录前，须在发布拉取请求中逐项记录检查依据。下面写明的核查结果，对应 2026-12-30 的提交 `40f9dc1148`。实际发布时，每一项都要在发布提交上重新检查。
 
-1. 对照[来源台账](docs/provenance.zh-CN.md)逐一确认改编文件的 MIT 授权。拉取请求 #23 已关闭，未合入。`@Alphainfix` 在 2026-12-29 的[评论 8173720791](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/23#issuecomment-8173720791)中授权使用 zotero-bridge.js、edit-review.js 和 kept-selection.js，并声明其中不含 Beaver 或其他第三方代码。文末署名为“Written by Antigravity on behalf of @Alphainfix”。拉取请求 #504 引入的台账列出两份改编文件 `kept-passage.ts` 和 `rewrite.ts`。项目负责人于 2026-12-30 确认了这份清单。尚未决定的是：这样署名的评论是否足够，还是应由 `@Alphainfix` 本人再确认一次。须在仓库公开前作出决定。
+1. 对照[来源台账](docs/provenance.zh-CN.md)逐一确认改编文件的 MIT 授权。`@Alphainfix` 在 [2026-12-29 的评论](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/pull/23#issuecomment-8173720791)中授权使用 zotero-bridge.js、edit-review.js 和 kept-selection.js，并声明其中不含 Beaver 或其他第三方代码。台账列出两份改编文件 `kept-passage.ts` 和 `rewrite.ts`，项目负责人于 2026-12-30 确认了这份清单。还有一个问题没有决定：评论的署名是“Written by Antigravity on behalf of @Alphainfix”。这样是否足够，还是应由 `@Alphainfix` 本人再确认一次，须在仓库公开前决定。
 2. 保存 `npm run check:public -- --json` 输出的 JSON。这项检查在上述提交上通过，涵盖来源台账、禁用引用、锁文件中的许可证、两种分发包和本地分支规则集。详见[发布检查](docs/releases.zh-CN.md#发布检查)。
 3. 使用数据默认不发送，只有本人主动开启后才能发送（项目负责人于 2026-12-30 决定）。构建时如需加入使用数据发送功能，`Obsidian/orbit/scripts/build.ts` 要求明确指定 HTTPS 接收地址。公开直发包提供上报功能前，要验证 HTTPS 接收地址并更新[隐私说明](docs/privacy.zh-CN.md)。[发布草稿工作流](.github/workflows/draft-release.yml)构建时不带 `--usage`。社区目录的安装包不得包含发送模块。
 4. 申请上架前，须批准一个不含“Obsidian”的名称。只在 `Obsidian/orbit/src/kernel/brand.ts` 的 `PRODUCT_NAME` 中维护名称，并验证不带 `--usage` 的社区构建。通过 GitHub 直接分发时可沿用现名 Orbit in Obsidian。
-5. 用 `node scripts/rulesets.mjs` 预览分支规则。13:24（UTC+8）核查时，托管的 `Verify` 运行已跳过。公开测试版发布前，托管持续集成与跨平台检查必须在发布提交上实际运行并通过。只有在 Git 仓库公开后，管理员才能执行 `node scripts/rulesets.mjs --apply`，要求使用合并提交、禁止删除分支和强制推送，并要求 `next` 通过 `Verify`。
-6. 扫描现有文件中的密钥和本机路径，并检查 Git 历史中是否有泄露。上述提交的 `Obsidian/orbit/src` 下没有写死的 `/Users/` 路径。拉取请求 #87 已于 2026-12-28 合入，`scripts/repo-check.mjs` 也会对已跟踪的修改检查密钥，但都不能替代这次核查。
-7. 核查时 Git 仓库的可见性是 `PRIVATE`。只有 `@yhyfhgs` 在审阅第 1 至 6 项的书面证据后，才可批准更改可见性。
+5. 用 `node scripts/rulesets.mjs` 预览分支规则。在上述提交上，托管的 `Verify` 运行被跳过。公开测试版发布前，托管持续集成与跨平台检查必须在发布提交上实际运行并通过。只有在 Git 仓库公开后，管理员才能执行 `node scripts/rulesets.mjs --apply`，要求使用合并提交、禁止删除分支和强制推送，并要求 `next` 通过 `Verify`。
+6. 扫描现有文件中的密钥和本机路径，并检查 Git 历史中是否有泄露。上述提交的 `Obsidian/orbit/src` 下没有写死的 `/Users/` 路径。`scripts/repo-check.mjs` 会对已跟踪的修改检查密钥，但不能替代这次核查。
+7. 核查时 Git 仓库还没有公开。只有 `@yhyfhgs` 在审阅第 1 至 6 项的书面证据后，才可批准更改可见性。
 
 ## 修改本规则
 
