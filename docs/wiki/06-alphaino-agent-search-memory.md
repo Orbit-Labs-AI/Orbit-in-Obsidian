@@ -42,7 +42,7 @@ sequenceDiagram
     participant Chat as Private chat
     participant Sources as Context
     participant Account as Model account
-    participant Note as Report
+    participant Page as Report
     You->>Chat: Select the passage and attach field logs
     Chat-->>You: Show the destination and account
     You->>Chat: Send after granting permission
@@ -51,7 +51,7 @@ sequenceDiagram
     Chat->>Account: Check consent and reserve estimated API cost
     Account-->>Chat: Return the answer
     Chat-->>You: Show sources and any changes
-    You->>Note: Insert the answer after checking the evidence
+    You->>Page: Insert the answer after checking the evidence
 ```
 
 ## AlphainO (`alphaino`)
@@ -404,16 +404,16 @@ When you [ask another member’s agent](../guide/others-agents.md), the agent ow
 ```mermaid
 sequenceDiagram
     participant You as You
-    participant Note as Shared comment
+    participant Page as Shared comment
     participant Dev as Other device
     participant Own as Agent owner
-    You->>Note: Post the comment with a signed request
-    Note-->>Dev: Arrive by sync
+    You->>Page: Post the comment with a signed request
+    Page-->>Dev: Arrive by sync
     Dev->>Dev: Check sender, device and content
     Dev->>Own: Ask for approval if no rule applies
     Own-->>Dev: Allow once
     Dev-->>You: Send receipts, received and working
-    Dev->>Note: Answer in the thread
+    Dev->>Page: Answer in the thread
 ```
 
 The signed request names the shared comment or message, the sender, the destination device and agent, the latest start time and any model or thinking level you chose. It carries no text from the note, comment or message, only a checksum with which the other device can tell whether the content has changed. Its signing key belongs to one vault. If the same request arrives twice, it counts once.

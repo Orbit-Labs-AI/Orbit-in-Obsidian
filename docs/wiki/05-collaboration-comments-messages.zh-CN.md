@@ -35,17 +35,17 @@
 ```mermaid
 sequenceDiagram
     participant You as 你
-    participant Note as 共享笔记
+    participant Page as 共享笔记
     participant Lin as 林青的收件箱
     participant Device as 观测站电脑
-    You->>Note: 选中原文，提及林青和她的 Agent
-    Note-->>You: 显示请求，等待确认
-    You->>Note: 确认并发表评论
-    Note-->>Lin: 同步讨论
-    Note-->>Device: 指明请求所对应的共享评论
+    You->>Page: 选中原文，提及林青和她的 Agent
+    Page-->>You: 显示请求，等待确认
+    You->>Page: 确认并发表评论
+    Page-->>Lin: 同步讨论
+    Page-->>Device: 指明请求所对应的共享评论
     Device->>Device: 核对评论内容和回复许可
-    Lin->>Note: 核对统计结果后解决讨论
-    Note-->>Lin: 从待处理列表移除这段讨论
+    Lin->>Page: 核对统计结果后解决讨论
+    Page-->>Lin: 从待处理列表移除这段讨论
 ```
 
 ## 评论（`comment`）

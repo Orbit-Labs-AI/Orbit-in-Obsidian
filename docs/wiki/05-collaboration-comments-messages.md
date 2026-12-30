@@ -35,17 +35,17 @@ The thread appears in Qing’s Inbox under **Waiting**. If she replies without m
 ```mermaid
 sequenceDiagram
     participant You as You
-    participant Note as Shared note
+    participant Page as Shared note
     participant Lin as Qing’s inbox
     participant Device as Station computer
-    You->>Note: Select a sentence and mention Qing and her agent
-    Note-->>You: Show the request for confirmation
-    You->>Note: Confirm and post the comment
-    Note-->>Lin: Sync the discussion
-    Note-->>Device: Refer to the shared comment
+    You->>Page: Select a sentence and mention Qing and her agent
+    Page-->>You: Show the request for confirmation
+    You->>Page: Confirm and post the comment
+    Page-->>Lin: Sync the discussion
+    Page-->>Device: Refer to the shared comment
     Device->>Device: Check the comment and permission to reply
-    Lin->>Note: Resolve the thread after checking the counts
-    Note-->>Lin: Remove it from Waiting
+    Lin->>Page: Resolve the thread after checking the counts
+    Page-->>Lin: Remove it from Waiting
 ```
 
 ## Comments (`comment`)

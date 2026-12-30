@@ -42,7 +42,7 @@ sequenceDiagram
     participant Chat as 私密对话
     participant Sources as 上下文
     participant Account as 模型账号
-    participant Note as 调查报告
+    participant Page as 调查报告
     You->>Chat: 选中原文并附上现场记录
     Chat-->>You: 显示接收地址和账号
     You->>Chat: 授权后发送问题
@@ -51,7 +51,7 @@ sequenceDiagram
     Chat->>Account: 核对授权，预留估算的 API 费用
     Account-->>Chat: 返回回答
     Chat-->>You: 列出来源和变化
-    You->>Note: 核实依据后插入回答
+    You->>Page: 核实依据后插入回答
 ```
 
 ## AlphainO（`alphaino`）
@@ -404,16 +404,16 @@ Agent 用 `tool.run-steps` 一次提交一条回答里的全部修改。相互�
 ```mermaid
 sequenceDiagram
     participant You as 你
-    participant Note as 共享评论
+    participant Page as 共享评论
     participant Dev as 对方设备
     participant Own as Agent 所有者
-    You->>Note: 发表评论，附上签名请求
-    Note-->>Dev: 随同步到达
+    You->>Page: 发表评论，附上签名请求
+    Page-->>Dev: 随同步到达
     Dev->>Dev: 核对发送者、设备和内容
     Dev->>Own: 没有适用的规则时，请求同意
     Own-->>Dev: 仅允许这一次
     Dev-->>You: 发回已收到和正在处理的回执
-    Dev->>Note: 在讨论里回答
+    Dev->>Page: 在讨论里回答
 ```
 
 签名请求写明共享评论或消息、发送方、接收设备和 Agent、最晚开始时间，以及你选定的模型和思考档位。它不带笔记、评论或消息的正文，只带一个校验值，对方设备可以据此判断内容有没有变化。签名密钥只适用于一个仓库。同一请求重复到达只计一次。
