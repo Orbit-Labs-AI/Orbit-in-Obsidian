@@ -212,7 +212,7 @@
 <!-- markdownlint-disable MD033 -->
 <!-- picture: models-tools -->
 <p align="center">
-  <img src="../assets/readme/plate-models-tools-zh.png" alt="左侧是选定的模型账号、回答设置和每月限额。右上方的 Claude Code 和 Codex 正在等待首次连接，右下方是 AlphainO 的运行日志。" width="100%"><br>
+  <img src="../assets/readme/plate-models-tools-zh.png" alt="左侧是选定的模型账号、回答设置和每月限额。右上方的 Claude Code 和 Codex 正在等待首次连接，右下方的日志显示 AlphainO 的一次运行和它读过的内容。" width="100%"><br>
   <em>配好程序后，它可能还没调用过 Orbit。发出第一次请求后，请核对最近使用时间。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
