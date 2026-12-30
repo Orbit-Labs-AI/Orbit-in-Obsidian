@@ -27,8 +27,6 @@ export function proofOf(stamps: ProofStamp | readonly (ProofStamp | null | undef
 
 export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boolean(proof && needsUnprovenSign(proof));
 
-export const proofIsProven = (proof: RecordProof | undefined): boolean => proof?.state === "proven";
-
 export const isCredited = (proof: RecordProof | undefined): boolean =>
   Boolean(proof && (proof.state === "proven" || (proof.state === "unproven" && proof.why === "old")));
 
@@ -49,11 +47,6 @@ export function isCreditedTo(
   });
 }
 
-export const provenSubject = (
-  stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
-  subject: { readonly person: string; readonly agent?: string | null | undefined },
-  context: ProofContext,
-): boolean => isCreditedTo(stamps, subject, context);
 
 export const attachProof = <T extends { readonly thread: K }, K>(rows: readonly T[], proofFor: (thread: K) => RecordProof): readonly (T & { readonly proof: RecordProof })[] =>
   rows.map(row => ({ ...row, proof: proofFor(row.thread) }));

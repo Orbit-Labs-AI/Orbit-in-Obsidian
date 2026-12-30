@@ -10,9 +10,8 @@ import {
   AlertBar, derived, h, mount, Native, state, together,
   type Child, type Live, type MarginCard, type MarginOwner, type NoteMargin, type Screens, type Words,
 } from "../../../ui/index.ts";
-import { attachProof } from "../proof.ts";
+import { attachProof, isCreditedTo, threadProofs } from "../proof.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
-import { provenSubject, threadProofs } from "../proof.ts";
 import { resolveIdentity } from "../rules.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
@@ -102,10 +101,9 @@ export class Margins {
     const proofContext = (privateRow?: boolean) => ({ workspace: stay.workspace.kind, private: privateRow, identity: proofSource() });
     const provenReaction = (row: Comment, person: string): boolean => {
       const stamp = stay.wrote(comments, row.comment, "reactions", person);
-      return Boolean(stamp && provenSubject(stamp, { person }, proofContext(row.$.private)));
+      return Boolean(stamp && isCreditedTo(stamp, { person }, proofContext(row.$.private)));
     };
     const reactions = derived(() => reactionsByThread(noteComments.value, stay.me, provenReaction));
-
 
     const spotOf = ({ row }: TalkOf) => { const all = row.passages.flatMap(({ anchor }) => places.value.get(anchor)?.shown.span?.from ?? []); return all.length ? Math.min(...all) : null; };
     const isLost = (talk: TalkOf) => talk.row.passages.length > 0 && spotOf(talk) === null;

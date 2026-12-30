@@ -20,8 +20,6 @@ export function proofOf(stamps: ProofStamp | readonly (ProofStamp | null | undef
 
 export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boolean(proof && needsUnprovenSign(proof));
 
-export const proofIsProven = (proof: RecordProof | undefined): boolean => Boolean(proof) && proof!.state === "proven";
-
 export const isCredited = (proof: RecordProof | undefined): boolean =>
   Boolean(proof && (proof.state === "proven" || (proof.state === "unproven" && proof.why === "old")));
 
@@ -45,11 +43,6 @@ export function isCreditedTo(
   });
 }
 
-export const subjectProven = (
-  stamps: ProofStamp | readonly (ProofStamp | null | undefined)[],
-  subject: { readonly person: string; readonly agent?: string | null | undefined },
-  context: ProofContext,
-): boolean => isCreditedTo(stamps, subject, context);
 
 export const confirmCounts = (
   identity: IdentityReads | undefined,
@@ -61,14 +54,14 @@ export const confirmCounts = (
   const target = sender ?? row.sender;
   if (!target) return false;
   const subject = target.to === "agent" && target.agent ? { person: target.person, agent: target.agent } : { person: target.person };
-  return subjectProven([row.$.made, row.$.last], subject, { workspace, private: row.$.private, identity });
+  return isCreditedTo([row.$.made, row.$.last], subject, { workspace, private: row.$.private, identity });
 };
 
 export const acknowledgementCounts = (
   identity: IdentityReads | undefined,
   workspace: "solo" | "team",
   row: StampedRow & { readonly person: string },
-): boolean => Boolean(row?.$?.made) && subjectProven([row.$.made, row.$.last], { person: row.person }, { workspace, private: row.$.private, identity });
+): boolean => Boolean(row?.$?.made) && isCreditedTo([row.$.made, row.$.last], { person: row.person }, { workspace, private: row.$.private, identity });
 
 export const replyWaitCounts = (
   message: StampedRow & { readonly $: { readonly made: ProofStamp & { readonly by?: { readonly person: string; readonly agent?: { readonly id: string } } } } },
@@ -81,11 +74,11 @@ export const replyWaitCounts = (
   if (!author) return false;
   const context: ProofContext = { workspace, private: wait.$.private, identity };
   const authorSubject = { person: author.person, ...(author.agent?.id ? { agent: author.agent.id } : {}) };
-  if (!subjectProven([message.$.made], authorSubject, { workspace, private: message.$.private, identity })) return false;
-  if (!subjectProven([wait.$.made], authorSubject, context)) return false;
+  if (!isCreditedTo([message.$.made], authorSubject, { workspace, private: message.$.private, identity })) return false;
+  if (!isCreditedTo([wait.$.made], authorSubject, context)) return false;
   if (wait.$.last && wait.$.last.act !== wait.$.made.act) {
-    const byAuthor = subjectProven([wait.$.last], authorSubject, context);
-    const byPerson = subjectProven([wait.$.last], { person: wait.person }, context);
+    const byAuthor = isCreditedTo([wait.$.last], authorSubject, context);
+    const byPerson = isCreditedTo([wait.$.last], { person: wait.person }, context);
     if (!byAuthor && !byPerson) return false;
   }
   return true;

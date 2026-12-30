@@ -2,7 +2,7 @@ import { concernOf, limits, mayWithdraw, replyWaits, waitOf, type Concern, type 
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { By, Eye, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { messageProof, proofNeedsSign, subjectProven } from "./proof.ts";
+import { isCreditedTo, messageProof, proofNeedsSign } from "./proof.ts";
 import type { Language, Words } from "../../ui/index.ts";
 
 export const words = {
@@ -144,7 +144,7 @@ export function messageConcern(
   const made = row.$.made;
   const author = made.by;
   const owned = author !== undefined && mine(author.person, made) &&
-    subjectProven([made], { person: author.person, ...(author.agent?.id ? { agent: author.agent.id } : {}) }, ctx);
+    isCreditedTo([made], { person: author.person, ...(author.agent?.id ? { agent: author.agent.id } : {}) }, ctx);
   const base = owned ? concernOf(row, by, mine) : recipientConcern(row, by, mine);
   if (base !== null) return base;
   if (!alone && !by.agent) {
@@ -177,7 +177,7 @@ export const mayWithdrawBy = (
 ): boolean => {
   const mine = mineOf(workspace, by.person, identity);
   const owned: Mine = (person, written) => mine(person, written) &&
-    subjectProven([written], { person, ...(written.by?.agent?.id ? { agent: written.by.agent.id } : {}) }, { workspace, private: row.$.private, identity });
+    isCreditedTo([written], { person, ...(written.by?.agent?.id ? { agent: written.by.agent.id } : {}) }, { workspace, private: row.$.private, identity });
   return mayWithdraw(row, by, owned);
 };
 

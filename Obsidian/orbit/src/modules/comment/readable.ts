@@ -31,10 +31,13 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
     if (item.code) { identityNow = item.code; loading = undefined; return; }
     loading = item.load().then(code => { if (!context.signal.aborted) identityNow = code; return code; }, () => undefined);
   }));
+  const watchers = new Set<() => void>();
+  context.hear(identityChanged, () => { for (const report of [...watchers]) report(); });
   return {
     watchReadable(changed) {
       const on = new Map<ThreadKey, TaskKey>(), inThread = new Map<CommentKey, ThreadKey>();
-      context.hear(identityChanged, () => { const keys = [...new Set(on.values())]; if (keys.length) changed(keys); });
+      const report = () => { const keys = [...new Set(on.values())]; if (keys.length) changed(keys); };
+      watchers.add(report);
       const stopThreads = context.live(threads, { where: row => !row.$.private }, (rows, diff) => {
         const touched = update(on, diff, () => rows.map(row => row.thread), key => {
           const item = context.get(threads, key)?.on;
@@ -47,7 +50,7 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
         const keys = [...touched].flatMap(key => on.get(key) ?? []);
         if (keys.length) changed(keys);
       });
-      return () => { stopThreads(); stopComments(); };
+      return () => { watchers.delete(report); stopThreads(); stopComments(); };
     },
     async readable(keys, eye) {
       const reads = identityNow ?? (loading ? await loading : current[0] ? await current[0].load().catch(() => undefined) : undefined);

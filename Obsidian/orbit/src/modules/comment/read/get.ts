@@ -4,7 +4,7 @@ import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
 import {
   fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
-import { provenSubject } from "../proof.ts";
+import { isCreditedTo } from "../proof.ts";
 import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
 import { resolveTarget, type ReadEnv } from "./targets.ts";
 
@@ -125,7 +125,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
       reactions: reactionsOf(row, solo, myIds, person => {
         const stamp = eye.wrote(comments, row.comment, "reactions", person);
         if (!stamp) return false;
-        return provenSubject(stamp, { person }, { workspace: env.context.workspace.kind, private: row.$.private, identity: proofIdentity });
+        return isCreditedTo(stamp, { person }, { workspace: env.context.workspace.kind, private: row.$.private, identity: proofIdentity });
       }),
     };
   });

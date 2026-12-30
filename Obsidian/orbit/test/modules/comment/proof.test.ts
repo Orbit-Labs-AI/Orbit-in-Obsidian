@@ -12,7 +12,7 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { cardOf, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
 import { reactionsOf } from "../../../src/modules/comment/read/match.ts";
 import type { CommentIdentity } from "../../../src/modules/comment/rules.ts";
-import { attachProof, isCredited, proofIsProven, proofOf, provenSubject, threadProof, threadProofs } from "../../../src/modules/comment/proof.ts";
+import { attachProof, isCredited, isCreditedTo, proofOf, threadProof, threadProofs } from "../../../src/modules/comment/proof.ts";
 import { talks } from "../../../src/modules/comment/note/talks.ts";
 import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
@@ -244,7 +244,7 @@ test("comment margin card carries icon mark and per-field reaction proof filters
     r4: { state: "unproven", why: "unsigned" },
   });
   const source = { proof: standIn as any };
-  const counts = (stamp: any, person: string) => Boolean(stamp) && provenSubject(stamp, { person }, { workspace: "team", identity: source });
+  const counts = (stamp: any, person: string) => Boolean(stamp) && isCreditedTo(stamp, { person }, { workspace: "team", identity: source });
   assert.deepEqual(reactionsOf(mixed, false, new Set(["bob"]), person => counts(person === "bob" ? stamps.bob : undefined, person)), [{ person: "bob", is: "like" }], "unsigned reaction is not credited to Carol");
   assert.equal(counts(stamps.carol, "carol"), false, "unsigned reaction stamp does not count");
   assert.equal(counts(stamps.mallory, "bob"), false, "Mallory's proven reaction cannot count as Bob's");
@@ -279,7 +279,7 @@ test("comment read reactions bind proof.person to the reacting colleague", async
   }
 });
 
-test("comment provenSubject binds every stamp's proven person to the subject", () => {
+test("comment isCreditedTo binds every stamp's proven person to the subject", () => {
   const source = {
     proof: proofStandIn({
       bobMade: { state: "proven", person: "bob" },
@@ -290,8 +290,8 @@ test("comment provenSubject binds every stamp's proven person to the subject", (
   const bobMade = stamp("bobMade", "bob");
   const malloryLast = stamp("malloryLast", "bob");
   const context = { workspace: "team" as const, identity: source };
-  assert.equal(provenSubject([bobMade, undefined], { person: "bob" }, context), true);
-  assert.equal(provenSubject([bobMade, malloryLast], { person: "bob" }, context), false, "a proven last edit by Mallory fails Bob's subject");
+  assert.equal(isCreditedTo([bobMade, undefined], { person: "bob" }, context), true);
+  assert.equal(isCreditedTo([bobMade, malloryLast], { person: "bob" }, context), false, "a proven last edit by Mallory fails Bob's subject");
 });
 
 test("comment thread proof includes ALL visible comments, even middle ones", async () => {
@@ -404,12 +404,12 @@ test("comment proof: a bad-signature stamp with neither key nor group is unprove
   const absent = proofOf(forged, { workspace: "team", private: false });
   assert.equal(absent.state, "unproven", "no identity checker: a stamp with no key and no group is unproven");
   assert.equal(absent.why, "unsigned");
-  assert.equal(proofIsProven(absent), false);
-  assert.equal(provenSubject(forged, { person: "bob" }, { workspace: "team", private: false }), false);
+  assert.equal(isCredited(absent), false);
+  assert.equal(isCreditedTo(forged, { person: "bob" }, { workspace: "team", private: false }), false);
   const loaded = proofOf(forged, { workspace: "team", private: false, identity: { proof: proofStandIn((wrote) => wrote.key ? "unknown" : { state: "unproven", why: "unsigned" }) } });
   assert.equal(loaded.state, "unproven", "loaded identity: a bad-signature stamp with no key and no group is unproven");
-  assert.equal(proofIsProven(loaded), false);
-  assert.equal(provenSubject(forged, { person: "bob" }, { workspace: "team", private: false, identity: { proof: proofStandIn((wrote) => wrote.key ? "unknown" : { state: "unproven", why: "unsigned" }) } }), false);
+  assert.equal(isCredited(loaded), false);
+  assert.equal(isCreditedTo(forged, { person: "bob" }, { workspace: "team", private: false, identity: { proof: proofStandIn((wrote) => wrote.key ? "unknown" : { state: "unproven", why: "unsigned" }) } }), false);
 });
 
 test("comment lost thread rows carry proof and talks renders ProofMark when at is null", async () => {

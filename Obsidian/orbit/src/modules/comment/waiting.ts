@@ -4,7 +4,7 @@ import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts
 import type { Eye, Key, Watch } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { shortLine } from "../../shared/whole-text.ts";
-import { proofIsProven, proofNeedsSign, proofOf, type ProofSource, type StampedRow } from "./proof.ts";
+import { isCredited, proofNeedsSign, proofOf, type ProofSource, type StampedRow } from "./proof.ts";
 import { matchesScope, type PrivacyCheck } from "./privacy.ts";
 import { standingOf } from "./rules.ts";
 import { replyIn } from "./window/sending.ts";
@@ -30,7 +30,7 @@ export const waitingThreads = (
       if (!writer || writer.person !== me) return false;
       if (solo) return true;
       const proof = proofOfRow(row);
-      return proofIsProven(proof) && proof.person === me;
+      return isCredited(proof) && (proof.person === me || (proof.state === "unproven" && proof.why === "old"));
     };
     const byThread = Map.groupBy(look.all(comments), row => row.thread);
     const found: Found[] = [];
