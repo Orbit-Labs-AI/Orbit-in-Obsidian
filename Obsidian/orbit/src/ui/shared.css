@@ -1215,6 +1215,14 @@
   }
 
   @media (hover: none) {
+    :is([data-inline-facts], .orbit-list[data-opens] :is(.orbit-list-cell, .orbit-list-fact)) .orbit-editable-word {
+      display: inline;
+      padding: 0;
+      vertical-align: baseline;
+      line-height: inherit;
+      pointer-events: none;
+    }
+
     .orbit-list,
     .orbit-table {
       --orbit-row: 44px;
