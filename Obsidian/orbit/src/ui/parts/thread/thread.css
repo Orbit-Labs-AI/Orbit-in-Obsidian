@@ -371,6 +371,7 @@
   .orbit-thread-reaction {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
     min-inline-size: var(--orbit-target);
     min-block-size: var(--orbit-target);
@@ -389,8 +390,7 @@
   .orbit-thread-entry-head > .orbit-thread-reactions {
     flex: none;
     flex-wrap: nowrap;
-    gap: 0;
-    margin-inline-start: -4px;
+    gap: 4px;
   }
 
   .orbit-thread-reaction[data-mine] {
