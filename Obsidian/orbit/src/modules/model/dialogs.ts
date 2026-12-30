@@ -158,10 +158,15 @@ const ReadTerms = component({
     if (!terms) {
       if (signIn) return h(SettingSheet, { act: h(Button, { label: ["关闭", "Close"], onPress: () => screen.close() }) },
         paragraphs(signIn.notice),
-        h(SettingIntro, { text: [
-          `由你在 Pi 中登录的 ${signIn.label} 订阅承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“Agent 程序”中断开 Pi。`,
-          `Covered by the ${signIn.label} subscription you have signed in to in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs in Settings → Agents.`,
-        ] }),
+        h(SettingIntro, { text: signIn.label === "Pi"
+          ? [
+              "由你在 Pi 中的登录承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。",
+              "Covered by your sign-in in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs on this computer in Settings → Agents.",
+            ]
+          : [
+              `由你在 Pi 中登录的 ${signIn.label} 订阅承担，不计入每月费用上限。如需撤销同意，请在“设置 → Agent”的“这台电脑上的 Agent 程序”中断开 Pi。`,
+              `Covered by the ${signIn.label} subscription you have signed in to in Pi. It doesn't count towards the monthly limit. To revoke permission, disconnect Pi under Agent programs on this computer in Settings → Agents.`,
+            ] }),
         said);
       return h(AlertBar, { tone: "warn", text: pair(blocked!.says) });
     }
