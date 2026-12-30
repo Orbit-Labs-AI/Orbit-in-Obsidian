@@ -13,8 +13,6 @@ import { collectText, readZipEntries, validateDocxPackage } from "./word/ooxml-v
 
 export const appParts = ["formats", "shared"] as const;
 const { part, shots } = appCheckArgs(appParts);
-const outDir = shots ?? join(process.cwd(), "own-private-out");
-mkdirSync(outDir, { recursive: true });
 
 const OTHER_TITLE = "另一篇秘密笔记";
 const OTHER_BODY = "OTHER_PRIVATE_BODY_ZK88";
@@ -121,6 +119,8 @@ const openFormat = async (hand: Hand, path: string, format: "md" | "docx" | "pdf
 };
 
 const session = await openOrbitApp({ name: "own-private-" + part, deadlineMs: 180_000, seedFiles: seeds });
+const outDir = shots ?? join(session.root, "own-private-out");
+mkdirSync(outDir, { recursive: true });
 const hand = makeHand(session, shots, "own-private-" + part + "-", 20_000);
 const settle = () => still(hand);
 let failed = 0;
@@ -199,7 +199,7 @@ try {
       } finally { await doc.destroy(); }
     }, b64);
     assert.ok(view.pages >= 1, "pdf has no pages");
-    assert.ok(view.text.includes(CANARY) || view.text.includes("船位费") || view.text.includes("泊位"), "pdf text lacks root content: " + view.text.slice(0, 400));
+    assert.ok(view.text.includes(CANARY), "pdf text lacks the root body: " + view.text.slice(0, 400));
     for (const word of forbids) {
       assert.ok(!view.text.includes(word), "pdf text leaks " + JSON.stringify(word));
       assert.ok(!view.outline.includes(word), "pdf outline leaks " + JSON.stringify(word));

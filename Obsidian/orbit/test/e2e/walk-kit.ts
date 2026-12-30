@@ -18,17 +18,14 @@ const obsidianRoot = resolve(packageRoot, "..");
 const repoRoot = resolve(packageRoot, "../..");
 
 export const MOD = process.platform === "darwin" ? 4 : 2;
-export const ENTER = ["Enter", "Enter", 13] as const;
-export const ESCAPE = ["Escape", "Escape", 27] as const;
-export const OUTSIDER = /\b(?:member|colleague|teammate|team space|sign in|log in|login|assign to|invite)\b|成员|同事|团队空间|登录|指派给|邀请/i;
-export const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
+const OUTSIDER = /\b(?:member|colleague|teammate|team space|sign in|log in|login|assign to|invite)\b|成员|同事|团队空间|登录|指派给|邀请/i;
 export const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export function makeHand(session: OrbitAppSession, shots: string | undefined, prefix: string, patience = 15_000): Hand {
   return new Hand((method, params) => session.host.cdp!.send(method, params), shots ? join(shots, prefix) : undefined, patience);
 }
 
-export function sha256(data: Buffer | string): string {
+function sha256(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
@@ -56,13 +53,17 @@ export function needles(text: string, label = "word"): readonly (readonly [strin
 
 export async function foundBytes(roots: readonly string[], skip: (path: string) => boolean, lists: readonly (readonly [string, Buffer])[]): Promise<string[]> {
   const hits: string[] = [];
+  const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
   const visit = async (root: string, rel: string) => {
-    for (const entry of await readdir(join(root, rel || "."), { withFileTypes: true }).catch(() => [])) {
+    const entries = await readdir(join(root, rel || "."), { withFileTypes: true }).catch((error: unknown) => { if (missing(error)) return []; throw error; });
+    for (const entry of entries) {
       const path = rel ? rel + "/" + entry.name : entry.name;
       if (skip(path)) continue;
       if (entry.isDirectory()) { await visit(root, path); continue; }
-      const body = await readFile(join(root, path)).catch(() => Buffer.alloc(0));
-      for (const [name, bytes] of lists) if (body.includes(bytes)) hits.push(root + "/" + path + " " + name);
+      if (!entry.isFile()) continue;
+      const body = await readFile(join(root, path)).catch((error: unknown) => { if (missing(error)) return Buffer.alloc(0); throw error; });
+      const named = Buffer.from(path, "utf8");
+      for (const [name, bytes] of lists) if (body.includes(bytes) || named.includes(bytes)) hits.push(root + "/" + path + " " + name);
     }
   };
   for (const root of roots) await visit(root, "");
@@ -72,11 +73,12 @@ export async function foundBytes(roots: readonly string[], skip: (path: string) 
 export async function snapshotFiles(root: string, skip: (path: string) => boolean): Promise<string[]> {
   const out: string[] = [];
   const visit = async (rel: string) => {
-    for (const entry of await readdir(join(root, rel || "."), { withFileTypes: true }).catch(() => [])) {
+    const entries = await readdir(join(root, rel || "."), { withFileTypes: true }).catch((error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; });
+    for (const entry of entries) {
       const path = rel ? rel + "/" + entry.name : entry.name;
       if (skip(path)) continue;
       if (entry.isDirectory()) await visit(path);
-      else out.push(path + ":" + (await readFile(join(root, path))).toString("base64"));
+      else if (entry.isFile()) out.push(path + ":" + (await readFile(join(root, path))).toString("base64"));
     }
   };
   await visit("");
@@ -86,7 +88,7 @@ export async function snapshotFiles(root: string, skip: (path: string) => boolea
 export const skipState = (path: string) => path === ".obsidian" || path.startsWith(".obsidian/") || path === ".git" || path.startsWith(".git/");
 
 const runFile = promisify(execFile);
-export const gitEnv = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+const gitEnv = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
 export async function git(cwd: string, ...args: string[]): Promise<string> {
   return (await runFile("git", args, { cwd, env: gitEnv, timeout: 20_000 })).stdout.trim();
 }
@@ -144,10 +146,6 @@ export async function attempt(hand: Hand, name: string, input: unknown, press = 
   }, name, input, press);
 }
 
-export function activeText(hand: Hand): Promise<string> {
-  return hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body).innerText);
-}
-
 export function findButton(within: string, name: string): HTMLElement | null {
   const norm = (value: string | null | undefined) => (value || "").replace(/\s+/g, " ").trim();
   const scopes = within ? [...document.querySelectorAll<HTMLElement>(within)] : [document.body];
@@ -159,7 +157,7 @@ export function findButton(within: string, name: string): HTMLElement | null {
   return null;
 }
 
-export function modalCloseButton(): HTMLElement | null {
+function modalCloseButton(): HTMLElement | null {
   const modal = [...document.querySelectorAll<HTMLElement>(".modal-container .modal, .modal.mod-settings")].filter(one => one.getClientRects().length > 0).at(-1);
   if (!modal) return null;
   return modal.querySelector<HTMLElement>("button.modal-close-button, button[aria-label='关闭'], button[aria-label='Close'], .modal-close-button") ?? [...modal.querySelectorAll<HTMLElement>("button")].find(one => {
@@ -178,10 +176,6 @@ export async function pressMenuItem(hand: Hand, words: string): Promise<void> {
 
 export function visiblePopovers(hand: Hand): Promise<string[]> {
   return hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='popover']:not([data-leaving]), [role=dialog].orbit-popover")].filter(one => one.getClientRects().length).map(one => one.innerText.replace(/\s+/g, " ").trim()));
-}
-
-export function visibleToasts(hand: Hand): Promise<string[]> {
-  return hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card, .notice")].filter(one => one.getClientRects().length).map(one => one.innerText.replace(/\s+/g, " ").trim()).filter(Boolean));
 }
 
 export function visibleText(hand: Hand): Promise<string> {
@@ -225,13 +219,7 @@ export async function closeAnyModal(hand: Hand): Promise<void> {
   if (await open()) assert.equal(await open(), false, "Obsidian's modal closed");
 }
 
-export async function closeSettings(hand: Hand): Promise<void> {
-  if (!(await hand.run(() => Boolean(document.querySelector(".modal.mod-settings"))))) return;
-  await closeAnyModal(hand);
-  await hand.until("Obsidian settings close", () => !document.querySelector(".modal.mod-settings"));
-}
-
-export async function commandPalette(hand: Hand, query: string, exact?: string): Promise<void> {
+async function commandPalette(hand: Hand, query: string, exact?: string): Promise<void> {
   await hand.key("p", "KeyP", 80, MOD);
   await hand.until("the command palette input", () => { const input = document.querySelector<HTMLInputElement>(".prompt input.prompt-input, .prompt input"); return Boolean(input && input.getClientRects().length > 0); });
   await hand.reach("the command palette input", () => document.querySelector<HTMLElement>(".prompt input.prompt-input, .prompt input"));
@@ -294,12 +282,10 @@ async function buildRelease(root: string): Promise<BuiltRelease> {
   const releaseDir = join(root, "release"), extracted = join(root, "installer");
   mkdirSync(releaseDir, { recursive: true });
   mkdirSync(extracted, { recursive: true });
-  const packed = await runFile(process.execPath, [join(obsidianRoot, "installer", "package-release.mjs"), "--edition", "orbit", "--label", manifest.version, "--from", packageDir, "--out", releaseDir], { cwd: repoRoot, encoding: "utf8", timeout: 120_000, env: offlineEnv() });
-  void packed;
+  await runFile(process.execPath, [join(obsidianRoot, "installer", "package-release.mjs"), "--edition", "orbit", "--label", manifest.version, "--from", packageDir, "--out", releaseDir], { cwd: repoRoot, encoding: "utf8", timeout: 120_000, env: offlineEnv() });
   const zip = join(releaseDir, "orbit-installer.zip");
   assert.ok(existsSync(zip), "the installer archive was not built");
-  const unzip = await runFile("unzip", ["-q", zip, "-d", extracted], { encoding: "utf8", timeout: 60_000 });
-  void unzip;
+  await runFile("unzip", ["-q", zip, "-d", extracted], { encoding: "utf8", timeout: 60_000 });
   return { packageDir, releaseDir, extracted, manifest, files };
 }
 
@@ -453,12 +439,19 @@ export async function openLegacyVault(options: {
   writeFileSync(join(registryDir, "obsidian.json"), JSON.stringify({ vaults: { v1: { path: vault, ts: 1, open: false } } }));
   const port = await allocateLoopbackPort();
   const host = new Host({ name: options.name, home, userdata, vault, port, log: join(root, "obsidian.log") }, { log: () => {} } as never);
-  await host.launch();
-  await host.openVault();
-  const hand = new Hand((method, params) => host.cdp!.send(method, params), options.shots ? join(options.shots, options.name + "-") : undefined, 20_000);
-  await hand.run(() => { localStorage.setItem("language", "zh"); });
-  await (host as unknown as { reload(): Promise<void> }).reload();
-  await hand.until("Obsidian is ready", () => Boolean((window as any).app?.workspace?.layoutReady));
+  let hand: Hand;
+  try {
+    await host.launch();
+    await host.openVault();
+    hand = new Hand((method, params) => host.cdp!.send(method, params), options.shots ? join(options.shots, options.name + "-") : undefined, 20_000);
+    await hand.run(() => { localStorage.setItem("language", "zh"); });
+    await (host as unknown as { reload(): Promise<void> }).reload();
+    await hand.until("Obsidian is ready", () => Boolean((window as any).app?.workspace?.layoutReady));
+  } catch (error) {
+    await host.quit().catch(() => {});
+    await removeFolder(root).catch(() => {});
+    throw error;
+  }
   const close = async () => {
     const report = await host.quit();
     assert.equal(report.gone, true, "old-vault Obsidian quits cleanly");

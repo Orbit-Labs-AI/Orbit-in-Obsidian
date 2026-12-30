@@ -113,7 +113,7 @@ try {
   assert.ok(Array.isArray(hotkeys["orbit-board:open-board"]), "the old hotkey stays in the file");
   assert.ok(Array.isArray(hotkeys["orbit:board.open"]), "the mapped hotkey is added: " + JSON.stringify(Object.keys(hotkeys)));
   const errors = vault.host.consoleErrors.filter(one => /orbit/i.test(String(one)));
-  if (errors.length) console.log("console errors after switch: " + JSON.stringify(errors.slice(0, 4)));
+  assert.deepEqual(errors.slice(0, 3), [], "no Orbit console errors after the switch");
   console.log("PASS oneclick-switch " + part + ": one-click installer, Switch and reload; only orbit runs; notes byte for byte identical; old data untouched");
 } catch (error) {
   failed = 1;

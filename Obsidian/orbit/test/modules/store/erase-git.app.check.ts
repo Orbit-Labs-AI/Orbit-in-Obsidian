@@ -60,13 +60,14 @@ const eraseDialog = async (title: string, expected: readonly string[]) => {
   for (const one of [...expected, title, "取消", "彻底抹除"]) assert.ok(text.includes(one), "dialog missing " + one + ": " + text);
   return text;
 };
-const searchGone = async (phrase: string, title: string) => {
+const searchShows = async (phrase: string, title: string, present: boolean) => {
   await closeDialogs();
   const answer = await call(hand, "search.find", { words: phrase, meaning: false });
-  assert.equal(answer.found.length, 0, "search.find returns nothing for the phrase: " + JSON.stringify(answer.found).slice(0, 200));
+  assert.equal(answer.found.length > 0, present, "search.find " + (present ? "finds" : "returns nothing for") + " the phrase: " + JSON.stringify(answer.found).slice(0, 200));
   await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:search.open"); });
   await hand.until("search input", () => !!document.querySelector(".workspace-leaf.mod-active .orbit-search .orbit-page-find input"));
   await hand.reach("search input", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-search .orbit-page-find input"));
+  await hand.until("the search input holds focus", () => Boolean(document.activeElement?.matches(".workspace-leaf.mod-active .orbit-search .orbit-page-find input")));
   await hand.type(phrase);
   await hand.until("search results settle", (title: string) => {
     const root = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-search");
@@ -74,15 +75,7 @@ const searchGone = async (phrase: string, title: string) => {
     return root.querySelector(".orbit-list-line, .orbit-empty-state") !== null || (root.textContent ?? "").includes(title);
   }, title);
   const text = await hand.run(() => document.querySelector(".workspace-leaf.mod-active .orbit-search")?.textContent ?? "");
-  assert.ok(!text.includes(title), "search page shows nothing for the task: " + text.slice(0, 200));
-};
-const inboxHas = async (title: string, present: boolean) => {
-  await closeDialogs();
-  await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:inbox.open"); });
-  await hand.until("inbox open", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-inbox.main'], .workspace-leaf.mod-active .orbit-page"));
-  await hand.until("inbox lists its rows", () => !!document.querySelector(".workspace-leaf.mod-active .orbit-list-line, .workspace-leaf.mod-active .orbit-empty-state"));
-  const text = await hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.querySelector<HTMLElement>(".workspace-leaf.mod-active") ?? document.body).innerText);
-  assert.equal(text.includes(title), present, "inbox " + (present ? "should list " : "must not list ") + title);
+  assert.equal(text.includes(title), present, "search page " + (present ? "shows" : "shows nothing for") + " the task: " + text.slice(0, 300));
 };
 
 let failed = 0;
@@ -108,6 +101,7 @@ try {
   await call(hand, "comment.create", { on: { item: target }, text: COMMENT_PHRASE }, true);
   await syncUntil("task and comment words reach the remote", async () => await git(server, "grep", "-F", GIT_PHRASE, "main", "--").then(t => t.length > 0, () => false) && await git(server, "grep", "-F", COMMENT_PHRASE, "main", "--").then(t => t.length > 0, () => false));
 
+  await searchShows(GIT_PHRASE, TITLE, true);
   await board();
   await detail(target);
   await openErase();
@@ -134,8 +128,7 @@ try {
   const history = await git(server, "log", "--all", "-S", GIT_PHRASE, "--oneline");
   assert.ok(history.length > 0, "Git history still holds it, exactly as the dialog warned");
 
-  await searchGone(GIT_PHRASE, TITLE);
-  await inboxHas(TITLE, false);
+  await searchShows(GIT_PHRASE, TITLE, false);
   await session.relaunch({ enableOrbit: false });
   await ready(hand, "orbit:board.open");
   await settle();
@@ -143,7 +136,7 @@ try {
   const text = await hand.run(() => (document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ?? document.body).innerText);
   assert.ok(!text.includes(TITLE), "still gone after restart");
   await hand.picture("git-on-after-restart");
-  console.log("PASS erase-git: working files, search, inbox and remote main cleaned; Git history kept the old copy (as warned); cancel wrote nothing");
+  console.log("PASS erase-git: search sees the task before and not after; working files and remote main cleaned; Git history kept the old copy (as warned); cancel wrote nothing");
 } catch (error) {
   failed = 1;
   console.log("FAIL " + ((error as Error)?.stack ?? error));

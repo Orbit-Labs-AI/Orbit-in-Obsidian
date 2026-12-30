@@ -1,7 +1,7 @@
 // First start with the real installer and the guide on: Chinese, English, phone, closed and reopened: node test/modules/system/guide/first-start.app.check.ts [zh|en|phone|return] [folder for pictures]
 import { appCheckArgs } from "../../../kit/app-parts.ts";
 import assert from "node:assert/strict";
-import { closeOrbitLayers, findButton, installGuide, makeHand, noOutsiderWords, openGuide, pressMenuItem, pressNamed, ready, still, toChinese, visibleCjk, visiblePopovers, visibleText, waitFor } from "../../../e2e/walk-kit.ts";
+import { closeOrbitLayers, findButton, installGuide, makeHand, noOutsiderWords, openGuide, pressMenuItem, pressNamed, ready, sleep, still, toChinese, visibleCjk, visiblePopovers, visibleText, waitFor } from "../../../e2e/walk-kit.ts";
 import { Touch } from "../../../e2e/touch.ts";
 
 export const appParts = ["zh", "en", "phone", "return"] as const;
@@ -27,6 +27,15 @@ const waitFirstPage = async (language: "zh" | "en") => {
   const seen = await firstPage();
   assert.ok(seen, "the first window stands");
   return seen;
+};
+const noFirstWindowFor = async (durationMs: number) => {
+  const end = Date.now() + durationMs;
+  for (;;) {
+    const seen = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .orbit-layer[data-kind=dialog], [role=dialog]")].filter(one => one.getClientRects().length > 0).map(one => one.innerText).find(text => /Orbit 可以用了|Orbit is ready/.test(text)) ?? null);
+    assert.equal(seen, null, "the first window came back on the second start");
+    if (Date.now() >= end) return;
+    await sleep(100);
+  }
 };
 const guideSteps = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-line[data-kind=row] .orbit-list-name")].filter(one => one.getClientRects().length > 0).map(one => one.innerText.replace(/\s+/g, " ").trim()));
 const openModuleFold = async () => {
@@ -67,6 +76,7 @@ let failed = 0;
 try {
   await session.launch({ enableOrbit: true });
   await ready(hand, "orbit:config.open");
+  const startedAt = Date.now();
   if (part === "zh" || part === "return") await toChinese(session, hand, ["orbit:config.open"]);
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   if (part === "phone") {
@@ -78,6 +88,7 @@ try {
 
   if (part === "zh") {
     const page = await waitFirstPage("zh");
+    const firstWindowMs = Date.now() - startedAt;
     await shot("1-first-window");
     assert.ok(page.buttons.includes("开始使用") && page.buttons.includes("看看第一步怎么走"), "first window offers Start and the guide: " + JSON.stringify(page.buttons));
     assert.ok(page.text.includes("以后从右下角的 Orbit 打开看板、收件箱和设置。"), "first window places Orbit at the bottom right: " + page.text.slice(0, 400));
@@ -135,7 +146,7 @@ try {
     await session.relaunch({ enableOrbit: false });
     await ready(hand, "orbit:config.open");
     await still(hand);
-    await hand.until("the first window did not come again", () => !document.querySelector(".orbit-dialog"));
+    await noFirstWindowFor(Math.max(2000, firstWindowMs * 2));
     await shot("7-second-start-without-first-window");
     assert.equal(await session.host.consoleErrors.filter(one => /orbit/i.test(one)).length, 0, "no Orbit console errors");
     console.log("PASS first-start zh: first window opens once with Start and guide; guide task ticks; chat without account offers 连接账号 and keeps the draft; second start has no first window");
@@ -223,6 +234,7 @@ try {
     console.log("PASS first-start phone: first window, guide, task dialog, board card and tour card fit the phone safe area; no card covers Create with the keyboard up");
   } else {
     const page = await waitFirstPage("zh");
+    const firstWindowMs = Date.now() - startedAt;
     assert.ok(page.buttons.includes("开始使用"), "first window offers Start: " + JSON.stringify(page.buttons));
     await pressNamed(hand, "Start on the first window", ".orbit-dialog", "开始使用");
     await hand.until("the first window closes", () => !document.querySelector(".orbit-dialog"));
@@ -247,7 +259,7 @@ try {
     await session.relaunch({ enableOrbit: false });
     await ready(hand, "orbit:config.open");
     await still(hand);
-    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog").length), 0, "the first window does not come back after a restart");
+    await noFirstWindowFor(Math.max(2000, firstWindowMs * 2));
     assert.deepEqual(await visiblePopovers(hand), [], "no guide card comes back by itself after a restart");
     await shot("3-after-restart");
 
