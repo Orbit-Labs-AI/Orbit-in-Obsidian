@@ -1707,4 +1707,77 @@ export const fields: readonly Proof[] = [
       if (s.applyInside !== null) assert.equal(s.applyInside, true, `Apply must fit inside still: ${JSON.stringify(s)}`);
     }
   } },
+  { name: "picker options with an icon keep the sign and name on one line with the note below", async run({ screen }) {
+    await screen.size(390, 844, false);
+    await screen.run(() => {
+      orbit.speak("zh");
+      const val = orbit.state("Birds/Long");
+      const opts = [
+        { id: "", label: ["仓库根目录", "Top of vault"] as const, icon: "home" },
+        { id: "Birds/Spring", label: ["候鸟春季观测", "Spring sightings"] as const, note: ["Birds", "Birds"] as const, icon: "folder" },
+        {
+          id: "Birds/Long",
+          label: ["二〇二六年长江口海岸候鸟换羽周期与潮位同步观测记录总表", "Long note name that must ellipsize on a single line beside its icon"] as const,
+          note: ["Birds/Archive/2026/Long/Subfolder/Path", "Birds/Archive/2026/Long/Subfolder/Path"] as const,
+          icon: "file-text",
+        },
+      ];
+      orbit.stand("pk-icon", () => orbit.h(orbit.Picker, { label: ["目标文件夹", "Destination"], options: opts, value: val, searchable: true }), "width:260px;padding:16px");
+    });
+    await screen.rest(40);
+    const trigger = await screen.run(() => {
+      const wrap = document.querySelector<HTMLElement>("#pk-icon .orbit-picker-value-wrap")!;
+      const icon = wrap.querySelector<HTMLElement>(":scope > .orbit-icon")!.getBoundingClientRect();
+      const label = wrap.querySelector<HTMLElement>(":scope > .orbit:not(.orbit-icon)")!.getBoundingClientRect();
+      return {
+        iconRight: icon.right,
+        labelLeft: label.left,
+        sameBand: icon.bottom > label.top && label.bottom > icon.top,
+      };
+    });
+    assert.ok(trigger.iconRight <= trigger.labelLeft + 0.5 && trigger.sameBand, `trigger icon must stay beside label: ${JSON.stringify(trigger)}`);
+
+    await screen.click(await screen.at("#pk-icon .orbit-picker-trigger"));
+    await screen.rest(60);
+    const rows = await screen.run(() => {
+      const listRight = document.querySelector<HTMLElement>(".orbit-layer .orbit-picker-list-listbox")!.getBoundingClientRect().right;
+      return [...document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-picker-list-option")].map(opt => {
+        const title = opt.querySelector<HTMLElement>(".orbit-picker-list-title")!;
+        const icon = title.querySelector<HTMLElement>(":scope > .orbit-icon")!;
+        const label = title.querySelector<HTMLElement>(":scope > .orbit:not(.orbit-icon)")!;
+        const note = opt.querySelector<HTMLElement>(".orbit-picker-list-note");
+        const tr = title.getBoundingClientRect();
+        const ir = icon.getBoundingClientRect();
+        const lr = label.getBoundingClientRect();
+        const nr = note?.getBoundingClientRect() ?? null;
+        return {
+          id: opt.dataset.opt,
+          iconWidth: ir.width,
+          iconRight: ir.right,
+          labelLeft: lr.left,
+          midDiff: Math.abs((ir.top + ir.bottom) / 2 - (lr.top + lr.bottom) / 2),
+          titleLines: Math.round(tr.height / parseFloat(getComputedStyle(title).lineHeight)),
+          clipped: title.scrollWidth > title.clientWidth,
+          ellipsis: getComputedStyle(title).textOverflow,
+          insideRight: tr.right <= listRight + 1,
+          noteBelow: nr ? nr.top >= tr.bottom - 1 : null,
+          noteLines: nr && note ? Math.round(nr.height / parseFloat(getComputedStyle(note).lineHeight)) : null,
+        };
+      });
+    });
+    assert.equal(rows.length, 3);
+    for (const row of rows) {
+      assert.ok(row.iconWidth > 0, `icon visible: ${JSON.stringify(row)}`);
+      assert.ok(row.iconRight <= row.labelLeft + 0.5, `icon must sit left of name, not above it: ${JSON.stringify(row)}`);
+      assert.ok(row.midDiff <= 3, `icon and name must share one line: ${JSON.stringify(row)}`);
+      assert.equal(row.titleLines, 1, `title must stay one line: ${JSON.stringify(row)}`);
+      assert.equal(row.ellipsis, "ellipsis", `title must ellipsize: ${JSON.stringify(row)}`);
+      assert.equal(row.insideRight, true, `title must fit list width: ${JSON.stringify(row)}`);
+      if (row.noteBelow !== null) {
+        assert.equal(row.noteBelow, true, `note must stand below title: ${JSON.stringify(row)}`);
+        assert.equal(row.noteLines, 1, `note must stay one line: ${JSON.stringify(row)}`);
+      }
+    }
+    assert.equal(rows[2]!.clipped, true, `long icon option title must clip with ellipsis: ${JSON.stringify(rows[2])}`);
+  } },
 ];
