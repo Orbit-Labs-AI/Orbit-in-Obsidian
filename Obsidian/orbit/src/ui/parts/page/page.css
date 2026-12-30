@@ -9,7 +9,7 @@
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     block-size: 100%;
     /* What Obsidian's own views leave free for its floating bar on a phone, or the measured bar obstruction. */
-    padding-block-end: var(--orbit-page-bottom);
+    padding-block-end: calc(var(--orbit-page-bottom) + var(--orbit-toast-room, 0px));
   }
 
   .orbit-page[data-wide] {
