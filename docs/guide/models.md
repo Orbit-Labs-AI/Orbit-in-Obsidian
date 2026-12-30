@@ -2,7 +2,7 @@
 
 English | [简体中文](models.zh-CN.md)
 
-You can work on notes without a model. To get answers from AlphainO, run **Find in settings**, open **Agents** and go to **Model and accounts**. Connect an account, choose a model and check what will be sent and who pays.
+You can work on notes without a model. To get answers from AlphainO, run **Find in settings**, then open **Agents**. At the top of the page, connect an account, choose a model and check what will be sent and who pays.
 
 ## Connect an account
 
@@ -26,7 +26,7 @@ Use **Edit** to change the address or **Remove** to forget it on this device. Re
 
 You need a computer with Pi installed. Orbit has been tested with Pi 1.12.
 
-1. In Other agent programs, press Check again. Under Add a Pi subscription, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra.
+1. Open **Advanced settings** and find **Run limits**. Press **Check again** beside **Agent programs on this computer**. Under **Add a Pi subscription**, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra.
 2. Run the command shown for that profile in a terminal and sign in with Pi. In Orbit, press Check sign-in, read the notice and press Connect. Pi keeps the sign-in. Don’t paste it into Orbit.
 3. Choose a subscription model when asking `@Pi`, or look for “Included in your plan” under **Choose a model** for AlphainO. AlphainO uses it only for your own direct questions on this computer, not automations or Swarm subtasks. Usage counts against your plan, outside Orbit’s monthly estimate.
 
@@ -38,13 +38,13 @@ Select **Choose a model** or the **Model** row. Search by name or ID, select a m
 
 If the model offers several options, set **Thinking level** in the picker or on its own row. Higher levels may take longer and use more tokens, costing more on a metered account. Orbit won’t silently substitute an unsupported level.
 
-Under **Run limits**, **Maximum tokens per answer** includes thinking. The default is 16,000. Set `0` to let the model decide. If the model can’t enforce your limit, Orbit waits for you to choose `0` or a supported limit before sending.
+Open **Advanced settings** and find **Run limits**. **Maximum tokens per answer** includes thinking. The default is 16,000. Set `0` to let the model decide. If the model can’t enforce your limit, Orbit waits for you to choose `0` or a supported limit before sending.
 
 ### Search by meaning on a computer
 
 For [search](find.md), models require a computer. Phones and tablets search by words. If the local model is unavailable, Orbit uses words and never switches to a server on its own.
 
-1. Under **Model and accounts**, find **Semantic search: EmbeddingGemma 2 (local)** and press **Check the local search model**. **Check size on Hugging Face** retrieves only model details.
+1. On the **Agents** page, find **Semantic search: EmbeddingGemma 2 (local)** and press **Check the local search model**. **Check size on Hugging Face** retrieves only model details.
 2. Check Google’s Apache 2.0 license, the file size and the free space. Press the button showing the download size to accept and download. **Stop** discards the partial file.
 3. If llama.cpp is missing, Orbit downloads the official build (MIT), verifies it and keeps it outside the vault without automatic updates. If there’s no build for your system, Orbit explains why local search can’t run.
 
@@ -73,7 +73,7 @@ Once this device has used tokens, click the cost on the **This month’s usage**
 
 ## When a model can't be used
 
-Check the reason at the top of **Model and accounts**. Where available, use the suggested action to connect, recheck or replace a key, approve sending, change the payer, **Change limit** or **Choose a model**.
+Check the reason at the top of the **Agents** page. Where available, use the suggested action to connect, recheck or replace a key, approve sending, change the payer, **Change limit** or **Choose a model**.
 
 ## Remove an account and its key
 
