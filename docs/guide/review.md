@@ -8,7 +8,7 @@ Open a shared note and choose **Ask for a review**. Name the people who should r
 
 Your agent can also submit a review with names or seats. The requester can’t approve their own request. Reviewers don’t need permission to edit the note.
 
-1. Under **Reviewers**, select one or more people. **Suggested by note** lists matches from the `reviewer`, `reviewers`, `审阅人` and `核对人` properties first. Alternatively, use **Sign-off seats** without a separate list of reviewers.
+1. Under **Reviewers**, press **Add** and select one or more people. **Suggested by note** lists matches from the `reviewer`, `reviewers`, `审阅人` and `核对人` properties first. For sign-off by role, press **Add a seat**. Name the seat and choose who can fill it. No separate list of reviewers is needed.
 2. For two or more named reviewers, set **How many have to approve**. With **One approval is enough**, Orbit warns before your approval settles another reviewer’s request for changes. With **Everybody has to approve**, all must approve the same version. If a maintainer now requires everyone under **Required approvals**, that overrides a saved one-approval rule, even for an earlier review.
 3. Fill in **By when (optional)** and **One sentence (optional)** if needed. Submit to start the round at **Needs review**.
 
@@ -20,7 +20,7 @@ Only the requester or a maintainer can use **Change reviewers** to adjust the pl
 
 ## Answer as a reviewer
 
-Open the request in the inbox and [approve or request changes](agent-notes.md#approve-it-or-send-it-back) after reading the note. A comment alone doesn’t change the review status. Only a person can decide or reopen a review.
+Open the request in the inbox and [approve or request changes](agent-notes.md#approve-it-or-send-it-back) after reading the note. If only **Approve** is visible on the review row, open **More** to find **Request changes** or **Give back**. A comment alone doesn’t change the review status. Only a person can decide or reopen a review.
 
 - If you can’t review it, choose **Give back**. You can explain why or suggest someone else. Orbit notifies the requester and stops waiting for you until asked again. This neither starts another round nor retracts a decision.
 - If two reviewers answer concurrently, a request for changes takes priority over approval. If you answer on two devices, Orbit keeps both answers and gives priority to the current version.
