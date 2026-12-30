@@ -32,7 +32,7 @@ On a restricted or locked note, a bar at the top names who is in charge and says
 
 Choose **Who can edit** on a note or folder to see the **People in charge**, their **Responsibility**, the **Selected editors**, where the rule comes from and whether the team only reminds or enforces. On a computer, you can also point at a folder in the file list.
 
-Everybody can look at these rules. Only a maintainer, the note’s owner or the person in charge of its folder can change them. In **More rules**, press the current lock state to choose **Lock** or **Unlock**. Press the words describing what your agents can do to choose **Keep agents out**. A lock prevents everyone from changing or deleting the note until **Unlock**. People can still edit when you choose **Keep agents out**. Agents cannot lift either restriction. A note keeps its lock when it is moved or renamed.
+Everybody can look at these rules. Only a maintainer, the note’s owner or the person in charge of its folder can change them. In **More rules**, press the current lock state to choose **Lock** or **Unlock**. Press the words describing what your agents can do to choose **Keep agents out**. A lock prevents everyone from changing or deleting the note until **Unlock**. Blocking agents alone still lets people edit. Agents cannot lift either restriction. A note keeps its lock when it is moved or renamed.
 
 Enforcing the rules and holding back arriving changes need Git on a computer. Phones and tablets see the results.
 
