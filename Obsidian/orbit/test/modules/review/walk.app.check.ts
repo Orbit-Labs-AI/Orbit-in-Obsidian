@@ -68,10 +68,15 @@ await walk(session, hand, "walk-review", ready, [
     const listed = await call("review.list", {});
     assert.equal(listed.reviews.some((one: { state: string; title: string; waiting: boolean; note: string }) => one.state === "waiting" && one.title === "Plan" && one.waiting && one.note.includes("初稿")), true);
     await hand.run(() => (window as any).app.commands.executeCommandById("orbit:inbox.open"));
-    await hand.until("inbox lists the review", () => {
-      const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
-      return text.includes("Plan") && text.includes("AlphainO 请你审阅");
+    const listedInInbox = () => hand.until("inbox lists the review", () => {
+      const rows = document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]");
+      return [...rows].some(row => row.innerText.includes("Plan") && row.innerText.replace(/\s+/g, "").includes("AlphainO请你审阅"));
     });
+    await listedInInbox();
+    await size(390, 844);
+    await listedInInbox();
+    await hand.picture("inbox-390");
+    await size(1100, 800);
     const direct = await hand.run(() => {
       const row = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Plan"));
       row?.focus();
