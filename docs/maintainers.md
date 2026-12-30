@@ -2,7 +2,7 @@
 
 English | [简体中文](maintainers.zh-CN.md)
 
-To set up a shared vault, start with [team setup](guide/lead-start.md). For an existing team, check [who can change what](#maintainer-responsibilities-and-boundaries) before inviting people or changing access. Members can use the [team guide](team.md). If you maintain Orbit's source code on GitHub, see the [repository guides](#repository-engineering-governance-and-ci).
+To set up a shared vault, start with [team setup](guide/lead-start.md). For an existing team, check [who can change what](#maintainer-responsibilities-and-boundaries) before inviting people or changing access. Members can use the [team guide](team.md). If you maintain Orbit's source code on GitHub, see the [repository guides](#maintaining-the-source-repository).
 
 > During the preview, use only a synthetic test vault. Ask members to install only a verified build reviewed at its exact commit. Git sync alone does not establish that plugin files are trustworthy.
 
@@ -94,7 +94,7 @@ For inbox reminders about items without notes, stopped moves, or expired archive
 
 Undo checks current permissions and preserves newer field values. Agents can undo only their own changes. Permanent erasure cannot be undone. Local cleanup also removes follow-up questions, proposals, and change plans for the affected requests on that device. Neither undo nor deletion removes text from remote Git history.
 
-## Offboarding a departing member or lost device
+## When a member leaves or a device is lost
 
 1. If someone leaves, [mark their departure and remove each device](guide/lead-care.md#when-somebody-leaves). The mark alone does not stop requests. For a lost device, remove just that device in **Identity and devices**. Everything written on it remains. Restoring a name does not undo removal.
 2. Removal stops agent requests here immediately. Other devices that trust yours follow after sync. Check **Removed** for peers that still accept requests and remove the device there too if sync is delayed.
@@ -110,7 +110,7 @@ Undo checks current permissions and preserves newer field values. Agents can und
 - If a key leaked, have its owner revoke or rotate it with the provider. In Orbit, choose **Remove** on the account. If key storage refuses, use **Try removing again** until the row clears. Changing or replacing the key invalidates earlier consent to send data to the model.
 - Report vulnerabilities [privately](../.github/SECURITY.md), never in a public issue. The project aims to acknowledge reports within 3 business days, assess them and propose a plan within 7 days, and prepare critical or high-severity fixes privately within 30 days where feasible. These are targets, not guarantees.
 
-## Repository engineering, governance, and CI
+## Maintaining the source repository
 
 For Orbit's source repository, see the [roster](../MAINTAINERS.md), [governance](../GOVERNANCE.md), [contributor guide](../CONTRIBUTING.md), and [checks and CI](contributing-checks.md). For development and support, see [architecture](architecture.md), [module authoring](../Obsidian/orbit/src/kernel/README.md), [releases](releases.md), [release notes](release-notes/0.1.0-dev.24.md), [support](../SUPPORT.md), and [coding agent instructions](../AGENTS.md).
 
