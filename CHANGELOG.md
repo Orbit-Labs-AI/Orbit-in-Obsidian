@@ -28,6 +28,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+- Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
 - The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
