@@ -4,10 +4,11 @@ import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
 
-type Spec = { readonly width: number | null; readonly solo: boolean; readonly rows: readonly Record<string, unknown>[]; readonly prs: readonly Record<string, unknown>[] };
+type Spec = { readonly dialog?: boolean; readonly width: number | null; readonly solo: boolean; readonly rows: readonly Record<string, unknown>[]; readonly prs: readonly Record<string, unknown>[] };
 type Part = { readonly end: boolean; readonly text: string; readonly right: number };
 type Line = { readonly id: string; readonly top: number; readonly text: string; readonly parts: readonly string[]; readonly cells: readonly { readonly fact: string; readonly text: string; readonly right: number }[]; readonly under: readonly Part[] };
 type Drawn = {
+  readonly loads: number;
   readonly lines: readonly Line[];
   readonly headings: readonly { readonly text: string; readonly top: number; readonly counts: string }[];
   readonly lists: readonly number[];
@@ -27,11 +28,19 @@ const PR = { entry: "forge:pr:orbit/app#42", kind: "review", item: "pr:orbit/app
 /** Draws the pane list on the bench of the gallery and tells what a person would see of it. */
 async function draw(spec: Spec): Promise<Drawn> {
   const load = (p: string): Promise<any> => import(p);
-  const [{ drawReviewPaneList }, { formatDay }, { localDay }, { reviewStates }] = await Promise.all([
+  const [{ drawReviewPaneList, openWaitingOperation, createPaneController }, { formatDay }, { localDay }, { reviewStates }] = await Promise.all([
     load("/src/modules/review/panes.ts"), load("/src/ui/index.ts"), load("/src/shared/day.ts"), load("/src/contracts/review.ts"),
   ]);
   const orbit = (window as any).orbit, now = Date.parse("2026-12-29T10:00:00.000Z"), today = localDay(now);
-  const reads = { register: async () => ({}), known: () => spec.rows };
+  let loads = 0;
+  const reads = {
+    async register() {
+      // Only one read may complete: a redraw loop would otherwise starve the browser.
+      if (++loads > 1 && spec.dialog) await new Promise<void>(done => orbit.host.life.own(done));
+      return {};
+    },
+    known: () => spec.rows,
+  };
   const names = { of: () => ({ zh: "Bob", en: "Bob" }) };
   const stay = {
     workspace: { kind: spec.solo ? "solo" : "team" }, me: "u:alice", signal: { aborted: false },
@@ -44,12 +53,23 @@ async function draw(spec: Spec): Promise<Drawn> {
   });
   (window as any).panesMount?.end();
   orbit.clear();
-  (window as any).panesMount = orbit.mount(orbit.host, orbit.box("panes", spec.width ? `width:${spec.width}px;height:600px` : "height:600px"), () => orbit.h(Stand, {}));
-  const box = document.querySelector("#panes")!, want = spec.rows.length + spec.prs.length;
-  for (let turn = 0; turn < 100 && box.querySelectorAll("[role=row][data-id]").length < want; turn += 1) await new Promise(done => setTimeout(done, 20));
+  if (spec.dialog) {
+    const host = orbit.host, ui = { host, here: host.home, stay: (signal: AbortSignal) => ({ ...stay, signal }) };
+    const context = { now: () => now, signal: host.life.signal, use: () => ui };
+    await openWaitingOperation(context, reads, names, createPaneController()).openWaiting({}, { by: {} });
+  } else {
+    (window as any).panesMount = orbit.mount(orbit.host, orbit.box("panes", spec.width ? `width:${spec.width}px;height:600px` : "height:600px"), () => orbit.h(Stand, {}));
+  }
+  const box: Element = spec.dialog ? orbit.inFront(orbit.host.home)[0] : document.querySelector("#panes")!;
+  const want = spec.rows.length + spec.prs.length;
+  for (let turn = 0; turn < 100 && box.querySelectorAll("[role=row][data-id]").length < want; turn += 1) {
+    if (spec.dialog && loads > 1) break;
+    await new Promise(done => setTimeout(done, 20));
+  }
   await new Promise(done => requestAnimationFrame(() => setTimeout(done, 60)));
   const head = box.querySelector(".orbit-action-row"), back = head?.firstElementChild ?? null, arrow = orbit.host.icon("arrow-left");
   return {
+    loads,
     lines: [...box.querySelectorAll("[role=row][data-id]")].map(line => ({
       id: (line as HTMLElement).dataset.id!, top: line.getBoundingClientRect().top, text: line.textContent ?? "", parts: [...line.querySelectorAll(".orbit-list-after, .orbit-list-under > *")].map(part => part.textContent ?? ""),
       cells: [...line.querySelectorAll(":scope > .orbit-list-cell")].map(cell => ({ fact: (cell as HTMLElement).dataset.fact!, text: cell.textContent ?? "", right: cell.getBoundingClientRect().right })),
@@ -80,6 +100,22 @@ before(async () => {
 after(async () => { await screen?.close().catch(() => {}); await chrome?.close().catch(() => {}); files?.close(); });
 
 describe("the list of notes under review in a pane", () => {
+  test("review.open-list keeps the loaded notes instead of starting another read on every dialog redraw", { tags: ["review.explorer-list"] }, async () => {
+    await screen.size(1100, 800);
+    const rows = [
+      { ...row(1, []), path: "Guide.md", title: "Guide" },
+      { ...row(2, []), path: "手册/方法.md", title: "方法" },
+    ];
+    const dialog = await screen.run(draw, { dialog: true, width: null, solo: true, rows, prs: [] });
+    assert.equal(dialog.loads, 1);
+    assert.deepEqual(dialog.lines.map(line => line.id).sort(), rows.map(note => note.review));
+    await screen.key("Escape");
+    assert.equal(await screen.run(() => {
+      const orbit = (window as any).orbit;
+      return orbit.inFront(orbit.host.home).length;
+    }), 0);
+  });
+
   test("the day ends the line at 1100 and stands first under the name at 360, and only what waits for me is said", { tags: ["review.explorer-list"] }, async () => {
     const team = { solo: false, rows: [row(1, ["u:alice"]), row(2, ["u:carol"])], prs: [] };
     await screen.size(1100, 800);

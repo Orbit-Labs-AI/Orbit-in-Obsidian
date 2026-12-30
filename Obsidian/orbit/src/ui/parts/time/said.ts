@@ -1,4 +1,4 @@
-import { daysBetween, isDay, localDay, saysYear } from "../../../shared/day.ts";
+import { clockText, dateWords, daysBetween, isDay, localDay } from "../../../shared/day.ts";
 import { asWritten, type Words } from "../../words.ts";
 import { dayWords } from "../date-field/calendar.ts";
 
@@ -12,8 +12,8 @@ function dateOf(at: string): Date | null {
 }
 
 const daysTo = (date: Date, nowMs: number) => daysBetween(localDay(nowMs), localDay(date.getTime()));
-const day = (date: Date, nowMs: number): Words => both(date, { month: "short", day: "numeric", ...saysYear(localDay(date.getTime()), localDay(nowMs)) && { year: "numeric" } });
-const clock = (date: Date): Words => both(date, { hour: "2-digit", minute: "2-digit", hour12: false });
+const day = (date: Date, nowMs: number): Words => dateWords(localDay(date.getTime()), { base: localDay(nowMs) });
+const clock = (date: Date): Words => asWritten(clockText(date));
 const join = (a: Words, b: Words): Words => [`${a[0]} ${b[0]}`, `${a[1]} ${b[1]}`];
 
 type Said = { readonly text: Words; readonly tone: "ink" | "near" | "crit" };

@@ -19,6 +19,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - After a recovery notice disappears, you can still browse local file copies in Maintenance, preview text and confirm which version to restore.
 - When it’s your turn to decide, you can save and revise a private suggestion without voting, settling the question or changing any tasks.
 - Direct builds can include usage reporting only with an explicit HTTPS receiver. Reporting stays off until you opt in.
+- The calendar keeps its controls on two lines and shows each task’s parent on one line. Dates use the same order in lists, calendars and task windows. Task windows distinguish assignment from completion, and the first-use privacy notice appears when you turn on **Only for me**.
 - Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
 - The task table keeps short status labels compact on tablets, so long names leave room for the due date. On computers, selection and folding share the margin beside the title.
 - The dependency graph shows the full goal on its card. Names and dates stay on one line, and a narrow heading gives the due day once. Progress counts no longer push the facts down on touch screens.
@@ -28,6 +29,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
+- You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
 - Note links in lists and tables keep their full height when you change themes. Hover, focus or hold a card to read shortened details. At larger text sizes, adjacent editable words have separate touch targets.
@@ -62,6 +64,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - Orbit remembers the words you selected in reading view when you run a command from the command palette.
 - If Obsidian changes the plugin list during a switch, Orbit reads the new list and tries once more.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
+- Disconnecting a program now cancels changes still waiting for your decision, even if the program timed out waiting for a reply.
 - In the margin and the sidebar, mentions in comment previews now show the same names as in the open thread.
 - While Orbit identifies a note, the sidebar no longer reports that it has no comments. It offers **Show the devices** only if a former device is waiting for confirmation.
 - In narrow comment panes, the thread heading no longer covers the last line of the notice about an unconfirmed source.
@@ -83,6 +86,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - From the editor menu or command palette, you can now make the reviewed version of a whole note a task or review an untick and a title change together on a linked task line.
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
+- Opening the list of notes awaiting review no longer freezes Obsidian.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

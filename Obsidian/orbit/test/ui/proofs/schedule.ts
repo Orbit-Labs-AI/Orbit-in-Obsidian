@@ -3,7 +3,7 @@ import { remains } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
-import type { Day, ScheduleItem, ScheduleMove, ScheduleMoveOutcome } from "../../../src/ui/index.ts";
+import type { Day, Line, ScheduleItem, ScheduleMove, ScheduleMoveOutcome } from "../../../src/ui/index.ts";
 
 declare const orbit: Bench;
 
@@ -17,6 +17,7 @@ type HeldSchedule = {
   opens: { id: string; trusted: boolean; beside: boolean }[];
   adds: { day: Day; trusted: boolean }[];
   ranges: string[];
+  overflow: { peek(): readonly Line[] };
   allowMove: boolean;
   setItems(next: readonly ScheduleItem[]): void;
 };
@@ -79,8 +80,9 @@ const mountSample = (opts: {
   const opens: HeldSchedule["opens"] = [];
   const adds: HeldSchedule["adds"] = [];
   const ranges: string[] = [];
+  const overflow = orbit.state<readonly Line[]>([]);
   const stateObj: HeldSchedule = {
-    items, today, weekStart: ws, showHolidays, solo: soloState, moves, opens, adds, ranges, allowMove,
+    items, today, weekStart: ws, showHolidays, solo: soloState, moves, opens, adds, ranges, overflow, allowMove,
     setItems(next) { items.value = next; },
   };
 
@@ -90,7 +92,7 @@ const mountSample = (opts: {
     items: items.value,
     groups,
     today: today.value,
-    initialMode: mode,
+    initialMode: mode, overflow,
     weekStart: ws.value,
     mark: showHolidays.value ? (day => orbit.CN_HOLIDAYS[day]) : undefined,
     solo: soloState.value,
@@ -120,6 +122,39 @@ const mountSample = (opts: {
 };
 
 export const schedule: readonly Proof[] = [
+  {
+    name: "a long week keeps its controls on one line, a square today and three title lines over one parent",
+    async run({ screen }) {
+      await screen.size(768, 1024, true);
+      await screen.run(mountSample, { mode: "week", style: "width:584px" });
+      await screen.run(() => {
+        orbit.speak("en");
+        const under = "Alexander Hoffmann-Lindqvist › AlphainO 长江口海岸候鸟手册校对助手 › Winter bird survey";
+        heldSched.setItems([
+          { id: "word", title: "Pneumonoultramicroscopicsilicovolcanoconiosis", due: "2026-12-28", under },
+          { id: "task", title: "Check the scale and dates on all 36 drawings with the editors", due: "2027-01-01", under },
+        ]);
+      });
+      await screen.rest(80);
+      const week = await screen.run(() => {
+        const box = (selector: string) => document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+        const today = box(".orbit-schedule-day-btn[data-today] .orbit-schedule-day-num");
+        const toolbar = document.querySelector<HTMLElement>(".orbit-schedule-toolbar")!;
+        return {
+          row: Math.abs(box(".orbit-schedule-controls").y - box(".orbit-schedule-nav").y),
+          spill: toolbar.scrollWidth - toolbar.clientWidth,
+          square: Math.abs(today.width - today.height),
+          tasks: [...document.querySelectorAll<HTMLElement>(".orbit-schedule-chip")].map(chip => {
+            const title = chip.querySelector<HTMLElement>(".orbit-schedule-chip-title")!, under = chip.querySelector<HTMLElement>(".orbit-schedule-under")!;
+            const lines = (el: HTMLElement) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+            return [lines(title), lines(under), Math.round(title.getBoundingClientRect().left - under.getBoundingClientRect().left), getComputedStyle(under).textOverflow, under.scrollWidth > under.clientWidth];
+          }),
+        };
+      });
+      assert.deepEqual(week.tasks, [[3, 1, 0, "ellipsis", true], [3, 1, 0, "ellipsis", true]]);
+      assert.ok(week.row <= 2 && week.spill <= 1 && week.square <= 1, JSON.stringify(week));
+    },
+  },
   {
     name: "schedule renders ugly.json real tasks with overdue first, undated disclosure, +N more popover movable, and onRange",
     async run({ screen }) {
@@ -510,6 +545,25 @@ export const schedule: readonly Proof[] = [
       assert.ok(check.minH >= 44, `strip day height ${check.minH} < 44`);
       assert.equal(check.sideways, false);
       assert.ok(check.agendaCount >= 4);
+      assert.deepEqual(await screen.run(() => heldSched.overflow.peek().map(line => [line.id, line.label, line.count, line.checked])), [["schedule.overdue", ["逾期 1", "Overdue 1"], 1, false]]);
+      await screen.run(() => {
+        heldSched.setItems([{ id: "long", title: "Check the map", day: "2027-01-01", under: "Alexander Hoffmann-Lindqvist › AlphainO 长江口海岸候鸟手册校对助手 › Winter bird survey" }]);
+      });
+      await screen.click(await screen.at('.orbit-schedule-strip-day[data-day="2027-01-01"]'));
+      await screen.rest(60);
+      const day = await screen.run(() => {
+        const holiday = document.querySelector<HTMLElement>('.orbit-schedule-strip-day[data-day="2027-01-01"]')!;
+        const mark = holiday.querySelector(".orbit-schedule-strip-mark")!, dot = holiday.querySelector(".orbit-schedule-strip-dot")!;
+        const parent = document.querySelector<HTMLElement>(".orbit-schedule-agenda .orbit-schedule-under")!;
+        return {
+          gap: dot.getBoundingClientRect().top - mark.getBoundingClientRect().bottom,
+          repeat: !!document.querySelector(".orbit-schedule-agenda .orbit-time"),
+          parent: [getComputedStyle(parent).textOverflow, parent.scrollWidth > parent.clientWidth],
+        };
+      });
+      assert.ok(day.gap >= 2, `holiday and dot only ${day.gap}px apart`);
+      assert.equal(day.repeat, false);
+      assert.deepEqual(day.parent, ["ellipsis", true]);
     },
   },
   {

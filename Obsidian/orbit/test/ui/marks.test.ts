@@ -5,6 +5,7 @@ import type { Host } from "../../src/ui/host.ts";
 import { Life } from "../../src/ui/life.ts";
 import { minute } from "../../src/ui/minute.ts";
 import { keysOn } from "../../src/ui/parts/key-hint/key-hint.ts";
+import { stampText } from "../../src/shared/day.ts";
 import { ago, due, listDay, whole } from "../../src/ui/parts/time/said.ts";
 import { fitting } from "../../src/ui/parts/toolbar/toolbar.ts";
 import { counted } from "../../src/ui/words.ts";
@@ -29,6 +30,12 @@ test("a list gives a day without a repeated due label and counts overdue days on
   assert.deepEqual(listDay("2026-12-28", today, true), { text: ["昨天", "Yesterday"], tone: "ink" });
   assert.deepEqual(listDay(today, today), { text: ["今天", "Today"], tone: "ink" });
   assert.deepEqual(listDay("2026-12-30", today), { text: ["明天", "Tomorrow"], tone: "ink" });
+});
+
+test("a local timestamp uses the same day as a time mark and keeps the hour in both languages", () => {
+  const instant = new Date(2024, 8, 8, 6, 5).toISOString();
+  assert.deepEqual((["zh", "en"] as const).map(lang => stampText(instant, lang, "2026-12-29")), ["2024年9月8日 06:05", "8 Sep 2024 06:05"]);
+  assert.equal(stampText("unknown", "en"), "unknown");
 });
 
 test("a due date tells its distance while it matters, and is overdue only from the next day on and only while open", () => {
