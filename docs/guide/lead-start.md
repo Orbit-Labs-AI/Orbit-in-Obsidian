@@ -23,19 +23,24 @@ Team spaces require Git. Obsidian Sync is for personal vaults only. If Obsidian 
 
 On each computer, open Orbit in Obsidian's settings, go to **Sync and backup** and turn on **Git sync**. Orbit keeps its records in `Orbit-Ob/`. Private chats, memories and other private records lie in `Orbit-Ob/private/`, which Orbit excludes from Git on each computer by itself. Before the first upload, [choose which folders stay private](lead-rules.md#protect-files-and-the-top-folders).
 
-## Make the space
+## How Orbit recognizes a team space
 
-Orbit decides whether a vault is a personal workspace or a team space from the records it holds. Setting up a team writes the first of them. A vault that already carries team records opens as a team space, for example one cloned from the team’s Git repository or carried over from an earlier Team installation with the switch dialog. A vault without them is a personal workspace. A partial copied vault may not contain those records. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
+Orbit opens a vault as a team space when it holds team records. That is the case after you set up a team, clone the team’s Git repository or carry over an earlier Team installation with the switch dialog. Any other vault is a personal workspace. A vault that was copied only in part may lack these records. Under **General** settings, the **Workspace** row shows which kind Orbit recognized.
 
 ## Let people in
 
-An invitation is no key: the way the vault is shared decides who can read. In a team workspace, open **Identity and devices** and switch to **Members**; there, press **Copy invitation link** and send it to the colleague, together with the address of the Git repository. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**. The link carries this vault’s name, your displayed name and this device’s public key; it grants no access and does not install Git, choose a remote repository or grant repository access. The colleague opens it in the same vault, compares codes with you, and confirms only devices they have checked. Opening the link never confirms a device by itself.
+1. In a team workspace, open **Identity and devices**, switch to **Members** and press **Copy invitation link**.
+2. Send the link to the colleague, together with the address of the Git repository. Who can read the vault is decided by the access to that repository, not by the link.
+3. The colleague clones the repository, opens the folder in Obsidian, chooses **Somebody new** and presses **Join the team**.
+4. The colleague opens the link in the same vault and compares codes with you. Confirm only devices you have both checked.
+
+The link carries this vault’s name, your displayed name and this device’s public key. It grants no access, installs nothing and never confirms a device by itself.
 
 Members can be listed before they join: on the Members page press **Add a name**, type a name and optionally a GitHub username. A name is only for showing and choosing and gives no rights. People who joined themselves change their own names; only that person or a maintainer marks that somebody has left the team, and that mark stops no device.
 
 ## Confirm their devices
 
-Every device has a comparison code taken from the records it signed. For comparing codes, confirming your own and another person’s devices, and request switches, see [Join a team](join.md#have-your-device-confirmed). A device can ask agents on another device only after both sides confirm each other.
+Every device has its own comparison code. For comparing codes, confirming your own and another person’s devices, and request switches, see [Join a team](join.md#have-your-device-confirmed). A device can ask agents on another device only after both sides confirm each other.
 
 To remove a lost device of yours, open **More** on its row and choose **Remove**. Removal stops requests at once on this device and, after syncing, on your other devices that trust this one; what it wrote stays, and a removal cannot be undone. For another member’s device, a super administrator can choose **Revoke across team**, which stops it on every team device after syncing; another maintainer can only choose **Stop trusting on this device**, which affects this device alone. A vault copy remains on the removed device, so also revoke its access to Obsidian Sync or the Git repository.
 

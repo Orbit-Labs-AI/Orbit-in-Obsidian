@@ -20,7 +20,7 @@ Choose **Undo** in the notice just after an action, or in the note or view if of
 
 Orbit rechecks permissions and keeps newer edits to the same field. If the previous state had competing versions, Orbit asks you to choose again.
 
-A deleted record may be recoverable. Permanent erasure cannot be undone. Erasing a comment leaves the note text intact and clears the cached inbox excerpt on this device. Orbit removes its stored quotation and position only when nothing else points to them and you have permission to erase them.
+A deleted record may be recoverable. Permanent erasure cannot be undone; see [what erasing a comment removes](comment.md#resolve-reopen-or-delete).
 
 ## When a change is held back
 
@@ -38,6 +38,6 @@ Never edit, rename or delete `Orbit-Ob/`. It contains Orbit’s records.
 
 In **Maintenance** → **Advanced settings**, choose **Show** beside **Device log**. Use **Search the device log** to filter the list.
 
-Orbit keeps up to 500 entries on this device. Each records a known step, time and type (error, warning, refused, slow, information or resolved), sometimes a count or duration in milliseconds. Entries exclude note text, file paths, addresses, tokens and personal details.
+The log keeps the latest 500 entries on this device. Each records a known step, its time and type (error, warning, refused, slow, information or resolved), sometimes a count or duration. Entries exclude note text, file paths, addresses, tokens and personal details.
 
 **Copy for a report** copies all retained entries, even those hidden by a filter, with exact UTC times and the Orbit version. You can also copy from **Review problem**. Nothing is sent by copying. Check the text before pasting it into a report.

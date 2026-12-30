@@ -4,7 +4,8 @@ English | [简体中文](maintainers.zh-CN.md)
 
 To set up a shared vault, start with [team setup](guide/lead-start.md). For an existing team, check [who can change what](#maintainer-responsibilities-and-boundaries) before inviting people or changing access. Members can use the [team guide](team.md). If you maintain Orbit's source code on GitHub, see the [repository guides](#maintaining-the-source-repository).
 
-> During the preview, use only a synthetic test vault. Ask members to install only a verified build reviewed at its exact commit. Git sync alone does not establish that plugin files are trustworthy.
+> [!CAUTION]
+> During the preview, use only a test vault with invented content. Ask members to install only a verified build reviewed at its exact commit. Git sync alone does not establish that plugin files are trustworthy.
 
 <!-- guide:start -->
 ## Start here
@@ -114,17 +115,8 @@ Undo checks current permissions and preserves newer field values. Agents can und
 
 For Orbit's source repository, see the [roster](../MAINTAINERS.md), [governance](../GOVERNANCE.md), [contributor guide](../CONTRIBUTING.md), and [checks and CI](contributing-checks.md). For development and support, see [architecture](architecture.md), [module authoring](../Obsidian/orbit/src/kernel/README.md), [releases](releases.md), [release notes](release-notes/0.1.0-dev.24.md), [support](../SUPPORT.md), and [coding agent instructions](../AGENTS.md).
 
-## Legacy multi-plugin archive
+## Documents and code of the retired plugins
 
-Use the archive index at `docs/archive/README.md` to find current replacements. The following snapshots describe retired plugins, not current behavior.
-
-| Legacy page (archived) | Original topic |
-| --- | --- |
-| Legacy bridge reference (`docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md`) | Requests to the retired `agent.mjs` bridge |
-| Legacy architecture (`docs/archive/legacy-dev23/agent-orbit-collab/architecture.md`) | Multi-plugin package layout and bundling |
-| Legacy platform notes (`docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.md`) | Observed legacy Obsidian, Electron, and Git behaviors |
-| Legacy store contract (`docs/archive/legacy-dev23/agent-orbit-collab/contract/store.md`) | Old storage locations and retention rules |
-| Legacy team files (`docs/archive/legacy-dev23/agent-orbit-collab/contract/team-files.md`) | Old shared settings, protected files, and maintainer trust |
-| Legacy member maintainer guide (`docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md`) | Retired 10-plugin maintainer handbook |
+The index at `docs/archive/README.md` lists the pages about the retired plugins, among them their maintainer handbook, bridge reference and store contract, and says what to read instead. They describe the behavior of that time.
 
 Legacy packages kept for migration and tests: [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md), [Orbit Core](../Obsidian/orbit-core/README.md), and [Test kit](../Obsidian/orbit-testkit/README.md). The [current plugin](../Obsidian/orbit/) is separate.

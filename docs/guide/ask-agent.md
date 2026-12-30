@@ -10,7 +10,7 @@ To ask without adding a name to the note, select a passage or put the cursor in 
 
 Typing or pasting an agent’s name alone sends nothing. To ask by name, type `@` and choose the agent from the list.
 
-- In Live Preview, choose **AlphainO** in a paragraph. Check the model and account below it. Press **Ask** to send the paragraph as it now stands, or use Mod+Enter (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux). If the current details aren’t on screen, the first press shows them. Check them and press again.
+- In Live Preview, choose **AlphainO** in a paragraph. Check the model and account below it. Press **Ask** to send the paragraph as it now stands, or use Cmd+Enter (Ctrl+Enter on Windows and Linux). If the current details aren’t on screen, the first press shows them. Check them and press again.
 - In a comment or reply, check the line above the button. **Comment**, **Reply** and **Reply and reopen** post your text and ask the agent. Check below the comment: the post can succeed even if the request fails.
 
 On a computer, press `F6` or run **Focus note panel** to switch between the editor and the open panel below a paragraph. Press `Escape` to return to your cursor while the note is open. On a phone or tablet, tap the buttons directly. Unsent picks belong to the current window. After a restart the name in the note is plain text.
@@ -27,7 +27,7 @@ Check **Who is asked** below the paragraph or **Who is asked when you send** abo
 
 To change **Model** or **Thinking level** for this request, select the value there or above **Ask** in the dialog. **Model default** resets the choice.
 
-At send time, AlphainO gathers up to 60,000 characters of context, including the passage or thread, headings and nearby paragraphs or table rows. Orbit rechecks sources before sending. Changed, missing or oversized references may be marked as omitted. If Orbit can’t verify the question or selected passage, it stops. Check the text before asking again.
+At send time, AlphainO gathers context: the passage or thread, headings and nearby paragraphs or table rows. Orbit rechecks sources before sending. Changed, missing or oversized references may be marked as omitted. If Orbit can’t verify the question or selected passage, it stops. Check the text before asking again.
 
 Orbit won’t send an earlier copy of a file that moved, disappeared or changed its sharing scope. Only your own requests to your agent can include private sources. Even in a shared note, other people’s requests exclude private quotes. With tools enabled, the answer lists notes the agent read and their versions. Orbit won’t automatically share an answer based on a private note.
 
@@ -41,7 +41,7 @@ The request shows its status and any reason. While it says **Waiting in line** o
 
 If the agent asks a question, check or edit **Your answer** and press **Answer and continue**. The wait costs nothing.
 
-Watch the preview below the comment or over the text in the editor. If the editor can’t show it there, look below the paragraph. Reopen a closed tab to follow a running request. The file changes only once, when Orbit places the answer. The answer also tells you how many newer replies the agent missed.
+Watch the preview below the comment, over the text in the editor or below the paragraph. If you close the tab, reopen it to follow a running request. The file changes only once, when Orbit places the answer. The answer also tells you how many newer replies the agent missed.
 
 A request ends as **Answered**, **Stopped** or **Not finished**. In a note, **Hide** hides the row on this device without deleting a saved answer. The notice offers **Undo**. A hidden active request can reappear if it ends without placing the answer.
 
@@ -59,11 +59,11 @@ A replacement **Waits for your decision**. If the passage changes, the location 
 - If the passage changed, press **Compare and replace**. Compare **This will be removed** with **This will stand there instead** character by character before pressing **Replace what stands there now**.
 - **Copy the answer** copies the original text, without any closing lines the preview added for unfinished code, formulas or comments. Copying keeps the saved answer. **Throw it away** removes it from this device.
 
-Select the change count below the answer to see which edits still apply. If you undo one of two edits in history, **Take back this change** undoes only the remaining edit. The count also updates when an undo arrives from another device.
+Select the change count below the answer to see which edits still apply. **Take back this change** undoes only what is still in place.
 
 Use **Undo the answer** beside the request or reply to remove an unchanged answer. If later edits make it impossible to isolate the answer, the button disappears or Orbit explains why it can’t undo.
 
-If writing or undoing was interrupted, Orbit checks the original receipt when the file changes or a pane opens or closes. Matching words alone aren’t proof. If asked, press **Check the note**, read the passage and choose **It is there** or **It isn’t there**. This updates the record, not the note.
+If writing or undoing was interrupted, Orbit checks later whether the answer is in the note. If it can’t tell, press **Check the note**, read the passage and choose **It is there** or **It isn’t there**. This updates the record, not the note.
 
 ## When it broke off
 
