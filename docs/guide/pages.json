@@ -3568,6 +3568,7 @@
     {
       "id": "github",
       "group": "github",
+      "walked": "831ba5c70fe4",
       "en": "Work with GitHub",
       "zh": "使用 GitHub",
       "question": {
