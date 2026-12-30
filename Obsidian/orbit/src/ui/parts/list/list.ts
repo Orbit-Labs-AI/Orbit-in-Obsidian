@@ -29,7 +29,13 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   const begin = stem(line, { fold: phone && kind === "row" ? undefined : doing.fold, picks: how.picks, chosen, sign: how.sign });
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), groupCount(line, say)), doing.heading(line));
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
-  const drawn = facts.map(fact => fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
+  const told = facts.slice(0, below).flatMap(fact => {
+    const place = fact.below?.(row);
+    if (place === "omit") return [];
+    const words = fact.draw(row);
+    return isNothing(words) ? [] : [{ fact, words, spare: place === "spare" }];
+  });
+  const after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
   const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
   /** The first acts are signs, the others wait behind one more. Under a finger a held row opens them, and only a row that opens nothing shows the sign for them. */
   const shows = Boolean(how.actions) && !(finger && how.opens), direct = !shows ? [] : actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
@@ -40,17 +46,20 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
   const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
   if (!slim) {
-    const lost = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [shown({ fact, words: drawn[place] })]);
     return [
       name(true),
-      facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
+      facts.slice(below).map(fact => {
+        const words = fact.draw(row);
+        return factCell(at, fact, isNothing(words) ? null : drawCell(say, words));
+      }),
       acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
-      lost.length > 0 && cell("under", lost),
+      told.length > 0 && cell("under", told.map(one => shown(one))),
     ];
   }
   /** One line stands below the name: what ends a row elsewhere, such as a day, comes first and whole, then the quiet words. */
-  const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
-  const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  const end = told.findLast(({ fact }) => fact.end), rest = told.filter(one => one !== end);
+  const first = quiet.length ? undefined : rest.findLast(one => !one.spare) ?? rest.at(-1);
+  const second = [...quiet, first && shown(first), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
   /** A day alone needs no line of its own: it ends the first one. What is longer, such as who wrote and when, would take the words of the name. */
   const under = end && (second.length || end.fact.width > DAY_PX) ? [shown(end, true), ...second] : second;
   return [name(!under.length), !under.length && end && cell("end", shown(end, true)), under.length > 0 && cell("under", under), acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
@@ -62,6 +71,7 @@ export const List = component({
   purpose: ["一行一条，行高相同：状态、名字，右边是对齐的几列信息；窄处名字下面最多写两项。从不横向滚动，再长也只画看得见的行。", "One line of one height for each item: its sign and its name, and at the right its facts in columns; in a narrow place two of them at most below the name. It never scrolls sideways and draws only what is seen, however long it is."],
   props: {
     ...entryProps,
+    stay: s.optional(s.own<RowStay>()),
     /** The names of the columns stand above them. */
     heads: s.preset(s.flag(), false),
     /** With it, rows can be chosen: Space, a click on the ring, Shift for a range. */
@@ -87,7 +97,7 @@ export const List = component({
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const finger = derived(() => ground.win.value.matchMedia("(hover: none)").matches);
   const slim = derived(() => room.value < SLIM || finger.value && ground.win.value.innerWidth < WIDE_PX);
-  const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
+  const stay = ui.props.peek().stay;
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
@@ -153,6 +163,6 @@ export const List = component({
   };
 });
 
-export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
+export type ListProps<T> = Entries<T> & { readonly stay?: RowStay | undefined; readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
 export const list = <T, const F extends Fact<T> = Fact<T>>(props: ListProps<T> & { readonly facts: readonly (F & CheckedFacts<T, F>)[] }): Child => createElement(List, props as unknown as ListProps<Row>);

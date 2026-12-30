@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, walk } from "../../e2e/hand.ts";
 import { cases } from "./team.ts";
 
 export const appParts = ["en", "zh", "team"] as const;
@@ -114,7 +114,7 @@ const alone: [string, () => Promise<void>][] = [
     await hand.press("request changes there", say("要求修改", "Request changes"));
     await hand.until("the field is ready", () => !!document.activeElement?.closest(".orbit-dialog .cm-content"));
     await hand.type("Add the way back.\n\n- who\n- when");
-    await hand.key("Enter", "Enter", 13, process.platform === "darwin" ? 4 : 2);
+    await hand.key("Enter", "Enter", 13, MOD);
     await stands("Notes/Plan.md", "sent-back");
     await hand.until("the reason stands in full", () => /who[^]*when/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
     await everywhere(".orbit-dialog", "dialog-sent-back");

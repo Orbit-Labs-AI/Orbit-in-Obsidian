@@ -214,6 +214,28 @@ test("the platform checks the same stale lock again, not a replacement or a lock
   assert.equal(lock, null);
 });
 
+test("fresh and refreshed Orbit rules keep the enabled plugin list local without untracking an existing copy", { tags: ["git.gitignore-block"] }, async t => {
+  const { desk, git, write, read, commit } = await fixture(t);
+  const list = ".obsidian/community-plugins.json", manifest = ".obsidian/plugins/orbit/manifest.json";
+  await write(list, '["orbit"]');
+  await write(manifest, "{}");
+  const update = async () => {
+    const review = (await desk.review(signal, true)).ignore!;
+    assert.equal(await desk.confirm("ignore", review.version, signal), true);
+  };
+  await update();
+  assert.equal(await git("ls-files", "--others", "--exclude-standard", "--", list, manifest), manifest);
+
+  const rules = await read(".gitignore");
+  await write(".gitignore", rules.replace("!.obsidian/core-plugins.json", "!" + list + "\n!.obsidian/core-plugins.json"));
+  await commit();
+  await update();
+  assert.equal(await read(".gitignore"), rules);
+  assert.equal(await git("check-ignore", "--no-index", "--", list), list);
+  assert.equal(await git("ls-files", "--", list), list);
+  assert.equal(await read(list), '["orbit"]');
+});
+
 test("a guarded ignore update preserves surrounding rules, refuses a race, and never follows a link", { tags: ["git.gitignore-block"] }, async t => {
   const { desk, guard, write, read, root, home } = await fixture(t);
   const before = "private/\r\n# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)\r\nold\r\n# END Orbit Sync\r\n!important\r\n";

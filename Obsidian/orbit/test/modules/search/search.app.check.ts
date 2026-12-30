@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, walk } from "../../e2e/hand.ts";
 import type { Walk } from "./search.modules.ts";
 
 declare const searchWalk: Walk;
@@ -70,7 +70,7 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     await hand.picture("finds-390");
     await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
     await hand.until("wide again", () => innerWidth > 700);
-    await hand.key("Enter", "Enter", 13, 4);
+    await hand.key("Enter", "Enter", 13, MOD);
     await hand.until("opens in tab", () => searchWalk.opened.length);
     assert.deepEqual(await hand.run(() => searchWalk.opened), [{ file: "Harbour/1.md", at: "/key", version: "v1", mark: "港口", beside: "tab" }]);
     await hand.key("Escape", "Escape", 27);

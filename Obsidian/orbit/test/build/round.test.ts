@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,12 @@ async function round(t: TestContext, files: Record<string, string>, ...args: str
     .map(([name, source]) => [`Obsidian/orbit/${name.includes("/") || name.endsWith(".json") ? name : `test/${name}`}`, source])));
   const dir = join(root, "Obsidian/orbit");
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
+  if (args.includes("--all")) {
+    symlinkSync(own("../orbit-collab-core"), join(root, "Obsidian/orbit-collab-core"), "junction");
+    cpSync(own("test/e2e/cleanup.ts"), join(dir, "test/e2e/cleanup.ts"));
+    writeFileSync(join(dir, "scripts/registry.ts"), 'import {readFileSync} from "node:fs"; const round = JSON.parse(readFileSync(process.argv.at(-1))); if (!round.files[0].tagged.length) throw Error("missing tags"); console.log("read the tagged round")');
+    writeFileSync(join(dir, "scripts/build.ts"), 'import {mkdirSync} from "node:fs"; export const bundleInputs = () => []; if (import.meta.main) mkdirSync(process.argv.at(-1), {recursive:true})');
+  }
   for (const file of ["src/shared/guide/book.ts", "src/shared/model/routes.ts", "src/kernel/brand.ts"]) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     cpSync(own(file), join(dir, file));
@@ -46,6 +52,7 @@ describe("a round of real files", { concurrency: true }, () => {
     assert.equal(code, 1, output);
     assert.match(kept.commit, /^[0-9a-f]{40}$/);
     assert.equal(kept.clean, true);
+    assert.ok((of("good").peakMiB ?? 0) > 0, "keep the child’s peak for the next run");
     assert.deepEqual(kept.files.map(({ file, status, cases }) => [file.slice(5, -8), status, cases]), [["borrowed", "fail", 1], ["broken", "fail", 0], ["good", "pass", 2], ["left", "skip", 1], ["wrong", "fail", 2]]);
     const [{ at, name, cause, text }] = of("wrong").red as [{ at: string; name: string; cause: string; text: string }];
     assert.deepEqual([at, name, cause], ["test/wrong.test.ts:2:25", "adds up", "wrong"]);
@@ -91,6 +98,16 @@ describe("a round of real files", { concurrency: true }, () => {
     assert.deepEqual(of("stays").red!.map(({ name, cause }) => [name, cause]), [["the end of the file", "hung"]]);
     assert.match(of("stays").red![0]!.text, /still open: .*TCPServerWrap/);
   });
+});
+
+test("no file runs the registry on this round and a failed Obsidian case stops the command", async t => {
+  const { code, output } = await round(t, {
+    "tag.test.ts": HEAD + 'test("tagged", { tags: ["test.feature"] }, () => {});',
+    "test/crash.app.check.ts": 'throw Error("never starts")',
+  }, "--all");
+  assert.equal(code, 1, output);
+  assert.match(output, /registry.*pass/i);
+  assert.match(output, /crash\.app\.check\.ts/);
 });
 
 const fault = (name: string, late = false): Fault => ({ at: "test/a.test.ts:1:1", name, late, text: name });

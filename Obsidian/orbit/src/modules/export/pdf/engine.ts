@@ -4,7 +4,7 @@ import type {
   PdfRenderHost, PdfPrintOptions, PdfSettings, PrintSurfaceHandle, PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
 import { ExportSources, mergeOmissions } from "../prepare-word.ts";
-import { noteLanguage } from "../note.ts";
+import { noteLanguage, repeatsTitle } from "../note.ts";
 import { describeOmission, OmissionLog, type ExportOmission } from "../note/omissions.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
@@ -45,7 +45,6 @@ interface WindowWithEnhance extends Window {
 }
 
 const gWin = (): typeof globalThis => (typeof window !== "undefined" ? window : globalThis);
-export const sleep = (ms: number): Promise<void> => new Promise(resolve => gWin().setTimeout(resolve, ms));
 
 const qs = <T extends Element = HTMLElement>(node: ParentNode, selector: string): T | null => node.querySelector<T>(selector);
 const qsa = <T extends Element = HTMLElement>(node: ParentNode, selector: string): T[] => Array.from(node.querySelectorAll<T>(selector));
@@ -66,6 +65,7 @@ export class PrintDocument {
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
   private readonly lifetime: ExportRenderLifetime;
+  readonly #waiting = new Set<() => void>();
   private surface: PrintSurfaceHandle | null = null;
   private handle: PrintWindowHandle | null = null;
   private desktop: PdfDesktopBackend | null = null;
@@ -363,29 +363,36 @@ export class PrintDocument {
     renderPropertiesBlock(this.doc, hdr, fm, this.host);
   }
 
+  async #wait(ms: number, begin: (finish: () => void) => void | (() => void)): Promise<void> {
+    const clock = gWin();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const finish = () => resolve();
+    const timer = clock.setTimeout(finish, ms);
+    this.#waiting.add(finish);
+    try {
+      const release = begin(finish);
+      await promise;
+      release?.();
+    } finally {
+      clock.clearTimeout(timer);
+      this.#waiting.delete(finish);
+    }
+  }
+
   async settle(): Promise<void> {
     if (this.dead()) return;
     const t0 = Date.now();
     const root = this.root!;
     const MO = (this.win as (Window & { MutationObserver?: typeof MutationObserver }) | null)?.MutationObserver ?? globalThis.MutationObserver;
-    const quiet = (): Promise<void> => new Promise(resolve => {
-      let quietTimer: ReturnType<typeof setTimeout> = 0 as unknown as ReturnType<typeof setTimeout>;
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        observer?.disconnect();
-        gWin().clearTimeout(quietTimer);
-        gWin().clearTimeout(maxTimer);
-        resolve();
-      };
+    const quiet = () => this.#wait(1500, finish => {
+      const clock = gWin();
+      let timer = clock.setTimeout(finish, 200);
       const observer = MO ? new MO(() => {
-        gWin().clearTimeout(quietTimer);
-        quietTimer = gWin().setTimeout(finish, 200);
+        clock.clearTimeout(timer);
+        timer = clock.setTimeout(finish, 200);
       }) : null;
       observer?.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
-      quietTimer = gWin().setTimeout(finish, 200);
-      const maxTimer = gWin().setTimeout(finish, 1500);
+      return () => { observer?.disconnect(); clock.clearTimeout(timer); };
     });
 
     for (let last = -1, since = t0; !this.dead() && Date.now() - t0 < 12_000;) {
@@ -400,29 +407,32 @@ export class PrintDocument {
     }
     if (this.dead()) return;
     if (qs(root, MATH_SEL)) {
-      await Promise.race([
-        Promise.resolve().then(() => this.host.finishRenderMath()).catch(() => {}),
-        sleep(3000),
-      ]);
+      await this.#wait(3000, finish => {
+        void Promise.resolve().then(() => this.host.finishRenderMath()).then(finish, finish);
+      });
     }
     if (this.dead()) return;
     const imgs = qsa<HTMLImageElement>(root, "img");
     for (const img of imgs) {
       if (ga(img, "loading") === "lazy") sa(img, "loading", "eager");
     }
-    await Promise.race([
-      Promise.all(
-        imgs.map(img =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise<void>(resolve => {
-                img.addEventListener("load", () => resolve(), { once: true });
-                img.addEventListener("error", () => resolve(), { once: true });
-              }),
-        ),
-      ),
-      sleep(10_000),
-    ]);
+    const pending = new Set(imgs.filter(img => !img.complete));
+    if (pending.size) await this.#wait(10_000, finish => {
+      const loaded = (event: Event) => {
+        pending.delete(event.currentTarget as HTMLImageElement);
+        if (!pending.size) finish();
+      };
+      for (const img of pending) {
+        img.addEventListener("load", loaded);
+        img.addEventListener("error", loaded);
+      }
+      return () => {
+        for (const img of imgs) {
+          img.removeEventListener("load", loaded);
+          img.removeEventListener("error", loaded);
+        }
+      };
+    });
   }
 
   prepare(): void {
@@ -431,6 +441,10 @@ export class PrintDocument {
         child => !child.classList.contains("mod-ui") && !child.classList.contains("markdown-preview-pusher"),
       );
       firstBlock?.classList.add("pf");
+      const heading = firstBlock?.classList.contains("el-h1") && firstBlock.querySelector("h1");
+      if (heading && repeatsTitle(entry.file.basename, heading.textContent ?? "")) {
+        entry.sz.querySelector(":scope > .mod-header > .inline-title")?.remove();
+      }
     }
     this.links = resolvePageLinks(this.docs, this.host);
     this.callouts = qsa(this.root!, ".callout.is-collapsed");
@@ -557,29 +571,23 @@ export class PrintDocument {
     if (this.surface?.resize) {
       this.surface.resize(targetWidth, targetHeight);
     } else if (Math.abs(win.innerWidth - targetWidth) > 2) {
-      await new Promise<void>(resolve => {
-        const finish = () => {
-          gWin().clearTimeout(timer);
-          this.win?.removeEventListener("resize", finish);
-          resolve();
-        };
-        const timer = gWin().setTimeout(finish, 400);
+      await this.#wait(400, finish => {
         win.addEventListener("resize", finish);
         try {
           win.resizeTo(targetWidth, targetHeight);
         } catch {
           finish();
         }
+        return () => win.removeEventListener("resize", finish);
       });
     }
     if (this.dead()) return;
 
     sp(root, "width", geom.layoutWidth + "px", "important");
     root.getBoundingClientRect();
-    try {
-      await Promise.race([doc.fonts.ready, sleep(4000)]);
-    } catch {
-    }
+    await this.#wait(4000, finish => {
+      void Promise.resolve().then(() => doc.fonts.ready).then(finish, finish);
+    });
     if (this.dead()) return;
 
     for (const fitted of qsa(root, ".fit")) {
@@ -682,6 +690,7 @@ export class PrintDocument {
     if (this.destroyed) return;
     this.destroyed = true;
     this.ready = false;
+    for (const finish of this.#waiting) finish();
     const surface = this.surface ?? this.handle;
     this.surface = this.handle = this.desktop = this.mobile = null;
     try { surface?.close(); } catch {}

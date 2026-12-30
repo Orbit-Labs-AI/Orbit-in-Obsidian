@@ -34,6 +34,7 @@ jobs:
           npm run check:notices
           npm run typecheck
           npm run check:boundaries
+          npm run check:registry
           npm run check:craft
           npm run check:budgets
           VERSION="${GITHUB_REF_NAME#orbit-v}"

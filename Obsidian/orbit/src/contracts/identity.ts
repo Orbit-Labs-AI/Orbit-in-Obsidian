@@ -24,6 +24,8 @@ export interface FormerDevice {
   readonly key: KeyText;
   readonly person?: PersonId | undefined;
   readonly retired?: true | undefined;
+  /** Why this device itself no longer holds the key. Only its own store outside the vault says so, and only while the person stays the same. */
+  readonly held?: "copied" | "lost" | undefined;
 }
 
 export type RenewWhy = "removed" | "person" | { readonly person: PersonId };
@@ -171,6 +173,7 @@ export const deviceRow = shape({
   removedMe: flag(),
   removedBefore: flag(),
   former: flag(),
+  remembered: flag({ zh: "这台设备自己用过这个密钥，本人可以在这里确认", en: "This device held the key itself, so its person can confirm it here" }),
   person: orNull(person),
   elsewhere: list(elsewhereEntry, 100),
   lastSeen: orNull(text(40)),
@@ -332,7 +335,7 @@ export const unlinkRecords = operation({
   does: "write",
   agent: "may",
   name: { zh: "不是我写的", en: "I didn’t write that" },
-  what: { zh: "那里写的内容不再显示为我写的；一台仍受信任的设备不能这样取消，移除它才会停止信任。", en: "What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust." },
+  what: { zh: "那里写的内容不再显示为我写的；一台仍受信任的设备不能这样取消，移除它才会停止信任；这台设备自己以前的密钥除外，收回时信任一并撤销。", en: "What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust. Only for a former key of this device itself does taking back withdraw the trust as well." },
   input: shape({ source, undecided: maybe(flag({ zh: "恢复为尚未认领", en: "Leave the author undecided" })) }),
   writes: [creditRecords],
   refuses: identityRefusals,

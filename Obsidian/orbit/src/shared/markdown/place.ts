@@ -1,3 +1,4 @@
+import { perObject } from "../memo.ts"
 import type { Block, MarkdownTree, Span } from "./tree.ts"
 import { cellByColumn, columnName, columnOf } from "./table.ts"
 import { outlast } from "./edits.ts"
@@ -19,22 +20,26 @@ export interface Spot {
   readonly core?: Span
 }
 export type How = "edits" | "id" | "text" | "neighbours"
-export type Found =
-  | { readonly [shownBrand]: true; readonly state: "same" | "changed"; readonly at: Spot; readonly by: How }
-  | { readonly [shownBrand]: true; readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
-  | { readonly [shownBrand]: true; readonly state: "gone"; readonly near: Block | null }
+type Unresolved =
+  | { readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
+  | { readonly state: "gone"; readonly near: Block | null }
+type Difference = "changed" | "edited"
+export type LocatedSpot<By extends How, Change extends Difference> =
+  | { readonly state: "same" | Change; readonly at: Spot; readonly by: By }
+  | Unresolved
+export type Found = LocatedSpot<How, "changed"> & { readonly [shownBrand]: true }
 
 export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
 export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
 export const spotOf = (blocks: readonly Block[], section = false, words: Span | null = null): Spot => ({ blocks: blocks as [Block, ...Block[]], section, words })
-type PlainFound =
-  | { readonly state: "same" | "changed"; readonly at: Spot; readonly by: How }
-  | { readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
-  | { readonly state: "gone"; readonly near: Block | null }
-const shown = (value: PlainFound): Found => value as Found
+export function unresolved(blocks: readonly Block[], near: Block | null = null): Unresolved {
+  const [first, ...rest] = blocks
+  return first ? { state: "unsure", candidates: [spotOf([first]), ...rest.map(block => spotOf([block]))] } : { state: "gone", near }
+}
+const shown = (value: LocatedSpot<How, "changed">): Found => value as Found
 const gone = (near: Block | null): Found => shown({ state: "gone", near })
-const unsure = (blocks: readonly Block[]): Found => shown({ state: "unsure", candidates: blocks.map(block => spotOf([block])) as unknown as [Spot, ...Spot[]] })
+const unsure = (blocks: readonly Block[]): Found => shown(unresolved(blocks))
 const unsureSpots = (candidates: readonly [Spot, ...Spot[]]): Found => shown({ state: "unsure", candidates })
 export const idOf = (tree: MarkdownTree, block: Block): string | undefined => tree.marks(block).find(mark => mark.kind !== "orbit-task")?.value
 const encodeCol = (name: string) => encodeURIComponent(name).replace(/[*!':()~]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
@@ -146,7 +151,7 @@ function readPoint(text: string): Point | null {
   if (text.startsWith("^")) return { id: text.slice(1) }
   const found = POINT.exec(text)
   if (!found) return null
-  const [, key, tilde, nth, kind, before, stepsBefore, after, stepsAfter, rival, sketch, left, right] = found as unknown as string[]
+  const [, key, tilde, nth, kind, before, stepsBefore, after, stepsAfter, rival, sketch, left, right] = found
   const value = (digits: string | undefined) => [...digits!].reduce((sum, digit) => 32 * sum + DIGITS.indexOf(digit), 0)
   return {
     key: key!, ...(tilde && { twin: true }), ...(nth && { nth: Number(nth) }),
@@ -195,7 +200,10 @@ export function read(place: Place): Written | null {
 
 // ------------------------------------------------------------------ from the text alone
 
-type Hit = { state: "same" | "changed"; block: Block; by: How } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
+export type PointHit<By extends How> =
+  | { state: "same" | Difference; block: Block; by: By }
+  | { state: "unsure"; among: readonly Block[] }
+  | { state: "gone"; near: Block | null }
 
 function landmarks(units: Units, prefix: string): readonly Unit[] {
   let byPrefix = units.near
@@ -211,7 +219,7 @@ function landmarks(units: Units, prefix: string): readonly Unit[] {
   return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
 }
 
-function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | null = null): Hit {
+function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | null = null): PointHit<How> {
   if (point.id !== undefined) {
     const named = tree.named(point.id)
     return named.length === 1 ? { state: expectedWhole !== null && wholeOf(tree, named[0]!) === expectedWhole ? "same" : "changed", block: named[0]!, by: "id" } : named.length ? { state: "unsure", among: named } : { state: "gone", near: null }
@@ -227,7 +235,7 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
   }
   const left = seat(proof.before, 1), right = seat(proof.after, -1), seated = left === right ? all[left] : undefined
   const near = all[left]?.block ?? all[right]?.block ?? null
-  const kept = (unit: Unit): Hit => ({ state: exact.includes(unit) ? "same" : "changed", block: unit.block, by: "neighbours" })
+  const kept = (unit: Unit): PointHit<How> => ({ state: exact.includes(unit) ? "same" : "changed", block: unit.block, by: "neighbours" })
 
   if (proof.runs) {
     const [before, after] = proof.runs
@@ -267,10 +275,9 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
   return best.score >= 6 ? { state: "unsure", among: like.slice(0, 5).map(({ unit }) => unit.block) } : { state: "gone", near }
 }
 
-/** Every place where exactly these words stand in the text of a span. */
-export function findWords(tree: MarkdownTree, within: Span, words: { length: number; hash: string }): Span[] {
+function findWords(tree: MarkdownTree, within: Span, words: { length: number; hash: string }): Span[] {
   const found: Span[] = []
-  for (let from = within.from; from + words.length <= within.to; from++)
+  for (let from = within.from; found.length < 2 && from + words.length <= within.to; from++)
     if (hash(tree.text.slice(from, from + words.length), 5) === words.hash) found.push({ from, to: from + words.length })
   return found
 }
@@ -289,31 +296,46 @@ export function find(tree: MarkdownTree, place: Place, isSource = false): Found 
   /** In the very version that gave out a short name the name is exact, also for twins and for texts that say little. */
   const { key, nth, proof } = written.first, named = isSource && key && !proof && !written.last && written.cell === null && !written.wrap && (byWhole(tree).get(key) ?? [])[(nth ?? 1) - 1]
   if (named) return shown({ state: "same", at: spotOf([named.block]), by: "text" })
-  const a = findPoint(tree, written.first, written.last || written.cell !== null || written.wrap ? null : written.whole), b = written.last ? findPoint(tree, written.last) : a
-  for (const hit of [a, b]) if (hit.state === "gone") return gone(hit.near)
-  for (const hit of [a, b]) if (hit.state === "unsure") return unsure(hit.among)
-  if (!("block" in a) || !("block" in b)) return gone(null)
+  return shown(resolvePlace(tree, written, findPoint, "changed"))
+}
+
+function cellAt(tree: MarkdownTree, row: Block, column: string) {
+  const looked = cellByColumn(tree, row, column)
+  return looked.state === "ok" ? looked : unresolved(looked.state === "duplicate" ? looked.cells : [], row)
+}
+
+export function resolvePlace<By extends How, Change extends Difference>(
+  tree: MarkdownTree, written: Written,
+  resolve: (tree: MarkdownTree, point: Point, whole: string | null) => PointHit<By>, changed: Change,
+): LocatedSpot<By, Change> {
+  if (!written.first) return { state: "gone", near: null }
+  const a = resolve(tree, written.first, written.last || written.cell !== null || written.wrap ? null : written.whole)
+  const b = written.last ? resolve(tree, written.last, null) : a
+  if (a.state === "gone") return a
+  if (b.state === "gone") return b
+  if (a.state === "unsure") return unresolved(a.among)
+  if (b.state === "unsure") return unresolved(b.among)
+  let spot: Spot, same: boolean, near = a.block
   if (written.cell !== null) {
-    const looked = cellByColumn(tree, a.block, written.cell)
-    if (looked.state === "missing") return gone(a.block)
-    if (looked.state === "duplicate") return looked.cells.length ? unsure(looked.cells) : gone(a.block)
-    const cell = looked.cell, spot = spotOf([cell]), same = written.whole !== null && wholeOf(tree, cell) === written.whole
-    if (!written.words) return shown({ state: same ? "same" : "changed", at: spot, by: a.by })
-    const [here, other] = findWords(tree, spanOf(tree, spot), written.words)
-    if (!here) return gone(cell)
-    return other ? unsureSpots([spotOf([cell], false, here), spotOf([cell], false, other)]) : shown({ state: "same", at: spotOf([cell], false, here), by: a.by })
+    const looked = cellAt(tree, a.block, written.cell)
+    if (looked.state !== "ok") return looked
+    near = looked.cell
+    spot = spotOf([near])
+    same = written.whole !== null && wholeOf(tree, near) === written.whole
+  } else {
+    const run = between(tree, ...siblings(tree, a.block, b.block))
+    if (!run) return unresolved([a.block, b.block])
+    const wrapped = written.wrap ? climbQuotes(tree, run[0]!, written.wrap) : null
+    if (written.wrap && !wrapped) return { state: "gone", near: run[0]! }
+    spot = wrapped ? spotOf([wrapped]) : spotOf(run, written.first.id === undefined && a.block.kind === "heading" && !written.last && written.whole !== null)
+    const more = spot.section || run.length > 1 || (a.block.kind !== "heading" && a.block.children.length > 0)
+    same = a.state === "same" && b.state === "same" && (!more && written.whole === null || hashOf(tree, spot) === written.whole)
   }
-  const run = between(tree, ...siblings(tree, a.block, b.block))
-  if (!run) return unsure([a.block, b.block])
-  const wrapped = written.wrap ? climbQuotes(tree, run[0]!, written.wrap) : null
-  if (written.wrap && !wrapped) return gone(run[0]!)
-  const spot = wrapped ? spotOf([wrapped]) : spotOf(run, written.first.id === undefined && a.block.kind === "heading" && !written.last && written.whole !== null)
-  const more = spot.section || run.length > 1 || (a.block.kind !== "heading" && a.block.children.length > 0)
-  const same = a.state === "same" && b.state === "same" && (more || written.whole !== null ? hashOf(tree, spot) === written.whole : true)
-  if (!written.words) return shown({ state: same ? "same" : "changed", at: spot, by: a.by })
+  if (!written.words) return { state: same ? "same" : changed, at: spot, by: a.by }
   const [here, other] = findWords(tree, spanOf(tree, spot), written.words)
-  if (!here) return gone(a.block)
-  return other ? unsureSpots([{ ...spot, words: here }, { ...spot, words: other }]) : shown({ state: "same", at: { ...spot, words: here }, by: a.by })
+  if (!here) return { state: "gone", near }
+  const at = { ...spot, words: here }
+  return other ? { state: "unsure", candidates: [at, { ...spot, words: other }] } : { state: "same", at, by: a.by }
 }
 
 // ------------------------------------------------------------------ from one version to the next
@@ -446,12 +468,11 @@ function sectionsOf(units: Units): { readonly head: (Unit | null)[]; readonly en
 }
 
 interface Pairing { readonly pairs: ReadonlyMap<Unit, { readonly unit: Unit; readonly by: How }>; readonly doubts: ReadonlyMap<Unit, readonly Unit[]>; readonly near: ReadonlyMap<Unit, Unit> }
-const pairings = new WeakMap<MarkdownTree, WeakMap<MarkdownTree, Pairing>>()
+const pairings = perObject((before: MarkdownTree) => perObject((after: MarkdownTree) => pairUnits(before, after)))
+export const pair = (before: MarkdownTree, after: MarkdownTree): Pairing => pairings(before)(after)
 
 /** Two texts and nobody who saw the edits between them. A pair is made only when nothing else could be meant. */
-export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
-  const cached = pairings.get(before)?.get(after)
-  if (cached) return cached
+function pairUnits(before: MarkdownTree, after: MarkdownTree): Pairing {
   const a = unitsOf(before), b = unitsOf(after)
   const pairs = new Map<Unit, { unit: Unit; by: How }>(), doubts = new Map<Unit, readonly Unit[]>(), near = new Map<Unit, Unit>()
   const twinsOf = (was: Unit) => (b.by.get(was.key) ?? []).filter(now => now.block.kind === was.block.kind)
@@ -616,10 +637,7 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
     doubts.set(was, alike.slice(0, 5).map(({ now }) => now))
   }
 
-  const result = { pairs, doubts, near }
-  if (!pairings.has(before)) pairings.set(before, new WeakMap())
-  pairings.get(before)!.set(after, result)
-  return result
+  return { pairs, doubts, near }
 }
 /** Positions of a longest rising run: the landmarks that kept their order. */
 export function rising(values: readonly number[]): Set<number> {
@@ -654,23 +672,29 @@ function followText(before: MarkdownTree, after: MarkdownTree, block: Block): Fo
   return among ? unsure(among.map(unit => unit.block)) : gone(near.get(was)?.block ?? null)
 }
 
+export function followCell<By extends How>(
+  before: MarkdownTree, after: MarkdownTree, cell: Block, followRow: (row: Spot) => LocatedSpot<By, Difference>,
+): { readonly row: Block; readonly cell: Block; readonly by: By } | Unresolved {
+  const row = before.locate(cell).parent
+  if (!row) return { state: "gone", near: null }
+  const column = columnOf(before, cell)
+  if (!column) {
+    const raw = columnName(before, cell), dup = raw ? cellByColumn(before, row, raw) : null
+    return unresolved(dup?.state === "duplicate" ? dup.cells : [])
+  }
+  const followed = followRow(spotOf([row]))
+  if (!("at" in followed)) return followed
+  const next = followed.at.blocks[0], looked = cellAt(after, next, column)
+  return looked.state === "ok" ? { row: next, cell: looked.cell, by: followed.by } : looked
+}
+
 /** Where a spot of one version stands in the next. `moves` when the edits were seen, null when a file was replaced. */
 export function follow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves | null): Found {
   if (before === after) return shown({ state: "same", at: spot, by: "edits" })
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
-    const cell = spot.blocks[0], row = before.locate(cell).parent
-    if (!row) return gone(null)
-    const col = columnOf(before, cell)
-    if (!col) {
-      const raw = columnName(before, cell), dup = raw ? cellByColumn(before, row, raw) : null
-      return dup?.state === "duplicate" && dup.cells.length ? unsure(dup.cells) : gone(null)
-    }
-    const followedRow = follow(before, after, spotOf([row]), moves)
-    if (!("at" in followedRow)) return followedRow
-    const afterRow = followedRow.at.blocks[0], looked = cellByColumn(after, afterRow, col)
-    if (looked.state === "missing") return gone(afterRow)
-    if (looked.state === "duplicate") return looked.cells.length ? unsure(looked.cells) : gone(afterRow)
-    const afterCell = looked.cell
+    const cell = spot.blocks[0], followed = followCell(before, after, cell, row => follow(before, after, row, moves))
+    if (!("cell" in followed)) return shown(followed)
+    const { row: afterRow, cell: afterCell, by } = followed
     if (moves) {
       const own = before.locate(cell).own, mapped = own.to > own.from ? moves.span(own) : null
       if (mapped) {
@@ -682,8 +706,8 @@ export function follow(before: MarkdownTree, after: MarkdownTree, spot: Spot, mo
       }
     }
     const next = spotOf([afterCell])
-    if (spot.words) return followWords(before, after, spot, next, moves, followedRow.by)
-    return shown({ state: wholeOf(after, afterCell) === wholeOf(before, cell) ? "same" : "changed", at: next, by: followedRow.by })
+    if (spot.words) return followWords(before, after, spot, next, moves, by)
+    return shown({ state: wholeOf(after, afterCell) === wholeOf(before, cell) ? "same" : "changed", at: next, by })
   }
   if (!moves && !spot.core && spot.blocks.length === 1 && !spot.section && !isUnit(before, spot.blocks[0])) {
     const id = idOf(before, spot.blocks[0])

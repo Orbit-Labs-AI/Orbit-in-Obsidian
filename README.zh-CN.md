@@ -1,17 +1,21 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-zh-dark.svg">
-    <img src="docs/assets/readme/hero-banner-zh-light.svg" alt="Orbit in Obsidian：让人和 Agent 在 Obsidian Markdown 笔记中协作的插件" width="100%">
-  </picture>
+  <img src="docs/assets/readme/orbit-o.svg" alt="Orbit" width="80" height="80">&emsp;
+  <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
+  <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
+</p>
+
+<h1 align="center">Orbit in Obsidian</h1>
+
+<p align="center">
+  让人和 Agent 在 Obsidian Markdown 笔记中协作的插件<br>
+  内置 AlphainO · 一个插件，个人与团队通用 · 笔记始终是 Markdown 文件
 </p>
 
 <p align="center">
   <a href="Obsidian/orbit/manifest.json"><img alt="版本 0.1.0-dev.24" src="https://img.shields.io/badge/version-0.1.0--dev.24-c4963a?style=flat-square"></a>
   <a href="https://obsidian.md"><img alt="Obsidian 1.15.0 或更新版本" src="https://img.shields.io/badge/Obsidian-1.15%2B-6c5a9c?style=flat-square"></a>
-  <a href="SUPPORT.zh-CN.md#平台支持状态"><img alt="支持 macOS、Windows、Linux 与 iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
-  <a href="docs/wiki/06-alphaino-agent-search-memory.zh-CN.md"><img alt="内置 AlphainO" src="https://img.shields.io/badge/agent-AlphainO-c8442a?style=flat-square"></a>
-  <a href="docs/wiki/api-operations-index.zh-CN.md"><img alt="可通过 MCP 调用" src="https://img.shields.io/badge/MCP-ready-3f6f63?style=flat-square"></a>
+  <a href="SUPPORT.zh-CN.md#平台支持状态"><img alt="面向 macOS、Windows、Linux 与 iOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS-4a5560?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-4a5560?style=flat-square"></a>
 </p>
 <!-- markdownlint-enable MD033 MD041 -->
@@ -20,7 +24,10 @@
 
 [安装](#安装) · [教程](docs/wiki/tutorials.zh-CN.md) · [文档](#文档) · [更新日志](CHANGELOG.zh-CN.md) · [路线图](ROADMAP.zh-CN.md) · [求助](SUPPORT.zh-CN.md)
 
-Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它在笔记旁边补上协作需要的东西：针对原文的评论、任务和看板、审阅和决策，还有一个能读懂上下文的 Agent。人和 Agent 在同一篇笔记里工作，用的是同一套操作；Agent 改了什么都有记录，可以撤销，最后的通过和投票只能由人来做。笔记始终是普通的 Markdown 文件，没有 Orbit 也能读。
+Orbit in Obsidian 是一个 Obsidian 插件，一个人能用，一个团队也能用。你照常写 Markdown 笔记，它在笔记旁边补上协作需要的东西：针对原文的评论、任务和看板、审阅和决策，还有 Agent AlphainO，它根据你的笔记回答问题，并注明出处。人和 Agent 在同一篇笔记里工作，用的是同一套操作；Agent 改了什么都有记录，可以撤销，最后的通过和投票只能由人来做。笔记始终是普通的 Markdown 文件，没有 Orbit 也能读。
+
+> [!NOTE]
+> 0.1.0-dev.24 是开发版。请[安装](#安装)到新建的测试仓库里试用，先不要用在存有真实笔记的仓库上。[发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)写明了还不能做什么，以及怎样测试的。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: overview -->
@@ -30,14 +37,11 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 </p>
 <!-- markdownlint-enable MD033 -->
 
-> [!NOTE]
-> 目前是开发版 0.1.0-dev.24。请在新建的测试仓库里试用，先不要用在存有真实笔记的仓库上。还没有完成的部分列在[发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)里。
-
 ## 能做什么
 
 ### 在原文旁边讨论和审阅
 
-选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自上次通过以来改了什么，通过之后又有修改，标题下面也会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
+选中一句话就能评论，正文保持原样。笔记以后改名、移动或者修改，评论仍然找得到那句话；如果有两处文字相似，Orbit 会列出来请你确认，不会自己猜。写好的笔记可以提交审阅，审阅人看到的是自己上次审阅以来的改动，还没有审阅过的，就是上次通过以来的改动；通过之后又有修改，笔记顶部会写明。需要取舍的事记成一条决策，选项、理由和投票都留在那里，作出决定以后，等着它的任务就能开始。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: discuss -->
@@ -65,7 +69,7 @@ Orbit in Obsidian 是一个 Obsidian 插件。你照常写 Markdown 笔记，它
 
 ### 让 AlphainO 在笔记里帮忙
 
-AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以在正文、评论和任务里用 @ 叫它。它先在这台设备上查找有关的笔记、任务和记忆，再请你选的模型回答。内容第一次发往某个服务之前，Orbit 会写明发什么、发给谁、用哪个账号、参考费用是多少，你同意以后才发送。回答附上出处，点一下就回到原文；它修改笔记以后，撤销一次就恢复原样。
+AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以在正文、评论和任务里用 @ 叫它。它先在这台设备上查找有关的笔记、任务和记忆，再请你选的模型回答。内容第一次发往某个服务之前，Orbit 会写明发什么、发给谁、用哪个账号、参考费用是多少，你同意以后才发送。回答附上出处，点一下就回到原文；它修改笔记以后，撤销一次就能收回所有仍保持原样的修改，并写明哪些没有收回、为什么。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: assistant -->
@@ -75,7 +79,9 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-搜索既看字面，也看意思，换一种说法也能找到那一段。在 macOS 和 Windows 上，图片和扫描版 PDF 里的字也能搜到，由电脑自带的文字识别读取（Windows 需要安装对应的文字识别语言包，WebP 和 HEIC 还需要系统解码器），不用上传。按意思搜索用的模型在电脑本地运行，笔记不用上传。回答问题的模型可以用 Anthropic、OpenAI、Google、DeepSeek、Moonshot AI、MiniMax、xAI、OpenRouter、Groq 或 Mistral 的 API 密钥，也可以用自己电脑上的 Ollama。如果在电脑上用 Pi 登录了 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅，AlphainO 也能用它回答。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
+搜索既看字面，也看意思，换一种说法也能找到那一段。按意思搜索用的模型，在你同意下载以后在电脑上运行，搜索时什么都不上传。如果你改用某个服务的模型，搜索词和匹配的段落会发给那个服务，同样要先经过你同意。手机和平板按字词和名称搜索笔记，按文件名搜索附件。在 macOS 和 Windows 上，还能搜到图片和扫描版 PDF 里的字，但不按画面相似度查找图片。文字由电脑自带的识别功能读取（[Windows 上需要什么](docs/guide/find.zh-CN.md)），图片不会为此上传。
+
+回答问题的模型，可以用十家服务商之一的 API 密钥，例如 Anthropic、OpenAI、Google 和 DeepSeek，也可以用自己的模型服务器，例如 Ollama。在电脑上，用 Pi 登录过的 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅也能用。密钥存放在 Obsidian 的密钥存储里，不写进仓库。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: agent-collaboration-flow -->
@@ -106,7 +112,9 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 
 ### 一个人用，或者一个团队用
 
-一个人用的时候，界面里只有你和你的 Agent，没有成员名单，也没有分配和投票。加入团队空间以后，同一个插件会显示成员、权限和共同的审阅，笔记的格式不变。自己的仓库有了 Git 远程仓库以后，在电脑上就能把它变成团队空间；已有团队的仓库，Orbit 会自动认出来。电脑、平板和手机装的是同一个插件。第一次打开看板、搜索或者别的功能时，会有一张小卡片指着按钮说明用法，随时可以跳过，以后在指南里还能重看。用不到的模块可以停用，设置用平常的话就能搜到。
+一个人用的时候，界面里只有你和你的 Agent，没有成员名单，也没有分配和投票。加入团队空间以后，同一个插件会显示成员、权限和共同的审阅，笔记的格式不变。自己的仓库有了 Git 远程仓库以后，在电脑上就能把它变成团队空间；已有团队的仓库，Orbit 会自动认出来。
+
+电脑、平板和手机装的是同一个插件。第一次打开看板、搜索或者别的功能时，会有一张小卡片指着按钮说明用法，可以跳过，以后在指南里还能重看。用不到的模块可以停用，设置用平常的话就能搜到。
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: everywhere -->
@@ -140,35 +148,17 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 </p>
 <!-- markdownlint-enable MD033 -->
 
-共享的记录存放在仓库的 `Orbit-Ob/log/`，私密记录存放在 `Orbit-Ob/private/`，后者不进入团队的 Git。这是分开存放，不是加密。两台设备改了同一处时，两种写法都会保留，由你选择。详细说明见[隐私与数据](docs/privacy.zh-CN.md)。
+共享的记录存放在仓库的 `Orbit-Ob/log/`，私密记录存放在 `Orbit-Ob/private/`，后者不进入团队的 Git。这是分开存放，不是加密。两台设备改了同一处时，两种写法都会保留，由你选择。操作步骤见[让几台设备保持同步](docs/guide/devices.zh-CN.md)；什么存放在哪里、什么会离开这台设备，见[隐私与数据](docs/privacy.zh-CN.md)。
 
 ## 安装
 
-需要 Obsidian `1.15.0` 或更新版本。先新建一个空仓库，例如 `Orbit Test`，打开一次，再完全退出 Obsidian。
+需要一台电脑和 Obsidian `1.15.0` 或更新版本。先新建一个空仓库，例如 `Orbit Test`，打开一次，再完全退出 Obsidian。
 
-1. 从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip` 和 `SHA256SUMS`，[核对校验值](docs/install.zh-CN.md#环境要求)，再把安装包解压到仓库以外的文件夹。
+1. 从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip` 和 `SHA256SUMS`，[核对校验值](docs/install.zh-CN.md#环境要求)，再把安装包解压到仓库以外的文件夹。发布页上还没有这个版本时，可以[从源码构建](docs/install.zh-CN.md#从源码构建)。
 2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`，Linux 上在终端运行 `bash ./install.sh`。核对窗口里显示的仓库路径，再确认安装。
 3. 重新打开这个仓库，在第三方插件里确认 Orbit in Obsidian 已经启用，然后从命令面板运行**打开看板**。
 
-只有插件压缩包时，请按[手动安装](docs/install.zh-CN.md#手动安装)操作，手机和平板见[在 iPhone 与 iPad 上安装](docs/install.zh-CN.md#在-iphone-与-ipad-上安装)。用过早期的多插件版本，请先读[更新与迁移](docs/update.zh-CN.md)：保持旧插件启用，运行安装程序，再点状态栏的**新版 Orbit 已暂停，查看切换方式**完成切换；旧记录会复制一份过来，原来的文件保持不变。
-
-<!-- markdownlint-disable MD033 -->
-<details>
-<summary>从源码构建</summary>
-
-需要 Git 和 Node.js `22.19.0` 或更新版本。
-
-```sh
-git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
-cd Orbit-in-Obsidian
-npm ci --ignore-scripts
-npm run build
-```
-
-把 `Obsidian/orbit/dist/` 里的 `main.js`、`manifest.json` 和 `styles.css` 复制到测试仓库的 `.obsidian/plugins/orbit/`，刷新插件列表后启用 Orbit in Obsidian。
-
-</details>
-<!-- markdownlint-enable MD033 -->
+每一步的细节，以及怎样装到 iPhone 和 iPad 上，见[安装 Orbit](docs/install.zh-CN.md)。用过以前的团队版或个人版插件，请先读[更新与迁移](docs/update.zh-CN.md)；原来的文件保持不变。
 
 ## 文档
 
@@ -180,8 +170,6 @@ npm run build
 | 查操作、设置和错误码 | [参考](docs/reference/README.zh-CN.md)，由代码生成 |
 | 带一个团队 | [团队空间](docs/team.zh-CN.md)、[维护者](docs/maintainers.zh-CN.md) |
 | 遇到问题 | [故障排查](docs/troubleshooting.zh-CN.md)、[常见问题](docs/faq.zh-CN.md)、[求助](SUPPORT.zh-CN.md) |
-
-Wiki 分为七章：[Orbit 的内部结构](docs/wiki/01-architecture-kernel-store.zh-CN.md)、[同步、修改记录与权限](docs/wiki/02-sync-history-security.zh-CN.md)、[任务、决策与审阅](docs/wiki/03-tasks-board-workflow.zh-CN.md)、[写作、富内容与导出](docs/wiki/04-writing-rich-content-export.zh-CN.md)、[评论与消息](docs/wiki/05-collaboration-comments-messages.zh-CN.md)、[AlphainO、搜索与记忆](docs/wiki/06-alphaino-agent-search-memory.zh-CN.md)、[界面、设置与上手引导](docs/wiki/07-ui-design-layout-onboarding.zh-CN.md)。
 
 ## 给 Agent 和开发者
 
@@ -202,10 +190,7 @@ Orbit 的每个功能都声明为一项操作。界面上的按钮、AlphainO、
 
 ```mermaid
 flowchart LR
-  person["界面"] --> ops
-  cli["命令行、MCP"] --> ops
-  agent["AlphainO"] --> ops
-  ops["操作：查找、核对权限、执行、记录"] --> modules["模块"]
+  ops["通过四关的操作"] --> modules["模块"]
   modules --> kernel["内核：存储、事件、后台工作"]
   kernel --> platform["平台：Obsidian、文件、网络、Git"]
   platform --> vault[("你的仓库")]
@@ -214,15 +199,9 @@ flowchart LR
 
 ## 平台
 
-| 平台 | 现在的情况 |
-| --- | --- |
-| macOS | 主要的验证平台，功能最完整 |
-| Windows | 有桌面构建和安装程序；这个版本的自动检查和真机验证都还没有完成 |
-| Linux | 桌面构建可用，人工验证还在补充 |
-| iPhone 和 iPad | 移动端构建通过类型检查，还没有完成真机验证 |
-| Android | 这个版本暂不测试 |
+Orbit 在 macOS 上开发，真实 Obsidian 里的整轮检查也在这里运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，只有一项没有通过，还没有人动手试过这个版本。在 Linux 上，自动测试最近一次运行的是稍早的状态，还没有人在那里的 Obsidian 里试用过这个版本。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
 
-各平台的功能差异见[平台支持情况](docs/reference/platforms.zh-CN.md)。
+详细情况见[平台支持状态](SUPPORT.zh-CN.md#平台支持状态)，各平台的功能差异见[各平台支持情况](docs/reference/platforms.zh-CN.md)。
 
 ## 参与
 

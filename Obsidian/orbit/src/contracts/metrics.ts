@@ -6,6 +6,7 @@ import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../
 import { digest, settings } from "../kernel/index.ts";
 import { recordAccess, recordRule } from "./access-records.ts";
 import { startsWithOrbit } from "./config.ts";
+import { devices } from "./identity.ts";
 import { vaultHistory, workers } from "./services.ts";
 
 export const limits = { days: 400, notes: 500, atOnce: 400, folders: 12, keywords: 60, pairs: 200, metrics: 200, people: 1_000, bulk: 200 } as const;
@@ -587,7 +588,7 @@ export const statisticsMain = view({ id: "metrics.main", feature: "metrics.stati
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days, myPages, pages], reads: [settings], settings: [byMember, shareWriting],
+  collections: [days, myPages, pages], reads: [devices, settings], settings: [byMember, shareWriting],
   signals: [recounted], uses: [workers], operations: {
     explainMetric, forecastMetric, importTeam: oldCountWriter.team, importSolo: oldCountWriter.solo,
     listMetrics, listDefinitions, openStatistics, getPage, listPages, setPage, queryMetric, runCount, updateDays,

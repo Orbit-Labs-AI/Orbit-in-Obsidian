@@ -22,7 +22,6 @@ import {
   discoverPackageTests,
   fingerprints,
   packageGroupArgs,
-  packageTestArgs,
   parseCli,
   reproduce,
   testAnnotations,
@@ -93,7 +92,7 @@ test("a TypeScript package beside the old suite runs its own changed tests, not 
   const unified = plan(mixed, ["kit/unified/src/main.ts", "kit/unified/test/features.test.ts"]);
   assert.ok(unified.scripts && unified.docs && unified.registry);
   assert.equal(unified.fullTests, false);
-  assert.deepEqual(packageTestArgs(unified, "base123"), ["run", "test:changed", "--", "--base", "base123"]);
+  assert.deepEqual(hostedTestGroups(["test/features.test.ts"], unified.fullTests), []);
   assert.equal(unified.oldBuild, null);
   assert.deepEqual(unified.tests, []);
   const legacy = plan(mixed, ["kit/alpha/src/input.js"]);
@@ -250,7 +249,7 @@ test("legacy shards are stable, bounded and spread heavy suites without omission
   }
 });
 
-test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to full npm test", () => {
+test("changing scripts, manifests, lockfiles or TypeScript configs switches unified checks to all test groups", () => {
   const repo = [
     ...old, "package.json", "package-lock.json",
     "Obsidian/orbit/package.json", "Obsidian/orbit/tsconfig.json", "Obsidian/orbit/tsconfig.mobile.json",
@@ -273,7 +272,7 @@ test("changing scripts, manifests, lockfiles or TypeScript configs switches unif
     assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, true, file);
     assert.equal(job.registryTests, false, file);
-    assert.deepEqual(packageTestArgs(job, "base123"), ["test"], file);
+    assert.deepEqual(hostedTestGroups([], job.fullTests), PACKAGE_TEST_GROUPS, file);
   }
   for (const file of ["Obsidian/orbit/src/main.ts", "Obsidian/orbit/test/main.test.ts"]) {
     const job = plan(repo, [file]);
@@ -281,7 +280,7 @@ test("changing scripts, manifests, lockfiles or TypeScript configs switches unif
     assert.equal(job.registry, true, file);
     assert.equal(job.fullTests, false, file);
     assert.equal(job.registryTests, false, file);
-    assert.deepEqual(packageTestArgs(job, "base123"), ["run", "test:changed", "--", "--base", "base123"], file);
+    assert.deepEqual(hostedTestGroups(["test/main.test.ts"], job.fullTests), [], file);
   }
   const docsOnly = plan(repo, ["README.md", "README.zh-CN.md"]);
   assert.equal(docsOnly.scripts, false);
@@ -408,7 +407,7 @@ test("six test groups partition every file discovered by Obsidian/orbit/scripts/
   );
 });
 
-test("windowsChecks automatically triggers on platform, installer, scripts, and EOL/workflow changes only", () => {
+test("a requested Windows job selects platform tests for platform, installer, scripts and EOL changes", () => {
   const repo = [
     ...old,
     "package.json",
@@ -581,6 +580,21 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     return { steps, outputs };
   }
 
+  const note = "Obsidian/orbit/test/shared/review-note.md";
+  const reader = "test/shared/folder-key.test.ts";
+  const noteChange = { extraFiles: [note, "Obsidian/orbit/" + reader], selectPackageTests: () => [reader] };
+  for (const phase of ["fast", "changed", "all"]) {
+    const { steps } = runRecorded([note], { ...noteChange, phase });
+    assert.ok(steps.includes("npm:test -- --changed --base base123"), `${phase} must run the test that reads the changed Markdown fixture`);
+    assert.ok(!steps.includes("npm:run typecheck") && !steps.includes("reproduce:begin"));
+  }
+  assert.ok(!runRecorded([note], { phase: "fast" }).steps.some(step => step.startsWith("npm:test")));
+  const readers = { ...noteChange, selectPackageTests: () => [reader, "test/ui/page-actions.test.ts"] };
+  const grouped = runRecorded([note], { ...readers, phase: "fast" });
+  assert.ok(grouped.outputs.includes("test_mode=changed"));
+  const shard = runRecorded([note], { ...readers, phase: "group", group: "rest", mode: "changed" });
+  assert.ok(shard.steps.includes("npm:test -- " + reader));
+
   assert.deepEqual(runRecorded(["kit/alpha/src/input.js"]).steps, [
     "checkTitle:fix(core): keep check order",
     "checkRange:base123..HEAD",
@@ -596,12 +610,13 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "npm:run check:registry",
     "npm:run typecheck",
     "npm:run check:boundaries",
+    "npm:run check:settings",
     "npm:run check:craft",
     "reproduce:begin",
     "npm:run build -- --out TMP",
     "reproduce:end",
     "npm:run check:budgets",
-    "npm:run test:changed -- --base base123",
+    "npm:test -- --changed --base base123",
     "run:node --test --test-timeout=60000 --test-concurrency=2 kit/alpha/test/input.test.cjs kit/tools/test/startup-budget.test.mjs"
   ]);
 
@@ -621,15 +636,16 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
         "reproduce:end",
         "npm:run check:budgets",
-        "npm:run test:changed -- --base base123",
+        "npm:test -- --changed --base base123",
         "npm:test -- test/registry/"
       ],
-      outputs: ["test_groups=[]", "test_mode=inline", "windows_checks=false"]
+      outputs: ["test_groups=[]", "test_mode=inline"]
     }
   );
 
@@ -666,11 +682,11 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   });
   assert.equal(pushed.steps[0], "checkRange:before99..HEAD");
   assert.ok(!pushed.steps.some(step => step.startsWith("checkTitle:")));
-  assert.ok(pushed.outputs.includes("test_mode=full") && pushed.outputs.includes("windows_checks=false"));
+  assert.ok(pushed.outputs.includes("test_mode=full"));
   const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: "0".repeat(40) };
   const bootstrap = runRecorded(["README.md"], { phase: "fast", env: marker });
   assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
-  const roundOutputs = [`test_groups=${JSON.stringify(linuxParts)}`, "test_mode=full", "windows_checks=false"];
+  const roundOutputs = [`test_groups=${JSON.stringify(linuxParts)}`, "test_mode=full"];
   assert.deepEqual(bootstrap.outputs, roundOutputs);
   const later = runRecorded([".gitignore"], { phase: "fast", env: { ...marker, PR_BASE: "before99" } });
   assert.equal(later.steps[0], "checkRange:before99..HEAD");
@@ -708,13 +724,14 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
         "reproduce:end",
         "npm:run check:budgets"
       ],
-      outputs: ['test_groups=["modules","ui-1","ui-2","ui-3"]', "test_mode=changed", "windows_checks=false"]
+      outputs: ['test_groups=["modules","ui-1","ui-2","ui-3"]', "test_mode=changed"]
     }
   );
 
@@ -827,7 +844,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       selectPackageTests: () => ["test/ui/page-actions.test.ts", "test/ui/page-layers.test.ts"],
       env: { GITHUB_ACTIONS: "true", PR_TITLE: "feat(ui): update contract words" }
     }).outputs,
-    ['test_groups=["ui-1","ui-3","rest"]', "test_mode=changed", "windows_checks=false"]
+    ['test_groups=["ui-1","ui-3","rest"]', "test_mode=changed"]
   );
 
   assert.deepEqual(
@@ -888,6 +905,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run check:registry",
       "npm:run typecheck",
       "npm:run check:boundaries",
+      "npm:run check:settings",
       "npm:run check:craft",
       "reproduce:begin",
       "npm:run build -- --out TMP",
@@ -924,6 +942,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:registry",
         "npm:run typecheck",
         "npm:run check:boundaries",
+        "npm:run check:settings",
         "npm:run check:craft",
         "reproduce:begin",
         "npm:run build -- --out TMP",
@@ -931,7 +950,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:budgets",
         "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
       ],
-      outputs: ['test_groups=["kernel","modules","ui-1","ui-2","ui-3","rest"]', "test_mode=full", "windows_checks=true"]
+      outputs: ['test_groups=["kernel","modules","ui-1","ui-2","ui-3","rest"]', "test_mode=full"]
     }
   );
 
@@ -947,7 +966,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     runRecorded(["Obsidian/orbit/registry/words.jsonl"], { phase: "changed", env: { GITHUB_ACTIONS: "true" } }).steps,
     [
       "npm:ci --ignore-scripts --no-audit --no-fund",
-      "npm:run test:changed -- --base base123",
+      "npm:test -- --changed --base base123",
       "npm:test -- test/registry/"
     ]
   );
@@ -957,7 +976,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       phase: "fast",
       env: { GITHUB_ACTIONS: "true", PR_TITLE: "fix(platform): retry rename" }
     }).outputs,
-    ["test_groups=[]", "test_mode=inline", "windows_checks=true"]
+    ["test_groups=[]", "test_mode=inline"]
   );
 
   assert.deepEqual(
@@ -988,7 +1007,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run typecheck",
       "npm:run check:boundaries",
       "npm:run check:budgets",
-      "npm:run test:changed -- --base base123"
+      "npm:test -- --changed --base base123"
     ]
   );
 
@@ -1163,6 +1182,7 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
       verify(nextHead, {
         phase: "fast",
         env: verifyEnv,
+        selectPackageTests: () => [],
         git: (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", env: gitEnv, timeout: 20000 }),
         log: () => {},
         run: () => {},
@@ -1189,18 +1209,17 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   git("update-ref", "refs/remotes/origin/next", newer);
   const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
-    "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
+    "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:settings", "run check:craft",
     "run build -- --out TMP", "run check:budgets",
-    `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full", "output:windows_checks=false"
+    `output:test_groups=${JSON.stringify(linuxParts)}`, "output:test_mode=full"
   ], "a docs-only marker checks its own commit and schedules every Linux share even after next advances");
-  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
+  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
     "run check:docs",
     "run check:registry",
     "output:test_groups=[]",
-    "output:test_mode=inline",
-    "output:windows_checks=false"
+    "output:test_mode=inline"
   ]);
 });
 
@@ -1512,8 +1531,10 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.deepEqual(cancellations, ["true"]);
   assert.match(workflow, /format\('noop-\{0\}', github\.run_id\)/);
 
-  assert.match(workflow, /push:\n\s+branches:\s*\[ci\/next\]/);
-  assert.match(workflow, /pull_request:\n\s+branches:\s*\[next\]\n\s+types: \[labeled\]/);
+  assert.equal(
+    workflow.match(/^on:\n(?:  .*\n)+/m)?.[0],
+    "on:\n  push:\n    branches: [ci/next]\n  pull_request:\n    branches: [next]\n    types: [opened, reopened, synchronize, ready_for_review, labeled]\n"
+  );
   assert.match(workflow, /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha \|\| github\.event\.before\s*\}\}/);
   assert.match(workflow, /PR_HEAD:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /PR_TITLE:\s*\$\{\{\s*github\.event\.pull_request\.title\s*\}\}/);
@@ -1523,7 +1544,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
   assert.match(jobBlocks.fast, /test_groups:\s*\$\{\{\s*steps\.check\.outputs\.test_groups\s*\}\}/);
   assert.match(jobBlocks.fast, /test_mode:\s*\$\{\{\s*steps\.check\.outputs\.test_mode\s*\}\}/);
-  assert.match(jobBlocks.fast, /windows_checks:\s*\$\{\{\s*steps\.check\.outputs\.windows_checks\s*\}\}/);
+  assert.doesNotMatch(workflow, /windows_checks/i);
 
   assert.match(jobBlocks["package-tests"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["package-tests"], /if:\s*needs\.fast\.outputs\.test_groups != '\[\]' && needs\.fast\.outputs\.test_groups != ''/);
@@ -1552,9 +1573,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.windows, /fetch-depth:\s*0/);
   assert.match(jobBlocks.windows, /run:\s*node scripts\/ci\.mjs --phase windows/);
 
+  assert.match(jobBlocks.windows, /github\.event\.label\.name == 'ci: cross-platform'/);
   assert.match(jobBlocks["cross-platform"], /needs:\s*\[fast\]/);
   assert.match(jobBlocks["cross-platform"], /runs-on:\s*macos-latest/);
-  assert.match(jobBlocks["cross-platform"], /github\.event\.label\.name == 'ci: cross-platform'/);
 
   assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
   assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
@@ -1562,7 +1583,6 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.verify, /TEST_GROUPS:\s*\$\{\{\s*needs\.fast\.outputs\.test_groups\s*\}\}/);
   assert.match(jobBlocks.verify, /TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks.verify, /WINDOWS_RESULT:\s*\$\{\{\s*needs\.windows\.result\s*\}\}/);
-  assert.match(jobBlocks.verify, /WINDOWS_CHECKS:\s*\$\{\{\s*needs\.fast\.outputs\.windows_checks\s*\}\}/);
   assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
 
   const linuxOnly = [jobBlocks.fast, jobBlocks["package-tests"], jobBlocks.verify].join("\n");
@@ -1799,18 +1819,40 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
 
   const allGroupsJson = JSON.stringify(PACKAGE_TEST_GROUPS);
   const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2", "ui-3"]);
+  const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
+  const shBin = process.platform === "win32"
+    ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
+    : "sh";
+  const checkGate = (FAST_RESULT, TEST_MODE, TEST_GROUPS, TESTS_RESULT, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
+    const res = spawnSync(shBin, ["-c", verifyScript], {
+      env: {
+        PATH: process.env.PATH,
+        FAST_RESULT,
+        TEST_MODE,
+        TEST_GROUPS,
+        TESTS_RESULT,
+        WINDOWS_RESULT,
+        CROSS_PLATFORM_REQUESTED,
+        CROSS_PLATFORM_RESULT
+      },
+      encoding: "utf8"
+    });
+    assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
+    return res.status;
+  };
   const simulateWorkflow = ({
     eventName = "pull_request",
+    checks = "",
+    ref = undefined,
+    runId = "9001",
     draft = false,
     deleted = false,
     forced = false,
     action,
     label = undefined,
-    labels = ["state: ready"],
-    changes = {},
+    labels = [],
     testGroups = "[]",
     testMode = "inline",
-    windowsChecks = "false",
     fastResult = "success",
     testsResult = "success",
     windowsResult = "success",
@@ -1819,29 +1861,28 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   }) => {
     const github = {
       event_name: eventName,
-      ref: eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge",
-      run_id: "9001",
+      ref: ref ?? (eventName === "push" ? "refs/heads/ci/next" : "refs/pull/42/merge"),
+      run_id: runId,
       event: {
         deleted,
         forced,
         action,
         label: label ? { name: label } : undefined,
-        changes,
         pull_request: eventName === "push" ? undefined : { number: 42, draft, labels: labels.map(name => ({ name })) }
       }
     };
-    const group = evalTemplate(concurrencyGroupExpr, { github, cancelled });
-    const fastRuns = evalJobIf(fastIf, { github, needs: {}, cancelled });
+    const vars = { PULL_REQUEST_CHECKS: checks };
+    const group = evalTemplate(concurrencyGroupExpr, { github, vars, cancelled });
+    const fastRuns = evalJobIf(fastIf, { github, vars, needs: {}, cancelled });
     const fast = fastRuns
       ? {
         result: fastResult,
         outputs: {
           test_groups: fastResult === "success" ? testGroups : "",
-          test_mode: fastResult === "success" ? testMode : "",
-          windows_checks: fastResult === "success" ? windowsChecks : ""
+          test_mode: fastResult === "success" ? testMode : ""
         }
       }
-      : { result: "skipped", outputs: { test_groups: "", test_mode: "", windows_checks: "" } };
+      : { result: "skipped", outputs: { test_groups: "", test_mode: "" } };
     const packageTestsRuns = evalJobIf(packageTestsIf, { github, needs: { fast }, cancelled });
     const packageTests = packageTestsRuns ? { result: testsResult } : { result: "skipped" };
     const windowsRuns = evalJobIf(windowsIf, { github, needs: { fast }, cancelled });
@@ -1852,7 +1893,18 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     const verifyName = evalTemplate(verifyNameExpr, { github, needs, cancelled });
     const verifyRuns = evalJobIf(verifyIf, { github, needs, cancelled });
     const crossPlatformRequested = verifyRuns ? evalTemplate(crossPlatformRequestedExpr, { github, needs, cancelled }) : "false";
-    return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, crossPlatformRequested };
+    const answer = !verifyRuns
+      ? "skipped"
+      : checkGate(
+          fast.result,
+          fast.outputs.test_mode,
+          fast.outputs.test_groups,
+          packageTests.result,
+          windows.result,
+          crossPlatformRequested,
+          crossPlatform.result
+        ) === 0 ? "pass" : "fail";
+    return { group, fastRuns, packageTestsRuns, windowsRuns, crossPlatformRuns, verifyName, verifyRuns, answer };
   };
 
   const skipped = {
@@ -1863,129 +1915,138 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     crossPlatformRuns: false,
     verifyName: "Verify (no-op)",
     verifyRuns: false,
-    crossPlatformRequested: "false"
+    answer: "skipped"
   };
-  const real = {
-    group: "verify-refs/heads/ci/next",
+  const normal = {
+    group: "verify-refs/pull/42/merge",
     fastRuns: true,
     packageTestsRuns: false,
     windowsRuns: false,
     crossPlatformRuns: false,
     verifyName: "Verify",
     verifyRuns: true,
-    crossPlatformRequested: "false"
+    answer: "pass"
   };
-  const cross = {
-    ...real, group: "verify-refs/pull/42/merge", windowsRuns: true, crossPlatformRuns: true, crossPlatformRequested: "true"
+  const pushed = {
+    ...normal,
+    group: "verify-refs/heads/ci/next"
   };
-  const both = ["state: ready", "ci: cross-platform"];
-  const request = { action: "labeled", label: "ci: cross-platform", labels: both };
+  const wide = {
+    ...normal,
+    windowsRuns: true,
+    crossPlatformRuns: true
+  };
   const full = { testGroups: allGroupsJson, testMode: "full" };
   const affected = { testGroups: changedGroupsJson, testMode: "changed" };
+  const readyAndCross = ["state: ready", "ci: cross-platform"];
+  const crossRequest = { action: "labeled", label: "ci: cross-platform", labels: readyAndCross };
+
   for (const event of [
-    { ...request, draft: true },
-    { ...request, labels: ["state: review", "ci: cross-platform"] },
-    { ...request, labels: ["ci: cross-platform"] },
-    { action: "labeled", label: "state: ready", labels: both },
-    { action: "labeled", label: "bug", labels: ["bug"] },
-    { action: "labeled", label: "bug", labels: [...both, "bug"] },
-    { action: "edited", changes: { body: { from: "old" } }, labels: both },
-    { action: "edited", changes: { title: { from: "old" } }, labels: both },
-    { action: "edited", changes: { base: { ref: { from: "main" } } }, labels: both },
-    ...["opened", "reopened", "ready_for_review", "synchronize"].map(action => ({ action, labels: both })),
+    { action: "opened", draft: true, labels: readyAndCross },
+    { action: "reopened", draft: true, labels: readyAndCross },
+    { action: "synchronize", draft: true, labels: readyAndCross },
+    { action: "ready_for_review", draft: true, labels: readyAndCross },
+    { ...crossRequest, draft: true },
+    { ...crossRequest, labels: ["ci: cross-platform"] },
+    { ...crossRequest, labels: ["state: review", "ci: cross-platform"] },
+    ...["zone: repo", "kind: fix", "risk: low", "size: M", "state: ready", "state: review"].map(name => ({
+      action: "labeled", label: name, labels: [...readyAndCross, name]
+    })),
+    { action: "edited", changes: { body: { from: "old" } }, labels: readyAndCross },
+    { action: "edited", changes: { title: { from: "old" } }, labels: readyAndCross },
+    { action: "edited", changes: { base: { ref: { from: "main" } } }, labels: readyAndCross },
     { eventName: "push", deleted: true },
     { eventName: "push", forced: true }
   ]) {
     assert.deepEqual(simulateWorkflow(event), skipped, JSON.stringify(event));
   }
-  assert.deepEqual(simulateWorkflow(request), cross);
-  assert.deepEqual(simulateWorkflow({ ...request, ...full }), { ...cross, packageTestsRuns: true });
-  assert.deepEqual(simulateWorkflow({ ...request, ...affected, windowsChecks: "true", crossPlatformResult: "failure" }),
-    { ...cross, packageTestsRuns: true });
-  assert.equal(simulateWorkflow({ ...request, cancelled: true }).verifyRuns, false);
-  assert.deepEqual(simulateWorkflow({ eventName: "push" }), real);
-  for (const mode of [full, affected]) {
-    assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...real, packageTestsRuns: true });
-  }
-  assert.deepEqual(simulateWorkflow({ eventName: "push", fastResult: "failure" }), real);
 
-  const verifyScript = readYamlField(jobBlocks.verify, "run", 8);
-  const shBin = process.platform === "win32"
-    ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
-    : "sh";
-  const checkGate = (FAST_RESULT, TEST_MODE, TEST_GROUPS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
-    const res = spawnSync(shBin, ["-c", verifyScript], {
-      env: {
-        PATH: process.env.PATH,
-        FAST_RESULT,
-        TEST_MODE,
-        TEST_GROUPS,
-        TESTS_RESULT,
-        WINDOWS_CHECKS,
-        WINDOWS_RESULT,
-        CROSS_PLATFORM_REQUESTED,
-        CROSS_PLATFORM_RESULT
-      },
-      encoding: "utf8"
-    });
-    assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
-    return res.status;
-  };
-  assert.equal(checkGate("success", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "full", allGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "inline", "[]", "skipped", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "full", allGroupsJson, "success", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "inline", "[]", "skipped", "false", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "full", allGroupsJson, "success", "false", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "false", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "inline", "[]", "skipped", "true", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "full", allGroupsJson, "success", "true", "success", "true", "success"), 0);
-  for (const [fast, mode, groups, tests, winChk, winRes, cpReq, cpRes] of [
-    ["failure", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
-    ["failure", "full", allGroupsJson, "skipped", "true", "skipped", "true", "skipped"],
-    ["cancelled", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
-    ["skipped", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "full", allGroupsJson, "failure", "false", "skipped", "false", "skipped"],
-    ["success", "full", allGroupsJson, "cancelled", "false", "skipped", "false", "skipped"],
-    ["success", "full", allGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "full", "[]", "success", "false", "skipped", "false", "skipped"],
-    ["success", "full", "", "success", "false", "skipped", "false", "skipped"],
-    ["success", "changed", changedGroupsJson, "failure", "false", "skipped", "false", "skipped"],
-    ["success", "changed", changedGroupsJson, "cancelled", "false", "skipped", "false", "skipped"],
-    ["success", "changed", changedGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "changed", "[]", "success", "false", "skipped", "false", "skipped"],
-    ["success", "changed", "", "success", "false", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "failure", "false", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "cancelled", "false", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "success", "false", "skipped", "false", "skipped"],
-    ["success", "inline", changedGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "", "[]", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "bogus", "[]", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "true", "failure", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "true", "cancelled", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "true", "skipped", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "false", "failure", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "false", "success", "false", "skipped"],
-    ["success", "inline", "[]", "skipped", "false", "skipped", "true", "success"],
-    ["success", "inline", "[]", "skipped", "false", "failure", "true", "success"],
-    ["success", "inline", "[]", "skipped", "false", "success", "true", "failure"],
-    ["success", "inline", "[]", "skipped", "false", "success", "true", "cancelled"],
-    ["success", "inline", "[]", "skipped", "false", "success", "true", "skipped"],
-    ["success", "full", allGroupsJson, "success", "true", "success", "true", "failure"],
-    ["success", "full", allGroupsJson, "success", "true", "success", "true", "cancelled"],
-    ["success", "full", allGroupsJson, "success", "true", "success", "true", "skipped"],
-    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "failure"],
-    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "cancelled"],
-    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "success"],
-    ["success", "inline", "[]", "skipped", "false", "skipped", "", "skipped"]
+  for (const action of ["opened", "reopened", "synchronize", "ready_for_review"]) {
+    assert.deepEqual(simulateWorkflow({ action }), normal, action);
+    assert.deepEqual(simulateWorkflow({ action, checks: "off", labels: readyAndCross }), skipped, action);
+    assert.deepEqual(simulateWorkflow({ action, ...affected }), { ...normal, packageTestsRuns: true }, action);
+    assert.deepEqual(simulateWorkflow({ action, ...full }), { ...normal, packageTestsRuns: true }, action);
+  }
+  assert.deepEqual({
+    off: simulateWorkflow({ action: "opened", checks: "off", ...full }),
+    retained: simulateWorkflow({ action: "synchronize", labels: readyAndCross }),
+    requested: simulateWorkflow({ ...crossRequest, checks: "off" })
+  }, { off: skipped, retained: normal, requested: wide });
+  assert.deepEqual(simulateWorkflow(crossRequest), wide);
+  assert.deepEqual(simulateWorkflow({ ...crossRequest, ...full }), { ...wide, packageTestsRuns: true });
+  assert.deepEqual(simulateWorkflow({ ...crossRequest, ...affected }), { ...wide, packageTestsRuns: true });
+
+  assert.deepEqual(simulateWorkflow({ action: "opened", fastResult: "failure" }), { ...normal, answer: "fail" });
+  assert.equal(simulateWorkflow({ action: "opened", ...full, testsResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", ...affected, testsResult: "cancelled" }).answer, "fail");
+  assert.equal(simulateWorkflow({ ...crossRequest, windowsResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ ...crossRequest, crossPlatformResult: "failure" }).answer, "fail");
+  assert.equal(simulateWorkflow({ ...crossRequest, windowsResult: "skipped" }).answer, "fail");
+  assert.equal(simulateWorkflow({ action: "opened", cancelled: true }).verifyRuns, false);
+
+  assert.deepEqual(simulateWorkflow({ eventName: "push" }), pushed);
+  for (const mode of [full, affected]) {
+    assert.deepEqual(simulateWorkflow({ eventName: "push", ...mode }), { ...pushed, packageTestsRuns: true });
+  }
+  assert.deepEqual(simulateWorkflow({ eventName: "push", fastResult: "failure" }), { ...pushed, answer: "fail" });
+  assert.equal(simulateWorkflow({ eventName: "push", labels: readyAndCross }).windowsRuns, false);
+  assert.equal(simulateWorkflow({ eventName: "push", labels: readyAndCross }).crossPlatformRuns, false);
+
+  const opened = simulateWorkflow({ action: "opened", runId: "9001" });
+  const synced = simulateWorkflow({ action: "synchronize", runId: "9002" });
+  assert.equal(opened.group, "verify-refs/pull/42/merge");
+  assert.equal(synced.group, opened.group);
+  assert.equal(simulateWorkflow({ action: "opened", ref: "refs/pull/43/merge" }).group, "verify-refs/pull/43/merge");
+  assert.equal(simulateWorkflow({ action: "labeled", label: "kind: fix", labels: ["kind: fix"], runId: "9002" }).group, "verify-noop-9002");
+  assert.equal(simulateWorkflow({ action: "opened", draft: true, runId: "9003" }).group, "verify-noop-9003");
+  assert.equal(simulateWorkflow({ ...crossRequest, runId: "9004" }).group, opened.group);
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "success", "true", "success"), 0);
+  for (const [fast, mode, groups, tests, winRes, cpReq, cpRes] of [
+    ["failure", "inline", "[]", "skipped", "skipped", "false", "skipped"],
+    ["failure", "full", allGroupsJson, "skipped", "skipped", "true", "skipped"],
+    ["cancelled", "inline", "[]", "skipped", "skipped", "false", "skipped"],
+    ["skipped", "inline", "[]", "skipped", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "failure", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "cancelled", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "skipped", "skipped", "false", "skipped"],
+    ["success", "full", "[]", "success", "skipped", "false", "skipped"],
+    ["success", "full", "", "success", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "failure", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "cancelled", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "skipped", "skipped", "false", "skipped"],
+    ["success", "changed", "[]", "success", "skipped", "false", "skipped"],
+    ["success", "changed", "", "success", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "failure", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "cancelled", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "success", "skipped", "false", "skipped"],
+    ["success", "inline", changedGroupsJson, "skipped", "skipped", "false", "skipped"],
+    ["success", "", "[]", "skipped", "skipped", "false", "skipped"],
+    ["success", "bogus", "[]", "skipped", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "failure", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "cancelled", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "success", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "skipped", "true", "success"],
+    ["success", "inline", "[]", "skipped", "failure", "true", "success"],
+    ["success", "inline", "[]", "skipped", "success", "true", "failure"],
+    ["success", "inline", "[]", "skipped", "success", "true", "cancelled"],
+    ["success", "inline", "[]", "skipped", "success", "true", "skipped"],
+    ["success", "full", allGroupsJson, "success", "success", "true", "failure"],
+    ["success", "full", allGroupsJson, "success", "success", "true", "cancelled"],
+    ["success", "full", allGroupsJson, "success", "success", "true", "skipped"],
+    ["success", "inline", "[]", "skipped", "skipped", "false", "failure"],
+    ["success", "inline", "[]", "skipped", "skipped", "false", "cancelled"],
+    ["success", "inline", "[]", "skipped", "skipped", "false", "success"],
+    ["success", "inline", "[]", "skipped", "skipped", "", "skipped"]
   ]) {
     assert.notEqual(
-      checkGate(fast, mode, groups, tests, winChk, winRes, cpReq, cpRes),
+      checkGate(fast, mode, groups, tests, winRes, cpReq, cpRes),
       0,
-      `expected Verify gate to fail for ${fast}/${mode}/${groups}/${tests}/${winChk}/${winRes}/${cpReq}/${cpRes}`
+      `expected Verify gate to fail for ${fast}/${mode}/${groups}/${tests}/${winRes}/${cpReq}/${cpRes}`
     );
   }
 });

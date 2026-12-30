@@ -70,6 +70,26 @@ test("team vault markers block install without override, allow install with over
   }
 });
 
+test("retired team services stop the install without prescribing a Personal upgrade", { tags: ["system.install-mixed-guard"] }, async t => {
+  for (const id of ["orbit-service", "orbit-core-service"]) {
+    const vault = await tempVault(t);
+    await mkdir(path.join(vault, ".obsidian", "plugins", id), { recursive: true });
+    if (id === "orbit-core-service") await writeFile(path.join(vault, ".orbit-personal-v1"), "old");
+    await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    const report = await runInstallPreflight(vault, { mode: "install" });
+    equal(report.ok, false);
+    const issue = report.issues.find(one => one.code === "invalid-store-marker");
+    ok(issue);
+    equal(issue.path, ".obsidian/plugins/" + id);
+    for (const message of Object.values(issue.says)) {
+      ok(message.includes("0.0.1") && message.includes(id), message);
+      ok(!/Personal|个人版|0\.0\.9/.test(message), message);
+    }
+    ok(issue.says.en.includes("cannot migrate"));
+    ok(issue.says.zh.includes("无法直接迁移"));
+  }
+});
+
 test("orbit install preflight allows enabled legacy plugins and refuses unsupported Personal 0.0.1 stores and unreadable plugin lists with an action", {
   tags: ["guard.install-personal-preflight"],
 }, async t => {
@@ -93,10 +113,6 @@ test("orbit install preflight allows enabled legacy plugins and refuses unsuppor
   for (const [name, setup] of [
     ["personal-v1", async (vault: string) => {
       await writeFile(path.join(vault, ".orbit-personal-v1"), "old");
-      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
-    }],
-    ["retired-service", async (vault: string) => {
-      await mkdir(path.join(vault, ".obsidian", "plugins", "orbit-service"), { recursive: true });
       await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
     }],
     ["personal-0.0.1-manifest", async (vault: string) => {

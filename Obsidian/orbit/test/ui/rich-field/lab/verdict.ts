@@ -1,4 +1,5 @@
 import { differences, NOTE, OTHERS, sleep, type LabHost, type Reporter } from "./harness.ts";
+import { MOD } from "../../../e2e/hand.ts";
 
 export const setup = { adversary: true };
 
@@ -354,7 +355,7 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     }, clickId);
     await sleep(180);
     await lab.click(".modal .cm-hmd-internal-link .cm-underline", { wait: 450 });
-    await lab.click(".modal .cm-hmd-internal-link .cm-underline", { modifiers: process.platform === "darwin" ? 4 : 2, wait: 450 });
+    await lab.click(".modal .cm-hmd-internal-link .cm-underline", { modifiers: MOD, wait: 450 });
     const clickState = await lab.eval((i: number) => {
       const h = (globalThis as any).__lab.held[i];
       return {

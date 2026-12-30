@@ -791,19 +791,20 @@ export const showInMargin = setting({
   },
 });
 export const collapseMargin = setting({
-  id: "comment.collapse-margin",
+  id: "comment.collapse-margin", at: "writing/comments", order: 10,
+  words: [{ zh: "收起 折叠 页边 评论 自动隐藏 边沿标记", en: "collapse fold margin comments edge markers auto hide" }, { zh: "页边评论一直展开占地方", en: "margin comments stay open all the time" }],
   feature: "comment.margin",
   type: flag(),
   normal: true,
   for: "device",
   level: "advanced",
   agent: "may",
-  name: { zh: "空闲时自动收起页边", en: "Auto-collapse margin" },
+  name: { zh: "空闲时自动收起页边评论", en: "Auto-collapse margin comments" },
   what: { zh: "未操作正文旁边的评论时自动收起为小标记，减少阅读干扰。存在未发送草稿或正在操作时不会收起。", en: "Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active." },
   replaces: wasFlag("team/orbit-comments/setting/marginAutoFold", "personal/orbit-personal/setting/comments.marginAutoFold"),
   says: {
-    on: { zh: "不用时，页边的评论{自动收起}。", en: "When nobody uses them, comments beside the text {collapse}." },
-    off: { zh: "页边的评论{一直展开}。", en: "Comments beside the text {stay expanded}." },
+    on: { zh: "在这台设备上，页边评论空闲时{自动收起}。", en: "On this device, idle margin comments {collapse automatically}." },
+    off: { zh: "在这台设备上，页边评论空闲时{保持展开}。", en: "On this device, idle margin comments {stay open}." },
   },
 });
 export const marginWidth = setting({
@@ -950,6 +951,8 @@ export const commentModule = contract({
     "resolve-again": { zh: "仍然解决", en: "Resolve it anyway" },
     "none-open": { zh: "没有未解决的讨论", en: "No open threads" },
     none: { zh: "这篇笔记还没有评论", en: "No comments on this note yet" },
+    unidentified: { zh: "还不能确认这是哪篇笔记，所以暂时没有列出评论。", en: "Orbit can't tell yet which note this is, so its comments aren't listed." },
+    "show-devices": { zh: "查看设备", en: "Show the devices" },
     "how-to": { zh: "选中一段文字，或直接评论整篇笔记。", en: "Select some words, or comment on the whole note." },
     "show-resolved": { zh: "显示 {n} 段已解决的讨论", en: "Show {n|resolved thread|resolved threads}" },
     edited: { zh: "已修改", en: "changed" },

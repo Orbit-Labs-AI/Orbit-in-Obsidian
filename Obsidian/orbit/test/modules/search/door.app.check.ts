@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Touch } from "../../e2e/touch.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["desktop", "phone"] as const;
 const { part } = appCheckArgs(appParts), phone = part === "phone";
@@ -120,7 +120,7 @@ await walk(session, hand, "Search entry", () => hand.until("kernel", () => !!(wi
     await hand.until("native query", () => (window as any).app.workspace.getLeavesOfType("search").some((leaf: any) => leaf.getViewState().state?.query === "morning tide"));
     assert.ok(await command("search.open"));
     await hand.until("left search", left, "orbit-search.main");
-    await hand.key("F", "KeyF", 70, 12);
+    await hand.key("F", "KeyF", 70, MOD | 8);
     await hand.until("Mod+Shift+F still opens Obsidian", () => !!document.activeElement?.closest('[data-type="search"]'));
     assert.ok(await command("search.open"));
   }],

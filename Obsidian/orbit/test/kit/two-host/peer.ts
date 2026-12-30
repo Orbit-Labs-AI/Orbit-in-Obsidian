@@ -1,25 +1,29 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { createAdapter, installOrbitSwitch, type AdapterContext, type PeerAdapter } from "./app.ts";
+import { createAdapter, installOrbitSwitch, readSharedNotes, type AdapterContext, type PeerAdapter } from "./app.ts";
 import { PULL_BUDGET_MS, withinBudget } from "./budget.ts";
 import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
-import { writeReport } from "./reports.ts";
+import { readReports, writeReport } from "./reports.ts";
 import type { JourneyId, JourneyOrder, Look, Order, Report, ReportChecks, Step } from "./types.ts";
 
 const ssh =
   "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none -o IdentityAgent=none -o UpdateHostKeys=no";
 
-const order: Order = JSON.parse(process.argv[2] ?? "");
-const { ORBIT_GATE_SCRATCH: scratch, ORBIT_GATE_ID: pair, ORBIT_GATE_OUT: out } = process.env;
-if (!scratch || !pair || !out) throw new Error("a peer runs only inside gate pair");
+const remotePeer = process.argv[2] === "--remote";
+const order: Order = JSON.parse(remotePeer ? Buffer.from(process.argv[3]!, "base64url").toString() : process.argv[2] ?? "");
+const scratch = remotePeer ? tmpdir() : process.env.ORBIT_GATE_SCRATCH;
+const pair = remotePeer ? order.run : process.env.ORBIT_GATE_ID;
+if (!scratch || !pair || (!remotePeer && !process.env.ORBIT_GATE_OUT)) throw new Error("A peer needs an isolated pair directory");
 
 class PeerAborted extends Error {}
 
 const root = await mkdtemp(join(scratch, "two-host-"));
+const out = remotePeer ? join(root, "reports") : process.env.ORBIT_GATE_OUT!;
 const frames = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 
 function send(frame: object) {
@@ -338,13 +342,18 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       ...(gaps.length ? { unproven: gaps } : {}),
       ...(shots.length ? { shots } : {}),
     };
+    if (!order.seed) {
+      await hear(entry.journey, "done");
+      if (order.adapter === "orbit") {
+        const paths = entry.dayActions
+          ? entry.dayActions.filter(action => action.kind === "edit-note" || action.kind === "new-note").map(action => action.path!)
+          : [spec.note];
+        report.shared = await readSharedNotes(remote, home, paths);
+      }
+    }
     const file = await writeReport(out, report);
     console.error(`${order.login} [${entry.journey}]: report ${file}`);
-    if (order.seed) {
-      say(entry.journey, "done");
-    } else {
-      await hear(entry.journey, "done");
-    }
+    if (order.seed) say(entry.journey, "done");
   } finally {
     const left = await adapter.quit();
     allGone = allGone && left.gone;
@@ -362,6 +371,9 @@ try {
     const res = await runJourney(entry);
     pidsGone = pidsGone && res.gone;
     portsClosed = portsClosed && res.portClosed;
+    if (remotePeer) {
+      for (const report of await readReports({ mini: out }, [entry.journey])) send({ kind: "report", report });
+    }
   }
 } catch (error) {
   if (error instanceof PeerAborted) {
