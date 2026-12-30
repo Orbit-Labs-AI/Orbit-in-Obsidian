@@ -270,18 +270,18 @@ test("push attestations fail when replayed onto a different base or blob OID, wh
       commitBefore: "blob-before",
       commitAfter: "blob-after",
       sshAuthor: null,
-      readLogs: async () => logs,
+      readLogs: async () => ({ files: logs, isWhole: true }),
       ...overrides,
     },
   });
 
   isProven = false;
-  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: ["Finance/Budget.md"] });
+  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: ["Finance/Budget.md"], unread: [] });
   assert.equal(inspector.mayResume(), false);
   isProven = true;
   assert.deepEqual([inspector.mayResume(), inspector.mayResume()], [true, false]);
 
-  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: [] });
+  assert.deepEqual(await inspector.receive([makeMoving({})], signal), { against: [], pending: [], unread: [] });
 
   const { against: wrongBase } = await inspector.receive([makeMoving({ parent: "different-parent" })], signal);
   assert.equal(wrongBase.length, 1);
@@ -301,4 +301,50 @@ test("push attestations fail when replayed onto a different base or blob OID, wh
   })], signal);
   assert.equal(sshDeniedBackdated.length, 1);
   assert.equal(sshDeniedBackdated[0]!.author, "bob");
+
+  const partial = { logTree: "tree-partial", readLogs: async () => ({ files: logs, isWhole: false }) };
+  assert.deepEqual(await inspector.receive([makeMoving(partial)], signal), { against: [], pending: [], unread: ["Finance/Budget.md"] });
+  const forbidden = await inspector.receive([makeMoving({ ...partial, commitAfter: "other-blob" })], signal);
+  assert.deepEqual([forbidden.against.map(({ path }) => path), forbidden.unread], [["Finance/Budget.md"], []]);
+  const source: Moving = { ...makeMoving({}), path: "Open/Draft.md", gone: true, incoming: null };
+  const target: Moving = { ...makeMoving({}), path: "Open/Plan.md", created: true, from: source.path };
+  assert.deepEqual((await inspector.receive([source, target], signal)).unread, [source.path, target.path]);
+  assert.deepEqual((await inspector.receive([target], signal)).unread, []);
+});
+
+test("without proof whether a maintainer wrote it, a switch counts only where it turns the rules on", {
+  tags: ["access.enforce"],
+}, async () => {
+  const alice = await makeDevice("dev-alice", "alicewriter0004");
+  const vouched = new Map([[alice.key, { device: alice.device, person: "alice" }]]);
+  const turn = (seq: number, on: boolean) => makeAct(alice, seq, "alice", "settings.update", [{
+    in: settings.id, id: "access", ...(seq === 1 ? { made: true as const, seen: [] } : { seen: [alice.writer + ".1"] }), set: { ["values/" + enforceRules.id]: on },
+  }], seq === 1 ? {} : { after: alice.writer + ".1" as Act["act"] });
+  const onOnly = new Map([await makeSealedFile(alice, [turn(1, true)])]);
+  const onThenOff = new Map([await makeSealedFile(alice, [turn(1, true), turn(2, false)])]);
+  const enforced = async (maintained: boolean | null, logs: ReadonlyMap<string, string>) =>
+    (await replayCommitLogs(logs, { ...makeEnv(vouched, new Set()), maintained: () => maintained })).enforced;
+  assert.deepEqual(await Promise.all([true, null, false].map(maintained => enforced(maintained, onOnly))), [true, true, false]);
+  assert.deepEqual(await Promise.all([true, null, false].map(maintained => enforced(maintained, onThenOff))), [false, true, false]);
+});
+
+test("without proof whether a maintainer wrote it, a rule of a place closes what it closes and opens nothing", {
+  tags: ["access.enforce"],
+}, async () => {
+  const alice = await makeDevice("dev-alice", "alicewriter0005");
+  const vouched = new Map([[alice.key, { device: alice.device, person: "alice" }]]);
+  const first = makeAct(alice, 1, "alice", "access.update", [
+    { in: settings.id, id: "access", made: true, seen: [], set: { ["values/" + enforceRules.id]: true } },
+    { in: places.id, id: "place:locked", made: true, seen: [], set: { path: "Locked", locked: true, duty: "", edits: null } },
+    { in: places.id, id: "place:finance", made: true, seen: [], set: { path: "Finance", locked: false, duty: "", edits: "owners", "owners/alice": true } },
+    { in: places.id, id: "place:open", made: true, seen: [], set: { path: "Open", locked: false, duty: "", edits: null } },
+  ]);
+  const second = makeAct(alice, 2, "alice", "access.update", [
+    { in: places.id, id: "place:locked", seen: [first.act], set: { locked: false } },
+    { in: places.id, id: "place:open", seen: [first.act], set: { agents: "may", edits: "owners" } },
+  ], { after: first.act });
+  const logs = new Map([await makeSealedFile(alice, [first, second])]);
+  const { judge } = await replayCommitLogs(logs, { ...makeEnv(vouched, new Set()), maintained: () => null });
+  const may = (path: string) => judge.may({ does: "edit", path }, { person: "bob", solo: false, maintains: false }).yes;
+  assert.deepEqual(["Locked/A.md", "Finance/A.md", "Open/A.md", "Other/A.md"].map(may), [false, false, false, true]);
 });

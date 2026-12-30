@@ -38,7 +38,7 @@ Use an `orbit` code block with `access:` on the first line. Add `under: Finance`
 
 Orbit cannot prevent someone with access to the files from changing them outside Obsidian or sending them with another Git program. It can only record and hold changes that it sees during Git sync. In Obsidian, a note on a protected path opens read-only for members who may not edit it, including its title and properties.
 
-When **Enforce folder edit rules** is on, arriving edits, deletions and moves that broke the rule of their time are held on the **Sync** page and don’t replace local text. Someone who looks after the place, or a maintainer, can compare both versions there and take the change back or keep it. A maintainer can also review the list of changes that crossed the rules; clearing it removes only the list entries.
+When **Enforce folder edit rules** is on, arriving edits, deletions and moves that broke the rule of their time are held on the **Sync** page and don’t replace local text. Someone who looks after the place, or a maintainer, can compare both versions there and take the change back or keep it. If the record of the rules for a change is missing or can’t be read, the change waits there too and the page says so. A maintainer can also review the list of changes that crossed the rules; clearing it removes only the list entries.
 
 Orbit recognizes an author by the signature of the sending device or by a verified SSH commit signature, never by a Git email address. An unknown author is shown as unknown, and the change is held where a rule names people.
 
