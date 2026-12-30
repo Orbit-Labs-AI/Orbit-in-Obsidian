@@ -21,7 +21,7 @@ import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
-import { markTeam, monitor, teamMarker } from "./location.ts";
+import { checkWorkspace, markTeam, monitor, teamMarker } from "./location.ts";
 import { clearFoundTicket, consumeFoundTicket, duringFounding, saveFoundTicket, type FoundTicketStore, type PendingFoundTicket } from "./found-ticket.ts";
 import { abortable, owner } from "./owner.ts";
 import {
@@ -325,7 +325,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     signal.throwIfAborted();
     const time = options.clock;
     let foundingInProgress = false;
-    const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
+    const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), time, () => {
       if (signal.aborted || lifetime.signal.aborted || foundingInProgress) return;
       options.restart();
       tell({ en: `Team data detected. Orbit is restarting in team mode. Drafts stay here. Check ${privateFolder}, ${legacyPrivateFolder} and the vault history before sharing.`,
@@ -353,7 +353,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       };
       await place.files.migrateRoot(memory.local, tell, () => {
         signal.throwIfAborted();
-        if (!memory.writable() || status.paused()) throw new Refusal("read-only", lost);
+        if (!memory.writable()) throw new Refusal("read-only", lost);
+        return checkWorkspace(status.paused);
       }, async path => {
         proof ??= excluded();
         if (!await proof) return false;

@@ -381,13 +381,13 @@ const focusField = (host: Dialogs, selector: string) => host.hand.run((selector:
   return Boolean(field);
 }, selector);
 
-async function measure(host: Dialogs, selector: string, kind: string, keyboard: number, first: boolean) {
-  return host.hand.run(({ selector, kind, touch, keyboard, first }) => {
+async function measure(host: Dialogs, id: string, selector: string, kind: string, keyboard: number, first: boolean) {
+  return host.hand.run(({ id, selector, kind, touch, keyboard, first }) => {
     const vis = (window as any).__orbitVisual;
     const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== "hidden"; };
     const surface = [...document.querySelectorAll<HTMLElement>(selector)].filter(visible).at(-1);
     if (!surface) return { missing: true, issues: [] as string[] };
-    const issues: string[] = [];
+    const issues: string[] = vis.orbitFailureIssues(surface, id);
     const vw = innerWidth, vh = innerHeight, floor = vh - keyboard;
     const n = (value: number) => Math.round(value);
     const describe = (el: Element) => { const r = el.getBoundingClientRect(); return `[${n(r.left)},${n(r.top)},${n(r.right)},${n(r.bottom)}]`; };
@@ -440,7 +440,7 @@ async function measure(host: Dialogs, selector: string, kind: string, keyboard: 
       }
     }
     return { missing: false, issues };
-  }, { selector, kind, touch: form === "phone", keyboard, first });
+  }, { id, selector, kind, touch: form === "phone", keyboard, first });
 }
 
 async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" | "settings", open: () => Promise<unknown> | null) {
@@ -477,7 +477,7 @@ async function sweep(entry: Entry, surface: string, kind: "dialog" | "confirm" |
     await pause(60);
     let result: { missing: boolean; issues: string[] };
     try {
-      result = await measure(at, surface, kind, form === "phone" && field ? KEYBOARD_PX : 0, index === 0);
+      result = await measure(at, entry.id, surface, kind, form === "phone" && field ? KEYBOARD_PX : 0, index === 0);
     } catch (error) {
       failures.push({ id: entry.id, owner: entry.owner, dress: dressName(dress), issue: "measure failed: " + String(error).slice(0, 200) });
       broken = true;
