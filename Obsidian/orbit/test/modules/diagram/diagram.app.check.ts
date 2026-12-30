@@ -70,7 +70,10 @@ const session = await openOrbitApp({
     "Diagrams.md": diagramsNote,
     "Broken.md": brokenNote,
     "Private/Secret.md": secretNote,
+    "Map.md": "```orbit-folders\nroot: Product\ndepth: all\n```\n\n```orbit-folders\nroot: Private\n```\n",
     "Product/Spec.md": "# Spec\n",
+    "Product/Plans/Launch.md": "# Launch\n",
+    "Product/私人/Hidden/Notes.md": "# Notes\n",
     "Memory/Tasks.md": "# Tasks\n",
     ".obsidian/plugins/orbit-diagrams/data.json": JSON.stringify({
       theme: true, fit: true, fullView: true, crop: true, maxHeight: 360, minFont: 10, growth: 1.4,
@@ -311,6 +314,39 @@ await walk(session, hand, "diagram-app-check", ready, [
     await hand.until("folder map reflects newly created DesignLive folder", () => {
       return [...document.querySelectorAll(".orbit-folder-map")].some(el => (el.textContent ?? "").includes("DesignLive"));
     });
+  }],
+  ["omit renamed and nested private folders and show only a question mark for a private root", async () => {
+    await hand.run(async () => {
+      const { app } = window as any;
+      app.changeTheme("moonstone");
+      app.workspace.leftSplit.collapse(); app.workspace.rightSplit.collapse();
+      await app.vault.rename(app.vault.getAbstractFileByPath("DesignLive"), "Product/私人/DesignLive");
+    });
+    await hand.until("the moved folder disappears but its public sibling stays", () =>
+      [...document.querySelectorAll(".orbit-folder-map")].some(el => el.textContent?.includes("Plans") && !el.textContent.includes("DesignLive")));
+    await hand.run(async () => {
+      const { app } = window as any;
+      await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Map.md"), { state: { mode: "preview" } });
+    });
+    await hand.until("the private root renders as a question mark", () =>
+      [...document.querySelectorAll<HTMLElement>(".orbit-folder-map")].some(el => el.getClientRects().length && el.innerText.trim() === "?"));
+    const labels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-folder-map")]
+      .filter(el => el.getClientRects().length).map(el => el.innerText.trim().split(/\s+/)));
+    assert.deepEqual(labels, [["Product", "Plans"], ["?"]]);
+    if (shots) for (const width of [1100, 390]) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height: width === 390 ? 844 : 800, deviceScaleFactor: 1, mobile: width === 390 });
+      await hand.until("the map fits in the note pane", () => {
+        const maps = [...document.querySelectorAll(".orbit-folder-map .mermaid > svg")].filter(svg => svg.getClientRects().length);
+        return maps.length === 2 && maps.every(svg => {
+          const box = svg.getBoundingClientRect();
+          return box.width > 0 && box.left >= 0 && box.right <= innerWidth;
+        });
+      });
+      for (const lang of ["en", "zh"]) {
+        await hand.run((language: string) => { (window as any).app.plugins.plugins.orbit.shell.host.language.value = language; }, lang);
+        await hand.picture(`folder-map-${lang}-${width}`);
+      }
+    }
   }],
   ["diagram.check validates notes, reports errors, and hides private notes from shared agents identically to missing notes", async () => {
     const okReport = await hand.run(async () => (window as any).app.plugins.plugins.orbit.checkDiagrams("Diagrams.md"));

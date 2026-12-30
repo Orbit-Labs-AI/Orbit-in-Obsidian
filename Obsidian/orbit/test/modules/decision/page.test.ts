@@ -196,6 +196,163 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     strictEqual((await screen.run((key: DecisionKey) => votes.get(key), key)).reason, "Keep it for later.");
   }));
 
+  test("saving and revising a private suggestion changes no votes or tasks; cancel keeps it and only Decide carries it out", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, read, until }) => {
+    const [key, task] = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), task = await votes.task({ title: "Order the paper", prerequisites: [key] });
+      await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      return [key, task] as const;
+    }, PAPER);
+    await open(key);
+    const before = await screen.run((key: DecisionKey) => votes.get(key), key);
+    await answer(1);
+    await press("1 task can begin");
+    await press("can begin");
+    await press("Start it");
+    await screen.key("Escape");
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.type("Less glare");
+    await press("Save privately");
+    await shows("Suggestion saved privately.");
+    const saved = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(saved.revision, before.revision);
+    strictEqual(saved.proposal?.reason, "Less glare");
+    deepStrictEqual(saved.proposal?.outcome, [before.options[1]!.id]);
+    deepStrictEqual(saved.proposal?.apply?.start, [task]);
+    strictEqual((await screen.run((key: DecisionKey) => votes.get(key, "p-marta"), key)).proposal, undefined);
+    await answer(0);
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.key("End");
+    await screen.type(" in daylight");
+    await press("Save privately");
+    const revised = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(revised.revision, before.revision);
+    strictEqual(revised.proposal?.reason, "Less glare in daylight");
+    deepStrictEqual(revised.proposal?.outcome, [before.options[0]!.id]);
+    strictEqual(await screen.run((task: TaskKey) => votes.status(task), task), "todo");
+    await answer(1);
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.type("Discard this edit");
+    await press("×");
+    await until(() => !document.querySelector(".orbit-dialog textarea"));
+    await screen.key("Escape");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    await open(key);
+    strictEqual((await read())[0]!.split("|")[0], "on");
+    await shows("Starts 1 task");
+    strictEqual(await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value), revised.proposal?.reason);
+    await press("Decide");
+    await until((task: TaskKey) => votes.status(task) === "in-progress", task);
+    const result = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(result.reason, revised.proposal?.reason);
+    deepStrictEqual(result.outcome?.options, revised.proposal?.outcome);
+  }));
+
+  test("a private suggestion can include a written answer and a first follow-up without creating a task", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, until }) => {
+    const key = await screen.run(({ voters: _, ...paper }: typeof PAPER) => votes.make(paper), PAPER);
+    await open(key);
+    await answer(3);
+    await screen.click(await screen.at(".orbit-dialog .orbit-writing-field textarea"));
+    await screen.type("Recycled paper");
+    await press("Add a follow-up task");
+    await screen.click(await screen.at(".orbit-popover .orbit-writing-field textarea"));
+    await screen.type("Order a sample");
+    await screen.key("Enter");
+    await shows("Makes 1 new task");
+    await screen.key("Escape");
+    await press("Save privately");
+    await shows("Suggestion saved privately.");
+    const saved = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(saved.proposal?.words, "Recycled paper");
+    deepStrictEqual(saved.proposal?.apply?.create, ["Order a sample"]);
+    strictEqual(await screen.run(() => votes.taskCount()), 0);
+    await screen.click(await screen.at(".orbit-dialog .orbit-writing-field textarea"));
+    await screen.type("Discard this edit");
+    await press("×");
+    await screen.key("Escape");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    await open(key);
+    await shows("Makes 1 new task");
+    strictEqual(await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog .orbit-writing-field textarea")?.value), saved.proposal?.words);
+  }, { query: "" }));
+
+  test("a stale private suggestion cannot replace a newer one or erase the reason being typed", { tags: ["decision.outcome"] }, t => use(t, async ({ screen, open, press, until }) => {
+    const key = await screen.run(({ voters: _, ...paper }: typeof PAPER) => votes.make(paper), PAPER);
+    await screen.run((key: DecisionKey) => votes.prepare(key, 1, "Original"), key);
+    await open(key);
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.key("End");
+    await screen.type(" with changes");
+    await screen.run((key: DecisionKey) => votes.prepare(key, 0, "Newer suggestion"), key);
+    await press("Save privately");
+    await until(() => !!document.querySelector(".standin-error")?.textContent);
+    strictEqual(await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value), "Original with changes");
+    const after = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(after.proposal?.reason, "Newer suggestion");
+    strictEqual(after.outcome, null);
+  }, { query: "" }));
+
+  test("changing the selection must not authorize replacing an unseen suggestion that arrived while typing", { tags: ["decision.outcome"] }, t => use(t, async ({ screen, open, answer, press, until }) => {
+    const key = await screen.run(({ voters: _, ...paper }: typeof PAPER) => votes.make(paper), PAPER);
+    await open(key);
+    await answer(0);
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.type("First thought");
+    await screen.run((key: DecisionKey) => votes.prepare(key, 1, "Newer answer", { create: ["Check paper weight"] }), key);
+    await answer(0);
+    await until(() => !document.querySelector(".orbit-dialog textarea"));
+    await answer(2);
+    strictEqual(await screen.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value), "First thought");
+    await press("Save privately");
+    const row = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(row.outcome, null);
+    strictEqual(row.proposal?.reason, "Newer answer");
+    deepStrictEqual(row.proposal?.apply?.create, ["Check paper weight"]);
+  }, { query: "" }));
+
+  test("after revising and cancelling a private suggestion a different team decision contains no private text or tasks", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, until }) => {
+    const key = await screen.run(async (paper: typeof PAPER) => {
+      const key = await votes.make(paper);
+      await votes.cast("p-marta", key, [0]);
+      await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      return key;
+    }, PAPER);
+    await open(key);
+    await answer(0);
+    await press("Add a follow-up task");
+    await screen.click(await screen.at(".orbit-popover .orbit-writing-field textarea"));
+    await screen.type("Ask privately about price");
+    await screen.key("Enter");
+    await shows("Makes 1 new task");
+    await screen.key("Escape");
+    await press("Save privately");
+    await shows("Suggestion saved privately.");
+    await screen.key("Escape");
+    if (await screen.run(() => !!document.querySelector(".orbit-dialog"))) await screen.key("Escape");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    await open(key);
+    await shows("Makes 1 new task");
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.type("Private price");
+    await press("Save privately");
+    const saved = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(saved.proposal?.reason, "Private price");
+    deepStrictEqual(saved.proposal?.apply?.create, ["Ask privately about price"]);
+    const other = await screen.run((key: DecisionKey) => votes.get(key, "p-marta"), key);
+    strictEqual(other.proposal, undefined);
+    strictEqual(other.outcome, null);
+    strictEqual(await screen.run(() => votes.taskCount()), 0);
+    await press("×");
+    await answer(1);
+    await press("Decide");
+    await until((key: DecisionKey) => !!votes.row(key).outcome, key);
+    const result = await screen.run((key: DecisionKey) => votes.get(key), key);
+    deepStrictEqual(result.outcome?.options, [saved.options[1]!.id]);
+    strictEqual(result.reason, "");
+    strictEqual(await screen.run(() => votes.taskCount()), 0);
+  }));
+
   test("the person breaking a tie gets an editable answer and reason with the proposed changes; Decide carries them out and Undo restores both", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, heard, read, picture, until }) => {
     const [key, start, stop] = await screen.run(async (paper: object) => {
       const key = await votes.make(paper as never), start = await votes.task({ title: "Order the paper", prerequisites: [key] }), stop = await votes.task({ title: "Compare quotes", prerequisites: [key] });

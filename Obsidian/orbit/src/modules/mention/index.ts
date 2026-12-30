@@ -24,6 +24,7 @@ import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
 import { Places } from "./places/index.ts";
+import { noteCalls } from "./note-calls.ts";
 import { drawAskBox } from "./note-box.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
@@ -83,7 +84,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
-  const paying = new Map<string, Gesture>();
+  const paying = new Map<string, { confirm: Gesture; local?: Gesture | undefined }>();
   let port: Requests | undefined, press: Gesture | undefined;
   const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
   const models = state<readonly Model[]>([]), payers = state<readonly Payer[]>([]);
@@ -171,8 +172,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer,
     create(request, seal) {
-      press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
+      const presses = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       const to = request.ask.wish.at;
+      press = to ? presses?.confirm : presses?.local ?? presses?.confirm;
       if (to) {
         const by = press;
         press = undefined;
@@ -300,7 +302,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const fileOf = async (path: string): Promise<FileKey> => {
     const known = register.peek()?.keyOf(path, stay);
     if (known) return known;
-    if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+    if (team && register.peek()?.privacy(path, stay) !== "shared") throw new Refusal("private", refusals.private);
     return (await stay.call(ensureFile, { path })).out.file;
   };
   context.defer(stay.live(putAway, {}, (_, change) => {
@@ -314,7 +316,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       });
     }
   }));
+  const calls = noteCalls(stay, ui, agents, () => { void filed.value; return register.value; });
   const waiting = new Waiting({
+    calls,
     host: ui.host, me: context.me, signal: context.signal, lines, setUp,
     lacks: ({ agent, choice }) => lacks(offers.of(agent, choice.wish).peek()),
     now: () => context.now(),
@@ -349,7 +353,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   });
   let boxAsker: import("../../contracts/mention.ts").Asker | undefined;
   const askBox = drawAskBox({
-    ui, me: context.me, team, agents,
+    ui, me: context.me, team, agents, calls,
     now: () => context.now(),
     asker: () => boxAsker,
     fileOf,
@@ -375,12 +379,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
     by: asker => { boxAsker = asker; waiting.by(asker); },
     box: asker => createBox(stay, asker, {
       host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, lines: recipientLines, scope,
+      ...team && { chat: { agents, names, enabled: () => context.isOn(deliveryModule) } },
     }),
     line: underLine,
     confirm: confirmRequest,
-    async paying(key, gesture, work) {
+    async paying(key, gesture, work, local) {
       if (!gesture || paying.has(key)) return await work();
-      paying.set(key, gesture);
+      paying.set(key, { confirm: gesture, local });
       try { return await work(); } finally { paying.delete(key); }
     },
   } };

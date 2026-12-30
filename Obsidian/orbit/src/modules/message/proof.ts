@@ -15,9 +15,16 @@ export const confirmCounts = (
 ): boolean => {
   if (!row?.$?.made || row.confirmed !== true) return false;
   const target = sender ?? row.sender;
-  if (!target) return false;
+  if (!target || row.sender && (row.sender.to !== target.to || row.sender.person !== target.person || row.sender.agent !== target.agent)) return false;
   const subject = target.to === "agent" && target.agent ? { person: target.person, agent: target.agent } : { person: target.person };
-  return isCreditedTo([row.$.made, row.$.last], subject, { workspace, private: row.$.private, identity });
+  const stamps = [row.$.made, row.$.last], context = { workspace, private: row.$.private, identity };
+  if (isCreditedTo(stamps, subject, context)) return true;
+
+  // The invite addresses the signed device's person ID; the writer may know that same person by a roster key.
+  if (workspace !== "team" || row.$.private || !identity?.who || row.sender?.to !== "person" ||
+      !stamps.every(stamp => !stamp || stamp.key && !stamp.old && stamp.by?.person === target.person)) return false;
+  const listed = identity.who(target.person, row.$.made);
+  return !!listed && listed !== target.person && isCreditedTo(stamps, { person: listed }, context);
 };
 
 export const acknowledgementCounts = (
