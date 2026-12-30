@@ -419,6 +419,11 @@ step("columns view: lanes keep project and note facts and show a same-lane famil
   assert.ok(leafB2.path.includes(T.midB), "leafB2 path names its Todo parent: " + leafB2.path)
   assert.ok(leafB2.facts.some(one => one.includes(alphaName) && one.includes(say("项目", "Project"))), "leafB2 says Project Alpha: " + JSON.stringify(leafB2.facts))
   assert.ok(leafB2.facts.some(one => one.includes("Spec") && one.includes(say("笔记", "Notes"))), "leafB2 says Notes Spec")
+  const folded = await hand.run(() => [...document.querySelectorAll<HTMLElement>('.orbit-columns-lane[data-lane="todo"] .orbit-columns-entry')].some(one => (one.dataset["id"] ?? "").endsWith("\nmore")))
+  if (folded) {
+    await hand.reach("unfold the folded Todo card", () => [...document.querySelectorAll<HTMLElement>('.orbit-columns-lane[data-lane="todo"] .orbit-columns-entry')].find(one => (one.dataset["id"] ?? "").endsWith("\nmore")))
+    await hand.until("the folded card opens", () => ![...document.querySelectorAll<HTMLElement>('.orbit-columns-lane[data-lane="todo"] .orbit-columns-entry')].some(one => (one.dataset["id"] ?? "").endsWith("\nmore")))
+  }
   const long = await columnsEntry("todo", keys.longB)
   assert.equal(long.missing, null, "long title card in the Todo lane: " + long.diagnostic)
   assert.equal(long.text.includes(T.longB), true)
