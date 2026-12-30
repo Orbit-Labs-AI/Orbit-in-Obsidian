@@ -1,11 +1,16 @@
-import { clock, countForBoard, inboxModule, inboxView, kinds, limits, SNAPSHOT_VERSION, snapshotOf, snapshots } from "../../contracts/inbox.ts";
-import { implement } from "../../kernel/index.ts";
+import { clock, countForBoard, inboxModule, inboxView, kinds, limits, reports, SNAPSHOT_VERSION, scrubReports, scrubSnapshots, snapshotOf, snapshots } from "../../contracts/inbox.ts";
+import { implement, Refusal, type By } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { Entries, inOrder, inProgressOrder, readSettledSnapshots, searched, theClock } from "./entries.ts";
+import { createInboxEraseCopy, reportMatches, scrubSnapshotRow, targetIds } from "./erase-copies.ts";
 import { applyMarkUpdates, type MarkBatch } from "./marks.ts";
 import { takeOverMarks } from "./old.ts";
 import { page } from "./page.ts";
 import { createReport, waitingReports } from "./reports.ts";
+
+const assertOrbit = (me: string, by: By, words: { readonly zh: string; readonly en: string }) => {
+  if (by.agent || by.person !== me) throw new Refusal("not-allowed", words);
+};
 
 export default implement(inboxModule, context => {
   const entries = new Entries(context);
@@ -68,6 +73,35 @@ export default implement(inboxModule, context => {
         if (tx.get(clock, theClock)) tx.change(clock, theClock, { rang: at });
         else tx.create(clock, { rang: at }, { key: theClock });
       },
+      scrubSnapshots(tx, { snapshots: ids, targets }) {
+        assertOrbit(context.me, tx.by, scrubSnapshots.refuses["not-allowed"]);
+        const keys = targetIds(targets);
+        let scrubbed = 0;
+        if (!keys.size) return { scrubbed };
+        for (const id of ids) {
+          const row = tx.get(snapshots, id);
+          if (!row) continue;
+          const next = scrubSnapshotRow(row, keys);
+          if (!next.removed) continue;
+          scrubbed += next.removed;
+          if (!next.entries.length && !next.settled.length) tx.delete(snapshots, id);
+          else tx.change(snapshots, id, { entries: next.entries, settled: next.settled, all: next.all, counts: next.counts });
+        }
+        return { scrubbed };
+      },
+      scrubReports(tx, { reports: ids, targets }) {
+        assertOrbit(context.me, tx.by, scrubReports.refuses["not-allowed"]);
+        const keys = targetIds(targets);
+        let scrubbed = 0;
+        if (!keys.size) return { scrubbed };
+        for (const id of ids) {
+          const row = tx.get(reports, id);
+          if (!row || !reportMatches(row, keys)) continue;
+          tx.delete(reports, id);
+          scrubbed++;
+        }
+        return { scrubbed };
+      },
       async openInbox(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(inboxView);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -76,6 +110,7 @@ export default implement(inboxModule, context => {
       },
     },
     gives: {
+      "inbox.erase-copies": createInboxEraseCopy(context),
       "inbox.main": page(context),
       "inbox.reports": waitingReports(context),
     },

@@ -678,7 +678,7 @@ export function eraseDialogCopy(
   subject?: { readonly singular: Name; readonly plural: Name },
 ): EraseDialogCopy {
   const dependentComments = preview.items.filter(item => item.dependent && item.of === "comment.comments");
-  const visibleItems = preview.items.filter(item => !(item.dependent && (item.of === "comment.comments" || item.of === "comment.threads")));
+  const visibleItems = preview.items.filter(item => !(item.dependent && (item.of === "comment.comments" || item.of === "comment.threads" || item.of === "anchor.passages")));
   const count = visibleItems.length;
   const depCount = dependentComments.length;
   const noun = subject ?? {

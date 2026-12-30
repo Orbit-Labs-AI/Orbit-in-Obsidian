@@ -4,6 +4,7 @@ import {
 import type { By, Eye, Key, Name, Of, Open, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
+import { eraseCopies } from "./erase.ts";
 import { deviceTakers, oldDevice, oldVersion, taken } from "./transfer.ts";
 
 export const kinds = {
@@ -291,6 +292,34 @@ export const saveSnapshot = operation({
   writes: [writes(snapshots, { create: true, fields: ["version", "person", "workspace", "savedAt", "entries", "all", "counts", "settled"] })],
 });
 
+export const scrubSnapshots = operation({
+  id: "inbox.scrub-snapshots",
+  feature: "inbox.cached-view",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的收件箱缓存", en: "Remove erased records from cached inbox views" },
+  what: { zh: "由 Orbit 在彻底抹除记录时清理这台设备上缓存的收件箱条目，并保持计数与总数一致。", en: "Removes erased records from cached inbox views on this device and keeps counts and totals consistent." },
+  input: shape({ snapshots: list(key("snapshot"), 10_000), targets: list(shape({ in: text(160), id: text(200) }), 500) }),
+  output: shape({ scrubbed: whole(0, 10_000) }),
+  writes: [writes(snapshots, { delete: true, fields: ["entries", "settled", "all", "counts"] })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理收件箱缓存。", en: "Only Orbit itself cleans cached inbox views." } },
+});
+
+export const scrubReports = operation({
+  id: "inbox.scrub-reports",
+  feature: "inbox.agent-report",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的完成报告", en: "Remove erased records from completion reports" },
+  what: { zh: "由 Orbit 在彻底抹除记录时移除这台设备上引用已抹除条目的 Agent 完成报告。", en: "Removes local agent completion reports that reference permanently erased records." },
+  input: shape({ reports: list(key("report"), 10_000), targets: list(shape({ in: text(160), id: text(200) }), 500) }),
+  output: shape({ scrubbed: whole(0, 10_000) }),
+  writes: [writes(reports, { delete: true })],
+  refuses: { "not-allowed": { zh: "只有 Orbit 程序本身可以清理完成报告。", en: "Only Orbit itself removes completion reports." } },
+});
+
 export const ring = operation({
   id: "inbox.ring", feature: "inbox.snooze", does: "write", silent: true, agent: "may",
   name: { zh: "收件箱到点", en: "The hour has come" },
@@ -402,9 +431,10 @@ export const inboxView = view({
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和设为稍后提醒的条目。", en: "Lists what waits for you, and remembers what you have read, put away, or snoozed." },
   collections: [clock, marks, reports, snapshots],
-  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, takeOver, updateEntries },
+  operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, scrubReports, scrubSnapshots, takeOver, updateEntries },
   points: [waiting, progress],
   gives: [
+    give(eraseCopies, { id: "inbox.erase-copies", feature: "store.erase-copies", data: { collections: [snapshots.id, reports.id], label: { en: "Cached inbox views and completion reports", zh: "收件箱缓存视图与完成报告" } } }),
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
     command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read"] }),
