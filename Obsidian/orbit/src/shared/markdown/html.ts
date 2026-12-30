@@ -12,7 +12,6 @@ export class HtmlTags {
   readonly text: string;
   readonly #grammar: Grammar;
   readonly #nameChar: RegExp;
-  #lower?: string;
 
   constructor(text: string, grammar: Grammar) {
     this.text = text;
@@ -40,10 +39,10 @@ export class HtmlTags {
   }
 
   close(tag: string, start: number): number {
-    const { text } = this, needle = "</" + tag;
-    const lower = this.#lower ??= text.toLowerCase();
-    for (let at = lower.indexOf(needle, start); at >= 0; at = lower.indexOf(needle, at + 2)) {
-      let end = at + needle.length;
+    const { text } = this;
+    for (let at = text.indexOf("</", start); at >= 0; at = text.indexOf("</", at + 2)) {
+      let end = at + 2 + tag.length;
+      if (text.slice(at + 2, end).toLowerCase() !== tag) continue;
       while (htmlSpace(text[end], this.#grammar)) end++;
       if (text[end] === ">") return end + 1;
     }

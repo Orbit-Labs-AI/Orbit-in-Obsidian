@@ -18,6 +18,15 @@ test("HTML code spans skip comments, quoted tag ends and self-closing tags, with
   }
 })
 
+test("Unicode case expansion before an HTML closer must not hide the next link", () => {
+  const text = "İ <code>x</code> [[kept]]"
+  for (const grammar of ["links", "marks"] as const) {
+    const spans = new HtmlTags(text, grammar).codeSpans(0)
+    assert.deepEqual(spans, [{ from: text.indexOf("<"), to: text.indexOf(" [[") }])
+    assert.equal(insideHtmlCode({ from: text.indexOf("[["), to: text.length }, spans), false)
+  }
+})
+
 test("link extraction treats colons as tag characters and form feed as whitespace; lifecycle marks do neither", () => {
   const colon = "<code:demo>x</code>"
   assert.deepEqual(new HtmlTags(colon, "links").codeSpans(0), [])
