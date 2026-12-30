@@ -5,7 +5,7 @@ import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
 import { groupMinutes, here, limits, mobileBanners, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
 import { banners } from "../../contracts/services.ts";
-import { preference, setSubscription, subscriptionKey, subscriptionSubject, subscriptions, topic } from "../../contracts/subscriptions.ts";
+import { preference, subscriptionSubject, subscriptions } from "../../contracts/subscriptions.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { check } from "./check.ts";
@@ -13,8 +13,10 @@ import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
 import { personalReports } from "./old.ts";
 import { pace, restUntil } from "./pace.ts";
-import { followed, following } from "./subscriptions.ts";
+import { choices, followed, following } from "./subscriptions.ts";
 import { messages, refusal, tell } from "./tell.ts";
+
+const changeOf = (item: Key, since: string) => digest(JSON.stringify([item, since]));
 
 export default implement(notifyModule, context => {
   const system = context.has(banners) ? context.use(banners) : undefined;
@@ -27,7 +29,7 @@ export default implement(notifyModule, context => {
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
   let files: FileRegister | undefined;
   const news = followNews(context, schedule, () => files), tests = check(context, system);
-  const current = ({ subject }: Matter) => !subject || !!subscriptionSubject(context, subject, files) && preference(context, subject)?.mode !== "mute";
+  const current = ({ subject }: Matter) => !subject || !!subscriptionSubject(context, subject, files) && preference(context, subject, files)?.mode !== "mute";
   system?.changed?.(schedule, context.signal);
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
@@ -96,7 +98,7 @@ export default implement(notifyModule, context => {
       if (daily) live.add(daily.matter);
       keep(one => missing.has(one.source) || live.has(one.matter));
     }
-    const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
+    const inInbox = new Set(entries.flatMap(row => row.since ? [changeOf(row.item, row.since)] : [])), recent = new Map<string, string>();
     if (fresh.length || activity.matters.length) {
       const since = now - minutes * 60_000;
       for (const receipt of context.own.all(told)) {
@@ -105,7 +107,7 @@ export default implement(notifyModule, context => {
         if ((recent.get(receipt.group) ?? "") < receipt.at) recent.set(receipt.group, receipt.at);
       }
     }
-    for (const one of activity.matters) consider(one, !known.has(one.source) && old(one) || !!one.item && inInbox.has(digest(one.item)));
+    for (const one of activity.matters) consider(one, !known.has(one.source) && old(one) || !!one.item && !!one.from && inInbox.has(changeOf(one.item, one.from)));
     const rest = restUntil(context.setting(quietHours), new Date(now));
     const plan = pace(fresh, key => recent.get(key), new Date(now).toISOString(), {
       minutes, rest: rest ?? (resting && Date.parse(resting) <= now ? resting : null),
@@ -132,7 +134,7 @@ export default implement(notifyModule, context => {
       const entry = batch.length === 1 ? byMatter.get(batch[0]!.matter) : undefined;
       const receipts = batch.map(({ matter, group }) => {
         const waiting = byMatter.get(matter);
-        return { matter, group, ...(waiting && { inboxItem: digest(waiting.item) }) };
+        return { matter, group, ...(waiting?.since && { inboxItem: changeOf(waiting.item, waiting.since) }) };
       });
       await caller.call(rememberTold, { told: receipts });
       if (context.signal.aborted) return;
@@ -157,16 +159,7 @@ export default implement(notifyModule, context => {
     alarms: schedule,
     operations: {
       ...tests.operations,
-      setSubscription(tx, input) {
-        const target = topic(input);
-        if (!target || input.item && input.path !== undefined || !subscriptionSubject(tx.visible, input, files)) throw new Refusal("missing", setSubscription.refuses.missing);
-        const key = subscriptionKey(tx.by.person, target), before = tx.get(subscriptions, key);
-        if (before && (!before.$.private || topic(before) !== target)) throw new Refusal("missing", setSubscription.refuses.missing);
-        const mode = before?.choice.mode === input.mode ? "normal" : input.mode;
-        const choice = { mode, since: tx.now };
-        if (before) tx.change(subscriptions, key, { choice });
-        else tx.create(subscriptions, { choice, ...input.item ? { item: input.item } : { path: input.path! } }, { key, private: true });
-      },
+      ...choices(context, () => files),
       confirmTest(tx, { seen }) {
         const test = seen ? "seen" : "missed";
         if (!tx.get(here, thisDevice)?.test) throw new Refusal("not-allowed", notifyModule.name);

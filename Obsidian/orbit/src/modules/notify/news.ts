@@ -33,7 +33,7 @@ export function news(context: Watch, row: Listed, tells?: Setting<boolean>, file
   const says = context.say(row.says);
   return {
     matter: `matter:${digest(JSON.stringify(["news", row.line, at]))}`, source, kind, item: item ?? (path && files?.keyOf(path, context) || null),
-    ...current && { subject: current.input },
+    ...current && { subject: { ...current.input, ...current.file && { file: current.file } } },
     group: digest(JSON.stringify([item ?? path, by?.person, by?.agent])), single: false,
     ...(by?.agent && { agent: digest(JSON.stringify([by.person, by.agent])), report: row.event === "task.finished" }),
     title, says: why ? `${says} · ${context.say(why)}` : says, words: title, private: row.private !== false, from: at,

@@ -167,6 +167,21 @@ test("following a registered note follows its identity through rename, not the n
   assert.deepEqual({ choices, sent }, { choices: ["follow", undefined], sent: [] });
 });
 
+test("a private choice on an unregistered note moves with its folder without registering it for the team", { tags }, async t => {
+  const { preference } = await import("../../../src/contracts/subscriptions.ts");
+  const { app, edit, sent } = await notes(t, "Coast");
+  const shared = () => app.disk.names("log/").map(path => app.disk.peek(path)).join("");
+  const before = shared();
+  await app.press(subscribe, { path: note, mode: "follow" });
+  assert.equal(shared(), before, "choosing Follow did not create a shared file record");
+  await assert.rejects(app.press(notifyModule.operations.trackSubscriptions, {}), { code: "not-allowed" });
+  await app.move("Notes", "Charts", { is: "typed" });
+  await edit("A different plan");
+  assert.equal(preference(app.orbit.me, { path: "Charts/Harbour.md" })?.mode, "follow");
+  assert.equal(preference(app.orbit.me, { path: note }), undefined);
+  assert.deepEqual(sent, []);
+});
+
 test("one direct mention on a followed note does not silence an unrelated edit hours later", { tags }, async t => {
   const { app, sent, edit } = await notes(t, "Coast");
   await app.press(subscribe, { path: note, mode: "follow" });

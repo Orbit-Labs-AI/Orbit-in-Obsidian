@@ -70,8 +70,8 @@ export class NoteLog {
     if (origin.is === "orbit") return { from: "here", ...origin.by.agent && { agent: origin.by.agent.id } };
     return { from: origin.is === "other" ? "outside" : this.#context.workspace.kind === "solo" ? "mine" : "away" };
   }
-  #hear({ files: changed, moved }: FileChange): void {
-    const now = this.#context.now(), at = new Date(now).toISOString(), tells = this.#things.tellsOfEach(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
+  #hear({ files: changed, moved, at: observed }: FileChange): void {
+    const now = this.#context.now(), at = new Date(observed ?? now).toISOString(), tells = this.#things.tellsOfEach(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
     for (const { path, is, origin } of changed) {
       if ((isNote(path) || is === "created") && tells(path)) this.#put({ path, is: isNote(path) ? is : "attached", at, ...this.#way(origin) }, now);
     }

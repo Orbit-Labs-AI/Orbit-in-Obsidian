@@ -279,6 +279,8 @@ export interface NetMove {
 }
 
 export interface FileChange {
+  /** The batch time is shared by the edit log and the mentions found when a note is scanned later. */
+  readonly at?: number;
   readonly files: readonly { readonly path: string; readonly is: "created" | "changed" | "deleted"; readonly origin: Origin }[];
   readonly moved: readonly NetMove[];
 }

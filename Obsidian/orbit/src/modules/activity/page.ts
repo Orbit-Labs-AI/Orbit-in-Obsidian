@@ -220,7 +220,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       return [
         ...by && !unproven(line) ? [{ id: "only-who", icon: "user", label: line.from !== "mine" && line.by?.person === stay.me && !line.by.agent ? words.onlyMine : fill(words.onlyWho, { who: by }), onPress: () => change({ who: [line.from === "mine" && !line.by?.agent ? "mine" : line.by ? whoOf(line) : line.from] }) }] : [],
         { id: "only-what", icon: "shapes", label: fill(words.onlyWhat, { what: pair(line.says) }), onPress: () => change({ what: [line.event] }) },
-        ...current && preference(stay, line)?.mode !== "mute" ? [muteItem(current)] : [],
+        ...current && preference(stay, line, things.register)?.mode !== "mute" ? [muteItem(current)] : [],
         ...place ? [{ id: "only-where", icon: "folder", label: fill(words.onlyWhere, { where: placeOf(place) }), onPress: () => change({ where: place }) }] : [],
       ];
     };

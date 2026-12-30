@@ -8,7 +8,7 @@ import { registeredFiles } from "./document.ts";
 import type { Kind } from "./inbox.ts";
 import { agents, comments, decisions, edits, mentions, reviews, tasks } from "./notify-kinds.ts";
 import { projects } from "./project.ts";
-import { modes, preference, setSubscription, subscriptionSubject, subscriptions, topic, type Subject } from "./subscriptions.ts";
+import { modes, preference, setSubscription, subscriptionSubject, subscriptions, topic, trackSubscriptions, type Subject } from "./subscriptions.ts";
 import { tasks as work } from "./task.ts";
 import { reportSources } from "./old-records.ts";
 import { banners } from "./services.ts";
@@ -235,7 +235,7 @@ export const notifyModule = contract({
   /** Nobody opens notify, so only its alarms start it. */
   alarms: true, uses: [banners],
   collections: [here, told, subscriptions], reads: [choices, noteDays, projects, registeredFiles, work],
-  operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, setSubscription, testBanner, withdrawTold },
+  operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, setSubscription, testBanner, trackSubscriptions, withdrawTold },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
   gives: [...subscriptionMenus, subscriptionsLine, subscriptionsDialog, mobileBanners, give(reportSources, { id: "notify.personal-reports", feature: "notify.personal-device-migration", data: {} }), command(testBanner, { icon: "bell-ring", replaces: [
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",

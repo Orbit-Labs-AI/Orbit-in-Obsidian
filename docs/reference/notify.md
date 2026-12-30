@@ -327,6 +327,24 @@ No output.
 | --- | --- |
 | `missing` | This item cannot be read now. |
 
+### Keep notification choices with moved notes (`notify.track-notes`)
+
+Runs automatically only after a note moves or receives a file key. Keeps the existing choice on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space |
+| Feature | `notify.news` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.
+
 ### Withdraw receipts for a refused banner (`notify.withdraw-told`)
 
 When the system refuses a banner, make those matters eligible for another try.
