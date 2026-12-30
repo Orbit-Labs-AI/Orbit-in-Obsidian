@@ -137,7 +137,8 @@ try {
     await hand.until("no tick in the note", async words => (await (window as any).app.vault.adapter.read("Guide/Waders.md")).includes("- [ ] " + words), counting)
   })
   await step("a day makes a task of a line, which leaves the list and stands on the board; Undo brings the line back", async () => {
-    await hand.run(words => { const row = [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.querySelector(".orbit-checkbox") && one.innerText.includes(words))!; row.scrollIntoView({ block: "center" }); row.querySelector<HTMLElement>(".orbit-list-words")!.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" })) }, borrowing)
+    await hand.run(words => { const row = [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].find(one => one.querySelector(".orbit-checkbox") && one.innerText.includes(words))!; row.scrollIntoView({ block: "center" }); row.focus() }, borrowing)
+    await hand.key("F10", "F10", 121, 8)
     await hand.until("the actions of the row", () => !!document.querySelector('.orbit-toolbar[aria-orientation="vertical"] button'))
     await stand.rest()
     await hand.picture("9-actions")
