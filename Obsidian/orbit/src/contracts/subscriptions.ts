@@ -32,7 +32,7 @@ export const setSubscription = operation({
 });
 
 export const trackSubscriptions = operation({
-  id: "notify.track-notes", feature: "notify.news", does: "write", agent: "may", when: { workspace: "team" },
+  id: "notify.track-notes", feature: "notify.news", does: "write", agent: "may", catalogue: "internal", when: { workspace: "team" },
   name: { zh: "跟随笔记移动", en: "Keep notification choices with moved notes" },
   what: { zh: "仅在检测到笔记移动或取得编号时自动运行，保留此设备上原有的关注或静音选择。", en: "Runs automatically only after a note moves or receives a file key. Keeps the existing choice on this device." },
   input: shape({}), writes: setSubscription.writes,

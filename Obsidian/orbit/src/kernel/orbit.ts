@@ -520,7 +520,7 @@ export class Orbit {
   }
 
   offered(by: By, via: string): Offered[] {
-    return this.operations().flatMap(op => op.agent !== "never" && this.#gate.may({ by, via }, op).yes
+    return this.operations().filter(op => op.catalogue !== "internal").flatMap(op => op.agent !== "never" && this.#gate.may({ by, via }, op).yes
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 

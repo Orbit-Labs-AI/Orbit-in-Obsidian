@@ -8,6 +8,7 @@ import { notifyModule } from "../../../src/contracts/notify.ts";
 import { createProject, deleteProject, projects, updateProject } from "../../../src/contracts/project.ts";
 import { banners } from "../../../src/contracts/services.ts";
 import { createTask, updateTask } from "../../../src/contracts/task.ts";
+import { getHelp, toolModule } from "../../../src/contracts/tool.ts";
 import { offer, undo, ways, type Line, type Operation, type Options, type Setup } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../activity/fixture.ts";
@@ -48,6 +49,19 @@ async function team(t: TestContext) {
   };
   return { world, writer, reader, write, read, sync, sent, hub };
 }
+
+test("notification help and offered operations do not advertise automatic note tracking", { tags }, async t => {
+  const world = new Clock(748), device = new Device(world, [notify, {
+    of: toolModule, load: () => import("../../../src/modules/tool/index.ts"),
+  }], "bob", { privacy: { tell() {} } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const offered = orbit.offered({ person: device.person, agent: { id: "alphaino" } }, "agent").map(op => op.id);
+  const help = (await world.finish(orbit.me.call(getHelp, { about: "notify", language: "en" }))).out.text;
+  assert.ok(offered.includes("notify.check"));
+  assert.match(help, /notify\.check/);
+  assert.deepEqual([offered.includes("notify.track-notes"), help.includes("notify.track-notes")], [false, false]);
+});
 
 test("team readers have follow controls for a project they did not create", { tags }, async t => {
   const { write, read, reader, sync } = await team(t);

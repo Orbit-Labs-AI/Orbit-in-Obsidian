@@ -334,7 +334,7 @@ Runs automatically only after a note moves or receives a file key. Keeps the exi
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person or agent; Team space |
+| Rights | Automatic only; Team space |
 | Feature | `notify.news` |
 
 #### Input
