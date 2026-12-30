@@ -411,7 +411,7 @@ const IdentityPage = component(
       }
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
-      const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const { info, rows, places } = read.value, page = pageSays(info, rows, places, id => team?.members.of(id)?.name);
       const mine = myself();
       if (mode.value === "join" && naming) return naming.draw(mine);
       if (mode.value === "members" && listing) return listing.draw(head());
@@ -438,6 +438,8 @@ const IdentityPage = component(
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
           rows.length === 1 && h(SettingItemRow, { key: "another", icon: "plus", name: W.anotherDevice, beside: info.key ? W.oneDeviceHint : W.notYetHint })),
+        page.otherDevices.length > 0 && h(SettingGroup, { key: "other-devices", name: W.otherDevices },
+          page.otherDevices.map(line => lineOf(line, info, page.leads))),
         (unconfirmed?.read() ?? []).length > 0 && h(SettingGroup, { key: "unconfirmed", name: W.unconfirmed },
           (unconfirmed?.read() ?? []).map(({ act, reason, signer }) => {
             const who = team?.members.of(act.by.person)?.name ?? act.by.person;
