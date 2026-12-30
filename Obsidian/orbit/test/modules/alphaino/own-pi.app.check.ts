@@ -135,18 +135,22 @@ const askInComment = async (words: string) => {
   await hand.press("send", t("评论", "Comment"));
 };
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById("orbit:" + id); }, id);
-const chatOpen = () => hand.until("the field of the chat", () => [...document.querySelectorAll(".orbit-composer .cm-content")].some(one => one.getClientRects().length));
+const CHAT_BOX = '.workspace-leaf-content[data-type="orbit-alphaino.chat"] .orbit-composer .cm-content';
+const chatOpen = () => hand.until("the field of the chat", (selector: string) => { const box = document.querySelector<HTMLElement>(selector); return !!box && box.getClientRects().length > 0; }, CHAT_BOX);
 const askInChat = async (words: string) => {
   await openNote();
   await command("alphaino.open");
   await chatOpen();
-  await hand.until("the chat has the caret", () => {
-    const box = [...document.querySelectorAll<HTMLElement>(".orbit-composer .cm-content")].find(one => one.getClientRects().length)!;
+  await hand.until("the chat has the caret", (selector: string) => {
+    const box = document.querySelector<HTMLElement>(selector)!;
+    box.scrollIntoView({ block: "nearest" });
     box.focus();
-    return true;
-  });
+    return document.activeElement === box;
+  }, CHAT_BOX);
   for (const one of words) await hand.type(one);
+  await hand.until("the question is typed", (selector: string, words: string) => (document.querySelector<HTMLElement>(selector)?.innerText ?? "").includes(words), CHAT_BOX, words);
   await hand.key("Enter", "Enter", 13);
+  await hand.until("the question is sent", shows, words);
 };
 const growTo = async (surface: string | null, first: string, whole: string) => {
   await hand.until("the answer begins: " + first, (surface: string | null, first: string) => (surface ? document.querySelector<HTMLElement>(surface)?.innerText ?? "" : document.body.innerText).includes(first), surface, first);
@@ -266,7 +270,11 @@ const steps: [string, () => Promise<void>][] = [
     }
     await hand.until("the stop button", (words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), t("停止", "Stop"));
     await hand.until("the question of the stopping chat", shows, MORE);
-    await pressWord("the stop button", t("停止", "Stop"));
+    for (let tries = 0; tries < 5; tries += 1) {
+      await pressWord("the stop button", t("停止", "Stop"));
+      await wait(600);
+      if ((await states()).at(-1) !== "working") break;
+    }
     await lastState("stopped");
     await until("the program goes after Stop", () => !isAlive(pid) && !existsSync(cwd));
     const lastEntry = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.innerText ?? "");
