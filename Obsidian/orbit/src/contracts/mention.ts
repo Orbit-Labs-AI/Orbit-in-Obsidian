@@ -534,7 +534,7 @@ const source = {
   reminder: maybe(shape({ entry: text(400), round: text(400) })),
 };
 export const openConvert = operation({
-  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may",
+  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may", opens: "page",
   when: { workspace: "team" },
   name: { zh: "预览提及和任务", en: "Preview a mention and task" },
   what: { zh: "查看原文和任务标题，或选一个已有任务。", en: "Review the passage and task title, or choose an existing task." },
@@ -673,7 +673,7 @@ export const convertDialog = dialog({
 });
 
 export const openMention = operation({
-  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may",
+  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may", opens: "page",
   name: { zh: "打开提及的身份", en: "Open a mentioned identity" },
   what: { zh: "在身份与设备中查看自己或这台设备上的 Agent，不发出请求。", en: "Show me or a local agent in Identity and devices without asking the agent." },
   input: shape({ target: either(toPerson, toAgent) }),
@@ -682,7 +682,7 @@ export const openMention = operation({
 export const mentionLink = way("link", openMention, { id: "mention.link" });
 
 export const showPlace = operation({
-  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may",
+  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may", opens: "page",
   name: { zh: "打开引用的段落或句子", en: "Open a referenced paragraph or sentence" },
   what: { zh: "按笔记中的原文定位，不会修改笔记。", en: "Find the quoted words without changing the note." },
   input: shape({ block: text(1024) }),

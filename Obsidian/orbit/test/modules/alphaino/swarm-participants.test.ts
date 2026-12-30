@@ -57,11 +57,17 @@ const renamed = operation({
   name: { zh: "新名字", en: "New name" }, what: { zh: "回答它读到的名字。", en: "Answers the name it read." },
   input: shape({}), output: shape({ found: text(200) }),
 });
+let pageOpened = 0;
+const openPage = operation({
+  id: "samplerest.open-page", feature: "samplerest.read", does: "read", agent: "may", opens: "page",
+  name: { zh: "打开页面", en: "Open a page" }, what: { zh: "打开一个页面。", en: "Opens a page." },
+  input: shape({}), output: shape({ opened: text(200) }),
+});
 const sampleRest: Module = {
-  of: contract({ id: "samplerest", operations: { copyLink, find, renamed } }),
+  of: contract({ id: "samplerest", operations: { copyLink, find, renamed, openPage } }),
   load: async () => ({
-    default: implement(contract({ id: "samplerest", operations: { copyLink, find, renamed } }), () => ({
-      operations: { copyLink: () => ({ copied: "link" }), find: () => ({ hits: "Notes/Other.md" }), renamed: () => ({ found: "renamed" }) },
+    default: implement(contract({ id: "samplerest", operations: { copyLink, find, renamed, openPage } }), () => ({
+      operations: { copyLink: () => ({ copied: "link" }), find: () => ({ hits: "Notes/Other.md" }), renamed: () => ({ found: "renamed" }), openPage: () => { pageOpened += 1; return { opened: "page" }; } },
     }) as never),
   }),
 };
@@ -593,11 +599,13 @@ test("the read of AlphainO calls no operation with a side effect", { tags: ["alp
     if (++turns === 1) {
       sent.bytes(piece([
         { functionCall: { name: "read", args: { operation: "samplerest.copy-link", input: { link: "https://example.test" } } } },
+        { functionCall: { name: "read", args: { operation: "samplerest.open-page", input: {} } } },
         { functionCall: { name: "read", args: { operation: "samplerest.new-name", input: {} } } },
       ]));
       return sent.end();
     }
     assert.match(sent.event.body, /not-allowed/, "the read that would write the clipboard is refused");
+    assert.doesNotMatch(sent.event.body, /"opened":"page"/, "the read that would open a page is refused");
     assert.match(sent.event.body, /renamed/, "a read without a side effect still answers");
     sent.say("Done.");
     sent.end();
@@ -605,4 +613,5 @@ test("the read of AlphainO calls no operation with a side effect", { tags: ["alp
   const sent = await lab.ask();
   await lab.ends(sent, 15_000);
   assert.deepEqual(lab.state(sent), ["answered", null]);
+  assert.equal(pageOpened, 0, "the page opener never ran");
 });

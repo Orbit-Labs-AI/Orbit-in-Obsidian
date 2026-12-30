@@ -80,6 +80,7 @@ export const openTransfer = operation({
   feature: "transfer.plugin-takeover",
   does: "read",
   agent: "may",
+  opens: "page",
   uses: [transferHost],
   name: { zh: "查看旧版插件", en: "Review legacy plugins" },
   what: { zh: "打开旧版插件接管状态与预览窗口。", en: "Opens the legacy plugin takeover status and preview dialog." },
