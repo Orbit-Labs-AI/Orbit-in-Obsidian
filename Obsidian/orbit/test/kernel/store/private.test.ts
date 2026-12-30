@@ -531,18 +531,14 @@ test("team Git private-folder refusal explains the cause and way out for each pr
     assert.ok(!error.says.en.includes("secret-detail") && !error.says.zh.includes("secret-detail"));
 
     if (next === "missing") {
-      assert.match(error.says.en, /maintainer/i);
-      assert.match(error.says.en, /Git backups/);
-      assert.match(error.says.en, /Check Git setup/);
-      assert.match(error.says.en, /Update Orbit \.gitignore rules/);
-      assert.match(error.says.en, /next sync/);
-      assert.match(error.says.en, /whole team/);
-      assert.match(error.says.zh, /维护者/);
-      assert.match(error.says.zh, /Git 备份/);
-      assert.match(error.says.zh, /核对 Git 设置/);
-      assert.match(error.says.zh, /更新 \.gitignore 中的 Orbit 规则/);
-      assert.match(error.says.zh, /下次同步/);
-      assert.match(error.says.zh, /整个团队/);
+      assert.match(error.says.en, /\.git\/info\/exclude/);
+      assert.match(error.says.en, /\.gitignore/);
+      assert.match(error.says.en, /could not add the rules/);
+      assert.doesNotMatch(error.says.en, /next sync/);
+      assert.match(error.says.zh, /\.git\/info\/exclude/);
+      assert.match(error.says.zh, /\.gitignore/);
+      assert.match(error.says.zh, /未能自动添加规则/);
+      assert.doesNotMatch(error.says.zh, /下次同步/);
       const fileError = await refused(() => orbit.store.privateFiles.write("files/photo.jpg", "picture"));
       assert.deepEqual(fileError.says, error.says);
     } else if (next === "tracked") {

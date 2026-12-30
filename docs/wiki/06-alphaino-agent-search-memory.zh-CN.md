@@ -6,7 +6,13 @@
 
 读完本章，你可以在笔记旁提问，看清什么离开这台设备、发给谁，核对回答引用的依据，撤回它做的修改，并知道它记住了什么、花了多少钱。
 
-<!-- PLATE: assistant -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: assistant -->
+<p align="center">
+  <img src="../assets/readme/plate-assistant-zh.png" alt="单人使用时的四个 AlphainO 窗口。左上：内容发给谁，写明模型、价格、地址和每月费用上限，带有“同意发送”按钮。右上：搜索“坏天气”，按意思找到没有写这几个字的笔记。左下：回答 B2 的贻贝为什么少了这么多，指出最可能是十月 26–27 日的大风，链接两篇现场记录，并说明哪些还不能下结论。右下：记忆，列出关于调查、设备和方法的简短事实。" width="100%"><br>
+  <em>AlphainO 根据你的笔记回答并注明出处；发送之前，你能看到内容发给谁、最多花多少钱。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 本章的模块
 
@@ -285,7 +291,13 @@ Agent 可查看模型、账号、用量和本地搜索状态，选择模型（`m
 
 ## 工具（`tool`）
 
-<!-- PLATE: models-tools -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: models-tools -->
+<p align="center">
+  <img src="../assets/readme/plate-models-tools-zh.png" alt="三个窗口。左边是 AlphainO 的设置：正在使用的账号“我的密钥”（Anthropic）、回答详略程度、每次回答前先读的说明，以及每月 25 美元的费用限额。右上是已接入、等待首次连接的 Claude Code 和 Codex，以及这台电脑上的 Agent 程序。右下是今天的日志，列出 AlphainO 各次运行已完成还是已停止，以及时间。" width="100%"><br>
+  <em>账号和每月限额由你决定，其他程序可以接入，日志里能看到运行过什么。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 工具把 Orbit 声明的操作开放给 AlphainO 和电脑上的外部程序（Claude Code、Codex、Pi 和脚本），保持修改成组、可见且可撤销。你在回答下的修改清单、确认卡片（**允许**／**不同意**）以及 **Agent** 设置的 **Agent 何时先问我** 和**其他程序**里见到它。
 

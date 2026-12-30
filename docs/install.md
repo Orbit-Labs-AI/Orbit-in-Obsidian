@@ -67,6 +67,14 @@ npm run build
 
 Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is. On the first start a window opens once and says where to find Orbit: **Take the first steps** opens the guide, **Start** closes the window. A small notice in the corner offers Orbit's own look with **Try it** (followed by **Undo** if you try it) and never comes back. To open the guide later, run **Open the guide** from the command palette.
 
+<!-- markdownlint-disable MD033 -->
+<!-- picture: first-window -->
+<p align="center">
+  <img src="./assets/readme/plate-first-window-en.png" alt="Orbit’s first window, on a computer at the left and on a phone at the right. It says that Orbit is ready and where to find it, and offers “Take the first steps” and “Start”." width="100%"><br>
+  <em>On the very first start on a device, this window opens once.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
+
 Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux and run **Open the board**. Create a test task, restart Obsidian and check that the task is still there. Orbit stores its records in `Orbit-Ob/` at the vault root, and your notes stay in Markdown.
 
 Among the places of Orbit, **First steps** lists what can be done first in this workspace and marks each item as done from the records, so nothing has to be ticked off. Its entry **Look around** starts the tour, which points at the main places of Orbit one after another. You can try each of them, and the tour goes on where you stopped.

@@ -4,7 +4,13 @@
 
 这份 Wiki 说明 Orbit 每个模块的作用、模块之间怎样配合、隐私与编辑权限的边界在哪里，以及 Agent 怎样调用 Orbit。Orbit in Obsidian 把所有功能作为模块放在同一个内核上：笔记仍是普通的 Markdown 文件，在此基础上提供任务、评论、审阅、决策、同步、对外导出和 Agent 支持，个人空间与团队空间共用这一个插件。
 
-<!-- PLATE: overview -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: overview -->
+<p align="center">
+  <img src="../assets/readme/plate-overview-zh.png" alt="Orbit 的三个窗口。左侧是 Obsidian 里的笔记“秋季报告 2026”，其中一句带标记；侧边栏里 AlphainO 回答说，贻贝减少最可能是十月 26–27 日的大风造成的，并链接所依据的两篇现场记录，写明哪些还不能下结论。右侧上方是报告的任务和日期，下方是这句话的评论，一问一答。" width="100%"><br>
+  <em>笔记、任务、评论和 AlphainO 都在同一个 Obsidian 仓库里，围绕同一段文字工作。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 三条入口
 
