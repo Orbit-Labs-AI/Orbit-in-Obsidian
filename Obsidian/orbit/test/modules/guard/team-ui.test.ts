@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { dialogs, settingsParts, updateSettings, type Draw, type Line, type Lines, type Of, type Setup, type Stay } from "../../../src/kernel/index.ts";
+import { dialogs, offer, Refusal, settingsParts, updateSettings, type Draw, type Line, type Lines, type Of, type Setup, type Stay } from "../../../src/kernel/index.ts";
 import { beginTeam, beginTeamDialog, copyInvite, foundTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
+import { keptVersions, type KeptVersions, type Version } from "../../../src/contracts/guard.ts";
 import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../../src/contracts/sync.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -13,11 +14,11 @@ const status: Status = { verified: true, administrator: "alice", maintains: true
     protection: { paths: ["Tools/"], allow: [], topLevel: true, gitHook: false, unproven: false }, signerState: "pinned", signingUnavailable: false,
     heldConfigCount: 0, heldConfig: [], hookStatus: "off", lastPrivateSort: null };
 
-async function open(t: TestContext, kind: "team" | "solo" = "team", device: "computer" | "phone" = "computer") {
+async function open(t: TestContext, kind: "team" | "solo" = "team", device: "computer" | "phone" = "computer", versions?: KeptVersions) {
   const world = new World(28);
   const seat = new class extends Device {
     override setup(): Setup {
-      return { ...super.setup(), workspace: { kind, name: "Studio" }, environment: { device, carrier: "git", role: "maintainer" } };
+      return { ...super.setup(), ...versions && { services: [offer(keptVersions, versions)] }, workspace: { kind, name: "Studio" }, environment: { device, carrier: "git", role: "maintainer" } };
     }
   }(world, modules.filter(m => m.of.id === "guard"), "alice");
   const orbit = await seat.open();
@@ -34,15 +35,102 @@ async function open(t: TestContext, kind: "team" | "solo" = "team", device: "com
 
 test("only teams get protection in Team settings, only solo computers get the founding dialog and only Git computers get the signer dialog", { tags: ["guard.protected-paths", "guard.maintainer-signatures", "guard.found-team"] }, async t => {
   const solo = await open(t, "solo");
-  assert.deepEqual([...solo.parts.keys(), ...solo.windows.keys()], [foundTeamDialog.id]);
+  assert.deepEqual([...solo.parts.keys(), ...solo.windows.keys()].sort(), [foundTeamDialog.id, "guard.copy-browser", "guard.kept-files"].sort());
   const soloPhone = await open(t, "solo", "phone");
-  assert.deepEqual([...soloPhone.parts.keys(), ...soloPhone.windows.keys()], []);
+  assert.deepEqual([...soloPhone.parts.keys(), ...soloPhone.windows.keys()].sort(), ["guard.copy-browser", "guard.kept-files"]);
   const phone = await open(t, "team", "phone");
   assert.equal(phone.parts.has(teamProtectionPart.id), true);
+  assert.ok(phone.parts.has("guard.kept-files") && phone.windows.has("guard.copy-browser"));
   assert.equal(phone.windows.has(signersDialog.id), false);
   const desk = await open(t);
   assert.equal(desk.windows.has(signersDialog.id), true);
   assert.equal(desk.windows.has(handOverDialog.id), true);
+});
+
+test("Maintenance opens local copies and only a confirmed preview restores the selected version", { tags: ["guard.kept-versions"] }, async t => {
+  const text = "First line\n<img src='untrusted'>\n{x} **raw**", bytes = new TextEncoder().encode(text);
+  const copies = Array.from({ length: 101 }, (_, i): Version => ({
+    id: "copy-" + i, path: i === 100 ? "Private/Old note.md" : "Notes/Log-" + i + ".md", bytes: bytes.length,
+    at: new Date(Date.UTC(2026, 1, 5, 10, 0, -i)).toISOString(), reason: "merge",
+  }));
+  const offsets: number[] = [], restored: string[] = [], seen: string[] = [];
+  const { stay, parts, windows, orbit, world } = await open(t, "solo", "phone", {
+    async keep() { assert.fail("the browser must not write to the copy store"); },
+    async list(offset) {
+      offsets.push(offset);
+      return { versions: copies.slice(offset, offset + 100), count: copies.length, used: bytes.length * copies.length, limit: 100000 };
+    },
+    async show(id, offset) {
+      seen.push(id);
+      if (id === "copy-1") throw new Refusal("missing", "not for display: temporary storage path");
+      const info = copies.find(copy => copy.id === id)!;
+      if (id === "copy-0") return { info, offset, text: null, base64: Buffer.alloc(bytes.length).toString("base64") };
+      return { info, offset, text, base64: Buffer.from(bytes).toString("base64") };
+    },
+    async restore(id) { restored.push(id); return copies.find(copy => copy.id === id)!; },
+  });
+  const row = parts.get("guard.kept-files");
+  assert.ok(row, "Maintenance must offer kept copies without the original notice");
+  let lines: readonly Line[] = [];
+  row(stay, rows => { lines = rows; });
+  const [target] = lines.flatMap(pressesOf).map(pressedId);
+  assert.equal(target, "guard.copy-browser");
+  const draw = windows.get(target);
+  assert.ok(draw);
+  const dom = domHost(), doc = dom.win.document;
+  t.after(() => dom.dispose());
+  const el = doc.createElement("div");
+  doc.body.appendChild(el);
+  let closed = false;
+  const frame = { el, host: dom.host, signal: stay.signal, input: {}, title() {}, close() { closed = true; }, pressed: (event: unknown) => event ? orbit.press() : undefined };
+  await draw(frame, stay);
+  const settle = async () => { await world.run(); dom.flushFrames(); };
+  const click = async (name: string, within: ParentNode = el) => {
+    const button = [...within.querySelectorAll("button")].find(b => b.textContent?.trim() === name || b.getAttribute("aria-label") === name);
+    assert.ok(button, name + " missing from " + el.textContent?.slice(0, 260));
+    button.click();
+    await settle();
+  };
+  await settle();
+  assert.deepEqual(offsets, []);
+  await click("Show copies");
+  assert.deepEqual(seen, []);
+  const select = async (path: string) => {
+    const file = [...el.querySelectorAll<HTMLElement>('[role="row"]')].find(item => item.textContent?.includes(path));
+    assert.ok(file, el.textContent?.slice(0, 180));
+    file.click();
+    await settle();
+  };
+  await select("Log-0.md");
+  assert.match(el.textContent ?? "", /No plain-text preview/);
+  assert.ok(!el.querySelector("pre"));
+  await click("Back to copies");
+  await select("Log-1.md");
+  assert.match(el.textContent ?? "", /no longer on this device/);
+  assert.doesNotMatch(el.textContent ?? "", /temporary storage path/);
+  await click("Older copies");
+  assert.deepEqual(offsets, [0, 100]);
+  const field = el.querySelector("input");
+  assert.ok(field);
+  field.value = "Old note";
+  field.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+  await settle();
+  await select("Old note.md");
+  assert.deepEqual(seen, ["copy-0", "copy-1", "copy-100"]);
+  assert.ok(el.querySelector("pre")?.textContent?.includes(text));
+  assert.ok(!el.querySelector("img"));
+  await click("Back to copies");
+  assert.equal(el.querySelector("input")?.value, "Old note");
+  assert.deepEqual(offsets, [0, 100]);
+  await select("Old note.md");
+  await click("Restore");
+  const confirm = doc.querySelector('[role="alertdialog"]');
+  assert.ok(confirm?.textContent?.includes("Private/Old note.md"));
+  assert.deepEqual(restored, []);
+  await click("Restore file", confirm!);
+  assert.deepEqual(restored, ["copy-100"]);
+  assert.equal(closed, true);
+  assert.deepEqual(dom.errors.map(String), []);
 });
 
 test("only the verified super administrator sees the handover, and an unknown role cannot edit paths", { tags: ["guard.hand-over-maintainers", "guard.unverified-device", "guard.protected-paths"] }, async t => {
