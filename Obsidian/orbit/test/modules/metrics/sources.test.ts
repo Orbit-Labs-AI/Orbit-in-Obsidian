@@ -53,6 +53,7 @@ test("Statistics credits a task created and finished before the team to its foun
   await world.finish(agent.call(createTask, { title: "Check the index" }));
   const initial = await taskCounts(world, first.me);
   const original = await initial.read(first.me);
+  const dates = (events: readonly Counted[]) => events.map(({ metric, at }) => `${metric} ${at}`).sort();
   assert.deepEqual(short(original), ["task.created me", "task.created me alphaino", "task.done me"]);
   await world.finish(hub.meet(solo, "git"));
   await solo.close();
@@ -65,11 +66,13 @@ test("Statistics credits a task created and finished before the team to its foun
     const { me } = await device.open();
     await world.finish(device.orbit.part("task").start());
     const source = await taskCounts(world, me);
-    assert.deepEqual(short(await source.read(me)), short(original));
+    const pending = await source.read(me);
+    assert.deepEqual(dates(pending), dates(original));
+    assert.deepEqual(pending.map(f => f.by), [null, null, null]);
     ready = true;
     const facts = await source.read(me);
     assert.deepEqual(short(facts), ["task.created lin", "task.created lin alphaino", "task.done lin"]);
-    assert.deepEqual(facts.map(f => f.at).sort(), original.map(f => f.at).sort());
+    assert.deepEqual(dates(facts), dates(original));
     await device.close();
   }
 });

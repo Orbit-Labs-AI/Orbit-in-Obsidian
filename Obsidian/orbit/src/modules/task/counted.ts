@@ -14,7 +14,7 @@ export const countedTasks = (work: Work): CountedSource => ({
       const event = did(metric, stamp, about);
       if (workspace === "solo" || event?.by?.person !== "me" || event.old || event.private) return event;
       const person = creditedPerson(stamp, { workspace, identity: work.identity });
-      return person ? { ...event, by: { ...event.by, person } } : event;
+      return { ...event, by: person ? { ...event.by, person } : null };
     };
     for (const row of look.all(tasks)) {
       found.push(activity("task.created", row.$.made, row.$));
