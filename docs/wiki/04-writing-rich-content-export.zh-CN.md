@@ -428,7 +428,7 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 <!-- picture: export -->
 <p align="center">
   <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
-  <em>预览就是导出后的样子；导出 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
+  <em>预览就是导出后的样子；导出 Markdown 时，旁边会列出哪些内容留在仓库里；导出 PDF 时，预览下方会写明它省略了什么。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
@@ -449,7 +449,7 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
     <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 Word 时，不同之处写在“选项”里。</em>
+  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 PDF 时，预览下方会写明它省略了什么；导出 Word 时，不同之处写在“选项”里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
