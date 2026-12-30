@@ -1,7 +1,12 @@
+import { openItem } from "../../contracts/detail.ts";
 import {
-  automationDialog, automations, flowBindings, flowNotices, flowRules, flowTemplates, isOn, ruleWhens, runs, skips, startOf, templateDialog, type Automation, type FlowNotice, type FlowRule, type FlowTemplate, type Run,
+  automationDialog, automations, flowBindings, flowNotices, flowRules, flowTemplates, isOn, projectApprovals, ruleWhens, runs, skips, startOf, templateDialog,
+  type Automation, type FlowBinding, type FlowNotice, type FlowRule, type FlowTemplate, type Run,
 } from "../../contracts/flow.ts";
-import type { Line, Lines, Words } from "../../kernel/index.ts";
+import { projects, type Project } from "../../contracts/project.ts";
+import type { Line, Lines, Stay, Words } from "../../kernel/index.ts";
+import { manages } from "./forms.ts";
+import { latestTemplates, stageNames, versionName } from "./gate.ts";
 
 const SHOWN = 90;
 const short = (text: string) => { const line = text.trim().replace(/\s+/g, " "); return line.length > SHOWN ? `${line.slice(0, SHOWN - 1)}…` : line; };
@@ -32,8 +37,7 @@ export function linesOf(all: readonly Automation[], me: string, ran: readonly Ru
 }
 
 const stepsSummary = (template: FlowTemplate): Words => {
-  const steps = template.stages.flat();
-  const names = steps.map(step => step.name).join(" → ");
+  const names = stageNames(template);
   return { zh: `第 ${template.version} 版 · ${names}`, en: `Version ${template.version} · ${names}` };
 };
 const ruleSummary = (rule: FlowRule): Words => {
@@ -45,20 +49,30 @@ const noticeSummary = (notice: FlowNotice): Words => {
   return { zh: `${prefix.zh}${short(notice.text)}`, en: `${prefix.en}${short(notice.text)}` };
 };
 
-export function templateLines(templates: readonly FlowTemplate[], bindings: readonly { readonly project: string; readonly template: string; readonly version: number }[]): readonly Line[] {
-  const latest = new Map<string, number>();
-  for (const template of templates) latest.set(template.template, Math.max(latest.get(template.template) ?? 0, template.version));
-  const used = templates.filter(template => latest.get(template.template) === template.version);
+function templateLines(stay: Stay, templates: readonly FlowTemplate[], bindings: readonly FlowBinding[], rows: readonly Project[]): readonly Line[] {
+  const latest = latestTemplates(templates), editing = manages(stay);
+  const bound = new Map(bindings.map(one => [one.project, one]));
+  const used = new Set(bindings.map(one => one.template));
   return [
     {
       kind: "row", id: "flow.templates", name: { zh: "流程模板", en: "Flow templates" },
       what: { zh: "模板列出有名称的步骤、批准人数与职责分离；已绑定的项目保持原版本，新项目用当前版本。", en: "Templates name their steps, approvals and separation of duties; bound projects keep their version and new projects take the current one." },
-      control: { words: { zh: "新建", en: "New" }, act: { opens: templateDialog, input: {}, name: { zh: "新建流程模板", en: "New flow template" } } },
+      ...editing && { control: { words: { zh: "新建", en: "New" }, act: { opens: templateDialog, input: {}, name: { zh: "新建流程模板", en: "New flow template" } } } },
     },
-    ...used.map((template): Line => ({
+    ...latest.map((template): Line => ({
       kind: "item", id: template.template, name: { zh: template.name, en: template.name }, beside: stepsSummary(template),
-      ...bindings.some(binding => binding.template === template.template) ? {} : { waits: true as const },
+      ...!used.has(template.template) && { waits: true },
+      ...editing && { acts: [{ opens: templateDialog, input: { kept: template.kept }, name: { zh: "编辑模板", en: "Edit template" }, icon: "pencil" }] },
     })),
+    ...rows.flatMap((row): Line[] => {
+      const binding = bound.get(row.key);
+      if (!binding && (!latest.length || !manages(stay, row))) return [];
+      return [{
+        kind: "item", id: row.key, name: { zh: row.name, en: row.name },
+        beside: binding ? versionName(stay, binding) : { zh: "未绑定流程", en: "No flow yet" },
+        acts: [{ by: openItem, input: { item: row.key, at: projectApprovals.id }, name: { zh: "项目审批", en: "Project approvals" }, icon: "workflow" }],
+      }];
+    }),
   ];
 }
 
@@ -77,11 +91,12 @@ export function ruleLines(rules: readonly FlowRule[], notices: readonly FlowNoti
 }
 
 export const drawPage: Lines = (stay, show) => {
-  let all: readonly Automation[] = [], ran: readonly Run[] = [], templates: readonly FlowTemplate[] = [], bindings: readonly { readonly project: string; readonly template: string; readonly version: number }[] = [], rules: readonly FlowRule[] = [], notices: readonly FlowNotice[] = [];
+  let all: readonly Automation[] = [], ran: readonly Run[] = [], templates: readonly FlowTemplate[] = [], bindings: readonly FlowBinding[] = [], rows: readonly Project[] = [], rules: readonly FlowRule[] = [], notices: readonly FlowNotice[] = [];
   const tell = () => show([
-    ...linesOf(all, stay.me, ran), ...templateLines(templates, bindings), ...ruleLines(rules, notices),
+    ...linesOf(all, stay.me, ran), ...templateLines(stay, templates, bindings, rows), ...ruleLines(rules, notices),
   ]);
   const stops = [
+    stay.rights(tell), stay.live(projects, { where: row => !row.archived }, active => { rows = active; tell(); }),
     stay.live(automations, {}, rows => { all = rows; tell(); }), stay.live(runs, {}, rows => { ran = rows; tell(); }),
     stay.live(flowTemplates, {}, rows => { templates = rows; tell(); }), stay.live(flowBindings, {}, rows => { bindings = rows; tell(); }),
     stay.live(flowRules, {}, rows => { rules = rows; tell(); }), stay.live(flowNotices, {}, rows => { notices = rows; tell(); }),

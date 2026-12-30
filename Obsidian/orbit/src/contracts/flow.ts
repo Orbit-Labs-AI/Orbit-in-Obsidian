@@ -6,6 +6,7 @@ import type { AnyCollection, FieldOf, KeyOf, Stamp } from "../kernel/index.ts";
 import { accessModule, recordAccess, recordRule } from "./access.ts";
 import { agentModule, BUILT_IN, consents, createRequest, requests, type Agreed } from "./agent.ts";
 import { decisions } from "./decision.ts";
+import { parts } from "./detail.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { asks, type NewRequest } from "./mention.ts";
 import { projects } from "./project.ts";
@@ -257,7 +258,7 @@ export interface GateReviewFact { readonly key: string; readonly project: string
 export interface GateDecisionFact { readonly key: string; readonly project: string | null; readonly concluded: boolean; readonly people: readonly string[]; readonly at: string }
 export interface GateActionFact { readonly action: string; readonly project: string; readonly step: string; readonly kind: "approve" | "send-back"; readonly person: string; readonly round: number; readonly at: string; readonly note: string | null }
 export interface GateExceptionFact { readonly exception: string; readonly project: string; readonly kind: FlowGuardKind; readonly reason: string; readonly expiresAt: string; readonly grantedBy: string; readonly step: string | null; readonly followUp: string }
-export interface GateTemplateFact { readonly template: string; readonly version: number; readonly guards: readonly FlowGuardKind[]; readonly stages: readonly (readonly FlowStep[])[]; readonly emergency: string | null }
+export interface GateTemplateFact { readonly template: string; readonly name?: string; readonly version: number; readonly guards: readonly FlowGuardKind[]; readonly stages: readonly (readonly FlowStep[])[]; readonly emergency: string | null }
 export interface GateFacts {
   readonly kind: FlowGuardKind; readonly project: string; readonly now: number; readonly doers: readonly string[];
   readonly template: GateTemplateFact; readonly actions: readonly GateActionFact[]; readonly exceptions: readonly GateExceptionFact[];
@@ -295,10 +296,13 @@ const sentenceOf = (state: Omit<GateState, "sentence">, templateName: string): W
   const sent = missing.some(step => step.sentBack);
   const expired = state.expired ? { en: " An earlier exception expired; ", zh: "此前的豁免已到期；" } : { en: "", zh: "" };
   return {
-    en: `${expired.en}“${templateName}” blocks this: ${steps.join(" and ")}${sent ? " (sent back; approvals start again)" : ""}. Open the project’s gate to approve, or let the named emergency member grant an exception.`,
-    zh: `${expired.zh}“${templateName}”阻止了这一步：${zhSteps.join("；")}${sent ? "（已退回，需要重新批准）" : ""}。请到项目关口批准，或由模板指定的紧急负责人签发豁免。`,
+    en: `${expired.en}“${templateName}” blocks this: ${steps.join(" and ")}${sent ? " (sent back; approvals start again)" : ""}. Open Project approvals to see the next step.`,
+    zh: `${expired.zh}“${templateName}”阻止了这一步：${zhSteps.join("；")}${sent ? "（已退回，需要重新批准）" : ""}。请打开“项目审批”查看下一步。`,
   };
 };
+
+export const permitsException = (template: Pick<GateTemplateFact, "stages">): boolean =>
+  !template.stages.flat().some(step => step.humanOnly === true || step.by !== "approval");
 
 export function evaluateGate(facts: GateFacts): GateState {
   const { template, kind, project, now } = facts;
@@ -308,7 +312,7 @@ export function evaluateGate(facts: GateFacts): GateState {
   const exceptions = facts.exceptions.filter(one => one.project === project && one.kind === kind)
     .toSorted((a, b) => a.expiresAt < b.expiresAt ? -1 : a.expiresAt > b.expiresAt ? 1 : a.exception < b.exception ? -1 : 1);
   const expired = exceptions.some(one => Date.parse(one.expiresAt) <= now);
-  const waivable = !template.stages.flat().some(step => step.humanOnly === true || step.by !== "approval");
+  const waivable = permitsException(template);
   const active = waivable ? ([...exceptions].reverse().find(one => Date.parse(one.expiresAt) > now && !!template.emergency && one.grantedBy === template.emergency && conflicts.length === 0) ?? null) : null;
   const byStep = new Map<string, GateActionFact[]>();
   for (const action of actions) {
@@ -348,7 +352,7 @@ export function evaluateGate(facts: GateFacts): GateState {
   const waived: GateWaiver | null = !allSatisfied && active ? { reason: active.reason, expiresAt: active.expiresAt, grantedBy: active.grantedBy, followUp: active.followUp } : null;
   const status: GateState["status"] = allSatisfied ? "satisfied" : active ? "waived" : "blocked";
   const base = { status, kind, project, template: template.template, version: template.version, stages, missing, waived, expired, conflicts } as const;
-  return { ...base, sentence: sentenceOf(base, template.template) };
+  return { ...base, sentence: sentenceOf(base, template.name ?? template.template) };
 }
 
 export interface GateLook extends Pick<LookLike, "get" | "all" | "wrote"> {}
@@ -461,7 +465,7 @@ export function gateStateOf(look: GateLook, project: Key<"project">, kind: FlowG
   }
   return evaluateGate({
     kind, project: String(project), now, doers: [...doers], actions, exceptions, reviews: projectReviews, decisions: projectDecisions, conflicts: [...new Set(conflicts)],
-    template: { template: row.template, version: row.version, guards: row.guards, stages: row.stages, emergency: row.emergency ?? null },
+    template: { template: row.template, name: row.name, version: row.version, guards: row.guards, stages: row.stages, emergency: row.emergency ?? null },
   });
 }
 
@@ -586,8 +590,11 @@ export const automationDialog = dialog({
 });
 export const templateDialog = dialog({
   id: "flow.template-dialog", feature: "flow.template", main: saveTemplate, name: { zh: "流程模板", en: "Flow template" }, icon: "workflow", size: "medium",
-  input: shape({}),
+  input: shape({ kept: maybe(key("flow-template", flowTemplates.name)) }),
 });
+export const projectApprovals = give(parts, { id: "flow.project", feature: "flow.gate", data: {
+  on: ["project"], name: { zh: "项目审批", en: "Project approvals" }, place: "folded", order: 180, as: "own",
+} });
 export const automationsPart = settingsPart({ id: "flow.page", feature: "flow.automation", at: "agents/starting", name: { zh: "自动化与流程", en: "Automations and flows" }, icon: "zap" });
 
 const ownRestore = (before: { readonly $: { readonly made: { readonly by?: { readonly person?: string } } } }, by: { readonly restores: boolean; readonly agent?: unknown; readonly person: string }): boolean =>
@@ -653,7 +660,7 @@ export const flowModule = contract({
       if (change.is === "change") return recordAccess(change.field === "disabled" && change.new != null);
       return recordAccess(ownRestore(change.before, by));
     }, [projects]),
-    templateDialog,
+    templateDialog, projectApprovals,
     recordRule(flowTemplates, (change, by) => {
       if (change.is === "create") return recordAccess(by.maintains && !by.agent);
       return recordAccess(by.maintains && !by.agent && ownRestore(change.before, by));

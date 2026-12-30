@@ -9,7 +9,7 @@ test("the project page says in one sentence what the gate is missing and who can
   const at = await open({ team: true, person: "ada" });
   at.orbit.setRole("maintainer");
   const { template } = (await at.call(saveTemplate, {
-    template: "ship", name: "Ship gate", guards: ["task-done"],
+    template: "ship", name: "Ship gate", guards: ["task-done", "project-close", "note-publish"],
     stages: [[{ id: "s1", name: "Sign-off", by: "approval", approvers: ["ada", "bob"], need: 1, separation: true, humanOnly: false }]],
   })).out;
   const project = (await at.call(createProject, { name: "Gated" })).out.project as ProjectKey;
@@ -19,6 +19,8 @@ test("the project page says in one sentence what the gate is missing and who can
   const blocked = now(page).lines.find(line => line.words.en.includes("blocks this"));
   assert.ok(blocked, JSON.stringify(now(page).lines));
   assert.equal(blocked.tone, "warn");
+  assert.match(blocked.words.en, /Ship gate/u);
+  assert.equal(now(page).lines.filter(line => line.words.en.includes("blocks this")).length, 1);
   assert.match(blocked.words.en, /bob can approve/u);
   const bob = at.orbit.as({ person: "bob" }, "window");
   await at.world.finish(bob.call(approveStep, { project, step: "s1" }, { press: at.orbit.press() }));
