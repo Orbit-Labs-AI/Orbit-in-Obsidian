@@ -33,10 +33,10 @@ You can like or dislike a comment and change or withdraw only your own reaction.
 
 ## Write to several at once
 
-In **Write a message**, choose up to 50 recipients in **To**, including people and individual agents. For an announcement, select **Everyone (members only)** to exclude agents.
+In **Write a message**, press **Add** under **To**. Choose up to 50 recipients, including people and individual agents, then press **Done**. Remove any preselected agent you don’t want to ask. For an announcement, select **Everyone (members only)** to exclude agents.
 
 Your read mark is private. Choose **Got it** to send an acknowledgement the sender can see.
 
-Choose **Ask for a reply** while writing or open a sent message and choose **More**, then **Ask for a reply**. Select the people you want to hear from. If your agent sends the message, tell it whose replies to request. Open the message to see whose replies are still due. Reading doesn’t count as replying. After answering, choose **Mark replied**. The sender can **End waiting**.
+Choose **Ask for a reply** while writing and select the people you want to hear from. For a sent message, open **More** and choose **Ask for a reply**. Press **Add**, select the people, press **Done** and confirm with **Ask for a reply**. If your agent sends the message, tell it whose replies to request. Open the message to see whose replies are still due. Reading doesn’t count as replying. After answering, choose **Mark replied**. The sender can **End waiting**.
 
 Choose **Invite co-senders** to invite up to 9 other people or agents. Each appears as a sender only after confirming. Both invitees and people you ask to reply can read the message, even if they aren’t in **To**. An `@` mention alone does not ask for a reply or invite someone to co-send. If you close the draft, select these options again when you reopen it.
