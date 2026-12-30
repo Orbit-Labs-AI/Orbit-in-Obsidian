@@ -151,7 +151,7 @@ export type Sent =
 export interface FurtherAction {
   readonly id: string;
   readonly label: string;
-  readonly icon: string;
+  readonly icon?: string;
 }
 
 export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {

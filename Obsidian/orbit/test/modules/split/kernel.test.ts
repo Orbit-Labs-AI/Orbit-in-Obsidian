@@ -71,6 +71,28 @@ test("status, path inspection and signals agree on the current sections", { tags
   await world.finish(orbit.me.call(toggleUnified, { unified: false }));
 });
 
+test("path inspection explains the effective property, inherited folder, rule scope and default in Chinese", { tags: ["split.inspect-path"] }, async () => {
+  const { world, orbit } = await openSplit({ host: {
+    noteMeta: path => path === "Notes/plan.md" ? { frontmatter: { WorkSpace: "agent" }, tags: [] } : null,
+  } });
+  const reason = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out.summary;
+  assert.match(await reason("Notes/plan.md"), /(?=.*Agent 分区)(?=.*WorkSpace)(?=.*agent)/);
+  assert.match(await reason("Notes"), /(?=.*人工分区)(?=.*默认)/);
+  assert.match(await reason("Orbit/state.jsonl"), /(?=.*Agent 分区)(?=.*Orbit)(?=.*记录)/);
+  assert.match(await reason(".hidden"), /(?=.*隐藏)(?=.*默认)/);
+  const longPath = "Drafts/" + "field-trip/".repeat(34) + "checklist.md";
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [
+    { pattern: "/" + longPath, target: "agent", negated: false, foldersOnly: false },
+    { pattern: "/Drafts", target: "agent", negated: false, foldersOnly: true },
+  ] }));
+  assert.ok((await reason(longPath)).includes("/" + longPath), "a valid rule still fits with its explanation");
+  assert.match(await reason("Drafts"), /(?=.*仓库)(?=.*规则)(?=.*\/Drafts)/);
+  assert.match(await reason("Drafts/idea.md"), /(?=.*Agent 分区)(?=.*继承)(?=.*Drafts)/);
+  await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "human", scope: "device" }));
+  assert.match(await reason("Drafts/idea.md"), /(?=.*人工分区)(?=.*本机)(?=.*指定)/);
+  await world.finish(orbit.close());
+});
+
 test("section switching, kind marking, outermost batching, refusals, device undo, and concurrent undo honesty", { tags: ["split.move-section", "split.mark-logs-and-agent-notes", "split.batch-actions", "split.section-history"] }, async () => {
   const { world, orbit } = await openSplit();
 

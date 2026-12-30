@@ -17,7 +17,17 @@ The sequence is fixed: creating a task starts one request per rule. AlphainO rea
 
 Private tasks, undoing a change, and tasks made by an agent or another automation don’t start a request. Each rule can start at most 20 requests in 24 hours. A request that can’t start within a day is skipped.
 
-A project can also carry a flow template: named steps that run one after another or side by side, with a set number of approvals and separation of duties, so whoever did the work cannot approve it. A used template keeps its version; later changes count for new projects or when a project explicitly upgrades. With a template bound, finishing a task, closing the project or publishing a note waits at a gate that says in one sentence what is missing and who can approve it. Templates with steps only a person may approve, or steps decided by a review or a decision, cannot be waived by an exception.
+### Set up project approvals
+
+In **Automations and flows**, choose **New** beside **Flow templates**. Name each step and choose what counts: a direct approval, an approved review or a concluded decision. **Add stage** puts work in sequence. **Add parallel step** requires a different person for each approval in the same stage.
+
+Open **Project approvals** from the list or the project itself. Choose a template and press **Use template**. Editing the template leaves this project on its current version until you choose to upgrade.
+
+For a direct approval, eligible people can select **Approve** or **Send back**. Sending a step back restarts approvals in that stage and the stages after it. If the template lets you grant an exception, choose **Emergency exception**, select a guarded action and enter a reason and an expiry. Orbit creates a follow-up task. An exception cannot override a review, a decision, a step marked **Never allow an exception** or an open conflict.
+
+### Post a project message
+
+Choose **New message rule** beside **Automatic rules**. Pick a project and an event, enter a title and message, then choose **Create rule**. Each event posts one message. You can also set a reminder. It never approves a step.
 
 ## Keep a yes for yourself
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { stopRequest } from "../../../src/contracts/agent.ts";
 import { openItem, openNote } from "../../../src/contracts/detail.ts";
 import { waiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
@@ -9,7 +9,7 @@ import {
   type Change, type Plan, type Proposal, type Step, type Steps,
 } from "../../../src/contracts/tool.ts";
 import {
-  agentEntry, contract, day, flag, implement, key, maybe, offer, one, operation, shape, text, whole,
+  agentEntry, contract, day, flag, implement, key, maybe, offer, one, operation, shape, text, undo, whole,
   type AnyOperation, type Context, type Draw, type Item, type Json, type Key, type Module, type Of, type Speaker, type Type,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -20,7 +20,7 @@ import {
 } from "../../../src/modules/tool/view/words.ts";
 import { drawAskSteps } from "../../../src/modules/tool/view/shared.ts";
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
-import { add, deskModule, notes, rename, stamp, words as kw } from "../../kernel/review/desk.ts";
+import { add, deskModule, notes, rename, stamp, start, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -559,6 +559,102 @@ test("below-answer shows folded changes, rewrite mark, item links, and Take back
   } finally {
     desk.dispose();
   }
+});
+
+async function answerWithEdits(t: TestContext) {
+  const desk = await openDesk();
+  t.after(async () => { desk.dispose(); await desk.device.close(); });
+  const { me, world, orbit } = desk;
+  const first = await desk.makeNote("Morning");
+  const second = await desk.makeNote("Evening");
+  const on = "request:history";
+  const result = await world.finish(desk.entry.run({
+    run: desk.actor(), key: "edit", on,
+    steps: [first, second].map(id => {
+      const note = me.get(notes, id)!;
+      return { operation: rename.id, input: { id, title: note.title + " trip" }, expect: [note.$.revision] };
+    }),
+  }, new AbortController().signal));
+  assert.equal(result.state, "done");
+  const plan = result.plan;
+  const act = me.get(plans, plan)!.steps[0]!.act!;
+  const undoAll = () => world.finish(me.call(undoSteps, { plan }, { press: orbit.press() }));
+  const refresh = async () => {
+    await desk.pass();
+    await settle(desk.dom.flushFrames);
+  };
+  const history = async () => {
+    const act = me.get(notes, first)!.$.last.act;
+    await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+    await refresh();
+  };
+  const { el, close } = desk.mountBelow(on);
+  t.after(close);
+  await refresh();
+  el.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
+  await settle(desk.dom.flushFrames);
+  return { ...desk, first, second, plan, act, undoAll, history, refresh, el };
+}
+
+test("an open answer stops saying taken back when a person redoes one edit in history", { tags: ["alphaino.undo-run", "tool.changes"] }, async t => {
+  const d = await answerWithEdits(t);
+  const { el } = d;
+  findButton(el, "Take back all 2")!.click();
+  await d.refresh();
+  assert.match(el.textContent!, /2 changes taken back/);
+  const saved = d.me.get(plans, d.plan)!.$.revision;
+  const dialog = d.mountDialog(d.plan);
+  t.after(dialog.close);
+  await d.makeNote("Unrelated");
+  await d.refresh();
+  assert.match(el.textContent!, /Took back all 2 changes/);
+  await d.history();
+  assert.equal(d.me.get(plans, d.plan)!.$.revision, saved);
+  assert.equal(d.me.get(notes, d.first)?.title, "Morning trip");
+  assert.equal(d.me.get(notes, d.second)?.title, "Evening");
+  assert.doesNotMatch(el.textContent!, /2 changes taken back|Bring all 2 back|Took back all 2/);
+  assert.match(el.textContent!, /1 of 2 changes made/);
+  assert.equal(el.textContent!.match(/Taken back/g)?.length, 1);
+  assert.ok(findButton(el, "Take back this change"));
+  assert.ok(findButton(dialog.el, "Take back this change"));
+
+  await d.history();
+  assert.ok(findButton(el, "Bring all 2 back"));
+  assert.doesNotMatch(el.textContent!, /Took back all 2/);
+  (d.dom.host.language as { value: "zh" | "en" }).value = "zh";
+  await d.history();
+  assert.match(el.textContent!, /已完成 1 \/ 2 项修改/);
+  findButton(el, "撤销这项修改")!.click();
+  await d.refresh();
+  assert.equal(d.me.get(notes, d.first)?.title, "Morning");
+  assert.match(el.textContent!, /已撤销这项修改。/);
+  assert.ok(findButton(el, "重新做回这 2 项"));
+});
+
+test("an open answer counts only the remaining edit after another device undoes the first", { tags: ["alphaino.undo-run", "tool.changes"] }, async t => {
+  const d = await answerWithEdits(t);
+  const other = await start([], "bea", d.world);
+  t.after(() => other.device.close());
+  const carry = async (from: Device, to: Device) => {
+    for (const file of from.disk.names("log/")) to.disk.put(file, from.disk.peek(file)!);
+    await d.refresh();
+  };
+  const { el } = d;
+  assert.ok(findButton(el, "Take back all 2"));
+  await carry(d.device, other.device);
+  assert.equal(other.me.get(notes, d.first)?.title, "Morning trip");
+  const undoOne = await d.world.finish(other.me.call(undo, { act: d.act }, { press: other.orbit.press() }));
+  assert.equal(undoOne.out.undone, 1);
+  await carry(other.device, d.device);
+  assert.equal(d.me.get(notes, d.first)?.title, "Morning");
+  assert.equal(d.me.get(plans, d.plan)!.steps[0]?.state, "done");
+  const before = el.textContent!;
+  assert.deepEqual((await d.undoAll()).out, { back: 1, stayed: [] });
+  assert.deepEqual((await d.undoAll()).out, { back: 0, stayed: [] });
+  assert.equal(d.me.get(notes, d.second)?.title, "Evening");
+  assert.doesNotMatch(before, /Take back all 2/);
+  assert.match(before, /1 of 2 changes made/);
+  assert.match(before, /Take back this change/);
 });
 
 test("waiting source publishes kind decide with next expiry and opens planDialog via tool.open-plan", { tags: ["agent.approval"] }, async () => {
