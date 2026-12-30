@@ -72,6 +72,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 #### Comments, messages, decisions and reviews
 
 - Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- On phones, the Comment button for selected text stays fully on screen.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - The recipient picker no longer suggests a teammate or an agent based on an unverified message byline.
