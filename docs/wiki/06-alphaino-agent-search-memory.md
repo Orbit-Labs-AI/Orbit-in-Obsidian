@@ -32,8 +32,6 @@ Use **Features** in settings to switch modules off. Dependent modules stop too. 
 
 Why did the mussel count fall? Use [Search](#search-search) to find the field logs. In a private chat, select the passage in the autumn report and attach the logs you want AlphainO to compare. [Context](#context-context) checks the sources you chose and may add relevant [memories](#memory-memory). Drafting the question does not call the model.
 
-Before sending, check the agent, model, thinking level, account and destination above **Send**. If consent is missing, use **Set up** beside the request. [Approving a model](#models-model) saves permission. You still need to send the question.
-
 Before sending, check the agent, model, thinking level, paying account and destination above **Send**. If consent is missing, choose **Set up** beside the request or **Read and decide** in Agents settings. [Approving a model](#models-model) saves permission. You still need to send the question. [Models](#models-model) reserves the highest estimated cost against your monthly limit before sending.
 
 Open **What was read** to check the answer against the logs before you use it. [Logs and state](#logs-and-state-logs) shows what happened during that run. For an estimate across runs, open **This month’s usage** in the model settings.
@@ -155,7 +153,7 @@ Agents can inspect and stop runs or subtasks, read held answers and split your a
 | Disconnect an outside program and stop its current answer | `agent.disconnect-program` |
 | Classify a change or format attribution for an update | `agent.credit-activity`, `agent.describe-attribution` |
 
-Alone, only you and your devices ask your agents; other people’s names aren’t shown. **What agents may do** controls when local agents with tools can make reversible changes without asking. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including zero, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
+Alone, only you and your devices ask your agents; other people’s names aren’t shown. **What agents may do** controls when local agents with tools can make reversible changes without asking. Votes, approvals and conclusions stay with people. In a team, **Requests from teammates** controls device trust for replies in shared comments; at the daily limit, including 0, each request waits for **Allow once** or **Decline**. On a phone, AlphainO runs locally, computer programs appear via [Remote requests](#remote-requests-delivery), and Swarm can use AlphainO locally or ask your computer. See the [Agent reference](../reference/agent.md).
 
 ## Models (`model`)
 
