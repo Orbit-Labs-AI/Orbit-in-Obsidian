@@ -37,6 +37,14 @@
     min-block-size: 44px;
   }
 
+  .orbit-search .orbit-list-line:not(:hover, :focus-within) .orbit-list-under:has(> .orbit-list-after) {
+    display: flex;
+  }
+
+  .orbit-search .orbit-list-line:not(:hover, :focus-within) .orbit-list-under:has(> .orbit-list-after) > :not(.orbit-list-after) {
+    display: none;
+  }
+
   .orbit-search-excerpt {
     display: inline;
     color: var(--orbit-ink);

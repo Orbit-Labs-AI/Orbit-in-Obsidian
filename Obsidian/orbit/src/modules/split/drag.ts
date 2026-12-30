@@ -202,7 +202,7 @@ function decideDrop(engine: SplitEngine, actor: Stay, paneId: PaneId, place: Lis
 
   const toMove = paths.filter(path => folded(parentOf(path)) !== folded(target));
   if (!toMove.length && !cross) {
-    return refuse({ zh: "项目已在此文件夹中。", en: "Already in this folder." }, true);
+    return refuse({ zh: "已经在这个文件夹中。", en: "Already in this folder." }, true);
   }
 
   if (toMove.length) {
