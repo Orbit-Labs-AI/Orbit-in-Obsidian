@@ -35,7 +35,7 @@ The plugin `orbit` replaces the ten Team plugins (`0.1.0-dev.20` to `0.1.0-dev.2
 
 Old decisions and their votes are not taken over; their files stay where they are and can still be read. The release notes list [what else needs your attention](release-notes/0.1.0-dev.24.md#coming-from-dev23-or-personal-0012), and [Come from an earlier Orbit](guide/earlier.md) explains what comes along and what each message means.
 
-If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only after `y`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
+If the installer finds the vault of a team, it asks `Install anyway? [y/N]`, also on a dry run, and goes on only if you answer `y` or `yes`. With `--yes` or `-Yes` it cannot ask and stops, unless `--team-vault` or `-TeamVault` is given as well. Only a maintainer should say yes or use this option.
 
 ### What happens to records
 
@@ -81,7 +81,7 @@ Check the list, then run it again without `--dry-run` or `-DryRun`. It deletes t
 
 Uninstalling leaves the API keys in Obsidian's secret storage, and the device identity and private work that Orbit keeps outside the vault. To delete these as well:
 
-1. Before you uninstall, open **Agents** → **Model and accounts**, press **Remove** on every account and confirm. If a key can't be deleted, press **Try removing again** until the account is gone. In the same way, press **Disconnect** for GitHub and for every program under **Other programs**. If you used a key elsewhere too, revoke it on the website of the provider.
-2. If you signed in to a subscription with Pi, run the logout command that Orbit shows for the profile. The sign-in lies in your home folder, in a folder whose name begins with `.orbit-pi-`.
+1. Before you uninstall, open **Agents** → **Model and accounts** in Orbit's settings, press **Remove** on every account and confirm. If a key can't be deleted, press **Try removing again** until the account is gone. Then press **Disconnect** on the page **GitHub**, and for every program under **Agents** → **Advanced settings** → **Other programs**. If you used a key elsewhere too, revoke it on the website of the provider.
+2. If you signed in to a subscription with Pi, open **Other agent programs** in the same place and run the logout command that is shown there in a terminal. It belongs to the profile in use; for another one, press **Select and check** first. The sign-ins lie in your home folder, in folders whose names begin with `.orbit-pi-`. After signing out you can delete these folders.
 3. After uninstalling, delete `.obsidian/plugins/orbit/` with the settings, and `Orbit-Ob/` if you don't need the tasks, comments and decisions any more. If the vault was only for testing, delete it as a whole.
 4. Device identity, drafts and private work outside the vault lie in the database `orbit:profile` (IndexedDB) of Obsidian. Deleting it removes them for every vault that you open with this Obsidian.

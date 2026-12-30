@@ -80,12 +80,25 @@ npm run build
 
 ## 在 iPhone 与 iPad 上安装
 
-这个版本还没有人在真正的 iPhone 或 iPad 上试过。请先在电脑上把它装进一个个人测试仓库，再从下面两种办法里选一种传过去。
+这个版本还没有人在真正的 iPhone 或 iPad 上试过。请先在电脑上把 Orbit 装进一个个人测试仓库，再手动把插件复制过去；如果你的 Obsidian Sync 套餐允许这么大的文件，也可以让它传送。团队空间需要 Git，不能这样使用。
 
-- Obsidian Sync：把电脑上的仓库连接到一个单独的测试用远程仓库，再在 iPhone 或 iPad 上新建本地仓库，连接同一个远程仓库。两台设备都要在“设置 → 同步”里打开“已安装的社区插件”和“已启用的社区插件列表”，还要打开“同步所有其他文件类型”，Orbit 的记录才会过去。等同步完成。这种办法只用于个人仓库，团队空间要用 Git。
-- iCloud 云盘：在 iPhone 或 iPad 的 Obsidian 里，把 `Orbit Test` 建在 iCloud 云盘。再在 Mac 的访达里，把插件文件夹复制到 `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`，按 `Cmd+Shift+.` 可以显示隐藏文件夹。等三个文件都传完。
+### 手动复制插件
 
-然后在设备上打开仓库，在“设置 → 第三方插件”里允许使用第三方插件，刷新列表，启用 Orbit in Obsidian。
+1. 在 iPhone 或 iPad 的 Obsidian 里新建 `Orbit Test`，选择存放在 iCloud。
+2. 在登录了同一个 iCloud 账号的 Mac 上，用访达打开 `iCloud Drive/Obsidian/Orbit Test/`，按 `Cmd+Shift+.` 显示隐藏文件夹。把电脑上那个仓库里的 `.obsidian/plugins/orbit/` 文件夹复制到这里的同一位置。
+3. 等 `main.js`、`manifest.json` 和 `styles.css` 都传到设备上。
+
+### 让 Obsidian Sync 传送插件
+
+`main.js` 将近 9 MB。Obsidian Sync 的标准套餐（Standard）不传送超过 5 MB 的文件，所以插件传不过去；Plus 套餐可以传送 200 MB 以内的文件（[Obsidian 的套餐说明](https://help.obsidian.md/sync/plans)）。
+
+1. 把电脑上的仓库连接到一个单独的测试用远程仓库，再在 iPhone 或 iPad 上新建本地仓库，连接同一个远程仓库。
+2. 在两台设备的“设置 → 同步”里打开“第三方插件启用情况”“已安装的第三方插件”和“同步所有其他类型文件”。最后一项传送 Orbit 的任务和评论，任何套餐都能用；如果插件是手动复制的，而笔记由 Obsidian Sync 传送，也要打开它。
+3. 等同步完成。
+
+### 启用插件
+
+在设备上打开仓库，在“设置 → 第三方插件”里允许使用第三方插件，刷新列表，启用 Orbit in Obsidian。
 
 ## 装好以后
 
