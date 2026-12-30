@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { signal, type Signal } from "@preact/signals";
-import type { Stay } from "../../../src/kernel/index.ts";
+import { openCompose } from "../../../src/contracts/compose.ts";
+import { offer, type Of, type Stay } from "../../../src/kernel/index.ts";
 import type { Journal } from "../../../src/modules/compose/journal.ts";
 import type { Picked } from "../../../src/modules/compose/menu.ts";
 import { windowFor } from "../../../src/modules/compose/window.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { MoveDesk, old } from "./desk.ts";
 
 const texts: Record<string, string> = {
   "Plans/Long.md": "# Long\n\n" + Array.from({ length: 30 }, (_, i) => `## Part ${i + 1}\n\nThe words of part ${i + 1}.\n`).join("\n"),
@@ -40,6 +42,31 @@ async function open(t: TestContext, input: object, language: "en" | "zh", picked
   dom.flushFrames();
   return { el, title: () => title };
 }
+
+test("with nothing to move, show or split the reason is said and no dialog opens", { tags: ["compose.choose"] }, async t => {
+  const opened: string[] = [];
+  let caret: number | null = null;
+  const ui = {
+    whenAttached: () => () => {}, note: signal(null), notes: { picked: () => null, caret: () => caret }, stay: () => desk.orbit.me,
+    open: async (_: unknown, input: Of<typeof openCompose.input>) => { opened.push(input.as); },
+  } as unknown as Screens;
+  class Shown extends MoveDesk {
+    override setup() { const base = super.setup(); return { ...base, services: [...base.services!, offer(screens, ui)] }; }
+  }
+  const desk = await new Shown().begin({ [old]: "First words.\n\n\nLast words.\n" });
+  t.after(() => desk.close());
+  const ask = (as: Of<typeof openCompose.input>["as"]) => desk.finish(desk.orbit.me.call(openCompose, { as, path: old }));
+  for (const at of [null, 13]) {
+    caret = at;
+    await assert.rejects(ask("move"), { code: "empty", message: /put the cursor in the paragraph/ });
+    await assert.rejects(ask("show"), { code: "empty" });
+  }
+  await assert.rejects(ask("split"), { code: "no-headings", message: /no headings/ });
+  assert.deepEqual(opened, []);
+  caret = 2;
+  for (const as of ["move", "show", "join"] as const) await ask(as);
+  assert.deepEqual(opened, ["move", "show", "join"]);
+});
 
 test("the split dialog names the number of chosen sections in its one act", { tags: ["compose.choose"] }, async t => {
   for (const [language, words] of [["en", "Split into 30 notes"], ["zh", "拆成 30 篇笔记"]] as const) {

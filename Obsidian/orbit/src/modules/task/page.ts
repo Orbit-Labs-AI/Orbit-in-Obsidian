@@ -21,7 +21,7 @@ import { rankKey } from "../../shared/rank.ts";
 import { holidayWarning, previewRepeat } from "../../shared/days/repeat.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
-import { stampProof } from "./proof.ts";
+import { isCredited } from "../../shared/record-credit.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { report } from "./read.ts";
@@ -342,8 +342,8 @@ export class Source {
     };
     if (!index.rows.has(key)) {
       const by = authorOf(row.$.last), at = writtenAt(row.$.last), day = at ? { day: localDay(at) as Day } : undefined;
-      const proven = stampProof(row.$.last, { workspace: stay.workspace.kind, private: Boolean(row.$.private), identity: this.#identity ?? this.work.identity }).state === "proven";
-      const who = proven && by && (by.agent || !solo || this.named(row.$.last).otherDevice) ? this.authorText(row.$.last) : undefined;
+      const credited = isCredited(row.$.last, { workspace: stay.workspace.kind, private: row.$.private, identity: this.#identity ?? this.work.identity });
+      const who = credited && by && (by.agent || !solo || this.named(row.$.last).otherDevice) ? this.authorText(row.$.last) : undefined;
       const line: Line = day
         ? { words: who ? says.deletedBy : !solo ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
         : { words: who ? says.deletedByNoDay : !solo ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };

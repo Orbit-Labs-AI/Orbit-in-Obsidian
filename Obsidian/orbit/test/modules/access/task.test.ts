@@ -7,7 +7,7 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { resolveConflict, undo } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { helper, taskModules } from "../task/fixture.ts";
+import { helper, proven, taskModules } from "../task/fixture.ts";
 import { home } from "./home.ts";
 
 test("a deleted task home permits detaching and archiving but cannot open a locked destination", { tags: ["access.task-guards"] }, async t => {
@@ -82,7 +82,7 @@ for (const [source, target] of [["me", "me"], ["local:mac", "local:phone"], ["lo
 }
 
 test("the verified device role covers its person, never another actor using the same kernel", { tags: ["access.admin-work"] }, async () => {
-  const world = new World(), device = new Device(world, taskModules, "gh-keeper");
+  const world = new World(), device = new Device(world, [...taskModules, proven("gh-keeper")], "gh-keeper");
   device.setup = () => ({ person: device.person, workspace: { kind: "team", name: "Press" } });
   const orbit = await device.open();
   const author = orbit.as({ person: "gh-ann" }, "window"), other = orbit.as({ person: "gh-bo" }, "window");

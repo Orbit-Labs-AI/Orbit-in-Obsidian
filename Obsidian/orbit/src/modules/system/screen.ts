@@ -54,9 +54,9 @@ function describe(row: DiagnosticRow, stay: Stay, id: number) {
 }
 
 export function showLog(screen: Screen, stay: Stay, log: DeviceLog) {
-  mount(screen, stay, ({ life }) => {
+  mount(screen, stay, ({ life, ground }) => {
     const search = state(""), report = copy(screen, stay, life), entries = state<ReturnType<typeof describe>[]>([]);
-    const find = findBar({ label: ["搜索本机日志", "Search the device log"], value: search, life });
+    const find = findBar({ label: ["搜索本机日志", "Search the device log"], value: search, life, ground });
     life.own(log.watch(() => { entries.value = log.recent().map((row, i) => describe(row, stay, i)); }));
     return () => {
       const query = search.value.trim().toLowerCase();

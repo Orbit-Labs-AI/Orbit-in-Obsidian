@@ -6,7 +6,7 @@ import { Refusal, type By, type Context, type Look, type May, type Name } from "
 import { authorOf } from "../../shared/author.ts";
 import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
-import { proofWho } from "./proof.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
 

@@ -5,10 +5,12 @@ import type { Module, Operation, Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Clock } from "../decision/fixture.ts";
+import { proven } from "../task/fixture.ts";
 
 export async function workspace(t: TestContext, more: Module[] = [], solo = false) {
   const world = new Clock(29);
-  const device = new Device(world, [...modules.filter(m => ["access", "anchor", "comment", "detail", "document", "editor", "project", "task"].includes(m.of.id)), ...more], solo ? "me" : "ann");
+  const person = solo ? "me" : "ann", seat = solo || more.some(m => m.of.id === "identity") ? [] : [proven(person)];
+  const device = new Device(world, [...modules.filter(m => ["access", "anchor", "comment", "detail", "document", "editor", "project", "task"].includes(m.of.id)), ...more, ...seat], person);
   const setup = device.setup.bind(device);
   if (!solo) device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Press" } });
   await device.open();

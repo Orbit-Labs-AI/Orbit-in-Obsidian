@@ -11,14 +11,14 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device } from "../../kit/world/world.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
 import { hands } from "../decision/fixture.ts";
-import { anchor, detail, editor, module as task, project } from "../task/fixture.ts";
+import { anchor, detail, editor, module as task, project, proven } from "../task/fixture.ts";
 
 const day = 86_400_000;
 const ask = "Check the printing notes for the new task.";
 const flow = { of: flowModule, load: () => import("../../../src/modules/flow/index.ts") };
 
 async function enabled() {
-  const tool = hands(), desk = new Desk({ more: [editor, detail, project, anchor, task, flow, tool.module] });
+  const tool = hands(), desk = new Desk({ more: [editor, detail, project, anchor, task, flow, tool.module, proven("ada")] });
   const { world, device, program } = desk, advance = world.run.bind(world);
   world.run = (until = world.now + 2_000) => advance(until);
   world.now += day / 2;

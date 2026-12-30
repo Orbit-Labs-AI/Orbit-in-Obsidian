@@ -16,17 +16,17 @@ const events = {
 
 function heading(view: PageView, entry: Entry): Child {
   const { source, at } = entry, stamp = view.page.stampForAct(entry.act), proof = stamp ? view.proofOfStamp(stamp) : null;
-  const proven = !proof || proof.state === "proven", by = proven ? entry.by : null;
+  const credited = !stamp || view.credits(stamp), by = credited ? entry.by : null;
   const mark = proof ? h(ProofMark, { key: "proof", proof, mode: "badge", onInspect: (key: KeyText) => view.inspectDevice(key) }) : null;
   const withMark = (line: Child): Child => mark ? [line, mark] : line;
   if (source === "import") {
     if (!by && !at) return withMark(sentence(["从旧版导入，没有原作者和时间的记录。", "Imported from an earlier version. The original author and time are unknown."], {}, "side"));
     if (!by) return withMark(sentence(["从旧版导入，原记录时间为{when}。", "Imported from an earlier version, dated {when}."], { when: momentOf(at!) }, "side"));
-    const written: Words = stamp ? view.authorName(stamp) : view.authorName(by);
+    const written = view.authorName(by);
     if (!at) return withMark(sentence(["从旧版导入，原作者是{who}。", "Imported from an earlier version, written by {who}."], { who: written }, "side"));
     return withMark(sentence(["从旧版导入，{who}写于{when}。", "Imported from an earlier version, written by {who} at {when}."], { who: written, when: momentOf(at) }, "side"));
   }
-  const who: Words = stamp && proven ? view.authorName(stamp) : by ? view.authorName(by)
+  const who: Words = stamp && credited ? view.authorName(stamp) : by ? view.authorName(by)
     : view.workspace !== "solo" ? ["未知作者", "Unknown author"]
     : source === "here" ? ["这台设备", "This device"] : ["你的另一台设备", "Your other device"];
   return withMark(sentence(events[entry.what], { who, when: at ? momentOf(at) : ["时间不详", "an unknown time"] }, "side"));

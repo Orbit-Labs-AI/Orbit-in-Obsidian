@@ -43,7 +43,7 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
   if (field === "askedBy") {
     const value = says.askedBy(board, item), proof = board.proofOf(item)
     if (!needsUnprovenSign(proof)) return value && sentence(value, {})
-    return sentence(["{value} {sign}", "{value} {sign}"], { value: value ?? noneOf(board, "askedBy"), sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) })
+    return sentence(["{value}{sign}", "{value}{sign}"], { value: value ?? noneOf(board, "askedBy"), sign: h(ProofMark, { key: "proof", proof, mode: "icon" }) })
   }
   const value = field === "due" ? dueOf(item, board.today.value, dense).said : field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
   /** Nothing points at a word there, so an empty one is left out instead of waiting unseen; it can be set in the task. */

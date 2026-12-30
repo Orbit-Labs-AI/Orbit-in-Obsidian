@@ -150,7 +150,7 @@ const CATALOG: readonly Entry[] = [
   },
   {
     id: "dialog/compose", owner: "content", covers: ["contract:compose.window"],
-    open: host => host.call("compose.open", { as: "move", path: DEEP_PATH }),
+    open: async host => { await host.openDeep(); await host.call("compose.open", { as: "move", path: DEEP_PATH }); },
   },
   {
     id: "dialog/template", owner: "content", covers: ["contract:template.use"],

@@ -19,7 +19,8 @@ import { statusSign } from "../../../src/contracts/layout.ts";
 import { screens, state } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { ActiveWorld as World, Device } from "../../kit/world/world.ts";
-import { Device as Member, taskModules, only } from "../task/fixture.ts";
+import { proofStandIn } from "../../../src/shared/record-proof.ts";
+import { Device as Member, taskModules, only, proofSeat } from "../task/fixture.ts";
 
 const calendar = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
 const decision = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
@@ -75,7 +76,7 @@ test("a source that can't be read is named, and the others stay", { tags: ["cale
 
 test("the owner of a task moves it, its start only goes along where it would stand behind the new day, and nothing moves that changed meanwhile", { tags: ["calendar.move"] }, async () => {
   const { world, orbit, call, task, week, on } = await desk(new Device(new World(7), [...taskModules, calendar]));
-  const key = await task("Read the proofs", { due: on(5), start: on(2) }), source = datedTasks(new Work(orbit.me as never));
+  const key = await task("Read the proofs", { due: on(5), start: on(2) }), source = datedTasks(new Work({ ...orbit.me, defer: () => {} } as never));
   const [before] = (await week()).entries, send = sends(orbit.me, () => orbit.press());
   const change = (one: Listed, to: Day) => {
     const move = moveOf(source, one, to, orbit.me);
@@ -335,4 +336,29 @@ test("on a phone the two legacy commands lead to My reminders without a desktop 
   await world.run();
   assert.ok(statuses && !statuses.includes("calendar.reminders"));
   assert.deepEqual(commands, ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"]);
+});
+
+test("in a team, a watched reminder list reads again when identity arrives late and the status bar follows", { tags: ["calendar.due"] }, async () => {
+  const world = new World(82), hub = new Hub(world);
+  let release!: () => void;
+  const gate = new Promise<void>(done => { release = done; });
+  const seat = proofSeat("gh-alice", proofStandIn("proven"), new Map(), () => gate);
+  const alice = new Member(world, [...taskModules, calendar, seat], "gh-alice");
+  const setup = alice.setup();
+  alice.setup = () => ({ ...setup, environment: { device: "computer" } });
+  const bob = new Member(world, [...taskModules, calendar], "gh-bob");
+  const settled = async () => { for (let i = 0; i < 150; i++) await world.run(world.now + 1); };
+  await desk(alice);
+  const right = await desk(bob);
+  await right.task("Read the map", { due: right.on(1), assignees: [{ to: "person", person: "gh-alice" }] });
+  for (const device of [bob, alice]) await world.finish(hub.meet(device, "git"));
+  await settled();
+  const words = watchCount(alice), shown: number[] = [];
+  const stop = alice.orbit.me.answer(listReminders, {}, ({ reminders }) => shown.push(reminders.length));
+  await settled();
+  assert.deepEqual([shown.at(-1), words()], [0, ""]);
+  release();
+  await settled();
+  assert.deepEqual([shown.at(-1), words()], [1, unreadWords(1)]);
+  stop();
 });

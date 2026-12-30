@@ -3,7 +3,7 @@ import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import { digest, Refusal, type Eye, type Tx } from "../../kernel/index.ts";
 import { nextRepeat, repeatKey } from "../../shared/days/repeat.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { proofWho } from "./proof.ts";
+import { proofWho } from "../../shared/record-credit.ts";
 import { rights, stored } from "./rights.ts";
 import { changed, need, type Work } from "./work.ts";
 

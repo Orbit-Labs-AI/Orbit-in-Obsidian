@@ -1,13 +1,21 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { ProofReason, RecordProof, Wrote } from "../../src/contracts/identity.ts";
-import { creditsProof, isCredited, isCreditedTo, proofOf, proofWho, recordProofOf, recordStamps } from "../../src/shared/record-credit.ts";
+import { changeStamp, creditsProof, isCredited, isCreditedTo, proofOf, proofWho, recordProofOf, recordStamps } from "../../src/shared/record-credit.ts";
 import { needsUnprovenSign, proofStandIn } from "../../src/shared/record-proof.ts";
 
 const made: Wrote = { act: "w1.1", by: { person: "ada" }, device: "mac", key: "K" };
 const imported: Wrote = { ...made, act: "w1.2", old: { from: "dev.23", place: "board" } };
 const saying = (state: RecordProof["state"], why?: ProofReason, person?: string | null) => ({ proof: proofStandIn({ state, ...why && { why }, ...person !== undefined && { person } }) });
 const team = (identity: { readonly proof?: ((wrote: Wrote) => RecordProof) | undefined } | null) => ({ workspace: "team" as const, identity });
+
+test("a change brought over speaks for its earlier author, and the person who brought it answers for the import", () => {
+  strictEqual(changeStamp(made, undefined), made);
+  const old = { from: "dev23", place: "old.md", by: { person: "bob" } };
+  deepStrictEqual(changeStamp(made, old), { ...made, device: null, by: { person: "bob" }, old: { ...old, broughtBy: { person: "ada" } } });
+  deepStrictEqual(changeStamp(made, { ...old, made: { by: { person: "dan" } } }).by, { person: "dan" });
+  deepStrictEqual(changeStamp(made, { ...old, made: {} }).by, undefined);
+});
 
 test("a team credits what is proven and what a proven import brought over, and nothing else", () => {
   strictEqual(isCredited(made, team(saying("proven"))), true);

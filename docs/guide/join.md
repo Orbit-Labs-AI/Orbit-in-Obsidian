@@ -22,6 +22,8 @@ If this device was removed elsewhere, or if a restored backup leaves older devic
 
 If this device loses its key, choosing your earlier name links only the bylines on your past work. It doesn’t restore access, private records or drafts. Ask a teammate to compare the new device code before trusting this device again.
 
+Comments, messages and tasks carry the signature of the device that wrote them. A small shield beside one means that Orbit could not confirm which device that was; in an open thread it also says **Unproven**. The words are kept, but they don't count as that member's own. If a teammate wrote on a device that you haven't confirmed yet, open the entry, press **Show the device**, compare the codes and press **Confirm as their device**: the shield goes. If nobody knows the device, ask before you act on what it says.
+
 ## What the others see of you
 
 In AlphainO, choose **New team chat** to start a conversation under your name. **Send to team chat** shares the question and the complete reply from your local AlphainO. Other members can read the exchange, but only you can continue the chat or resolve conflicting copies after syncing. Retrying the same send on another device does not duplicate the question. Shared text can remain in Git history.

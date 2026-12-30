@@ -70,19 +70,9 @@
     min-inline-size: 4em;
   }
 
-  /* Beside the name the name gives way first, with its ellipsis; a state stands whole and what the row belongs to only after the name is cut. */
-  .orbit-list-name > .orbit-list-words {
-    flex: 0 99999 auto;
-    min-inline-size: 0;
-  }
-
-  .orbit-list-name > .orbit-list-after {
-    flex: 0 0 auto;
-  }
-
-  .orbit-list-name > .orbit-list-belongs {
-    flex: 0 1 auto;
-    min-inline-size: 4em;
+  /* A state beside the name stands whole; the name gives way for it, with its ellipsis. */
+  .orbit-list-name > .orbit-list-after:has(.orbit-state-mark):not(:has([data-state="waiting"])) {
+    flex: none;
   }
 
   .orbit-list-name > .orbit-list-after:has(.orbit-state-mark[data-state="waiting"]) {
