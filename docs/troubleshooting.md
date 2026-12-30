@@ -53,9 +53,9 @@ If imported entries carry the wrong name, run **Open identity and devices** and 
 
 Run **Open identity and devices**; on a phone, open **Identity and devices** in Orbit's settings.
 
-- A device waits to be confirmed. Compare the code on both devices. Press **It’s mine** for a device of your own, and **Confirm as their device** for somebody else's only when that person has shown or told you the same code. Press **Not mine** if the codes differ. Until then its notes and records are kept, and only its requests to agents wait.
+- A device waits to be confirmed. Compare the comparison code on both devices. Press **It’s mine** for a device of your own, and **Confirm as their device** for somebody else's only when that person has shown or told you the same code. Press **Not mine** if the codes differ. Until then its notes and records are kept, and only its requests to agents wait.
 - An agent on another computer isn't listed or doesn't answer. Both devices have to have confirmed each other, the agent has to be on, and somebody has to have pressed **Allow requests** in its row under **Agents here** on the computer where it runs. Check with **Show the state of sync** that both computers are in step.
-- The device says “Paused for other devices”. It was removed elsewhere, or restored from an old backup. If it is really the one you use now, press **Confirm this device**. A device under **Removed** comes back only with **Start anew**, and then gets a new code that the others have to confirm. What it wrote before stays **Unproven**: this version has no button yet to confirm the former device as yours.
+- The device says “Paused for other devices”. It was removed on another device, or an old backup was put back. If it is still yours, press **Confirm this device**; agents that are off then stay off until you allow them again. A device that has removed it lets it in again only after **Start anew**, which gives it a new code that the others have to confirm. What it wrote before stays **Unproven**: this version has no button yet to confirm the former device as yours.
 - A removed device still gets answers. Under **Removed**, Orbit names the devices that still let it in. Open Orbit there, so that they learn of it.
 - Orbit asks who uses this device. The local storage of Obsidian was cleared. You can read shared records while you decide. Your earlier name links your past work to you again, but private records, keys and drafts don't come back.
 - `@Pi`, Claude Code or Codex doesn't work on a phone. These programs run on a computer. Ask from there, or ask the agent of your computer.
@@ -85,7 +85,7 @@ This happens with Obsidian Sync when it carries Markdown files only.
 
 ## Git sync stops or holds files
 
-Open **Sync** in Orbit's settings on the computer. It names the reason, and **Files that aren't in step** shows one for each file.
+On the computer, run **Show the state of sync** from the command palette. The page names the reason, and **Files that aren't in step** shows one for each file.
 
 | Reason | What to do |
 | --- | --- |
@@ -119,13 +119,13 @@ Git for Windows changes line endings unless told otherwise. The files on the dis
 | What you see | What to do |
 | --- | --- |
 | Obsidian's own PDF window opens | Turn on **Replace built-in PDF export** under **Writing and export**, or choose **Export…** in the menu of the note |
-| The export stops because something is private or can't be checked | Take the private note or attachment out. For Markdown, look at what goes along and press **Leave them out** if text of other notes is included |
+| The export stops because something is private or can't be checked | In a vault that you share with others, private notes are not exported; take the private note or attachment out. For Markdown, look at what goes along and press **Leave them out** if text of other notes is included |
 | A warning about links to other notes | A link that opens in Obsidian contains the name of your vault and the path of the note. Press **Keep the text only**, or choose another form under **Options** |
 | Chinese, Japanese or Korean characters look wrong on Windows or Linux | Choose a font under **Chinese, Japanese, Korean** |
 | A table or a line of code is cut off | Turn on **Shrink wide tables and formulas** or **Wrap long lines of code**, or choose **Landscape** |
 | The PDF looks different from the note | This is intended. Turn on **Print styles of the theme** if you want the look of your theme |
 
-On a phone or tablet, a PDF needs Obsidian `1.16` or later, contains one note, and has no headers, footers or bookmarks. Word and Markdown files are saved in the top folder of the vault; a file of the same name is never replaced.
+On a phone or tablet, a PDF needs Obsidian `1.16` or later, contains one note, and has no headers, footers or bookmarks. Word and Markdown files are saved in the top folder of the vault, and the copy of a private note in a private folder; a file of the same name is never replaced.
 
 ## Narrow windows and phones
 

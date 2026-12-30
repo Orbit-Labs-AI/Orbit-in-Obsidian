@@ -147,7 +147,7 @@ Nothing is lost while a change waits; Orbit keeps it on the computer where it wa
 
 | What waits | What has to happen |
 | --- | --- |
-| The requests of a new device to agents; its entries carry the sign **Unproven** | Somebody compares the code and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
+| The requests of a new device to agents; its entries carry the sign **Unproven** | Somebody compares the comparison code on both sides and confirms the device ([Have your device confirmed](guide/join.md#have-your-device-confirmed)) |
 | A change in a folder where you may not edit | The person in charge allows it; **Ask to edit** creates a task for them ([When you may not edit](guide/together.md#when-you-may-not-edit)) |
 | Two versions of the same passage | You choose; the other version is kept for 30 days ([Choose between two versions](guide/two-versions.md#choose-between-two-versions)) |
 | Many deletions at once, in either direction | A person looks at the list and restores or confirms them ([When many files are gone](guide/two-versions.md#when-many-files-are-gone-or-a-note-is-empty)) |
