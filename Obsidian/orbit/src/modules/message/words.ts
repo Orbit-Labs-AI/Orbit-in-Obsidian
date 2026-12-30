@@ -35,6 +35,7 @@ export const words = {
   askedNames: ["请 {who} 回复", "Ask {who} to reply"],
   invitedNames: ["邀请 {who} 共同发送", "Invite {who} to co-send"],
   pickReplies: ["请谁回复", "Who should reply?"],
+  nobodyToAsk: ["没有其他成员可以请。", "There is nobody else to ask."],
   waitingOnPeople: ["等待回复：{who}", "Waiting for reply: {who}"],
   askingYouToReply: ["正在等待你的回复", "Waiting for your reply"],
   markReplied: ["标为已回复", "Mark replied"],

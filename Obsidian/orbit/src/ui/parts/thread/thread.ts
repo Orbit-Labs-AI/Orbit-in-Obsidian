@@ -222,6 +222,7 @@ export const Thread = component({
   let stream: HTMLElement | null = null;
   let composerFocusHandle: (() => void) | null = null;
   let pendingFocus: "reopen" | "composer" | null = null, focusEntry: string | undefined;
+  let held: { readonly element: HTMLElement; readonly entry: string } | null = null;
 
   const rows = long(ui, derived(() => props.value.entries.map(entry => entry.id)), {
     guess: state(96),
@@ -242,6 +243,7 @@ export const Thread = component({
       if (rootRef.current?.contains(event.target as Node)) return;
       opening = following = false;
       focusEntry = undefined;
+      held = null;
       rows.release();
     };
     watching.on(page, "focusin", outside, { capture: true });
@@ -339,6 +341,10 @@ export const Thread = component({
     const root = rootRef.current;
     if (!root) return;
     const doc = root.ownerDocument;
+    if (held && !held.element.isConnected) {
+      if (doc.activeElement === doc.body) focusEntry ??= held.entry;
+      held = null;
+    }
     if (status === "resolved" && (pendingFocus === "reopen" || prevStatus !== "resolved" && doc.activeElement === doc.body)) {
       pendingFocus = null;
       (root.querySelector<HTMLElement>("[data-reopen] button") ?? root.querySelector<HTMLElement>(".orbit-thread-resolved-toggle"))?.focus();
@@ -413,12 +419,17 @@ export const Thread = component({
   const onFocusIn = (event: FocusEvent) => {
     const element = event.target as HTMLElement;
     const entry = element.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+    held = entry ? { element, entry } : null;
     if (!entry || entry === focusEntry || !element.matches(":focus-visible")) return;
     opening = false;
     following = entry === props.peek().entries.at(-1)?.id;
     rows.go(rows.index(entry));
     if (element.dataset.entry !== entry) rows.reveal(element);
   };
+
+  /** An act that is gone after its press, such as a reaction given or withdrawn, leaves the keyboard with its entry. */
+  const onFocusOut = (event: FocusEvent) => { if (event.relatedTarget) held = null; };
+  const onPointerDown = () => { held = null; releaseHold(); };
 
   const onKeyDown = (event: KeyboardEvent) => {
     releaseHold();
@@ -476,6 +487,19 @@ export const Thread = component({
     const expanded = Boolean(openBodies.value[id]), activeBody = fold && !expanded ? fold : entry.body;
     const authorId = author ? elementId(`by-${id}`) : undefined, stepsId = steps && elementId(`steps-${id}`);
     const reactionLabel = (r: ThreadReaction) => elementId(`reaction-${id}-${r.id}`);
+    const headed = Boolean(author) && !plain, given = reactions?.length ? createElement("span", part("reactions"),
+      reactions.map(r => createElement("button", {
+        ...part("reaction", { mine: Boolean(r.mine) }),
+        key: r.id,
+        type: "button",
+        "aria-labelledby": r.label && reactionLabel(r),
+        "aria-pressed": Boolean(r.mine),
+        "aria-description": r.label && ([r.count, r.title].filter(value => value !== undefined).join(" · ") || undefined),
+        title: r.title ?? (r.label && say(r.label)),
+        disabled: !r.onToggle,
+        onClick: r.onToggle && run(r.onToggle),
+      }, r.mark, r.count)),
+      reactions.map(r => r.label && unseen(reactionLabel(r), say(r.label)))) : null;
     return createElement("div", {
       ...part("item", { away: away !== null, first: id === entries[0]?.id }),
       style: { insetBlockStart: away === null ? null : `${away}px` },
@@ -505,6 +529,7 @@ export const Thread = component({
       streaming
         ? span("writing", say("writing"))
         : entry.at !== undefined && span("time", createElement(Time, { at: entry.at })),
+      given,
       drawEntryActions(actions)),
     entry.anchor && createElement("button", {
       ...part("quote"),
@@ -534,19 +559,7 @@ export const Thread = component({
       Boolean(fold) && foldButton(openBodies, id, expanded)),
     plain ? drawEntryActions(actions, id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(actions),
     entry.block && createElement("div", part("entry-block"), entry.block),
-    (entry.notes || Boolean(reactions?.length)) && createElement("div", part("reactions"),
-      reactions?.map(r => createElement("button", {
-        ...part("reaction", { mine: Boolean(r.mine) }),
-        key: r.id,
-        type: "button",
-        "aria-labelledby": r.label && reactionLabel(r),
-        "aria-pressed": Boolean(r.mine),
-        "aria-description": r.label && ([r.count, r.title].filter(value => value !== undefined).join(" · ") || undefined),
-        title: r.title ?? (r.label && say(r.label)),
-        disabled: !r.onToggle,
-        onClick: r.onToggle && run(r.onToggle),
-      }, r.mark, r.count)),
-      reactions?.map(r => r.label && unseen(reactionLabel(r), say(r.label))), entry.notes)));
+    (entry.notes || !headed && given) && createElement("div", part("notes"), !headed && given, entry.notes)));
   };
 
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
@@ -581,7 +594,7 @@ export const Thread = component({
       const active = rows.body.current?.ownerDocument.activeElement?.closest<HTMLElement>("[data-entry]");
       const focused = active && rows.body.current?.contains(active) ? rows.index(active.dataset.entry!) : -1;
       return createElement("div", {
-        ...part("stream"), id: elementId("stream"), ref: rows.body, role: "feed", "aria-labelledby": elementId("label"), onFocusIn,
+        ...part("stream"), id: elementId("stream"), ref: rows.body, role: "feed", "aria-labelledby": elementId("label"), onFocusIn, onFocusOut,
       },
         spacer(rows.above, above),
       entries.length === 0
@@ -599,7 +612,7 @@ export const Thread = component({
     const open = status === "resolved" && resolvedOpen.value;
     const region = {
       ...part(undefined, { status, look, open, pointed: passages.length > 0 }), ref: rootRef, role: "region", "aria-labelledby": elementId("label"),
-      onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
+      onKeyDown, onPointerDown, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
     };
     const name = unseen(elementId("label"), say(label));
     if (status === "resolved") {
