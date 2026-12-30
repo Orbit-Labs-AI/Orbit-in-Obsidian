@@ -138,6 +138,8 @@ The split view is the file list of Orbit. It stacks Obsidian's own file lists in
 
 Every file belongs to one of two sections, **Human section** or **Agent section**, and the panes and the sidebar use the same assignment. The commands **Put this file into the Agent file section** and **Put this file into the Human file section** change it without moving the file. Several selected items change in one step, which can be undone. Agent logs and Agent notes stay collapsed in the Human panes until **Show or hide Agent logs** or **Show or hide Agent notes** reveals them, for a pane or for a folder.
 
+Choose **Why this section?** in the Orbit menu of a file or folder to see the section and the reason that applies to this item. The explanation distinguishes a choice or rule on this device from one for the entire vault. It leaves the item and the rules unchanged.
+
 Rules decide the rest. **Device section rules** sends what matches to the Agent section, or with `!` in front to the Human section, and `AGENTS.md` is the rule a new device starts with. **Where file section moves save** decides whether a change becomes a vault rule that every device follows or stays on this device; a path that is not confirmed as shareable stays on this device in any case. Files that begin with a dot go to the Agent section at first, because programs write most of them, and they are listed only on request and only on a computer.
 
 ### Panes, moves and history
