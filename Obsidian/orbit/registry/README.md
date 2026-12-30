@@ -16,6 +16,14 @@ This folder holds the repository-owned data for `npm run check:registry`:
 
 Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
 
+## Finding the code behind a feature
+
+Run `node Obsidian/orbit/scripts/registry.ts --show` from the repository root. A feature’s `items` come from its declared operations and other contract entries, including contribution points, contributions and event handlers, or from `registry/tools.jsonl`. A test tag records evidence, not the implementation.
+
+If the same declaration also serves a different feature, list its reference on that feature’s row under `refs`, for example `["command:inbox.open", "command:activity.open", "command:notify.send-test"]`. Each reference must identify exactly one declared item. A label or a setting for another feature does not describe the code behind a control.
+
+When no declaration names the feature, set `code` on its row in `features.ts`. Use the file and its actual symbol, for example `src/modules/export/pdf/page-layout.ts#buildPageRuleCss`. Point to a function, initialized binding, class or method, or default export in `src/` or `scripts/`. In `src/contracts/`, use `code` only for exported implementations, not labels or operation and setting descriptions. For a layout defined entirely in a stylesheet, give its exact selector after `#`. The check rejects an unlinked row and a missing or renamed target. It does not prove that the chosen code implements the feature; check that against the behavior test.
+
 ## Platform coverage (`platforms`)
 
 Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
