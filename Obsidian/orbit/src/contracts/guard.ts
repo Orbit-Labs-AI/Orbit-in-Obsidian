@@ -303,11 +303,11 @@ export const guardModule = contract({
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     beginTeamDialog,
-    copyBrowser,
-    settingsPart({ id: "guard.kept-files", feature: "guard.kept-versions", name: copyBrowser.name, icon: copyBrowser.icon }),
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    copyBrowser,
     foundTeamDialog,
     handOverDialog,
+    settingsPart({ id: "guard.kept-files", feature: "guard.kept-versions", name: copyBrowser.name, icon: copyBrowser.icon }),
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
