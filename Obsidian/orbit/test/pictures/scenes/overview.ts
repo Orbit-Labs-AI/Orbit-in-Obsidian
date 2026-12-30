@@ -2,7 +2,7 @@ import { CHAT, VIEW, type Stage } from "../kit.ts";
 import { alone, answer, asks, passages, paths, TODAY, work } from "../story.ts";
 import { GAP, INNER } from "../plates.ts";
 
-const SIDE = 450, MAIN = INNER - SIDE - GAP;
+const SIDE = 480, MAIN = INNER - SIDE - GAP;
 
 export default async function overview(stage: Stage): Promise<void> {
   const at = paths(stage.language), tell = stage.say.bind(stage);
