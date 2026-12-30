@@ -6,9 +6,12 @@ export interface Author {
 }
 
 export interface Stamped {
+  readonly act?: string | undefined;
   readonly by?: Author | undefined;
   readonly at?: string | undefined;
   readonly device?: string | null | undefined;
+  readonly key?: string | undefined;
+  readonly group?: string | undefined;
   readonly old?: unknown;
 }
 
@@ -19,7 +22,10 @@ export type AuthorRef = {
   readonly agent?: string | { readonly id: string; readonly program?: string; readonly model?: string; readonly session?: string } | null | undefined;
   readonly program?: string | null | undefined;
   readonly model?: string | null | undefined;
+  readonly act?: string | undefined;
   readonly device?: string | null | undefined;
+  readonly key?: string | undefined;
+  readonly group?: string | undefined;
   readonly old?: unknown;
 };
 
@@ -31,6 +37,7 @@ export interface AuthorIdentity {
   readonly localAgents?: IdentityReads["localAgents"];
   readonly places?: IdentityReads["places"];
   readonly mine?: IdentityReads["mine"];
+  readonly proof?: IdentityReads["proof"];
 }
 
 export interface AuthorContext {
@@ -196,7 +203,7 @@ const normalizeInput = (
     const hasDevice = input.device !== undefined;
     const device = input.device ?? null;
     const old = input.old;
-    const stamp: Stamped = { by, device, ...(old !== undefined ? { old } : {}) };
+    const stamp: Stamped = { by, device, ...(input.act !== undefined ? { act: input.act } : {}), ...(input.key !== undefined ? { key: input.key } : {}), ...(input.group !== undefined ? { group: input.group } : {}), ...(old !== undefined ? { old } : {}) };
     return { by, device, old, hasDevice, stamp };
   }
   const by = authorOf(input);
@@ -217,7 +224,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   const rawIds = [by.person, device, context.me, thisDeviceId];
   const effectiveDevice = hasDevice ? device : !isOld && by.person === context.me ? thisDeviceId : null;
   const line = identity
-    ? identity.byline({ by, device: effectiveDevice, ...(old !== undefined ? { old } : {}) })
+    ? identity.byline({ by, device: effectiveDevice, ...(stamp.act !== undefined ? { act: stamp.act } : {}), ...(stamp.key !== undefined ? { key: stamp.key } : {}), ...(stamp.group !== undefined ? { group: stamp.group } : {}), ...(old !== undefined ? { old } : {}) })
     : null;
 
   let mine = false;

@@ -169,14 +169,14 @@ export function names(entries: Iterable<Entry>, wrote: Wrote, list: List, me: Me
  * What a view calls whoever wrote this, in this order: a device confirmed here, his own word, the words in his ID. A name that is
  * proven here isn't lent to another device that claims it. This only names him: `person` stays what this device has confirmed.
  */
-export function inTeam(line: Byline, { by, device, old }: Written, me: Me, of: (id: PersonId) => Member | null, claiming: (name: string) => string): Byline {
+export function inTeam(line: Byline, { act, by, device, old }: Written, me: Me, of: (id: PersonId) => Member | null, claiming: (name: string) => string): Byline {
   if (!by || line.you || line.agent?.mine) return line;
   const member = of(line.person ?? by.person), sure = line.sure === "open" ? "named" : line.sure;
   if (!member) {
     const words = line.sure === "open" ? wordsOf(by.person) : "";
     return words ? { ...line, name: words, sure } : line;
   }
-  const { name, hue } = member, stranger = line.person === null && !old && device !== null && device !== me.device;
+  const { name, hue } = member, stranger = line.person === null && !old && (device !== null || act !== undefined);
   if (member.stands === "disputed" || stranger && member.stands === "confirmed") return { ...line, name: claiming(name), sure };
   if (member.me) return { ...line, you: !line.agent, name, person: me.person, agent: line.agent && { ...line.agent, mine: true }, sure };
   return { ...line, name: name || line.name, hue, sure };
