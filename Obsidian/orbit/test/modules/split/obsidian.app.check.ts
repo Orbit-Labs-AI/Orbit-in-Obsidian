@@ -11,6 +11,7 @@ const { part: scenario, shots } = appCheckArgs(appParts);
 const FOLDERS = { Stations: "map-pin", Species: "bird", Rings: "scan-barcode", Weather: "cloud-sun", Volunteers: "users", Reports: "folder", Photos: "folder", Maps: "folder" };
 const longName = "Field recordings from the estuary — observations and equipment for the next survey.md";
 const seedFiles: Record<string, string> = {
+  ...scenario === "manager" && { "Notes/2026-12-30-brief.md": "# Later brief\n" },
   ...scenario === "menus" && { [longName]: "---\nworkspace: agent\n---\n# Field recordings\n" },
   ...scenario === "file-moves" && {
     "Desk/one.md": "[read](../Books/page.md) and `../Books/page.md`", "Books/page.md": "# Book",
@@ -483,6 +484,22 @@ if (scenario === "solo-private") {
     await hand.run(sel => { const el = document.querySelector<HTMLInputElement>(sel)!; el.focus(); el.select(); }, field);
     await hand.type(name);
   };
+  step("dates in the original Files pane start newest first even inside a folder with no section overrides", async () => {
+    await sidebar();
+    await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
+    await hand.until("both dated notes are shown", () =>
+      [...document.querySelectorAll('[data-orbit-pane="middle"] [data-path^="Notes/2026-"]')].filter(row => row.getClientRects().length).length === 2);
+    const dates = (scope: string) => hand.run(selector => [...document.querySelectorAll<HTMLElement>(selector)]
+      .filter(row => row.getClientRects().length).map(row => row.dataset.path), scope + ' .nav-file-title[data-path^="Notes/2026-"]');
+    const ascending = ["Notes/2026-12-28-brief.md", "Notes/2026-12-30-brief.md"];
+    assert.deepEqual(await dates('[data-orbit-pane="middle"]'), [...ascending].reverse());
+    await turn(false);
+    await ordinary();
+    assert.deepEqual(await dates(".nav-files-container"), ascending);
+    await turn(true);
+    await sidebar();
+    await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
+  });
   step("assign a folder to a new pane, rename it, move it up and hide it", async () => {
     await sidebar();
     await options("middle", "Manage panes");

@@ -534,6 +534,8 @@ test("publish as issue creates and updates the same issue, flags changedThere, a
   }, { key: "iss-1", press: press() }));
   assert.equal(created.out.as, "issue");
 
+  const unchanged = (await world.finish(me().call(checkNote, { path: "bug.md", as: "issue" }))).out;
+  assert.equal(unchanged.into?.changedThere, false, "the note heading became the issue title, not an edit on GitHub");
   fake.items.find(i => i.number === created.out.number)!.body = "Edited on GitHub by Bob";
   const p2 = (await world.finish(me().call(checkNote, { path: "bug.md", as: "issue" }))).out;
   assert.equal(p2.into?.number, created.out.number);
