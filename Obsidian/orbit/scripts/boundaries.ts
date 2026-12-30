@@ -140,7 +140,7 @@ function pointId(call: ts.CallExpression, name: string): string {
 
 const existingPointLoads = [
   "access/places:point", "activity/page:identityReads", "agent/erase-copy:requestCopies", "alphaino/page/use:anchors",
-  "alphaino/program:point", "board/index:kinds", "board/kind:kinds", "board/view/board:detailParts",
+  "board/index:kinds", "board/kind:kinds", "board/view/board:detailParts",
   "card/refresh:point", "card/sample:settingRows", "comment/items:itemRules", "comment/readable:identityReads",
   "component/world:identityReads", "compose/index:fileRegister", "decision/list:detailParts", "delivery/index:desk",
   "document/create:noteMoments", "embed/places:fileRegister", "embed/places:noteScope", "embed/read:fileRegister",
