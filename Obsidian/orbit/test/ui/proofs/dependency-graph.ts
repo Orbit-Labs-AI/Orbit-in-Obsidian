@@ -398,6 +398,26 @@ export const dependencyGraph: readonly Proof[] = [
     assert.ok(frames.most < 4000, `${frames.most} elements`);
     assert.ok(opened < 180_000, `opened in ${opened} steps`);
   } },
+  { name: "pointing at a line lifts its whole way out of the bundle and dims the rest, and pointing away puts it back", async run({ screen }) {
+    await open(screen, 1440);
+    const spot = await screen.run(root => {
+      const groups = [...document.querySelectorAll<SVGGElement>(`${root}-line`)];
+      const group = groups.find(one => { const path = one.querySelector<SVGPathElement>(`${root}-way`)!; return path.getTotalLength() > 120; })!;
+      const path = group.querySelector<SVGPathElement>(`${root}-way`)!, point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!);
+      return { x: point.x, y: point.y, count: groups.length };
+    }, root);
+    await screen.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot.x, y: spot.y });
+    await screen.rest(150);
+    const lifted = await screen.run(root => {
+      const lines = [...document.querySelectorAll(`${root}-line`)], pointed = lines.filter(one => one.hasAttribute("data-pointed"));
+      return { pointed: pointed.length, near: pointed[0]?.hasAttribute("data-near") ?? false, top: lines.at(-1) === pointed[0], off: lines.filter(one => one !== pointed[0] && one.hasAttribute("data-off")).length, others: lines.length - pointed.length };
+    }, root);
+    assert.deepEqual({ pointed: lifted.pointed, near: lifted.near, top: lifted.top }, { pointed: 1, near: true, top: true }, JSON.stringify(lifted));
+    assert.equal(lifted.off, lifted.others, "every other line steps back");
+    await screen.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await screen.rest(150);
+    assert.equal(await screen.run(root => document.querySelectorAll(`${root}-line[data-pointed]`).length, root), 0, "pointing away puts it back");
+  } },
   { name: "a folded step says how many and names the first two, and a press by mouse, finger or key opens the steps behind it", async run({ screen }) {
     await open(screen, 760);
     const word = () => screen.run(root => { const one = document.querySelector<HTMLElement>(`${root}-word`)!; return { text: one.textContent!.replace(/\s+/g, " "), pressed: one.getAttribute("role"), word: one.dataset.word, cards: document.querySelectorAll("[data-map] [data-id]").length, words: document.querySelectorAll(`${root}-word`).length }; }, root);

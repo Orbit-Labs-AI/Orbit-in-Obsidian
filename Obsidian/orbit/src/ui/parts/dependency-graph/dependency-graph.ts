@@ -62,7 +62,7 @@ export const DependencyGraph = component({
   const small = derived(() => room.value > 0 && room.value < NARROW);
   const map = derived(() => props.value.map ?? NONE), chosen = derived(() => props.value.chosen.value), byId = derived(() => { const { rows, id } = props.value; return new Map(rows.map(row => [id(row), row])); });
   /** What was asked for besides a task. */
-  const asks = state<Telling | null>(null), markNow = state(false);
+  const asks = state<Telling | null>(null), markNow = state(false), pointed = state<string | null>(null);
 
   /** What somebody looks at stands open, with it always now and the goal, and as many columns around it as have room. */
   const asked = state<readonly number[]>([0]), last = derived(() => columnsOf(map.value.items) - 1);
@@ -257,7 +257,8 @@ export const DependencyGraph = component({
     return ready.length ? new Set(ready) : null;
   });
   const doing: Doing = { at, here, chosen: current, widths: derived(() => tracks.value.css), near }, how = steady<How>(() => { const { name, title, sign, after, belongs, facts, unread, done, day } = props.value; return { name, title, sign, after, belongs, facts, unread, done, day }; });
-  const isOn = (way: Way) => { const all = beside.value; return all && way.lines.some(({ from, to }) => all.has(from) && all.has(to)); };
+  const isOn = (way: Way) => { const one = pointed.peek(); if (one !== null) return way.key === one; const all = beside.value; return all && way.lines.some(({ from, to }) => all.has(from) && all.has(to)); };
+  const onPoint = (key: string | null) => { pointed.value = key; };
 
   /** A name fills most of its card and a finger doesn't aim: its first tap chooses, one on the name of the chosen card opens. */
   const byFinger = () => ground.win.peek().matchMedia("(hover: none)").matches;
@@ -316,7 +317,7 @@ export const DependencyGraph = component({
     return createElement("div", { ...at("plane"), ref: rows.body, style: { gridTemplateColumns: tracks.value.css } },
       spacer("above", 1, above),
       keys.slice(from, to).map((key, index) => createElement("i", { ...at("row"), key: `row ${key}`, "data-card": key, "aria-hidden": "true", style: { gridRow: `${index + 2}` } })),
-      createElement(Lines, { key: "\nlines", ways: found.value.ways, geometry, span: rows.span, on: isOn, first: first.value, tie: tieOf, at }),
+      createElement(Lines, { key: "\nlines", ways: found.value.ways, geometry, span: rows.span, on: isOn, first: first.value, tie: tieOf, pointed, point: onPoint, at }),
       pieces.filter(piece => piece.row >= from && piece.row < to || piece === away).map(piece => draw(piece, place(piece))),
       spacer("below", to - from + 2, under));
   };

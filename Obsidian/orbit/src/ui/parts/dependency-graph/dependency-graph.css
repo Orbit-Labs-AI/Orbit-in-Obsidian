@@ -227,11 +227,24 @@
     stroke: none;
   }
 
-  .orbit-dependency-graph-hit {
+  .orbit-dependency-graph-hit,
+  .orbit-dependency-graph-hover {
+    fill: none;
     stroke: transparent;
-    stroke-width: 24px;
     pointer-events: stroke;
+  }
+
+  .orbit-dependency-graph-hit {
+    stroke-width: 24px;
     cursor: pointer;
+  }
+
+  .orbit-dependency-graph-hover {
+    stroke-width: 10px;
+  }
+
+  .orbit-dependency-graph-line[data-pointed] > .orbit-dependency-graph-way {
+    stroke-width: 2.75px;
   }
 
   .orbit-dependency-graph-place {
