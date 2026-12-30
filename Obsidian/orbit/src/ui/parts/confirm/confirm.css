@@ -21,6 +21,10 @@
     max-block-size: calc(100% - var(--orbit-room-top) - var(--orbit-room-bottom));
   }
 
+  .orbit-confirm-says {
+    white-space: pre-wrap;
+  }
+
   .orbit-confirm-items {
     max-block-size: 12em;
     overflow: auto;

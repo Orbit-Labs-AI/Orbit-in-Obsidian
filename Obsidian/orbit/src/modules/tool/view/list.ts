@@ -10,21 +10,19 @@ import {
   AlertBar, derived, Disclosure, fill, h, mount, screens, sentence, state, toast,
   type Child, type From, type Opened, type Words,
 } from "../../../ui/index.ts";
+import { liveReports } from "./history.ts";
 import { renderQuestionCard } from "./question.ts";
 import { countChangesTitle, rewriteMark, targetOfStep, words } from "./words.ts";
 import {
   drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap,
-  type StayedKey, type StayedReason,
+  changeCounts, undoFeedback,
 } from "./shared.ts";
 
 export { drawAskSteps, drawPlanReportBody, drawReportSteps, drawUndoControls, drawWorkingPlan, errorWords, labelRegion, operationsMap, openTarget } from "./shared.ts";
 export type { AskListOptions, ReportListOptions, StayedKey, StayedReason } from "./shared.ts";
 
 function foldedTitleOf(rows: readonly Plan[]): Words {
-  const allSteps = rows.flatMap(plan => plan.steps);
-  const done = allSteps.filter(step => step.state === "done").length;
-  const takenBack = allSteps.filter(step => step.state === "taken-back").length;
-  const total = allSteps.length;
+  const { done, takenBack, total } = changeCounts(rows);
   if (done > 0 && done === total) return countChangesTitle(done);
   if (takenBack > 0 && done === 0) {
     return takenBack === 1 ? words.oneChangeTakenBack : fill(words.changesTakenBack, { n: takenBack });
@@ -62,15 +60,17 @@ export function drawBelowAnswer(
       const { request } = screen.input as AnswerShown;
       const { life, ground } = surface;
       const el = screen.el;
-      const myPlans = surface.live<Plan>(plans, { where: (row: Plan) => row.on === request });
+      const saved = surface.live<Plan>(plans, { where: (row: Plan) => row.on === request });
+      const modules = surface.modules<ModuleState>();
+      const myPlans = liveReports(surface, saved, modules);
       el.classList.add("orbit-tool-card");
       labelRegion(el, life, ground, words.region, () => myPlans.value.length > 0);
       const myApprovals = surface.live<Approval>(approvals, {});
-      const modules = surface.modules<ModuleState>();
       const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
       const open = state<Opened>(null);
-      const stayed = state<ReadonlyMap<StayedKey, StayedReason>>(new Map());
-      const undoSummary = state<Words | null>(null);
+      const sorted = derived(() => [...myPlans.value].sort((a, b) => a.$.made.n - b.$.made.n));
+      const finished = derived(() => sorted.value.filter(row => row.state !== "waits" && row.state !== "working"));
+      const feedback = undoFeedback(surface, () => finished.value);
       const trouble = state<Words | null>(null);
       const questionCards = new Map<Plan["plan"], () => Child>();
 
@@ -105,12 +105,11 @@ export function drawBelowAnswer(
       };
 
       return () => {
-        const sorted = [...myPlans.value].sort((a, b) => a.$.made.n - b.$.made.n);
-        if (!sorted.length) return null;
+        if (!sorted.value.length) return null;
 
-        const waitingRows = sorted.filter(row => row.state === "waits");
-        const workingRows = sorted.filter(row => row.state === "working");
-        const finishedRows = sorted.filter(row => row.state !== "waits" && row.state !== "working");
+        const waitingRows = sorted.value.filter(row => row.state === "waits");
+        const workingRows = sorted.value.filter(row => row.state === "working");
+        const finishedRows = finished.value;
         const language = ground.host.language.value;
         const blocks: Child[] = [];
 
@@ -133,7 +132,7 @@ export function drawBelowAnswer(
 
         if (finishedRows.length > 0) {
           const rewriteNote = rewriteSummaryOf(finishedRows, stay, language);
-          const note = undoSummary.value ?? rewriteNote;
+          const note = feedback.value?.summary ?? rewriteNote;
           blocks.push(h(Disclosure, {
             key: `changes-${request}`,
             label: words.region,
@@ -152,11 +151,11 @@ export function drawBelowAnswer(
                   approvals: myApprovals.value,
                   stay,
                   language,
-                  stayed: stayed.value,
+                  stayed: feedback.value?.stayed,
                   onError: error => { trouble.value = errorWords(error); },
                   onToggleAsk: toggleAsk,
                 }),
-                drawUndoControls(surface, finishedRows, { request, plans: finishedRows.map(row => row.plan) }, stayed, undoSummary, trouble),
+                drawUndoControls(surface, finishedRows, { request, plans: finishedRows.map(row => row.plan) }, feedback, trouble),
               ],
             }],
           }));

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, walk } from "../../e2e/hand.ts";
 
 const outDir = appCheckArgs().shots || "";
 const shots = outDir ? join(outDir, "card-paste-") : undefined;
@@ -89,8 +89,7 @@ const dispatchPasteOnActive = async (plain: string, html = "") => {
 };
 
 const undoActiveNote = async () => {
-  const isMac = process.platform === "darwin";
-  await hand.key("z", "KeyZ", 90, isMac ? 4 : 2);
+  await hand.key("z", "KeyZ", 90, MOD);
 };
 
 const steps: [string, () => Promise<void>][] = [];

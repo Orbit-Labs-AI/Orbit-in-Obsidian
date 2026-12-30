@@ -30,6 +30,8 @@ You can also type conditions:
 
 If you remember the idea but not the wording, [set up a search model](models.md#choose-model-and-thinking-level) on a computer. With your approval, the default local model, EmbeddingGemma 2, compares your query with eligible passages from notes and attachments on this device. Without a model, Orbit still searches by words, names and pinyin.
 
+On a supported computer, type a few words and use the link below the results to set up local search by meaning. Review the licence, download size and free space before you agree. Downloading and indexing start only after you confirm. If you cancel, your query and word matches stay in place.
+
 Remote search can send queries and passages to a provider. Ranking results needs separate permission: even with local search, the ranking service can receive your query and up to 20 candidate excerpts.
 
 ## Search PDF, pictures and tables

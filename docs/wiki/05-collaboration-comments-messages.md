@@ -140,7 +140,9 @@ In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here
 
 Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask it, keep only the name** cancels the request without removing the name.
 
-If the terms changed, the first press may just refresh the preview. Check it before sending again. A request to another member’s agent may skip confirmation if you have already used that agent on the same verified device. An external tool always requires confirmation.
+If the terms changed, the first press may just refresh the preview. Check it before sending again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
+
+From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/others-agents.md) explains how to review a proposal and open the answer.
 
 If the comment was posted but the request failed or Orbit closed, **Ask now** retries just the request. **Discard** drops it. Deleting the comment or thread hides its pending request until you restore it.
 

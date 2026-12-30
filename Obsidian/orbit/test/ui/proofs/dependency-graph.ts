@@ -157,6 +157,27 @@ export const dependencyGraph: readonly Proof[] = [
     await screen.rest(100);
     assert.deepEqual([(await seen(screen))[0], await focus(screen)], ["U-006", "U-006"]);
   } },
+  { name: "a clipped goal can be read on a phone without a pointer or a change of goal", async run({ screen }) {
+    await open(screen, 320);
+    await screen.size(360, 740, true);
+    await screen.run(() => { orbit.settings.size.value = "20"; });
+    await screen.rest(80);
+    const title = root + "-goal-title";
+    const word = await screen.run(sel => {
+      const el = document.querySelector<HTMLElement>(sel)!;
+      el.style.maxInlineSize = "5em";
+      return el.scrollHeight > el.clientHeight ? el.textContent : null;
+    }, title);
+    assert.ok(word);
+    await screen.touch("touchStart", await screen.at(title));
+    await screen.rest(530);
+    const shown = await screen.run(() => [...document.querySelectorAll('.orbit-layer[data-kind="hint"]')].map(el => el.textContent));
+    await screen.touch("touchEnd");
+    await screen.rest(50);
+    assert.deepEqual(shown, [word]);
+    assert.equal(await screen.run(sel => orbit.orbitFullTextOf(document.querySelector(sel)!), title), word);
+    assert.deepEqual(await calls(screen), []);
+  } },
   { name: "below 520 px at a text of 16, and sooner with larger text, rows stand below the title in place of the picture", async run({ screen }) {
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);

@@ -4,11 +4,10 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 import { pressMenuEntry } from "./helpers/menu-entry.ts";
 
-const MOD = process.platform === "darwin" ? 4 : 2;
 const { shots } = appCheckArgs();
 const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n\`\`\`mermaid\nflowchart LR\n  A[查潮位] --> B[进港]:::ok\n\`\`\`\n\n\`\`\`heatmap\ntitle: 一周的船\ncolumns [周一, 周二]\nrow 东侧 [2, 9]\n\`\`\`\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
 const session = await openOrbitApp({ name: "export-dialog", deadlineMs: 170_000, seedFiles: { "Harbour.md": guide, "Rules.md": "# Rules\n", "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" } });

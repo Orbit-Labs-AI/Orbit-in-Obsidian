@@ -2,7 +2,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 const { shots } = appCheckArgs();
 
@@ -211,8 +211,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
 
   await size(1100, 800, false);
   await changeDays("91");
-  const modifier = await hand.run(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 4 : 2);
-  await hand.key("Enter", "Enter", 13, modifier);
+  await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("shortcut refuses invalid days instead of sending the previous value", () =>
     document.querySelector<HTMLElement>(".orbit-dialog .orbit-writing-bar")?.innerText.includes("Enter a whole number from 1 to 90."));
   await changeDays("14");

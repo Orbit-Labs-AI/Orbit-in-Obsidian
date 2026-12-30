@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { openOrbitApp } from "../../e2e/app.ts"
-import { Hand, shows, walk } from "../../e2e/hand.ts"
+import { Hand, MOD, shows, walk } from "../../e2e/hand.ts"
 
 const { shots } = appCheckArgs(), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
 const session = await openOrbitApp({ name: "board", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } })
@@ -60,7 +60,7 @@ step("Alt+Right nests the next task and Undo restores the two roots", async () =
   await hand.key("ArrowRight", "ArrowRight", 39, 1)
   await hand.until("the focused task is indented", (id: string) => (document.activeElement as HTMLElement)?.dataset.id === id && document.activeElement?.getAttribute("aria-level") === "3", before!)
   await hand.picture("order")
-  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await hand.key("z", "KeyZ", 90, MOD)
   await hand.until("both roots again", (selector: string) => document.querySelectorAll(selector + '[aria-level="2"]').length === 2, selector)
   assert.equal(await hand.run((selector: string) => document.querySelectorAll(selector).length, selector), 3)
   await call("task.update", { tasks: [(await one("Send it out")).key], set: { prerequisites: { add: [(await one("Print the guide")).key] } } })
@@ -84,7 +84,7 @@ step("done with a real click is taken back by the message, and once more by the 
   await status("todo")
   await done()
   await hand.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
-  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await hand.key("z", "KeyZ", 90, MOD)
   await status("todo")
 })
 step("a parent is done at once together with its open subtask, and one line says so", async () => {

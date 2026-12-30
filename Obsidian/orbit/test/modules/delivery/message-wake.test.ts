@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { turnOf } from "../../../src/contracts/alphaino.ts";
 import { createRequest, requests } from "../../../src/contracts/agent.ts";
 import type { ComposerOptions, FieldsService } from "../../../src/contracts/editor.ts";
-import { commentModule, comments, getThread, listThreads, threads } from "../../../src/contracts/comment.ts";
+import { commentModule, commentOf, threadOf, comments, getThread, listThreads, threads } from "../../../src/contracts/comment.ts";
 import { dailyRemote } from "../../../src/contracts/crew.ts";
 import { allow, letters, send, type Route } from "../../../src/contracts/delivery.ts";
 import { updateAgent } from "../../../src/contracts/identity.ts";
@@ -14,18 +15,21 @@ import {
 import { dialogs, updateSettings, type Draw } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { read, restore, verify } from "../../../src/modules/delivery/proof.ts";
+import { noteCalls } from "../../../src/modules/mention/note-calls.ts";
 import { underMessage } from "../../../src/modules/delivery/view.ts";
-import { inlay } from "../../../src/ui/index.ts";
+import { inlay, mount, state, type Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { agent, Mac, pair } from "./pair.ts";
+import { SINCE } from "../comment/anchor-stand.ts";
+import { agent, Mac, note, pair } from "./pair.ts";
 
 const wishOf = (to: Mac, model: string | null = null, thinking: string | null = null): Wish => ({ model, thinking, at: to.address });
 
-async function messagePair(t: TestContext, ui?: { bob?: ReturnType<typeof domHost>; alice?: ReturnType<typeof domHost> }) {
+async function messagePair(t: TestContext, ui?: { bob?: ReturnType<typeof domHost>; alice?: ReturnType<typeof domHost>; passages?: boolean }) {
   const bob = new Mac("Bob", 11), alice = new Mac("Alice", 22);
   bob.messages = alice.messages = true;
   bob.signs = alice.signs = true;
   if (ui?.bob) bob.ui = ui.bob;
+  if (ui?.passages) bob.passages = alice.passages = true;
   if (ui?.alice) alice.ui = ui.alice;
   for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }
   await alice.press(updateAgent, { name: "AlphainO", agent, answers: true });
@@ -61,6 +65,173 @@ async function postAndSend(from: Mac, to: Mac, key: string, words: string, wish:
   await from.press(send, input, plan?.seal);
   return { message, ask: input.ask, input };
 }
+
+test("one review asks locally below and remotely in one anchored team comment, even on a second press", { tags: ["mention.ask-here", "delivery.send", "comment.write"] }, async t => {
+  const ui = domHost();
+  t.after(() => ui.dispose());
+  const { alice, bob } = await messagePair(t, { bob: ui, passages: true });
+  const stay = bob.orbit.me;
+  let asker: Asker | undefined;
+  t.after(stay.items(asking, items => { asker = items[0]?.code; }));
+  await bob.rest();
+  const key = "note:paragraph", comment = commentOf(key), words = "@Alice @Bob Count the rows?", at = note + "/p/abc";
+  let shared = true, opened: unknown;
+  const path = "Table.md";
+  const calls = noteCalls(stay, {
+    host: ui.host, here: ui.ground, notes: { text: async () => words },
+    open: async (_dialog: unknown, input: unknown) => { opened = input; },
+  } as unknown as Screens, state([]), () => ({ privacy: () => shared ? "shared" : "private", keyOf: () => note }));
+  const send = async (extra = false) => asker!.send(await calls.prepare({
+    key, asker: bob.person, words, source: null,
+    about: [{ on: { to: "place", place: at }, seen: SINCE, words, why: "here" }],
+    answer: "below", names: [], dropped: [], at: new Date(bob.clock.now()).toISOString(),
+    to: [{ agent: { person: bob.person, agent }, wish: null }, { agent: { person: alice.person, agent }, wish: wishOf(alice) },
+      ...extra ? [{ agent: { person: "Carol", agent }, wish: wishOf(alice) }] : []],
+    press: bob.orbit.press(), terms: asker!.terms(),
+    leave: async () => undefined,
+  }, note, path, words));
+  shared = false;
+  await assert.rejects(send(), { code: "not-shared" });
+  const privateLine = ui.win.document.createElement("div");
+  const refusal = mount(ui.host, privateLine, () => calls.blocked(path, { person: alice.person, agent }));
+  assert.match(privateLine.textContent!, /Only you can see this note/);
+  privateLine.querySelector("button")!.click();
+  assert.deepEqual(opened, { to: [{ to: "agent", person: alice.person, agent }] });
+  refusal.end();
+  assert.equal([...stay.all(comments)].length, 0);
+  shared = true;
+  const tooMany = await send(true);
+  assert.ok("stopped" in tooMany && tooMany.says?.en.includes("one colleague"));
+  const stale = send();
+  await bob.rest();
+  shared = false;
+  ui.win.document.querySelector<HTMLButtonElement>(".orbit-confirm button")!.click();
+  await assert.rejects(stale, { code: "changed" });
+  assert.equal([...stay.all(comments)].length, 0);
+  shared = true;
+  const first = send();
+  await bob.rest();
+  const review = ui.win.document.querySelector(".orbit-confirm");
+  assert.match(review?.textContent ?? "", /team can see it/);
+  assert.equal([...stay.all(comments)].length, 0);
+  assert.deepEqual(await send(), { stopped: "leaving" });
+  review!.querySelector("button")!.click();
+  const out = await first;
+  assert.ok("asked" in out, JSON.stringify(out));
+  assert.equal(out.asked.length, 2, JSON.stringify(out.open));
+  await bob.rest();
+  assert.equal(bob.program.runs[0]?.ask.answer, "below");
+  assert.equal(bob.program.runs[0]?.ask.about[0].on.to, "place");
+  assert.equal(stay.get(threads, threadOf(comment))?.anchors.length, 1);
+  assert.equal(stay.get(comments, comment)?.said.text, words);
+  assert.deepEqual(await send(), { stopped: "sent" });
+  await alice.copy(bob);
+  await alice.permit(bob);
+  assert.equal(alice.program.runs.length, 1);
+  const ask = alice.program.runs[0]!.ask;
+  assert.equal(ask.answer, "reply");
+  assert.deepEqual(ask.about.map(h => h.on), [{ to: "item", item: comment }, { to: "file", file: note }]);
+  await alice.reaches(ask.request, "answered");
+  await bob.copy(alice);
+  assert.equal([...stay.all(comments)].filter(c => c.thread === threadOf(comment) && c.said.text === "The totals agree.").length, 1);
+});
+
+test("a private chat publishes only the current words after a fresh yes and links to the signed answer", { tags: ["mention.ask", "delivery.send", "message.write"] }, async t => {
+  const ui = domHost();
+  t.after(() => ui.dispose());
+  const { alice, bob } = await messagePair(t, { bob: ui });
+  let asker: Asker | undefined;
+  t.after(bob.orbit.me.items(asking, items => { asker = items[0]?.code; }));
+  await bob.rest();
+  const root = ui.win.document.createElement("div");
+  ui.win.document.body.append(root);
+  const send = asker!.box.send(root, ui.life, {
+    source: turnOf, byMessage: true, otherwise: () => null,
+    about: () => [{ on: { to: "file", file: "file:hidden" }, seen: "old", words: "PRIVATE PASSAGE", why: "chosen" }],
+    write: async ({ words }) => { assert.equal(words, question); },
+  });
+  const question = "@Alice Check the figures?", key = "one-turn", source = turnOf(key);
+  const target = { to: "agent", person: alice.person, agent };
+  const submit = () => {
+    root.dispatchEvent(new ui.win.Event("click"));
+    return send(question, { key, action: "send", question: "none", base: undefined, lapsed: [], picks: [
+      { id: "a", trigger: TRIGGER, text: "@Alice", from: 0, to: 6, value: JSON.stringify({ target, wish: wishOf(alice), ask: true }) },
+    ] });
+  };
+  const dialog = () => ui.win.document.querySelector(".orbit-confirm");
+  const button = (pos: number) => dialog()!.querySelectorAll("button")[pos]!;
+  const cancelled = submit();
+  await bob.rest();
+  assert.ok(dialog()?.textContent?.includes(question), "review shows the exact outbound question");
+  assert.doesNotMatch(dialog()!.textContent!, /PRIVATE PASSAGE/);
+  button(1).click();
+  assert.ok("failed" in await cancelled);
+  assert.equal([...bob.orbit.me.all(messages)].length, 0);
+  const pending = submit();
+  await bob.rest();
+  assert.match(dialog()!.textContent!, /nothing else from this chat/);
+  button(0).click();
+  assert.ok("done" in await pending);
+  await bob.rest();
+  const [message] = [...bob.orbit.me.all(messages)];
+  assert.deepEqual(message?.said, { text: question, names: [] });
+  assert.deepEqual(message?.about, []);
+  assert.deepEqual(message?.to, [target]);
+  assert.ok(![...bob.disk.data.values()].some(line => line.includes("PRIVATE PASSAGE")));
+  const link = ui.win.document.createElement("div");
+  t.after(asker!.box.under(source, link));
+  await bob.rest();
+  assert.match(link.textContent!, /Asked .* by message/);
+  await submit();
+  assert.equal([...bob.orbit.me.all(messages)].length, 1);
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 0);
+  await alice.permit(bob);
+  const [run] = alice.program.runs;
+  assert.equal(run!.ask.words, question);
+  assert.deepEqual(run!.ask.about.map(h => h.on), [{ to: "item", item: message!.message }]);
+  await alice.reaches(run!.ask.request, "answered");
+  await bob.copy(alice);
+  assert.match(link.textContent!, /answered/);
+  assert.equal(alice.program.runs.length, 1);
+  const got = (await bob.orbit.me.call(listThreads, { on: [message!.message] })).out.threads;
+  assert.equal((await bob.orbit.me.call(getThread, { thread: got[0]!.thread })).out.comments[0]!.text, "The totals agree.");
+});
+
+test("an agent can propose only one addressed line; only its owner's approval asks, even after an earlier send", { tags: ["mention.ask", "delivery.send"] }, async t => {
+  const ui = domHost();
+  t.after(() => ui.dispose());
+  const { alice, bob } = await messagePair(t, { bob: ui });
+  const earlier = await postAndSend(bob, alice, "known-device", "Earlier message", wishOf(alice));
+  let asker: Asker | undefined;
+  t.after(bob.orbit.me.items(asking, items => { asker = items[0]?.code; }));
+  await bob.rest();
+  const place = ui.win.document.createElement("div");
+  ui.win.document.body.append(place);
+  const turn = turnOf("answer");
+  const endQuote = asker!.box.under(turn, place, "> @{Alice@AlphainO} quoted only");
+  await bob.rest();
+  assert.ok(!place.querySelector("button"));
+  endQuote();
+  t.after(asker!.box.under(turn, place, "Private analysis.\n\n@{Alice@AlphainO} Verify Friday’s total?\n\nPrivate footnote."));
+  await bob.rest();
+  assert.match(place.textContent!, /Review proposed question/);
+  place.querySelector("button")!.click();
+  await bob.rest();
+  const review = ui.win.document.querySelector(".orbit-confirm")!;
+  assert.match(review.textContent!, /Verify Friday’s total/);
+  assert.match(review.textContent!, /model credits/);
+  assert.doesNotMatch(review.textContent!, /Private/);
+  assert.equal([...bob.orbit.me.all(messages)].length, 1);
+  review.querySelector("button")!.click();
+  await bob.rest();
+  const made = [...bob.orbit.me.all(messages)].filter(row => row.message !== earlier.message);
+  assert.equal(made.length, 1);
+  assert.equal(made[0]!.said.text, "Verify Friday’s total?");
+  assert.equal(made[0]!.$.made.by?.agent, undefined);
+  assert.equal(made[0]!.$.made.by?.person, bob.person);
+  assert.match(place.textContent!, /Asked .* by message/);
+});
 
 test("two Macs: picked agent message runs once with chosen model/thinking, reply stands under message on both sides, restart and duplicate delivery do not rerun", { tags: ["delivery.send", "delivery.proof", "message.write", "mention.wish"] }, async t => {
   const { alice, bob } = await messagePair(t);
