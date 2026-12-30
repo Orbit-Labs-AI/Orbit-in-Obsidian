@@ -18,7 +18,7 @@ On a computer, press `F6` or run **Focus note panel** from the command palette t
 
 Type `@` in a note or comment box to choose an agent, a note, a skill or an available tool. Naming a tool does not run it. If it sends your words outside Orbit, check the destination before you confirm. Choosing a note opens its headings (**Heading {level}** in the list) so you can point at a specific section without editing that note. Space closes the list without picking. When two agents share a name, Orbit adds the device name to tell them apart.
 
-To change **Model** or **Thinking level** for this request only, select the current value below the waiting name or above the send button. Choose **Model default** to reset it.
+To change **Model** or **Thinking level** for this request only, select the current value below the waiting name, in the ask box above **Ask**, or above the send button. Choose **Model default** to reset it.
 
 ## See beforehand what it reads and what it costs
 
