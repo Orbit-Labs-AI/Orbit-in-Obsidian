@@ -10,6 +10,8 @@ Choose the magnifier on the left. On a phone, open the left drawer and tap the m
 
 Type `ferry fare`. Orbit looks for both words and updates the results as you type. It checks note names, headings, paragraphs and table rows, as well as tasks, comments, projects and decisions you can read. For an exact phrase, type `"ferry fare"`.
 
+A photo of the timetable counts, too. On macOS and Windows, Orbit reads Chinese and English words in PNG, JPEG, WebP and HEIC pictures and on PDF pages without text of their own, such as scans, and opens the file at that page. The computer's own text recognition does this, and nothing is sent away. On Linux, phones and tablets, such files are found by name only, and the search says what it could not read.
+
 Try another name you gave the note. For a Chinese name, you can also type pinyin or just the initials. A small typo can still match a name. To start with words in a note, select them and choose **Search selected text** from the editor menu.
 
 ## Narrow and order the results
