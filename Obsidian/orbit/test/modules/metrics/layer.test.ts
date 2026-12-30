@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   counted, days as daysCollection, explainMetric, forecastMetric, getPage, listDefinitions, listMetrics, listPages, metricsModule, myPages, noteKey, pages,
-  queryMetric, setPage, shareWriting, updateDays, type Metric, type MetricId, type PageItem,
+  queryMetric, setPage, shareWriting, units, updateDays, type MetricId, type Metric, type PageItem,
 } from "../../../src/contracts/metrics.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { reviews } from "../../../src/contracts/review.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
-import { contract, give, implement, undo, updateSettings, type By, type Change, type Day, type Of } from "../../../src/kernel/index.ts";
+import { contract, give, implement, undo, updateSettings, type By, type Change, type Day, type Module, type Of } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { verifiedGit } from "../guard/team-fixtures.ts";
 import { metricCatalog } from "../../../src/modules/metrics/catalog.ts";
@@ -48,8 +48,8 @@ test("all 36 standard metrics are declared once, in both languages, with version
 });
 
 const sourceMetrics: readonly Metric[] = [
-  { id: "comment.written", name: { zh: "评论", en: "Comments" }, unit: { zh: "条", en: "comments" }, how: { zh: "发出的评论。", en: "Comments written." } },
-  { id: "review.requested", name: { zh: "提交审阅", en: "Review requests" }, unit: { zh: "次", en: "reviews" }, how: { zh: "提交审阅的次数。", en: "How often a note was submitted for review." } },
+  { id: "comment.written", name: { zh: "评论", en: "Comments" }, unit: units.comments, how: { zh: "发出的评论。", en: "Comments written." } },
+  { id: "review.requested", name: { zh: "提交审阅", en: "Review requests" }, unit: units.reviews, how: { zh: "提交审阅的次数。", en: "How often a note was submitted for review." } },
 ];
 const sourceContract = contract({
   id: "metric-source", name: { zh: "测试统计来源", en: "Test metric source" },
@@ -59,7 +59,7 @@ const sourceModule = { of: sourceContract, load: async () => ({ default: impleme
 const dataContract = contract({ id: "metric-data", name: { zh: "测试统计数据", en: "Test metric data" }, collections: [comments, threads, reviews] });
 const dataModule = { of: dataContract, load: async () => ({ default: implement(dataContract, () => ({})) }) };
 
-async function group(names: string[], extra: readonly (typeof metrics)[] = []) {
+async function group(names: string[], extra: readonly Module[] = []) {
   const world = new World(4), hub = new Hub(world);
   const devices = names.map(name => new TeamDevice(world, [metrics, guard, ...extra], name, { privacy: { tell() {} } }));
   const orbits = [];
