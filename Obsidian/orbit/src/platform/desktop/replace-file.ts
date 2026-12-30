@@ -46,11 +46,15 @@ function sameRevision(a: Stats, b: Stats) {
   return b.isFile() && same(a, b) && a.ctimeMs === b.ctimeMs && a.mode === b.mode;
 }
 
-async function unchanged(files: FileSystem, name: string, before: Stats | undefined) {
+export const destinationChanged = () => new Refusal("destination-changed", {
+  zh: "保存时文件有变化。", en: "The file changed during the save.",
+});
+
+async function unchanged(files: FileSystem, name: string, before: Stats | undefined, changed = () => new Error("The file changed during the save")) {
   const current = await present(files.lstat(name));
   if (!before && !current) return;
   if (!before || !current || !sameRevision(before, current)) {
-    throw new Error("The file changed during the save");
+    throw changed();
   }
 }
 
@@ -107,9 +111,9 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         if (options.check) {
           await options.check(temporary);
           await options.check(place);
-        } else if (await resolve() !== place) throw new Error("The export destination changed");
+        } else if (await resolve() !== place) throw destinationChanged();
         await unchanged(files, temporary, staged);
-        await unchanged(files, place, before);
+        await unchanged(files, place, before, destinationChanged);
         if (before) await files.access(place, fs.constants.W_OK);
         options.signal?.throwIfAborted();
         options.confirm?.();
@@ -152,12 +156,7 @@ export async function replaceVaultFile(basePath: string, relativePath: string, b
   const target = join(basePath, relativePath);
   await replaceFile(target, new TextEncoder().encode(text), fs, {
     beforeCommit: async () => {
-      if (await fs.readFile(target, "utf8") !== before) {
-        if (relativePath.endsWith("/community-plugins.json")) throw new Refusal("plugin-list-changed", {
-          zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more.",
-        });
-        throw new Refusal("settings-changed", { zh: "插件设置刚刚有变化。", en: "The plugin settings have just changed." });
-      }
+      if (await fs.readFile(target, "utf8") !== before) throw destinationChanged();
       check();
     },
   });

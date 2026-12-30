@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import fs, { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { replaceVaultFile } from "../../../src/platform/desktop/replace-file.ts";
@@ -64,18 +64,27 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       assert.equal(await d.start().sleep(), true);
     });
   }
-  for (const race of ["one write", "two writes", "list becomes shared"]) {
+  for (const race of ["one write", "during staging", "two writes", "list becomes shared"]) {
     it("an intervening plugin list is never overwritten: " + race, async t => {
       const { root, write } = await lab(t), d = setup(["orbit-board"]), waits: number[] = [];
       const list = () => readFile(join(root, plugins), "utf8");
       await write(plugins, d.files.get(plugins)!);
       let attempts = 0;
+      const change = async () => write(plugins, JSON.stringify([...JSON.parse(await list()), "other-" + attempts]));
+      if (race === "during staging") {
+        const open = fs.open;
+        t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+          const handle = await open(...args);
+          if (args[1] === "wx" && attempts === 1) await change();
+          return handle;
+        });
+      }
       const gate = new Switch({
         ...d.machine,
         read: path => path === plugins ? list() : d.machine.read(path),
         async replace(path, before, after, check) {
           attempts++;
-          if (attempts === 1 || race === "two writes") await write(plugins, JSON.stringify([...JSON.parse(before), "other-" + attempts]));
+          if (race !== "during staging" && (attempts === 1 || race === "two writes")) await change();
           await replaceVaultFile(root, path, before, after, check);
         },
         async wait(ms) {
@@ -84,15 +93,16 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
           if (race === "list becomes shared") d.machine.support.listIsLocal = () => false;
         },
       });
-      if (race === "one write") await gate.take();
+      const switched = race === "one write" || race === "during staging";
+      if (switched) await gate.take();
       else if (race === "two writes") await assert.rejects(gate.take(), {
         name: "Refusal", says: { zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more." },
       });
       else await assert.rejects(gate.take(), { code: "shared" });
       assert.deepEqual(waits, [300]);
       assert.equal(attempts, race === "list becomes shared" ? 1 : 2);
-      assert.deepEqual(d.puts, race === "one write" ? ["reload"] : []);
-      assert.deepEqual(JSON.parse(await list()), race === "one write" ? ["outside", "orbit", "other-1"]
+      assert.deepEqual(d.puts, switched ? ["reload"] : []);
+      assert.deepEqual(JSON.parse(await list()), switched ? ["outside", "orbit", "other-1"]
         : ["outside", "orbit-board", "orbit", "other-1", ...race === "two writes" ? ["other-2"] : []]);
     });
   }

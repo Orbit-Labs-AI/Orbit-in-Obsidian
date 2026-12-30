@@ -50,6 +50,14 @@ try {
     assert.ok(intro.includes("笔记、旧设置和快捷键都保持不变"), "switch dialog promises notes and settings stay: " + intro.slice(0, 600));
     await hand.until("the Switch and reload button is offered", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === "切换并重新加载"));
     await hand.picture("2-switch-dialog");
+    const enabled = () => JSON.parse(readFileSync(join(vault.vault, ".obsidian", "community-plugins.json"), "utf8"));
+    const before = enabled();
+    await hand.run(() => { (window as any).app.plugins.enabledPlugins.add("calendar"); });
+    await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
+    await hand.until("the plugin list in memory has changed but has not reached disk", () => document.querySelector(".orbit-dialog")?.textContent?.includes("插件列表刚刚有变化，请再按一次。"));
+    assert.deepEqual(enabled(), before);
+    await hand.picture("2-list-changed");
+    await hand.run(() => { (window as any).app.plugins.enabledPlugins.delete("calendar"); });
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
   } else {
     assert.equal(await hasSwitchButton(), false, "the switch button is held back while old Orbit Sync is busy");

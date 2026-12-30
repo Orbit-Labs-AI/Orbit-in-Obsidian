@@ -194,7 +194,10 @@ export class Switch {
           await d.replace(this.path, raw!, JSON.stringify(next, null, 2), () => this.check());
           break;
         } catch (error) {
-          if (attempt > 0 || !(error instanceof Refusal) || error.code !== "plugin-list-changed") throw error;
+          if (!(error instanceof Refusal) || error.code !== "destination-changed") throw error;
+          if (attempt > 0) throw new Refusal("plugin-list-changed", {
+            zh: "插件列表刚刚有变化，请再按一次。", en: "The plugin list has just changed. Press once more.",
+          });
           await d.wait?.(300);
         }
       }

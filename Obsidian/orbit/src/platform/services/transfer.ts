@@ -340,13 +340,18 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
     },
     async replace(path: string, before: string, after: string, check: () => void) {
       if (!fs.getBasePath) throw new Error("Atomic replacement needs desktop Obsidian");
-      if (path === config + "/community-plugins.json" && JSON.parse(before).includes("orbit-sync")) {
+      const expected = path === list ? new Set<string>(JSON.parse(before)) : null;
+      if (expected?.has("orbit-sync")) {
         const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
         await importGitTimers(fs.getBasePath(), config, signal);
       }
-      const { replaceVaultFile } = await import("../desktop/replace-file.ts");
+      const { replaceVaultFile, destinationChanged } = await import("../desktop/replace-file.ts");
       await device(store => keepVersion(store, path, new TextEncoder().encode(before), "takeover", Date.now()));
-      await replaceVaultFile(fs.getBasePath(), path, before, after, check);
+      await replaceVaultFile(fs.getBasePath(), path, before, after, () => {
+        check();
+        const enabled = plugins.enabledPlugins;
+        if (expected && (enabled.size !== expected.size || [...enabled].some(id => !expected.has(id)))) throw destinationChanged();
+      });
     },
     refreshKeys: () => hotkeyManager.load(),
     reload: () => window.location.reload(),
