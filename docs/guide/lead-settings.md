@@ -6,7 +6,7 @@ Before changing a setting for the team, read its explanation and the words at th
 
 ## Suggest a setting, or lock it
 
-In Orbit’s settings, find **For the whole team** settings such as **Additional private folder** in **Sync and backup**. Change the value there and Orbit saves it at once; only a maintainer can change it. A **For the whole team** setting affects everyone. On a setting that each person may still set for himself, a maintainer finds **Set for the team** beside the name; it offers **Suggest for team** and **Lock for team**. Once the team has a value, a line under the row says so and offers **Withdraw team suggestion**.
+In Orbit’s settings, find **For the whole team** settings such as **Additional private folder** in **Sync and backup**. Change the value there and Orbit saves it at once; only a maintainer can change it. A **For the whole team** setting affects everyone. On a setting that people can still choose for themselves, a maintainer finds **Set for the team** beside the name; it offers **Suggest for team** and **Lock for team**. Once the team has a value, a line under the row says so and offers **Withdraw team suggestion**.
 
 A suggestion leaves the choice to each person and does not replace a choice someone already made. To follow the team suggestion again, press the arrow beside the setting’s name on that row. A lock makes the setting read-only for members.
 
