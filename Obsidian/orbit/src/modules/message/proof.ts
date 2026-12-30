@@ -10,15 +10,12 @@ export interface ProofContext {
 export type StampedRow = { readonly $: { readonly made: ProofStamp; readonly last?: ProofStamp; readonly private?: boolean } };
 
 export function proofOf(stamps: ProofStamp | readonly (ProofStamp | null | undefined)[], context: ProofContext): RecordProof {
-  const list: ProofStamp[] = Array.isArray(stamps) ? (stamps as readonly (ProofStamp | null | undefined)[]).filter((one): one is ProofStamp => Boolean(one)) : stamps ? [stamps as ProofStamp] : [];
   const checker = context.identity?.proof;
-  const plain = list.length > 0 && list.every(one => !one.key && !one.group && one.old === undefined);
-  if (!checker && context.workspace === "team" && !context.private && plain) {
-    const [first] = list;
-    return { state: "proven", device: first!.device ?? null, deviceName: null, signer: null, person: first!.by?.person ?? null };
-  }
-  if (!checker) return recordProof(stamps, { workspace: context.workspace, private: context.private });
-  return recordProof(stamps, { workspace: context.workspace, private: context.private, proof: (wrote: Wrote) => checker(wrote) });
+  return recordProof(stamps, {
+    workspace: context.workspace,
+    private: context.private,
+    ...(checker ? { proof: (wrote: Wrote) => checker(wrote) } : {}),
+  });
 }
 
 export const proofNeedsSign = (proof: RecordProof | undefined): boolean => Boolean(proof && needsUnprovenSign(proof));

@@ -16,14 +16,8 @@ export interface StampedRow {
 const filteredStamps = (stamps: ProofStamp | readonly (ProofStamp | null | undefined)[]): ProofStamp[] =>
   (Array.isArray(stamps) ? stamps : [stamps]).filter((one): one is ProofStamp => Boolean(one));
 
-const unmarked = (list: readonly ProofStamp[]): boolean =>
-  list.length > 0 && list.every(one => one.key === undefined && one.group === undefined && one.old === undefined);
 export function proofOf(stamps: ProofStamp | readonly (ProofStamp | null | undefined)[], context: ProofContext): RecordProof {
   const checker = context.identity?.proof;
-  const list = filteredStamps(stamps);
-  if (!checker && context.workspace === "team" && !context.private && unmarked(list)) {
-    return { state: "proven", device: list[0]!.device ?? null, deviceName: null, signer: null, person: list[0]!.by?.person ?? null };
-  }
   return recordProof(stamps, {
     workspace: context.workspace,
     private: context.private,
