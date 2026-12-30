@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, walk } from "../../e2e/hand.ts";
 
-const out = process.env["ORBIT_GATE_OUT"] ?? process.argv[2];
+const out = appCheckArgs().shots;
 const pictures = out ? join(out, "form-") : undefined;
 
 const LONG_NOTE = "潮位中等，视线清楚，记录于南侧观测台附近持续观察二十分钟以上并确认羽色特征，同群还混有少量大滨鹬与红颈滨鹬在浅滩觅食，整体状态稳定。";

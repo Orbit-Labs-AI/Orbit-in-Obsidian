@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, walk } from "../../e2e/hand.ts";
 
-const shotsArg = process.argv[2] ?? process.env["ORBIT_GATE_OUT"];
+const shotsArg = appCheckArgs().shots;
 const pictures = shotsArg ? join(shotsArg, "component-") : undefined;
 
 const showcaseNote = [

@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 import { measureCentre } from "../../kit/visual/centre.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const MEASURE_SOURCE = measureCentre.toString();
 
 const diagramsNote = [

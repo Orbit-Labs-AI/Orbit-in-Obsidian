@@ -1,10 +1,11 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 const session = await openOrbitApp({ name: "notify", deadlineMs: 90_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
-const shots = process.env.ORBIT_GATE_OUT ?? process.argv[2];
+const { shots } = appCheckArgs();
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "notify-"));
 const ready = () => hand.until("notify runs", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.parts().some((part: any) => part.id === "notify" && part.state === "running"));
 const settle = () => hand.run(async () => {
