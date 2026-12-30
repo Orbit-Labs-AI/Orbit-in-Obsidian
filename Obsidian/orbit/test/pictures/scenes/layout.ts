@@ -1,83 +1,8 @@
-import { snapBox, closeModals, fitRect, measureIntervals, openSettingsAt, shoot, type Stage } from "../kit.ts";
+import { snapBox, closeModals, fitRect, settingsWindow, shoot, snapClip, type Stage } from "../kit.ts";
 import { paths, gatherSolo } from "../story.ts";
 import { setTimeout as wait } from "node:timers/promises";
 
-function lookRows(): Pair[] {
-  const content = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .vertical-tab-content")].filter(e => e.getClientRects().length).at(-1)!;
-  const selector = ".setting-item, .orbit-setting-item, .orbit-setting-row";
-  const rows = [...content.querySelectorAll<HTMLElement>(selector)].filter(el =>
-    el.offsetHeight > 16 && !el.classList.contains("setting-item-heading") && !el.parentElement?.closest(selector));
-  const index = rows.findIndex(r => /窗口的外观|Look of the window/.test(r.innerText));
-  if (index < 0) throw new Error("look row not found in " + rows.length + " rows");
-  const firstTop = rows[index]!.getBoundingClientRect().top;
-  const below = rows.slice(index + 1, index + 6);
-  if (!below.length && index > 0) return [{ firstTop: rows[index - 1]!.getBoundingClientRect().top, lastBottom: rows[index]!.getBoundingClientRect().bottom }];
-  return below.map(row => ({ firstTop, lastBottom: row.getBoundingClientRect().bottom }));
-}
-
-async function prepSettings(stage: Stage, innerW: number): Promise<void> {
-  await stage.hand.run((w: number) => {
-    const modal = [...document.querySelectorAll<HTMLElement>(".modal.mod-settings")].filter(e => e.getClientRects().length).at(-1);
-    if (!modal) throw new Error("settings modal not open");
-    for (const bg of document.querySelectorAll<HTMLElement>(".modal-bg")) bg.style.display = "none";
-    for (const sel of [".workspace", ".app-ribbon"]) document.querySelectorAll<HTMLElement>(sel).forEach(el => { el.style.visibility = "hidden"; });
-    document.querySelectorAll<HTMLElement>(".modal-container").forEach(mc => { if (!mc.contains(modal)) mc.style.visibility = "hidden"; });
-    const cont = modal.parentElement;
-    if (cont) {
-      cont.style.cssText += ";padding:0;margin:0;display:block;position:fixed;inset:0;width:auto;height:auto;background:transparent;transform:none;";
-    }
-    modal.querySelectorAll<HTMLElement>(".vertical-tab-header, .modal-close-button").forEach(el => { el.style.display = "none"; });
-    modal.querySelectorAll<HTMLElement>(".setting-item, .orbit-setting-item, .orbit-settings-row").forEach(el => { el.style.boxShadow = "none"; el.style.outline = "none"; });
-    modal.style.cssText += ";position:fixed;left:0;top:0;margin:0;transform:none;width:" + w + "px;min-width:0;max-width:none;height:auto;max-height:none;padding:0;border:0;box-shadow:none;border-radius:0;background:var(--background-primary);overflow:visible;z-index:9999;display:block;";
-    const contents = modal.querySelectorAll<HTMLElement>(".vertical-tab-content");
-    contents.forEach((content, idx) => {
-      const shown = idx === contents.length - 1;
-      content.style.cssText += ";width:" + w + "px;max-width:none;min-width:0;height:auto;max-height:none;padding:40px 0 0 0;margin:0;overflow:visible;transform:none;position:static;display:" + (shown ? "block" : "none") + ";";
-      let p: HTMLElement | null = content.parentElement;
-      while (p && p !== modal) {
-        p.style.cssText += ";width:" + w + "px;max-width:none;min-width:0;height:auto;max-height:none;overflow:visible;padding:0;margin:0;transform:none;flex:none;position:static;";
-        p = p.parentElement;
-      }
-      if (shown) {
-        const pages = [...content.querySelectorAll<HTMLElement>(".setting-page")].filter(el => !el.parentElement?.closest(".setting-page"));
-        const wasShown = new Set(pages.filter(p => p.getClientRects().length > 0));
-        for (const page of pages) {
-          const keep = wasShown.has(page);
-          page.style.cssText += ";height:auto;max-height:none;min-height:0;overflow:visible;transform:none;margin:0;padding:0;width:100%;display:" + (keep ? "block" : "none") + ";";
-          if (getComputedStyle(page).position === "absolute") page.style.position = "static";
-        }
-      }
-    });
-  }, innerW);
-  await stage.still();
-}
-
 const SPLIT_VIEW = ".workspace-split.mod-left-split .orbit-split";
-
-interface Pair { firstTop: number; lastBottom: number }
-interface SliceOption { H: number; firstTop: number; topEdge: number }
-
-function looksOptions(pairs: readonly Pair[], iv: readonly { t: number; b: number }[]): SliceOption[] {
-  const out: SliceOption[] = [];
-  for (const { firstTop, lastBottom } of pairs) {
-    for (let pe = -24; pe <= -8; pe += 2) {
-      const topEdge = Math.round(firstTop + pe), padTop = firstTop - topEdge;
-      for (let pb = 8; pb <= 24; pb += 2) {
-        const bottomEdge = Math.round(lastBottom + pb), H = bottomEdge - topEdge;
-        if (H < 150 || H > 380) continue;
-        let ok = true;
-        for (const { t, b } of iv) {
-          if (b <= topEdge + 0.5 || t >= topEdge + H - 0.5) continue;
-          if (t < topEdge - 1 || b > topEdge + H + 1) { ok = false; break; }
-        }
-        if (ok) out.push({ H, firstTop, topEdge });
-      }
-    }
-  }
-  const byH = new Map<number, SliceOption>();
-  for (const o of out) byH.set(o.H, o);
-  return [...byH.values()].sort((a, b) => Math.abs(a.H - 230) - Math.abs(b.H - 230));
-}
 
 async function setupSplit(stage: Stage, agentDir: string): Promise<void> {
   await closeModals(stage);
@@ -156,51 +81,38 @@ export default async function layoutScene(stage: Stage): Promise<void> {
   console.log("layout saved height " + savedH);
   await closeModals(stage);
 
-  await openSettingsAt(stage, "general", "ui.look");
-  await prepSettings(stage, 780);
-  const rows = await stage.hand.run(lookRows);
-  const opts = looksOptions(rows, (await measureIntervals(stage, ".modal.mod-settings")).intervals);
+  await settingsWindow(stage, "general", "ui.look", 780);
+  const content = ".modal.mod-settings .vertical-tab-content";
+  const clip = await stage.hand.run((selector: string) => {
+    const page = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.getClientRects().length)!;
+    const rows = [...page.querySelectorAll<HTMLElement>(".setting-item")].filter(el => el.getClientRects().length);
+    const last = rows.find(row => /正文宽度|Text width|Width of the text|700 ?px/.test(row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText ?? "") || [...row.querySelectorAll("input")].some(el => el.value === "700"));
+    if (!last) throw new Error("no text width setting: " + rows.map(row => row.innerText.slice(0, 35)).join("/"));
+    const rect = page.getBoundingClientRect();
+    return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.ceil(last.getBoundingClientRect().bottom - rect.top) };
+  }, content);
+  const looks = await snapClip(stage, "layout-looks", clip, { rootSelector: content });
+  if (looks.cutY || looks.notices) throw new Error("general settings end inside a line");
   await closeModals(stage);
 
   await setupSplit(stage, agentDir);
-  let chosen: { Hlooks: number; Hsplit: number; opt: SliceOption } | null = null;
-  for (const opt of opts) {
-    const Hsplit = savedH + 20 + opt.H;
-    if (Hsplit < 545 || Hsplit > 880) continue;
-    await fitRect(stage, SPLIT_VIEW, 360, Hsplit, "left");
-    const fits = await stage.hand.run((sel: string) => {
-      const root = document.querySelector<HTMLElement>(sel)!;
-      const panes = [...root.querySelectorAll<HTMLElement>("[data-orbit-pane]")].filter(p => p.getClientRects().length > 0 && !p.hasAttribute("data-folded") && !p.hasAttribute("hidden"));
-      if (panes.length !== 2) return false;
-      for (const pane of panes) {
-        const pr = pane.getBoundingClientRect();
-        if (pane.scrollHeight > pane.clientHeight + 1) return false;
-        for (const row of pane.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title, .orbit-split-head")) {
-          if (!row.getClientRects().length) continue;
-          const r = row.getBoundingClientRect();
-          if (r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) return false;
-        }
+  const splitRect = await fitRect(stage, SPLIT_VIEW, 360, savedH + 20 + clip.height, "left");
+  const fits = await stage.hand.run((sel: string) => {
+    const root = document.querySelector<HTMLElement>(sel)!;
+    const panes = [...root.querySelectorAll<HTMLElement>("[data-orbit-pane]")].filter(p => p.getClientRects().length > 0 && !p.hasAttribute("data-folded") && !p.hasAttribute("hidden"));
+    if (panes.length !== 2) return false;
+    for (const pane of panes) {
+      const pr = pane.getBoundingClientRect();
+      if (pane.scrollHeight > pane.clientHeight + 1) return false;
+      for (const row of pane.querySelectorAll<HTMLElement>(".nav-folder-title, .nav-file-title, .orbit-split-head")) {
+        if (!row.getClientRects().length) continue;
+        const r = row.getBoundingClientRect();
+        if (r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) return false;
       }
-      return true;
-    }, SPLIT_VIEW);
-    if (fits) { chosen = { Hlooks: opt.H, Hsplit, opt }; break; }
-  }
-  if (!chosen) throw new Error("no matching clean heights for looks and split; opts=" + JSON.stringify(opts.map(o => o.H)) + " savedH=" + savedH);
-  console.log("layout chosen " + JSON.stringify({ savedH, looksH: chosen.Hlooks, splitH: chosen.Hsplit, total: chosen.Hsplit + 40 }));
-
-  await openSettingsAt(stage, "general", "ui.look");
-  await prepSettings(stage, 780);
-  const current = await stage.hand.run(lookRows);
-  const topEdge = Math.round(chosen.opt.topEdge + current[0]!.firstTop - chosen.opt.firstTop);
-  await stage.hand.run((mh: number) => { document.querySelector<HTMLElement>(".modal.mod-settings")!.style.height = mh + "px"; }, topEdge + chosen.Hlooks);
-  await stage.send("Emulation.setDeviceMetricsOverride", { width: 780, height: topEdge + chosen.Hlooks + 60, deviceScaleFactor: 2, mobile: false });
-  await stage.still();
-  const la = await shoot(stage, "layout-looks", { x: 0, y: topEdge, width: 780, height: chosen.Hlooks });
-  if (la.cutY || la.notices) console.log("AUDIT-WARN layout-looks " + JSON.stringify(la));
-  await closeModals(stage);
-
-  await setupSplit(stage, agentDir);
-  const splitRect = await fitRect(stage, SPLIT_VIEW, 360, chosen.Hsplit, "left");
+    }
+    return true;
+  }, SPLIT_VIEW);
+  if (!fits) throw new Error("the split file list does not fit beside the General settings");
   const splitShot = await shoot(stage, "layout-split", splitRect);
   if (splitShot.cutY) console.log("AUDIT-WARN layout-split " + JSON.stringify(splitShot));
   const internal = await stage.hand.run((clip: { x: number; y: number; width: number; height: number }) => {
