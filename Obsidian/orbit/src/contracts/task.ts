@@ -7,6 +7,7 @@ import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reco
 import { followers, followWords } from "./compose-follow.ts";
 import { dated } from "./calendar.ts";
 import { noteMarks } from "./editor.ts";
+import { eraseDependents } from "./erase.ts";
 import { acts as componentActs, kinds as componentKinds, nameSources as componentNames, noteAct } from "./component.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -1023,6 +1024,7 @@ export const taskModule = contract({
     taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(eraseDependents, { id: "task.erase-staying", feature: "store.erase-dialog", data: { of: tasks.id } }),
     give(followers, { id: "task.follow-move", feature: "task.follows-page", data: { kind: "tasks" } }),
     give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
