@@ -146,6 +146,20 @@ test("an answer to a press stands over settings covering all corners where nothi
   }
 });
 
+test("a toast stack that left the document reserves no room for pages", () => {
+  const { env, stack } = cornerToast();
+  try {
+    const doc = env.win.document;
+    settleIn(stack, env.ground, { banner: false, insists: true });
+    assert.notEqual(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "a standing notice reserves room");
+    stack.remove();
+    settleIn(stack, env.ground, { banner: false, insists: true });
+    assert.equal(doc.documentElement.style.getPropertyValue("--orbit-toast-room"), "", "the room goes when the notice left the document");
+  } finally {
+    env.dispose();
+  }
+});
+
 test("a standing notice at the bottom leaves room below pages as high as it reaches up", () => {
   const { env, stack } = cornerToast();
   try {

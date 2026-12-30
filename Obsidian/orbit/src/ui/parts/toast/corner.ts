@@ -79,7 +79,7 @@ export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists, 
   const narrow = whole.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name)), room = areaOf(stack, ground, whole, main, narrow), feet = bottomFeet(ground, room);
   const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
   const fronts = [...inFront(ground), ...elements, ...cards];
-  const card = stack.querySelector<HTMLElement>(":scope > .orbit-toast-card"), now = CORNERS.find(corner => corner === stack.dataset.corner);
+  const card = stack.isConnected ? stack.querySelector<HTMLElement>(":scope > .orbit-toast-card") : null, now = CORNERS.find(corner => corner === stack.dataset.corner);
   const all = presses ? `${PRESSES}, ${presses}` : PRESSES;
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];

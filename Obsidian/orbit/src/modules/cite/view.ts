@@ -54,7 +54,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     }
     mount(screen,stay,surface=>{
       surface.title(title);
-      const findLine = findBar({ label: findLabel, placeholder: search, value: query, life: surface.life });
+      const findLine = findBar({ label: findLabel, placeholder: search, value: query, life: surface.life, ground: surface.ground });
       if(!cite) surface.life.effect(()=>{screen.keep?.({query:query.value,unconfirmed:filter.value,dupes:dupes.value});});
       surface.life.size(screen.el,box=>{narrow.value=box.width<510;});
       const all=surface.live<Ref>(c.references,{where:(row:Ref)=>!row.into});
