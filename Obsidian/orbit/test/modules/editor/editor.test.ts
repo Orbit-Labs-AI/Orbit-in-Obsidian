@@ -356,7 +356,9 @@ for (const failure of ["none", "first", "middle", "last", "persistent"] as const
     fake.typeIn(box, "Saved words");
     await world.run(world.now + 200);
     fake.typeIn(box, "Saved words and the last ones");
-    await world.finish(orbit.leaving());
+    const leavingNow = orbit.leaving();
+    await world.run(world.now + 200);
+    await leavingNow;
     assert.equal(attempts(), { none: 3, first: 3, middle: 3, last: 4, persistent: 5 }[failure]);
     assert.equal(orbit.problems.some(problem => problem.where === leaving.id), failure === "persistent");
     await device.close();
@@ -788,10 +790,11 @@ test("editor.composer: erasure removes the draft from the rollback file and its 
   const world = new World(102);
   const { device, orbit, fake } = await openDevice(world, [editor]);
   const key = ["comment", "ada", "reply", "thread:priv-99"] as const;
-  const save = (text: string) => world.finish(fake.store().put({ key, text, at: new Date(world.now).toISOString() }));
-  await save("private original");
-  await world.run(world.now + 2000);
-  await save("private edit");
+  const save = (text: string) => fake.store().put({ key, text, at: new Date(world.now).toISOString() });
+  await world.finish(save("private original"));
+  const editing = save("private edit");
+  await world.run(world.now + 50);
+  await editing;
   const file = "kernel/device.editor.drafts";
   assert.ok(device.local.peek(file)?.includes("private original"));
   assert.ok(device.local.peek(file + "/" + JSON.stringify(key))?.includes("private edit"));
@@ -1078,8 +1081,9 @@ test("editor.composer: what a person types while a run of an agent is at work in
     const listing = agent.call(listDrafts, {}), words = `Typed ${wait} steps into the run`;
     for (let i = 0; i < wait; i++) await null;
     fake.typeIn(box, words);
-    await world.finish(listing);
-    assert.ok(device.local.names("kernel/device.editor.drafts/").some(path => device.local.peek(path)?.includes(words)), words);
+    await world.run(world.now + 50);
+    await listing;
+    assert.ok(device.local.peek("kernel/device.editor.drafts/" + JSON.stringify(["comment", "ada", "typed"]))?.includes(words), words);
   }
   await device.close();
 });

@@ -131,6 +131,26 @@ test("a kill immediately after sending cannot bring a journalled draft back", as
   await again.close();
 });
 
+test("a cut primary is set aside without blocking pending drafts or a new edit after recovery", async () => {
+  const first = await start(113);
+  await change(first, { a: "from journal" });
+  const local = first.local.fork();
+  await first.close();
+  const cut = '{"rows":[["damaged"';
+  local.data.set(file, cut);
+  const recovered = await start(114, local);
+  equal(recovered.store.lookUp.get(drafts, "a")?.body, "from journal");
+  equal(local.data.get("kernel/aside/device.editor.drafts"), cut);
+  await change(recovered, { b: "after recovery" });
+  await recovered.close();
+  const clean = await start(115, local);
+  equal(clean.store.lookUp.get(drafts, "a")?.body, "from journal");
+  equal(clean.store.lookUp.get(drafts, "b")?.body, "after recovery");
+  equal((await clean.store.health()).aside.some(entry => entry.path === file), false);
+  deepStrictEqual(journal(local), []);
+  await clean.close();
+});
+
 test("a newer primary wins over a stale journal, and a damaged or misplaced row cannot replace a good draft", async () => {
   const ctx = await start(110);
   await change(ctx, { a: "older", b: "good" });

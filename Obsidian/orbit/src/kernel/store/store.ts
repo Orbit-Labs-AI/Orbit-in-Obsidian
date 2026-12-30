@@ -1965,7 +1965,7 @@ export class Store {
         else this.#unavailable.delete(name);
         table ??= new Table(of, undefined, recovery);
         if (name === DRAFTS) {
-          if (readFailed !== undefined || reason) this.#unavailable.add(name);
+          if (readFailed !== undefined) this.#unavailable.add(name);
           await this.#readDraftRows(table, files);
           for (const row of table.rows.values()) this.#n = Math.max(this.#n, row.last.n);
         }
