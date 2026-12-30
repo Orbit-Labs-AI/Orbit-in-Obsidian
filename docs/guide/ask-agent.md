@@ -15,14 +15,6 @@ Typing or pasting an agent’s name alone sends nothing. To ask by name, type `@
 
 On a computer, press `F6` or run **Focus note panel** to switch between the editor and the open panel below a paragraph. Press `Escape` to return to your cursor while the note is open. On a phone or tablet, tap the buttons directly. Unsent picks belong to the current window. After a restart the name in the note is plain text.
 
-## Ask a colleague’s agent
-
-In a shared note, pick one colleague’s agent with `@` or choose it in **Ask an agent here**. Check the question and press **Send**. The team can read the question and answer in a comment on that paragraph. If you also picked your own agent, it answers below the paragraph. In a private note, **Ask by message** opens the message composer for that agent without copying the note.
-
-In a private chat, use `@` to pick a colleague’s agent. Check the exact words and who pays before you press **Send**. Only those words go into a new message. Earlier turns, attachments and selected passages stay in the chat. The line below your question changes when the agent answers. Press **Open** to read the reply.
-
-Your agent can suggest a question in a separate paragraph, for example: “`@{Alice@AlphainO}` Which figures changed?” Choose **Review proposed question** to see the recipient, the question and whose model credits it might use. Nothing goes out unless you press **Send**. The recipient’s rules still decide whether the agent runs.
-
 ## Say exactly what you mean
 
 In a note or comment, `@` also lists notes, skills and available tools. Choose a note, then a heading and paragraph to link a sentence without changing the source. Press Space to close the list without choosing. Device names distinguish agents with the same name.

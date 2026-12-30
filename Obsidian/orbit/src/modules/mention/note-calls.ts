@@ -42,7 +42,7 @@ export function noteCalls(stay: Stay, ui: Screens, agents: Live<readonly AgentRo
     show(comment: CommentKey) {
       const notice = () => toast(ui.here, { key: comment, text: words.askedByComment, action: { label: words.open, onPress: () => open(comment) } });
       if (ui.host.hands.peek().form === "phone") return notice();
-      void open(comment).catch(error => { ui.host.report(error); notice(); });
+      void open(comment).then(undefined, error => { ui.host.report(error); notice(); });
     },
   };
 }

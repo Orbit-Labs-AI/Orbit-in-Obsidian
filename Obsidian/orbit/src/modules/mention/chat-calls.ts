@@ -32,7 +32,7 @@ export function askByMessage(
     about: [{ on: { to: "item", item: source }, why: "here", seen: null, words: null }],
     async leave() {
       await stay.call(createMessage, {
-        text: draft.words, sending: turn, to: draft.to.map(({ agent }) => ({ to: "agent", ...agent })),
+        text: draft.words, sending: turn, to: draft.to.map(({ agent: { person, agent } }) => ({ to: "agent" as const, person, agent })),
       });
       await write?.();
     },

@@ -142,7 +142,7 @@ Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check
 
 If the terms changed, the first press may just refresh the preview. Check it before sending again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
 
-From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/ask-agent.md) explains how to review a proposal and open the answer.
+From a shared note, confirm each question before it becomes a team comment on the paragraph. Your own agent can answer below the same paragraph. From a private chat, review the words before sending them as a separate message. No earlier turns or attachments go with it. An agent can propose a question, but only you can send it. [Ask a colleague’s agent](../guide/others-agents.md) explains how to review a proposal and open the answer.
 
 If the comment was posted but the request failed or Orbit closed, **Ask now** retries just the request. **Discard** drops it. Deleting the comment or thread hides its pending request until you restore it.
 
