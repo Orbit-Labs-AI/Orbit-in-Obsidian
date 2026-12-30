@@ -5,7 +5,7 @@ import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { messageProof } from "./proof.ts";
 import { isCreditedTo } from "../../shared/record-credit.ts";
 import { proofNeedsSign } from "../../shared/record-proof.ts";
-import type { Language, Words } from "../../ui/index.ts";
+import { formatMonthTitle, type Words } from "../../ui/index.ts";
 
 export const words = {
   title: ["消息板", "Message board"],
@@ -283,17 +283,6 @@ export function recipientsWords(row: Pick<Message, "to" | "asWritten" | "$">, ct
   return [parts.map(p => p[0]).join("、"), parts.map(p => p[1]).join(", ")];
 }
 
-export function formatMoment(at: string, language: Language): string {
-  const ms = Date.parse(at);
-  if (Number.isNaN(ms)) return at;
-  return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(ms));
-}
-
 export function dayBucket(at: string | undefined, now: number): string {
   const ms = at ? Date.parse(at) : Number.NaN;
   if (Number.isNaN(ms)) return "day:undated";
@@ -315,11 +304,8 @@ export function dayBucketName(id: string): Words {
   if (id === "day:undated") return words.undated;
   const match = /^day:(\d{4})-(\d{2})$/.exec(id);
   if (!match) return [id, id];
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1);
-  return [
-    new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long" }).format(date),
-    new Intl.DateTimeFormat("en", { year: "numeric", month: "long" }).format(date),
-  ];
+  const day = `${match[1]}-${match[2]}-01`;
+  return [formatMonthTitle(day, "zh"), formatMonthTitle(day, "en")];
 }
 
 export function noteTitle(path: string): string {

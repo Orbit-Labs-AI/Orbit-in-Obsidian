@@ -372,6 +372,8 @@ export interface ManagedWrite {
   readonly undo: "own step" | "none";
   /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: the note stays as it is. What it throws ends the call. */
   make(now: NoteText): readonly NoteChange[];
+  /** Recheck dependencies outside the edited note, including at the last synchronous check before the file change. Throw to cancel. */
+  confirm?(): void;
 }
 export interface ManagedCreate {
   readonly raw?: string;
