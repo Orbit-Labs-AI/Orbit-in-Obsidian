@@ -1,9 +1,10 @@
+import { passageWatcher } from "../../shared/passage/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { classifyTarget } from "../../shared/privacy.ts";
 import {
   anchors as anchorsPoint, moveAnchor, passages as anchorPassages, saysOf,
-  type AnchorKey, type Anchors, type Evidence, type PassageNow, type Shown, type Span,
+  type AnchorKey, type Anchors, type Evidence, type PassageNow, type Span,
 } from "../../contracts/anchor.ts";
 import { openItem } from "../../contracts/detail.ts";
 import { ensureFile, fileRegister, registerChanged, type FileKey } from "../../contracts/document.ts";
@@ -149,34 +150,14 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
-  const watchSeen = (engine: Anchors, file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): Stop => {
-    let stop: Stop | undefined, ended = false;
-    const path = about(file)?.path;
-    void (path !== undefined && context.has(screens) ? getScreens().notes.text(path) : Promise.resolve(null)).then(text => {
-      if (ended || context.signal.aborted) return;
-      if (text !== null) engine.see(file, text);
-      stop = engine.watch(file, show);
-    });
-    return () => { ended = true; stop?.(); };
-  };
-
-  const taskPassages: TaskPassagesWatch = {
-    watch(file, show) {
-      let stop: (() => void) | undefined, turn = 0;
-      const restart = () => {
-        stop?.();
-        const mine = ++turn;
-        void anchorsNow().then(engine => {
-          if (mine !== turn || context.signal.aborted) return;
-          if (!engine) return show([]);
-          stop = watchTaskPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) }, same, file, show);
-        });
-      };
-      readers.add(restart);
-      restart();
-      return () => { readers.delete(restart); turn++; stop?.(); };
+  const taskPassages: TaskPassagesWatch = passageWatcher({
+    signal: context.signal, readers, anchorsNow,
+    async textOf(file) {
+      const path = about(file)?.path;
+      return path !== undefined && context.has(screens) ? getScreens().notes.text(path) : null;
     },
-  };
+    watch: (engine, file, show) => watchTaskPassages(context, engine, same, file, show),
+  });
 
   const marks = createTaskNoteMarks(context, {
     passages: taskPassages,

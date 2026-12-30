@@ -25,6 +25,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - When task details wrap on a phone, Add stays beside the last detail.
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
+- Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
