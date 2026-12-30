@@ -205,7 +205,7 @@ const steps: [string, () => Promise<void>][] = [
     await pressWord("the choose button", t("选择模型", "Choose a model"));
     await hand.until("the dialog with the models", () => !!document.querySelector(".orbit-dialog [role=option]"));
     await hand.until("the group of the sign-in", () => {
-      const box = document.querySelector(".orbit-dialog");
+      const box = document.querySelector<HTMLElement>(".orbit-dialog");
       return !!box && box.innerText.includes("ChatGPT (Codex) 1 · " + (box.innerText.includes("Pi 订阅") ? "Pi 订阅" : "Pi subscription"));
     });
     await says(t("包含在订阅中", "Included in your plan"));
@@ -227,7 +227,7 @@ const steps: [string, () => Promise<void>][] = [
   }],
   ["the terms say that AlphainO uses the sign-in too, and the plan pays", async () => {
     await pressRow(t("内容发送给", "Who receives what you ask"));
-    await hand.until("the terms dialog", () => !!document.querySelector(".orbit-dialog")?.innerText.includes("AlphainO"));
+    await hand.until("the terms dialog", () => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("AlphainO"));
     const words = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
     assert.ok(words.includes(t("由你在 Pi 中登录的 ChatGPT (Codex) 1 订阅承担，不计入每月费用上限。", "Covered by the ChatGPT (Codex) 1 subscription you have signed in to in Pi. It doesn't count towards the monthly limit.")), words.slice(0, 600));
     await shot("terms");
