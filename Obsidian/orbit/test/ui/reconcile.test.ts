@@ -291,6 +291,7 @@ test("picker list caps large option lists at 150 rows with type-to-filter and re
     const options: PickerOption[] = Array.from({ length: 200 }, (_, i) => ({
       id: `item-${i}`,
       label: [`条目 ${i}`, `Item ${i}`],
+      ...(i < 150 && { refused: ["只读", "Read only"] as const }),
     }));
     const query = signal("");
     const selected: string[] = [];
@@ -319,6 +320,7 @@ test("picker list caps large option lists at 150 rows with type-to-filter and re
       const rows = place.querySelectorAll('[role="option"]');
       assert.ok(rows.length > 0 && rows.length <= 150, `virtualized within 150-row cap, got ${rows.length}`);
       assert.ok(place.textContent?.includes("Showing 150 of 200"), "shows 150 of 200 cap notice");
+      assert.equal(rows[0]?.getAttribute("data-opt"), "item-150", "a page of refusals does not hide possible choices");
       query.value = "Item 199";
       await new Promise(resolve => setTimeout(resolve, 0));
       env.flushFrames();

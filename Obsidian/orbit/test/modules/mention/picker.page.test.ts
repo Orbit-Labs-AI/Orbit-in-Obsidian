@@ -81,7 +81,7 @@ test("at 360px long names, absences and notes each occupy just one of two lines"
   assert.ok(await screen.run(() => {
     const note = document.querySelector<HTMLElement>('[data-opt="refused"] .orbit-picker-list-note')!;
     const before = getComputedStyle(note).color;
-    note.style.color = "var(--orbit-crit)";
+    note.style.color = "var(--orbit-soft)";
     return before === getComputedStyle(note).color;
   }));
 });
