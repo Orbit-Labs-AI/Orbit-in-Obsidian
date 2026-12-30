@@ -1,8 +1,7 @@
 import { written, type AboutPaths, type Act, type By, type Change } from "./store/act.ts";
 import { collection, contract, operation, writes } from "./declare.ts";
 import type { AnyCollection } from "./store/record.ts";
-import type { Doing, Plan } from "./gate.ts";
-import { looking } from "./gate.ts";
+import { looking, type Doing, type Plan } from "./doing.ts";
 import { checked, either, flag, json, key as recordKey, list, maybe, named, one, orNull, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal } from "./store/table.ts";

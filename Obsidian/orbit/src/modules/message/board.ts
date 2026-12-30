@@ -379,13 +379,12 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         return one.bucket;
       };
 
-      const present = new Set(filtered.map(groupOf));
       const dayIds = [...new Set(filtered.map(groupOf).filter(id => id.startsWith("day:")))].sort(bucketOrder);
       const groups: Group[] = [
         { id: "updates", name: words.updatesGroup },
         ...dayIds.map(id => ({ id, name: dayBucketName(id) })),
-        { id: "sent", name: words.sentGroup, folded: present.size > 1 },
-        { id: "away", name: words.awayGroup, folded: present.size > 1 },
+        { id: "sent", name: words.sentGroup, folded: true },
+        { id: "away", name: words.awayGroup, folded: true },
         { id: "past", name: words.pastGroup },
       ];
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evidence as evidenceSchema, type Evidence, type FileKey, type OldPassage, type PassageRow } from "../../../src/contracts/anchor.ts";
+import { evidence as evidenceSchema, rivalChoices, type Evidence, type FileKey, type OldPassage, type PassageRow } from "../../../src/contracts/anchor.ts";
 import type { Revision, Stamp } from "../../../src/kernel/index.ts";
+import { choicesOf, projectWas } from "../../../src/shared/passage/report.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spanOf, spotOf, nameOf as shortNameOf } from "../../../src/shared/markdown/place.ts";
 import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts";
 import {
-  choicesOf,
   digest,
   digestOld,
   evidenceOf,
@@ -14,7 +14,6 @@ import {
   normalizeText,
   pick,
   projectNow,
-  projectWas,
   shownOf,
   spotAt,
   stepOf,
@@ -218,7 +217,7 @@ test("choicesOf and projectWas keep the original and competing choices, and name
       { is: "other-value", field: "chosen", value: null, wrote: stamp("bo", "dev-2.2", "2026-12-29T01:05:00.000Z", "dev-2") },
     ],
   });
-  const choices = choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), writer);
+  const choices = choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), rivalChoices(row), writer);
   assert.deepEqual(
     choices.map(one => ({ take: one.take, original: one.original, by: one.by, text: one.text })),
     [
@@ -229,7 +228,7 @@ test("choicesOf and projectWas keep the original and competing choices, and name
 
   const was = projectWas(row, writer);
   assert.equal(projectWas(row, () => null)?.pointedBy, "", "what nobody has proven names nobody");
-  assert.ok(choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), () => null).every(one => one.by === ""));
+  assert.ok(choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), rivalChoices(row), () => null).every(one => one.by === ""));
   assert.equal(was?.text, "40 crowns");
   assert.equal(was?.pointedBy, "ann");
 

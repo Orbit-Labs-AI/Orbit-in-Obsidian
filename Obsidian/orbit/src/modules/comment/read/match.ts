@@ -1,13 +1,11 @@
-import {
-  passages, seen,
-  type AnchorKey, type Choice, type Evidence, type PassageReport, type PassageRow, type PassageWas,
-} from "../../../contracts/anchor.ts";
+import { passages, rivalChoices, seen, type AnchorKey, type PassageReport } from "../../../contracts/anchor.ts";
 import {
   commentModule, comments, orderByMade,
   type Comment, type CommentKey, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../../shared/author.ts";
+import { choicesOf, projectWas, type NameOf } from "../../../shared/passage/report.ts";
 import { creditsProof } from "../../../shared/record-credit.ts";
 import { standingOf, unsettled } from "../rules.ts";
 import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
@@ -61,56 +59,6 @@ function passageSearchText(eye: Eye, anchor: AnchorKey, gate: PrivateGate): stri
   return parts.join(" ");
 }
 
-type NameOf = (stamp: Stamp) => string | null;
-
-function projectWas(row: PassageRow, nameOf: NameOf): PassageWas | null {
-  const pointedBy = nameOf(row.$.made) ?? "";
-  const at = writtenAt(row.$.made);
-  const time = at !== null ? { at } : {};
-  if (row.read) {
-    return {
-      version: row.read.version,
-      text: row.read.words,
-      end: row.read.end,
-      length: row.read.length,
-      headings: [...row.read.headings],
-      pointedBy,
-      ...time,
-    };
-  }
-  const old = row.old?.last ?? row.old?.first;
-  if (!old) return null;
-  return {
-    version: old.text.slice(0, 80),
-    text: old.quote,
-    end: "",
-    length: old.length,
-    headings: [...old.headings],
-    pointedBy,
-    ...time,
-  };
-}
-
-function choicesOf(row: PassageRow, wrote: Stamp | null, nameOf: NameOf): readonly Choice[] {
-  const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
-  const format = (take: string, value: Evidence | null, stamp: Stamp): Choice => {
-    const at = writtenAt(stamp);
-    return {
-      take,
-      original: !value,
-      by: nameOf(stamp) ?? "",
-      ...(at !== null ? { at } : {}),
-      text: sliceSafe(value?.words ?? first, 400),
-    };
-  };
-  const rivals = row.$.open.flatMap(one =>
-    one.is === "other-value" && one.field === "chosen"
-      ? [format(one.wrote.act, (one.value as unknown as Evidence | null) ?? null, one.wrote)]
-      : [],
-  );
-  return [...(wrote ? [format("shown", row.chosen ?? null, wrote)] : []), ...rivals].slice(0, 20);
-}
-
 export function fallbackPassageReports(
   anchorKeys: readonly AnchorKey[],
   whereIs: ResolvedTarget["is"],
@@ -128,7 +76,7 @@ export function fallbackPassageReports(
       anchor,
       file: row!.file ?? null,
       was: projectWas(row!, nameOf),
-      choices: [...choicesOf(row!, eye.wrote(passages, anchor, "chosen"), nameOf)],
+      choices: choicesOf(row!, eye.wrote(passages, anchor, "chosen"), rivalChoices(row!), nameOf).slice(0, 20),
       now: { is: whereIs === "here" ? "unknown" : whereIs },
     };
   });

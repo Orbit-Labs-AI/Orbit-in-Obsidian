@@ -8,6 +8,7 @@ import {
   AlertBar, Answers, asWritten, counted, h, mount, Native, pair, lastPress, state, toast, UnfoldingAction,
   keepWords, WritingField, type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
 import { why } from "./list.ts";
@@ -21,6 +22,15 @@ const words = {
   decided: ["已决定。", "Decided."], done: ["已决定，后续修改也已完成。", "Decided, and follow-up changes are done."], carried: ["后续修改已完成。", "Follow-up changes are done."],
   carry: ["落实结果", "Carry it out"], why: { zh: "为什么这样决定？可以不写", en: "Why? You can leave it out" }, own: ["请用 1 到 200 个字写下你的答案。", "Write your answer in 1 to 200 characters."],
 } satisfies Record<string, Words | Name>;
+function optionText(text: string, number: number): Pick<Answer, "words" | "note"> {
+  if (!text.includes("\n")) return { words: asWritten(text) };
+  const first = parse(text).roots[0];
+  if (first?.kind === "table" || first?.kind === "list") return { words: [`选项 ${number}`, `Option ${number}`], note: asWritten(text) };
+  const line = text.slice(0, text.indexOf("\n")).trimEnd();
+  const title = new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(line).containing(0)?.segment.trimEnd() ?? line;
+  return { words: asWritten(title), note: asWritten(text.slice(title.length).trimStart()) };
+}
+
 /** An answer that somebody wrote himself stands in the list like the others. */
 const OTHER = "other", OWN = "own:";
 type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
@@ -116,8 +126,8 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const own = [...new Set([...ballots.flatMap(one => one.words ? [one.words] : []), ...outcome?.words ? [outcome.words] : []])];
       const points = (id: string) => (["for", "against"] as const).flatMap(side => row.points.filter(one => one.option === id && one.side === side).map(one => ({ side, words: asWritten(one.words) })));
       const answers: Answer[] = [
-        ...row.options.map(one => ({ id: one.id, words: asWritten(one.words), points: points(one.id), tally: tally(ballots.filter(b => b.options.includes(one.id)).map(b => b.voter)), out: deciding && !!tied && !tied.includes(one.id), won: !!outcome?.options.includes(one.id) })),
-        ...own.map(text => ({ id: OWN + text, words: asWritten(text), tally: tally(ballots.filter(b => b.words === text).map(b => b.voter)), out: deciding && !!tied && !(tied.includes(OTHER) && info!.other === text), won: outcome?.words === text })),
+        ...row.options.map((one, index) => ({ id: one.id, ...optionText(one.words, index + 1), points: points(one.id), tally: tally(ballots.filter(b => b.options.includes(one.id)).map(b => b.voter)), out: deciding && !!tied && !tied.includes(one.id), won: !!outcome?.options.includes(one.id) })),
+        ...own.map((text, index) => ({ id: OWN + text, ...optionText(text, row.options.length + index + 1), tally: tally(ballots.filter(b => b.words === text).map(b => b.voter)), out: deciding && !!tied && !(tied.includes(OTHER) && info!.other === text), won: outcome?.words === text })),
         ...voting && row.own || deciding && !tied ? [{ id: OTHER, words: words.other }] : [],
       ];
       if (outcome) answers.sort((a, b) => Number(b.won ?? false) - Number(a.won ?? false));

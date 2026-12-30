@@ -1,5 +1,4 @@
 import type { RecordProof, Wrote as Written } from "../contracts/identity.ts";
-import type { ActId, Stamp } from "../kernel/index.ts";
 import { authorOf } from "./author.ts";
 import { identities, type Who } from "./held.ts";
 import { recordProof, type ProofStamp } from "./record-proof.ts";
@@ -41,10 +40,10 @@ export function creditedPerson(stamp: ProofStamp | null | undefined, context: Cr
   return !creditsProof(proof) ? null : proof.state === "proven" ? proof.person : stamp?.by?.person ?? null;
 }
 
-interface CreditHome { readonly workspace: { readonly kind: "solo" | "team" }; isPrivateAct(act: ActId): boolean }
+interface CreditHome { readonly workspace: { readonly kind: "solo" | "team" }; isPrivateAct(act: string): boolean }
 
 /** For a module that names the writer of a record. Until the identity is there, nobody is named. */
-export const creditedBy = (context: CreditHome, identity: () => ProofSource | undefined) => (stamp: Stamp): string | null =>
+export const creditedBy = (context: CreditHome, identity: () => ProofSource | undefined) => (stamp: ProofStamp & { readonly act: string }): string | null =>
   creditedPerson(stamp, { workspace: context.workspace.kind, private: context.isPrivateAct(stamp.act), identity: identity() });
 
 export interface CreditedSubject {

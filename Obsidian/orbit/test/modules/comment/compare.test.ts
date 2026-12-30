@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { moveAnchor, passages, type AnchorKey, type Evidence, type PassageNow, type Shown, type Spot } from "../../../src/contracts/anchor.ts";
+import { moveAnchor, passages, rivalChoices, type AnchorKey, type Evidence, type PassageNow, type Shown, type Spot } from "../../../src/contracts/anchor.ts";
 import { addPassage, createComment, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
-import { choicesOf } from "../../../src/modules/anchor/rules.ts";
 import { nowAround, sideBySide, thenAround } from "../../../src/modules/comment/thread/compare.ts";
+import { choicesOf } from "../../../src/shared/passage/report.ts";
 import { read, SINCE, told, watched } from "./anchor-stand.ts";
 import { A, side, TEAM } from "./side-stand.ts";
 import type { HarnessOptions } from "./wired.ts";
@@ -140,7 +140,7 @@ test("two people who chose at the same time are both named with what they chose,
   await lin.meet();
   const row = () => h.me.get(passages, h.anchor)!;
   assert.equal(row().$.open.length, 1);
-  await h.tell({ span: null, choices: choicesOf(row(), h.me.wrote(passages, h.anchor, "chosen"), stamp => stamp.by?.person ?? null), standing: { is: "unsure", why: "two-choices", among: [] }, now: { is: "unsure", version: SINCE, why: "two-choices", among: [] } });
+  await h.tell({ span: null, choices: choicesOf(row(), h.me.wrote(passages, h.anchor, "chosen"), rivalChoices(row()), stamp => stamp.by?.person ?? null), standing: { is: "unsure", why: "two-choices", among: [] }, now: { is: "unsure", version: SINCE, why: "two-choices", among: [] } });
   await h.open(h.thread);
   await h.view.press("Two different passages were chosen");
   const [mine, hers] = ["words 11", "words 40"].map(words => h.view.all(".orbit-action-row").find(one => one.textContent!.includes(words))!);

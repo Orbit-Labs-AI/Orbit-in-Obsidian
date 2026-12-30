@@ -3,24 +3,25 @@ import { logFolder, logRoot, orbitFolder, orbitRoot } from "../../shared/orbit-r
 import type { DataAdapter } from "obsidian";
 import { markUnpublished, type Clock } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
+import { confirmed, type Confirm } from "./location.ts";
 
 export interface Seen { readonly path: string; readonly bytes: number; readonly changed: number }
 
 interface Scan {
   retry?(path?: string): void;
-  confirm?(): void;
+  confirm?: Confirm;
 }
 
 export interface Storage {
   readonly keeps: "power" | "app";
-  confirm?(): void;
+  confirm?: Confirm;
   list(folder: string, cleanBefore?: number, also?: string, scan?: Scan): Promise<readonly Seen[]>;
   read(path: string): Promise<string | undefined>;
-  write(path: string, text: string, confirm?: () => void): Promise<void>;
+  write(path: string, text: string, confirm?: Confirm): Promise<void>;
   readBytes?(path: string): Promise<Uint8Array | undefined>;
-  writeBytes?(path: string, bytes: Uint8Array, confirm?: () => void): Promise<void>;
+  writeBytes?(path: string, bytes: Uint8Array, confirm?: Confirm): Promise<void>;
   stat?(path: string): Promise<{ readonly bytes: number; readonly changed: number } | undefined>;
-  remove(path: string, confirm?: () => void): Promise<void>;
+  remove(path: string, confirm?: Confirm): Promise<void>;
 }
 
 export interface Disk extends Storage {
@@ -133,7 +134,7 @@ interface Walk {
   names(dir: string): Promise<string[]>;
   stat(path: string): Promise<Entry | null | undefined>;
   remove(path: string): Promise<void>;
-  recover?(from: string, to: string, before?: number, confirm?: () => void): Promise<Entry | null | undefined>;
+  recover?(from: string, to: string, before?: number, confirm?: Confirm): Promise<Entry | null | undefined>;
 }
 
 export function listing(walk: Walk, skipped?: (path: string) => void): Storage["list"] {
@@ -167,7 +168,7 @@ export function listing(walk: Walk, skipped?: (path: string) => void): Storage["
             if (!old) {
               if (before !== undefined) {
                 const part = await walk.stat(path);
-                if (part?.type === "file" && part.mtime < before) { scan?.confirm?.(); await walk.remove(path); }
+                if (part?.type === "file" && part.mtime < before) await confirmed(scan?.confirm, () => walk.remove(path));
               }
               continue;
             }
@@ -196,14 +197,19 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
   const full = (path: string) => parts(path).join("/");
   const run = byTarget(), displaced = new Map<string, string>();
 
-  async function ensureParent(names: string[], confirm?: () => void) {
+  async function vacant(target: string) {
+    if (await adapter.stat(target)) throw new Error("Record appeared during save");
+  }
+
+  async function ensureParent(names: string[], confirm?: Confirm) {
     let dir = "";
     for (const part of names) {
       dir = dir ? dir + "/" + part : part;
       if (!await adapter.stat(dir)) {
-        confirm?.();
-        try { await adapter.mkdir(dir); }
-        catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
+        await confirmed(confirm, async () => {
+          try { await adapter.mkdir(dir); }
+          catch (error) { if ((await adapter.stat(dir))?.type !== "folder") throw error; }
+        });
       }
     }
     return dir;
@@ -229,7 +235,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
     }
   }
 
-  async function retire(old: string, target: string, confirm?: () => void, expected?: string, oldSize = 0) {
+  async function retire(old: string, target: string, confirm?: Confirm, expected?: string, oldSize = 0) {
     const content = await adapter.read(target);
     const current = await adapter.stat(target);
     const bytes = typeof content === "string" ? new TextEncoder().encode(content).byteLength : -1;
@@ -244,11 +250,10 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
         throw new Error("Unverified replacement");
       }
     }
-    confirm?.();
-    await adapter.remove(old);
+    await confirmed(confirm, () => adapter.remove(old));
   }
 
-  async function publish(path: string, value: string | Uint8Array, confirm?: () => void) {
+  async function publish(path: string, value: string | Uint8Array, confirm?: Confirm) {
     const binary = typeof value !== "string";
     let target = "", tmp = "", old = "", previous: string | undefined, replacing = false, publishing = false;
     try {
@@ -260,19 +265,17 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       old = tmp.slice(0, -4) + "old." + name;
       if (!binary) previous = await read(target);
       replacing = binary ? (await adapter.stat(target))?.type === "file" : previous !== undefined;
-      confirm?.();
-      if (binary) await adapter.writeBinary!(tmp, value.slice().buffer);
-      else await adapter.write(tmp, value);
+      await confirmed(confirm, () => binary ? adapter.writeBinary!(tmp, value.slice().buffer) : adapter.write(tmp, value));
       if (replacing) {
-        if (!binary && await adapter.read(target) !== previous) throw new Error("Record changed during save");
-        confirm?.();
-        await adapter.rename(target, old);
+        await confirmed(confirm, () => adapter.rename(target, old), async () => {
+          if (!binary && await adapter.read(target) !== previous) throw new Error("Record changed during save");
+        });
         if (!binary && await adapter.read(old) !== previous) throw new Error("Record changed during save");
       }
-      if (await adapter.stat(target)) throw new Error("Record appeared during save");
-      confirm?.();
-      publishing = true;
-      await adapter.rename(tmp, target);
+      await confirmed(confirm, () => {
+        publishing = true;
+        return adapter.rename(tmp, target);
+      }, () => vacant(target));
       if (binary) {
         const saved = new Uint8Array(await adapter.readBinary!(target));
         if (saved.length !== value.length || !saved.every((byte, i) => byte === value[i])) throw new Error("Unverified replacement");
@@ -324,13 +327,11 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
         const target = full(path), dir = await ensureParent(parts(path).slice(0, -1), confirm);
         const tmp = dir + "/" + partial();
         try {
-          confirm();
-          if (adapter.writeBinary) await adapter.writeBinary(tmp, bytes.slice().buffer);
-          else await adapter.write(tmp, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+          await confirmed(confirm, () => adapter.writeBinary
+            ? adapter.writeBinary(tmp, bytes.slice().buffer)
+            : adapter.write(tmp, new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)));
           if (!sameBytes(await readMigration(tmp), bytes)) throw new Error("Orbit could not verify the staged file");
-          if (await adapter.stat(target)) return false;
-          confirm();
-          try { await adapter.rename(tmp, target); }
+          try { await confirmed(confirm, () => adapter.rename(tmp, target), () => vacant(target)); }
           catch (error) {
             if (await adapter.stat(tmp) && await adapter.stat(target)) return false;
             throw error;
@@ -355,7 +356,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
         const replacement = await adapter.stat(to);
         if (!replacement) {
           if (before === undefined) displaced.set(to, from);
-          else { confirm?.(); await adapter.rename(from, to); }
+          else await confirmed(confirm, () => adapter.rename(from, to), () => vacant(to));
           return old;
         }
         if (before !== undefined && old.mtime < before && replacement.type === "file") await retire(from, to, confirm, undefined, old.size);
@@ -387,7 +388,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
     async write(path, text, confirm) { return run(full(path), () => publish(path, text, confirm)); },
     async remove(path, confirm) {
       const file = full(path);
-      return run(file, async () => { confirm?.(); await adapter.remove(file); });
+      return run(file, () => confirmed(confirm, () => adapter.remove(file)));
     },
   };
 }

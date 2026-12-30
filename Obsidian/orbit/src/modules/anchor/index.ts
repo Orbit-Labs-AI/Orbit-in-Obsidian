@@ -2,7 +2,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
-  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, scrubSeen, seen, versionHistory,
+  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, rivalChoices, scrubSeen, seen, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
   type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
@@ -11,12 +11,13 @@ import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { creditedBy } from "../../shared/record-credit.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
+import { choicesOf, projectWas } from "../../shared/passage/report.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
 import { createAnchorEraseCopy } from "./erase-copies.ts";
 import { anchorMoves } from "./follow-move.ts";
 import { createNoteManager, type NoteState } from "./notes.ts";
 import {
-  choicesOf, fileOfPlace, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
+  fileOfPlace, normalizeText, pick, projectNow, sameEvidence, shownOf,
   readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, trail, validEvidence,
   type EngineStanding, type GoneLast, type HistoryStatus,
 } from "./rules.ts";
@@ -219,7 +220,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return { anchor: item.anchor, file: null, was: null, choices: [], now: { is: fate === "here" ? "unknown" : fate } };
         }
         const { row, state, standing, target } = item;
-        const choices = choicesOf(row, eye.wrote(passages, row.key, "chosen"), nameOf), was = projectWas(row, nameOf);
+        const choices = choicesOf(row, eye.wrote(passages, row.key, "chosen"), rivalChoices(row), nameOf), was = projectWas(row, nameOf);
         const here = state?.is === "here" ? state.snapshot : null;
         const now: PassageNow = here && standing ? projectNow(
           here, standing, target, eye.get(seen, item.anchor), item.historyState, item.lastInfo,

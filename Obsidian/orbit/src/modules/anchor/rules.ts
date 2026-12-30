@@ -1,10 +1,9 @@
-import { evidence } from "../../contracts/anchor.ts";
+import { rivalChoices } from "../../contracts/anchor.ts";
 import type {
-  Choice, Evidence as StoredEvidence, FileKey, OldPassage, PassageNow, PassageRow, PassageWas,
+  Evidence as StoredEvidence, FileKey, OldPassage, PassageNow, PassageRow,
   Place, SeenRow, Selection, Span, Standing, Step as StoredStep, Target, Version,
 } from "../../contracts/anchor.ts";
-import type { Act, Moment, Stamp } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import type { Act, Moment } from "../../kernel/index.ts";
 import { find, follow, nameOf as shortNameOf, placeOf, spanOf, spotOf } from "../../shared/markdown/place.ts";
 import type { Place as MdPlace, Spot as MdSpot } from "../../shared/markdown/place.ts";
 import { FileText } from "../../shared/markdown/text.ts";
@@ -115,13 +114,6 @@ export const readEvidence = (one: StoredEvidence): EngineEvidence => ({ ...one, 
 export const toEngineStep = (one: StoredStep | null | undefined): EngineStep | null =>
   one ? { ...one, around: one.around ?? null, span: one.span ?? null } : null;
 const readOld = (one: OldPassage): engine.Old => ({ ...one, to: one.from + one.length });
-const rivals = (row: PassageRow) =>
-  row.$.open.flatMap((one): { value: StoredEvidence | null; wrote: Stamp }[] => {
-    if (one.is !== "other-value" || one.field !== "chosen") return [];
-    if (one.value === null) return [{ value: null, wrote: one.wrote }];
-    const checked = evidence.check(one.value);
-    return checked.ok ? [{ value: checked.value, wrote: one.wrote }] : [];
-  });
 
 export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept => ({
   read: row.read ? readEvidence(row.read) : null,
@@ -129,30 +121,10 @@ export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept
   chosen: row.chosen ? readEvidence(row.chosen) : null,
   step: toEngineStep(row.step),
   seen: seenStep,
-  others: rivals(row).map(({ value }) =>
+  others: rivalChoices(row).map(({ value }) =>
     value ? { is: "evidence" as const, evidence: readEvidence(value) } : { is: "original" as const },
   ),
 });
-
-export type NameOf = (stamp: Stamp) => string | null;
-
-export function choicesOf(row: PassageRow, wrote: Stamp | null, nameOf: NameOf): readonly Choice[] {
-  const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
-  const format = (take: string, value: StoredEvidence | null, stamp: Stamp): Choice => {
-    const at = writtenAt(stamp);
-    return {
-      take,
-      original: !value,
-      by: nameOf(stamp) ?? "",
-      ...(at !== null ? { at } : {}),
-      text: sliceSafe(value?.words ?? first, 0, 400),
-    };
-  };
-  return [
-    ...(wrote ? [format("shown", row.chosen ?? null, wrote)] : []),
-    ...rivals(row).map(({ value, wrote: rivalStamp }) => format(rivalStamp.act, value, rivalStamp)),
-  ];
-}
 
 export interface Now { readonly file: FileKey; readonly version: Version; readonly tree: MarkdownTree; }
 
@@ -179,24 +151,6 @@ export function shownOf(
   const rawTarget = row.$.open.length === 0 ? targetOf(tree, version, file, standing) : null;
   const target = rawTarget !== null && isTarget(rawTarget) && (standing.at === null || leadsTo(tree, rawTarget.at, standing.at)) ? rawTarget : null;
   return { standing: { ...standing, proven: target !== null }, target };
-}
-
-export function projectWas(row: PassageRow, nameOf: NameOf): PassageWas | null {
-  const pointedBy = nameOf(row.$.made) ?? "";
-  const at = writtenAt(row.$.made);
-  const time = at !== null ? { at } : {};
-  if (row.read) {
-    return {
-      version: row.read.version, text: row.read.words, end: row.read.end, length: row.read.length,
-      headings: [...row.read.headings], pointedBy, ...time,
-    };
-  }
-  const old = row.old?.last ?? row.old?.first;
-  if (!old) return null;
-  return {
-    version: old.text.slice(0, 80), text: old.quote, end: "", length: old.length,
-    headings: [...old.headings], pointedBy, ...time,
-  };
 }
 
 export interface GoneLast { readonly version: Version; readonly at?: Moment | null; readonly text?: string | null; }

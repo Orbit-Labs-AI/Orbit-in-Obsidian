@@ -71,9 +71,10 @@ function requireHost(tx: Tx): void {
   if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有仓库可以报告文件修改。" });
 }
 
-function makeKey(tx: Tx, device: string, path: string): FileKey {
+function makeKey(tx: Tx, device: string, path: string, sharedImport: boolean): FileKey {
+  const seed = sharedImport ? `team-import\0${path.normalize("NFC")}` : `${device}\0${tx.by.person}\0${tx.now}\0${path}`;
   for (let attempt = 0; ; attempt++) {
-    const code = digest(`${device}\0${tx.by.person}\0${tx.now}\0${path}\0${attempt}`).slice(0, 10);
+    const code = digest(`${seed}\0${attempt}`).slice(0, 10);
     const candidate = `file:${code}` as FileKey;
     if (!tx.get(registeredFiles, candidate) && tx.fate(registeredFiles, candidate) === "unknown") {
       return candidate;
@@ -641,7 +642,7 @@ export default implement(documentModule, async context => {
             rememberTx(tx, storedPath, returning);
             return { file: returning, created: false };
           }
-          const createdKey = makeKey(tx, context.device, clean);
+          const createdKey = makeKey(tx, context.device, clean, tx.importing && context.workspace.kind === "team" && !mine);
           const previous = mine ? index.keyOf(clean, false) : undefined;
           tx.create(registeredFiles, {
             path: clean, gone: false, sameAs: null, replaces: replaces ?? null,
