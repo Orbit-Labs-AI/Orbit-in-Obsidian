@@ -237,6 +237,7 @@ export const ensureFile = operation({
   refuses: { private: { en: "Orbit cannot safely register this file. Check where the file is stored and who shares it.", zh: "无法安全登记此文件，请检查文件位置和共享范围。" } },
   writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
+  saysField: "path",
   example: { input: { path: "Notes/Plan.md" } },
 });
 
@@ -436,6 +437,7 @@ export const createNote = operation({
   }),
   refuses: nameProblems,
   says: ({ title, path }, language) => language === "zh" ? `新建笔记“${title}”${path ? `，放在“${path}”` : ""}` : `Make the note "${title}"${path ? ` in "${path}"` : ""}`,
+  saysField: "title",
   example: { input: { title: "Harbour plan", path: "Projects", text: "First thoughts." } },
   replaces: ["team/orbit-identity/operation/document.create"],
 });

@@ -194,6 +194,7 @@ export const createProject = operation({
   writes: [writes(projects, { create: true })], with: [connectProject],
   refuses: { ...folderRefusals, "name-taken": taken, "former-name": { zh: "有项目以前叫这个名称", en: "A project had this name before" } },
   says: ({ name, ...more }, language, nameOf) => says({ zh: "新建项目", en: "Make the project" })({ project: name, ...more }, language, nameOf),
+  saysField: "name",
   example: { input: { name: "Spring guide" } },
 });
 export const updateProject = operation({
@@ -219,12 +220,14 @@ const shown = shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offer
 export const openProject = operation({
   id: "project.open", feature: "project.open-from-folder", does: "reach", agent: "may",
   says: ({ path }, language) => language === "zh" ? `打开“${path}”所属的项目` : `Open the project for ${path}`,
+  saysField: "path",
   name: { zh: "打开项目", en: "Open project" }, what: { zh: "打开一个文件夹或一篇笔记所属的项目。", en: "Opens the project that a folder or a note belongs to." },
   input: shape({ path: at }), output: shown, refuses: { "no-project": { zh: "它不属于任何项目", en: "It belongs to no project" } },
 });
 export const makeProject = operation({
   id: "project.open-new", feature: "project.open-from-folder", does: "reach", agent: "may",
   says: ({ path }, language) => language === "zh" ? `用“${path}”填写新项目草稿` : `Start a project draft for ${path}`,
+  saysField: "path",
   name: { zh: "把文件夹设为项目", en: "Make this folder a project" }, what: { zh: "打开新项目的空白页，已填好文件夹和它的名称；按下新建之前不写入任何内容。", en: "Opens the empty page of a new project with the folder and its name filled in. Nothing is written before the person creates it." },
   input: shape({ path: at }), output: shown, refuses: folderRefusals,
 });
