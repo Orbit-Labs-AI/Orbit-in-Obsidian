@@ -39,6 +39,8 @@ Above the first page of the guide stands a short list: write down a task, commen
 
 The first time a module opens on this device, a floating card also points at its main controls step by step. Close it whenever you like; the guide keeps each module’s guide for replay and can reset them so they appear again.
 
+The question mark at the head of a page or a dialog, and beside a heading in the settings, is **How this works**. It opens the guide at the place that explains what you are looking at. Where there is no room for it, it stands in **More**.
+
 ## Five things to try
 
 Each guide page below walks through one task from start to finish:

@@ -1,5 +1,6 @@
 import { createElement, createRef } from "preact";
-import { state, type Child, type State } from "../../component.ts";
+import { state, type Child, type Ground, type State } from "../../component.ts";
+import { claimKeys, composing, inFront } from "../../layers.ts";
 import type { Life } from "../../life.ts";
 import type { From } from "../../press.ts";
 import type { Words } from "../../words.ts";
@@ -39,24 +40,29 @@ export type FindBar = {
 };
 
 /** The search of a dialog: only the magnifier at rest; a press opens the field over its line, and closing empties it. */
-export function findBar(options: { readonly label: Words; readonly value: State<string>; readonly life: Life; readonly placeholder?: Words }): FindBar {
+export function findBar(options: { readonly label: Words; readonly value: State<string>; readonly life: Life; readonly ground: Ground; readonly placeholder?: Words }): FindBar {
   const open = state(false), box = createRef<HTMLDivElement>();
-  const focus = () => options.life.frame(() => {
-    const input = box.current?.querySelector<HTMLInputElement>("input");
-    if (input) input.focus();
-  });
-  const seek = () => { open.value = true; return focus(); };
-  const close = () => { options.value.value = ""; open.value = false; };
-  const byKey = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.isComposing) return;
-    if (!open.value && !options.value.peek()) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (options.value.peek()) options.value.value = "";
-    else close();
+  const focus = (selector: string) => {
+    options.life.frame(() => {
+      const target = box.current?.querySelector<HTMLElement>(selector);
+      if (target) target.focus();
+    });
   };
+  const seek = () => { open.value = true; focus("input"); };
+  const close = () => { options.value.value = ""; open.value = false; };
+  claimKeys(options.ground, options.life, event => {
+    if (event.key !== "Escape" || composing(event) || !open.peek()) return false;
+    const at = box.current, active = options.ground.win.peek().document.activeElement;
+    if (!at) return false;
+    const inside = Boolean(active && at.contains(active)), front = inFront(options.ground).at(-1);
+    if (!inside && !front?.contains(at)) return false;
+    if (options.value.peek()) { options.value.value = ""; return true; }
+    close();
+    focus(".orbit-page-seek button");
+    return true;
+  });
   const node = () => createElement("div", {
-    class: "orbit orbit-page-findbar", ref: box, onKeyDown: byKey,
+    class: "orbit orbit-page-findbar", ref: box,
     ...open.value ? { "data-finding": "" } : {},
   },
     open.value && createElement("div", { class: "orbit orbit-page-find" }, ...findParts(options, close, options.placeholder)),
