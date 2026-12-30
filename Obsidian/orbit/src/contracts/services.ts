@@ -40,6 +40,8 @@ export interface LocalOffer {
   readonly reserve: number;
   readonly free: number;
   readonly ticket: string;
+  /** What runs the model and is fetched with it, when the computer has none. */
+  readonly program?: { readonly name: string; readonly licence: string; readonly url: string; readonly bytes: number };
 }
 
 export interface LocalEmbeddings {
@@ -47,6 +49,7 @@ export interface LocalEmbeddings {
   review(): Promise<LocalOffer>;
   install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
   remove(sha: string): Promise<void>;
+  stop(): void;
   embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
 }
 
@@ -164,6 +167,7 @@ export interface ProcessHandle {
   closeInput?(): Promise<void>;
   readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly errStream?: AsyncIterable<Uint8Array>;
   readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }

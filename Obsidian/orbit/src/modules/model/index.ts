@@ -1,8 +1,9 @@
 import type { Keys } from "../../contracts/auth.ts";
 import type { Catalogue } from "../../contracts/door.ts";
-import { choiceFor, choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, settingUp, status, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
+import { choiceFor, choices, choose, chooseAccount, choosing, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, servers, settingUp, status, supplies, type AccountFacts, type Blocked, type Supply, type SupplyRole, type Work } from "../../contracts/model.ts";
 import { connected, connecting } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
+import { ownPi, piModelOf, programPaths, type OwnPi } from "../../contracts/crew.ts";
 import { localEmbeddings, surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
@@ -16,6 +17,7 @@ import { drawAccounts } from "./page.ts";
 import { routes } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
 import { ownAccount } from "./own.ts";
+import { piModels, piNotForApi, piPayers, piStatus } from "./pi.ts";
 import { ranker } from "./rank.ts";
 import { searchModels } from "./search-models.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Facts, type Wanted } from "./selection.ts";
@@ -63,6 +65,14 @@ export default implement(modelModule, async context => {
   };
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
+  let piItems: readonly Item<Record<never, never>, OwnPi>[] = [];
+  await new Promise<void>(ready => { context.defer(context.items(ownPi, all => { piItems = all; ready(); })); });
+  const piOf = async (): Promise<OwnPi | undefined> => {
+    if (piItems.length !== 1) return undefined;
+    const one = piItems[0]!;
+    return one.code ?? await one.load().catch(() => undefined);
+  };
+  const canUsePi = () => context.use(surroundings).form === "computer" && piItems.length === 1 && !piItems[0]!.code?.blocked;
   let person: Stay | undefined;
   const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
   const panel = localPanel(() => me(context.use(screens)));
@@ -74,9 +84,20 @@ export default implement(modelModule, async context => {
   context.hear(connected, () => goOn());
   context.hear(settingUp, async () => {
     if (!context.has(screens)) return;
-    const ui = context.use(screens), [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
-    const next = accounts.length ? dialogFor(blocked) : connecting;
-    if (next) await ui.open(next, {}); else await me(ui).call(openSettings, { page: "agents" });
+    const ui = context.use(screens), [{ out: { choice, blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
+    if (blocked && (piModelOf(choice?.model) || blocked.why.startsWith("program-"))) {
+      if (blocked.why === "program-desktop-only" || blocked.why === "program-slot-changed" || blocked.why === "program-model-gone" || blocked.why === "program-model-blocked" || blocked.why === "no-level") {
+        await ui.open(choosing, {});
+      } else {
+        await me(ui).call(openSettings, { page: "agents", setting: programPaths.id });
+      }
+      return;
+    }
+    const hasUsable = accounts.some(one => !one.provider.startsWith("pi-") || one.state === "ready");
+    const hasBlockedPi = accounts.some(one => one.provider.startsWith("pi-") && one.state !== "ready");
+    const next = hasUsable ? dialogFor(blocked) : hasBlockedPi ? null : connecting;
+    if (next) await ui.open(next, {});
+    else await me(ui).call(openSettings, { page: "agents", ...(hasBlockedPi && { setting: programPaths.id }) });
   });
   const catalogueFacts = (catalogue: Catalogue) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
@@ -147,7 +168,8 @@ export default implement(modelModule, async context => {
       return catalogueOff;
     }
   };
-  const asksOwn = (look: Look, { work, model }: Wanted) => !!work && work !== "answers" || isOwn(model ?? choiceRow(look)?.model ?? "");
+  const asksPi = (look: Look, { work, model }: Wanted) => (!work || work === "answers") && !!piModelOf(model ?? choiceRow(look)?.model);
+  const asksOwn = (look: Look, wanted: Wanted) => !!wanted.work && wanted.work !== "answers" || isOwn(wanted.model ?? choiceRow(look)?.model ?? "") || asksPi(look, wanted);
   const need = async (wanted: Wanted = {}, signal?: AbortSignal) => {
     const [all, catalogue] = await Promise.all([sources(), asksOwn(context, wanted) ? unlisted : catalogueOr(signal)]);
     if ("why" in catalogue) throw new Refusal("unready", choose.refuses.unready);
@@ -160,7 +182,9 @@ export default implement(modelModule, async context => {
   const refuse = (code: string, says: Words): never => { throw new Refusal(code, says); };
   type Known = Awaited<ReturnType<typeof need>>;
   const stands = (look: Look, { all, catalogue }: Known, { seal, ...wanted }: Wanted & { readonly seal?: string | undefined }): Standing => {
-    const work = wanted.work ?? "answers", plan = chooser(factsFrom(look, accountsFrom(all, look), catalogue, work), work).plan(wanted);
+    const work = wanted.work ?? "answers";
+    if (work === "answers" && piModelOf(wanted.model ?? choiceRow(look, work)?.model)) return { terms: null, plan: null, blocked: piNotForApi };
+    const plan = chooser(factsFrom(look, accountsFrom(all, look), catalogue, work), work).plan(wanted);
     if ("why" in plan) return { terms: null, plan: null, blocked: plan };
     const { problem, ...month } = monthFrom(look, all);
     const terms = termsOf(plan, month, standingOf(look, work));
@@ -180,16 +204,24 @@ export default implement(modelModule, async context => {
         if (wanted.work === "vectors" && ((wanted.model ?? choice?.model) === localId || !wanted.model && !selected && available(context))) {
           return localStatus(await inventory(context), choice?.model === localId, wanted.seal);
         }
-        const before = accountsFrom(await sources(), eye), own = asksOwn(eye, wanted);
-        if ("why" in before && !own) return { choice, terms: null, blocked: before };
-        const catalogue = own ? unlisted : await catalogueOr(eye.signal);
+        if (work === "answers" && piModelOf(wanted.model ?? choice?.model)) {
+          return piStatus(await piOf(), eye, choice, wanted);
+        }
+        const [allSupplies, own] = await Promise.all([sources(), work === "answers" ? piOf() : Promise.resolve(undefined)]);
+        const before = accountsFrom(allSupplies, eye), hasPi = work === "answers" && piPayers(own, eye).some(one => one.state === "ready"), ownWork = asksOwn(eye, wanted);
+        if (hasPi && !wanted.model && !choice) return { choice, terms: null, blocked: blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.") };
+        if ("why" in before && !ownWork) return { choice, terms: null, blocked: before };
+        const catalogue = ownWork ? unlisted : await catalogueOr(eye.signal);
         if ("why" in catalogue) return { choice, terms: null, blocked: catalogue };
         const { terms, blocked } = stands(eye, { all: await sources(), catalogue }, wanted);
         return { choice: choiceOf(choiceRow(eye, work)), terms, blocked };
       },
       async listModels({ work, find }, eye) {
-        const { all, catalogue, unread } = await listed({ work }, eye.signal), wanted = work ?? "answers";
-        const models = chooser(factsFrom(eye, accountsFrom(all, eye), catalogue, wanted), wanted).models(find ?? undefined);
+        const [{ all, catalogue, unread }, own] = await Promise.all([listed({ work }, eye.signal), !work || work === "answers" ? piOf() : Promise.resolve(undefined)]);
+        const wanted = work ?? "answers";
+        const apiModels = chooser(factsFrom(eye, accountsFrom(all, eye), catalogue, wanted), wanted).models(find ?? undefined);
+        const pi = wanted === "answers" ? piModels(own, eye, choiceOf(choiceRow(eye, wanted)), find ?? undefined) : [];
+        const models = [...pi, ...apiModels];
         if (wanted === "vectors" && (!find || choiceMatches(find))) {
           const info = await inventory(context), current = vectorChoice(eye);
           if (info?.supported) return { models: [localOption(info, !current || current.model === localId), ...models], blocked: null };
@@ -197,10 +229,11 @@ export default implement(modelModule, async context => {
         return { models, blocked: models.length ? null : unread };
       },
       async listAccounts({ provider }, eye) {
-        const accounts = accountsFrom(await sources(), eye);
-        if ("why" in accounts) return { accounts: [], blocked: accounts };
+        const [allSupplies, own] = await Promise.all([sources(), piOf()]);
+        const accounts = accountsFrom(allSupplies, eye), pi = piPayers(own, eye, provider);
+        if ("why" in accounts) return pi.length ? { accounts: pi, blocked: null } : { accounts: [], blocked: accounts };
         const all = accountsOf(accounts, paying(eye)).filter(one => provider === undefined || one.provider === provider);
-        return { accounts: all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account, mine) })), blocked: null };
+        return { accounts: [...pi, ...all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account, mine) }))], blocked: null };
       },
       async listUsage(_, eye) {
         const [all, catalogue] = await Promise.all([sources(), catalogueOr(eye.signal)]), accounts = accountsFrom(all, eye), { month, lines } = spent(eye);
@@ -215,23 +248,30 @@ export default implement(modelModule, async context => {
       choose: {
         look: async ({ work, model }, eye) => {
           const current = work === "vectors" && model === localId ? await inventory(context) : undefined;
-          return { ...await need({ work, model: model ?? undefined }, eye.signal), local: current?.supported && !!current.sha };
+          const isPi = (!work || work === "answers") && !!piModelOf(model);
+          const [base, pi] = await Promise.all([need({ work, model: model ?? undefined }, eye.signal), isPi ? piOf() : Promise.resolve(undefined)]);
+          return { ...base, local: current?.supported && !!current.sha, pi };
         },
-        do(tx, { work: asked, model, level }, { all, catalogue, local }) {
-          const work = asked ?? "answers", current = choiceRow(tx, work);
+        do(tx, { work: asked, model, level }, { all, catalogue, local, pi }) {
+          const work = asked ?? "answers", current = choiceRow(tx, work), wasLocal = work === "vectors" && current?.model === localId;
+          const leaving = () => { if (wasLocal && model !== localId && context.has(localEmbeddings)) context.use(localEmbeddings).stop(); };
           const back = { ...asked && { work }, model: current?.model ?? null, ...current?.level && { level: current.level } };
           if (model === null) {
             if (level !== undefined) return refuse("level", choose.refuses.level);
             if (current) tx.change(choices, current.key, { model: null, level: null, name: "" });
+            leaving();
             return { back };
           }
-          const found = local ? { levels: [], name: "EmbeddingGemma 2" } :
-            chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work).models().find(one => one.model === model) ?? refuse("gone", choose.refuses.gone);
+          const found = local ? { levels: [], name: "EmbeddingGemma 2" }
+            : work === "answers" && piModelOf(model)
+              ? piModels(pi, tx, null).find(one => one.model === model && !one.blocked) ?? refuse("gone", choose.refuses.gone)
+              : chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work).models().find(one => one.model === model) ?? refuse("gone", choose.refuses.gone);
           const levels: readonly string[] = found.levels, chosen = level ?? (levels.length === 1 ? levels[0] : undefined);
           if (levels.length ? !chosen || !levels.includes(chosen) : chosen) return refuse("level", choose.refuses.level);
           const next = { model, name: found.name, level: chosen ?? null };
           if (current) tx.change(choices, current.key, next);
           else tx.create(choices, next, { key: tx.get(choices, choiceFor(work)) ? choiceKeyOf(work) : choiceFor(work) });
+          leaving();
           return { back };
         },
       },
@@ -249,7 +289,9 @@ export default implement(modelModule, async context => {
       createConsent: {
         look: (input, eye) => need(input, eye.signal),
         do(tx, { work: asked, account, model, notice }, { all, catalogue }) {
-          const work = asked ?? "answers", chosen = chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work), level = chosen.models().find(one => one.model === model)?.levels[0];
+          const work = asked ?? "answers";
+          if (work === "answers" && piModelOf(model)) return refuse("unsupported-provider", piNotForApi.says);
+          const chosen = chooser(factsFrom(tx, accountsFrom(all, tx), catalogue, work), work), level = chosen.models().find(one => one.model === model)?.levels[0];
           const plan = chosen.plan({ model, level });
           if ("why" in plan) return refuse(plan.why, plan.says);
           const { problem: _, ...month } = monthFrom(tx, all);
@@ -274,7 +316,7 @@ export default implement(modelModule, async context => {
         }
       },
     },
-    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers, available(context) ? panel : undefined, canUsePi), "model.local-search": localView(panel), "model.pick": picker(goOn, approvals), "model.terms": reader(approvals), "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door),

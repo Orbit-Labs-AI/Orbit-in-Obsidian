@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { accessModule } from "../../../../src/contracts/access.ts";
 import { ensureFile, registeredFiles } from "../../../../src/contracts/document.ts";
-import { guardModule, privateFolder } from "../../../../src/contracts/guard.ts";
-import { contract, implement, resolveConflict, undo, updateSettings, type Eye, type Key, type Module } from "../../../../src/kernel/index.ts";
+import { guardModule, privateFolder, transferGuard, type Guard } from "../../../../src/contracts/guard.ts";
+import { transport, type Transport } from "../../../../src/contracts/sync.ts";
+import { agentEntry, contract, implement, offer, Refusal, resolveConflict, undo, updateSettings, type AgentEntry, type Eye, type Key, type Module, type Setup } from "../../../../src/kernel/index.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
 import { conflictRule, receiptKey, records } from "../../../../src/modules/sync/conflict/records.ts";
+import { choices } from "../../../../src/modules/sync/conflict/choice.ts";
 import {
-  conflictAuthority, conflictCollections, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter, recordConflict,
+  conflictAuthority, conflictCollections, conflictHelp, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter, readConflict, recordConflict,
   type ConflictChoice, type ConflictIssue, type ConflictLedger,
 } from "../../../../src/contracts/conflict.ts";
 
@@ -42,7 +44,7 @@ const of = contract({
 });
 const revocation = contract({ id: "visibility", name: { en: "Visibility", zh: "可见性" }, guards: true });
 
-async function open(t: TestContext, world = new World(), person = "ada", team = false) {
+async function open(t: TestContext, world = new World(), person = "ada", team = false, extra: Setup["services"] = []) {
   let ledger!: ConflictLedger, reads = 0, visible = true;
   const local: string[] = [];
   const modules: Module[] = [
@@ -61,7 +63,13 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
   if (team) {
     const setup = device.setup.bind(device), host = device.host.bind(device);
     device.host = () => ({ ...host(), privacy: { tell() {} } });
-    device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" } });
+    device.setup = () => {
+      const base = setup();
+      return { ...base, workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" }, services: [...base.services ?? [], ...extra ?? []] };
+    };
+  } else if (extra?.length) {
+    const setup = device.setup.bind(device);
+    device.setup = () => { const base = setup(); return { ...base, services: [...base.services ?? [], ...extra] }; };
   }
   device.vault.seed(path, "Tue");
   const orbit = await device.open();
@@ -295,4 +303,200 @@ test("the inbox filters by person before paging; listing never cuts the saved ev
   assert.equal(mine.entries[0]?.conflict, conflict);
   assert.equal(mine.entries[0]?.preview.length, 400);
   assert.equal((await wait(ledger.find(conflict, me))).issue.anchor?.quote, quote);
+});
+
+test("a conflict on an unscanned path appears after Git's live answer, never on an ignored path, and refuses with try-again words", { tags: ["sync.conflict-records"] }, async t => {
+  const world = new World(169);
+  const asked: string[] = [];
+  let reply: (path: string) => Promise<boolean | null> = async () => null;
+  const road = { ignored: (path: string) => { asked.push(path); return reply(path); } } as unknown as Transport;
+  const s = await open(t, world, "ada", true, [offer(transport, road)]);
+  let guard: Guard | undefined;
+  s.orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(s.orbit.still());
+  assert.ok(guard);
+  guard.ignoresChanged(() => null);
+  const target = "Notes/New.md";
+  reply = async () => false;
+  await s.wait(s.ledger.save({ conflict, path: target, issue: sample() }, s.me));
+  assert.ok(asked.includes(target));
+  assert.equal((await s.list()).entries[0]?.path, target);
+
+  guard.ignoresChanged(() => null);
+  asked.length = 0;
+  const pending = Promise.withResolvers<boolean>();
+  reply = () => pending.promise;
+  const log = () => s.device.disk.names("log/").map(name => s.device.disk.peek(name)).join("");
+  const before = log();
+  const listing = s.me.call(listConflicts, {});
+  for (let i = 0; i < 20 && !asked.includes(target); i++) await world.run(world.now + 50);
+  assert.ok(asked.includes(target));
+  assert.equal(log(), before);
+  pending.resolve(false);
+  assert.equal((await world.finish(listing)).out.entries[0]?.path, target);
+
+  guard.ignoresChanged(() => null);
+  const ignored = "Secret/Chart.md";
+  reply = async () => true;
+  await assert.rejects(s.wait(s.ledger.save({ conflict: "conflict:ignored", path: ignored, issue: sample() }, s.me)), { code: "denied" });
+  assert.equal(s.me.get(conflicts, "conflict:ignored"), undefined);
+  assert.ok(!log().includes(ignored));
+
+  guard.ignoresChanged(() => null);
+  reply = () => new Promise<boolean | null>(() => {});
+  const slow = "Notes/Slow.md";
+  const began = world.now;
+  await assert.rejects(s.wait(s.ledger.save({ conflict: "conflict:slow", path: slow, issue: sample() }, s.me)), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "denied");
+    assert.match(error.says.en, /try again/i);
+    assert.match(error.says.zh, /再试|重试/);
+    return true;
+  });
+  assert.ok(world.now >= began + 2_000, `waited ${world.now - began} ms`);
+  assert.equal(s.me.get(conflicts, "conflict:slow"), undefined);
+});
+
+test("read-conflict refuses forbidden private, hidden, and resolved conflicts with one instant denial and no git question", { tags: ["sync.conflict-records"] }, async t => {
+  const world = new World(169);
+  const hiddenFileIds = new Set<string>();
+  let hangGit = false, gitAsks = 0;
+  const road = {
+    ignored: (path: string) => {
+      gitAsks++;
+      return hangGit ? new Promise<boolean | null>(() => {}) : Promise.resolve(path.startsWith("Secret/"));
+    },
+  } as unknown as Transport;
+  let entry!: AgentEntry;
+  const agentContract = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  const spec = contract({
+    id: "sync", name: { en: "Sync", zh: "同步" }, needs: [accessModule, guardModule],
+    collections: conflictCollections, gives: [conflictAuthority],
+    operations: {
+      readConflict, listConflicts, recordConflict, keepConflictReceipt,
+      importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+    },
+  });
+  let ledger!: ConflictLedger;
+  const modules: Module[] = [
+    { of: accessModule, load: () => import("../../../../src/modules/access/index.ts") },
+    { of: guardModule, load: () => import("../../../../src/modules/guard/index.ts") },
+    { of: revocation, load: async () => ({ default: implement(revocation, () => ({ guard: {
+      may: () => ({ yes: true }),
+      sees: (by: { agent?: unknown }, of: unknown, id: string) => !(by.agent && of === registeredFiles && hiddenFileIds.has(String(id))),
+    } })) }) },
+    { of: agentContract, load: async () => ({ default: implement(agentContract, context => {
+      entry = context.use(agentEntry);
+      return {};
+    }) }) },
+    { of: spec, load: async () => ({ default: implement(spec, context => {
+      const part = records(context, undefined);
+      ledger = part.ledger;
+      const review = choices(context, ledger, undefined);
+      return {
+        operations: { ...part.operations, readConflict: review.operations.readConflict },
+        gives: { "sync.conflicts": conflictRule },
+      };
+    }) }) },
+  ];
+  const device = new VaultDevice(world, modules, "ada");
+  const setup = device.setup.bind(device), host = device.host.bind(device);
+  device.host = () => ({ ...host(), privacy: { tell() {} } });
+  device.setup = () => {
+    const base = setup();
+    return { ...base, workspace: { kind: "team", name: "Team" }, environment: { role: "maintainer" }, services: [...base.services ?? [], offer(transport, road)] };
+  };
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.part("agent").start());
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
+  await world.finish(orbit.still());
+  const me = orbit.me;
+  let guard: Guard | undefined;
+  const stopItems = me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  stopItems();
+  assert.ok(guard);
+
+  guard.ignoresChanged(path => path.startsWith("Secret/"));
+  device.vault.seed("Notes/TeamNote.md", "team body");
+  const fileKey = (await world.finish(me.call(ensureFile, { path: "Notes/TeamNote.md" }))).out.file;
+  assert.equal(me.get(registeredFiles, fileKey)?.$.private, false);
+
+  await world.finish(ledger.save({ conflict: "conflict:priv", path: "Secret/PrivateDraft.md", issue: sample(), private: true }, me));
+  await world.finish(ledger.save({ conflict: "conflict:pubHidden", path: "Notes/TeamNote.md", issue: sample(fileKey) }, me));
+  await world.finish(ledger.save({ conflict: "conflict:resolved", path: "Notes/ResolvedScan.md", issue: sample() }, me));
+  const chooseKey = async (key: Key<"conflict">) => {
+    const { revision } = await world.finish(ledger.find(key, me));
+    assert.ok(revision);
+    await world.finish(ledger.keep(key, { stage: "prepared", intent: intent(choice) }, me));
+    await world.finish(ledger.keep(key, { stage: "saved", intent: intent(choice) }, me));
+    await world.finish(ledger.save({ conflict: key, revision, choice }, me));
+  };
+  await chooseKey("conflict:resolved");
+  await world.finish(ledger.save({ conflict: "conflict:eligible", path: "Notes/EligibleScan.md", issue: sample() }, me));
+
+  hiddenFileIds.add(fileKey);
+  guard.ignoresChanged(() => null);
+  hangGit = true;
+
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const ownAgent = entry.open({ from: me, agent: { id: "own-reader" }, signal: stop.signal, answer: { at: "own-chat" }, bounds: () => ({ yes: true }) });
+  const sharedAgent = entry.open({ from: me, agent: { id: "team-reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+
+  const expectPlainDenied = async (agent: typeof ownAgent, key: Key<"conflict">) => {
+    const beforeAsks = gitAsks, began = world.now;
+    let caught: unknown;
+    await assert.rejects(world.finish(agent.call(readConflict, { conflict: key })), (error: unknown) => {
+      caught = error;
+      assert.ok(error instanceof Refusal);
+      assert.equal(error.code, "denied");
+      return true;
+    });
+    const elapsed = world.now - began;
+    const refusal = caught as Refusal;
+    assert.equal(elapsed, 0, key + " must be refused without waiting (waited " + elapsed + " ms)");
+    assert.equal(refusal.says.en, conflictHelp.denied.en, "no try-again suffix for forbidden conflict");
+    assert.equal(refusal.says.zh, conflictHelp.denied.zh);
+    assert.equal(gitAsks, beforeAsks, "no git question asked about a forbidden conflict");
+  };
+
+  await expectPlainDenied(ownAgent, "conflict:absent");
+  await expectPlainDenied(ownAgent, "conflict:priv");
+  await expectPlainDenied(sharedAgent, "conflict:pubHidden");
+  await expectPlainDenied(sharedAgent, "conflict:resolved");
+  await expectPlainDenied(ownAgent, "conflict:resolved");
+
+  const beganEligible = world.now;
+  await assert.rejects(world.finish(ownAgent.call(readConflict, { conflict: "conflict:eligible" })), (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.match(error.says.en, /try again/i);
+    return true;
+  });
+  assert.ok(world.now >= beganEligible + 2_000, "an eligible unscanned conflict still gets the try-again answer after the live timeout");
+});
+
+test("conflict live ignore checks also ask the current registered path after a rename", { tags: ["sync.conflict-records"] }, async t => {
+  const world = new World(169);
+  const asked: string[] = [];
+  const road = { ignored: (path: string) => { asked.push(path); return Promise.resolve(false); } } as unknown as Transport;
+  const s = await open(t, world, "ada", true, [offer(transport, road)]);
+  let guard: Guard | undefined;
+  s.orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(s.orbit.still());
+  assert.ok(guard);
+
+  guard.ignoresChanged(() => false);
+  const currentPath = "Notes/RenamedCurrent.md", oldPath = "Notes/OldName.md";
+  s.device.vault.seed(currentPath, "current body");
+  const fileKey = (await world.finish(s.me.call(ensureFile, { path: currentPath }))).out.file;
+  await s.wait(s.ledger.save({ conflict: "conflict:renamed", path: oldPath, issue: sample(fileKey) }, s.me));
+
+  guard.ignoresChanged(() => null);
+  asked.length = 0;
+  await s.list();
+  assert.ok(asked.includes(oldPath), "old conflict path asked");
+  assert.ok(asked.includes(currentPath), "current registered path after rename asked: " + JSON.stringify(asked));
 });

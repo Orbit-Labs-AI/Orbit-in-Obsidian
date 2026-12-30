@@ -1,5 +1,6 @@
 import { oldFiles } from "./old.ts";
 import {
+  canRegisterPath,
   checkNote,
   documentModule,
   ensureFile,
@@ -17,7 +18,7 @@ import {
   type FileRegister,
   type RegisterChange,
 } from "../../contracts/document.ts";
-import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { askingAgain, guardModule, livePrivacy, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { moves as lifecycleMoves, outcomes as lifecycleOutcomes } from "../../contracts/lifecycle.ts";
 import {
   digest,
@@ -27,8 +28,10 @@ import {
   leaving,
   Refusal,
   rereading,
+  type Eye,
   type Files,
   type Look,
+  type Of,
   type Speaker,
   type Tx,
 } from "../../kernel/index.ts";
@@ -582,55 +585,65 @@ export default implement(documentModule, async context => {
     operations: {
       ...creation.operations,
       importFiles: oldFileWriter.take, importSoloFiles: oldFileWriter.take,
-      ensureFile(tx, { path }) {
-        const clean = assertValidPath(path), mine = requireScope(clean);
-        if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
-        if (isFolderOnDisk(vault, clean)) {
-          throw new Refusal("invalid", {
-            en: "A folder cannot have a file key.",
-            zh: "文件夹不能分配文件编号。",
-          });
-        }
-        if (vault && !findFileInfo(vault, clean)) {
-          throw new Refusal("missing", { en: "No file exists at this path.", zh: "该路径下没有文件。" });
-        }
-        const original = originalAt(clean);
-        if (original && tx.get(registeredFiles, original)?.$.private === mine) return { file: original, created: false };
-        const existing = liveKeyInTx(tx, clean);
-        if (existing) {
-          const existingRow = tx.get(registeredFiles, existing);
-          if (existingRow?.$) requireScope(clean, existingRow.$.private);
-          const storedPath = existingRow?.path ?? clean;
-          const members = index.groupMembers(existing);
-          for (const member of members) {
-            if (member === existing) continue;
-            const row: FileRecord | undefined = tx.get(registeredFiles, member);
-            if (row && (row.sameAs !== existing || row.path !== storedPath || row.gone)) {
-              tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false, missingAt: null });
-            }
+      ensureFile: {
+        // Nested with-calls write in one transaction; only a direct ensure-key asks Git before writing.
+        direct: () => true,
+        async look(input: Of<typeof ensureFile.input>, eye: Eye) {
+          const clean = assertValidPath(input.path);
+          if (privacy(clean) !== "unknown") return;
+          if (canRegisterPath(clean)) await livePrivacy(guard, clean, eye.signal);
+          if (privacy(clean) === "unknown") throw new Refusal("private", askingAgain(ensureFile.refuses!.private!));
+        },
+        do(tx: Tx, { path }: Of<typeof ensureFile.input>) {
+          const clean = assertValidPath(path), mine = requireScope(clean);
+          if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
+          if (isFolderOnDisk(vault, clean)) {
+            throw new Refusal("invalid", {
+              en: "A folder cannot have a file key.",
+              zh: "文件夹不能分配文件编号。",
+            });
           }
-          rememberTx(tx, storedPath, existing);
-          return { file: existing, created: false };
-        }
-        const departed = index.left(clean);
-        const replaces = departed && index.rowOf(departed)?.$.private === mine ? departed : undefined;
-        const returning = replaces ? undefined : deletedKeyInTx(tx, clean);
-        if (returning) {
-          const oldRow = tx.get(registeredFiles, returning);
-          if (oldRow?.$) requireScope(clean, oldRow.$.private);
-          const storedPath = oldRow?.path ?? clean;
-          writeGroupState(tx, returning, storedPath, false);
-          rememberTx(tx, storedPath, returning);
-          return { file: returning, created: false };
-        }
-        const createdKey = makeKey(tx, context.device, clean);
-        const previous = mine ? index.keyOf(clean, false) : undefined;
-        tx.create(registeredFiles, {
-          path: clean, gone: false, sameAs: null, replaces: replaces ?? null,
-          ...(previous && tx.get(registeredFiles, previous) ? { sharedKeys: [previous] } : {}),
-        }, { key: createdKey, private: mine });
-        rememberTx(tx, clean, createdKey);
-        return { file: createdKey, created: true };
+          if (vault && !findFileInfo(vault, clean)) {
+            throw new Refusal("missing", { en: "No file exists at this path.", zh: "该路径下没有文件。" });
+          }
+          const original = originalAt(clean);
+          if (original && tx.get(registeredFiles, original)?.$.private === mine) return { file: original, created: false };
+          const existing = liveKeyInTx(tx, clean);
+          if (existing) {
+            const existingRow = tx.get(registeredFiles, existing);
+            if (existingRow?.$) requireScope(clean, existingRow.$.private);
+            const storedPath = existingRow?.path ?? clean;
+            const members = index.groupMembers(existing);
+            for (const member of members) {
+              if (member === existing) continue;
+              const row: FileRecord | undefined = tx.get(registeredFiles, member);
+              if (row && (row.sameAs !== existing || row.path !== storedPath || row.gone)) {
+                tx.change(registeredFiles, member, { sameAs: existing, path: storedPath, gone: false, missingAt: null });
+              }
+            }
+            rememberTx(tx, storedPath, existing);
+            return { file: existing, created: false };
+          }
+          const departed = index.left(clean);
+          const replaces = departed && index.rowOf(departed)?.$.private === mine ? departed : undefined;
+          const returning = replaces ? undefined : deletedKeyInTx(tx, clean);
+          if (returning) {
+            const oldRow = tx.get(registeredFiles, returning);
+            if (oldRow?.$) requireScope(clean, oldRow.$.private);
+            const storedPath = oldRow?.path ?? clean;
+            writeGroupState(tx, returning, storedPath, false);
+            rememberTx(tx, storedPath, returning);
+            return { file: returning, created: false };
+          }
+          const createdKey = makeKey(tx, context.device, clean);
+          const previous = mine ? index.keyOf(clean, false) : undefined;
+          tx.create(registeredFiles, {
+            path: clean, gone: false, sameAs: null, replaces: replaces ?? null,
+            ...(previous && tx.get(registeredFiles, previous) ? { sharedKeys: [previous] } : {}),
+          }, { key: createdKey, private: mine });
+          rememberTx(tx, clean, createdKey);
+          return { file: createdKey, created: true };
+        },
       },
 
       checkNote({ path }, eye) {

@@ -5,12 +5,16 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { probes, programs, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
+import { connectProgram, piCompany, piReceives, probes, programs, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
-import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { folderFor, piOwner, profileName, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { Line, type Launch, type Said } from "../../../src/modules/agent/harness.ts";
 import { programLines } from "../../../src/modules/agent/programs-view.ts";
+import { converse } from "../../../src/modules/agent/converse.ts";
+import { rpc } from "../../../src/modules/agent/rpc.ts";
+import { Starts } from "../../../src/modules/agent/starts.ts";
 import { LINE } from "../alphaino/harbour.ts";
 import { begun, desk, gone, type Desk } from "./program-lab.ts";
 
@@ -202,6 +206,7 @@ test("while Orbit has a door, Pi gets the tools of Orbit and no others, as the r
   const [{ run, signal }] = door.opened as [(typeof door.opened)[number]];
   assert.equal(run.by.agent!.id, "pi");
   assert.equal(signal.aborted, true);
+  for (const end = Date.now() + 3_000; existsSync(start.cwd!) && Date.now() < end;) await new Promise(next => setTimeout(next, 10));
   assert.equal(existsSync(start.cwd!), false);
   assert.match(at.note, /Nine boats pay\./);
   assert.doesNotMatch(at.note, /Let me look/);
@@ -221,6 +226,112 @@ test("a run that only answers can look things up through the door and change not
   assert.ok(await gone(pid));
   await t.waitFor(() => assert.equal(at.programs.stats.active, 0), { timeout: 3_000 });
   assert.equal(existsSync(last(at).cwd!), false);
+});
+
+test("tools of the agent that asks come back over Pi's own line, wait for as long as he thinks, and any other question at Pi is cancelled", { tags: ["agent.programs"] }, async () => {
+  const told: Record<string, unknown>[] = [], heard: Said[] = [], called: unknown[] = [], answered = Promise.withResolvers<{ text: string; isError: boolean }>();
+  const records = new TransformStream<Uint8Array, Uint8Array>(), out = records.writable.getWriter(), waiting = new Map<unknown, (value: unknown) => void>();
+  const say = (record: object) => { void out.write(new TextEncoder().encode(JSON.stringify(record) + "\n")); };
+  const input = (title: string, placeholder: string) => new Promise<unknown>(done => {
+    const id = `q${waiting.size}`;
+    waiting.set(id, done);
+    say({ type: "extension_ui_request", id, method: "input", title, placeholder });
+  });
+  const launch: Launch = { kind: "pi", executable: "/opt/bin/pi", folder: "~/.orbit-pi-abcdefghij0123456789", model: "openai-codex/pro", thinking: null, voice: { says: "You are AlphainO.", tools: {
+    offered: [{ name: "ask", description: "Ask the person", parameters: { type: "object" } }],
+    invoke: call => { called.push(call); return answered.promise; },
+  } } };
+  const { args, files } = rpc.command(launch), own = new Map<string, { execute(...given: unknown[]): Promise<unknown> }>();
+  assert.deepEqual(args.slice(args.indexOf("--extension"), args.indexOf("--model")), ["--extension", "orbit.mjs", "--tools", "orbit_ask", "--system-prompt", "You are AlphainO."]);
+  const ext = files!["orbit.mjs"]!;
+  assert.ok(typeof ext === "string");
+  (await import(`data:text/javascript,${encodeURIComponent(ext)}`)).default({ registerTool: (tool: { name: string; execute(): Promise<unknown> }) => { own.set(tool.name, tool); } });
+  let result: unknown;
+  const line = new Line(() => ({
+    out: records.readable, err: Promise.resolve(""), ended: Promise.resolve(0), folder: Promise.resolve("/tmp/empty"),
+    write: async text => {
+      const record = JSON.parse(String(text));
+      told.push(record);
+      if (record.type === "get_state") say({ type: "response", id: "state", data: { model: { provider: "openai-codex", id: "pro" } } });
+      if (record.type === "extension_ui_response") waiting.get(record.id)?.(record.cancelled ? undefined : record.value);
+      if (record.type !== "prompt") return;
+      say({ type: "response", command: "prompt", success: true, data: { disposition: "started" } });
+      void (async () => {
+        assert.equal(await input("Trust this folder?", ""), undefined);
+        result = await own.get("orbit_ask")!.execute("t1", { question: "Which?" }, undefined, undefined, { ui: { input } });
+        say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "The north quay." }], stopReason: "stop" } });
+        say({ type: "agent_settled" });
+      })();
+    },
+  }), new AbortController().signal, run => { run(); });
+  const talking = (async () => { for await (const said of rpc.talk(line, launch, async () => ({ text: "Which quay?", pictures: [{ data: "AAAA", mimeType: "image/png" }] }))) heard.push(said); })();
+  while (!called.length) await new Promise(done => setImmediate(done));
+  assert.equal(heard.length, 0);
+  answered.resolve({ text: "North", isError: false });
+  await talking;
+  assert.deepEqual(called, [{ name: "ask", input: { question: "Which?" } }]);
+  assert.deepEqual(result, { content: [{ type: "text", text: "North" }], details: {} });
+  assert.deepEqual(told.find(one => one.type === "prompt")?.images, [{ type: "image", data: "AAAA", mimeType: "image/png" }]);
+  assert.deepEqual(heard.at(-1), { kind: "answered", text: "The north quay." });
+});
+
+test("mid-run stands() change ends as changed even when Pi answers farewell abort with stopReason aborted", { tags: ["agent.programs"] }, async () => {
+  const records = new TransformStream<Uint8Array, Uint8Array>(), out = records.writable.getWriter();
+  const say = (record: object) => { void out.write(new TextEncoder().encode(JSON.stringify(record) + "\n")); };
+  const commands: string[] = [];
+  let onPrograms: (() => void) | undefined, standing = true, prompted!: () => void;
+  const promptSent = new Promise<void>(resolve => { prompted = resolve; });
+  const fakeContext = {
+    signal: new AbortController().signal,
+    live: (_table: unknown, _q: unknown, cb: () => void) => { onPrograms = cb; return () => { onPrograms = undefined; }; },
+    use: () => ({
+      open: () => ({
+        out: records.readable, err: Promise.resolve(""), ended: Promise.resolve(0), folder: Promise.resolve("/tmp/empty"),
+        write: async (text: string) => {
+          for (const line of String(text).split("\n").filter(Boolean)) {
+            const record = JSON.parse(line) as { id?: string; type: string };
+            if (record.type === "get_state") say({ type: "response", id: "state", data: { model: { provider: "openai-codex", id: "pro" } } });
+            else if (record.type === "prompt") {
+              say({ type: "response", id: record.id, command: "prompt", success: true, data: { disposition: "started" } });
+              say({ type: "message_start", message: { role: "assistant" } });
+              say({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Begun" } });
+              prompted();
+            } else {
+              commands.push(record.type);
+              say({ type: "response", id: record.id, command: record.type, success: true });
+              if (record.type === "abort") {
+                say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Begun" }], stopReason: "aborted" } });
+                say({ type: "agent_settled", aborted: true });
+                void out.close();
+              }
+            }
+          }
+        },
+      }),
+    }),
+    work: {
+      after: () => {},
+      once: () => {},
+      run: async (_opts: unknown, fn: (me: unknown) => Promise<unknown>) => fn({ call: async () => { await starts.begin("run:cut"); return {}; } }),
+    },
+  } as unknown as Parameters<typeof converse>[0];
+  const starts = new Starts();
+  const run = converse(fakeContext, {
+    handoff: { request: "request:cut", run: "run:cut", signal: new AbortController().signal, used: () => {} },
+    launch: { kind: "pi", executable: "/opt/bin/pi", folder: "~/.orbit-pi-abcdefghij0123456789", model: "openai-codex/pro", thinking: null, voice: { says: "You are AlphainO.", tools: null } },
+    harness: rpc,
+    starts,
+    may: () => true,
+    stands: () => standing,
+    question: async () => ({ text: "How many boats?" }),
+    say: () => {},
+  });
+  await promptSent;
+  standing = false;
+  onPrograms?.();
+  const heard = await run;
+  assert.deepEqual(commands, ["clear_queue", "abort"]);
+  assert.deepEqual(heard, { kind: "failed", why: "changed" });
 });
 
 test("Stop empties what waits before it breaks off what Pi is at", { tags: ["agent.programs", "agent.stop"] }, async t => {
@@ -244,6 +355,88 @@ test("Pi tries again by itself, so only its last word counts", { tags: ["agent.p
   assert.deepEqual(await at.over(request), ["answered", null]);
   assert.match(at.note, /Nine boats pay\./);
   assert.equal(at.starts(), 1);
+});
+
+test("Pi names companies for the three known plans, keeps general words for unknown providers, numbers only duplicate plans, uses short model names, and invalidates stale consent when terms change", { tags: ["agent.programs"] }, async t => {
+  assert.equal(profileName({ slot: 0, plans: [], ready: true }), "Pi");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex"], ready: true }), "ChatGPT (Codex)");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "github-copilot"], ready: true }), "ChatGPT (Codex)");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "github-copilot"], ready: true }), "GitHub Copilot");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "openai-codex"], ready: true }), "ChatGPT (Codex) 1");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "openai-codex"], ready: true }), "ChatGPT (Codex) 2");
+  assert.equal(profileName({ slot: 1, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "ChatGPT (Codex) 1");
+  assert.equal(profileName({ slot: 2, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "GitHub Copilot");
+  assert.equal(profileName({ slot: 3, plans: ["openai-codex", "github-copilot", "openai-codex"], ready: true }), "ChatGPT (Codex) 2");
+
+  for (const [provider, company] of [["openai-codex", "OpenAI"], ["github-copilot", "GitHub"], ["google-ai-ultra", "Google"]] as const) {
+    assert.equal(piCompany(provider), company);
+    assert.deepEqual(piReceives(provider), { zh: `${company}，经由 Pi`, en: `${company}, via Pi` });
+  }
+  for (const unknown of ["anthropic", "local", "my-openai", "custom", "", null, undefined, "toString"]) {
+    assert.equal(piCompany(unknown), null);
+    assert.deepEqual(piReceives(unknown), { zh: "Pi 中所选模型的服务商", en: "the provider of the model that Pi uses" });
+  }
+
+  const at = await desk(t);
+  await at.install("pi");
+  at.acts("plan");
+
+  await select(at, { slot: 1, add: "openai-codex" });
+  const openai = await at.about("pi");
+  assert.deepEqual(openai.models.map(one => [one.model, one.name]), [["openai-codex/pro", "pro"]]);
+  assert.equal(openai.notice.says.zh.split("\n").length, 3);
+  assert.equal(openai.notice.says.en.split("\n").length, 3);
+  assert.match(openai.notice.says.zh, /OpenAI，经由 Pi/);
+  assert.match(openai.notice.says.en, /OpenAI, via Pi/);
+  assert.match(openai.notice.says.en, /ChatGPT \(Codex\) subscription/);
+  assert.doesNotMatch(openai.notice.says.en, /ChatGPT \(Codex\) 1/);
+  await at.connect("pi");
+  const firstNoticeId = openai.notice.id;
+
+  await select(at, { slot: 2, add: "github-copilot" });
+  const github = await at.about("pi");
+  assert.equal(github.notice.says.zh.split("\n").length, 3);
+  assert.equal(github.notice.says.en.split("\n").length, 3);
+  assert.match(github.notice.says.zh, /GitHub，经由 Pi/);
+  assert.match(github.notice.says.en, /GitHub, via Pi/);
+  assert.match(github.notice.says.en, /GitHub Copilot subscription/);
+
+  await select(at, { slot: 3, add: "google-ai-ultra" });
+  const google = await at.about("pi");
+  assert.equal(google.notice.says.zh.split("\n").length, 3);
+  assert.equal(google.notice.says.en.split("\n").length, 3);
+  assert.match(google.notice.says.zh, /Google，经由 Pi/);
+  assert.match(google.notice.says.en, /Google, via Pi/);
+  assert.match(google.notice.says.en, /Google AI Ultra subscription/);
+
+  // Adding a second openai-codex plan renumbers slot 1 -> "ChatGPT (Codex) 1" and slot 4 -> "ChatGPT (Codex) 2"
+  await select(at, { slot: 4, add: "openai-codex" });
+  const secondOpenai = await at.about("pi");
+  assert.match(secondOpenai.notice.says.en, /ChatGPT \(Codex\) 2 subscription/);
+  await select(at, { slot: 1 });
+  const firstRenumbered = await at.about("pi");
+  assert.match(firstRenumbered.notice.says.en, /ChatGPT \(Codex\) 1 subscription/);
+  assert.notEqual(firstRenumbered.notice.id, firstNoticeId, "changed notice text produces a new notice id");
+  assert.equal(firstRenumbered.connected, false, "older agreed notice id no longer counts after terms text changes");
+  await assert.rejects(
+    at.real(at.orbit.me.call(connectProgram, { kind: "pi", notice: firstNoticeId }, { press: at.orbit.press() })),
+    { code: "notice-changed" },
+  );
+
+  // Slot 0 keeps general words and short model names
+  await select(at, { slot: 0 });
+  const slot0 = await at.about("pi");
+  assert.equal(slot0.notice.says.zh.split("\n").length, 3);
+  assert.equal(slot0.notice.says.en.split("\n").length, 3);
+  assert.match(slot0.notice.says.zh, /Pi 中所选模型的服务商/);
+  assert.match(slot0.notice.says.en, /the provider of the model that Pi uses/);
+  assert.doesNotMatch(slot0.notice.says.en, /OpenAI|GitHub|Google/);
+  assert.deepEqual(slot0.models.map(one => [one.model, one.name]), [
+    ["default", "Pi"],
+    ["openai-codex/pro", "pro"],
+    ["anthropic/claude-opus-5-6", "claude-opus-5-6"],
+    ["local/small", "small"],
+  ]);
 });
 
 test("each end of Pi has its own reason, and another model than the chosen one is never asked", { tags: ["agent.programs", "agent.progress"] }, async t => {

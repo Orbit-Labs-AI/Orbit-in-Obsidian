@@ -13,10 +13,10 @@ import { usesOf } from "./page/use.ts";
 import { Program } from "./program.ts";
 import { sourceHandlers } from "./sources.ts";
 
-export default implement(alphainoModule, async context => {
+export default implement(alphainoModule, async (context, caller) => {
   const kept = createKeptPassage(() => context.has(screens) ? context.use(screens) : null);
   context.defer(() => kept.dispose());
-  const program = await Program.open(context), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages, uses: usesOf });
+  const program = await Program.open(context, caller), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages, uses: usesOf });
   return {
     gives: {
       "alphaino.driver": program, "alphaino.chat": page.draw, "alphaino.asked-about": kept.marks, "alphaino.sources": drawSources(context),
@@ -28,7 +28,7 @@ export default implement(alphainoModule, async context => {
       ...chatHandlers(context.me, context.workspace.kind === "team"),
       ...page.operations,
       ...sourceHandlers(context),
-      sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) },
+      sendQuestion: { run: (input, from) => program.sendQuestion(input, from) },
       undoRun: { run: async (input, from) => (await from.call(undoSteps, input)).out },
     },
   };

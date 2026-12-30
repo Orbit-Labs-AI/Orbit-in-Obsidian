@@ -21,6 +21,7 @@ import {
   implement,
   key,
   maybe,
+  offer,
   operation,
   Refusal,
   shape,
@@ -34,6 +35,7 @@ import {
 import { checkReview, listReviews, submitReview } from "../../../src/contracts/review.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { transport, type Transport } from "../../../src/contracts/sync.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
@@ -732,4 +734,73 @@ test("pre-frame about(key1) after a multi-file move never hides key2, dry ensure
 
   strictEqual(reg.keyOf("Notes/Secret.md", device.orbit.me), kSecret);
   strictEqual(expectState(reg.about(kSecret, device.orbit.me), "here").path, "Notes/Secret.md");
+});
+
+test("a team key waits for Git's live ignore answer and refuses with try-again words when Git errors or does not answer", async (t) => {
+  const world = new World(169);
+  const asked: string[] = [];
+  let reply: (path: string) => Promise<boolean | null> = async () => null;
+  const road = { ignored: (path: string) => { asked.push(path); return reply(path); } } as unknown as Transport;
+  const device = new class extends VaultDevice {
+    override host() { return { ...super.host(), privacy: { tell() {} } }; }
+    override setup() {
+      const base = super.setup();
+      return { ...base, workspace: { kind: "team" as const, name: "Harbour" }, services: [...base.services ?? [], offer(transport, road)] };
+    }
+  }(world, appModules.filter(m => m.of.id === "guard"));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const { me } = orbit;
+  orbit.setRole("maintainer");
+  await unconfirmedList(world, orbit);
+  await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  let guard: Guard | undefined;
+  const stop = me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  ok(guard);
+  guard.ignoresChanged(() => null);
+  const shared = () => device.disk.names("log/").map(name => device.disk.peek(name)).join("");
+  const fresh = "Notes/Fresh.md";
+  device.vault.seed(fresh, "fresh");
+  const pending = Promise.withResolvers<boolean>();
+  reply = () => pending.promise;
+  const before = shared();
+  const ensuring = me.call(ensureFile, { path: fresh });
+  for (let i = 0; i < 20 && !asked.includes(fresh); i++) await world.run(world.now + 50);
+  ok(asked.includes(fresh));
+  strictEqual(shared(), before);
+  strictEqual([...me.all(registeredFiles)].length, 0);
+  pending.resolve(false);
+  const { out } = await world.finish(ensuring);
+  strictEqual(me.get(registeredFiles, out.file)?.$.private, false);
+
+  const ignored = "Secret/Chart.md";
+  device.vault.seed(ignored, "secret");
+  reply = async () => true;
+  const hidden = (await world.finish(me.call(ensureFile, { path: ignored }))).out.file;
+  strictEqual(me.get(registeredFiles, hidden)?.$.private, true);
+  ok(!shared().includes(hidden) && !shared().includes(ignored));
+
+  const failures: readonly (readonly [string, (path: string) => Promise<boolean | null>])[] = [
+    ["Error", async () => { throw new Error("git failed"); }],
+    ["Timeout", () => new Promise<boolean | null>(() => {})],
+  ];
+  for (const [name, answer] of failures) {
+    const file = `Notes/${name}.md`;
+    device.vault.seed(file, name);
+    reply = answer;
+    guard.ignoresChanged(() => null);
+    const began = world.now;
+    await rejects(world.finish(me.call(ensureFile, { path: file })), (error: unknown) => {
+      ok(error instanceof Refusal);
+      strictEqual(error.code, "private");
+      match(error.says.en, /try again/i);
+      match(error.says.zh, /再试|重试/);
+      return true;
+    });
+    if (name === "Timeout") ok(world.now >= began + 2_000, `waited ${world.now - began} ms`);
+    ok(!shared().includes(file));
+    strictEqual([...me.all(registeredFiles)].some(row => row.path === file), false);
+  }
 });

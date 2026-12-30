@@ -23,6 +23,16 @@ import { reviewCleanup } from "../../services/obsolete.ts";
 
 export type ExclusiveCleanup = (stop: AbortSignal, work: (held: AbortSignal, verify: () => Promise<void>) => Promise<boolean>) => Promise<boolean>;
 
+interface LiveBatch {
+  readonly cut: AbortController;
+  readonly items: Map<string, PromiseWithResolvers<boolean | null>>;
+  listening: number;
+}
+interface LiveAsk {
+  readonly deferred: PromiseWithResolvers<boolean | null>;
+  readonly batch: LiveBatch;
+}
+
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface NoteHost {
   readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null, install: (ready?: () => boolean) => Promise<void>, guard: Guard) => Promise<boolean>;
@@ -115,6 +125,9 @@ export class Exchange {
   readonly #rules = new Map<string, string>();
   readonly #coverage = new Map<string, boolean | null>();
   readonly #wanted = new Set<string>();
+  readonly #asking = new Map<string, LiveAsk>();
+  #batch: LiveBatch | undefined;
+  readonly #cuts = new Set<AbortController>();
   #warming: Promise<void> | undefined;
   #epoch = 0;
   #privateEpoch = 0;
@@ -157,17 +170,68 @@ export class Exchange {
     return this.#coverage.get(path) ?? null;
   };
 
-  async ask(path: string, signal: AbortSignal): Promise<boolean | null> {
-    if (!insideVault(path) || !await soundPath(this.#is.repo.root, path)) return null;
-    if (this.#privateExcluded && privateFolders.some(folder => path.startsWith(folder))) return true;
-    if (this.#coverage.has(path)) return this.#coverage.get(path)!;
+  ask(path: string, signal: AbortSignal): Promise<boolean | null> {
+    if (!insideVault(path) || signal.aborted) return Promise.resolve(null);
+    if (this.#privateExcluded && privateFolders.some(folder => path.startsWith(folder))) return Promise.resolve(true);
+    if (this.#coverage.has(path)) return Promise.resolve(this.#coverage.get(path)!);
+    const running = this.#asking.get(path);
+    if (running && !running.batch.cut.signal.aborted) return this.#caller(running, signal);
+    if (!this.#batch || this.#batch.cut.signal.aborted) {
+      const batch: LiveBatch = { cut: new AbortController(), items: new Map(), listening: 0 };
+      this.#batch = batch;
+      this.#cuts.add(batch.cut);
+      queueMicrotask(() => { void this.#flushAsk(batch); });
+    }
+    const batch = this.#batch, deferred = Promise.withResolvers<boolean | null>();
+    const ask: LiveAsk = { deferred, batch };
+    batch.items.set(path, deferred);
+    this.#asking.set(path, ask);
+    return this.#caller(ask, signal);
+  }
+
+  #caller(ask: LiveAsk, signal: AbortSignal): Promise<boolean | null> {
+    if (signal.aborted) return Promise.resolve(null);
+    ask.batch.listening++;
+    return new Promise<boolean | null>(resolve => {
+      let done = false;
+      const finish = (value: boolean | null) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        ask.batch.listening--;
+        if (ask.batch.listening === 0) ask.batch.cut.abort();
+        resolve(value);
+      };
+      const onAbort = (): void => finish(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+      void ask.deferred.promise.then(finish, () => finish(null));
+    });
+  }
+
+  async #flushAsk(batch: LiveBatch): Promise<void> {
+    if (this.#batch === batch) this.#batch = undefined;
+    const paths = [...batch.items.keys()];
     const epoch = this.#epoch, privateEpoch = this.#privateEpoch;
-    const ignored = await ignoredPaths(this.#is, [path], this.#rules, signal).catch(() => null);
-    if (!ignored) return null;
-    const answer = ignored.has(path);
-    if (privateEpoch !== this.#privateEpoch && isPrivateVaultPath(path)) return this.ignored(path);
-    if (epoch === this.#epoch) this.#coverage.set(path, answer);
-    return answer;
+    try {
+      const ready = batch.cut.signal.aborted ? [] : (await Promise.all(paths.map(path => soundPath(this.#is.repo.root, path)))).flatMap((ok, i) => ok ? [paths[i]!] : []);
+      const sound = new Set(ready);
+      const ignored = ready.length && !batch.cut.signal.aborted
+        ? await ignoredPaths(this.#is, ready, this.#rules, batch.cut.signal).catch(() => null)
+        : null;
+      const ok = ignored !== null && epoch === this.#epoch && !batch.cut.signal.aborted;
+      if (ignored && ok) for (const path of ready) {
+        if (privateEpoch === this.#privateEpoch || !isPrivateVaultPath(path)) this.#coverage.set(path, ignored.has(path));
+      }
+      for (const [path, d] of batch.items) {
+        d.resolve(ok && sound.has(path) ? (privateEpoch !== this.#privateEpoch && isPrivateVaultPath(path) ? this.ignored(path) : ignored.has(path)) : null);
+      }
+    } finally {
+      this.#cuts.delete(batch.cut);
+      for (const [path, d] of batch.items) {
+        if (this.#asking.get(path)?.batch === batch) this.#asking.delete(path);
+        d.resolve(null);
+      }
+    }
   }
 
   warm(path: string, signal: AbortSignal): void {
@@ -192,25 +256,23 @@ export class Exchange {
     }
   }
 
-  #forget() {
+  invalidateRules() {
     this.#epoch++;
     this.#privateEpoch++;
     this.#privateExcluded = false;
     this.#wanted.clear();
     this.#coverage.clear();
+    for (const cut of this.#cuts) cut.abort();
     this.#is.folder.clearOwnPolicy();
     this.#refresh = true;
-  }
-
-  invalidateRules() {
-    this.#forget();
+    const synced = !this.#started && this.#guard !== undefined && this.#generation === this.#guard.generation;
     this.#is.ignoresChanged();
+    if (synced && this.#guard) this.#generation = this.#guard.generation;
   }
 
   async acceptOwnExclude(write: PrivateExcludeWrite): Promise<number | null> {
     if (!await this.#is.folder.acceptOwnExclude(write.before, write.after)) {
-      if (this.#started) this.invalidateRules();
-      else this.#forget();
+      this.invalidateRules();
       return null;
     }
     this.#privateEpoch++;
@@ -222,8 +284,7 @@ export class Exchange {
   async confirmOwnExclude(write: PrivateExcludeWrite, epoch: number | null): Promise<void> {
     if (epoch === null || epoch !== this.#epoch) return;
     if (!await this.#is.folder.excludeMatches(write.after)) {
-      if (this.#started) this.invalidateRules();
-      else this.#forget();
+      this.invalidateRules();
       return;
     }
     if (epoch !== this.#epoch) return;
@@ -286,7 +347,7 @@ export class Exchange {
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
-        if (folder.policyChanged(policy)) { if (this.#started) this.invalidateRules(); else this.#forget(); }
+        if (folder.policyChanged(policy)) this.invalidateRules();
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
         if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
@@ -352,7 +413,7 @@ export class Exchange {
     if (/(^|\/)\.gitignore$/.test(path)) {
       if (oid !== (this.#rules.get(path) ?? null)) {
         if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
-        if (this.#started) this.invalidateRules(); else this.#forget();
+        this.invalidateRules();
       }
     }
     if (/(^|\/)\.gitattributes$/.test(path)) {
@@ -870,10 +931,11 @@ export class Exchange {
     const privateEpoch = this.#privateEpoch;
     const ignored = await ignoredPaths(this.#is, paths, this.#rules, signal);
     this.#authorized();
+    if (ignored === null) { this.invalidateRules(); return; }
     for (const path of paths) {
-      if (privateEpoch === this.#privateEpoch || !isPrivateVaultPath(path)) this.#coverage.set(path, ignored && ignored.has(path));
+      if (privateEpoch === this.#privateEpoch || !isPrivateVaultPath(path)) this.#coverage.set(path, ignored.has(path));
     }
-    if (!extra) this.#refresh = !ignored;
+    if (!extra) this.#refresh = false;
   }
 
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {

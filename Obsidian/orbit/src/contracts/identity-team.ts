@@ -267,6 +267,7 @@ export const updateMember = operation({
   says: ({ person, name, left }, language, nameOf) => name
     ? language === "zh" ? `把“${nameOf(person)}”改名为“${name}”` : `Rename "${nameOf(person)}" to "${name}"`
     : language === "zh" ? `说明“${nameOf(person)}”${left ? "已离开" : "又回来了"}` : `Say that "${nameOf(person)}" ${left ? "has left" : "is back"}`,
+  saysField: "name",
 });
 
 export const deleteMember = operation({
@@ -297,6 +298,7 @@ export const createGroup = operation({
   writes: [writes(groups, { create: true, fields: ["name", "members"] })],
   refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken },
   says: ({ name }, language) => language === "zh" ? `新建小组“${name}”` : `Create the group "${name}"`,
+  saysField: "name",
   example: { input: { name: "Design", members: ["gh-bob"] } },
 });
 
