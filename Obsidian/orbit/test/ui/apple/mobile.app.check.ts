@@ -8,24 +8,43 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { walk } from "../../e2e/hand.ts";
 import { Touch, type TouchStep } from "../../e2e/touch.ts";
 
-async function setSafeArea(session: Awaited<ReturnType<typeof openOrbitApp>>, insets: { top: number; bottom: number; left: number; right: number }) {
-  try {
-    await session.host.cdp!.send("Emulation.setSafeAreaInsetsOverride", { insets });
-    return { supported: true, error: null as string | null };
-  } catch (error) {
-    return { supported: false, error: error instanceof Error ? error.message : String(error) };
-  }
+const phoneInsets = { top: 59, bottom: 34, left: 0, right: 0 };
+const tabletInsets = { top: 24, bottom: 20, left: 0, right: 0 };
+
+async function checkSafeArea(hand: Touch, form: "phone" | "tablet" | "split") {
+  const insets = form === "phone" ? phoneInsets : tabletInsets;
+  await session.host.cdp!.send("Emulation.setSafeAreaInsetsOverride", { insets });
+  const actual = await hand.run(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+    document.body.append(probe);
+    try {
+      const css = getComputedStyle(probe);
+      return {
+        mobile: (window as any).app.isMobile, phone: document.body.classList.contains("is-phone"), tablet: document.body.classList.contains("is-tablet"),
+        width: innerWidth, height: innerHeight,
+        insets: { top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom), left: parseFloat(css.paddingLeft), right: parseFloat(css.paddingRight) },
+      };
+    } finally {
+      probe.remove();
+    }
+  });
+  console.log(form, "safe area:", JSON.stringify(actual));
+  assert.equal(actual.mobile, true, "Obsidian mobile mode must be active");
+  if (form === "split") assert.deepEqual([actual.width, actual.height], [507, 1180], "expected narrow iPad Split View");
+  else assert.ok(actual[form], "expected is-" + form);
+  assert.deepEqual(actual.insets, insets, "the document must expose the requested safe area through CSS env()");
 }
 
 async function installIosGuards(hand: Touch) {
   return hand.run(() => {
     const w = window as any;
+    if (w.__orbitIosGuard) throw new Error("iOS guards are already installed on this document");
     const nodeCalls: Array<{ id: string; stack: string }> = [];
     const workerUrls: string[] = [];
     const blocked = /^(node:)?(fs|fs\/promises|child_process|crypto|os|net|http|https|tls|dns|stream|zlib|electron|@electron\/remote)$/;
-    if (typeof w.require === "function" && !w.__orbitIosRequireSpy) {
+    if (typeof w.require === "function") {
       const orig = w.require;
-      w.__orbitIosRequireSpy = true;
       w.require = function (id: string) {
         if (blocked.test(String(id))) {
           const stack = new Error().stack ?? "";
@@ -34,9 +53,8 @@ async function installIosGuards(hand: Touch) {
         return orig.apply(this, arguments);
       };
     }
-    if (typeof w.Worker === "function" && !w.__orbitIosWorkerSpy) {
+    if (typeof w.Worker === "function") {
       const OrigWorker = w.Worker;
-      w.__orbitIosWorkerSpy = true;
       w.Worker = function (url: string | URL, opts?: WorkerOptions) {
         workerUrls.push(String(url));
         return new OrigWorker(url, opts);
@@ -44,27 +62,13 @@ async function installIosGuards(hand: Touch) {
       w.Worker.prototype = OrigWorker.prototype;
     }
     w.__orbitIosGuard = { nodeCalls, workerUrls };
-    const probe = document.createElement("div");
-    probe.style.cssText = "position:fixed;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)";
-    document.body.append(probe);
-    const css = getComputedStyle(probe);
-    const bodyCss = getComputedStyle(document.body);
-    const metrics = {
-      isMobile: Boolean(w.app?.isMobile),
-      bodyClass: document.body.className,
-      envTop: parseFloat(css.paddingTop) || 0,
-      envBottom: parseFloat(css.paddingBottom) || 0,
-      varTop: parseFloat(bodyCss.getPropertyValue("--safe-area-inset-top")) || 0,
-      varBottom: parseFloat(bodyCss.getPropertyValue("--safe-area-inset-bottom")) || 0,
-    };
-    probe.remove();
-    return metrics;
   });
 }
 
 async function assertIosGuardsClean(hand: Touch, label: string) {
   const report = await hand.run(() => {
-    const g = (window as any).__orbitIosGuard ?? { nodeCalls: [], workerUrls: [] };
+    const g = (window as any).__orbitIosGuard;
+    if (!g) throw new Error("iOS guards missing from this document");
     return { nodeCalls: g.nodeCalls, workerUrls: g.workerUrls };
   });
   console.log(label, "iOS guards:", JSON.stringify(report));
@@ -81,19 +85,15 @@ const session = await openOrbitApp({ name: "apple-" + part, seedFiles: { "Forms.
 const touch = new Touch(session);
 const steps: TouchStep[] = part === "iphone" ? [
   ["iPhone safe-area override and iOS runtime guards stand", async hand => {
-    const cdp = await setSafeArea(session, { top: 59, bottom: 34, left: 0, right: 0 });
-    const metrics = await installIosGuards(hand);
-    console.log("iPhone safe-area:", JSON.stringify({ cdp, metrics }));
-    assert.equal(metrics.isMobile, true, "Obsidian mobile mode must be active");
-    assert.ok(metrics.bodyClass.includes("is-phone"), "Expected is-phone class");
-    assert.ok(metrics.envTop >= 59 || metrics.varTop >= 59, "Expected top safe area >= 59 px");
-    assert.ok(metrics.envBottom >= 34 || metrics.varBottom >= 34, "Expected bottom safe area >= 34 px");
+    await installIosGuards(hand);
+    await checkSafeArea(hand, "phone");
   }],
   task,
   comment,
   settings,
   ["sleep, WebView storage clear, and sudden kill preserve saved tasks and typed drafts", async hand => {
     const title = "iPhone sleep task";
+    const field = ".orbit-dialog .orbit-dialog-title .orbit-text";
     const suffix = " unsaved draft";
     const taskId = await hand.run(async (t: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -101,26 +101,23 @@ const steps: TouchStep[] = part === "iphone" ? [
       await orbit.me.call(orbit.named("detail.open"), { item: out.out.tasks[0] });
       return out.out.tasks[0] as string;
     }, title);
-    await hand.until("task dialog opens", () => document.querySelector(".orbit-dialog"));
-    await hand.run(() => {
-      const editable = document.querySelector<HTMLElement>('.orbit-dialog [contenteditable="true"], .orbit-dialog .orbit-editable-word');
-      editable?.click();
-      editable?.focus();
-    });
+    await hand.until("the saved title stands", (selector, words) => document.querySelector<HTMLElement>(selector + " .orbit-shown")?.innerText.trim() === words, field, title);
+    await hand.tap(field);
+    await hand.until("editing the title", selector => document.querySelector(selector)?.contains(document.activeElement), field);
+    await hand.key("End", "End", 35);
     await hand.keyboard(336);
     await hand.type(suffix);
     const typed = performance.now();
+    const readTitle = (selector: string) => document.querySelector(selector + " .cm-content")?.textContent;
+    assert.equal(await hand.run(readTitle, field), title + suffix, "the unsaved suffix was typed in the title field");
     await hand.run(() => {
-      try {
-        for (const k of Object.keys(localStorage)) {
-          if (/^orbit/i.test(k)) localStorage.removeItem(k);
-        }
-      } catch {}
-      try { sessionStorage.clear(); } catch {}
+      for (const key of Object.keys(localStorage)) if (/^orbit/i.test(key)) localStorage.removeItem(key);
+      sessionStorage.clear();
     });
+    await assertIosGuardsClean(hand, "iPhone before crash");
     await hand.killAndReturn(typed, 0);
-    await setSafeArea(session, { top: 59, bottom: 34, left: 0, right: 0 });
     await installIosGuards(hand);
+    await checkSafeArea(hand, "phone");
     const after = await hand.run(async (id: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       const got = await orbit.me.call(orbit.named("task.get"), { task: id });
@@ -128,23 +125,23 @@ const steps: TouchStep[] = part === "iphone" ? [
       return got.out.fields.title as string;
     }, taskId);
     assert.equal(after, title, "saved task must survive storage clear and sudden kill");
-    await hand.until("reopened task dialog", () => document.querySelector(".orbit-dialog"));
-    const dialogText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "");
-    console.log("iPhone post-kill dialog snippet:", JSON.stringify(dialogText.slice(0, 160)));
+    await hand.until("the restored title is marked as an unsaved draft", selector => {
+      const title = document.querySelector<HTMLElement>(selector);
+      return title?.querySelector(".cm-content") && /Not saved yet|尚未保存/.test(title.innerText);
+    }, field);
+    assert.equal(await hand.run(readTitle, field), title + suffix, "the exact unsaved title comes back after Page.crash");
     await hand.picture("iphone-post-kill");
-    await hand.dismiss(".orbit-dialog");
+    await hand.reach("close the recovered task", () => document.querySelector(".orbit-dialog-controls > button"));
+    await hand.until("the task closes", () => !document.querySelector(".orbit-dialog"));
   }],
   ["iPhone guards and touch geometry stay clean", async hand => {
-    await assertIosGuardsClean(hand, "iPhone");
+    await assertIosGuardsClean(hand, "iPhone after recovery");
     await hand.verify();
   }],
 ] : [
   ["iPad safe-area override and iOS runtime guards stand", async hand => {
-    const cdp = await setSafeArea(session, { top: 24, bottom: 20, left: 0, right: 0 });
-    const metrics = await installIosGuards(hand);
-    console.log("iPad safe-area:", JSON.stringify({ cdp, metrics }));
-    assert.equal(metrics.isMobile, true, "Obsidian mobile mode must be active on iPad");
-    assert.ok(metrics.bodyClass.includes("is-tablet"), "Expected is-tablet class");
+    await installIosGuards(hand);
+    await checkSafeArea(hand, "tablet");
   }],
   task,
   ["iPad hardware keyboard, pointer click, and Pencil-as-finger work", async hand => {
@@ -174,7 +171,7 @@ const steps: TouchStep[] = part === "iphone" ? [
   }],
   ["iPad Split View (507x1180) keeps board and task dialog clear", async hand => {
     await hand.splitView();
-    await setSafeArea(session, { top: 24, bottom: 20, left: 0, right: 0 });
+    await checkSafeArea(hand, "split");
     await hand.geometry("iPad Split View board");
     await hand.tap('.orbit-list-line[data-kind="row"] .orbit-list-words');
     await hand.until("Split View task dialog", () => document.querySelector(".orbit-dialog"));
