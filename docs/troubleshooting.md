@@ -55,7 +55,7 @@ Run **Open identity and devices**; on a phone, open **Identity and devices** in 
 
 - A device waits to be confirmed. Compare the code on both devices. Press **It’s mine** for a device of your own, and **Confirm as their device** for somebody else's only when that person has shown or told you the same code. Press **Not mine** if the codes differ. Until then its notes and records are kept, and only its requests to agents wait.
 - An agent on another computer isn't listed or doesn't answer. Both devices have to have confirmed each other, the agent has to be on, and somebody has to have pressed **Allow requests** in its row under **Agents here** on the computer where it runs. Check with **Show the state of sync** that both computers are in step.
-- The device says “Paused for other devices”. It was removed elsewhere, or restored from an old backup. If it is really the one you use now, press **Confirm this device**. A device under **Removed** comes back only with **Start anew**, and then gets a new code that the others have to confirm.
+- The device says “Paused for other devices”. It was removed elsewhere, or restored from an old backup. If it is really the one you use now, press **Confirm this device**. A device under **Removed** comes back only with **Start anew**, and then gets a new code that the others have to confirm. What it wrote before stays **Unproven**: this version has no button yet to confirm the former device as yours.
 - A removed device still gets answers. Under **Removed**, Orbit names the devices that still let it in. Open Orbit there, so that they learn of it.
 - Orbit asks who uses this device. The local storage of Obsidian was cleared. You can read shared records while you decide. Your earlier name links your past work to you again, but private records, keys and drafts don't come back.
 - `@Pi`, Claude Code or Codex doesn't work on a phone. These programs run on a computer. Ask from there, or ask the agent of your computer.
@@ -81,7 +81,7 @@ This happens with Obsidian Sync when it carries Markdown files only.
 1. Open **Sync and backup** in Orbit's settings and turn on “Sync all other types” where Orbit offers it, on every device. Orbit's records are `.jsonl` files. Turn on **Save a separate copy on conflict** too.
 2. Look at the excluded folders in Obsidian's Sync settings on every device. `Orbit-Ob/` must not be among them.
 3. On a new device, let the first download finish before you write anything.
-4. A single file that stays away may be too large: the Standard plan of Obsidian Sync carries files up to 5 MB.
+4. A single file that stays away may be too large: the Standard plan of Obsidian Sync carries files up to 5 MB. The program of Orbit itself is larger, so a phone needs [another way to get it](install.md#install-on-iphone-and-ipad).
 
 ## Git sync stops or holds files
 
