@@ -79,7 +79,10 @@ export const makeNoteTask = operation({
   id: "task.make-note", feature: "task.document-task", does: "reach", agent: "may", resumes: true,
   name: { zh: "把整篇笔记作为任务", en: "Make the whole note a task" },
   what: { zh: "保留正文和属性，只添加任务标记。正文的复选框仍是清单。", en: "Keep the body and properties, adding only the task marker. The checkboxes in the body remain its checklist." },
-  input: shape({ file }), output: shape({ task }),
+  input: shape({
+    file, since: maybe(text(40, { en: "The reviewed note version from docmodel.get. Refuse if the note changed.", zh: "核对过的笔记版本，由 docmodel.get 返回。笔记有变化时拒绝转换。" })),
+  }), output: shape({ task }),
+  refuses: { changed: { en: "The note changed. Review it again.", zh: "笔记已更改，请重新核对。" } },
   says: ({ file }, language, name) => (language === "zh" ? "把这篇笔记作为任务：" : "Make a task of ") + name(file),
 });
 export const noteOperations = { makeNoteTask, listCheckboxes, takeLine, writePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };

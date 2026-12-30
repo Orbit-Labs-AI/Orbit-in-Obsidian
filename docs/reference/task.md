@@ -16,7 +16,9 @@ Tasks with state, day, subtasks and what they wait for.
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `task.from-selection` | Create a task from selection | — | `task.from-selection` | A note is open |
+| `task.make-note` | Make the whole note a task | — | `task.make-note` | A note is open |
 | `task.new` | New task | — | `detail.open-new` | — |
+| `task.review-line` | Review changes to a task line | — | `task.take-line` | A note is open |
 
 ## Settings
 
@@ -678,12 +680,19 @@ Keep the body and properties, adding only the task marker. The checkboxes in the
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `file` | `key(file)` | Yes | The lasting key of the note |
+| `since` | `string (<= 40)` | No | The reviewed note version from docmodel.get. Refuse if the note changed. |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `task` | `key(task)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed` | The note changed. Review it again. |
 
 ### Move a task (`task.move`)
 
@@ -955,7 +964,7 @@ Cancels this occurrence and makes the next one. The repeat goes on.
 
 ### Split into subtasks (`task.split`)
 
-Makes several subtasks in one step. Priority, permission and a single assignee are those of the parent unless you say otherwise.
+Makes several subtasks in one step. Only unchecked checklist lines can be moved from the description. Priority, permission and a single assignee are those of the parent unless you say otherwise.
 
 | Property | Value |
 | --- | --- |
