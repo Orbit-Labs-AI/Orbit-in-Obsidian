@@ -255,17 +255,22 @@ const steps: [string, () => Promise<void>][] = [
     assert.deepEqual(providers.asked, []);
   }],
   ["Stop ends the process in the middle", async () => {
+    const before = seen().length;
     act("hangs");
     await askInChat(MORE);
-    await hand.until("the first words of the hanging answer", () => document.body.innerText.includes("Nine boats"));
+    let pid = 0, cwd = "";
+    for (const end = Date.now() + 10_000; !(pid && isAlive(pid)); await wait(50)) {
+      const fresh = seen().slice(before).findLast(one => one.pid);
+      if (fresh) { pid = fresh.pid!; cwd = fresh.cwd!; }
+      assert.ok(Date.now() < end, "a new stand-in Pi starts");
+    }
     await hand.until("the stop button", (words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), t("停止", "Stop"));
-    const { pid, cwd } = seen().findLast(one => one.pid)!;
-    assert.ok(isAlive(pid!), "the stand-in Pi is running");
+    await hand.until("the question of the stopping chat", shows, MORE);
     await pressWord("the stop button", t("停止", "Stop"));
     await lastState("failed");
-    await until("the program goes after Stop", () => !isAlive(pid!) && !existsSync(cwd!));
-    const ended = await hand.run(() => document.body.innerText);
-    assert.ok(!ended.includes(ANSWER), "no finished answer stands after Stop");
+    await until("the program goes after Stop", () => !isAlive(pid) && !existsSync(cwd));
+    const lastEntry = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.innerText ?? "");
+    assert.ok(lastEntry.includes("Nine boats") && !lastEntry.includes("lie still"), "the stopped answer keeps its words and no more: " + lastEntry.slice(0, 300));
     assert.deepEqual(providers.asked, []);
   }],
   ["after a restart the chosen model of the sign-in is still there", async () => {
