@@ -30,7 +30,7 @@ export class Work {
   readonly sources: TieSources;
   readonly hooks: WorkHooks;
   #identity: IdentityReads | undefined;
-  readonly #identityReady: Promise<void>;
+  readonly #identityWatch: { readonly ready: Promise<void> };
   readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Beside[] = [];
   #offered: readonly Item<{ readonly readable?: true }, Beside>[] = [];
@@ -46,7 +46,7 @@ export class Work {
     this.hooks = hooks;
     const identityWatch = watchPoint(context, identityReads, code => { this.#identity = code; });
     context.defer(identityWatch.dispose);
-    this.#identityReady = identityWatch.ready;
+    this.#identityWatch = identityWatch;
     context.items(beside, items => {
       this.#offered = items.filter(item => item.data.readable);
       this.#listed.resolve();
@@ -63,8 +63,15 @@ export class Work {
 
   get identity(): IdentityReads | undefined { return this.#identity; }
 
+  identified(): Promise<void> { return this.#identityWatch.ready; }
+
+  /** Whether the people of this row are known for certain, so that what is taken from them may be kept for good. */
+  knowsPeople(row: Task): boolean {
+    return this.context.workspace.kind === "solo" || row.$.private || Boolean(this.#identity) && this.#identity?.isCurrent?.() !== false;
+  }
+
   async agents() {
-    await this.#identityReady;
+    await this.identified();
     const agents = this.#identity?.localAgents() ?? [];
     return (names: readonly string[]) => agents.filter(({ id, name }) => names.some(one =>
       id.toLowerCase() === one || name.toLowerCase() === one)).map(({ id }) => ({ to: "agent" as const, person: this.context.me, agent: id }));

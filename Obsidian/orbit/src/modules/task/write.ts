@@ -495,7 +495,7 @@ export function writes(work: Work): Writes {
     finishTask: {
       async look({ tasks: keys }, eye) {
         unique(keys);
-        const repeats = await repeating(eye, keys);
+        const repeats = await repeating(work, eye, keys);
         const scope = keys.every(key => !eye.get(tasks, key)?.$.private) ? "shared" : undefined;
         const visible = work.index(eye, [], scope);
         return { repeats, visible: new Map(visible.omitted(keys).map(key => [key, visible.rows.get(key)!])) };
@@ -525,7 +525,7 @@ export function writes(work: Work): Writes {
     skipTask: {
       async look({ tasks: keys }, eye) {
         unique(keys);
-        return repeating(eye, keys);
+        return repeating(work, eye, keys);
       },
       do(tx, input, repeats: Repeating) {
         const made: TaskKey[] = [];

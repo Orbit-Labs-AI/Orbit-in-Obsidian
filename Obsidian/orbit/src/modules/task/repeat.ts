@@ -37,8 +37,10 @@ export type Repeating = ReadonlyMap<TaskKey, { readonly revision: string; readon
 
 const successor = (key: TaskKey): TaskKey => `task:repeat-${digest(key)}`;
 
-export async function repeating(eye: Eye, keys: readonly TaskKey[]): Promise<Repeating> {
-  const rows = keys.map(key => need(eye, key)).filter(row => row.repeat && eye.fate(tasks, successor(row.key)) === "unknown");
+export async function repeating(work: Work, eye: Eye, keys: readonly TaskKey[]): Promise<Repeating> {
+  const due = () => keys.map(key => need(eye, key)).filter(row => row.repeat && eye.fate(tasks, successor(row.key)) === "unknown");
+  if (due().some(row => !work.knowsPeople(row))) await work.identified();
+  const rows = due();
   const texts = rows.length ? await eye.texts(tasks, rows.map(row => row.key), "description") : null;
   return new Map(rows.map(row => {
     const text = texts?.get(row.key);
@@ -54,6 +56,7 @@ export function follow(work: Work, tx: Tx, row: Task, seen: Repeating) {
   if (source?.revision !== row.$.revision) throw changed();
   const { following } = nextRepeat(row.repeat, row.due, work.today);
   if (!following?.position) return;
+  if (!work.knowsPeople(row)) throw changed();
   const { context } = work;
   const { held } = rights(context, tx, tx.by, row, false, work.identity);
   const who = proofWho(context.workspace.kind, context.me, context.device, work.identity, { old: true, private: Boolean(row.$.private) });

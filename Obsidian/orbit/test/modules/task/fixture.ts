@@ -45,13 +45,13 @@ export const editor = { of: editorModule, load: () => import("../../../src/modul
 export const anchor = { of: (modules.find(m => m.of.id === "anchor")!.of), load: () => import("../../../src/modules/anchor/index.ts") };
 export const taskModules = [project, detail, editor, anchor, ...modules.filter(m => m.of.id === "access" || m.of.id === taskModule.id)] as const;
 export const helper = (person: string): Assignee => ({ to: "agent", person, agent: "alphaino" });
-export function proofSeat(me: string, proof: (wrote: Wrote) => RecordProof = proofStandIn("proven"), names: ReadonlyMap<string, string> = new Map(), when: () => Promise<unknown> = async () => {}): Module {
+export function proofSeat(me: string, proof: (wrote: Wrote) => RecordProof = proofStandIn("proven"), names: ReadonlyMap<string, string> = new Map(), when: () => Promise<unknown> = async () => {}, isCurrent: () => boolean = () => true): Module {
   const display = (person: string) => names.get(person) ?? person.replace(/^gh-/, "").split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
   const byline: IdentityReads["byline"] = ({ by }) => {
     const person = by?.person ?? null, you = person === me && !by?.agent;
     return { you, name: person ? display(person) : "", person, agent: by?.agent ? { name: names.get(by.agent.id) ?? "", model: null, mine: person === me } : null, sure: "known" };
   };
-  return { of: seatOf, load: async () => { await when(); return { default: implement(seatOf, () => ({ gives: { "identity.reads": { here: () => null, author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof } as unknown as IdentityReads } })) }; } };
+  return { of: seatOf, load: async () => { await when(); return { default: implement(seatOf, () => ({ gives: { "identity.reads": { here: () => null, author: (input: Wrote) => input.by?.person ?? null, byline, mine: () => [me], localAgents: () => [], proof, isCurrent } as unknown as IdentityReads } })) }; } };
 }
 export async function people(...names: string[]) {
   const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];
