@@ -267,7 +267,7 @@ const steps: [string, () => Promise<void>][] = [
     await hand.until("the stop button", (words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), t("停止", "Stop"));
     await hand.until("the question of the stopping chat", shows, MORE);
     await pressWord("the stop button", t("停止", "Stop"));
-    await lastState("failed");
+    await lastState("stopped");
     await until("the program goes after Stop", () => !isAlive(pid) && !existsSync(cwd));
     const lastEntry = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.innerText ?? "");
     assert.ok(lastEntry.includes("Nine boats") && !lastEntry.includes("lie still"), "the stopped answer keeps its words and no more: " + lastEntry.slice(0, 300));
