@@ -136,7 +136,7 @@ test("each additional passage keeps the note name for readers, not a repeated he
   doc.body.append(root);
   const places = [
     { ...first, excerpt: "## At the harbour", marks: [{ from: 10, to: 17 }] },
-    { ...second, excerpt: "- [ ] 旧港口", marks: [{ from: 7, to: 9 }] },
+    { ...second, excerpt: "- [ ] 旧港口\n## 清晨\n- 2 厘米", marks: [{ from: 7, to: 9 }, { from: 18, to: 22 }] },
   ];
   const rows = findRows([{ ...note, places }]);
   const mounted = mount(env.host, root, () => finds(rows, () => {}, kinds));
@@ -147,8 +147,9 @@ test("each additional passage keeps the note name for readers, not a repeated he
   assert.equal(child.querySelector(".orbit-stem-sign > *") === null, true);
   assert.equal(child.querySelector(".orbit-list-words [data-unseen]")?.textContent?.trim(), "Port");
   assert.equal(child.querySelector(".orbit-list-belongs") === null, true);
-  assert.deepEqual(passages.map(one => one.textContent), ["At the harbour", "旧港口"]);
-  assert.deepEqual(passages.map(one => one.querySelector("mark")?.textContent), ["harbour", "港口"]);
+  assert.deepEqual(passages.map(one => one.closest(".orbit-list-more") !== null), [true, true], "passages share the full-width preview, not the title column reserved for actions");
+  assert.deepEqual(passages.map(one => one.textContent), ["At the harbour", "旧港口\n清晨\n2 厘米"]);
+  assert.deepEqual(passages.flatMap(one => [...one.querySelectorAll("mark")].map(mark => mark.textContent)), ["harbour", "港口", "2 厘米"]);
   assert.equal(openAt(rows[1]!, false).mark, "港口");
 });
 

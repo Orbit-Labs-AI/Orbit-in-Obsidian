@@ -1,5 +1,6 @@
 import type { ContextOmitted, ContextPacket, ContextSource, Packer, Reader, Takes } from "../../contracts/context.ts";
 import type { AnswerPlace, Ask } from "../../contracts/mention.ts";
+import type { MessageKey } from "../../contracts/message-records.ts";
 import { stripSecrets } from "../secret.ts";
 
 interface Words { readonly zh: string; readonly en: string }
@@ -10,8 +11,10 @@ const places: Readonly<Record<AnswerPlace, string>> = {
   below: "Your answer is put into the note below the passage, so write it as a part of that note.",
   instead: "Your answer is offered in place of the passage, so write only the new passage, without a greeting or an explanation.",
 };
-const NOT_THERE: Words = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
+export const NOT_THERE: Words = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
 const OTHER_WORDS: Words = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
+
+const OTHER_MESSAGE: Words = { zh: "消息内容与确认的问题不一致，没有发给 Agent", en: "The message differs from the question you confirmed; nothing was sent to the agent" };
 
 interface ExchangeHistory { readonly shared?: boolean; readonly exchanges: readonly (readonly string[])[]; readonly earlier: number; readonly prefix?: string | null | undefined }
 
@@ -26,22 +29,26 @@ export function sentOf(packet: ContextPacket, chat?: ExchangeHistory): ContextPa
   return { ...packet, sources: [...sources], hasPrivate: !!chat && !chat.shared || sources.some(one => one.private) };
 }
 
-/** `said`: the words of the comment that asks, or null if the agent can't read it. `isCurrent` answers at once. */
+/** `said`: the words posted as the question, or null if the agent can't read it. `isCurrent` answers at once. */
 export interface Reading { readonly packet: ContextPacket; readonly said: string | null; isCurrent(phase?: "publishing"): boolean }
-export const askingIn = ({ about: [{ on }] }: Pick<Ask, "about">): string | null => on.to === "item" && /^(comment|turn):/.test(on.item) ? on.item : null;
+export const askingIn = ({ about: [{ on }] }: Pick<Ask, "about">): string | null => on.to === "item" && /^(comment|message|turn):/.test(on.item) ? on.item : null;
 
-/** What the person confirmed: his comment with its words, or the item or passage itself. The address of a passage holds the hash of its words, so another one at that place has another address. */
+/** What the person confirmed: the exact words of a posted question, or the item or passage itself. The address of a passage holds the hash of its words, so another one at that place has another address. */
 export function isConfirmed(ask: Pick<Ask, "about" | "words">, { packet, said }: Pick<Reading, "packet" | "said">): boolean {
   if (askingIn(ask)) return said === ask.words;
   const { on } = ask.about[0], asked = on.to === "place" ? on.place : on.to === "file" ? on.file : on.to === "item" ? on.item : null;
   return packet.sources.some(({ why, address }) => why === "here" && address === asked);
 }
 
-/** Why a question can't be asked as it stands. A comment that isn't posted yet has no words to compare. */
-function unlike(ask: Ask, reading: Reading): Words | null {
-  const isPosted = !askingIn(ask) || reading.said !== null;
-  if (!isPosted || isConfirmed(ask, reading)) return null;
-  return reading.said === null ? NOT_THERE : OTHER_WORDS;
+/** Only the offer can precede posting. A message already on the board must be readable by the answering agent. */
+export function beforePosting(ask: Ask, reading: Reading, as: Reader): Words | null {
+  if (isConfirmed(ask, reading)) return null;
+  const source = askingIn(ask);
+  if (!source) return NOT_THERE;
+  const message = source.startsWith("message:");
+  if (reading.said !== null) return message ? OTHER_MESSAGE : OTHER_WORDS;
+  if (message && (ask.about[0].seen || !as.unposted?.(source as MessageKey))) return NOT_THERE;
+  return null;
 }
 
 /** Reads what the questions to one agent are about. Lines of a discussion that came after the person had looked at the terms are left out and counted. */
@@ -57,7 +64,7 @@ export class Readings {
   /** For the terms: null, or why the question can't be asked. */
   async before(as: Reader, ask: Ask): Promise<Words | null> {
     const there = new Set<LineKey>();
-    const why = unlike(ask, await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }));
+    const why = beforePosting(ask, await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), as);
     if (!why) this.#there.set(ask, there);
     return why;
   }
@@ -84,13 +91,19 @@ export async function readQuestion(packer: Packer, as: Reader, ask: Ask, limit: 
       return true;
     };
   });
+  if (asking?.startsWith("message:")) {
+    said = packet.sources.find(one => one.kind === "message" && one.address === asking && one.why === "here")?.text ?? null;
+  }
   return { packet, said, isCurrent: phase => packer.isCurrent(packet, phase) };
 }
 
-export function sharedAtPublication(ask: Ask, sent: ReadonlySet<string>, latest: Reading | void): () => boolean {
+export function atPublication(ask: Ask, sent: ReadonlySet<string> | undefined, latest: Reading | void): (() => boolean) | undefined {
+  if (!sent && !askingIn(ask)?.startsWith("message:")) return undefined;
   if (!latest || !isConfirmed(ask, latest) || !latest.isCurrent()) return () => false;
-  const open = new Set(latest.packet.sources.filter(source => !source.private).map(source => source.address));
-  for (const address of sent) if (!open.has(address)) return () => false;
+  if (sent) {
+    const open = new Set(latest.packet.sources.filter(source => !source.private).map(source => source.address));
+    for (const address of sent) if (!open.has(address)) return () => false;
+  }
   return () => latest.isCurrent("publishing");
 }
 

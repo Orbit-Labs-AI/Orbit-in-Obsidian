@@ -5,6 +5,7 @@ import {
 import type { Reader } from "../../contracts/context.ts";
 import { maxMinutes, type CostRecord, type PartWorker } from "../../contracts/crew.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { messages } from "../../contracts/message-records.ts";
 import { steps as toolStepsPoint, type Steps } from "../../contracts/tool.ts";
 import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
@@ -152,7 +153,10 @@ export class Runs {
     const { sends } = item.data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => (!permit || permit.valid()) && (operation.does === "read" || operation === sends) ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
-    return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
+    return {
+      ...run, speaker: run, get: (of, key) => entry.get(run, of, key),
+      unposted: message => !permit && this.#context.fate(messages, message) === "unknown",
+    };
   }
 
   async #participants(ask: Ask, root: Item<DriverData, Driver>, code: Driver): Promise<ReadonlyMap<string, PartWorker> | undefined> {

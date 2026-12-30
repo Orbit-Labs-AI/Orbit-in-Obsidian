@@ -211,7 +211,7 @@ History checks read access at each earlier path, including for line authors. Mov
 
 ### Compare and restore
 
-**With previous** shows what changed in the selected version. On wide screens, **Highlight in the note** locates the passage in today's note or explains why it cannot. **With note now** compares the version with today's text. Wide screens offer **Inline** and **Split** views.
+Select **vs previous** to see what changed in the selected version. On wide screens, **Highlight in the note** locates the passage in today's note or explains why it cannot. Select **vs current** to compare the version with the current note. Wide screens offer **Inline** and **Split** views.
 
 Choose the earlier wording in the comparison to restore just that passage. Other edits and hidden properties stay intact. **Restore this version** replaces the entire note. Versions over 1 MB cannot be displayed or restored.
 

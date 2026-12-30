@@ -3,7 +3,7 @@ import { isTeamTurn, limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { messages, type MessageKey } from "../../contracts/message-records.ts";
-import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Eye, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { holdsSecret } from "../../shared/secret.ts";
 import { remoteOnDay } from "../../shared/agent/day-limit.ts";
 import { localDay } from "../../shared/day.ts";
@@ -18,7 +18,7 @@ export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }
   return { ask, until };
 }
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN, dailyLimit = 0): void {
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Eye | Tx, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN, dailyLimit = 0): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
@@ -28,7 +28,8 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   if (source?.startsWith("message:")) {
     const id = source as MessageKey;
     const msg = look.get(messages, id);
-    if (!msg && "fate" in look && typeof look.fate === "function" && look.fate(messages, id) === "deleted") throw cannot("over");
+    if (!msg && look.fate(messages, id) === "deleted") throw cannot("over");
+    if (!msg && "shown" in look && !look.shown?.preview) throw cannot("unavailable");
     if (msg && (msg.$.made.by?.agent || msg.automatic || msg.$.made.old)) throw cannot("rule");
     for (const row of look.all(requests)) {
       if (row.on[0] === source && row.agent === ask.to.agent && row.request !== ask.request) throw cannot("reused");

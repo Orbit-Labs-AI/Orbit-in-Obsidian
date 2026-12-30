@@ -18,7 +18,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 - The main action of a page is always the filled button at the right. On a page without a view switcher, filter counts appear on the line of its title just before the tools when space allows.
 - The Orbit menu and the menu of a page title begin with Inbox, Board, Calendar and AlphainO.
 - In the file list, only folders with an icon you chose stand in the head of a pane. The others appear when you point at it or focus it; on touch screens they are in its menu.
-- Search shows each note once with its passages below it. One line says how many notes were searched and how.
+- Search shows each note once, with all its matching passages using the full preview width. The summary shows how many notes were searched and how.
+- In an AlphainO question, each file that won’t be sent shows why beside its name.
 - The message board shows at most two lines of each message and keeps recipients on one line. Write a message names its readers only when more people than the recipients can read it.
 - Statistics draw a single measured day as a point and mark today as still being counted.
 - Private chat erasure previews identify chat messages instead of showing internal keys. In Deleted you can schedule erasure in 1 hour and cancel it in Store and records before the deadline.
@@ -90,6 +91,8 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Comments, messages, decisions and reviews
 
+- When the review status and request cannot both fit above a note, the status shortens. Hover or focus it to see who asked.
+- Expanding a review request in the Inbox shows the due date and message, when provided, without repeating who asked.
 - Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
 - On phones, the Comment button for selected text stays fully on screen.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
@@ -109,6 +112,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Notes, writing and export
 
+- Note history keeps every timestamp on the right and uses a source icon when no author is known. The comparison tabs are **vs previous** and **vs current**.
 - After you delete a saved search, **Undo** in the notice now restores its name and filters.
 - Searching selected text that contains a note link no longer reports an unmatched bracket.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
@@ -127,6 +131,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### AlphainO, agents and connected programs
 
+- Below an answer, each source icon lines up with its title. A change or availability notice starts under the title.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - The question box now shows how to connect a model account before prompting you to select a passage or write a question.
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
@@ -143,6 +148,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Working in a team
 
+- On a phone, the Members list shows each verified role below the name, aligned with its first letter.
 - Team lists no longer scan unrelated devices for every byline. When the device list changes, Orbit looks up the writer again.
 - In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
 - When you forget memories or erase records in a team, the preview omits the name if Orbit cannot confirm who wrote a shared entry or comment that will stay.
@@ -167,7 +173,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 - Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
-- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
+- Statistics shows today’s running count as a separate point. The daily average names the completed days it covers, including recorded zeros but not days without data.
 - After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - Settings now distinguish section headings from row names, wrap long choices and use the full pane on narrow desktops. The search prompt invites you to describe a problem, file counts omit empty sections, and AlphainO instructions use a plain text field.
 - On other devices, Statistics now credits the team founder for tasks they created or finished before forming the team.
