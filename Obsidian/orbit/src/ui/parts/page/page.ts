@@ -317,7 +317,7 @@ export const Page = component({
           }),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
             createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
-          act && createElement(Button, act))),
+          act && createElement(Button, { tone: "main", ...act }))),
         (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
           views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),
           createElement("div", ui.at("counts"),

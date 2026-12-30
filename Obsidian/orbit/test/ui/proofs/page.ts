@@ -14,6 +14,7 @@ export const pages: readonly Proof[] = [
     await screen.rest(60);
     const [list, columns] = await screen.run(() => [...document.querySelectorAll(".orbit-page-bar")].map(bar => { const { left, right } = bar.getBoundingClientRect(); return [left, right]; }));
     assert.deepEqual(list, columns);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > .orbit-button")].map(button => button.dataset.tone)), ["main", "main"]);
   } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
