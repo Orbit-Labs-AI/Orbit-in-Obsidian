@@ -625,6 +625,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-start;
     gap: 4px 12px;
     margin-block-start: 10px;
     padding-block: 10px 6px;
@@ -918,13 +919,4 @@
     }
   }
 
-  @container orbit (inline-size < 480px) {
-    .orbit-setting-sheet-act {
-      justify-content: stretch;
-    }
-
-    .orbit-setting-sheet-act > .orbit-button {
-      inline-size: 100%;
-    }
-  }
 }
