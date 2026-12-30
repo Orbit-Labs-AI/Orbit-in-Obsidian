@@ -252,6 +252,21 @@ test("Step 2 refuses already-team locally or on an unfetched remote without leav
   assert.equal((await inspectTeamFounding({ root: legacy.root, configDir: ".obsidian", syncOn: () => false }, "", t.signal)).why, "already-team");
 });
 
+test("a working-tree log over 8 MB refuses founding as unchecked, not already-team", { tags: ["guard.found-team"] }, async t => {
+  const { home, root, git, write, at } = await lab(t);
+  const bare = join(home, "empty.git");
+  await at(home, "init", "-q", "--bare", bare);
+  await git("remote", "add", "origin", bare);
+  const log = "Orbit-Ob/log/dev/live.jsonl";
+  const look = () => inspectTeamFounding({ root, configDir: ".obsidian", syncOn: () => false }, "", t.signal);
+  await write(log, '{"v":1,"do":[{"in":"guard.maintainers","id":"team","set":{"members":["a"]}}]}\n');
+  assert.equal((await look()).why, "already-team");
+  await write(log, "x".repeat(8 * 1024 * 1024 + 1));
+  assert.equal((await look()).why, "unchecked");
+  assert.equal(await foundTeamInGit({ root, configDir: ".obsidian", syncOn: () => false }, { name: "New", called: "Alice", folder: "" }, t.signal), "unchecked");
+  await assert.rejects(readFile(join(root, "Orbit-Ob/team.json")), { code: "ENOENT" });
+});
+
 test("Step 3 refuses Private/, 私有/, extra folder and Orbit-Ob/private/ in Git index or history with exact unique count", { tags: ["guard.found-team"] }, async t => {
   const { home, root, git, write, commit, at } = await lab(t);
   const bare = join(home, "empty.git");

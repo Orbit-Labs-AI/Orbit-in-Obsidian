@@ -42,6 +42,7 @@ export function createFakeProcesses(options: {
           write: data => handle.write(data),
           closeInput: () => handle.closeInput ? handle.closeInput() : Promise.resolve(),
           err: handle.err ?? Promise.resolve(""),
+          ...(handle.errStream && { errStream: handle.errStream }),
           folder: handle.folder ?? Promise.resolve("/program/folder"),
           ended: Promise.all([handle.ended, output]).then(([code]) => code),
         };

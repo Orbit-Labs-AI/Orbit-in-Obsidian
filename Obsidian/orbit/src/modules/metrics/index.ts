@@ -4,6 +4,9 @@ import { release, workers } from "../../contracts/services.ts";
 import { files, implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { answer } from "./answer.ts";
+import { catalogSaying } from "./catalog.ts";
+import { listPageRows, readPage, savePage } from "./dashboards.ts";
+import { explain, forecast, measure, queryAnswer } from "./query.ts";
 import { Counting } from "./counting.ts";
 import type { Here } from "./here.ts";
 import { page } from "./page.ts";
@@ -22,7 +25,13 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
       updateDays: (tx, input) => writeDays(tx, policy.sharing ? input : { ...input, private: true }, context.device),
       runCount: { run: (input, turn) => countHistory(context, local, input, turn) },
       listMetrics: (input, look) => answer(context, sources, input, look, here ?? local),
-      listDefinitions: async () => ({ metrics: await sources.definitions() }),
+      listDefinitions: async () => ({ metrics: await sources.definitions(), catalog: (await sources.catalog()).map(catalogSaying) }),
+      queryMetric: async (input, look) => queryAnswer(await measure(context, sources, input, look, here ?? local)),
+      explainMetric: (input, look) => explain(context, sources, input, look, here ?? local),
+      forecastMetric: (input, look) => forecast(context, sources, input, look, here ?? local),
+      listPages: (input, look) => listPageRows(context, input, look),
+      getPage: (input, look) => readPage(context, input, look),
+      setPage: savePage(context),
       async openStatistics(input, { by }) {
         const ui = context.use(screens), open = () => ui.open(statisticsMain, { ...input });
         if (!by.agent) { await open(); return { shown: "here" }; }

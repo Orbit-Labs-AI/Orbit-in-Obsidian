@@ -66,7 +66,7 @@ describe("PDF export settings and legacy migration", () => {
     const world = await createMockPdfWorld({ files: NOTES, legacySettings: legacy });
     try {
       await world.module.load();
-      assert.deepEqual(world.module.settings, legacy);
+      assert.deepEqual(world.module.settings, { ...legacy, replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss });
       assert.equal(world.storedOwnData, null);
       await world.module.rememberSettings({ ...world.module.settings, pageSize: "B5" }, "/new/exports");
       const saved = world.storedOwnData as Record<string, unknown> | null;

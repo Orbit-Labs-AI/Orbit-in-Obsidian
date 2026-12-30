@@ -47,7 +47,7 @@
   [data-stands="sheet"] > .orbit-dialog[data-short]::before {
     position: absolute;
     inset: 0;
-    z-index: 2;
+    z-index: 5;
   }
 
   [data-stands="sheet"] > .orbit-dialog[data-short] .orbit-dialog-controls {

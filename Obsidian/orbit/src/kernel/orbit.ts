@@ -633,7 +633,8 @@ export class Orbit {
   async #began(id: string): Promise<void> {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
-    await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+    try { await this.host.local.remove(`kernel/starting.${id}`); } catch {}
+    try { await this.host.local.flush("kernel"); } catch {}
   }
 
   #settingLoopKey(tableId: string, rowId: string, path: string): string {

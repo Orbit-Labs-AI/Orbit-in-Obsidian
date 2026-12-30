@@ -15,7 +15,7 @@ import { projection } from "../../../src/platform/host/storage.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
-import { asks, Clock, desk, hands, hides } from "./fixture.ts";
+import { asks, Clock, desk, hands, hides, roster } from "./fixture.ts";
 
 const guarded = { skip: !modules.some(({ of }) => of.id === "access") && "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" };
 type Edit = Omit<Of<typeof updateDecision.input>, "decision">;
@@ -181,7 +181,7 @@ test("what is settled keeps its question, options and rules until it is reopened
 });
 
 const voted = async (settings: Parameters<typeof desk>[0] = {}) => {
-  const found = await desk({ tieBreaker: "bob", quorum: 2, ...settings }), { a, b, world, meet, start } = found;
+  const found = await desk({ tieBreaker: "bob", quorum: 2, ...settings }, [roster]), { a, b, world, meet, start } = found;
   await start();
   const { act: ballot } = await b.cast(0);
   await a.cast(1);
@@ -242,7 +242,7 @@ test("whoever broke a tie takes his choice back until it is carried out; nobody 
 });
 
 test("what was counted comes back only by deciding again, and nobody undoes the conclusion of somebody else", { tags: ["decision.rights", "decision.outcome"], ...guarded }, async () => {
-  const { a, b, decision, world, meet, start, open, back } = await desk({ tieBreaker: "bob", quorum: 2, closes: "2026-12-30T00:00:00.000Z" })
+  const { a, b, decision, world, meet, start, open, back } = await desk({ tieBreaker: "bob", quorum: 2, closes: "2026-12-30T00:00:00.000Z" }, [roster])
     .then(found => ({ ...found, back: (member: typeof found.a, act?: string | null) => member.call(undo, { act: act! }) }));
   const { act: started } = await a.call(startVote, { decision });
   await meet();

@@ -14,6 +14,9 @@ export const PLANE_CARD_HEIGHT = 72;
 export const PLANE_GRID_STEP = 8;
 export const PLANE_ZOOM_MIN = 0.25;
 export const PLANE_ZOOM_MAX = 2;
+/** Below this the cards show their name alone in a size that stays readable on the screen. */
+export const PLANE_FAR_SCALE = 0.7;
+const FAR_TITLE_PX = 12;
 export const TIDY_CONFIRM_MS = 4000;
 
 const CULL_MARGIN = 260;
@@ -285,7 +288,7 @@ export const Plane = component({
     const visibleSet = new Set(visibleIds);
     const previewing = tidyPreview.value !== null;
     const currentChosen = chosen.value;
-    const zoomPct = Math.round(scale.value * 100) + "%";
+    const zoomPct = Math.round(scale.value * 100) + "%", far = scale.value < PLANE_FAR_SCALE;
     const shownNotice = previewing ? WORDS.tidyHint : notice ?? null;
 
     if (!rows.length) {
@@ -365,9 +368,9 @@ export const Plane = component({
             const pt = positions.get(cardId);
             if (!row || !pt) return null;
             const isChosen = currentChosen === cardId;
-            const cardFacts = facts ? facts.slice(0, 2) : [];
+            const cardFacts = far ? [] : facts ? facts.slice(0, 2) : [];
             return createElement("div", {
-              ...at("card", { chosen: isChosen, preview: previewing }),
+              ...at("card", { chosen: isChosen, preview: previewing, far }),
               key: cardId,
               "data-id": cardId,
               "aria-selected": isChosen,
@@ -377,13 +380,13 @@ export const Plane = component({
               onDblClick: (event: MouseEvent) => { onOpen?.(row, event.metaKey || event.ctrlKey); },
             },
               createElement("div", at("card-head"),
-                sign && drawCell(ui.say, sign(row)),
-                createElement("span", at("card-title"), name(row)),
+                !far && sign && drawCell(ui.say, sign(row)),
+                createElement("span", { ...at("card-title"), ...far && { style: { fontSize: `${FAR_TITLE_PX / scale.value}px`, lineHeight: 1.2 } } }, name(row)),
               ),
               cardFacts.length > 0 && createElement("div", at("card-facts"),
                 cardFacts.map((fact, idx) => { const drawn = fact.draw(row); return drawn == null ? null : createElement("span", { key: fact.id || String(idx) }, drawCell(ui.say, drawn)); }),
               ),
-              ties && createElement("i", { ...at("port"), "data-port": cardId, title: ui.say(WORDS.port), "aria-hidden": "true" }),
+              ties && !far && createElement("i", { ...at("port"), "data-port": cardId, title: ui.say(WORDS.port), "aria-hidden": "true" }),
             );
           }),
         ),

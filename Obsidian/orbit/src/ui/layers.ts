@@ -375,12 +375,13 @@ function primaryScrollerOf(win: Win, layer: Layer, target: Element | null): HTML
 
 function scrollElementIntoRoom(win: Win, layer: Layer, active: HTMLElement, room: Box) {
   for (const scroller of scrollableAncestors(win, active, layer.element)) {
-    const caret = caretRectOf(win, active);
-    const sRect = scroller.getBoundingClientRect();
-    const visTop = Math.max(sRect.top, room.top);
+    const sRect = scroller.getBoundingClientRect(), padTop = parseFloat(win.getComputedStyle(scroller).scrollPaddingTop) || 0;
+    const visTop = Math.max(sRect.top + padTop, room.top);
     const visBottom = Math.min(sRect.bottom, room.top + room.height);
     if (visBottom <= visTop) continue;
-    const pad = Math.min(12, Math.max(0, (visBottom - visTop - (caret.bottom - caret.top)) / 2));
+    const box = active.getBoundingClientRect(), span = visBottom - visTop;
+    const caret = box.height > 0 && box.height <= span ? { top: box.top, bottom: box.bottom } : caretRectOf(win, active);
+    const pad = Math.min(12, Math.max(0, (span - (caret.bottom - caret.top)) / 2));
     if (caret.bottom > visBottom - pad) {
       scroller.scrollTop += caret.bottom - (visBottom - pad);
     } else if (caret.top < visTop + pad) {
@@ -528,6 +529,9 @@ class Stack {
     const { layers } = this, { partner } = layer, at = layers.indexOf(layer), other = partner ? layers.indexOf(partner) : -1;
     if (at >= 0 && other > at) [layers[at], layers[other]] = [layers[other]!, layers[at]!];
   }
+
+  /** Brings the field in a layer back into view, such as after the room around it has changed. */
+  keepSight() { this.#scheduleSight(); }
 
   #cycle(dialog: Layer, back: boolean): boolean {
     const within = dialog.element, layers = this.both(dialog), stops = layers.flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement as HTMLElement | null;
@@ -781,6 +785,9 @@ export class Layer implements Steps {
 
   /** Somebody works in it now, not in its partner. */
   use() { this.#stack.use(this); }
+
+  /** Brings the field that is written in back into view, after what stands around it has changed size. */
+  keepSight() { this.#stack.keepSight(); }
 
   /** A press outside of it and of its partner closes the one that was used last. */
   outside() {

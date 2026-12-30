@@ -29,7 +29,7 @@ await walk(session, hand, "identity-team", ready, [
     assert.equal((await identity()).called, "Ada");
   }],
   ["a second signed device arrives, the invitation selects nothing and an answer takes one press", async () => {
-    const pad = await Seat.at("iPad", { team: true, form: "tablet" });
+    const pad = await Seat.at("iPad", { team: true, form: "tablet", signedLog: true });
     try {
       await pad.press(enter, { name: "Lin" });
       const { address } = (await pad.orbit.me.call(invite, {})).out;

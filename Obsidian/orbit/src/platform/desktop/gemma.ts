@@ -2,9 +2,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { localEmbeddings, type LocalEmbeddings, type LocalInventory, type LocalOffer, type NetAnswer } from "../../contracts/services.ts";
 import { Refusal, type ServiceCall } from "../../kernel/index.ts";
 import type { NetController } from "../services/net.ts";
+import { llamaBuild, type LlamaBuild } from "./llama-builds.ts";
 
 const repo = "ggml-org/embeddinggemma-2-GGUF";
 const host = "https://huggingface.co/";
+export interface GemmaWeights { readonly revision: string; readonly file: string; readonly bytes: number; readonly sha256: string; readonly licence: string }
+export const gemmaWeights: GemmaWeights = {
+  revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71", file: "embeddinggemma-2-Q8_0.gguf",
+  bytes: 309855456, sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135", licence: "apache-2.0",
+};
 const reserve = 512 * 1024 * 1024;
 const changed = () => new Refusal("changed", { en: "The model or permission changed. Check the details again.", zh: "模型或许可已变，请重新查看详情。" });
 const broken = () => new Refusal("broken", { en: "Could not verify the model file or run it on this computer. Search by words still works.", zh: "无法验证模型文件或在这台电脑上运行。仍然可以按文字查找。" });
@@ -17,6 +23,9 @@ const failedRuntime = () => new Refusal("local-unavailable", {
   zh: "本地模型无法运行。请检查这台电脑上的 llama.cpp。仍然可以按文字查找。",
 });
 const space = () => new Refusal("disk", { en: "There isn't enough free space for the model and its safety margin.", zh: "可用空间不足以容纳模型并留出安全余量。" });
+const checksum = () => new Refusal("checksum", { en: "The SHA-256 check failed. Orbit cannot use this file.", zh: "SHA-256 校验失败，无法使用这个文件。" });
+const fetchFailed = () => new Refusal("local-unavailable", { en: "The program that runs the model could not be fetched. Search by words still works.", zh: "无法获取运行模型的程序。仍然可以按文字查找。" });
+const programFailed = () => new Refusal("local-unavailable", { en: "The program that runs the model could not be unpacked. Search by words still works.", zh: "无法解压运行模型的程序。仍然可以按文字查找。" });
 
 export interface GemmaFiles {
   free(): Promise<number>;
@@ -33,15 +42,26 @@ export interface GemmaFiles {
 }
 
 export interface GemmaRuntime {
+  /** Whether the model can run here at all: a llama.cpp is on the computer, or one can be fetched. */
   available(): Promise<boolean>;
+  /** Whether a llama.cpp is already on this computer, so that nothing has to be fetched for it. */
+  installed(): Promise<boolean>;
   run(path: string, texts: readonly string[], asking: { readonly signal: AbortSignal; readonly leaves: () => boolean }): Promise<readonly (readonly number[])[]>;
   /** Ends what holds the model in memory, so that its file can go. */
   release(): Promise<void>;
 }
 
-interface Offer extends LocalOffer { readonly sha: string; readonly url: string }
+/** What runs the model when the computer has none: the build to fetch, how its bytes come in, and where its files are kept. */
+export interface GemmaProgram {
+  readonly build: LlamaBuild | undefined;
+  fetch(url: string, most: number, signal: AbortSignal): Promise<Uint8Array>;
+  install(archive: Uint8Array, sha: string): Promise<void>;
+  remove(): Promise<void>;
+}
 
-async function manifest(response: NetAnswer) {
+interface Offer extends LocalOffer { readonly sha: string; readonly url: string; readonly build?: LlamaBuild }
+
+async function manifest(response: NetAnswer, weights: GemmaWeights) {
   const decoder = new TextDecoder();
   let json = "";
   for await (const part of response.out) json += decoder.decode(part, { stream: true });
@@ -52,11 +72,10 @@ async function manifest(response: NetAnswer) {
   };
   try { data = JSON.parse(json + decoder.decode()); } catch { throw broken(); }
   if (!Array.isArray(data?.siblings)) throw broken();
-  const file = data.siblings.find(one => typeof one?.rfilename === "string" && /^[\w.-]*embeddinggemma-2[\w.-]*[.-]q8_0\.gguf$/i.test(one.rfilename) && !/mmproj/i.test(one.rfilename));
-  if (data.cardData?.license !== "apache-2.0" || !data.sha || !/^[a-f0-9]{40}$/.test(data.sha) || !file?.lfs) throw broken();
-  const { sha256: sha, size: bytes } = file.lfs;
-  if (!/^[a-f0-9]{64}$/.test(sha) || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 400_000_000) throw broken();
-  return { sha, bytes, url: `${host}${repo}/resolve/${data.sha}/${file.rfilename}` };
+  const file = data.siblings.find(one => one?.rfilename === weights.file);
+  if (data.cardData?.license !== weights.licence || data.sha !== weights.revision || !file?.lfs
+    || file.lfs.sha256 !== weights.sha256 || file.lfs.size !== weights.bytes) throw broken();
+  return { sha: weights.sha256, bytes: weights.bytes, url: `${host}${repo}/resolve/${weights.revision}/${weights.file}` };
 }
 
 async function verify(files: GemmaFiles, path: string, sha: string, signal: AbortSignal) {
@@ -65,10 +84,23 @@ async function verify(files: GemmaFiles, path: string, sha: string, signal: Abor
     signal.throwIfAborted();
     hash.update(chunk);
   }
-  if (hash.digest("hex") !== sha) throw new Refusal("checksum", { en: "The SHA-256 check failed. Orbit cannot use this file.", zh: "SHA-256 校验失败，无法使用这个文件。" });
+  if (hash.digest("hex") !== sha) throw checksum();
 }
 
-export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"]) {
+/** Brings the program that runs the model: its bytes, their SHA-256, then the files of the build. */
+async function bring(program: GemmaProgram | undefined, build: LlamaBuild, signal: AbortSignal): Promise<number> {
+  if (!program) throw programFailed();
+  let bytes: Uint8Array;
+  try { bytes = await program.fetch(build.url, build.bytes, signal); }
+  catch (error) { signal.throwIfAborted(); if (error instanceof Refusal) throw error; throw fetchFailed(); }
+  signal.throwIfAborted();
+  if (bytes.length !== build.bytes || createHash("sha256").update(bytes).digest("hex") !== build.sha256) throw checksum();
+  try { await program.install(bytes, build.sha256); }
+  catch (error) { signal.throwIfAborted(); if (error instanceof Refusal) throw error; throw programFailed(); }
+  return bytes.length;
+}
+
+export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"], program?: GemmaProgram, weights: GemmaWeights = gemmaWeights) {
   let offer: Offer | undefined, verified: string | undefined;
   let working: { signal: AbortSignal; done: Promise<void> } | undefined;
   let installed = new AbortController();
@@ -102,10 +134,14 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         offer = undefined;
         const { supported, free, sha } = await inspect();
         if (!supported || sha) throw changed();
-        const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal));
+        const meta = await manifest(await download(`${host}api/models/${repo}?blobs=true`, 0, 512_000, signal), weights);
         signal.throwIfAborted();
-        const seen = { ticket: randomUUID(), reserve, free, bytes: meta.bytes };
-        offer = { ...seen, ...meta };
+        const build = await runtime.installed() ? undefined : program?.build;
+        const seen = {
+          ticket: randomUUID(), reserve: reserve + (build ? build.bytes + build.kept : 0), free, bytes: meta.bytes,
+          ...(build && { program: { ...llamaBuild, url: build.url, bytes: build.bytes } }),
+        };
+        offer = { ...seen, ...meta, ...(build && { build }) };
         return seen;
       },
       async *install(ticket, stop) {
@@ -117,10 +153,11 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         if (!item || item.ticket !== ticket) throw changed();
         const end = begin(signal);
         offer = undefined;
+        let brought = false;
         try {
           const { free, supported, sha } = await inspect();
           if (sha || !supported) throw changed();
-          if (free < item.bytes + reserve) throw space();
+          if (free < item.bytes + item.reserve) throw space();
           signal.throwIfAborted();
           const stage = await files.stage();
           try {
@@ -145,7 +182,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
                   if (got > item.bytes) throw broken();
                   await stage.append(next.value);
                   if (got === item.bytes || got - reported >= 1_048_576) {
-                    if (await files.free() < item.bytes - got + reserve) throw space();
+                    if (await files.free() < item.bytes - got + item.reserve) throw space();
                     yield reported = got;
                   }
                 }
@@ -155,7 +192,11 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             await stage.finish();
             await verify(files, stage.path, item.sha, signal);
             signal.throwIfAborted();
-            const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted });
+            if (item.build) { const bytes = await bring(program, item.build, signal); brought = true; yield item.bytes + bytes; }
+            let vectors: readonly (readonly number[])[] | undefined;
+            try { vectors = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted }); }
+            catch (error) { signal.throwIfAborted(); if (error instanceof Refusal && error.code === "changed") throw error; throw broken(); }
+            const [a, b] = vectors;
             if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
             signal.throwIfAborted();
             await runtime.release();
@@ -163,7 +204,14 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             if (await files.current()) throw changed();
             signal.throwIfAborted();
             await stage.publish(item.sha);
-          } finally { await runtime.release(); await stage.discard(); }
+            brought = false;
+          } finally {
+            try { await runtime.release(); }
+            finally {
+              try { await stage.discard(); }
+              finally { if (brought && program) await program.remove(); }
+            }
+          }
         } finally { end(); }
       },
       async remove(sha) {
@@ -179,7 +227,13 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
           offer = undefined;
           await runtime.release();
           await files.remove(sha);
+          await program?.remove();
         } finally { end(); }
+      },
+      stop() {
+        installed.abort();
+        installed = new AbortController();
+        void runtime.release();
       },
       async embed(sha, texts, asking) {
         const stop = AbortSignal.any([signal, installed.signal, asking.signal]);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { NoteMark, NoteMarkHost } from "../../../src/contracts/editor.ts";
+import { ChangeSet } from "@codemirror/state";
+import type { NoteEditStep, NoteMark, NoteMarkHost, NoteSpan } from "../../../src/contracts/editor.ts";
 import type { Address } from "../../../src/contracts/mention.ts";
 import { buttons } from "../../../src/modules/mention/buttons.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
@@ -65,5 +66,28 @@ for (const mode of ["live", "source"] as const) test(mode + " marks track edits 
   assert.equal(current.length, 2);
   names.value = new Names([], false);
   assert.equal(current.length, 0);
+  stop();
+});
+
+test("a keystroke near one name rescans only its block and keeps the names elsewhere", { tags: ["mention.name-button"] }, () => {
+  let text = "@Pal one\n\n" + "tail ".repeat(8000) + "\n\n@Pal two";
+  let current: readonly NoteMark[] = [];
+  const sliced: number[] = [];
+  let change: (changed: readonly NoteSpan[], step?: NoteEditStep) => void = () => {};
+  const host = {
+    mode: "live", get length() { return text.length; }, version: Symbol(),
+    slice: (a: number, b: number) => { sliced.push(b - a); return text.slice(a, b); },
+    set(next: NoteMark[]) { current = next; return true; },
+    onChange(fn: (changed: readonly NoteSpan[], step?: NoteEditStep) => void) { change = fn; return () => { change = () => {}; }; },
+  } as unknown as NoteMarkHost;
+  const stop = buttons(roster(), () => {}).watch(host);
+  assert.deepEqual(current.map(mark => mark.from), [0, text.lastIndexOf("@Pal ")]);
+  sliced.length = 0;
+  const cs = ChangeSet.of({ from: 0, to: 0, insert: "x" }, text.length), spans: NoteSpan[] = [];
+  cs.iterChangedRanges((_fromA, _toA, from, to) => { spans.push({ from, to }); });
+  text = "x" + text;
+  change(spans, cs.desc as unknown as NoteEditStep);
+  assert.deepEqual(current.map(mark => mark.from), [text.lastIndexOf("@Pal ")]);
+  assert.ok(sliced.every(length => length < 1000), "only the edited block is read: " + sliced.join(","));
   stop();
 });
