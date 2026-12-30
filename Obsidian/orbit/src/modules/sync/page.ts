@@ -285,9 +285,13 @@ export const page: Draw = (screen, stay) => {
       }),
       !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
+      status.rightsPending && h(StateMark, { key: "rules", state: "waiting", label: fill([
+        "{n} 处到达的修改正在等待：Orbit 还不能确认团队的维护者名单。本地内容未被替换。",
+        status.rightsPending === 1 ? "One arriving change is waiting: Orbit can't confirm the team maintainer list yet. Nothing here was replaced." : "{n} arriving changes are waiting: Orbit can't confirm the team maintainer list yet. Nothing here was replaced.",
+      ], { n: status.rightsPending }) }),
       through && !out && status.apart && status.says && h(AlertBar, { key: "apart", tone: "warn", text: pair(status.says) }),
       settled && [
-        stands(said(status)),
+        !(status.phase === "settled" && status.held === status.rightsPending && !status.asks) && stands(said(status)),
         status.says && held.value?.total === 0 && !own && h(AlertBar, { key: "says", text: pair(status.says) }),
       ],
       through && waiting.value.map(question),

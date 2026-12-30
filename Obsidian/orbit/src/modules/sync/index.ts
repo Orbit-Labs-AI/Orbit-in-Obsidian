@@ -11,6 +11,7 @@ import { questions } from "./conflict/waiting.ts";
 import { follow } from "./follow.ts";
 import { page } from "./page.ts";
 import { editingPresence } from "./presence.ts";
+import { pendingCount, rulesWaiting } from "./rules-waiting.ts";
 import { meant, said, together, turns, type Mark } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
@@ -35,6 +36,7 @@ export default implement(syncModule, async context => {
   };
   const actions = await controls(context, tell, carrier);
   const presence = editingPresence(context, () => guard);
+  const rules = rulesWaiting(context);
   const look = (now: Transport) => {
     const { phase, waiting, says, apart } = now.state;
     return { phase, waiting, says, ...apart && { apart }, held: [...now.held()].filter(([, why]) => !meant(why)).length };
@@ -79,7 +81,9 @@ export default implement(syncModule, async context => {
   if (context.has(transport)) {
     context.defer(context.items(accessReads, items => { rights = items.find(item => item.module === "access")?.code; }));
     const road = context.use(transport);
-    context.defer(road.watch(tell));
+    const changed = () => { rules.update(road); tell(); };
+    context.defer(road.watch(changed));
+    rules.update(road);
     context.defer(() => road.use(false, null));
     carrier();
     context.hear(policyChanged, () => carrier().nudge());
@@ -226,7 +230,7 @@ export default implement(syncModule, async context => {
         const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
         const place = file === undefined ? null : now?.place(file) ?? null;
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
-        const control = actions.snapshot();
+        const control = actions.snapshot(), rightsPending = pendingCount(held);
         const stopped = !!control.paused || !!control.holds;
         const entries = await questions(review.ledger, eye, false);
         const total = entries.length, offered = new Set(entries.map(entry => entry.path));
@@ -239,7 +243,7 @@ export default implement(syncModule, async context => {
           return true;
         }).length;
         return {
-          ...control,
+          ...control, ...rightsPending && { rightsPending },
           by: [...actions.byGit() ? ["git" as const] : [], ...actions.byNative() ? ["obsidian-sync" as const] : []],
           phase: control.teamGit ? "stopped" : stopped ? "paused" : state.phase, waiting: state.waiting,
           says: control.teamGit ?? (stopped ? null : state.says),
@@ -252,6 +256,7 @@ export default implement(syncModule, async context => {
     },
     gives: {
       ...review.gives,
+      "sync.rules-waiting": rules.source,
       "sync.boundary": { settle: actions.settle, pending: actions.pending },
       "sync.editing-item": presence.status, "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem,
     },

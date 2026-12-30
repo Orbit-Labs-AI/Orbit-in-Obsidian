@@ -10,6 +10,7 @@ import {
 import { docmodelModule } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 import { guardReasons, type Guard, type IncomingHoldInfo } from "./guard.ts";
+import { waiting } from "./inbox.ts";
 import { obsidianSync } from "./obsidian-sync.ts";
 import { surroundings } from "./services.ts";
 
@@ -274,6 +275,7 @@ export const syncStatus = operation({
     phase: one(phases), apart: maybe(flag()), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER), conflicts: maybe(whole(0, Number.MAX_SAFE_INTEGER)),
+    rightsPending: maybe(whole(1, Number.MAX_SAFE_INTEGER)),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
   replaces: ["team/orbit-sync/operation/sync.status"],
@@ -413,6 +415,7 @@ export const syncModule = contract({
   },
   gives: [
     give(syncBoundary, { id: "sync.boundary", feature: "sync.settled-check", data: {} }),
+    give(waiting, { id: "sync.rules-waiting", feature: "sync.skipped-files", data: {}, when: { workspace: "team", device: "computer" } }),
     conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays,
     editingItem, conflictHistory,
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,

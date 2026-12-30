@@ -6,6 +6,7 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { goingRule, listCrossings, type Going } from "../../../src/contracts/access.ts";
 import { privateFolder, type IncomingHoldInfo } from "../../../src/contracts/guard.ts";
+import { listWaiting, waiting as inboxWaiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { backupStatus, gitModule } from "../../../src/contracts/git.ts";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
@@ -66,8 +67,9 @@ class Road implements Transport {
   async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, team = false, git = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || git && of.id === gitModule.id || !!previous && of.id === "transfer"), "me");
+async function open(t: TestContext, { phone = false, team = false, git = false, inbox = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || inbox && of.id === "inbox" || git && of.id === gitModule.id || !!previous && of.id === "transfer"), "me");
+  if (inbox) world.standing();
   device.setup = () => ({
     person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
@@ -197,6 +199,67 @@ test("the sync panel gives an apart branch one warning and releases its rights l
   strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
   screen.close();
   strictEqual(listeners, 0);
+});
+
+test("one private inbox entry follows a continuous ten-minute wait and clears when the rules are ready", { tags: ["sync.skipped-files"] }, async t => {
+  const { world, road, orbit } = await open(t, { team: true, carrier: "git", inbox: true });
+  const waiting = async () => {
+    const list = orbit.me.call(listWaiting, {});
+    await world.run(world.now + 100);
+    return (await list).out.entries.filter(row => row.source === "sync.rules-waiting");
+  };
+  const began = world.now;
+  road.files.set("Minutes.md", "rights-pending");
+  road.tell();
+  await world.run(began + 300_000);
+  road.files.set("Budget.md", "rights-pending");
+  road.tell();
+  await world.run(began + 599_000);
+  strictEqual((await waiting()).length, 0);
+  await world.run(began + 600_000);
+  const entries = await waiting();
+  strictEqual(entries.length, 1);
+  strictEqual(entries[0]?.private, true);
+  strictEqual(entries[0]?.title, "2 arriving changes are still waiting because this device can't confirm the team maintainer list.");
+  strictEqual(entries[0]?.line, "Check the list, or ask a maintainer to confirm this device.");
+  const end = new AbortController(), stay = orbit.stay(orbit.me, end.signal);
+  t.after(() => end.abort());
+  let source: WaitingSource | undefined;
+  const stop = stay.items(inboxWaiting, items => { source = items.find(one => one.id === "sync.rules-waiting")?.code; });
+  await world.run(world.now + 100);
+  const step = source?.steps?.(entries[0]!, stay)[0];
+  strictEqual(step?.name.en, "Open identity and devices");
+  strictEqual(step?.act({ words: "", along: [] })?.by.id, "identity.open");
+  stop();
+  road.files.delete("Budget.md");
+  road.tell();
+  match((await waiting())[0]?.title ?? "", /^One arriving change is still waiting/);
+  road.files.clear();
+  road.tell();
+  strictEqual((await waiting()).length, 0);
+});
+
+test("Sync counts arriving changes waiting for the maintainer list without asking for a decision", { tags: ["sync.skipped-files", "sync.panel"] }, async t => {
+  const { world, road, orbit, call } = await open(t, { team: true, carrier: "git" });
+  road.files.set("Private.md", "private");
+  road.files.set("Minutes.md", "rights-pending");
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  await page({ el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() }, base);
+  await settle(world, dom);
+  match(el.textContent ?? "", /One arriving change is waiting: Orbit can't confirm the team maintainer list yet\. Nothing here was replaced\./);
+  road.files.set("Budget.md", "rights-pending");
+  road.tell();
+  await settle(world, dom);
+  match(el.textContent ?? "", /2 arriving changes are waiting/);
+  strictEqual((await call(syncStatus, {})).asks, 0);
+  road.files.clear();
+  road.tell();
+  await settle(world, dom);
+  doesNotMatch(el.textContent ?? "", /maintainer list/);
+  deepStrictEqual(dom.errors, []);
 });
 
 test("a held incoming edit says who, what and when in words and keeps the commit hash in its details", { tags: ["sync.skipped-files"] }, async t => {

@@ -38,4 +38,6 @@ From a read-only alert bar, **Who can edit**, or a held file on the sync page, p
 
 On a computer using Git sync, outgoing edits against edit rules stay on this device under **Files for you to decide** on the sync page, and when **Enforce folder edit rules** is on, arriving edits against the commit-time rules are held there too without overwriting your local copy. Both ends of a restricted move or rename, along with any note that reused the old path, are held together as one group. Whoever looks after the place can press **Compare** on an arriving hold and choose **Take it back** or **Keep it** with one press.
 
+If changes arrive just after startup, **Sync** shows how many are waiting for Orbit to confirm the team’s maintainers. After ten minutes, the inbox offers **Open identity and devices**. Check the list or ask a maintainer to confirm this device.
+
 For each held file, press **Ask to edit** or **Use the other version** (which first saves a copy of your local file on this device for 30 days). When multiple permission holds appear on the page, you can request access together or press **Keep local copies and confirm** to take the other versions in batch; the batch stops at the first file whose version changed and reports how many were handled.
