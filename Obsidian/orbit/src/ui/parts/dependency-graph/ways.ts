@@ -60,11 +60,17 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
     return true;
   };
   const price = (level: Level, { source, target }: Pick<Trace, "source" | "target">) => Math.abs(level - source.row) + Math.abs(level - target.row) + (level % 1 ? 0.6 : 0);
-  const candidates = (sources: readonly Piece[], target: Piece): Level[] => {
-    const low = Math.min(target.row, ...sources.map(source => source.row)), high = Math.max(target.row, ...sources.map(source => source.row));
-    const out: Level[] = [target.row, ...sources.map(source => source.row)];
+  const halves = (sources: readonly Piece[], target: Piece): Level[] => {
+    let low = target.row, high = target.row;
+    for (const source of sources) { if (source.row < low) low = source.row; if (source.row > high) high = source.row; }
+    const out: Level[] = [];
     for (let row = Math.max(0, low - DETOUR); row <= Math.min(rows.length - 1, high + DETOUR); row += 1) out.push(row + 0.5);
-    return [...new Set(out)];
+    return out;
+  };
+  const fit = (group: readonly Raw[], at: Level): number => {
+    let cost = 0;
+    for (const one of group) { if (!free(at, one)) return -1; cost += price(at, one); }
+    return cost;
   };
   const remember = (way: Trace, level: Level | null) => {
     if (level === null || level % 1) return;
@@ -81,11 +87,16 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
       groups.set(one.target.key, [...groups.get(one.target.key) ?? [], one]);
     }
     for (const group of groups.values()) {
+      const target = group[0]!.target, sources = group.map(raw => raw.source);
       let best: { readonly level: Level; readonly cost: number } | null = null;
-      for (const level of candidates(group.map(raw => raw.source), group[0]!.target)) {
-        let cost = 0, fits = true;
-        for (const one of group) { if (!free(level, one)) { fits = false; break; } cost += price(level, one); }
-        if (fits && (best === null || cost < best.cost)) best = { level, cost };
+      for (const level of [target.row, ...sources.map(source => source.row)]) {
+        if (best && best.level === level) continue;
+        const cost = fit(group, level);
+        if (cost >= 0 && (best === null || cost < best.cost)) best = { level, cost };
+      }
+      if (best === null) for (const level of halves(sources, target)) {
+        const cost = fit(group, level);
+        if (cost >= 0 && (best === null || cost < best.cost)) best = { level, cost };
       }
       if (best === null) { for (const raw of group) placed.push({ raw, level: choose(raw) }); continue; }
       for (const raw of group) { remember(raw, best.level); placed.push({ raw, level: best.level }); }
@@ -93,9 +104,16 @@ export function waysOf({ tracks, places, pieces, rows }: Sheet, lines: readonly 
     return placed;
   };
   const choose = (one: Raw): Level => {
-    const { source, target } = one;
-    let level = target.row, best = NEVER;
-    for (const at of candidates([source], target)) { const cost = price(at, one); if (cost < best && free(at, one)) { best = cost; level = at; } }
+    let level = -1, best = NEVER;
+    for (const at of [one.target.row, one.source.row]) {
+      if (at < 0 || (level === at && best < NEVER)) continue;
+      const cost = price(at, one);
+      if (cost < best && free(at, one)) { best = cost; level = at; }
+    }
+    if (level < 0) {
+      level = one.target.row;
+      for (const at of halves([one.source], one.target)) { const cost = price(at, one); if (cost < best && free(at, one)) { best = cost; level = at; } }
+    }
     remember(one, level);
     return level;
   };

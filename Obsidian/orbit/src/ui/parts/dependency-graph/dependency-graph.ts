@@ -245,9 +245,13 @@ export const DependencyGraph = component({
   });
 
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
-  const foldedIds = (piece: Extract<Piece, { is: "word" }>) => piece.items.flatMap(item => item.is === "more" ? item.tasks : [item.task]);
-  const foldedNames = (piece: Extract<Piece, { is: "word" }>) => foldedIds(piece).map(nameOf);
-  const wordLabel = (piece: Extract<Piece, { is: "word" }>) => { const names = foldedNames(piece).slice(0, NAMED); return say(wordsOf(piece)) + (names.length ? say(COLON) + names.join(say(COMMA)) : ""); };
+  const foldedNames = (piece: Extract<Piece, { is: "word" }>) => {
+    const ids: string[] = [];
+    for (const item of piece.items) for (const id of item.is === "more" ? item.tasks : [item.task]) { ids.push(id); if (ids.length >= NAMED) return ids.map(nameOf); }
+    return ids.map(nameOf);
+  };
+  const wordNames = (piece: Extract<Piece, { is: "word" }>) => foldedNames(piece).join(say(COMMA));
+  const wordLabel = (piece: Extract<Piece, { is: "word" }>) => { const names = wordNames(piece); return say(wordsOf(piece)) + (names ? say(COLON) + names : ""); };
   /** What lies on the way of the chosen task, by the names of the cards. */
   const beside = derived(() => { const id = chosen.value; return id === null ? null : new Set([...props.value.near.value, id, goal.value]); });
   const near = derived(() => {
@@ -287,12 +291,14 @@ export const DependencyGraph = component({
   /** Each piece in its place on the grid of the rows that are drawn. */
   const draw = (piece: Piece, style: Record<string, string>) => {
     if (piece.is === "word") {
-      const { late } = piece, names = foldedNames(piece).slice(0, NAMED), column = behind(sheet.value.tracks[piece.track]!, asked.value[0] ?? 0);
-      return createElement("div", { ...at("word", { late, first: late && piece.items.some(item => item.key === first.value) }), key: piece.key, "data-word": column, role: "button", tabIndex: 0, style,
+      const { late } = piece, names = wordNames(piece), column = behind(sheet.value.tracks[piece.track]!, asked.value[0] ?? 0);
+      return createElement("div", { ...at("word", { late, first: late && piece.items.some(item => item.key === first.value) }), key: piece.key, "data-word": column, role: "button", tabIndex: 0, title: wordLabel(piece), style,
         onKeyDown: (event: KeyboardEvent) => { if (event.key !== "Enter" && event.key !== " ") return; event.preventDefault(); event.stopPropagation(); reveal(column); } },
-        createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }),
-          (() => { const count = say(wordsOf(piece)), last = lastWord(count); return [count.slice(0, -last.length), createElement("span", { ...at("together"), key: "count" }, last, createElement(Icon, { name: "chevron-right" }))]; })(),
-          names.length > 0 && createElement("span", { ...at("word-names"), key: "names" }, say(COLON), names.join(say(COMMA))),
+        createElement("span", at("word-name"),
+          createElement("span", { ...at("word-count"), key: "count" }, late && createElement(Icon, { name: "circle-alert" }),
+            (() => { const count = say(wordsOf(piece)), last = lastWord(count); return [count.slice(0, -last.length), createElement("span", { ...at("together"), key: "count" }, last, createElement(Icon, { name: "chevron-right" }))]; })()),
+          names.length > 0 && createElement("span", { class: "orbit", key: "colon", "data-unseen": "" }, say(COLON)),
+          names.length > 0 && createElement("span", { ...at("word-names"), key: "names" }, createElement("span", { class: "orbit-dependency-graph-word-clip" }, names)),
           late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", say("hidden"))));
     }
     const { item } = piece, id = idOf(item), { other, parent, ties } = props.value, row = byId.value.get(id);
@@ -335,7 +341,7 @@ export const DependencyGraph = component({
       wrongs.value.length > 0 && !small.value && leads(voice, "wrong", fill(WORDS.contradict, { count: wrongs.value.length }), heading.wrong, { tone: "warn" }),
       over && leads(voice, "ended", over.words, heading.ended, { expanded: over.open }),
     ].filter(Boolean);
-    const one = sheet.value.tracks.length === 1, lastTrack = 2 * sheet.value.tracks.length - 1;
+    const one = sheet.value.tracks.length === 1, lastTrack = 2 * sheet.value.tracks.length - 1, rowStyle = { gridRow: "1" } as const;
     const endPick = others
       ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...pick.popup(), onClick: pick.press, onKeyDown: byKeys(pick.press) }, say(WORDS.end), createElement(Icon, { name: "chevron-down" }))
       : createElement("span", { ...at("goal-end"), "aria-hidden": "true" }, say(WORDS.end));
@@ -352,8 +358,8 @@ export const DependencyGraph = component({
               onAuxClick: (event: MouseEvent) => { const id = targetItem(event)?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
             },
               wide.value > 0 && createElement("div", { ...at("ends"), key: "ends", style: { gridTemplateColumns: tracks.value.css } },
-                meta.length > 0 && createElement("div", { ...at("meta"), key: "meta", style: { gridColumn: one ? "1" : "1 / -2" } }, ...meta, one && createElement("span", { ...at("goal-head"), key: "goal-head" }, endPick)),
-                !one && createElement("span", { ...at("goal-head"), key: "goal-head", style: { gridColumn: `${lastTrack}` } }, endPick)),
+                meta.length > 0 && createElement("div", { ...at("meta"), key: "meta", style: { ...rowStyle, gridColumn: one ? "1" : `1 / ${lastTrack}` } }, ...meta, one && createElement("span", { ...at("goal-head"), key: "goal-head" }, endPick)),
+                !one && createElement("span", { ...at("goal-head"), key: "goal-head", style: { ...rowStyle, gridColumn: `${lastTrack}` } }, endPick)),
               createElement("div", { ...at("scroller"), ref: scroller }, guard(steps.before), plane(), guard(steps.after))),
         what && createElement(Told, { key: "told", what, of: props, doing: tells }),
       ]);
