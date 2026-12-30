@@ -415,11 +415,11 @@ async function measure(host: Dialogs, id: string, selector: string, kind: string
 
 async function readWhileWriting(selector: string, thread: boolean) {
   const issues: string[] = [];
-  const read = (part: "title" | "reply" | "end") => at.hand.run((selector: string, part: string) => {
+  const read = (section: "title" | "reply" | "end") => at.hand.run((selector: string, section: string) => {
     const dialog = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length).at(-1)!;
     const page = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
-    const title = part === "title";
-    if (part === "end" && (page.scrollTop < 1 || page.scrollTop + page.clientHeight < page.scrollHeight - 1)) return false;
+    const title = section === "title";
+    if (section === "end" && (page.scrollTop < 1 || page.scrollTop + page.clientHeight < page.scrollHeight - 1)) return false;
     const words = title ? dialog.querySelector(".orbit-dialog-title :is(.orbit-dialog-words, .cm-content, input, textarea)") ?? dialog.querySelector(".orbit-dialog-title")
       : [...dialog.querySelectorAll(".orbit-thread-entry-body")].at(-1);
     if (!words) return false;
@@ -429,7 +429,7 @@ async function readWhileWriting(selector: string, thread: boolean) {
     const hit = (line: DOMRect) => words.contains(document.elementFromPoint(line.right - Math.min(3, line.width / 2), line.top + line.height / 2));
     if (!hit(lines.at(-1) ?? words.getBoundingClientRect())) return false;
     return title || words.getBoundingClientRect().height > 3 * parseFloat(getComputedStyle(words).lineHeight) + 1 || lines.every(hit);
-  }, selector, part);
+  }, selector, section);
   if (thread) {
     if (!await read("reply")) issues.push("the last comment is covered when Reply opens");
     const swipe = (type: string, y?: number) => at.app.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: 160, y, id: 1 }] });
