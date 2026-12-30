@@ -423,9 +423,9 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
-    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出之前会列给你看。" width="100%">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Word 和 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>交出去的只有该交的内容，留下了什么在导出之前就能看到。</em>
+  <em>只有准备给别人看的内容才会离开仓库；导出 Word 和 Markdown 时，会先列出哪些内容留下。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

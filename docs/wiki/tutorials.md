@@ -151,9 +151,9 @@ At the end of this walkthrough, you have checked a report note for broken markup
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
-    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The list is shown before the export." width="100%">
+    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. For Word and Markdown, a list shows this before the export." width="100%">
   </picture><br>
-  <em>Only what is meant for others goes out, and you see beforehand what stays.</em>
+  <em>Only what is meant for others goes out. For Word and Markdown, a list shows beforehand what stays.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

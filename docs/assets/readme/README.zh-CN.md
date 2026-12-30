@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-[英文首页](../../../README.md)、[简体中文首页](../../../README.zh-CN.md)和 Wiki 章节使用本目录中的图片。[MIT 许可证](../../../LICENSE)适用于项目中的代码和说明，不授予商标使用权。详见[商标使用规则](../../../TRADEMARKS.zh-CN.md)和[归属声明](../../../NOTICE.zh-CN.md)。
+[英文首页](../../../README.md)、[简体中文首页](../../../README.zh-CN.md)、安装页和 Wiki 章节使用本目录中的图片。[MIT 许可证](../../../LICENSE)适用于项目中的代码和说明，不授予商标使用权。详见[商标使用规则](../../../TRADEMARKS.zh-CN.md)和[归属声明](../../../NOTICE.zh-CN.md)。
 
 ## 拼接图
 
@@ -21,7 +21,7 @@
 | calendar-project | 月历、项目页面和统计 |
 | blocks | 表单、按钮、热力图和 Mermaid 示意图 |
 | references | 链接卡片、引用选择器、参考文献列表和笔记检查 |
-| export | 面向 PDF、Word 和内部链接的导出窗口 |
+| export | 导出 PDF 和 Markdown 的窗口，附有留在仓库中的内容清单 |
 | inbox-messages | 收件箱、消息板和提及列表 |
 | sync | 同步页面、冲突卡片和修改记录 |
 | people-access | 成员和文件夹规则 |
@@ -29,6 +29,7 @@
 | models-tools | 账号与费用上限、已连接程序和日志 |
 | layout | 分栏文件列表、保存的窗口布局和外观 |
 | first-steps | 指南页面和进行到一半的模块引导 |
+| first-window | 第一次启动时出现一次的窗口，电脑和手机各一张 |
 
 ## 示意图
 

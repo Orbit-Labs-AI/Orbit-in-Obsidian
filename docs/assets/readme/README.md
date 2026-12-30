@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The [English](../../../README.md) and [Simplified Chinese](../../../README.zh-CN.md) front pages and the wiki chapters use the pictures in this folder. The [MIT License](../../../LICENSE) covers the project’s code and documentation; it does not grant trademark rights. See the [trademark policy](../../../TRADEMARKS.md) and [attributions](../../../NOTICE.md).
+The [English](../../../README.md) and [Simplified Chinese](../../../README.zh-CN.md) front pages, the installation page and the wiki chapters use the pictures in this folder. The [MIT License](../../../LICENSE) covers the project’s code and documentation; it does not grant trademark rights. See the [trademark policy](../../../TRADEMARKS.md) and [attributions](../../../NOTICE.md).
 
 ## Plates
 
@@ -21,7 +21,7 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 | calendar-project | month, project page and statistics |
 | blocks | a form, a button, a heat map and a Mermaid diagram |
 | references | link cards, the citation picker, a bibliography and the note check |
-| export | the export dialog for PDF, Word and internal links |
+| export | the export dialog for PDF and for Markdown, with the list of what stays in the vault |
 | inbox-messages | the inbox, the message board and the list of mentions |
 | sync | the sync page, a conflict card and the edit history |
 | people-access | members and folder rules |
@@ -29,6 +29,7 @@ A plate joins several screens of the same demonstration on one PNG 2400 px wide,
 | models-tools | accounts and cost limit, connected programs and logs |
 | layout | the split file list, a saved window layout and looks |
 | first-steps | the guide page and a module guide in progress |
+| first-window | the window that opens once on the very first start, on a computer and on a phone |
 
 ## Diagrams
 
