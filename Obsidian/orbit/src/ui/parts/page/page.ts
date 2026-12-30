@@ -303,7 +303,8 @@ export const Page = component({
   }, choices);
   return ({ title: name, back, beside, turns, views, counts, act, find, more, acts, wide, news, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length || acts), all = tools(), searched = find?.value.value.trim();
-    const alone = !views && Boolean(counts);
+    /** Counts without views share the line of the title, unless a field that stays needs all of it. */
+    const alone = !views && Boolean(counts) && !find?.stays;
     const filters = (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
         views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),
         createElement("div", ui.at("counts"),

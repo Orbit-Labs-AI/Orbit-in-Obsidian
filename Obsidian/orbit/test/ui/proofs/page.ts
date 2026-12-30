@@ -95,6 +95,27 @@ export const pages: readonly Proof[] = [
     await screen.rest();
     assert.match(await screen.run(() => document.querySelector(".orbit-menu")?.textContent ?? ""), /筛选|Filter/);
   } },
+  { name: "where the search field stays, a filter that is on has the row below it to itself", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, FilterChip, state } = orbit;
+      const query = state("tide");
+      orbit.stand("search", () => e(Page, {
+        title: ["搜索", "Search"], find: { label: ["搜索笔记", "Search notes"], value: query, stays: true },
+        tools: [{ id: "search.filter", label: ["筛选", "Filter"], icon: "list-filter", onPress: () => {} }],
+        counts: e(FilterChip, { label: ["最近修改在前", "Last changed first"], onRemove: () => {} }),
+      }), "width:650px;height:320px");
+      document.getElementById("search")!.classList.add("orbit-search");
+    });
+    for (const width of [900, 650, 280]) {
+      await screen.run(width => { document.getElementById("search")!.style.inlineSize = width + "px"; }, width);
+      await screen.rest(60);
+      const gap = await screen.run(() => {
+        const field = document.querySelector(".orbit-page-find")!.getBoundingClientRect(), chip = document.querySelector(".orbit-page-counts > .orbit-filter-chip")!.getBoundingClientRect();
+        return chip.width ? chip.top - field.bottom : Number.NaN;
+      });
+      assert.ok(gap >= 0, `at ${width} px the filter begins ${gap} px below the field`);
+    }
+  } },
   { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
     await screen.run(() => {
       const { createElement: e, Page, state } = orbit, query = state("");

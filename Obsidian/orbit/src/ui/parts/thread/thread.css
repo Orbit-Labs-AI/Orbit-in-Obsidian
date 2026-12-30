@@ -281,7 +281,7 @@
   }
 
   /* Only steps, which one presses, need the room of the acts above them; words begin right below the name. */
-  .orbit-thread-entry:not(:has(> .orbit-thread-steps)) .orbit-thread-entry-actions {
+  .orbit-thread-entry:not(:has(> .orbit-thread-steps)) > .orbit-thread-entry-head .orbit-thread-entry-actions {
     margin-block: calc((1lh - var(--orbit-target)) / 2);
   }
 

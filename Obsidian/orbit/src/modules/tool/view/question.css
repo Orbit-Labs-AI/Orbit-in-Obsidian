@@ -34,9 +34,7 @@
     font-size: var(--orbit-side);
   }
 
-  /* Inline, so that the name stands beside the first of several lines. */
   .orbit-tool-card .orbit-property-list-part {
-    display: inline;
     white-space: pre-wrap;
   }
 
