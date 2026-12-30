@@ -2,7 +2,8 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { openOrbitApp } from "../../e2e/app.ts";
+import { openOrbitApp } from "../../e2e/app.ts"
+import { pressThreadBack } from "./surfaces.ts";;
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["default", "acts", "long", "looks", "agent"] as const;
@@ -136,7 +137,7 @@ else if (scenario === "long") steps.push(
 else if (scenario === "looks") steps.push(["read the same conversation in both languages and themes", visuals]);
 else if (scenario === "agent") steps.push(
   ["ask AlphainO on the task and read the answer in that same thread", async () => {
-    await hand.press("back", "All threads");
+    await pressThreadBack(session);
     await focus();
     for (const letter of "@al") await hand.type(letter);
     await hand.until("AlphainO in the picker", () => document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
@@ -163,7 +164,7 @@ else if (scenario === "agent") steps.push(
 );
 else steps.push(
   ["a draft survives Escape and restarting Obsidian; a click outside closes the dialog", async () => {
-    await hand.press("back", "All threads");
+    await pressThreadBack(session);
     await focus();
     await hand.type("Leave this for later");
     await hand.key("Escape", "Escape", 27);

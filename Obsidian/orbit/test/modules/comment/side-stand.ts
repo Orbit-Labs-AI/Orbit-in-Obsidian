@@ -84,7 +84,8 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
       entries: () => all("[data-entry]").map(entry => entry.dataset["entry"] as CommentKey),
       seen: (now: boolean) => { watched.get(el)?.(now); },
       async press(label: string) {
-        const button = all("button, [role='button'], a").find(one => [one.textContent?.trim(), one.getAttribute("aria-label")].includes(label));
+        const menuItems = [...el.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const button = [...all("button, [role='button'], a"), ...menuItems].find(one => [one.textContent?.trim(), one.getAttribute("aria-label")].includes(label));
         assert.ok(button, `no "${label}" in: ${el.textContent}`);
         button.click();
         await settle();

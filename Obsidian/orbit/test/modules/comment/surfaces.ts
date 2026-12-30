@@ -39,6 +39,10 @@ export async function pressCommentAction(session: OrbitAppSession, labels: reado
   await hand.reach(labels.join(" / "), find, direct ? buttons : '[role="menu"] [role="menuitem"]', labels);
 }
 
+export async function pressThreadBack(session: OrbitAppSession, scope = ".orbit-dialog") {
+  await pressCommentAction(session, ["All threads", "全部讨论"], scope + " .orbit-thread-foot-extra");
+}
+
 export async function chooseStatus(session: OrbitAppSession, scope: string, names: readonly string[]) {
   const hand = handOf(session);
   const selector = scope + ' .orbit-action-row button[role="radio"]';

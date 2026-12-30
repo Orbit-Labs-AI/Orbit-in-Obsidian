@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
-import { chooseStatus, pressCommentAction, useCommentDialog } from "./surfaces.ts";
+import { chooseStatus, pressCommentAction, pressThreadBack, useCommentDialog } from "./surfaces.ts";
 
 const NOTE = "Notes/Harbour.md";
 const BODY = "# Harbour Fees\n\nThe **fee** is 40 crowns for every boat.\n\nBoats leave before *noon* in winter.\n\n- [ ] Paint the mast\n- Count the ropes\n\nThe last paragraph stays as it is.\n";
@@ -142,12 +142,12 @@ async function run(): Promise<void> {
       return {
         actions: actions.map(el => el.getAttribute("aria-label") ?? el.textContent?.trim()),
         oneRow: row.length > 0 && Math.max(...row.map(r => r.top)) < Math.min(...row.map(r => r.bottom)),
-        back: visible(".orbit-thread-head").some(el => ["全部讨论", "All threads"].includes(el.textContent!.trim())),
+        back: !visible(".orbit-thread-head").some(el => ["全部讨论", "All threads"].includes(el.textContent!.trim())) && visible(".orbit-thread-foot-extra").some(el => ["更多操作", "More actions"].includes(el.textContent!.trim())),
       };
     });
     assert.ok(atRest.actions.length <= 4, "at most four discussion actions including Send: " + JSON.stringify(atRest.actions));
     assert.ok(atRest.oneRow, "the discussion actions stand in one row");
-    assert.ok(atRest.back, "the way back is in the thread header");
+    assert.ok(atRest.back, "the way back is in the foot menu, not the thread header");
     await picture(session, "2-rest");
     await press(session, ["2 passages", "2 处原文"]);
     const thread = await until(session, "the thread shows both passages", now => now.entries === 1 && now.passages.length === 2 && now.passages.every(({ note }) => !note));
@@ -244,7 +244,7 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["全部讨论", "All threads"]);
+    await pressThreadBack(session);
     await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
