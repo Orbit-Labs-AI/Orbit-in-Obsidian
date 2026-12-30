@@ -117,6 +117,7 @@ export async function revealInPane(
 
   if (!state.visible) {
     if (state.hiddenBy === "extension") return { pane: null, why: "extension" };
+    if (state.hiddenBy === "records-off") return { pane: null, why: "records" };
     if (state.hiddenBy === "dot-protected" || state.hiddenBy === "dot-off" || state.hiddenBy === "dot-rule") {
       return { pane: null, why: "hidden" };
     }
