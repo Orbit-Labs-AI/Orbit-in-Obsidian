@@ -81,7 +81,10 @@ export function inspectAppCheck(api: API, name: string, text: string): string[] 
         const init = unwrap(node.initializer);
         if (ts.isCallExpression(init) && ts.isIdentifier(unwrap(init.expression)) && kitNames.has((unwrap(init.expression) as ts.Identifier).text)) {
           for (const element of node.name.elements) {
-            if (ts.isIdentifier(element.name) && (propertyKey(element.propertyName) ?? "part") === "part") partVars.add(element.name.text);
+            const propName = element.propertyName;
+            const keyText = propName && (ts.isIdentifier(propName) || ts.isStringLiteral(propName)) ? propName.text : "part";
+            const localName = element.name;
+            if (localName && ts.isIdentifier(localName) && keyText === "part") partVars.add(localName.text);
           }
         }
       }
@@ -140,7 +143,7 @@ export function inspectAppCheck(api: API, name: string, text: string): string[] 
       const inspect = (node: ts.Node) => {
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.kind;
-          if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsEqualsToken
+          if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
             || op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken) {
             const left = unwrap(node.left), right = unwrap(node.right);
             if (isPartRef(left) && ts.isStringLiteral(right)) checkLiteral(right.text, "comparison of part");

@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const { shots } = appCheckArgs();
 
 const session = await openOrbitApp({
   name: "message-compose",

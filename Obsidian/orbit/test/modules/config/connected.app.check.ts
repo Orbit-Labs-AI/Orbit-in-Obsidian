@@ -1,11 +1,12 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-bar|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests (-own opens Obsidian's settings window of its own): node test/modules/config/connected.app.check.ts [kept|off|first|again|find|looks-en|looks-zh|ways-bar|ways-ribbon|kept-own|off-own|find-own|current|phone|phone-zh] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 
-export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
-const [asked = appParts[0], shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
+export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own", "current", "phone", "phone-zh"] as const;
+const { part: asked, shots } = appCheckArgs(appParts), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
 await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario.startsWith("ways-") ? "withWays" : "modules");

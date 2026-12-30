@@ -184,7 +184,7 @@ test("measured-time shares keep every discovered case exactly once for five to t
   assert.ok(marked.length >= 45 && marked.length <= 60, String(marked.length));
   for (const wanted of [
     "test/modules/metrics/writing.app.check.ts",
-    "test/modules/model/page.app.check.ts",
+    "test/modules/model/page.app.check.ts#first",
     "test/modules/lifecycle/menu.app.check.ts",
     "test/modules/system/build/version.app.check.ts",
     "test/modules/agent/seen.app.check.ts#stop",
@@ -192,8 +192,8 @@ test("measured-time shares keep every discovered case exactly once for five to t
     "test/modules/alphaino/passage.app.check.ts",
     "test/modules/editor/editor-notes.app.check.ts",
     "test/modules/notify/tell.app.check.ts",
-    "test/ui/shell/places.app.check.ts",
-    "test/ui/shell/margin.app.check.ts",
+    "test/ui/shell/places.app.check.ts#real",
+    "test/ui/shell/margin.app.check.ts#editor",
     "test/ui/shell/obsidian.app.check.ts#states",
     "test/ui/shell/obsidian.app.check.ts#restart",
   ]) assert.ok(keys(marked).includes(wanted), wanted);
@@ -288,9 +288,9 @@ test("a dry run prints all three package plans with billed minutes", () => {
   assert.match(result.stdout, /windows-latest 1\/8: 1 cases, 125\.3 s, step 12\.03 min, job 13\.03 min, billed 28/);
   assert.match(result.stdout, /total expected billed: 119 \(build 1 \+ shares 112 \+ installer 6\)/);
   assert.match(result.stdout, /=== ci\/package-all ===/);
-  assert.match(result.stdout, /ubuntu-latest 1\/13: 8 cases, 187\.1 s, step 7\.81 min, job 8\.81 min, billed 9/);
-  assert.match(result.stdout, /windows-latest 1\/13: 8 cases, 187\.1 s, step 15\.00 min, job 16\.00 min, billed 32/);
-  assert.match(result.stdout, /total expected billed: 372 \(build 1 \+ shares 365 \+ installer 6\)/);
+  assert.match(result.stdout, /ubuntu-latest 1\/13: 15 cases, 274\.9 s, step 10\.01 min, job 11\.01 min, billed 12/);
+  assert.match(result.stdout, /windows-latest 1\/13: 15 cases, 274\.9 s, step 19\.21 min, job 20\.21 min, billed 42/);
+  assert.match(result.stdout, /total expected billed: 517 \(build 1 \+ shares 510 \+ installer 6\)/);
 });
 
 test("an empty package selection cannot be green", t => {

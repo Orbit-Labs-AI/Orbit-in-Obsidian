@@ -1,3 +1,4 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
@@ -16,7 +17,7 @@ const HARBOUR_NOTE = [
 const LONG_LINE = Array.from({ length: 32 }, (_, i) => `Berth ${i + 1} records tide height, mooring fee, and winter watch schedule.`).join(" ");
 const LONG_NOTE = `# Long log\n\n${LONG_LINE}\n`;
 
-const shotsDir = process.argv[2] ?? process.env.ORBIT_APP_PICTURES ?? process.env.ORBIT_GATE_OUT;
+const shotsDir = appCheckArgs().shots;
 const session = await openOrbitApp({
   name: "tool-card",
   deadlineMs: 110_000,

@@ -1,4 +1,5 @@
 // The way from @ to the answer in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/first-answer.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -7,7 +8,7 @@ import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 import { VIEW } from "../comment/side-walk.ts";
 import type { StandIn } from "./stand-in.modules.ts";
 
-const [shots] = process.argv.slice(2);
+const { shots } = appCheckArgs();
 const session = await openOrbitApp({ name: "first-answer", deadlineMs: 150_000, seedFiles: {
   "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n\n## Night rate\n\nDouble after ten.\n", "Notes/Tide.md": "# Tide\n",
 } });

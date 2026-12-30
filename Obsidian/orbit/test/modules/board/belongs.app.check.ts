@@ -1,10 +1,17 @@
-// Projects, notes and checkboxes of the board in the real Obsidian: node test/modules/board/belongs.app.check.ts [wide|phone] [zh|en] [folder for pictures]
+// Projects, notes and checkboxes of the board in the real Obsidian: node test/modules/board/belongs.app.check.ts [wide-zh|wide-en|phone-en] [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { pastFirstPage } from "../../e2e/hand.ts"
 import { Stand } from "../../ui/centre/stand.ts"
 
-const [form = "wide", language = "zh", shots = process.env["ORBIT_GATE_OUT"]] = process.argv.slice(2) as ["wide" | "phone", "zh" | "en", string?]
+export const appParts = ["wide-zh", "wide-en", "phone-en"] as const
+const scenarios: Record<(typeof appParts)[number], { form: "wide" | "phone"; language: "zh" | "en" }> = {
+  "wide-zh": { form: "wide", language: "zh" },
+  "wide-en": { form: "wide", language: "en" },
+  "phone-en": { form: "phone", language: "en" },
+}
+const { part, shots } = appCheckArgs(appParts), { form, language } = scenarios[part]
 const stand = await Stand.open(language, shots && join(shots, `belongs-${form}-${language}-`)), { hand } = stand, say = (zh: string, en: string) => language === "zh" ? zh : en, began = Date.now()
 const gauge = say("读一次水尺", "Read the tide gauge")
 const WADERS = `# ${say("鸻鹬", "Waders")}\n\n- [ ] ${say("对照两张图版", "Compare the two plates")} 📅 2027-01-08\n- [x] ${say("选好纸张", "Choose the paper")}\n- [ ] ${say("清点照片", "Count the photographs")}\n- [ ] ${say("向博物馆借标本", "Borrow a skin from the museum")}\n`
