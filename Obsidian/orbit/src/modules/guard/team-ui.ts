@@ -1,14 +1,17 @@
+import { openSettings } from "../../contracts/config.ts";
 import { policyChanged, privateFolder } from "../../contracts/guard.ts";
 import {
-  beginTeam, beginTeamDialog, handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
+  beginTeam, beginTeamDialog, copyInvite, handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
   signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
 import { listDevices } from "../../contracts/identity.ts";
-import { Refusal, undo, type Draw, type Line, type Lines, type Of, type Stay } from "../../kernel/index.ts";
+import { gitCarries, syncChanged, syncModule, syncNow, syncStatus } from "../../contracts/sync.ts";
+import { Refusal, undo, updateSettings, type Context, type Draw, type Line, type Lines, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, confirm, h, lastPress, list, LoadingState, mount, Page, pair, Picker, PlainField,
-  SettingIntro, SettingListEditor, state, Switch, toast, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, confirm, h, lastPress, list, LoadingState, mount, Page, pair, Picker, personNames, PlainField,
+  SettingIntro, SettingListEditor, state, Switch, toast, type From, type PersonNames, type Words,
 } from "../../ui/index.ts";
+import { foundTeamPage } from "./found-ui.ts";
 
 type Status = Of<typeof teamGuardStatus.output>;
 const failure = (error: unknown) => error instanceof Refusal ? error.says : { zh: "操作未完成，请重试。", en: "Could not complete the action. Try again." };
@@ -19,52 +22,103 @@ const roster = { zh: "维护者", en: "Maintainers" };
 const maintain = { zh: "维护者可以修改整个团队共用的设置和规则。", en: "Maintainers may change the settings and rules that the whole team shares." };
 const owner = { zh: "超级管理员", en: "Super administrator" };
 const fallback = { zh: "当前使用默认保护规则。", en: "Default protection rules are active." };
+const gitOff: Name = { zh: "请先开启 Git 同步", en: "Switch on Git sync first" };
+const gitOffSays: Name = { zh: "团队空间通过 Git 共用这个仓库，开启后才能继续。", en: "A team workspace shares this vault through Git; turn it on to continue." };
+const turnGitOn: Name = { zh: "开启 Git 同步", en: "Turn on Git sync" };
+const waitingGit: Name = { zh: "正在等待 Git 同步完成", en: "Waiting for Git sync to finish" };
+const waitingSays: Name = { zh: "同步完成后，就能确认你成为首位超级管理员。", en: "Once it has finished, you can confirm that you are the first super administrator." };
+const oneStep: Name = { zh: "还差一步：确认你是首位超级管理员。", en: "One step left: confirm that you are the first super administrator." };
+const confirmStart: Name = { zh: "确认并开始", en: "Confirm and start" };
+const inviteRow: Name = { zh: "邀请成员", en: "Invite members" };
+const inviteWhat: Name = {
+  zh: "把 Git 仓库的地址和这个链接发给对方。对方克隆仓库、用 Obsidian 打开并选择“新使用者”，然后在设置的“身份与设备”里用“核对设备”确认他的设备。",
+  en: "Send the address of the Git repository and this link. The other person clones it, opens it in Obsidian and chooses “Somebody new”; then confirm their device with “Check devices” in Settings > Identity and devices.",
+};
+const checkDevices: Name = { zh: "核对设备", en: "Check devices" };
+const checkDevicesWhat: Name = {
+  zh: "对方加入后，在设置的“身份与设备”里核对并确认他的设备。",
+  en: "After they join, check and confirm their device in Settings > Identity and devices.",
+};
+const openIdentity: Name = { zh: "打开身份与设备", en: "Open identity and devices" };
 
-const teamLines: Lines = (stay, show) => {
-  let stop: (() => void) | undefined;
+const teamLines = (names: PersonNames): Lines => (stay, show) => {
+  const listed = (ids: readonly string[]): Name => {
+    const said = ids.map(id => names.listed(id, stay));
+    return { zh: said.map(one => one.zh).join("、"), en: said.map(one => one.en).join(", ") };
+  };
+  let stopStatus: (() => void) | undefined, stopSync: (() => void) | undefined;
+  const clearSync = () => { stopSync?.(); stopSync = undefined; };
   const refresh = () => {
-    stop?.();
-    stop = stay.answer(teamGuardStatus, {}, s => {
-      const lines: Line[] = [];
-      if (s.canBegin && !s.verified && !s.diverged) {
-        lines.push({ kind: "item", id: "begin", name: beginTeam.name,
-          acts: [{ opens: beginTeamDialog, name: beginTeam.name, icon: beginTeamDialog.icon }] });
-      } else if (!s.verified && !s.diverged) {
-        lines.push({ kind: "todo", id: "unverified", says: beginTeam.refuses.existing });
-      }
-      if (s.founders?.length) {
-        const people = s.founders.join(", "), other = s.founders.length === 2 && s.founders.includes(stay.me) && s.founders.find(id => id !== stay.me);
-        lines.push({ kind: "item", id: "founders", name: { zh: `${people} 都开始了团队设置，尚未确定管理员。`, en: `${people} each started setup. Neither is in charge yet.` },
-          acts: other ? [{ by: beginTeam, input: { folder: "", yieldTo: other }, icon: "user-round-check",
-            name: { zh: `交由 ${other} 管理`, en: `Leave administration to ${other}` } }] : [] });
-      } else if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
-      const people = s.maintainers.join(", ");
-      lines.push({ kind: "row", id: "maintainers", name: roster, what: people ? { zh: `${maintain.zh}现有：${people}。`, en: `${maintain.en} They are: ${people}.` } : maintain,
-        ...admin(s, stay) && { control: { words: handOverDialog.name, act: { opens: handOverDialog, name: handOverDialog.name } } } });
-      const n = s.protection.paths.length;
-      lines.push({ kind: "row", id: "paths", name: protectedPathsDialog.name,
-        what: s.fallbackActive ? fallback : s.protection.topLevel
-          ? { zh: `${n} 条路径及一级文件夹`, en: `${n === 1 ? "1 path" : `${n} paths`} and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
-        ...verified(s) && { control: { words: { zh: "编辑规则", en: "Edit rules" }, act: { opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" } } } } });
-      const available = git(stay);
-      lines.push({ kind: "row", id: "signatures", name: signersDialog.name,
-        what: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
-        ...available && { control: { words: { zh: "查看", en: "Show" }, act: { opens: signersDialog, name: signerStatusOp.name } } } });
-      for (const [i, { author, target }] of (s.refusedWrites ?? []).entries()) {
-        lines.push({ kind: "todo", id: "refused-" + i, says: {
-          en: `Orbit did not apply ${author}’s change to ${target}. The signature or permission could not be verified.`,
-          zh: `无法核实签名或权限，未采用 ${author} 对 ${target} 的更改。`,
+    stopStatus?.();
+    stopStatus = undefined;
+    clearSync();
+    stopStatus = stay.answer(teamGuardStatus, {}, s => {
+      clearSync();
+      const render = (sync: Of<typeof syncStatus.output> | null) => {
+        const lines: Line[] = [];
+        if (s.canBegin && !s.verified && !s.diverged) {
+          if (stay.deviceKind === "computer" && !stay.setting(gitCarries)) {
+            lines.push({ kind: "state", id: "begin", tone: "warn", name: gitOff, says: gitOffSays,
+              act: { by: updateSettings, input: { for: "device", set: { [gitCarries.id]: true } }, name: turnGitOn } });
+          } else if (sync && typeof sync.phase === "string" && sync.phase !== "settled") {
+            lines.push({ kind: "state", id: "begin", tone: "busy", name: waitingGit, says: sync.says ?? waitingSays,
+              act: { by: syncNow, input: {}, name: syncNow.name } });
+          } else {
+            lines.push({ kind: "state", id: "begin", tone: "warn", name: oneStep,
+              act: { opens: beginTeamDialog, name: confirmStart } });
+          }
+        } else if (!s.verified && !s.diverged) {
+          lines.push({ kind: "todo", id: "unverified", says: beginTeam.refuses.existing });
+        }
+        if (s.founders?.length) {
+          const people = listed(s.founders), other = s.founders.length === 2 && s.founders.includes(stay.me) && s.founders.find(id => id !== stay.me);
+          const managing = other ? names.listed(other, stay) : null;
+          lines.push({ kind: "item", id: "founders",
+            name: s.founders.length > 1
+              ? { zh: `${people.zh} 都开始了团队设置，尚未确定管理员。`, en: `${people.en} each started setup. Neither is in charge yet.` }
+              : { zh: `${people.zh} 开始了团队设置，尚未确定管理员。`, en: `${people.en} started setup, and nobody is in charge yet.` },
+            acts: other && managing ? [{ by: beginTeam, input: { folder: "", yieldTo: other }, icon: "user-round-check",
+              name: { zh: `交由 ${managing.zh} 管理`, en: `Leave administration to ${managing.en}` } }] : [] });
+        } else if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
+        const people = s.maintainers.length ? listed(s.maintainers) : null;
+        lines.push({ kind: "row", id: "maintainers", name: roster, what: people ? { zh: `${maintain.zh}现有：${people.zh}。`, en: `${maintain.en} They are: ${people.en}.` } : maintain,
+          ...admin(s, stay) && { control: { words: handOverDialog.name, act: { opens: handOverDialog, name: handOverDialog.name } } } });
+        if (verified(s)) {
+          lines.push({ kind: "row", id: "invite", name: inviteRow, what: inviteWhat,
+            control: { words: copyInvite.name, act: { by: copyInvite, input: {}, name: copyInvite.name } } });
+          lines.push({ kind: "row", id: "check-devices", name: checkDevices, what: checkDevicesWhat,
+            control: { words: openIdentity, act: { by: openSettings, input: { page: "identity" }, name: openIdentity } } });
+        }
+        const n = s.protection.paths.length;
+        lines.push({ kind: "row", id: "paths", name: protectedPathsDialog.name,
+          what: s.fallbackActive ? fallback : s.protection.topLevel
+            ? { zh: `${n} 条路径及一级文件夹`, en: `${n === 1 ? "1 path" : `${n} paths`} and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
+          ...verified(s) && { control: { words: { zh: "编辑规则", en: "Edit rules" }, act: { opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" } } } } });
+        const available = git(stay);
+        lines.push({ kind: "row", id: "signatures", name: signersDialog.name,
+          what: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
+          ...available && { control: { words: { zh: "查看", en: "Show" }, act: { opens: signersDialog, name: signerStatusOp.name } } } });
+        for (const [i, { author, target }] of (s.refusedWrites ?? []).entries()) {
+          lines.push({ kind: "todo", id: "refused-" + i, says: {
+            en: `Orbit did not apply ${author}’s change to ${target}. The signature or permission could not be verified.`,
+            zh: `无法核实签名或权限，未采用 ${author} 对 ${target} 的更改。`,
+          } });
+        }
+        if (s.heldConfigCount) lines.push({ kind: "todo", id: "held", says: {
+          zh: `暂缓应用 ${s.heldConfigCount} 项团队设置或插件文件。`, en: `Team settings or plugin files on hold: ${s.heldConfigCount}.`,
         } });
-      }
-      if (s.heldConfigCount) lines.push({ kind: "todo", id: "held", says: {
-        zh: `暂缓应用 ${s.heldConfigCount} 项团队设置或插件文件。`, en: `Team settings or plugin files on hold: ${s.heldConfigCount}.`,
-      } });
-      show(lines);
+        show(lines);
+      };
+      render(null);
+      if (s.canBegin && !s.verified && !s.diverged && stay.deviceKind === "computer" && stay.setting(gitCarries) && stay.isOn(syncModule))
+        stopSync = stay.answer(syncStatus, {}, out => render(out), () => render(null));
     }, error => show([{ kind: "todo", id: "error", says: failure(error) }]));
   };
   refresh();
-  for (const change of [policyChanged, signersChanged, heldConfigChanged]) stay.on(change, () => { if (stop) refresh(); });
-  return () => { stop?.(); stop = undefined; };
+  for (const change of [policyChanged, signersChanged, heldConfigChanged]) stay.on(change, () => { if (stopStatus) refresh(); });
+  stay.on(syncChanged, () => { if (stopSync) refresh(); });
+  const unfollow = names.follow(stay, () => { if (stopStatus) refresh(); });
+  return () => { unfollow(); clearSync(); stopStatus?.(); stopStatus = undefined; };
 };
 
 const begin: Draw = (screen, stay) => {
@@ -86,7 +140,7 @@ const begin: Draw = (screen, stay) => {
   });
 };
 
-const handOver: Draw = (screen, stay) => {
+const handOverOf = (names: PersonNames): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const status = surface.answer<Status>(teamGuardStatus, {});
     const people = surface.answer<Of<typeof listDevices.output>>(listDevices, {});
@@ -115,8 +169,8 @@ const handOver: Draw = (screen, stay) => {
         successor.value = stay.me;
       }
       const known = people.value.value.flatMap(p => p.is === "other" && p.whose ? [p.whose] : []);
-      const options = [...new Set([...s.maintainers, ...known])].map(id => ({ id, label: asWritten(id) }));
-      const next = chosen.value, to = successor.value;
+      const options = [...new Set([...s.maintainers, ...known])].map(id => ({ id, label: pair(names.listed(id, stay)) }));
+      const next = chosen.value, to = successor.value, remaining = options.filter(p => next.includes(p.id) || p.id === to);
       const blocked = !next.length ? pair(handOverMaintainers.refuses.empty) : !next.includes(to) ? pair(handOverMaintainers.refuses.successor) : undefined;
       const keepsSelf = !!s.hasAcceptedErases && to !== stay.me && !next.includes(stay.me);
       const effective = keepsSelf ? [...next, stay.me] : next;
@@ -128,7 +182,7 @@ const handOver: Draw = (screen, stay) => {
       return h(Page, { title },
         h(SettingIntro, { text: pair(handOverMaintainers.what) }),
         h(Picker, { label: pair(roster), multiple: true, selected: chosen, options, searchable: true }),
-        h(Picker, { label: pair(owner), value: successor, options: options.filter(p => next.includes(p.id)) }),
+        h(Picker, { label: pair(owner), value: successor, options: remaining }),
         keepsSelf && h(AlertBar, { tone: "warn", text: keepNotice }),
         h(ActionRow, { label: title }, h(Button, { label, tone: "main", blocked, onPress: confirm({
           title: label, items: effective, says: keepsSelf ? keepNotice : [`超级管理员：${to}。仅以下成员保留维护权限。`, `Super administrator: ${to}. Only these people will have maintainer access.`],
@@ -233,10 +287,14 @@ const signers: Draw = (screen, stay) => {
   });
 };
 
-export const teamUi = {
-  "guard.team-protection": teamLines,
-  "guard.begin-team-dialog": begin,
-  "guard.hand-over-dialog": handOver,
-  "guard.paths-dialog": paths,
-  "guard.signers-dialog": signers,
+export const teamUi = (context: Context) => {
+  const names = personNames(context);
+  return {
+    "guard.team-protection": teamLines(names),
+    "guard.begin-team-dialog": begin,
+    "guard.found-team-dialog": foundTeamPage,
+    "guard.hand-over-dialog": handOverOf(names),
+    "guard.paths-dialog": paths,
+    "guard.signers-dialog": signers,
+  };
 };

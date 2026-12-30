@@ -19,6 +19,17 @@ export interface PrivateFolderSession {
   close?(): Promise<void>;
 }
 
+export interface PrivateExcludeWrite {
+  readonly file: string;
+  readonly before: Buffer | null;
+  readonly after: Buffer;
+}
+
+export interface PrivateExcludeHooks {
+  onWritten?(write: PrivateExcludeWrite): void | Promise<void>;
+  onProven?(write: PrivateExcludeWrite): void | Promise<void>;
+}
+
 const EXCLUDE_BEGIN = "# BEGIN Orbit private folders (managed by Orbit on this device)";
 const EXCLUDE_END = "# END Orbit private folders";
 const BEGIN_BYTES = Buffer.from(EXCLUDE_BEGIN, "utf8");
@@ -140,31 +151,35 @@ async function readOrdinaryExclude(infoDir: string, file: string): Promise<Buffe
   }
 }
 
-async function addPrivateExclude(commonDir: string, prefix: string, signal?: AbortSignal): Promise<"written" | "unchanged" | "failed"> {
-  if (/[\r\n\0]/.test(prefix)) return "failed";
+async function addPrivateExclude(
+  commonDir: string,
+  prefix: string,
+  signal?: AbortSignal,
+): Promise<{ readonly status: "written"; readonly write: PrivateExcludeWrite } | { readonly status: "unchanged" | "failed" }> {
+  if (/[\r\n\0]/.test(prefix)) return { status: "failed" };
   try {
     signal?.throwIfAborted();
     const common = await realpath(commonDir);
-    if (!await isRealDir(common)) return "failed";
+    if (!await isRealDir(common)) return { status: "failed" };
     const infoDir = join(common, "info");
     const existingInfo = await exists(infoDir);
     if (!existingInfo) {
-      if (await realpath(common) !== common) return "failed";
+      if (await realpath(common) !== common) return { status: "failed" };
       await mkdir(infoDir).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "EEXIST") throw error;
       });
     }
-    if (!await isRealDir(infoDir)) return "failed";
+    if (!await isRealDir(infoDir)) return { status: "failed" };
     const excludeFile = join(infoDir, "exclude");
     const before = await readOrdinaryExclude(infoDir, excludeFile);
-    if (before === "unsafe") return "failed";
+    if (before === "unsafe") return { status: "failed" };
     const cleanPrefix = prefix.replace(/^\/+/, "");
     const normalizedPrefix = cleanPrefix && !cleanPrefix.endsWith("/") ? cleanPrefix + "/" : cleanPrefix;
     const escaped = normalizedPrefix ? escapeGitPattern(normalizedPrefix) : "";
     const rules = privateFolders.map(folder => "/" + escaped + folder);
     const next = mergeExcludeBlock(before, rules);
-    if (next === null) return "unchanged";
-    if (next === "malformed") return "failed";
+    if (next === null) return { status: "unchanged" };
+    if (next === "malformed") return { status: "failed" };
     if (before !== null) await access(excludeFile, constants.W_OK);
     await replaceFile(excludeFile, next, undefined, {
       ...(signal && { signal }),
@@ -187,17 +202,17 @@ async function addPrivateExclude(commonDir: string, prefix: string, signal?: Abo
         }
       },
     });
-    return "written";
+    return { status: "written", write: { file: excludeFile, before, after: next } };
   } catch (error) {
     if (signal?.aborted) throw error;
-    return "failed";
+    return { status: "failed" };
   }
 }
 
 export async function ensurePrivateFolder(
   openSession: (signal?: AbortSignal) => Promise<PrivateFolderSession>,
   signal?: AbortSignal,
-  onWritten?: () => void,
+  hooks?: PrivateExcludeHooks,
 ): Promise<PrivateFolderState> {
   let common: string;
   let prefix: string;
@@ -214,12 +229,15 @@ export async function ensurePrivateFolder(
   }
   signal?.throwIfAborted();
   const updated = await addPrivateExclude(common, prefix, signal);
-  if (updated !== "written") return "missing";
-  onWritten?.();
+  if (updated.status !== "written") return "missing";
+  await hooks?.onWritten?.(updated.write);
   const second = await openSession(signal);
+  let result: PrivateFolderState;
   try {
-    return await second.prove(signal);
+    result = await second.prove(signal);
   } finally {
     await second.close?.();
   }
+  if (result === "excluded") await hooks?.onProven?.(updated.write);
+  return result;
 }

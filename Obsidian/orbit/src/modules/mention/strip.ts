@@ -1,10 +1,10 @@
 import type { PickedItem, StripNow, TriggerCode } from "../../contracts/editor.ts";
-import { OWN_MODEL } from "../../contracts/crew.ts";
+import { OWN_MODEL, piModelOf, piProvider, piReceives } from "../../contracts/crew.ts";
 import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { ActionRow, Button, EditableWord, PersonMark, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type State, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, EditableWord, PersonMark, Segmented, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Option, type State, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
@@ -76,20 +76,26 @@ const choiceWords = {
   briefShort: ["{agent} · {model} · {account} · {to}", "{agent} · {model} · {account} · {to}"],
   pending: ["{agent} · {model} · {account}", "{agent} · {model} · {account}"],
   cost: ["思考得越多，回答越慢，费用越高。", "More thinking makes answers slower and costs more."],
+  planCost: ["思考得越多，回答越慢，占用订阅额度越多。", "More thinking makes answers slower and uses more of your plan."],
 } as const;
+const modelLabel = (model: string, name: string): Words => piModelOf(model) ? [`${name} · 订阅`, `${name} · plan`] : asWritten(name);
+
 function payerOf({ account }: Runs, models: readonly Model[], payers: readonly Payer[]): Words {
   const payer = payers.find(one => one.account === account);
   if (!payer) return fill(words.account, { account });
-  const { provider } = payer, name = models.find(one => one.provider === provider)?.providerName ?? provider;
+  const { provider } = payer, name = models.find(one => one.provider === provider)?.providerName ?? (provider.startsWith("pi-") ? payer.label : provider);
   return payers.filter(one => one.provider === provider).length > 1 ? fill(words.oneAccount, { provider: name, label: payer.label }) : fill(words.onlyAccount, { provider: name });
 }
 
-export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => ({
-  model: asWritten(models.find(({ model }) => model === runs.model)?.name ?? runs.model),
-  account: payerOf(runs, models, payers),
-  level: runs.thinking === null ? null : thinking(runs.thinking),
-  to: asWritten(runs.destination),
-});
+export const saysOf = (runs: Runs, models: readonly Model[], payers: readonly Payer[]) => {
+  const parsed = piModelOf(runs.model), receives = parsed && piReceives(piProvider(parsed.model));
+  return {
+    model: modelLabel(runs.model, models.find(({ model }) => model === runs.model)?.name ?? runs.model),
+    account: payerOf(runs, models, payers),
+    level: runs.thinking === null ? null : thinking(runs.thinking),
+    to: receives ? [receives.zh, receives.en] as Words : asWritten(runs.destination),
+  };
+};
 
 function wordFor(name: Words, now: string | null, value: Words, options: readonly { readonly id: string; readonly label: Words; readonly blocked?: Words | undefined }[], change: (id: string | null) => void): Child {
   const all = [{ id: OWN, label: words.itsOwn }, ...options], held = state(now ?? OWN);
@@ -104,6 +110,7 @@ interface UnderEntry { readonly mounted: Mounted; readonly terms: Map<string, Re
 
 export function stripOf({ host, agents, models, payers, offers, names, setUp, askOnSave }: Around): Required<Pick<TriggerCode, "going" | "strip">> & {
   lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: boolean; readonly act?: LineAct | undefined }): Child;
+  wishLine(one: Going, change: (next: Wish) => void): Child;
   line: AskingBox["line"];
   recipientLines: NonNullable<AskingBox["lines"]>;
   underLine(asks: readonly Ask[], place: HTMLElement): () => void;
@@ -143,7 +150,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     const modelWord = (editable: unknown, wish: Wish, on: Words, pick: (next: Partial<Wish>) => void): Child =>
       !editable || !choices().length ? null : wordFor(
         words.model, wish.model, on,
-        choices().filter(one => !match()?.program || one.model !== OWN_MODEL).map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })),
+        choices().filter(one => !match()?.program || one.model !== OWN_MODEL).map(({ model, name, blocked }) => ({ id: model, label: modelLabel(model, name), ...blocked ? { blocked } : {} })),
         id => pick({ model: id, thinking: null }),
       );
     const set = (next: Partial<Choice>): void => { for (const { id } of picks) change?.(id, JSON.stringify({ ...choice, ...next })); };
@@ -186,8 +193,8 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         remoteLevel,
       );
     }
-    const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model)?.name;
-    const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
+    const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model);
+    const on = says?.model ?? (named ? modelLabel(named.model, named.name) : words.itsOwn);
     if (own && !(not && lacks(reading) && !match()?.program && !payers.value.length)) {
       const drawPopover = () => {
         const nowName = nameOf(agents.value, agent);
@@ -195,8 +202,8 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         const nowRuns = nowReading && "model" in nowReading ? nowReading : null;
         const nowNot = nowReading && "cannot" in nowReading ? whyNot(nowReading.cannot, nowReading) : null;
         const nowSays = nowRuns && describe(nowRuns);
-        const nowNamed = choices().find(one => one.model === choice.wish.model)?.name;
-        const nowOn = nowSays?.model ?? (nowNamed ? asWritten(nowNamed) : words.itsOwn);
+        const nowNamed = choices().find(one => one.model === choice.wish.model);
+        const nowOn = nowSays?.model ?? (nowNamed ? modelLabel(nowNamed.model, nowNamed.name) : words.itsOwn);
         const nowModel = modelWord(editable, choice.wish, nowOn, wish) ?? nowOn;
         if (!nowRuns || !nowSays) {
           const account: Words = nowNot ? [nowNot.zh, nowNot.en] : words.looking;
@@ -211,7 +218,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         return [
           sentence(words.runsOf, { agent: nowName, model: nowModel, account: nowSays.account }, "side"),
           more,
-          editable && levels.length > 0 && sentence(choiceWords.cost, {}, "side"),
+          editable && levels.length > 0 && sentence(piModelOf(nowRuns.model) ? choiceWords.planCost : choiceWords.cost, {}, "side"),
         ];
       };
       const shownLabel = runs && says
@@ -224,7 +231,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
       });
     }
     if (not) {
-      const isNew = !payers.value.length;
+      const isNew = !payers.value.length && !piModelOf(choice.wish.model) && !/\bPi\b/.test(not.en);
       if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
       return [
         sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, own ? "text" : "side"),
@@ -251,6 +258,81 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
   const lines = (going: readonly Going[], change: Change | null, label?: Words, record?: (key: string, reading: Reading) => void, openKeys?: State<readonly string[]>, leads = false, act?: LineAct): Child => {
     const last = act && going.findLast(({ agent, how, choice }) => how === "asked" && !lacks(offers.of(agent, choice.wish).value));
     return going.map(one => line(one, change, label, undefined, record, openKeys, leads, one === last ? act : undefined));
+  };
+  const wishWords = { both: ["{model} · {level}", "{model} · {level}"] } as const;
+  const wishLine = (one: Going, change: (next: Wish) => void): Child => {
+    const { agent, choice } = one, wish = choice.wish;
+    const match = (): AgentRow | undefined => agents.value.find(row => addressKey(row.agent) === addressKey(agent) && row.place?.key === wish.at?.key);
+    const pool = (): readonly Model[] => match()?.program?.models ?? models.value;
+    const labelOf = (row: Model): Words => saysOf({ model: row.model, thinking: null, account: "", destination: "" }, pool(), payers.value).model;
+    const describe = (runs: Runs): ReturnType<typeof saysOf> => {
+      const program = match()?.program, base = saysOf(runs, pool(), payers.value);
+      return program ? { ...base, model: runs.model === OWN_MODEL ? words.itsOwn : base.model, account: fill(["{name} 的账号", "{name} sign-in"], { name: program.name }) } : base;
+    };
+    const levelsOf = (w: Wish, reading: Reading): readonly string[] => {
+      if (reading && "remote" in reading) {
+        const chosen = pool().find(row => row.model === w.model);
+        return chosen?.levels.length ? chosen.levels : REMOTE_LEVELS;
+      }
+      const id = w.model ?? (reading && "model" in reading ? reading.model : null);
+      return (id ? pool().find(row => row.model === id)?.levels : undefined) ?? [];
+    };
+    const shownOf = (w: Wish, reading: Reading): Words => {
+      if (reading && "model" in reading) {
+        const says = describe(reading);
+        const levels = pool().find(row => row.model === reading.model)?.levels ?? [];
+        return levels.length > 1 ? fill(wishWords.both, { model: says.model, level: says.level ?? words.itsOwn }) : says.model;
+      }
+      if (reading && "remote" in reading) {
+        const chosen = pool().find(row => row.model === w.model);
+        const model = chosen ? labelOf(chosen) : w.model ? asWritten(w.model) : words.itsOwn;
+        return levelsOf(w, reading).length > 1 ? fill(wishWords.both, { model, level: w.thinking ? thinking(w.thinking) : words.itsOwn }) : model;
+      }
+      const chosen = w.model ? pool().find(row => row.model === w.model) : undefined;
+      const model = chosen ? labelOf(chosen) : w.model ? asWritten(w.model) : words.itsOwn;
+      return (chosen?.levels.length ?? 0) > 1 ? fill(wishWords.both, { model, level: w.thinking ? thinking(w.thinking) : words.itsOwn }) : model;
+    };
+    const reading = offers.of(agent, wish).value;
+    if (reading && "cannot" in reading) {
+      const not = whyNot(reading.cannot, reading), isNew = !payers.value.length;
+      return lacks(reading)
+        ? h(ActionRow, { key: "wish", label: words.asked },
+            sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"),
+            h(Button, { label: isNew ? words.connect : words.setUp, tone: "quiet", onPress: setUp }))
+        : h(ActionRow, { key: "wish", label: words.asked }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
+    }
+    const groups = (w: Wish, r: Reading) => {
+      const program = match()?.program;
+      const options: Option[] = [
+        { id: OWN, label: words.itsOwn },
+        ...pool().filter(row => !program || row.model !== OWN_MODEL).map(row => ({ id: row.model, label: labelOf(row), ...(row.blocked ? { blocked: row.blocked } : {}) })),
+      ];
+      const ids = levelsOf(w, r);
+      const levelOptions: Option[] = ids.length > 1 ? [{ id: OWN, label: words.itsOwn }, ...ids.map(level => ({ id: level, label: thinking(level) }))] : [];
+      return { options, levelOptions };
+    };
+    const modelValue = state(wish.model ?? OWN), levelValue = state(wish.thinking ?? OWN);
+    const chooser = h(EditableWord, {
+      name: choiceWords.which,
+      value: shownOf(wish, reading),
+      change: { slip: (close: () => void): Child => {
+        const { options, levelOptions } = groups(wish, reading);
+        return [
+          h(Segmented, { label: words.model, along: "column", options, value: modelValue,
+            onPick: (id: string) => {
+              levelValue.value = OWN;
+              change({ ...wish, model: id === OWN ? null : id, thinking: null });
+              if (levelsOf({ ...wish, model: id === OWN ? null : id, thinking: null }, reading).length <= 1) close();
+            } }),
+          levelOptions.length > 0 && h(Segmented, { label: words.level, along: "column", options: levelOptions, value: levelValue,
+            onPick: (id: string) => { change({ ...wish, thinking: id === OWN ? null : id }); close(); } }),
+        ];
+      } },
+    });
+    const beside = reading && "remote" in reading ? sentence(remoteWords(reading), {}, "side")
+      : reading && "model" in reading ? sentence(words.facts, { account: describe(reading).account, to: describe(reading).to }, "side")
+      : sentence(words.looking, {}, "side");
+    return h(ActionRow, { key: "wish", label: words.asked }, chooser, beside);
   };
 
   const connectedOwn = () => [...ownLines.entries()].filter(([place]) => place.isConnected);
@@ -328,6 +410,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
 
   return {
     lines: (going, change, how) => lines(going, change, how?.label, undefined, undefined, how?.leads, how?.act),
+    wishLine,
     scope,
     line(to, place, change) {
       ownLines.get(place)?.end();

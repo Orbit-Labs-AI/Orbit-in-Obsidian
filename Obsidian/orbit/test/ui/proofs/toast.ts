@@ -1006,4 +1006,96 @@ export const toasts: readonly Proof[] = [
     });
     assert.equal(after.waits, false, "closing the popover lets the toast re-settle visibly");
   } },
+  { name: "a lasting notice leaves room at the end of every page and of Obsidian's settings pane for what it reaches up", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(() => {
+      const { createElement: e, Page } = orbit;
+      orbit.stand("long", () => e(Page, { title: ["观鸟记录", "Bird log"] },
+        e("div", { style: { height: "1600px", display: "flex", flexDirection: "column", justifyContent: "flex-end" } }, e("button", { id: "last-act", style: { height: "44px" } }, "最后一行"))), "height:760px");
+    });
+    await screen.rest(60);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("long")!, { text: ["Orbit 有一套自己的外观。", "Orbit has a look of its own."], lasting: true }); });
+    await screen.rest(80);
+    const room = await screen.run(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--orbit-toast-room")));
+    assert.ok(room >= 44, `the room follows the standing notice: ${room}`);
+    const reached = await screen.run(() => {
+      const body = document.querySelector<HTMLElement>(".orbit-page-body")!, card = document.querySelector<HTMLElement>(".orbit-toast-card")!.getBoundingClientRect();
+      body.scrollTop = body.scrollHeight;
+      const last = document.querySelector<HTMLElement>("#last-act")!.getBoundingClientRect();
+      return { lastBottom: last.bottom, cardTop: card.top, scrolled: body.scrollTop, max: body.scrollHeight - body.clientHeight, padding: getComputedStyle(document.querySelector<HTMLElement>(".orbit-page")!).paddingBlockEnd };
+    });
+    assert.ok(reached.scrolled > 100 && reached.lastBottom <= reached.cardTop + 1, `the last row scrolls above the notice: ${JSON.stringify(reached)}`);
+    const settings = await screen.run((room: number) => {
+      const container = document.createElement("div");
+      container.className = "modal-container";
+      const content = document.createElement("div");
+      content.className = "vertical-tab-content";
+      content.style.cssText = "height:200px;overflow-y:auto;padding:16px;box-sizing:border-box";
+      const long = document.createElement("div");
+      long.style.height = "400px";
+      content.append(long);
+      container.append(content);
+      document.body.append(container);
+      const grown = content.scrollHeight;
+      content.scrollTop = grown;
+      const result = { grown, scrolled: content.scrollTop, room };
+      container.remove();
+      return result;
+    }, room);
+    assert.ok(settings.grown >= 400 + 32 + room - 1, `Obsidian's settings scroll goes on below the notice: ${JSON.stringify(settings)}`);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.documentElement.style.getPropertyValue("--orbit-toast-room")), "", "the room goes with the notice");
+  } },
+  { name: "what arrives by itself waits for Orbit's first window and for Obsidian's Sync question, then stands last", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(stand);
+    await screen.run(() => {
+      orbit.openDialog(orbit.grounds.get("view")!, orbit.lives.get("view")!, {
+        key: "config.start", title: ["Orbit 可以用了", "Orbit is ready"], start: {}, width: "small",
+        draw: () => orbit.createElement("div", { className: "orbit-setting-sheet" }, "Orbit 可以用了"),
+      });
+    });
+    await screen.rest(120);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "ui.look.offer", text: ["Orbit 有一套自己的外观。", "Orbit has a look of its own."], arrives: true, action: { label: ["试试看", "Try it"], onPress: () => {} } }); });
+    await screen.rest(80);
+    assert.deepEqual(await standing(screen), [], "the look offer waits for the first window");
+    await screen.run(() => {
+      const container = document.createElement("div");
+      container.className = "notice-container";
+      const notice = document.createElement("div");
+      notice.className = "notice";
+      const button = document.createElement("button");
+      button.textContent = "Only I use it";
+      notice.append(button);
+      container.append(notice);
+      document.body.append(container);
+      (window as unknown as { __question: HTMLElement }).__question = notice;
+    });
+    await screen.key("Escape");
+    await screen.rest(200);
+    assert.deepEqual(await standing(screen), [], "the first window closes and the look offer still waits for the Sync question");
+    await screen.run(() => { (window as unknown as { __question: HTMLElement }).__question.remove(); });
+    await screen.rest(160);
+    assert.deepEqual(await texts(screen), ["Orbit 有一套自己的外观。"], "the look offer comes last, after the first window and the Sync question");
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+  } },
+  { name: "an offer on a phone shows the cross alone, 44 px, with its name for a screen reader", async run({ screen }) {
+    await screen.size(390, 844, true);
+    await screen.run(stand);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "ui.look.offer", text: ["Orbit 有一套自己的外观。", "Orbit has a look of its own."], arrives: true, action: { label: ["试试看", "Try it"], onPress: () => {} } }); });
+    await screen.rest(80);
+    const cross = await screen.run(() => {
+      const button = document.querySelector<HTMLElement>(".orbit-toast-card .orbit-unfolding-action")!;
+      const words = button.querySelector<HTMLElement>(".orbit-unfolding-action-words")!;
+      const box = button.getBoundingClientRect(), word = words.getBoundingClientRect();
+      return { words: button.dataset.words, unseen: words.hasAttribute("data-unseen"), width: box.width, height: box.height, wordWidth: word.width, wordHeight: word.height, name: words.textContent?.trim() };
+    });
+    assert.equal(cross.words, "icon");
+    assert.equal(cross.unseen, true);
+    assert.ok(cross.width >= 44 && cross.height >= 44, `the cross is 44 px: ${JSON.stringify(cross)}`);
+    assert.ok(cross.wordWidth <= 1 && cross.wordHeight <= 1, `the word is not drawn: ${JSON.stringify(cross)}`);
+    assert.equal(cross.name, "关闭", "the cross is named for a screen reader");
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+  } },
 ];

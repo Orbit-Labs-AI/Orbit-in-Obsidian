@@ -3,6 +3,7 @@ import {
   type Contract, type Gesture, type Key, type Of, type Rec, type Revision, type Words,
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
+import { mentionLinks } from "./mention-links.ts";
 import { comments, createComment, threads } from "./comment.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
@@ -344,21 +345,7 @@ export const mentionSources = point<{ readonly kinds: readonly MentionKind[]; re
   name: { zh: "@ 列表候选来源", en: "Sources for the @ list" },
 });
 
-export const mentionLinks = collection({
-  id: "mention.links",
-  feature: "mention.convert",
-  name: { zh: "提及与任务的对应", en: "Mentions taken care of by a task" },
-  key: { link: text(64) },
-  fields: {
-    source: text(400),
-    file: maybe(key("file")),
-    person: text(80),
-    task: maybe(key("task")),
-    anchor: maybe(key("anchor")),
-    words: text(2_000),
-  },
-});
-export type MentionLink = Rec<typeof mentionLinks>;
+export { mentionLinks, type MentionLink } from "./mention-links.ts";
 
 export const notifyRewrites = property({
   id: "orbit_notify_rewrites",
@@ -534,7 +521,7 @@ const source = {
   reminder: maybe(shape({ entry: text(400), round: text(400) })),
 };
 export const openConvert = operation({
-  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may",
+  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may", opens: "page",
   when: { workspace: "team" },
   name: { zh: "预览提及和任务", en: "Preview a mention and task" },
   what: { zh: "查看原文和任务标题，或选一个已有任务。", en: "Review the passage and task title, or choose an existing task." },
@@ -673,7 +660,7 @@ export const convertDialog = dialog({
 });
 
 export const openMention = operation({
-  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may",
+  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may", opens: "page",
   name: { zh: "打开提及的身份", en: "Open a mentioned identity" },
   what: { zh: "在身份与设备中查看自己或这台设备上的 Agent，不发出请求。", en: "Show me or a local agent in Identity and devices without asking the agent." },
   input: shape({ target: either(toPerson, toAgent) }),
@@ -682,7 +669,7 @@ export const openMention = operation({
 export const mentionLink = way("link", openMention, { id: "mention.link" });
 
 export const showPlace = operation({
-  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may",
+  id: "mention.show-place", feature: "mention.reference", does: "read", agent: "may", opens: "note",
   name: { zh: "打开引用的段落或句子", en: "Open a referenced paragraph or sentence" },
   what: { zh: "按笔记中的原文定位，不会修改笔记。", en: "Find the quoted words without changing the note." },
   input: shape({ block: text(1024) }),

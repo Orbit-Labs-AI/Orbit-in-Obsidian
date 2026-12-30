@@ -290,6 +290,9 @@ test("retry distinguishes transient failures from rejected tokens and retries im
   assert.ok(status.retryAt !== null && status.attempts >= 1);
   assert.ok(status.guidance.en.length > 0 && status.guidance.zh.length > 0);
   fake.online = true;
+  const agent = device.orbit.as({ person: device.orbit.me.me, agent: { id: "alphaino" } }, "agent");
+  const byAgent = (await world.finish(agent.call(retryConnection, { now: true }))).out;
+  assert.equal(byAgent.status, "offline", "an agent's read does not retry the connection");
   const retried = (await world.finish(me().call(retryConnection, { now: true }))).out;
   assert.equal(retried.status, "connected");
 

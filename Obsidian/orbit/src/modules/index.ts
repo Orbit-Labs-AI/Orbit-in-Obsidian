@@ -24,6 +24,7 @@ import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { flowModule } from "../contracts/flow.ts";
+import { flowGateModule } from "../contracts/flow-gate.ts";
 import { publications } from "../contracts/forge-publish.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule, backupReceipts } from "../contracts/git.ts";
@@ -69,7 +70,7 @@ import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeProject } from "./project/rights.ts";
-import { mayChangeReview, mayChangeReviewText } from "./review/rule.ts";
+import { mayChangeReviewText } from "./review/rule.ts";
 import { mayChangeEditing } from "./sync/presence.ts";
 import { mayChangeReport } from "./transfer/devices.ts";
 import { mayChangeTask } from "./task/rights.ts";
@@ -131,6 +132,7 @@ export const modules: readonly Module[] = [
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: flowModule, load: () => import("./flow/index.ts") },
+  { of: flowGateModule, load: () => import("./flow-gate/index.ts") },
   { of: guarded(forgeModule, recordRule(publications, mayRevertOwnWrite)), load: () => import("./forge/index.ts") },
   { of: guarded(gitModule, recordRule(backupReceipts, change => recordAccess(change.is === "create"))), load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
@@ -151,7 +153,7 @@ export const modules: readonly Module[] = [
   { of: guarded(metricsModule, daysRule), load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
-  { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
+  { of: guarded(reviewModule, recordRule(reviews, "owner"), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: searchModule, load: () => import("./search/index.ts") },
   { of: guarded(splitModule, recordRule(panes, "owner"), recordRule(places, "owner"), recordRule(vaultRules, "owner")), load: () => import("./split/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },

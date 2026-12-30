@@ -391,4 +391,57 @@ export const above: readonly Proof[] = [
     for (let step = 0; step < 3; step += 1) { await screen.key("Escape"); await screen.rest(300); seen.push(await now()); }
     assert.deepEqual(seen, [[1, 1, 0, "菜单"], [1, 0, 0, "浮卡"], [0, 0, 0, "弹窗"]]);
   } },
+  { name: "a guide card in a small dialog never covers its target or the next act, and stands at the foot of the window where there is no room", async run({ screen }) {
+    await screen.size(1280, 800);
+    await screen.run(() => { orbit.stand("guide", () => orbit.createElement("button", { label: ["起点", "Start"], onPress: () => {} }), "padding:20px"); });
+    const dialogWith = (id: string, top: number, height: number) => screen.run((id: string, top: number, height: number) => {
+      const layer = document.createElement("div");
+      layer.className = "orbit orbit-layer";
+      layer.dataset.kind = "dialog";
+      layer.style.cssText = "inset:0;pointer-events:none";
+      layer.id = id;
+      const dialog = document.createElement("section");
+      dialog.className = "orbit-dialog";
+      dialog.style.cssText = `position:absolute;left:320px;top:${top}px;width:640px;height:${height}px;background:white;border:1px solid #ccc;pointer-events:auto`;
+      const add = (name: string, text: string, css: string) => { const button = document.createElement("button"); button.id = name; button.textContent = text; button.style.cssText = css; dialog.append(button); };
+      add(id + "-target", "整理秋季观鸟记录", "position:absolute;left:24px;top:20px;width:220px;height:32px");
+      add(id + "-act", "待处理", top === 210 ? "position:absolute;left:24px;top:64px;width:180px;height:36px" : "position:absolute;left:420px;top:20px;width:120px;height:32px");
+      if (id === "small") add(id + "-comments", "评论", "position:absolute;left:24px;top:214px;width:592px;height:36px");
+      add(id + "-close", "关闭", "position:absolute;right:12px;top:12px;width:32px;height:32px");
+      layer.append(dialog);
+      document.body.append(layer);
+    }, id, top, height);
+    const guideAt = (id: string) => screen.run((id: string) => {
+      const ground = orbit.grounds.get("guide")!;
+      const handle = orbit.popover({ title: ["标题", "Title"], stays: true, quiet: true, side: "below", align: "start", draw: () => [orbit.createElement("div", { style: { width: "360px", height: "48px" } }, "说明"), orbit.createElement(orbit.Button, { label: ["下一步", "Next"], tone: "main", onPress: () => {} })] })({ at: document.getElementById(id + "-target")!, ground, life: ground.host.life });
+      (window as unknown as { __guide: { close(): void } | null }).__guide = handle;
+    }, id);
+    const measure = (id: string) => screen.run((id: string) => {
+      const card = document.querySelector<HTMLElement>('.orbit-layer[data-kind="popover"]')!.getBoundingClientRect();
+      const ids = [id + "-target", id + "-act", id + "-comments", id + "-close"];
+      return {
+        card: { left: card.left, top: card.top, right: card.right, bottom: card.bottom },
+        clear: ids.every(name => { const element = document.getElementById(name); if (!element) return true; const rect = element.getBoundingClientRect(); return !(card.left < rect.right && card.right > rect.left && card.top < rect.bottom && card.bottom > rect.top); }),
+        docked: Math.abs(card.bottom - (innerHeight - 8)) <= 2,
+        target: document.getElementById(id + "-target")!.getBoundingClientRect().bottom,
+      };
+    }, id);
+    await dialogWith("small", 210, 274);
+    await guideAt("small");
+    await screen.rest(120);
+    const small = await measure("small");
+    assert.equal(small.clear, true, `the card in a small dialog covers nothing it explains or the next act: ${JSON.stringify(small)}`);
+    assert.equal(small.docked, true, `with no room inside the dialog it stands at the foot of the window: ${JSON.stringify(small)}`);
+    await screen.run(() => { (window as unknown as { __guide: { close(): void } | null }).__guide?.close(); document.getElementById("small")!.remove(); });
+    await screen.rest(120);
+    await dialogWith("roomy", 180, 400);
+    await guideAt("roomy");
+    await screen.rest(120);
+    const roomy = await measure("roomy");
+    assert.equal(roomy.clear, true, `the card in a roomy dialog covers nothing it explains: ${JSON.stringify(roomy)}`);
+    assert.equal(roomy.docked, false, `with room beside or below the target it stays there: ${JSON.stringify(roomy)}`);
+    assert.ok(Math.abs(roomy.card.top - (roomy.target + 4)) <= 2, `it stands below its target: ${JSON.stringify(roomy)}`);
+    await screen.run(() => { (window as unknown as { __guide: { close(): void } | null }).__guide?.close(); document.getElementById("roomy")!.remove(); });
+    await screen.rest(80);
+  } },
 ];

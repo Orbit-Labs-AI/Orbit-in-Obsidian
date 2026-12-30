@@ -2,21 +2,22 @@ import { settingsTab } from "../../contracts/config.ts";
 import { noteScope, type NoteScope } from "../../contracts/document.ts";
 import { policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { closedFolders, limits, searchMoved, type Answer, type FindInput, type LeftOut } from "../../contracts/search.ts";
-import { workers, type Workers } from "../../contracts/services.ts";
+import { workers, type OcrPauseGate, type Workers } from "../../contracts/services.ts";
 import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
 import { closedBy, folderNames } from "../../shared/search/closed.ts";
 import { atOnce, isNote, type FromIndex, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
 import { onStop, SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
 
-export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[] } | { readonly text: null; readonly why: LeftOut };
+export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[]; readonly deferred?: true } | { readonly text: null; readonly why: LeftOut; readonly deferred?: true };
 
 interface Home {
   readonly vault: Pick<Files, "all" | "get" | "read">;
   readonly workers: Workers | undefined;
   readonly mobile: boolean;
-  readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>;
+  readonly readWords?: (file: NamedFile, signal: AbortSignal, background?: boolean) => Promise<WordsRead>;
   readonly forgetWords?: (change?: FileChange) => Promise<void>;
+  readonly ocrGate?: OcrPauseGate | undefined;
   readonly signal: AbortSignal;
   readonly work: {
     once(key: string, lane: "idle" | "soon", run: () => Promise<void>): void;
@@ -53,6 +54,7 @@ export class SearchKeep {
   readonly #files = new Map<string, NamedFile>();
   readonly #wanted = new Set<string>();
   readonly #aheadWanted = new Set<string>();
+  readonly #deferred = new Set<string>();
   #scope: NoteScope | undefined;
   #unwatch: Stop | undefined;
   #hidden = closedBy([]);
@@ -101,6 +103,18 @@ export class SearchKeep {
       this.#ahead = true;
       this.#warm();
     });
+    if (home.ocrGate) {
+      const unwatch = home.ocrGate.onOpen(() => {
+        if (home.signal.aborted || !this.#deferred.size || !this.#awake) return;
+        for (const path of this.#deferred) if (this.#files.has(path) && !this.closed(path)) {
+          this.#wanted.add(path);
+          this.#aheadWanted.add(path);
+        }
+        this.#deferred.clear();
+        this.#scheduleRead();
+      });
+      onStop(home.signal, unwatch);
+    }
     onStop(home.signal, () => {
       this.#unwatch?.();
       this.#unwatch = undefined;
@@ -180,6 +194,7 @@ export class SearchKeep {
     this.#files.clear();
     this.#wanted.clear();
     this.#aheadWanted.clear();
+    this.#deferred.clear();
     this.#status.clear();
   }
 
@@ -332,7 +347,7 @@ export class SearchKeep {
       if (file) {
         const reading = this.#reading = { file, stop: new AbortController(), background };
         this.#line!.hostReading(true);
-        try { await this.#readSharedFile(file, reading.stop.signal); }
+        try { await this.#readSharedFile(file, reading.stop.signal, background); }
         finally {
           if (this.#reading === reading) {
             this.#reading = undefined;
@@ -355,7 +370,7 @@ export class SearchKeep {
     this.#line!.send({ do: "text", path, changed, bytes, text });
   }
 
-  async #readSharedFile(file: NamedFile, signal: AbortSignal) {
+  async #readSharedFile(file: NamedFile, signal: AbortSignal, background = false) {
     const { path, changed, bytes } = file;
     const current = () => {
       if (signal.aborted || !this.#awake || this.#files.get(path) !== file) return false;
@@ -366,17 +381,26 @@ export class SearchKeep {
     };
     if (isNote(path)) return this.#readSharedNote(file, current);
     if (!current()) return;
-    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
+    let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined, deferred = false;
     if (this.#home.readWords) {
       try {
-        const read = await this.#home.readWords(file, signal);
+        const read = await this.#home.readWords(file, signal, background);
+        if (!current()) return;
+        deferred = !!read.deferred;
+        if (deferred && !(this.#home.ocrGate && !this.#home.ocrGate.paused)) this.#deferred.add(path);
+        else this.#deferred.delete(path);
         text = read.text;
         if (read.text === null) why = read.why;
         else parts = read.parts;
       } catch { text = null; why = "unread"; }
     } else why = "names-only";
     if (!current()) return;
-    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why ? { left: why } : {}) });
+    this.#line!.send({ do: "text", path, changed, bytes, text, ...(parts ? { parts } : {}), ...(why && !deferred ? { left: why } : {}), ...(deferred ? { deferred: true as const } : {}) });
+    if (deferred && this.#home.ocrGate && !this.#home.ocrGate.paused) {
+      this.#wanted.add(path);
+      if (background) this.#aheadWanted.add(path);
+      this.#scheduleRead();
+    }
   }
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
@@ -426,7 +450,7 @@ export class SearchKeep {
 
 export const isMobile = (context: Context) => !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
 
-export async function keepSearch(context: Context, options: Pick<Home, "readWords" | "forgetWords"> = {}) {
+export async function keepSearch(context: Context, options: Pick<Home, "readWords" | "forgetWords" | "ocrGate"> = {}) {
   const keep = new SearchKeep({
     vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
     mobile: isMobile(context),

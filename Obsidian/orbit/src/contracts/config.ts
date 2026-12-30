@@ -542,6 +542,7 @@ const about = { feature: "config.unified-settings", agent: "may" } as const;
 export const openSettings = operation({
   ...about,
   id: "config.open",
+  opens: "setting",
   name: { zh: "在设置中查找", en: "Find in settings" },
   what: { zh: `打开 Obsidian 设置里的 ${PRODUCT_NAME}，可以直接到某一页或某一项设置。`, en: `Opens ${PRODUCT_NAME} in Obsidian's settings, at a page or a setting if one is named.` },
   does: "read",
@@ -677,7 +678,7 @@ export const config = declare({
     sharedPart,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，先用 config.open 查看设置，再用 config.update 修改。",
-    en: "When somebody says that a setting is wrong or something doesn't work, use config.open to inspect settings and config.update to change them.",
+    zh: "用户说设置不对或某个功能不工作时，用 config.update 修改。",
+    en: "When somebody says that a setting is wrong or something doesn't work, use config.update to change it.",
   },
 });

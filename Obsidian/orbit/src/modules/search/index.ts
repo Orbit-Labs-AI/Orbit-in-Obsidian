@@ -13,8 +13,9 @@ import { Ranking } from "./rank.ts";
 export default implement(searchModule, async context => {
   const attachments = searchFiles(context, { closed: path => keep.closed(path) });
   const keep = await keepSearch(context, {
-    readWords: (file, signal) => attachments.words(file, signal),
+    readWords: (file, signal, background) => attachments.words(file, signal, background),
     forgetWords: change => attachments.forget(change),
+    ocrGate: attachments.gate,
   });
   const mobile = isMobile(context);
   const changed = () => context.emit(searchMoved, keep.status().notes);
