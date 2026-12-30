@@ -3007,6 +3007,7 @@
     {
       "id": "numbers",
       "group": "see",
+      "walked": "4560f1100b77",
       "en": "Read your numbers",
       "zh": "看懂统计数字",
       "question": {
