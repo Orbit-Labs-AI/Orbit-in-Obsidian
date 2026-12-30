@@ -223,7 +223,7 @@
   .orbit-diagram-loading,
   .orbit-diagram-empty,
   .orbit-empty-state-detail,
-  .orbit-chat-line,
+  .orbit-chat-line .orbit-unfolding-action,
   .orbit-tool-key-note,
   .orbit-block-vote-facts,
   .orbit-block-says,
@@ -1186,7 +1186,7 @@
   .orbit-page-second,
   .orbit-bar-chart-more,
   .orbit-diagram-source,
-  .orbit-chat-line {
+  :is(.orbit-chat-line, .orbit-composer-strip, .orbit-note-panel) .orbit-sentence-pattern + .orbit-action-row {
     margin-block-start: 8px;
   }
 
