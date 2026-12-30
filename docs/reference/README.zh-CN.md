@@ -61,7 +61,7 @@
 | [`memory`](memory.zh-CN.md) | 记忆 | 记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。 | [`detail`](detail.zh-CN.md) | 可开关 | 15 全平台 |
 | [`mention`](mention.zh-CN.md) | 提及 | 把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。 | [`docmodel`](docmodel.zh-CN.md)、[`identity`](identity.zh-CN.md) | 可开关 | 16 全平台，1 有差异 |
 | [`message`](message.zh-CN.md) | 消息板 | 你和你的 Agent 写给对方的话。 | [`detail`](detail.zh-CN.md)、[`document`](document.zh-CN.md)、[`editor`](editor.zh-CN.md)、[`inbox`](inbox.zh-CN.md) | 可开关 | 21 全平台 |
-| [`metrics`](metrics.zh-CN.md) | 统计 | 统计写作、任务、评论、决策和审阅，每个数字都说明算法。 | `events`、[`store`](store.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 37 全平台，3 有差异 |
+| [`metrics`](metrics.zh-CN.md) | 统计 | 统计写作、任务、评论、决策和审阅，每个数字都说明算法。 | `events`、[`store`](store.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 39 全平台，3 有差异 |
 | [`model`](model.zh-CN.md) | 模型 | 规定用哪个模型、哪个账号、多少限额。 | [`auth`](auth.zh-CN.md)、`host` | 可开关 | 8 全平台，2 有差异 |
 | [`notify`](notify.zh-CN.md) | 通知 | 你不在看 Obsidian 时，把等你处理的事用系统横幅告诉你；每件事只说一次。 | `events`、[`inbox`](inbox.zh-CN.md) | 可开关 | 14 全平台，6 有差异 |
 | [`obsidian-sync`](obsidian-sync.zh-CN.md) | Obsidian Sync | 查看这台设备的 Obsidian Sync 状态和记录同步限制。 | `host`、[`sync`](sync.zh-CN.md) | 可开关；个人空间 | 4 全平台 |

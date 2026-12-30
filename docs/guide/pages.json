@@ -3014,7 +3014,8 @@
           ],
           "owns": [
             "metrics.statistics",
-            "metrics.layout"
+            "metrics.layout",
+            "metrics.metric-pages"
           ]
         },
         {
@@ -3048,7 +3049,8 @@
             "metrics.agent-writing",
             "metrics.outside-words",
             "metrics.personal-changes",
-            "metrics.keywords"
+            "metrics.keywords",
+            "metrics.measure"
           ],
           "says": "The rules that change how one reads the number; each definition stands in the reference."
         },

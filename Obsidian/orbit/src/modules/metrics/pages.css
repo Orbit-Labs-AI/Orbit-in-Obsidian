@@ -1,0 +1,123 @@
+@layer orbit.user {
+  .orbit-metrics-shell > orbit-root {
+    display: contents;
+  }
+
+  .orbit-metrics-page-list,
+  .orbit-metrics-page-grid,
+  .orbit-metrics-inspector,
+  .orbit-metrics-composer {
+    inline-size: 100%;
+    max-inline-size: 960px;
+  }
+
+  .orbit-metrics-composer {
+    max-inline-size: 720px;
+    display: grid;
+    row-gap: 12px;
+  }
+
+  .orbit-metrics-composer > .orbit-metrics-shell {
+    display: contents;
+  }
+
+  .orbit-metrics-page-list {
+    display: grid;
+    row-gap: 4px;
+  }
+
+  .orbit-metrics-page-list .orbit-action-row {
+    min-block-size: 40px;
+  }
+
+  .orbit-metrics-page-list .orbit-action-row > button {
+    text-align: start;
+    font-weight: 600;
+  }
+
+  .orbit-metrics-page-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 24px;
+    row-gap: 24px;
+    container-type: inline-size;
+    margin-block-end: 24px;
+  }
+
+  .orbit-metrics-page-cell {
+    grid-column: span 4;
+    min-inline-size: 0;
+    display: grid;
+    align-content: start;
+    row-gap: 4px;
+  }
+
+  .orbit-metrics-page-cell[data-span="1"] { grid-column: span 1; }
+  .orbit-metrics-page-cell[data-span="2"] { grid-column: span 2; }
+  .orbit-metrics-page-cell[data-span="3"] { grid-column: span 3; }
+  .orbit-metrics-page-cell[data-span="4"] { grid-column: span 4; }
+  .orbit-metrics-page-cell[data-span="5"] { grid-column: span 5; }
+  .orbit-metrics-page-cell[data-span="6"] { grid-column: span 6; }
+  .orbit-metrics-page-cell[data-span="7"] { grid-column: span 7; }
+  .orbit-metrics-page-cell[data-span="8"] { grid-column: span 8; }
+  .orbit-metrics-page-cell[data-span="9"] { grid-column: span 9; }
+  .orbit-metrics-page-cell[data-span="10"] { grid-column: span 10; }
+  .orbit-metrics-page-cell[data-span="11"] { grid-column: span 11; }
+  .orbit-metrics-page-cell[data-span="12"] { grid-column: span 12; }
+
+  .orbit-metrics-page-cell .orbit-action-row {
+    justify-content: start;
+  }
+
+  .orbit-metrics-page-cell .orbit-button {
+    font-size: var(--orbit-side);
+    line-height: 19px;
+  }
+
+  .orbit-metrics-inspector {
+    margin-block-start: 8px;
+  }
+
+  .orbit-metrics-inspector .orbit-property-list {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-metrics-inspector .orbit-sentence-pattern {
+    margin: 8px 0 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 19px;
+    max-inline-size: 720px;
+  }
+
+  .orbit-metrics-composer .orbit-action-row {
+    justify-content: space-between;
+  }
+
+  .orbit-metrics-catalog .orbit-action-row {
+    justify-content: space-between;
+    min-block-size: 36px;
+  }
+
+  .orbit-metrics-catalog .orbit-action-row > p {
+    margin: 0;
+    min-inline-size: 0;
+  }
+
+  @container (max-width: 760px) {
+    .orbit-metrics-page-cell[data-span] {
+      grid-column: span 6;
+    }
+  }
+
+  @container (max-width: 480px) {
+    .orbit-metrics-page-cell[data-span] {
+      grid-column: 1 / -1;
+    }
+
+    .orbit-metrics-page-grid {
+      row-gap: 16px;
+      margin-block-end: 16px;
+    }
+  }
+}

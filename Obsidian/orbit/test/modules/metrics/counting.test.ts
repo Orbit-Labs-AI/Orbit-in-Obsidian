@@ -139,6 +139,29 @@ test("history starts on demand, keeps both commits in a second and replaces rath
   await close();
 });
 
+const gitError = (kind: string) => Object.assign(new Error("Git: " + kind), { name: "GitError", kind });
+
+test("a personal vault that is not a Git repository has no history and no warning, while a broken repository still warns", async () => {
+  const missing: VaultHistory = {
+    self: async () => null,
+    head: async () => { throw gitError("not-repository"); },
+    async *commits() {},
+    async *contents() {},
+  };
+  const plain = await desk(missing);
+  assert.deepEqual((await plain.world.finish(plain.orbit.me.call(runCount, {}))).out, { commits: 0, days: 0, from: null });
+  const quiet = (await plain.world.finish(plain.orbit.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words"] }))).out;
+  assert.equal(quiet.coverage?.history, "none");
+  assert.deepEqual(quiet.coverage?.says.filter(one => /Git history/.test(one.en)), []);
+  await plain.close();
+  const broken = await desk({ ...missing, head: async () => { throw gitError("damaged"); } });
+  await assert.rejects(broken.world.finish(broken.orbit.me.call(runCount, {})), (error: unknown) => (error as { code?: string }).code === "unread");
+  const warned = (await broken.world.finish(broken.orbit.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words"] }))).out;
+  assert.equal(warned.coverage?.history, "failed");
+  assert.ok(warned.coverage?.says.some(one => one.en === "Git history cannot be read right now. The existing figures stay unchanged."));
+  await broken.close();
+});
+
 test("later Git backfill cannot publish a day of opted-out writing even after sharing resumes", { tags: ["metrics.member-scope"] }, async () => {
   const path = "Memo.md";
   const { world, device, orbit, write, close } = await desk({
