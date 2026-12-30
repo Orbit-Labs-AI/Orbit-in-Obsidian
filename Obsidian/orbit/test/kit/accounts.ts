@@ -244,7 +244,8 @@ export class StandInProviders {
 
   /** The next request for an answer, at once if it is there already. */
   async next(): Promise<Asking> {
-    return this.answers[this.#taken++] ?? new Promise(resolve => { this.#waiting.push(resolve); });
+    if (this.#taken < this.answers.length) return this.answers[this.#taken++]!;
+    return new Promise(resolve => { this.#waiting.push(resolve); });
   }
   refuse(status: number): void { this.#refusal = status; }
 
