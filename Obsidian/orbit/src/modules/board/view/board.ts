@@ -123,7 +123,7 @@ export class Board {
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     const initialInput = input === null ? undefined : (input ?? (screen.input as BoardInput | undefined))
-    const opened = this.opened = new Opened(stay, life, this.send, device, initialInput, screen)
+    const opened = this.opened = new Opened(stay, life, this.send, device, initialInput, screen, () => this.#identity.value)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.phone = derived(() => host.hands.value.form === "phone")
