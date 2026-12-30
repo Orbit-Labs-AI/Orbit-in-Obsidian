@@ -275,11 +275,12 @@ test("an unidentified note hides counts and writing, leads to the former device 
   await filtered.close();
   setWaiting(true);
   await h.settle();
+  assert.match(view.text(), /Confirm your former device and they appear\./);
   await view.press("Show the devices");
   assert.deepEqual(visits, ["former"]);
   setWaiting(false);
   await h.settle();
-  assert.doesNotMatch(view.text(), /Show the devices|No comments/);
+  assert.doesNotMatch(view.text(), /Show the devices|Confirm your former device|No comments/);
   await h.share("");
   assert.deepEqual(view.rows(), [thread]);
   assert.equal(h.content()?.cards[0]?.id, thread);

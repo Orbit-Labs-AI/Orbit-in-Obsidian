@@ -551,24 +551,32 @@ export const patterns: readonly Proof[] = [
     async run({ screen }) {
       await screen.run(() => {
         orbit.speak("zh");
+        const proof = { state: "unproven", why: "unsigned", device: "d", deviceName: null, signer: null, person: null } as const;
         orbit.stand("proof-thread", () => orbit.h(orbit.Page, { title: ["春季预算", "Spring budget"] }, [
-          orbit.h(orbit.ProofMark, { mode: "line", proof: { state: "unproven", why: "unsigned", device: "d", deviceName: null, signer: null, person: null } }),
+          orbit.h(orbit.ProofMark, { mode: "line", proof }),
           orbit.h(orbit.Native, { mount(el) { el.hidden = true; el.parentElement!.classList.add("orbit-comment-drawer"); } }),
           orbit.h(orbit.Thread, {
             label: ["评论", "Comments"], says: orbit.sentence(["1 条评论", "1 comment"], {}),
-            entries: [{ id: "first", body: { key: "fee", draw(el) { el.textContent = "请核对预算。"; } } }],
+            entries: [{ id: "first", author: { name: "尚未识别的人", kind: "person", mark: orbit.h(orbit.ProofMark, { mode: "badge", proof }) },
+              body: { key: "fee", draw(el) { el.textContent = "请核对预算。"; } } }],
           }),
         ]), "width:280px;height:520px;display:grid");
       });
       await screen.rest();
-      const { lines, bottom, paintTop } = await screen.run(() => {
+      const { lines, bottom, paintTop, offset } = await screen.run(() => {
         const text = document.createRange(), head = document.querySelector<HTMLElement>("#proof-thread .orbit-thread-head")!;
         text.selectNodeContents(document.querySelector("#proof-thread .orbit-proof-mark .orbit-chip > span:last-child")!);
         const shadowY = getComputedStyle(head).boxShadow.match(/-?[\d.]+px/g)?.[1];
-        return { lines: text.getClientRects().length, bottom: text.getBoundingClientRect().bottom, paintTop: head.getBoundingClientRect().top + parseFloat(shadowY ?? "0") };
+        const middle = (selector: string) => {
+          const rect = document.querySelector("#proof-thread .orbit-thread-who " + selector)!.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        };
+        const offset = middle(".orbit-proof-mark .orbit-chip") - middle(".orbit-person-mark-name");
+        return { lines: text.getClientRects().length, bottom: text.getBoundingClientRect().bottom, paintTop: head.getBoundingClientRect().top + parseFloat(shadowY ?? "0"), offset };
       });
       assert.ok(lines > 1);
       assert.ok(bottom <= paintTop, `heading starts painting at ${paintTop}, before the text ends at ${bottom}`);
+      assert.ok(Math.abs(offset) <= 1, `the badge sits ${offset}px away from the author’s center`);
     },
   },
   ...late("talk"), ...late("exchange"),

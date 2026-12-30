@@ -488,6 +488,13 @@ export const dialog: readonly Proof[] = [
         assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: finger tap reaches pinned composer`);
       } else {
         await screen.run(() => { document.querySelector<HTMLElement>(".orbit-thread-stream [data-entry]")!.focus(); });
+        await screen.key("ArrowDown");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => {
+          const entry = document.activeElement!;
+          return entry.matches("[data-entry]:focus-visible") && getComputedStyle(entry).outlineOffset === "4px" &&
+            getComputedStyle(entry).outlineStyle !== "none" && getComputedStyle(entry, "::before").boxShadow === "none";
+        }), true, "keyboard navigation shows one ring outside the comment");
         await screen.key("r");
         await screen.rest(40);
         assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: keyboard r reaches pinned composer`);

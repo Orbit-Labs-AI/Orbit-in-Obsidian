@@ -362,7 +362,7 @@ export const Thread = component({
     if (!told && rootRef.current) {
       told = true;
       hint(ground, life, rootRef.current, {
-        at: target => target.closest<HTMLElement>(".orbit-thread-who .orbit-person-mark") ?? target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
+        at: target => target.closest(".orbit-thread-who")?.querySelector<HTMLElement>(".orbit-person-mark") ?? target.closest<HTMLElement>(".orbit-thread-passage-btn")?.querySelector<HTMLElement>(".orbit-thread-passage-text") ?? null,
         text: words => isCut(words) ? words.textContent : null,
       });
     }
