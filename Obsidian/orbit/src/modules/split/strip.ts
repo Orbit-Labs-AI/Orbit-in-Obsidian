@@ -1,5 +1,5 @@
 import type { ExplorerItem, PaneConfig, PaneId, SortOrder } from "../../contracts/split.ts";
-import { ActionRow, Button, component, EmptyState, fill, h, IconRow, menu, s, state, UnfoldingAction, type IconChoice, type Lines, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, choiceMenu, component, EmptyState, fill, h, IconRow, menu, s, state, UnfoldingAction, type IconChoice, type Lines, type Words } from "../../ui/index.ts";
 
 const names = new Intl.Collator(undefined, { numeric: true });
 
@@ -50,7 +50,8 @@ export const PaneHead = component({
     onScope: s.act<[folder: string | null]>(),
   },
   words: {
-    options: ["分栏选项", "Pane options"], folders: ["“{name}”的文件夹", "Folders of “{name}”"],
+    options: ["分栏选项", "Pane options"],
+    scope: ["只看一个文件夹", "Show one folder"], folders: ["“{name}”的文件夹", "Folders of “{name}”"],
     bare: ["这个文件夹里还没有文件。", "There are no files in this folder yet."],
   },
   role: "none", keys: [], states: { rest: ["展开", "Open"] },
@@ -65,17 +66,25 @@ export const PaneHead = component({
       ui.host.report(error, ui.ground);
     });
   });
-  return ({ name, shows, options, onScope }) => [
-    h(ActionRow, {
-      key: "head",
-      label: name,
-      end: [
-        shows.open && shows.folders.length > 1 && h(IconRow, { key: "folders", label: fill(ui.words("folders"), { name }), choices: shows.folders, chosen: shows.scope, onChoose: onScope }),
-        h(UnfoldingAction, { key: "options", label: ui.words("options"), words: "icon", icon: "ellipsis", onPress: menu(options) }),
-      ],
-    }, [
-      h(Button, { key: "toggle", label: name, icon: open.value ? "chevron-down" : "chevron-right", onPress: () => { open.value = !open.value; } }),
-    ]),
-    shows.open && shows.bare && h(EmptyState, { key: "bare", density: "inline", reason: ui.words("bare") }),
-  ];
+  return ({ name, shows, options, onScope }) => {
+    const touch = ui.host.hands.value.form !== "computer", switchable = shows.open && shows.folders.length > 1;
+    const lines: Lines = () => [
+      ...touch && switchable ? [{
+        id: "scope", label: ui.words("scope"), icon: "folder", section: "open" as const, order: -1,
+        onPress: choiceMenu(ui.words("scope"), shows.folders, ({ id, label, icon }) => ({
+          id, label, icon, current: id === shows.scope, onPress: () => onScope(id === shows.scope ? null : id),
+        })),
+      }] : [],
+      ...typeof options === "function" ? options() : options,
+    ];
+    return [
+      h(ActionRow, { key: "head", label: name, end: [
+        !touch && switchable && h(IconRow, { key: "folders", label: fill(ui.words("folders"), { name }), choices: shows.folders, chosen: shows.scope, onChoose: onScope }),
+        h(UnfoldingAction, { key: "options", label: ui.words("options"), words: "icon", icon: "ellipsis", onPress: menu(lines) }),
+      ] }, [
+        h(Button, { key: "toggle", label: name, icon: open.value ? "chevron-down" : "chevron-right", onPress: () => { open.value = !open.value; } }),
+      ]),
+      shows.open && shows.bare && h(EmptyState, { key: "bare", density: "inline", reason: ui.words("bare") }),
+    ];
+  };
 });

@@ -39,8 +39,7 @@ export function coverage({ looked, left }: Answer): Words {
 export const exitLabel: Words = ["用 Obsidian 搜索", "Search in Obsidian"];
 
 export function meaningLabel(form: Form, meaning: Meaning | null): Words {
-  if (form !== "computer") return ["仅字词", "Words only"];
-  if (meaning === null) return ["字词检索", "Words only"];
+  if (form !== "computer" || meaning === null) return ["仅按字词", "by words only"];
   const { here, ready, all, waits } = meaning;
   if (waits) return ["仅字词 · 语义暂停", "Words only · meaning paused"];
   if (ready < all) return fill(["语义索引 {pct}%", "Meaning {pct}%"], { pct: Math.floor(ready / all * 100) });
@@ -93,12 +92,14 @@ export function foot(answer: Answer | null, next: () => void, back: (() => void)
   });
   if (!answer) return h(FootLine, {}, h(Button, { label: attachmentTitle, icon: "paperclip", onPress: details }));
   const known = status.meaning === undefined ? null : meaningLabel(status.form, status.meaning);
-  const { notes, of } = answer.looked, whole = notes >= of;
-  const read = fill(whole ? ["已查找全部 {of} 篇笔记", of === 1 ? "Searched 1 note" : "Searched all {of} notes"] : ["已查找 {notes}/{of} 篇笔记", "Searched {notes} of {of} notes"], { notes, of });
-  const label = answer.left.some(one => one.why !== "private") ? fill(["{read}，有内容没有查找", "{read}, some content was left out"], { read }) : read;
+  const { notes, of } = answer.looked;
+  const read = notes >= of ? counted(notes, "篇笔记", "note", "notes")
+    : fill(["{notes}/{of} 篇笔记", "{notes}/{of} notes"], { notes, of });
+  const omitted = answer.left.some(({ why }) => why !== "private" && why !== "order-silent" && !why.startsWith("meaning-"));
+  const label = omitted ? fill(["{read}，部分未查", "{read}, some skipped"], { read }) : read;
   return h(FootLine, {}, [
-    h(Button, { label: known ? fill(["{label} · {known}", "{label} · {known}"], { label, known }) : label, onPress: details }),
-    setup && h(Button, { ...setup, tone: "quiet" }),
+    h(Button, { label: known ? fill(["{label}，{known}", "{label}, {known}"], { label, known }) : label, onPress: details }),
+    setup && h(UnfoldingAction, { ...setup, icon: "sparkles", toward: "start" }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),
     answer.next && h(UnfoldingAction, { label: ["下一页", "Next page"], icon: "chevron-right", words: "icon", onPress: next }),
   ]);

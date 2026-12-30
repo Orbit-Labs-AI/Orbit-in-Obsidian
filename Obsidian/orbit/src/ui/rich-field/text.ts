@@ -1,3 +1,4 @@
+import { stampText } from "../../shared/day.ts";
 import { flattenOneLine, isComposingKey } from "./core.ts";
 import type { OrbitField } from "./field.ts";
 import { setAccessibleLabel } from "./frame.ts";
@@ -411,7 +412,7 @@ export class OrbitText extends Writer implements Text {
     if (field && this.#strip) this.drawStrip(field, this.#strip);
     const lang = this.language;
     if (field && writing.restored && !writing.theirs) {
-      const when = new Date(writing.restored).toLocaleString(lang === "zh" ? "zh-CN" : "en-US");
+      const when = stampText(writing.restored, lang);
       const suffix = lang === "zh" ? "。" : ".";
       this.#show({
         tone: "info",

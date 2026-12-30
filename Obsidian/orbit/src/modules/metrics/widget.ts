@@ -6,6 +6,7 @@ import type { Child, ChartTile, Words } from "../../ui/index.ts";
 export interface Seen {
   /** The period that the sentence of the page names. */
   readonly period: Answer;
+  readonly today?: Day;
   /** The chosen day, or the period as long as none is chosen. */
   readonly shown: Answer;
   /** The last 371 days, once they are there; only for widgets with `needs.year`. */

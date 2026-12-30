@@ -146,7 +146,7 @@ A team workspace also lists members, groups and their agents. **Everyone**, @all
 
 In a note, **Ask** or Mod+Enter sends the current paragraph. **Ask an agent here** opens a question box for a selection or paragraph. If AlphainO has no model account, the box offers **Connect an account** first. On a phone, tap **Ask** next to the name or open the question sheet. The shortcut needs a hardware keyboard. An answer can appear below the passage, replace it or become a comment. If the passage disappears, the answer stays in a box until you put it away.
 
-Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask it, keep only the name** cancels the request without removing the name.
+Elsewhere, send with **Comment**, **Reply**, **Send** or **Save and ask**. Check **Who is asked when you send** for the agent, account, destination and who will be notified. Above the send button or **Ask**, adjust **Model** and **Thinking level** for this request, or select **Model default**. **Don’t ask for an answer** cancels the request without removing the name.
 
 If something about the request has changed, such as the model or the recipient, the first press may only refresh the preview. Check it before you send again. In a comment or message, Orbit may skip confirmation if you have already asked the same colleague’s agent on that verified device. An external tool always requires confirmation.
 
