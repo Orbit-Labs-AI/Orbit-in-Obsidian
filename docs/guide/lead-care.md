@@ -10,11 +10,11 @@ Under **Maintenance** in Orbit settings, open **Version and updates** and press 
 
 When a verified update is available, open **Notes and guide** for **Release notes**, **Update guide** and **Copy update prompt**. Once the verified new files are in place on this device, press **Restart when idle**. Orbit waits for running work and unsent drafts, saves open tabs, verifies the files again and restarts. If that takes longer than a minute, it offers **Keep waiting** and **Cancel restart**. It never restarts without your press.
 
-Before a format upgrade, have everybody update on the same day. The device list in the migration details shows each member’s version, whether it can read the new decisions and records, the tie-breaker, the maintainers and any unreadable files. New decisions need one compatible device per member; new records need every recently active device to be compatible. Until then the upgrade stays blocked, and newer records wait for the old devices (see [Come from an earlier Orbit](earlier.md)).
+Before a format upgrade, have everybody update on the same day. Run **Review legacy plugins**. In the window that opens, expand the row showing how many devices there are. The list shows each member’s version, whether it can read the new decisions and records, the tie-breaker, the maintainers and any unreadable files. New decisions need one compatible device per member; new records need every recently active device to be compatible. Until then the upgrade stays blocked, and newer records wait for the old devices (see [Come from an earlier Orbit](earlier.md)).
 
 ## Clean up
 
-On a computer with Git sync, once migration is finished, sync is settled and active devices are compatible, open **Maintenance**, expand the advanced tools, and press **Review files** beside **Obsolete shared files**.
+On a computer with Git sync, once migration is finished, sync is settled and active devices are compatible, open **Maintenance**, expand **Advanced settings**, and press **Review files** beside **Obsolete shared files**.
 
 Check the paths and sizes of the old indexes and device markers, then press **Remove in one commit**. This removes only the listed files from the shared branch while sync is held. If files, device activity, permissions or the branch change before you confirm, or the preview expires, review again. Notes, records, settings, unsynced changes and local copies stay in place, and Git history keeps a copy.
 
