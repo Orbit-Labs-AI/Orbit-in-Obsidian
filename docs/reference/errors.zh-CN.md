@@ -22,7 +22,7 @@
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
 | `missing` | 找不到这条记录。 | 42 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
-| `not-allowed` | 这项设置已由团队锁定。 | 23 |
+| `not-allowed` | 这项设置已由团队锁定。 | 26 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
 | `on-its-way` | 这条记录或其中的部分内容尚未同步到这台设备。 | 5 |
 | `over` | 本次操作已结束。 | 25 |
@@ -739,7 +739,10 @@
 | `not-allowed` | [`agent.keep-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`agent.place-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
+| `not-allowed` | [`anchor.scrub-seen`](anchor.zh-CN.md) | 只有 Orbit 程序本身可以清理本地原文位置。 |
 | `not-allowed` | [`comment.resolve`](comment.zh-CN.md) | 你不能一起解决这些讨论。 |
+| `not-allowed` | [`inbox.scrub-reports`](inbox.zh-CN.md) | 只有 Orbit 程序本身可以清理完成报告。 |
+| `not-allowed` | [`inbox.scrub-snapshots`](inbox.zh-CN.md) | 只有 Orbit 程序本身可以清理收件箱缓存。 |
 | `not-allowed` | [`logs.record-incident`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.record-run`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.scrub-incidents`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |

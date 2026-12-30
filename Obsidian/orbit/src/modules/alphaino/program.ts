@@ -2,18 +2,21 @@ import {
   BUILT_IN, cannot, codeOnly, drivers, requests,
   type AgentChangeOutcome, type AgentStepChange, type Driver, type DriverData, type Handoff, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
-import { answerLength, chats, instructions, isTeamTurn, sendQuestion, turns, type Source } from "../../contracts/alphaino.ts";
+import { answerLength, chats, instructions, isTeamTurn, readingOf, readings, sendQuestion, turns, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import type { PartWork, PartWorker } from "../../contracts/crew.ts";
-import { packer, type Packer, type Reader } from "../../contracts/context.ts";
+import { contextLimits, packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier, type Reader, type Visibility } from "../../contracts/context.ts";
+import { notePath } from "../../contracts/docmodel.ts";
+import { fileRegister, registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
-import { getHelp, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
+import { getHelp, isSideEffectFreeRead, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
 import { digest, Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
 import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
+import { noteTitle } from "../../shared/path.ts";
 import { screens, toast, type Words } from "../../ui/index.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
@@ -51,6 +54,31 @@ const MODEL_TOOLS: readonly ToolSpec[] = [
 ];
 
 const KEY_PREFIX = /^[a-z][a-z0-9-]*:/;
+interface Rested { readonly revision: string; readonly private: boolean; readonly title: string }
+
+function noteRead(input: Json | null | undefined, out: unknown): { readonly version: string; readonly path?: string; readonly file?: string } | null {
+  if (!out || typeof out !== "object" || Array.isArray(out)) return null;
+  const row = out as Record<string, unknown>;
+  const version = row["version"], path = typeof row["path"] === "string" && row["path"] ? row["path"] : undefined;
+  if (typeof version !== "string" || !version) return null;
+  const passage = row["passage"] && typeof row["passage"] === "object" ? row["passage"] as Record<string, unknown> : undefined;
+  const text = Array.isArray(row["blocks"]) || Array.isArray(row["headings"]) || typeof row["text"] === "string" || typeof passage?.["markdown"] === "string";
+  if (!text) return null;
+  if (path) return { version, path };
+  if (typeof row["text"] !== "string" || !input || typeof input !== "object" || Array.isArray(input)) return null;
+  const asked = input as Record<string, unknown>;
+  const file = typeof asked["file"] === "string" ? asked["file"] : undefined;
+  const inputPath = typeof asked["path"] === "string" ? asked["path"] : undefined;
+  return file ? { version, file } : inputPath ? { version, path: inputPath } : null;
+}
+
+function fileKeyOf(address: string): string | undefined {
+  if (!address.startsWith("file:")) return undefined;
+  const parsed = readPlace(address as Place);
+  if (parsed?.file) return parsed.file;
+  const slash = address.indexOf("/");
+  return slash > 5 ? address.slice(0, slash) : address;
+}
 
 function collectTargets(value: Json | null | undefined, out: Set<string>): void {
   if (!value || typeof value !== "object") return;
@@ -115,6 +143,9 @@ export class Program implements Driver {
   readonly #confirmed = new WeakMap<Ask, { readonly base: string; readonly sources: ReadonlyMap<string, string> }>();
   readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   readonly #operations = new Map<string, AnyOperation>();
+  readonly #drawn = new WeakSet<Handoff>();
+  #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
+  #registers: readonly Item<Record<never, never>, FileRegister>[] = [];
   readonly #toldUnkeptSources = new Set<string>();
   #hasTools = false;
   /** The run at work on this device; a part belongs to it and is judged by its guards. */
@@ -137,6 +168,8 @@ export class Program implements Driver {
         }
       }
     }));
+    context.defer(context.items(privacy, items => { this.#classifiers = items; }));
+    context.defer(context.items(fileRegister, items => { this.#registers = items; }));
   }
   static async open(context: Context): Promise<Program> {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
@@ -188,8 +221,20 @@ export class Program implements Driver {
     const turn = turnIn(ask), current = turn && await history(this.#context, as, ask, turn);
     if (turn && !current) return "changed";
     const attached = await pictures(this.#context, handoff.run, current?.files ?? []);
-    let draft: Draft | undefined, sources: Source[] = [], earlier = 0, left = 0;
-    const invoke = hasTools ? (call: ToolInvoke, toolSignal: AbortSignal) => this.#invoke(handoff, current?.chat, ownChanged, call, toolSignal) : undefined;
+    let draft: Draft | undefined, sources: Source[] = [], earlier = 0, left = 0, privateRead = false, visibleToOthers = false, lastSent: ContextPacket | undefined;
+    const rested = new Map<string, Rested>();
+    const resumed = ask.about.flatMap(({ on }) => on.to === "item" && on.item.startsWith("request:") ? [on.item as Parameters<typeof readingOf>[0]] : [])[0];
+    const prior = resumed ? this.#context.get(readings, readingOf(resumed)) : undefined;
+    for (const one of prior?.sources ?? []) {
+      if (!rested.has(one.address)) rested.set(one.address, { revision: one.revision, private: one.private, title: one.title });
+      if (one.private) { privateRead = true; this.#drawn.add(handoff); }
+    }
+    const onPrivate = () => {
+      privateRead = true;
+      this.#drawn.add(handoff);
+      if (draft && lastSent) draft.read({ ...lastSent, hasPrivate: true });
+    };
+    const invoke = hasTools ? (call: ToolInvoke, toolSignal: AbortSignal) => this.#invoke(handoff, current?.chat, ownChanged, rested, onPrivate, call, toolSignal) : undefined;
     const ended = await this.#ask(handoff, attached, hasTools, invoke, async me => {
       const reading = await read();
       const ownEditedTarget = ownChanged.size > 0 && !askingIn(ask) && ask.about.some(({ on }) =>
@@ -202,35 +247,47 @@ export class Program implements Driver {
       if (!this.#may(me, handoff, readingShared)) return { why: "rule" };
       if (turn && (!chat || !this.#matchesConfirmed(ask, reading, ownChanged))) return { why: "changed" };
       const sent = sentOf(packet, chat);
+      visibleToOthers = this.#sharedAnswer(handoff, readingShared, true);
       const personal = !this.#sharedAnswer(handoff, readingShared) && this.#context.look(as.speaker ?? as).readPrivate() ? this.#context.setting(instructions) : "";
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
         leaves: () => {
-          if (!this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;
-          if (!remote && sent.hasPrivate) shared = undefined;
-          if (shared) for (const source of sent.sources) shared.add(source.address);
-          sources = sent.sources.map(({ address, title, revision, private: hidden }, i) => ({ n: i + 1, title, address, revision, private: hidden, cited: false }));
+          if ((privateRead && visibleToOthers) || !this.#may(me, handoff, readingShared) || !reading.isCurrent()) return false;
+          const outgoing = privateRead ? { ...sent, hasPrivate: true } : sent;
+          if (!remote && outgoing.hasPrivate) shared = undefined;
+          if (shared) for (const source of outgoing.sources) shared.add(source.address);
+          sources = outgoing.sources.map(({ address, title, revision, private: hidden }, i) => ({ n: i + 1, title, address, revision, private: hidden, cited: false }));
           left = packet.omitted.length + packet.sources.length - sources.length;
           earlier = chat?.earlier ?? 0;
-          if (draft) draft.read(sent); else draft = answers.begin(handoff, sent);
+          lastSent = outgoing;
+          if (draft) draft.read(outgoing); else draft = answers.begin(handoff, outgoing);
           return true;
         },
       };
     }, whole => draft?.say(whole.includes("⟦") ? unmarked(whole) : whole));
-    if ("why" in ended) return ended.why;
+    const saveSources = async (used: ReadonlySet<number>): Promise<void> => {
+      const extra = [...rested].filter(([address, one]) => !sources.some(known => known.address === address) && (!one.private || !visibleToOthers))
+        .map(([address, one]) => ({ n: 0, title: one.title, address, revision: one.revision, private: one.private, cited: false }));
+      const whole = [...sources, ...extra].map((one, index) => ({ ...one, n: index + 1 }));
+      const kept = whole.slice(0, contextLimits.maxSources);
+      try {
+        await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
+          request: handoff.request, earlier, left: left + whole.length - kept.length, sources: kept.map(one => ({ ...one, cited: used.has(one.n) })),
+        }));
+      } catch (error) {
+        if (signal.aborted) return;
+        this.#report(error);
+        this.#tellUnkeptSources(error);
+      }
+    };
+    if ("why" in ended) {
+      if (ended.why === "cut" && draft) await saveSources(new Set());
+      return ended.why;
+    }
     if (!draft) return "no-answer";
     const { words, cited } = cite(ended.text, sources);
     draft.say(words);
-    const used = new Set(cited);
-    try {
-      await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
-        request: handoff.request, earlier, left, sources: sources.map(one => ({ ...one, cited: used.has(one.n) })),
-      }));
-    } catch (error) {
-      if (signal.aborted) return "interrupted";
-      this.#report(error);
-      this.#tellUnkeptSources(error);
-    }
+    await saveSources(new Set(cited));
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
     if (signal.aborted) return "interrupted";
@@ -264,6 +321,7 @@ export class Program implements Driver {
   async #partMay(part: PartWork): Promise<boolean> {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
     if (!handoff || part.root !== handoff.request) return false;
+    if (this.#drawn.has(handoff) && this.#sharedAnswer(handoff, part.place.shared, true)) return false;
     return this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
       const check = this.#sharedAnswer(handoff, part.place.shared, true) ? undefined : "permission";
       return this.#may(me, handoff, part.place.shared)
@@ -275,7 +333,7 @@ export class Program implements Driver {
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
   async #partLeaves(part: PartWork, begin: () => Promise<unknown>): Promise<void> {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
-    if (!handoff || part.root !== handoff.request) throw cannot("rule");
+    if (!handoff || part.root !== handoff.request || (this.#drawn.has(handoff) && this.#sharedAnswer(handoff, part.place.shared, true))) throw cannot("rule");
     await this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
       if (!this.#may(me, handoff, part.place.shared)) throw cannot("rule");
       this.#starts.set(run, { by: me.by, request: part.request, begin });
@@ -295,6 +353,7 @@ export class Program implements Driver {
   #may(me: Speaker, handoff: Handoff, shared = false): boolean {
     const { request, run, as } = handoff;
     if (this.#context.get(requests, request)?.state !== "working") return false;
+    if (this.#drawn.has(handoff) && this.#sharedAnswer(handoff, shared, true)) return false;
     const check = this.#sharedAnswer(handoff, shared, true) ? undefined : "permission";
     return me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, check).yes;
   }
@@ -318,7 +377,45 @@ export class Program implements Driver {
     return true;
   }
 
-  async #invoke(handoff: Handoff, chatId: string | undefined, ownChanged: Set<string>, call: ToolInvoke, toolSignal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }> {
+  async #hidden(address: string, path: string | undefined, rowPrivate: boolean): Promise<boolean> {
+    if (rowPrivate || !path) return true;
+    const teamNote = this.#context.workspace.kind === "team", keyed = address.startsWith("file:");
+    const registerItem = this.#registers[0];
+    const register = registerItem ? registerItem.code ?? await registerItem.load().catch(() => undefined) : undefined;
+    if (!keyed && register?.privacy(path, this.#context) !== "shared") return true;
+    for (const item of this.#classifiers) {
+      if (!item.code) {
+        try { await item.load(); } catch { return true; }
+      }
+      let visibility: Visibility;
+      try { visibility = await (item.code?.classify(address as Key, path) ?? "private"); } catch { return true; }
+      if (visibility === "private") return true;
+      if (keyed ? visibility !== "shared" : (teamNote && item.id !== "document.privacy" && visibility === "unknown")) return true;
+    }
+    return false;
+  }
+
+  /** Keeps the note text that a successful `read` returned, with its version and what the register knows of it. */
+  async #rests(input: Json, out: unknown, into: Map<string, Rested>, onPrivate: () => void): Promise<void> {
+    const found = noteRead(input, out);
+    if (!found) return;
+    const rows = [...this.#context.all(registeredFiles)];
+    const norm = (one: string) => one.normalize("NFC");
+    const askedFile = found.file ? fileKeyOf(found.file) : undefined;
+    const askedPath = found.path ? notePath(found.path) : undefined;
+    const match = (list: typeof rows) => askedFile
+      ? list.find(one => one.file === askedFile)
+      : askedPath ? list.find(one => norm(one.path) === norm(askedPath)) ?? list.find(one => one.path.toLowerCase() === askedPath.toLowerCase()) : undefined;
+    const row = match(rows.filter(one => !one.gone)) ?? match(rows);
+    const address = row?.file ?? askedFile ?? askedPath;
+    if (!address) return;
+    const path = row?.path ?? (address.startsWith("file:") ? undefined : address);
+    const hidden = await this.#hidden(address, path, row?.$.private === true);
+    into.set(address, { revision: found.version, private: hidden, title: path ? noteTitle(path) : "" });
+    if (hidden) onPrivate();
+  }
+
+  async #invoke(handoff: Handoff, chatId: string | undefined, ownChanged: Set<string>, rested: Map<string, Rested>, onPrivate: () => void, call: ToolInvoke, toolSignal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }> {
     const signal = AbortSignal.any([handoff.signal, toolSignal]);
     try {
       switch (call.operation) {
@@ -331,10 +428,11 @@ export class Program implements Driver {
         case "read": {
           const parsed = toolDefs.read.input.check(call.input, "input");
           const op = this.#operations.get(parsed.operation);
-          if (!op || op.does !== "read" || op.agent === "never") {
+          if (!op || op.agent === "never" || !isSideEffectFreeRead(op)) {
             return { text: JSON.stringify({ error: "not-allowed", message: "Operation is not a readable agent operation." }), isError: true };
           }
           const { out } = await handoff.as.call(op, parsed.input, { signal });
+          await this.#rests(parsed.input, out, rested, onPrivate);
           return { text: JSON.stringify(out ?? null), isError: false };
         }
         case "change": {
