@@ -8,9 +8,8 @@ import type { OrbitAppSession } from "./app.ts";
 import { call, git, twoDevices, waitFor, write } from "./git-devices.ts";
 import { Hand, pastFirstPage } from "./hand.ts";
 
-export const appParts = ["both", "sync", "git", "neither"] as const;
-const { part } = appCheckArgs(appParts);
-const native = part === "sync" || part === "both", backup = part === "both", carries = part === "git";
+export const appParts = ["sync-and-backup", "git", "neither"] as const;
+type Mode = "both" | "sync" | "git" | "neither";
 const plan = "Plan.md", draft = "Draft.md", moved = "Route.md", gone = "Cancelled.md";
 const original = "# Plan\n\nTake the train.\n\nTravel on Friday.\n";
 const route = "# Route\n\nMeet outside the station.\n", edited = route + "\nBring a map.\n";
@@ -28,11 +27,14 @@ async function connect(device: OrbitAppSession) {
     await previous.running.orbit.still();
     await plugins.disablePlugin("orbit");
     await previous.close();
-    type Version = { path: string; uid: number; ts: number; text: string };
+    type Version = { path: string; uid: number; ts: number; text: string; relatedpath: string | null };
     const versions: Version[] = syncFixture.versions = [];
-    syncFixture.instance.getHistory = async (path: string) => ({
-      items: versions.filter(entry => entry.path === path).reverse(), more: false,
-    });
+    syncFixture.instance.getHistory = async (path: string, last: number | null) => {
+      const items = versions.filter(entry => entry.path === path && (last === null || entry.uid < last)).reverse();
+      const move = items.find(entry => entry.relatedpath);
+      if (move) items.push(...versions.filter(entry => entry.path === move.relatedpath && entry.uid < move.uid).reverse());
+      return { items, more: false };
+    };
     syncFixture.instance.getContentForVersion = async (uid: number) => {
       const entry = versions.find(version => version.uid === uid);
       return entry ? new TextEncoder().encode(entry.text) : null;
@@ -127,13 +129,33 @@ async function history(device: OrbitAppSession, branch: string, ownText: string,
     texts.add((await call(device, "history.get-version", { path: plan, version: id })).text);
   }
   for (const words of [original, ownText, merged]) assert.ok(texts.has(words), branch + " missing " + words);
-  const prior = await call(device, "history.list-versions", { path: moved, from: ["obsidian-sync"] });
-  const base = prior.versions.filter((entry: { path: string }) => entry.path === draft);
-  assert.equal(base.length, 1, JSON.stringify(prior));
-  assert.equal((await call(device, "history.get-version", { path: moved, version: base[0].id })).text, route);
 }
 
-async function syncPage(device: OrbitAppSession, branch?: string) {
+async function movedNote(device: OrbitAppSession, file: string) {
+  const versions = async (path: string) => (await call(device, "history.list-versions", { path, from: ["obsidian-sync"] })).versions
+    .map(({ id, path }: { id: string; path: string }) => ({ id, path }));
+  const before = await versions(moved), old = await versions(draft);
+  assert.deepEqual(before, old.slice(1));
+  assert.deepEqual(old.map((item: { path: string }) => item.path), [draft, draft, draft]);
+  assert.equal(new Set(old.map((item: { id: string }) => item.id)).size, 3);
+  for (const version of before) assert.equal((await call(device, "history.get-version", { path: moved, version: version.id })).text, route);
+  assert.equal((await call(device, "history.get-version", { path: draft, version: old[0].id })).text, edited);
+  const { entries } = await call(device, "sync.list-conflicts");
+  assert.equal(entries.length, 1, JSON.stringify(entries));
+  const { conflict, path, kind, state } = entries[0];
+  assert.deepEqual([path, kind, state], [moved, "text", "open"]);
+  const { issue, current } = await call(device, "sync.read-conflict", { conflict });
+  assert.deepEqual([issue.file, issue.base, current], [file, null, route]);
+  const copies = [issue.first, issue.second].map(side => [side.copy.path, side.words]).sort();
+  assert.deepEqual(copies, [route, edited].map(text => ["Route (conflict " + sha256Hex(text).slice(0, 12) + ").md", text]).sort());
+  const names = (await readdir(device.vault)).filter(name => name.endsWith(".md")).sort();
+  const files = Object.fromEntries(await Promise.all(names.map(async name => [name, await read(device, name)])));
+  assert.deepEqual(files, { [plan]: files[plan], [draft]: edited, [moved]: route, ...Object.fromEntries(copies) });
+  return { conflict, result: { path, kind, state, copies, files } };
+}
+
+async function syncPage(device: OrbitAppSession, part: Mode, branch?: string) {
+  const native = part === "sync" || part === "both", backup = part === "both", carries = part === "git";
   const by = native ? ["obsidian-sync"] : carries ? ["git"] : [];
   assert.deepEqual((await call(device, "sync.status")).by, by);
   await call(device, "sync.open");
@@ -144,18 +166,20 @@ async function syncPage(device: OrbitAppSession, branch?: string) {
     return page?.includes(line) && (!branch || page.includes("Last backup to " + branch + ":"));
   }, line, branch);
   const page = await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText);
-  assert.equal(page.includes("Review 1 conflict"), carries);
+  assert.equal(page.includes("Review 1 conflict"), native || carries);
   assert.equal(page.includes("Sync now"), carries);
   assert.equal(page.includes("Back up now"), backup);
 }
 
-await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
+async function scenario(part: Mode, ann: OrbitAppSession, ben: OrbitAppSession, tmp: string, server: string) {
+  const native = part === "sync" || part === "both", backup = part === "both", carries = part === "git";
   const devices = [ann, ben], until = waitFor(devices);
   const sync = (device: OrbitAppSession) => until(device.name + " completes a Git round", async () =>
     (await call(device, "sync.now")).phase === "settled");
   if (native) {
     await Promise.all(devices.map(connect));
     for (const [name, text] of Object.entries(seed)) await publish(devices, name, text, "seed");
+    await publish(devices, draft, route, ann.name);
   }
   if (carries) {
     for (const device of devices) {
@@ -216,6 +240,8 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
     await publish(devices, draft, await read(ben, draft), ben.name);
     await publish(devices, gone, null, ann.name);
     await records(devices, ann);
+    for (const device of devices) await until(device.name + " sees the moved note conflict", async () =>
+      (await call(device, "sync.list-conflicts")).entries.length > 0);
   }
   if (carries) {
     await sync(ben);
@@ -236,7 +262,7 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
   for (const device of devices) {
     const separate = part === "neither", alone = separate && device === ben;
     const expectedPath = alone ? draft : moved;
-    const expectedWords = carries || separate && device === ann ? route : edited;
+    const expectedWords = alone ? edited : route;
     await until(device.name + " keeps the right route", async () => device.host.eval(async (name: string, words: string) => {
       const { vault } = (window as any).app, file = vault.getFileByPath(name);
       return !!file && await vault.read(file) === words;
@@ -246,20 +272,22 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
     else await assert.rejects(read(device, gone), { code: "ENOENT" });
     const comments = (await call(device, "comment.list")).threads;
     assert.deepEqual(comments.map((row: { thread: string; comments: number }) => [row.thread, row.comments]), alone ? [] : [[thread, 1]]);
-    if (!alone) assert.equal((await call(device, "document.get-key", { file })).path, moved);
+    if (!alone) {
+      assert.equal(comments[0].on, file);
+      assert.equal((await call(device, "document.get-key", { file })).path, moved);
+    }
     const before = saved.get(device);
     if (before) {
       assert.equal(await backUp(device, server), before.branch);
       assert.equal(await read(device, plan), both);
-      assert.equal(await read(device, moved), edited);
+      assert.equal(await read(device, moved), route);
       await assert.rejects(read(device, gone), { code: "ENOENT" });
-      assert.equal(await git(server, "show", before.branch + ":" + moved), edited.trim());
+      assert.equal(await git(server, "show", before.branch + ":" + moved), route.trim());
+      assert.equal(await git(server, "show", before.branch + ":" + draft), edited.trim());
       assert.deepEqual(await checkout(device), before.user);
       await history(device, before.branch, device === ann ? a : b, both);
-      assert.equal((await call(device, "sync.status")).conflicts, 0);
-      assert.deepEqual((await readdir(device.vault)).filter(name => /conflict/i.test(name)), []);
     }
-    await syncPage(device, before?.branch);
+    await syncPage(device, part, before?.branch);
     assert.deepEqual(device.host.consoleErrors.filter((line: string) => /orbit/i.test(line)), []);
   }
   if (backup) {
@@ -268,4 +296,15 @@ await twoDevices(seed, backup || carries, async (ann, ben, tmp, server) => {
     assert.equal(await git(server, "rev-parse", "main"), saved.get(ann)!.user.head);
   }
   console.log(part + ": offline paragraph edits, move and edit, deletion, comment and per-device Sync page passed.");
-});
+  if (!native) return;
+  const left = await movedNote(ann, file), right = await movedNote(ben, file);
+  assert.deepEqual(left, right);
+  return left.result;
+}
+
+const run = (mode: Mode) => twoDevices(seed, mode === "both" || mode === "git", (...args) => scenario(mode, ...args));
+const { part } = appCheckArgs([...appParts, "sync", "both"] as const);
+if (part === "sync-and-backup") {
+  const withoutGit = await run("sync");
+  assert.deepEqual(await run("both"), withoutGit, "backup must not replay edits or add conflict copies");
+} else await run(part);

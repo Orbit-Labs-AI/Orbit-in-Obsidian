@@ -35,13 +35,13 @@ export function waitFor(apps: readonly OrbitAppSession[]) {
   };
 }
 
-export async function twoDevices(
+export async function twoDevices<T>(
   files: Record<string, string>,
   withGit: boolean,
-  check: (ann: OrbitAppSession, ben: OrbitAppSession, tmp: string, server: string) => Promise<void>,
+  check: (ann: OrbitAppSession, ben: OrbitAppSession, tmp: string, server: string) => Promise<T>,
 ) {
   const tmp = await mkdtemp(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-two-")), server = join(tmp, "server.git"), seed = join(tmp, "seed");
-  const apps: OrbitAppSession[] = [];
+  const apps: OrbitAppSession[] = [], errors: unknown[] = [];
   try {
     if (withGit) {
       await git(tmp, "init", "-q", "--bare", "-b", "main", server);
@@ -71,13 +71,18 @@ export async function twoDevices(
     const [ann, ben] = await Promise.allSettled([open("Ann"), open("Ben")]);
     if (ann.status === "rejected") throw ann.reason;
     if (ben.status === "rejected") throw ben.reason;
-    await check(ann.value, ben.value, tmp, server);
+    return await check(ann.value, ben.value, tmp, server);
+  } catch (error) {
+    errors.push(error);
+    throw error;
   } finally {
-    const ends = await Promise.allSettled(apps.map(app => app.close()));
-    await rm(tmp, { recursive: true, force: true });
-    for (const end of ends) {
-      if (end.status === "rejected") throw end.reason;
-      assert.ok(end.value.dirGone && end.value.allPidsGone);
-    }
+    const ends = await Promise.allSettled(apps.map(async app => {
+      const end = await app.close();
+      assert.ok(end.dirGone && end.allPidsGone, app.name + " did not close cleanly");
+    }));
+    for (const end of ends) if (end.status === "rejected") errors.push(end.reason);
+    try { await rm(tmp, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+    if (errors.length > 1) throw new AggregateError(errors, "Device check and cleanup failures", { cause: errors[0] });
+    if (errors.length) throw errors[0];
   }
 }
