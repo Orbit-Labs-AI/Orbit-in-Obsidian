@@ -511,20 +511,26 @@ test("inbox.agent-list lets an agent read waiting entries with metadata, search,
   assert.equal((await me(listWaiting, { search: "tariffs" })).entries[0]!.read, false);
 });
 
-test("inbox.badge counts only actionable waiting entries and updates live as items settle", { tags: ["inbox.badge"] }, async () => {
+test("inbox.badge counts every row in the waiting list and updates live as items settle", { tags: ["inbox.badge"] }, async () => {
   const { world, me, agent, finish, orbit } = await alone();
   const dueSoon = new Date(world.now + 2 * 24 * HOUR).toISOString().slice(0, 10) as Day;
   const { tasks: [soonTask] } = await me(createTask, { title: "Soon due only", due: dueSoon });
   const { tasks: [submitted] } = await me(createTask, { title: "Needs acceptance", due: null });
   await agent(submitTask, { tasks: [submitted!], report: "Ready" }, { expect: orbit.me.get(tasks, submitted!)!.$.revision });
 
-  const listed = (await me(listWaiting, {})).entries;
-  assert.ok(listed.some(e => e.item === soonTask && e.kind === "due"));
-  assert.ok(listed.some(e => e.item === submitted && e.kind === "accept"));
-  assert.equal((await me(countWaiting, {})).count, 1, "due-only tasks stay in the list without inflating actionable badge count");
+  const listed = await me(listWaiting, {});
+  assert.ok(listed.entries.some(e => e.item === soonTask && e.kind === "due"));
+  assert.ok(listed.entries.some(e => e.item === submitted && e.kind === "accept"));
+  assert.equal(listed.counts.waiting, listed.entries.length);
+  assert.equal((await me(countWaiting, {})).count, 2, "every row in 等你处理 counts, including tasks due soon");
 
   await finish(submitted!);
+  assert.equal((await me(countWaiting, {})).count, 1);
+  assert.equal((await me(listWaiting, {})).counts.waiting, 1);
+
+  await finish(soonTask!);
   assert.equal((await me(countWaiting, {})).count, 0);
+  assert.equal((await me(listWaiting, {})).counts.waiting, 0);
 });
 
 test("inbox.snooze puts an entry off across devices and resurfaces it unread when the snooze time arrives", { tags: ["inbox.snooze"] }, async () => {

@@ -1,3 +1,5 @@
+// Touch checks in the real Obsidian: node test/e2e/touch.app.check.ts [phone|tablet|split] [folder for pictures]
+import { appCheckArgs } from "../kit/app-parts.ts";
 import { board } from "../modules/board/touch.ts";
 import { comment } from "../modules/comment/touch.ts";
 import { settings } from "../modules/config/touch.ts";
@@ -8,9 +10,8 @@ import { openOrbitApp } from "./app.ts";
 import { walk } from "./hand.ts";
 import { Touch, type TouchStep } from "./touch.ts";
 
-const appParts = ["phone", "tablet", "split"] as const;
-const part = appParts.find(name => name === (process.argv[2] ?? "phone"));
-if (!part) throw new Error("Choose " + appParts.join(", "));
+export const appParts = ["phone", "tablet", "split"] as const;
+const { part } = appCheckArgs(appParts);
 
 const steps: TouchStep[] = [
   task, board, comment, settings,

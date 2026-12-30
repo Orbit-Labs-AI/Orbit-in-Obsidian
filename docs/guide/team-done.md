@@ -12,7 +12,7 @@ To catch up on a project, select it under **Where**. Under **Who did it**, pick 
 
 ## Read the team's numbers
 
-In [statistics](numbers.md), open **Whose figures**. Choose **Everyone** for the team or **Me** for your own figures. If you turn off **Include my writing in team stats**, your later writing no longer counts towards the team total. Orbit keeps writing counts private until the team’s private folder setting is settled.
+In [statistics](numbers.md), open **Whose figures**. Choose **Everyone** for the team or **Me** for your own figures. If you turn off **Include my writing in team stats**, the word counts already in the team totals are withdrawn, and those not sent yet stay with you; your own view keeps them all. Turning it on again counts only what you write afterwards. Orbit keeps writing counts private until the team’s private folder setting is settled.
 
 A question raised, a decision made and a vote cast count separately. A changed vote counts once on the latest date. A withdrawn vote no longer counts.
 

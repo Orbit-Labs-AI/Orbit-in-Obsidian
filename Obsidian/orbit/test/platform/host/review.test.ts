@@ -1065,20 +1065,114 @@ test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["tra
   await orbit.close();
 });
 
-test("on a phone beside installed old plugins, Orbit shows a notice; on desktop it stays quiet", { tags: ["transfer.plugin-takeover"] }, async t => {
+test("beside installed old plugins, Orbit asleep at start says so with a notice on a computer as well as on a phone", { tags: ["transfer.plugin-takeover"] }, async t => {
   profile(t);
   const adapter = obsidian();
   await adapter.write(".obsidian/community-plugins.json", '["orbit","orbit-board"]');
   const manifests = { "orbit-board": { name: "Orbit Board", version: "0.1.0" } };
-  const desktop = await plugin(t, adapter, undefined, manifests, false);
-  await desktop.orbit.onload();
-  await desktop.orbit.ready;
-  assert.equal(desktop.messages.length, 0);
-  const mobile = await plugin(t, adapter, undefined, manifests, true);
-  await mobile.orbit.onload();
-  await mobile.orbit.ready;
-  assert.equal(mobile.messages.length, 1);
-  assert.match(String(mobile.messages[0]!.message), /Orbit is asleep/);
+  for (const isMobile of [false, true]) {
+    const { orbit, messages, app } = await plugin(t, adapter, undefined, manifests, isMobile);
+    (app as unknown as { plugins: { enabledPlugins: Set<string> } }).plugins.enabledPlugins.add("orbit-board");
+    await orbit.onload();
+    await orbit.ready;
+    assert.equal(orbit.running, undefined, "the old plugins are switched on, so Orbit sleeps");
+    assert.ok(messages.length >= 1, (isMobile ? "phone" : "computer") + " says Orbit is asleep");
+    assert.match(String(messages[0]!.message), /Orbit is asleep\. Check the switch/);
+    const actions = document.querySelector(".orbit-toast-actions")?.textContent ?? "";
+    assert.match(actions, /Check/);
+    assert.doesNotMatch(actions, /Start Orbit|Start again/);
+  }
+});
+
+test("switching an old plugin on while Orbit runs says Check the switch on a phone and a computer", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  const adapter = obsidian();
+  await adapter.write(".obsidian/community-plugins.json", '["orbit"]');
+  const manifests = { "orbit-board": { name: "Orbit Board", version: "0.1.0" } };
+  for (const isMobile of [false, true]) {
+    const { orbit, messages, app } = await plugin(t, adapter, undefined, manifests, isMobile);
+    (orbit as unknown as { transferSupport: { carrierRunning?: () => boolean } }).transferSupport.carrierRunning = () => true;
+    await orbit.onload();
+    await orbit.ready;
+    assert.ok(orbit.running);
+    const plugins = (app as unknown as { plugins: { enabledPlugins: Set<string>; loadPlugin(id: string): Promise<void> } }).plugins;
+    await plugins.loadPlugin("orbit-board");
+    assert.equal(orbit.running, undefined, "the old plugin is switched on, so Orbit sleeps");
+    assert.equal(plugins.enabledPlugins.has("orbit-board"), false, "enabledPlugins is not updated yet");
+    assert.ok(messages.some(n => /Orbit is asleep\. Check the switch/.test(String(n.message))), (isMobile ? "phone" : "computer") + ": " + JSON.stringify(messages.map(n => String(n.message))));
+    const actions = [...document.querySelectorAll(".orbit-toast-actions")].map(one => one.textContent);
+    assert.ok(actions.some(one => /Check/.test(one ?? "")), "actions: " + JSON.stringify({ actions, messages: messages.map(n => String(n.message)), html: document.body?.innerHTML?.slice(-900) }));
+    assert.ok(!actions.some(one => /Reload Obsidian|Start Orbit/.test(one ?? "")));
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+});
+
+test("with old plugins installed and a list that cannot be read, Orbit sleeps with a lasting Reload Obsidian notice", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  const adapter = obsidian();
+  await adapter.write(".obsidian/community-plugins.json", "{");
+  const manifests = { "orbit-board": { name: "Orbit Board", version: "0.1.0" } };
+  const { orbit, messages } = await plugin(t, adapter, undefined, manifests, true);
+  const logged = t.mock.method(console, "error", () => {});
+  await orbit.onload();
+  await orbit.ready;
+  assert.equal(orbit.running, undefined);
+  assert.equal(logged.mock.calls.length, 1, "the read failure is reported once");
+  assert.match(String(messages[0]!.message), /Orbit is asleep\. Reload Obsidian/);
+  const actions = document.querySelector(".orbit-toast-actions")?.textContent ?? "";
+  assert.match(actions, /Reload Obsidian/);
+  assert.doesNotMatch(actions, /Start Orbit/);
+});
+
+test("a start that ends before a restart is set offers Start again that reloads Obsidian", async t => {
+  profile(t);
+  const adapter = obsidian(), { orbit, messages, app } = await plugin(t, adapter);
+  const plugins = (app as unknown as { plugins: object }).plugins;
+  Object.defineProperty(plugins, "loadPlugin", { configurable: true, set() { throw new Error("plugin manager unavailable"); } });
+  let reloads = 0;
+  Object.defineProperty(window.location, "reload", { configurable: true, value: () => { reloads++; } });
+  const logged = t.mock.method(console, "error", () => {});
+  await orbit.onload();
+  await orbit.ready;
+  await Promise.resolve();
+  assert.equal(orbit.running, undefined);
+  assert.ok(logged.mock.calls.some(c => c.arguments.some(arg => /Orbit did not start/.test(String(arg)))), "the reason goes to the console");
+  const actions = () => document.querySelector(".orbit-toast-actions")?.textContent ?? "";
+  assert.match(actions(), /Start again/, "the notice offers Start again: " + actions());
+  const button = document.querySelector(".orbit-toast-actions button");
+  assert.ok(button, "the notice offers Start again: " + (document.querySelector(".orbit-toast-actions")?.textContent ?? ""));
+  button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(reloads, 1);
+});
+
+test("with no old plugin installed, a missing, empty or half-written plugin list leaves Orbit running", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  for (const raw of [undefined, "", "{", "[]"] as const) {
+    const adapter = obsidian();
+    if (raw !== undefined) await adapter.write(".obsidian/community-plugins.json", raw);
+    const { orbit } = await plugin(t, adapter);
+    await orbit.onload();
+    await orbit.ready;
+    assert.ok(orbit.running, "runs with community-plugins.json = " + JSON.stringify(raw));
+    await orbit.close();
+  }
+});
+
+test("a start that ends without Orbit running says so and offers to start again", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  const adapter = obsidian(), { orbit, messages } = await plugin(t, adapter);
+  const logged = t.mock.method(console, "error", () => {});
+  await orbit.onload();
+  await orbit.ready;
+  assert.ok(orbit.running);
+  await assert.rejects(orbit.changePerson({ kind: "existing", id: "missing" }), /Unknown person on this device/);
+  await orbit.ready;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(orbit.running, undefined);
+  assert.ok(messages.some(n => /Orbit did not start/.test(String(n.message))), "the notice says Orbit did not start");
+  assert.ok(logged.mock.calls.some(call => call.arguments.some(arg => /Orbit did not start/.test(String(arg)))), "the reason goes to the console");
+  assert.match(document.querySelector(".orbit-toast-actions")?.textContent ?? "", /Start again/);
 });
 
 test("an arriving old list stops Orbit and tells the user neither version runs until reload, while a transient corrupt list does nothing", { tags: ["transfer.plugin-takeover"] }, async t => {
@@ -1410,5 +1504,153 @@ test("OrbitPlugin restarts and person switches do not accumulate active.register
   } finally {
     pluginProto.register = origRegister;
     await instance.close();
+  }
+});
+
+async function startWithLeave(t: TestContext, leave: () => Promise<void>) {
+  profile(t);
+  const adapter = obsidian();
+  const { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock }), notices: string[] = [];
+  t.after(() => sync.dispose());
+  let restarts = 0, failed = 0, hung: boolean | undefined;
+  const session = start(app, [], {}, words => notices.push(words.en), {
+    version: "0.1.0-dev.24", language: () => "en", sync, clock,
+    device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
+    restart: () => { restarts++; }, leave, leaveFailed: (wasHung?: boolean) => { failed++; hung = wasHung; },
+  });
+  const running = await session.ready;
+  return { session, running, clock, notices, counts: () => ({ restarts, failed, hung }) };
+}
+test("a leaving that fails during a person change calls leaveFailed so Orbit can settle or start again", { tags: ["transfer.plugin-takeover"] }, async t => {
+  const { session, running, counts } = await startWithLeave(t, async () => { throw new Error("leaving failed"); });
+  try {
+    await assert.rejects(running.changePerson({ kind: "signIn", name: "alice" }), /leaving failed/);
+    assert.equal(counts().failed, 1, "leaveFailed was called: " + JSON.stringify(counts()));
+    assert.equal(counts().hung, false);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a leaving that hangs after the window left settles the change and reports the limit", { tags: ["transfer.plugin-takeover"] }, async t => {
+  const { session, running, clock, notices, counts } = await startWithLeave(t, async () => {});
+  const realClose = Orbit.prototype.close;
+  let hangs = true;
+  Orbit.prototype.close = function (this: Orbit) {
+    if (hangs) return new Promise(() => {});
+    return realClose.call(this);
+  };
+  try {
+    const changing = running.changePerson({ kind: "signIn", name: "alice" })
+      .then(() => "settled", error => "rejected:" + String(error));
+    await clock.advance(10_000);
+    const outcome = await within(2_000, changing);
+    assert.equal(outcome, "done", "person change settled after the leaving limit: " + JSON.stringify(counts()));
+    assert.equal(counts().failed, 1, "leaveFailed was called: " + JSON.stringify(counts()));
+    assert.equal(counts().hung, true);
+    assert.equal(counts().restarts, 0);
+    assert.deepEqual(notices, []);
+  } finally {
+    hangs = false;
+    Orbit.prototype.close = realClose;
+    const closing = session.close();
+    await clock.advance(6_000);
+    await closing;
+  }
+});
+
+test("a hung close during a person change leaves one lasting notice whose Start again reloads Obsidian", { tags: ["transfer.plugin-takeover"] }, async t => {
+  const realTimer = setTimeout;
+  profile(t);
+  const adapter = obsidian(), { orbit, messages } = await plugin(t, adapter);
+  const realOpen = Orbit.open;
+  let opens = 0;
+  (Orbit as unknown as { open: typeof Orbit.open }).open = (...args) => { opens++; return realOpen(...args); };
+  const realClose = Orbit.prototype.close;
+  let hangs = true;
+  Orbit.prototype.close = function (this: Orbit) {
+    if (hangs) return new Promise(() => {});
+    return realClose.call(this);
+  };
+  let reloads = 0;
+  Object.defineProperty(window.location, "reload", { configurable: true, value: () => { reloads++; } });
+  const logged = t.mock.method(console, "error", () => {});
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.ok(orbit.running);
+    assert.equal(opens, 1);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const changing = orbit.changePerson({ kind: "signIn", name: "alice" }).then(() => "settled", error => "rejected:" + String(error));
+    await new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 99; i++) { t.mock.timers.tick(100); await new Promise(resolve => setImmediate(resolve)); }
+    t.mock.timers.tick(200);
+    t.mock.timers.reset();
+    const outcome = await Promise.race([changing, new Promise<string>(resolve => realTimer(() => resolve("pending"), 2_000))]);
+    assert.match(outcome, /rejected:.*leaving did not finish in time/, "the change settled after the limit");
+    await new Promise(resolve => realTimer(resolve, 20));
+    assert.equal(opens, 1, "no second Orbit was opened");
+    assert.equal(orbit.running, undefined);
+    const cards = [...document.querySelectorAll(".orbit-toast-card")];
+    assert.equal(cards.length, 1, "exactly one notice: " + JSON.stringify({ msgs: messages.map(n => String(n.message)), logged: logged.mock.calls.map(c => c.arguments.map(String)) }));
+    assert.ok(cards[0]!.hasAttribute("data-lasting"), "the notice is lasting");
+    assert.match(cards[0]!.textContent ?? "", /Orbit did not start/);
+    const button = [...cards[0]!.querySelectorAll(".orbit-toast-actions button")].find(one => /Start again/.test(one.textContent ?? ""));
+    assert.ok(button, "Start again is offered: " + (cards[0]!.textContent ?? ""));
+    button!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloads, 1, "the button reloads Obsidian");
+  } finally {
+    hangs = false;
+    Orbit.prototype.close = realClose;
+    (Orbit as unknown as { open: typeof Orbit.open }).open = realOpen;
+    await orbit.close();
+  }
+});
+
+test("a restart while the earlier window still closes waits the same limit and fails with a plain reason, opening no second Orbit", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  const adapter = obsidian(), { app } = await plugin(t, adapter);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const clock = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock }), notices: string[] = [];
+  t.after(() => sync.dispose());
+  const options = {
+    version: "0.1.0-dev.24", language: () => "en" as const, sync, clock,
+    device: { platform: "phone" as const, form: "phone" as const, system: "ios" as const, macKeys: true },
+    restart: () => {}, leave: async () => {}, leaveFailed: () => {},
+  };
+  const realOpen = Orbit.open;
+  let opens = 0;
+  (Orbit as unknown as { open: typeof Orbit.open }).open = (...args) => { opens++; return realOpen(...args); };
+  const realClose = Orbit.prototype.close;
+  let hangs = true;
+  Orbit.prototype.close = function (this: Orbit) {
+    if (hangs) return new Promise(() => {});
+    return realClose.call(this);
+  };
+  try {
+    const first = start(app, [], {}, words => notices.push(words.en), options);
+    await first.ready;
+    assert.equal(opens, 1);
+    const closing = first.close();
+    await clock.advance(5_000);
+    await closing;
+    const second = start(app, [], {}, words => notices.push(words.en), options);
+    const outcome = second.ready.then(() => "ready", error => "rejected:" + String(error));
+    await clock.advance(10_000);
+    assert.match(await within(2_000, outcome), /done/);
+    assert.match(await outcome, /rejected:Error: The earlier Orbit window did not finish closing/);
+    assert.equal(opens, 1, "no second Orbit beside the half closed one");
+    assert.deepEqual(notices, []);
+  } finally {
+    hangs = false;
+    Orbit.prototype.close = realClose;
+    (Orbit as unknown as { open: typeof Orbit.open }).open = realOpen;
   }
 });

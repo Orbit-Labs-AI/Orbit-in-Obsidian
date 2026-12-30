@@ -13,7 +13,7 @@ Refusal codes declared by the kernel and by module operations.
 | `cancelled` | The request was cancelled before it started or while it was running. | 0 |
 | `changed` | The record or the selected version has changed since you reviewed it. | 40 |
 | `conflict` | Choose between the competing values before approving this record. | 2 |
-| `erased` | This record was permanently erased and cannot be restored. | 1 |
+| `erased` | This record was erased for good and cannot be restored. | 1 |
 | `failed` | Orbit could not save this private file. | 4 |
 | `forbidden` | rights cannot be checked | 0 |
 | `full` | There is not enough storage space on this device to save this file. Free space and try again. | 2 |

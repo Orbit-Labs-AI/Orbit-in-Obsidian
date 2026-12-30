@@ -24,5 +24,5 @@ If a log is damaged, Orbit reports it, keeps the original and copies the log whe
 ## Interface
 
 - Contributes `store.state` on the Maintenance settings page and opens the `store.diagnostics` dialog using design-system components only.
-- Contributes `store.erase-menu` as the last entry apart from Delete in the More menu of every erasable item, and before Delete on a chat row; it is offered only when the record kind can be erased and the person may erase it, and never to an agent.
+- Contributes `store.erase-menu` as the last entry apart from Delete in the More menu of every item that can be erased for good, and before Delete on a chat row; it is offered only when the record kind can be erased for good and the person may erase it, and never to an agent.
 - Shows one line from `store.erase-status` on the store page while another device has not followed an erasure, naming the device, the kind of log and since when.

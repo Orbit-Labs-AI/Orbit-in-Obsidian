@@ -5,7 +5,7 @@ import { Refusal, type Draw, type Stay } from "../../kernel/index.ts";
 import { linesOf, read, type Knows } from "../../shared/block/read.ts";
 import { quoted } from "../../shared/block/values.ts";
 import { repaired } from "../../shared/block/write.ts";
-import { Advanced, Button, h, mount, pair, Segmented, state, TextField, toast, type Child, type Words } from "../../ui/index.ts";
+import { Advanced, Button, h, mount, pair, Segmented, state, TextField, toast, WritingField, type Child, type Words } from "../../ui/index.ts";
 
 export function revise(source: string, knows: Knows, title: string, changed: Readonly<Record<string, string>>) {
   const before = read(source, knows);
@@ -72,15 +72,19 @@ export function editor(knows: () => Promise<Knows>, undo: () => Stay): Draw {
       }
     };
     const view = mount(host, screen.el, () => {
-      const main: Child[] = [h(TextField, { label: ["标题", "Title"], value: title })], extra: Child[] = [];
+      const main: Child[] = [h(WritingField, { label: ["标题", "Title"], value: title, lines: "one", path: target.file })], extra: Child[] = [];
       for (const { id, line, initial, value } of fields) {
         const label = pair(line.words), choices = line.takes.name === "choice" ? line.takes.options : undefined;
+        const prose = line.takes.name === "text" && id !== "search" && id !== "under";
+        const lines: "one" | "some" = Number(line.takes.schema["maxLength"] ?? 0) > 500 ? "some" : "one";
         const control = choices && choices.length <= 4
           ? h(Segmented, { key: id, label, value, options: [
             ...(!line.needed ? [{ id: "", label: ["自动", "Auto"] as Words }] : []),
             ...choices.map(item => ({ id: item.id, label: item.words ? pair(item.words) : [item.id, item.id] as Words })),
           ] })
-          : h(TextField, { key: id, label, value, placeholder: pair(line.without ?? line.takes.says) });
+          : prose
+            ? h(WritingField, { key: id, label, value, lines, placeholder: pair(line.without ?? line.takes.says), path: target.file })
+            : h(TextField, { key: id, label, value, placeholder: pair(line.without ?? line.takes.says) });
         (line.needed || initial || id === "as" ? main : extra).push(control);
       }
       return [...main, extra.length ? h(Advanced, { place: `genui.edit.${block.kind?.name}`, holds: ["更多选项", "More options"] }, extra) : null,

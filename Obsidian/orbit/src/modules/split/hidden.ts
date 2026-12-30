@@ -33,12 +33,18 @@ export function protectedPath(path: string, configDir?: string): boolean {
 
 export type HiddenDecision =
   | { readonly shown: true; readonly by: "shown" }
-  | { readonly shown: false; readonly by: "unsafe" | "protected" | "off" }
+  | { readonly shown: false; readonly by: "unsafe" | "protected" | "off" | "records" }
   | { readonly shown: false; readonly by: "line"; readonly rule: CompiledRule };
 
-export function hiddenVisibility(path: string, rules: CompiledRuleSet, configDir?: string, showAll = false): HiddenDecision {
+export interface RecordFolder {
+  readonly isRoot: (path: string) => boolean;
+  readonly show: boolean;
+}
+
+export function hiddenVisibility(path: string, rules: CompiledRuleSet, configDir?: string, showAll = false, records?: RecordFolder): HiddenDecision {
   if (!safeVaultPath(path)) return { shown: false, by: "unsafe" };
   if (protectedPath(path, configDir)) return { shown: false, by: "protected" };
+  if (records?.isRoot(path) && !records.show) return { shown: false, by: "records" };
   const parts = path.split("/");
   const firstDot = parts.findIndex(name => name.startsWith("."));
   if (firstDot < 0) return { shown: true, by: "shown" };
@@ -92,19 +98,22 @@ export function visibilityOf(
   kind: AgentItemKind | null,
   pane: PaneId,
   input: {
-    hiddenExtensions: ReadonlySet<string>; desktop: boolean; showHidden: boolean;
-    hiddenRules: CompiledRuleSet; configDir: string; reveals: ReadonlySet<string>; hasAgentPane: boolean;
+    hiddenExtensions: ReadonlySet<string>; desktop: boolean; showHidden: boolean; showRecords: boolean;
+    isStoreRoot: (path: string) => boolean; hiddenRules: CompiledRuleSet; configDir: string;
+    reveals: ReadonlySet<string>; hasAgentPane: boolean;
   },
 ): { readonly visible: boolean; readonly hiddenBy: HiddenBy } {
   if (!folder && hasHiddenExtension(path, input.hiddenExtensions)) {
     return { visible: false, hiddenBy: "extension" };
   }
-  if (isHiddenPath(path)) {
-    if (!input.desktop) return { visible: false, hiddenBy: "dot-off" };
-    const vis = hiddenVisibility(path, input.hiddenRules, input.configDir, input.showHidden);
+  const records: RecordFolder = { isRoot: input.isStoreRoot, show: input.showRecords };
+  if (isHiddenPath(path) || records.isRoot(path)) {
+    if (isHiddenPath(path) && !input.desktop) return { visible: false, hiddenBy: "dot-off" };
+    const vis = hiddenVisibility(path, input.hiddenRules, input.configDir, input.showHidden, records);
     if (!vis.shown) {
       if (vis.by === "protected" || vis.by === "unsafe") return { visible: false, hiddenBy: "dot-protected" };
       if (vis.by === "line") return { visible: false, hiddenBy: "dot-rule" };
+      if (vis.by === "records") return { visible: false, hiddenBy: "records-off" };
       return { visible: false, hiddenBy: "dot-off" };
     }
   }

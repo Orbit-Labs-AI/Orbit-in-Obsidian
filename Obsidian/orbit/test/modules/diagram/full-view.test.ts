@@ -216,16 +216,16 @@ describe("diagram full-view shared dialog", () => {
         if (await screen.run(() => "orbit" in window).catch(() => false)) break;
         await new Promise(done => setTimeout(done, 40));
       }
-      const measure = async (form: "phone" | "computer", width: number, height: number, strip = 0) => {
+      const measure = async (form: "phone" | "computer", width: number, height: number, strip = 0, barZ = 0) => {
         await screen.size(width, height, form === "phone");
         await screen.rest(80);
-        return screen.run(async (baseUrl: string, form: string, strip: number) => {
+        return screen.run(async (baseUrl: string, form: string, strip: number, barZ: number) => {
           const orbit = (window as unknown as { orbit: Record<string, any> }).orbit;
           document.querySelector(".mobile-toolbar")?.remove();
           if (strip > 0) {
             const bar = document.createElement("div");
             bar.className = "mobile-toolbar";
-            bar.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${strip}px`;
+            bar.style.cssText = `position:fixed;left:0;right:0;bottom:0;height:${strip}px${barZ > 0 ? `;z-index:${barZ}` : ""}`;
             document.body.append(bar);
           }
           Object.assign(orbit.host.hands, { value: { form, keyboard: form === "phone" ? "screen" : "keys" } });
@@ -254,7 +254,7 @@ describe("diagram full-view shared dialog", () => {
           document.querySelector(".mobile-toolbar")?.remove();
           await new Promise(done => setTimeout(done, 150));
           return box;
-        }, files.url, form, strip);
+        }, files.url, form, strip, barZ);
       };
 
       const inside = (box: { dialog: { top: number; bottom: number }; stage: { top: number; bottom: number; height: number }; bar: { left: number; right: number; top: number; bottom: number; height: number }; reach: boolean }, width: number, what: string) => {
@@ -275,8 +275,18 @@ describe("diagram full-view shared dialog", () => {
       inside(desk, 1100, "desktop");
 
       const side = await measure("phone", 667, 375, 44);
-      assert.deepEqual([side.page, side.short], [true, true], "a phone on its side above its toolbar has little room: the page turns short");
+      assert.deepEqual([side.page, side.short], [true, false], "a phone on its side covers a toolbar below the dialog and keeps the full height");
+      assert.ok(side.dialog.bottom >= 374, "phone on its side reaches over the covered toolbar " + JSON.stringify(side.dialog));
       inside(side, 667, "phone on its side");
+
+      const above = await measure("phone", 667, 375, 44, 999);
+      assert.deepEqual([above.page, above.short], [true, true], "a toolbar standing in front of the dialog leaves little room: the page turns short");
+      assert.ok(above.dialog.bottom <= 332, "phone on its side keeps clear of a front toolbar " + JSON.stringify(above.dialog));
+      inside(above, 667, "phone on its side above a front toolbar");
+
+      const small = await measure("phone", 568, 320, 44);
+      assert.deepEqual([small.page, small.short], [true, true], "a small phone on its side has little room: the page turns short");
+      inside(small, 568, "small phone on its side");
 
       const low = await measure("computer", 1100, 320);
       assert.equal(low.short, true, "a low window has little room: the dialog turns short");

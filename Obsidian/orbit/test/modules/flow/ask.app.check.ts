@@ -1,11 +1,12 @@
 // The first automation in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/flow/ask.app.check.ts [folder for pictures]
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 
-const [shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+const { shots } = appCheckArgs(), providers = new StandInProviders(), server = await providers.serve();
 const MODEL = "Gemini 4 Neon", WORDS = "Which of my notes belong to this?";
 const session = await openOrbitApp({ name: "automation", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "automation-"));
