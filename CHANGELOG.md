@@ -13,10 +13,16 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Changed
+
+- Swimlanes fold empty columns into strips. Board cards keep the day visible beside long names and show the parent on one line. A project table leaves out the project column unless you choose it.
+
 ### Fixed
 
+- After scanning text with many different characters, Orbit still counts a word with a curly apostrophe, such as “it’s”, as one word instead of two.
 - On phones, badge icons in Reading view no longer make the line taller.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
+- Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
 - Updating Orbit’s `.gitignore` rules now keeps the enabled plugin list local unless Git already tracks it.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
@@ -30,6 +36,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - An empty reference lookup moves the cursor to the search field and asks for a title or identifier.
 - Decision options show tables and lists beneath the first sentence instead of displaying Markdown punctuation.
 - Right after startup, new subtasks keep the parent task’s assignees and editors, and skipping a repeating task no longer triggers a false permission warning.
+- In a team, a deleted file, a chosen passage and a search result no longer present an unproven person as the author: the first two name nobody, and the search result carries the same quiet sign that tasks and comments already have.
 - Taking back an answer’s changes now skips edits you already undid in the task history instead of reporting that someone changed them later.
 - A PDF shows the title only once when the note starts with a matching top-level heading, and links to that heading still work.
 - If you undo an answer while Orbit is saving it, closing another pane of the same note no longer brings the answer back.
