@@ -404,7 +404,9 @@ export function plane<T>(props: PlaneProps<T>): Child {
     id: row => props.id(at(row)),
     name: row => props.name(at(row)),
     ...(props.sign ? { sign: row => props.sign!(at(row)) } : {}),
-    facts: props.facts.map(fact => ({ ...fact, draw: row => fact.draw(at(row)) })),
+    facts: props.facts.map(({ draw, below, ...fact }) => ({
+      ...fact, draw: row => draw(at(row)), ...below && { below: (row: Row) => below(at(row)) },
+    })),
     ...(props.onOpen ? { onOpen: (row, beside) => props.onOpen!(at(row), beside) } : {}),
     empty: props.empty,
     positions: props.positions,
