@@ -2,6 +2,39 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
 import { spansIn } from "../../../src/shared/markdown/inline.ts"
+import { HtmlTags, insideHtmlCode } from "../../../src/shared/markdown/html.ts"
+
+test("HTML code spans skip comments, quoted tag ends and self-closing tags, with offsets in the block", () => {
+  const text = '<!-- <code>skip --> <PRE title=">">one</pre > <code/> gap <code>two</code>'
+  const offset = 17
+  for (const grammar of ["links", "marks"] as const) {
+    const spans = new HtmlTags(text, grammar).codeSpans(offset)
+    assert.deepEqual(spans.map(s => text.slice(s.from - offset, s.to - offset)), ['<PRE title=">">one</pre >', "<code>two</code>"])
+    const covered = (word: string) => {
+      const from = offset + text.indexOf(word)
+      return insideHtmlCode({ from, to: from + word.length }, spans)
+    }
+    assert.deepEqual(["skip", "one", "gap", "two"].map(covered), [false, true, false, true])
+  }
+})
+
+test("Unicode case expansion before an HTML closer must not hide the next link", () => {
+  const text = "İ <code>x</code> [[kept]]"
+  for (const grammar of ["links", "marks"] as const) {
+    const spans = new HtmlTags(text, grammar).codeSpans(0)
+    assert.deepEqual(spans, [{ from: text.indexOf("<"), to: text.indexOf(" [[") }])
+    assert.equal(insideHtmlCode({ from: text.indexOf("[["), to: text.length }, spans), false)
+  }
+})
+
+test("link extraction treats colons as tag characters and form feed as whitespace; lifecycle marks do neither", () => {
+  const colon = "<code:demo>x</code>"
+  assert.deepEqual(new HtmlTags(colon, "links").codeSpans(0), [])
+  assert.deepEqual(new HtmlTags(colon, "marks").codeSpans(0), [{ from: 0, to: colon.length }])
+  const space = "<code>x</code\f>tail"
+  assert.deepEqual(new HtmlTags(space, "links").codeSpans(0), [{ from: 0, to: space.indexOf("tail") }])
+  assert.deepEqual(new HtmlTags(space, "marks").codeSpans(0), [{ from: 0, to: space.length }])
+})
 
 test("inline spans give exclusive end positions and distinguish code, formulas, comments, HTML and destinations", () => {
   const source = "\x60<b>\x60 $x<y$ %%hidden%% <i> ![bay](maps/(a).png)"

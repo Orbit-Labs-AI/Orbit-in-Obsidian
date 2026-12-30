@@ -23,23 +23,7 @@ Keeps threads on a note, block, passage or several notes.
 
 ## Settings
 
-### Auto-collapse margin comments (`comment.auto-collapse-margin`)
-
-Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active; select any marker to expand it.
-
-| Property | Value |
-| --- | --- |
-| Normal | `true` |
-| Type and limits | `boolean` |
-| Who may set it | Person (all devices) |
-| Level | Advanced |
-
-| Value | Sentence |
-| --- | --- |
-| `true` | Comments beside the text collapse when nobody uses them. |
-| `false` | Comments beside the text always stay open. |
-
-### Auto-collapse margin (`comment.collapse-margin`)
+### Auto-collapse margin comments (`comment.collapse-margin`)
 
 Automatically collapses margin comments into compact markers when not in use to reduce reading clutter. Never collapses while a draft or control is active.
 
@@ -52,8 +36,8 @@ Automatically collapses margin comments into compact markers when not in use to 
 
 | Value | Sentence |
 | --- | --- |
-| `true` | When nobody uses them, comments beside the text collapse. |
-| `false` | Comments beside the text stay expanded. |
+| `true` | On this device, idle margin comments collapse automatically. |
+| `false` | On this device, idle margin comments stay open. |
 
 ### Comment margin width (`comment.margin-width`)
 

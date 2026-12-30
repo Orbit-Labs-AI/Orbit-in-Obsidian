@@ -1,5 +1,3 @@
-import { comments, projectThread, threads, type ThreadKey } from "../../contracts/comment.ts";
-import { type FileKey } from "../../contracts/document.ts";
 import { lifecycleModule, moves, outcomes } from "../../contracts/lifecycle.ts";
 import { reviewLimits, reviewModule, type ReviewRequest, type ReviewStep } from "../../contracts/review.ts";
 import type { Context, Implementation } from "../../kernel/index.ts";
@@ -7,6 +5,7 @@ import { writtenAt } from "../../shared/author.ts";
 import { creditedAuthor } from "../../shared/record-credit.ts";
 import { canonicalFileKey, readVaultFile, refuse, resolveTarget } from "./state.ts";
 import type { Reviews } from "./read.ts";
+import { threadsOn } from "./threads.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
@@ -65,18 +64,13 @@ export function listingSteps(context: Context, reads: Reviews): Pick<Ops, "listS
       }
 
       if (file) {
-        const threadRows = [...eye.all(threads)].filter(row => row.on.startsWith("file:") && canonicalFileKey(register, row.on as FileKey, eye) === file);
-        if (threadRows.length) {
-          const byThread = Map.groupBy([...eye.all(comments)], comment => comment.thread as ThreadKey);
-          for (const thread of threadRows) {
-            const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
-            for (const [index, comment] of visible.entries()) {
-              const author = creditedAuthor(comment.$.made, comment.$.last, { ...credit, private: comment.$.private }), at = writtenAt(comment.$.made);
-              add({
-                id: `comment:${comment.comment}`, kind: comment.after || index > 0 ? "reply" : "comment", at, person: author?.person ?? null, agent: author?.agent ?? null,
-                round: roundAt(at), words: cut(comment.said.text, reviewLimits.reason), version: null, opens: thread.thread, counts: false,
-              });
-            }
+        for (const { key, visible } of threadsOn(eye, register, file)) {
+          for (const [index, comment] of visible.entries()) {
+            const author = creditedAuthor(comment.$.made, comment.$.last, { ...credit, private: comment.$.private }), at = writtenAt(comment.$.made);
+            add({
+              id: `comment:${comment.comment}`, kind: comment.after || index > 0 ? "reply" : "comment", at, person: author?.person ?? null, agent: author?.agent ?? null,
+              round: roundAt(at), words: cut(comment.said.text, reviewLimits.reason), version: null, opens: key, counts: false,
+            });
           }
         }
         if (context.isOn(lifecycleModule)) for (const move of eye.all(moves)) {

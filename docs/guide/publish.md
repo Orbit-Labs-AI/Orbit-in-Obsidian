@@ -26,4 +26,4 @@ Choose **Issue** instead. Check the title and read the body in the preview. Atta
 
 Open the note and run the same command. Choose the same repository and form of publication. For an issue, this updates the original. If the text on GitHub has changed, compare it first: publishing replaces the issue body.
 
-If publishing stopped and the note is unchanged, a line above the preview says on which branch it stopped and offers **Continue last publish**; beside it, a second choice starts anew and keeps the branch it names. Both act at once. If the note or the target changed since, only starting anew is offered.
+If publishing stopped on a branch and the note is unchanged, a line above the preview says which branch it stopped on and offers **Continue last publish** and **Start anew (keeps {branch})**. Both resume immediately unless a file would replace an existing file on GitHub — in that case Orbit first asks you to tick **Replace existing file**. **Start anew (keeps {branch})** also closes out the earlier interrupted attempt. If the note or target changed since, only starting anew is offered.

@@ -5,6 +5,7 @@ import { loadSettingDefaults } from "../../../scripts/docs/values.ts";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 import { declared, pendingSettings, rowOf } from "../../../scripts/settings/all.ts";
 import { declarations } from "../../../scripts/settings/code.ts";
+import { folderTemplates, templateLimits } from "../../../src/contracts/template.ts";
 import { replaceBuiltinPdf } from "../../../src/contracts/export.ts";
 
 test("a module's own setting must have a place, a sentence for each value and words for the search", { tags: ["config.unified-settings", "config.search"] }, () => {
@@ -32,10 +33,16 @@ test("a guide's default stays up to date when the declaration leaves the registe
   assert.ok(!pendingSettings().some(row => row.id === replaceBuiltinPdf.id));
 });
 
+test("a folder template declaration keeps both path limits and the pair limit", () => {
+  const code = declarations("template", [rowOf(folderTemplates)]);
+  assert.ok(code.includes(`named(text(${templateLimits.path}), ${templateLimits.folders}, text(${templateLimits.folder}))`));
+  assert.match(code, /kind: "folder-templates"/);
+});
+
 test("a module can print just its pending settings, with their labels, places, search words and old keys", { tags: ["config.search"] }, () => {
-  const rows = pendingSettings().filter(row => row.id.startsWith("comment."));
+  const rows = pendingSettings().filter(row => row.id.startsWith("sync."));
   assert.ok(rows.length > 0);
-  const code = declarations("comment");
+  const code = declarations("sync");
   assert.doesNotMatch(code, /"card\.|\bwaits:|\bwhy:/);
   for (const row of rows) {
     assert.ok(code.includes(`id: "${row.id}"`));
