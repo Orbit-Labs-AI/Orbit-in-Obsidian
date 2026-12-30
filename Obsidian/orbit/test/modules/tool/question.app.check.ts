@@ -394,17 +394,17 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await closeQuestion();
 
     const deletion = await deletionOf({ kind: "book", title: "Summer Moorings Atlas", authors: [{ family: "Chen", given: "Lin" }], issued: "2027" });
-    await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion], "The atlas has a new edition.");
+    await openQuestion("r4", [{ operation: "cite.export-references", input: { path: "Summer.bib" } }, deletion, { operation: "card.fetch", input: { url: "https://harbour.example/atlas" } }], "The atlas has a new edition.");
     const grave = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!, line = card.querySelector<HTMLElement>(".orbit-tool-reason")!, allow = card.querySelector<HTMLElement>("button[data-tone=danger]");
       const quiet = card.querySelector<HTMLElement>(".orbit-sentence-pattern")!, focused = document.activeElement as HTMLElement;
-      return { words: line.innerText, lines: card.querySelectorAll(".orbit-tool-reason").length, colour: getComputedStyle(line).color, quiet: getComputedStyle(quiet).color, ink: getComputedStyle(document.querySelector(".orbit-dialog-title")!).color, allow: allow?.innerText.trim(), focus: focused.getAttribute("type") ?? focused.innerText };
+      return { words: [...card.querySelectorAll<HTMLElement>(".orbit-tool-reason")].map(one => one.innerText), colour: getComputedStyle(line).color, quiet: getComputedStyle(quiet).color, ink: getComputedStyle(document.querySelector(".orbit-dialog-title")!).color, allow: allow?.innerText.trim(), focus: focused.getAttribute("type") ?? focused.innerText };
     });
-    assert.deepEqual([grave.words, grave.lines, grave.allow, grave.focus], ["It leaves Orbit and can’t be taken back.", 1, "Allow", "checkbox"]);
+    assert.deepEqual([grave.words, grave.allow, grave.focus], [["It writes a file into this vault, which Orbit can’t take back.", "It leaves Orbit and can’t be taken back."], "Allow", "checkbox"]);
     assert.equal(new Set([grave.colour, grave.quiet, grave.ink]).size, 3, `only what can't be taken back has the colour of a warning: ${JSON.stringify(grave)}`);
     await hand.picture("8-for-good-1100-en-light");
     await setView(1100, 800, "zh", true);
-    await hand.until("zh title", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 2 项修改");
+    await hand.until("zh title", () => document.querySelector(".orbit-dialog-title")?.textContent === "AlphainO 想做 3 项修改");
     await hand.picture("8-for-good-1100-zh-dark");
     await setView(1100, 800, "en", false);
 

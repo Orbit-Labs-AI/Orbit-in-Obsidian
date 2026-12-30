@@ -4,7 +4,7 @@ English | [简体中文](ask-agent.zh-CN.md)
 
 You can ask your built-in **AlphainO** agent directly from a note paragraph or from a comment or reply box. Your agent answers where you asked. With tools enabled, it can also make [reversible changes](agents.md) without asking first.
 
-To ask without adding a name to the note, select a passage or put the cursor in a paragraph. Choose **Ask an agent here** in the editor menu, write a question and choose where to put the answer: below the passage, in its place or in a comment. Press **Ask**. Orbit lets you check a replacement before writing it. If no model account is connected, choose **Connect an account** in the question box first. You can then [choose a model and set a spending limit](models.md).
+To ask without adding a name to the note, select a passage or put the cursor in a paragraph. Choose **Ask an agent here** in the editor menu, write a question and choose **Put below**, **Replace passage** or **As a comment**. Press **Ask**. Orbit lets you check a replacement before writing it. If no model account is connected, choose **Connect an account** in the question box first. You can then [choose a model and set a spending limit](models.md).
 
 ## Ask where you write
 

@@ -22,7 +22,7 @@ import {
 import { drawAskSteps, operationsMap } from "../../../src/modules/tool/view/shared.ts";
 import { dateText, stampText } from "../../../src/shared/day.ts";
 import { mount, screens, state, type Screens } from "../../../src/ui/index.ts";
-import { add, deskModule, notes, rename, stamp, start, words as kw } from "../../kernel/review/desk.ts";
+import { add, deskModule, notes, rename, send, stamp, start, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -63,6 +63,12 @@ const makePlan = (overrides: Partial<Plan> = {}): Plan => ({
     private: false,
   } as unknown as Plan["$"],
   ...overrides,
+});
+
+/** Writes a file into this vault and nothing else, as an export of references does. */
+const saveList = operation({
+  id: "detail.save-list", feature: "detail.open", does: "reach", agent: "may", intoVault: true, name: kw("save the list"), what: kw("save the list"),
+  input: shape({}), says: () => "save the list",
 });
 
 const fieldsOfStep = (step: Step, operations: Operations, nameOf?: (key: Key) => string) => readChange(step, operations, { nameOf }).fields;
@@ -284,7 +290,7 @@ async function openDesk() {
   const testDetail = contract({
     id: "detail",
     name: kw("test detail"),
-    operations: { openItem, openNote },
+    operations: { openItem, openNote, saveList },
   });
   const mod = <C extends Parameters<typeof implement>[0]>(of: C, code: Parameters<typeof implement<C>>[1]): Module => ({
     of,
@@ -305,6 +311,7 @@ async function openDesk() {
       operations: {
         openItem: async input => { openedItems.push(input); return { shown: "dialog" as const }; },
         openNote: async input => { openedNotes.push(input); return { shown: "place" as const }; },
+        saveList: { run: async () => {} },
       },
     })),
   ];
@@ -416,12 +423,46 @@ function drawn(steps: readonly Step[], options: { readonly all?: boolean } = {})
 }
 
 test("a change that deletes, leaves Orbit or moves a limit says so itself, unless every change waits for that same reason", { tags: ["agent.approval"] }, () => {
-  for (const danger of ["deletes", "leaves", "limits"] as const) {
+  for (const danger of ["deletes", "leaves", "writes", "limits"] as const) {
     const says = reasonsLine([danger])![1], tells = (...because: Step["because"][]) => drawn(because.map(one => makeStep({ because: one }))).words.map(line => line.includes(says));
     assert.deepEqual(tells([danger], []), [true, false], danger);
     assert.deepEqual([tells([danger], [danger]), tells(["kind", danger], [danger, "kind"])], [[false, false], [false, false]], "what all share stands above them, in whatever order it was found");
     assert.deepEqual([[["kind", danger], ["kind"]], [["kind", danger], [danger, "kind"]], [[danger], []]].map(all => reasonsAbove(all.map(because => makeStep({ because: because as Step["because"] })))), [["kind"], [danger, "kind"], []], "above them stands nothing that only one of them has, so nothing is said twice");
     assert.equal(drawn([makeStep({ because: [danger, "kind"] }), makeStep({ because: ["kind"] })]).words[1]!.includes(reasonsLine(["kind"])![1]), false, "the usual reason stands above once");
+  }
+});
+
+test("an export into this vault says that it writes a file there; only what goes outside leaves Orbit", { tags: ["agent.approval", "tool.changes"] }, async () => {
+  const desk = await openDesk();
+  try {
+    const noteId = await desk.makeNote(), signal = new AbortController().signal;
+    const both = desk.entry.run({ run: desk.actor(), key: "k-export", on: "request:export", steps: [{ operation: saveList.id, input: {} }, { operation: send.id, input: { id: noteId } }] }, signal);
+    await desk.pass();
+    assert.deepEqual(desk.rows()[0]!.steps.map(step => step.because), [["writes"], ["leaves"]], "both are asked for, each for its own reason");
+    const below = desk.mountBelow("request:export");
+    await desk.pass();
+    desk.dom.clock.pass(GUARD_MS);
+    desk.dom.flushFrames();
+    assert.match(below.el.textContent!, /It writes a file into this vault, which Orbit can’t take back\..*It leaves Orbit and can’t be taken back\./);
+    assert.equal(findButton(below.el, "Allow")!.dataset["tone"], "danger");
+    findButton(below.el, "Allow")!.click();
+    await desk.pass();
+    assert.equal((await desk.world.finish(both)).state, "done");
+    below.close();
+
+    const alone = desk.entry.run({ run: desk.actor(), key: "k-file", on: null, steps: [{ operation: saveList.id, input: {} }] }, signal);
+    await desk.pass();
+    const view = desk.mountDialog(desk.rows().find(row => row.state === "waits")!.plan);
+    await desk.pass();
+    desk.dom.flushFrames();
+    assert.equal(findButton(view.el, "Allow")!.dataset["tone"], "main", "a file in one's own vault is no danger");
+    findButton(view.el, "Don’t allow")!.click();
+    await desk.pass();
+    assert.equal((await desk.world.finish(alone)).state, "declined");
+    view.close();
+    assert.deepEqual([...allDeclaredOperations().values()].filter(one => one.does === "reach" && one.intoVault).map(one => one.id).sort(), ["cite.export-references", "graph.create-canvas"]);
+  } finally {
+    desk.dispose();
   }
 });
 
