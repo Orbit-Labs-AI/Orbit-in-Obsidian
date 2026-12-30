@@ -22,7 +22,6 @@ const closed = () => hand.until("the dialog closed", () => !document.querySelect
 const library = ".workspace-leaf-content[data-type='orbit-cite.references'] .orbit-page";
 const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
 const field = ".orbit-dialog .orbit-writing-field [contenteditable]";
-const shown = (el: HTMLElement | null) => (el?.innerText ?? "").replace(/\u200b/g, "").trim();
 const replace = async (text: string) => {
   await hand.run(() => {
     const active = document.activeElement;
@@ -32,7 +31,7 @@ const replace = async (text: string) => {
   await hand.type(text);
 };
 const saveTitle = async (before: string, title: string) => {
-  await hand.until("the reference title is editable", (field, before) => shown(document.querySelector<HTMLElement>(field)) === before, field, before);
+  await hand.until("the reference title is editable", (field, before) => ((document.querySelector<HTMLElement>(field)?.innerText ?? "").replace(/\u200b/g, "").trim()) === before, field, before);
   await hand.reach("title", field => document.querySelector(field), field);
   await replace(title);
   const unset = await hand.run(() => document.querySelector(".orbit-dialog .orbit-property-list")?.textContent?.includes("Not set"));
