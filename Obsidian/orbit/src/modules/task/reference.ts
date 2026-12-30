@@ -99,6 +99,10 @@ function matchFiles(keys: readonly FileKey[], rows: readonly Task[]) {
   for (const row of rows) {
     if (row.parent) parents.add(row.parent);
     const files = row.home ? [row.home.file, ...row.files] : row.files;
+    if (files.length === 1) {
+      if (selected.has(files[0]!)) matches.push({ row, files, shared: false });
+      continue;
+    }
     const linked = files.every(hit) ? files : files.filter(hit);
     if (linked.length) matches.push({ row, files: linked, shared: linked.length !== files.length });
   }

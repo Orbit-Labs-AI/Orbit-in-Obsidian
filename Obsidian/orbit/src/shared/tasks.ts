@@ -107,6 +107,11 @@ export class TaskTree<T extends Place, P extends Place = Place> {
   }
 
   #place(row: Place, settled: Set<Key>) {
+    if (!row.parent || settled.has(row.parent)) {
+      settled.add(row.key);
+      this.#inherit(row);
+      return;
+    }
     const path: Place[] = [];
     let at: Place | undefined = row;
     while (at && !settled.has(at.key)) {
@@ -126,19 +131,20 @@ export class TaskTree<T extends Place, P extends Place = Place> {
       stood = from ? from.project ?? from.beforeMove : null;
       path.splice(start, 0, ...path.splice(pivot + 1));
     }
-    while (path.length) {
-      const { key, parent, project } = path.pop()!;
-      const up = key === cut ? null : parent;
-      const known = up && this.rows.has(up);
-      const above = up && (known ? up : this.parentByKey.get(up));
-      if (above) this.parentByKey.set(key, above);
-      if (up && !known) {
-        const missing = this.goneByKey.get(up) ? this.missing.get(up) : up;
-        if (missing) this.missing.set(key, missing);
-      }
-      const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
-      if (effective) this.#project.set(key, effective);
+    while (path.length) this.#inherit(path.pop()!, cut, stood);
+  }
+
+  #inherit({ key, parent, project }: Place, cut?: Key, stood?: Project | null) {
+    const up = key === cut ? null : parent;
+    const known = up && this.rows.has(up);
+    const above = up && (known ? up : this.parentByKey.get(up));
+    if (above) this.parentByKey.set(key, above);
+    if (up && !known) {
+      const missing = this.goneByKey.get(up) ? this.missing.get(up) : up;
+      if (missing) this.missing.set(key, missing);
     }
+    const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
+    if (effective) this.#project.set(key, effective);
   }
 
   goneAbove(key: Key): P | undefined {
