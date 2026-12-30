@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   clipboard, net, processes, secrets, surroundings,
-  type Clipboard, type Net, type Processes, type Secrets, type Surroundings,
+  type Clipboard, type Net, type Processes, type Surroundings,
 } from "../../../src/contracts/services.ts";
 import {
-  declineSteps, getSteps, isSideEffectFreeRead, localDoor, outside, plans, runSteps, toolModule, tools, type LocalDoor, type Outside,
+  accesses, createAccess, declineSteps, deleteAccess, getSteps, isSideEffectFreeRead, localDoor, outside, plans, runSteps,
+  toolModule, tools, viewAccess, type LocalDoor, type Outside,
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, collection, contract, flag, implement, offer, operation, shape, text, writes, type Context, type Json, type Module,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { add, drive, fetchTitle, hang, notes, send, start, words } from "../../kernel/review/desk.ts";
+import { add, drive, fetchTitle, hang, notes, send, stamp, start, words } from "../../kernel/review/desk.ts";
+import { createFakeSecrets } from "../../kit/services/secrets.ts";
 import { ActiveWorld } from "../../kit/world/world.ts";
 
 const entries = collection({
@@ -109,10 +111,8 @@ async function openQuay() {
     open: async () => { calls.net += 1; throw new Error("unexpected net open"); },
     streams: false, online: true,
   };
-  const secretsSvc: Secrets = {
-    get: async name => name === "gh" ? "tok-1" : undefined,
-    set: async () => {},
-  };
+  const { service: secretsSvc } = createFakeSecrets();
+  await secretsSvc.set("gh", "tok-1");
   const surroundingsSvc: Surroundings = {
     platform: "mac", system: "mac", form: "computer", macKeys: true,
     app: "1.15", language: "en", dark: false, fontSize: 13, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
@@ -182,12 +182,12 @@ async function openQuay() {
       agent: { id: "mcp-outside", session: "mcp:o1" }, from, signal: stop.signal, bounds: () => ({ yes: true as const }),
     })));
   const opened = await world.finish(hub.open(run, stop.signal));
-  const mcp = async (toolName: "help" | "read" | "change", args: Record<string, Json>): Promise<McpReply> => {
+  const mcp = async (toolName: "help" | "read" | "change", args: Record<string, Json>, secret = opened.secret): Promise<McpReply> => {
     const active = doorTake;
     assert.ok(active, "local door is listening");
     const res = await world.finish(active(
       {
-        headers: { authorization: `Bearer ${opened.secret}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: toolName, arguments: args } }),
       },
       context.signal,
@@ -366,6 +366,47 @@ test("a late MCP decision can be checked by plan and a retry never repeats a com
     const next = getSteps.input.check({ plan: (tomorrow.result as { plan: string }).plan }, "input");
     assert.notEqual(next.plan, waiting.plan);
     await desk.world.finish(orbit.me.call(declineSteps, next, { press: orbit.press() }));
+  } finally { await desk.close(); }
+});
+
+test("disconnect after an MCP deadline stops only that program's pending change", { tags: ["tool.programs", "tool.changes"] }, async () => {
+  const desk = await openQuay();
+  try {
+    const { world, device: { orbit } } = desk;
+    const { me } = orbit;
+    const connect = async (agent: string) => {
+      const { out } = await world.finish(me.call(createAccess, { agent, name: agent }, { press: orbit.press() }));
+      const { out: { secret } } = await world.finish(me.call(viewAccess, out, { press: orbit.press() }));
+      return {
+        secret,
+        disconnect: () => world.finish(me.call(deleteAccess, out, { expect: me.get(accesses, out.access)!.$.revision, press: orbit.press() })),
+      };
+    };
+    const north = await connect("north");
+    const south = await connect("south");
+    const { out: { id } } = await world.finish(me.call(add, { title: "Unstamped" }));
+    const args = { steps: [
+      { operation: record.id, input: { text: "once per program" } },
+      { operation: stamp.id, input: { id }, expect: [me.get(notes, id)!.$.revision] },
+    ] };
+    const wait = async (secret: string) => {
+      const reply = await desk.mcp("change", args, secret);
+      const result = reply.result as { state: string; plan: string };
+      assert.equal(result.state, "waits");
+      return getSteps.input.check({ plan: result.plan }, "input");
+    };
+    const first = await wait(north.secret);
+    const other = await wait(south.secret);
+    assert.equal((await wait(north.secret)).plan, first.plan, "a retry joins the pending change");
+    await north.disconnect();
+    assert.equal(me.get(plans, first.plan)?.state, "over");
+    assert.equal(me.get(plans, other.plan)?.state, "waits");
+    await world.finish(me.call(declineSteps, other, { press: orbit.press() }));
+    await south.disconnect();
+    assert.equal(me.get(plans, other.plan)?.state, "declined");
+    await connect("north");
+    assert.equal([...me.all(plans)].length, 2, "reconnecting does not repeat a change");
+    assert.equal([...me.all(entries)].length, 2, "completed steps stay and never run twice");
   } finally { await desk.close(); }
 });
 
