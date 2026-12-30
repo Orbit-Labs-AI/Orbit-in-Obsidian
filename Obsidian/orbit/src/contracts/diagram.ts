@@ -119,7 +119,7 @@ export const checkDiagrams = operation({
 });
 
 export const redrawDiagrams = operation({
-  id: "diagram.redraw", feature: "diagram.settings", does: "reach", agent: "may",
+  id: "diagram.redraw", feature: "diagram.settings", does: "reach", stays: "here", agent: "may",
   name: { zh: "重绘所有示意图", en: "Redraw diagrams" },
   what: { zh: "按当前主题与设置重新绘制所有打开的示意图。", en: "Redraw every open diagram using the active theme and settings." },
   input: shape({ all: maybe(flag({ zh: "同时接管尚未包装的示意图", en: "Also claim diagrams not yet wrapped" })) }),

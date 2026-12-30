@@ -262,7 +262,7 @@ export async function saveNext(stay: Pick<Stay, "get" | "call">, input: Of<typeo
 export const undoRun = operation({
   id: "alphaino.undo-run",
   feature: "alphaino.undo-run",
-  does: "reach",
+  does: "reach", stays: "here",
   agent: "asks",
   name: { zh: "撤销一个回答带来的全部修改", en: "Take back all changes of one answer" },
   what: undoSteps.what,

@@ -349,7 +349,7 @@ export const fetchCard = operation({
   saysField: "url",
 });
 export const takeOver = operation({
-  id: "card.take-over", feature: "card.cache", does: "reach", agent: "asks", uses: [oldDevice],
+  id: "card.take-over", feature: "card.cache", does: "reach", stays: "here", agent: "asks", uses: [oldDevice],
   name: { zh: "接管旧版链接卡片", en: "Import saved link cards" },
   what: { zh: "从这台设备的旧版缓存中读取链接卡片，不覆盖更新的内容。", en: "Read link cards from the previous cache on this device without replacing newer cards." },
   input: shape({}), output: taken,
@@ -378,7 +378,7 @@ const cardLine = whole(1, 1_000_000, { zh: "第几行，从 1 数起", en: "Whic
 const said = shape({ zh: text(500), en: text(500) });
 const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
 export const checkCards = operation({
-  id: "card.check", feature: "card.refused-reason", does: "reach", agent: "may",
+  id: "card.check", feature: "card.refused-reason", does: "reach", stays: "here", agent: "may",
   name: { zh: "检查链接卡片为什么没有出现", en: "Check why link cards don't appear" },
   what: { zh: "逐条说明一篇笔记里的链接为什么显示或没有显示为链接卡片：是否单独成行、网站有没有拒绝、笔记是否已归档。", en: "Says for the links of a note why each appears as a link card or doesn't: alone on its line, refused by the site, or in an archived note." },
   input: shape({ note: maybe(cardNote, { zh: "哪篇笔记；不写就只看设置和网络", en: "The note; without it only the settings and the network are looked at" }) }),
@@ -431,7 +431,7 @@ export const refreshCards = operation({
   saysField: "path",
 });
 export const setOnline = operation({
-  id: "card.set-online", feature: "card.offline", does: "reach", agent: "asks",
+  id: "card.set-online", feature: "card.offline", does: "reach", stays: "here", agent: "asks",
   name: { zh: "允许或停止联网加载链接卡片", en: "Go online for link cards, or stop" },
   what: { zh: "改变这台设备上“联网加载链接卡片”的设置。停止后，只有本人点按才会加载，已保存的照常显示。", en: "Changes on this device whether link cards are fetched online. Once stopped, only the person's own press loads one, and those that are kept are shown as before." },
   input: shape({ online: maybe(flag({ zh: "是否联网；不写就换成另一种", en: "Whether to go online; without it the other of the two" })) }),
@@ -441,7 +441,7 @@ export const setOnline = operation({
     : online === undefined ? "Switch going online for link cards" : online ? "Go online for link cards" : "Stop going online for link cards",
 });
 export const updateCard = operation({
-  id: "card.update", feature: "card.agent", does: "reach", agent: "may",
+  id: "card.update", feature: "card.agent", does: "reach", stays: "here", agent: "may",
   name: { zh: "调整笔记里的链接卡片", en: "Change a link card in a note" },
   what: { zh: "把笔记里单独成行的链接显示为链接卡片或普通链接，或设定它的宽度。只改这一行，撤销一次即可恢复。", en: "Shows a link that stands alone on its line as a link card or as a plain link, or sets the card's width. It changes that line only, as one step of undo." },
   input: shape({

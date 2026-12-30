@@ -206,7 +206,7 @@ export const start = operation({
 });
 
 export const stop = operation({
-  id: "transfer.stop", feature: "transfer.import-records", does: "reach", agent: "may", uses: [oldVersion],
+  id: "transfer.stop", feature: "transfer.import-records", does: "reach", stays: "here", agent: "may", uses: [oldVersion],
   name: { zh: "停止接管", en: "Stop bringing things over" },
   what: { zh: "停止本次接管。已导入的记录保留，稍后可以继续。", en: "Stops this import. Records already imported are kept; you can resume later." },
   input: shape({}), output: shape({}),

@@ -299,7 +299,7 @@ export const restoreStep = operation({
 });
 
 export const createInPane = operation({
-  id: "split.create-in-pane", feature: "split.new-item-routing", does: "reach", agent: "may",
+  id: "split.create-in-pane", feature: "split.new-item-routing", does: "reach", stays: "here", agent: "may",
   name: { zh: "在当前栏新建笔记或文件夹", en: "Create note or folder in active pane" },
   what: {
     zh: "在当前栏的活动文件夹中新建笔记或文件夹，跳过归档与受保护路径。",
@@ -400,7 +400,7 @@ export const markKind = operation({
 });
 
 export const moveDeviceRulesToVault = operation({
-  id: "split.move-device-rules-to-vault", feature: "split.section-rules", does: "reach", agent: "may",
+  id: "split.move-device-rules-to-vault", feature: "split.section-rules", does: "reach", stays: "here", agent: "may",
   name: { zh: "将本机分区规则移入仓库规则", en: "Move device section rules to vault" },
   what: {
     zh: "将这台设备中已确认可共享的分区、通配符、隐藏例外和栏文件夹移入仓库共享规则，其余规则保留在本机。",
@@ -428,7 +428,7 @@ export const undoLastChange = operation({
 });
 
 export const openFiles = operation({
-  id: "split.open-files", feature: "split.three-panes", does: "reach", agent: "may",
+  id: "split.open-files", feature: "split.three-panes", does: "reach", stays: "here", agent: "may",
   name: { zh: "打开文件列表", en: "Open Files" },
   what: { zh: "从旧分栏标签页打开 Obsidian 的文件列表。", en: "Show Obsidian’s Files list from a saved pane tab." },
   input: shape({ pane: one(["agent", "middle"]) }), output: shape({ shown: flag() }),
@@ -437,7 +437,7 @@ export const openFiles = operation({
 
 export const openAgent = operation({
   id: "split.open-agent", feature: "split.sections",
-  does: "reach",
+  does: "reach", stays: "here",
   says: (_, lang) => lang === "zh" ? "打开 Agent 栏" : "Open the Agent pane",
   agent: "may",
   name: { zh: "打开 Agent 栏", en: "Open the Agent pane" },
@@ -455,7 +455,7 @@ export const openHistory = operation({
 });
 
 export const restoreSnapshot = operation({
-  id: "split.restore-snapshot", feature: "split.section-history", does: "reach", agent: "may",
+  id: "split.restore-snapshot", feature: "split.section-history", does: "reach", stays: "here", agent: "may",
   name: { zh: "恢复本机分区快照", en: "Restore device split snapshot" },
   what: {
     zh: "恢复指定的本机分区快照中的仓库配置与本机规则；与其他设备同时发布的分栏配置并列显示为冲突，不会静默覆盖。",
@@ -922,7 +922,7 @@ export const listHost = service<ListHost>("split.list-host", {
 });
 
 export const revealFile = operation({
-  id: "split.reveal", feature: "split.reveal-in-pane", does: "reach", agent: "may",
+  id: "split.reveal", feature: "split.reveal-in-pane", does: "reach", stays: "here", agent: "may",
   name: { zh: "在文件列表中显示", en: "Show in the file list" },
   what: {
     zh: "在文件所属的栏中找到它：展开这一栏，切换到它的文件夹，必要时显示收起的 Agent 日志或笔记。",
@@ -991,7 +991,7 @@ export const setSort = operation({
 });
 
 export const expandAll = operation({
-  id: "split.expand-all", feature: "split.pane-options", does: "reach", agent: "may",
+  id: "split.expand-all", feature: "split.pane-options", does: "reach", stays: "here", agent: "may",
   name: { zh: "展开或收起一栏的所有文件夹", en: "Expand or collapse all folders of a pane" },
   what: { zh: "展开或收起一栏里的所有文件夹。文件很多时分批展开，期间仍可滚动和点击。", en: "Expands or collapses all folders in a pane. A large vault is expanded in parts, so that the list goes on answering." },
   input: shape({ pane: paneIdText, open: flag({ zh: "展开还是收起", en: "Whether to expand them" }) }),

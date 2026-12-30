@@ -203,7 +203,7 @@ export const exportPlaces = {
 export type ExportPlace = keyof typeof exportPlaces;
 
 export const exportCalendar = operation({
-  id: "calendar.export", feature: "calendar.file", does: "reach", agent: "may",
+  id: "calendar.export", feature: "calendar.file", does: "reach", stays: "file", agent: "may",
   name: { zh: "把日程存为 .ics 文件", en: "Save the calendar as an .ics file" },
   what: {
     zh: "把最近 30 天起有日期的任务和决策存为 .ics 文件，可选全部、仅自己处理或单个项目；私密条目从不写入，结果会说明排除了多少项。",
