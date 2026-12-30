@@ -16,7 +16,7 @@
 
 团队空间必须使用 Git。Obsidian Sync 只用于个人仓库。如果这个仓库还连着 Obsidian Sync，请先在 Obsidian 设置中断开，否则无法启用 Git 同步。请用电脑同步团队空间，手机和平板不能运行 Git。
 
-在每台电脑上打开 Obsidian 设置里的 Orbit，进入**同步与备份**，开启**Git 同步**。Orbit 把记录保存在 `Orbit-Ob/`（本机私有路径位于 `Orbit-Ob/private/`）。首次上传前，先[指定哪些文件夹不共享](lead-rules.zh-CN.md#保护文件和顶层文件夹)。
+在每台电脑上打开 Obsidian 设置里的 Orbit，进入**同步与备份**，开启**Git 同步**。Orbit 把记录保存在 `Orbit-Ob/`。私密对话、记忆和其他私密记录放在 `Orbit-Ob/private/`，Orbit 会在每台电脑上自动让 Git 排除这个文件夹。首次上传前，先[指定哪些文件夹不共享](lead-rules.zh-CN.md#保护文件和顶层文件夹)。
 
 ## 建立空间
 

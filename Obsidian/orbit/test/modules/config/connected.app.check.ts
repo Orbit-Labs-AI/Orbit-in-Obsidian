@@ -72,13 +72,7 @@ if (scenario === "first") {
     await hand.key("Escape", "Escape", 27);
     await hand.until("the page is gone", gone);
   });
-  step("an unconfirmed page comes once more, the switch is kept, and then it does not come again", async () => {
-    pane = hand; await session.relaunch();
-    await ready();
-    await hand.until("the page stands again", stands, "Send anonymous usage data");
-    await switchIs("Send anonymous usage data", true);
-    await hand.key("Escape", "Escape", 27);
-    await hand.until("the page is gone", gone);
+  step("after Escape the page stays away at the next start and the switch keeps its state", async () => {
     pane = hand; await session.relaunch();
     await ready();
     await quiet();
@@ -119,7 +113,8 @@ if (scenario === "first") {
   const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
   step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
     await hand.until("the page stands", stands, "Start");
-    assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
+    const ways = await hand.run(all)
+    assert.deepEqual(ways, ["Start", "First steps"])
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");

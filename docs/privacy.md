@@ -38,7 +38,7 @@ Strict proof before private writes in a Git team. Before `PrivateFolder` writes 
 3. the repository is not a shallow clone (`--is-shallow-repository` must be `false`);
 4. `git rev-list --all --reflog --full-history` finds no commits or reflog entries touching either private folder.
 
-If any check fails or returns unknown, private work in that Git team is refused with the message that nothing private was written. Keep a full clone and keep the Orbit-managed ignore rules intact.
+If only the ignore rules are missing, and neither the index nor the history holds anything of the two folders, Orbit adds the rules itself: a marked block in `info/exclude` of this computer's Git folder, a file that Git never commits or shares. Then it runs the same proof again. If a check still fails or returns unknown, private work in that Git team is refused with the message that nothing private was written. Keep a full clone and keep the Orbit-managed ignore rules intact.
 
 Managed `.gitignore` block. When Git live backup or shared Obsidian-file backup is set up, Orbit writes a marked block between `# BEGIN Orbit Sync: shared Obsidian files` and `# END Orbit Sync` in `.gitignore` (backing up the previous file through the guard first). The block ignores the private roots and the bulk of `.obsidian/`, allowing only the named shared Obsidian configuration files, enabled plugin build files, the active theme, and enabled CSS snippets. Do not add an ignore rule for all of `Orbit-Ob/`: shared records need `Orbit-Ob/log/` to sync, and preflight blocks switching when `Orbit-Ob` is Git-ignored.
 

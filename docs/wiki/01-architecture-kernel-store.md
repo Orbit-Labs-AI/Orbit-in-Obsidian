@@ -256,7 +256,7 @@ Merge works field by field. Two edits to different fields both stand; two differ
 
 Every record that you may erase has **Erase for good…** at the end of its **More** menu, apart from Delete, which only moves things to the trash.
 
-Permanent erasure starts with a preview and a person's press. **Preview erasing for good** lists the records, their exact revision, dependents, attachments, local copies and the external places Orbit cannot reach. **Erase for good** writes an erase act, rewrites this device's own log files while keeping untouched signatures, removes unreferenced private attachments and scrubs copies from local images, drafts, indexes, request receipts and kept versions. A scheduled erasure waits under **Scheduled erasures** and runs after the undo window, which is at most 30 days; undoing the change, editing a target or adding a dependent cancels it. Only the author or a verified maintainer may erase a shared record; alone, the person on this device may erase any record.
+Permanent erasure starts with a preview and a person's press. **Preview erasing for good** lists the records, their exact revision, dependents, attachments, local copies and the external places Orbit cannot reach. **Erase for good** writes an erase act, rewrites this device's own log files while keeping untouched signatures, removes unreferenced private attachments and scrubs copies from local images, drafts, indexes, request receipts and kept versions. A scheduled erasure waits under **Scheduled erasures** and runs after the undo window, which is at most 30 days; undoing the change, editing a target or adding a dependent cancels it. Only the author or a verified maintainer may erase a shared record; alone, the person on this device may erase any record. Erasing a comment for good leaves the passage of the note that it quoted in Orbit's files, and the inbox of this device keeps a short excerpt until you open it again.
 
 Deleting a comment or decision writes a receipt that hides its records, so removing the receipt restores everything. Unsent drafts are saved on input by account and target, and the device identifier names files while keeping earlier per-plugin identifiers as aliases. A local record image lets a tab show its saved view at once, before newly arrived log files are scanned.
 
@@ -276,7 +276,13 @@ Parameters and refusal codes are in the [store reference](../reference/store.md)
 
 Archive and delete is the module of the file menu. **Archive** takes a finished note out of the way while keeping it readable, and **Delete with its tasks…** removes it; **Restore** brings either one back. Every one of them begins with a preview of what goes with the file and where it will go.
 
-<!-- PLATE: vault-care -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: vault-care -->
+<p align="center">
+  <img src="../assets/readme/plate-vault-care-en.png" alt="Four windows. Top left: the trash with six deleted tasks, their state and a date. Top right: the dialog “Switch Orbit plugins”, which says that Orbit is running and the old plugins are off but kept, with the details of four legacy plugins unfolded. Bottom left: the maintenance page; version and store are fine, and below them stand Tidy for the properties of notes and Clear for the GitHub copies on this device. Bottom right: the log of today; each line says what was done, by AlphainO or by the person, and when." width="100%"><br>
+  <em>What you delete waits in the trash and can be restored, old plugins stay as they are, and maintenance and the log say how Orbit is doing.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 The preview shows the **Selection**, the destination under **Move to** or the **Deletion method**, and the tasks and attachments that travel in **What goes with it**. Clearing a box keeps that item where it is, and links from other notes stay as written. If the file, its records, the available copies or Obsidian's trash setting change after the preview, the action stops and the preview is marked outdated. A file changed after confirmation is not moved.
 

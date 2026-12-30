@@ -4,7 +4,13 @@
 
 Orbit 里的每一篇笔记留在磁盘上都是普通 Markdown 文件，写作时却能直接承载丰富的交互内容。读完本章，你会了解 Orbit 怎样安全地读写笔记、在改名和移动后追踪文件，以及怎样把简短文本变成统计图、表单、示意图、链接卡片、文献引用和嵌入条目。你还会了解怎样在分享前查出失效链接，并导出干净的 PDF、Word 文档和 Markdown。
 
-<!-- PLATE: writing -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: writing -->
+<p align="center">
+  <img src="../assets/readme/plate-writing-zh.png" alt="同一篇笔记分成两栏。左栏是 Markdown 原文，有脚注、两个 orbit 代码块、一个链接和一张表格。右栏是阅读视图：268 和 180 两个数字，八月到十一月的折线图里 B2 下降、C3 持平，下面是一张链接卡片。" width="100%"><br>
+  <em>数字、统计图和链接卡片都来自几行 Markdown，没有 Orbit 也能读懂这篇笔记。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 ## 本章的模块
 
@@ -188,7 +194,13 @@ as: bars
 
 ## 交互块（`genui`）
 
-<!-- PLATE: blocks -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: blocks -->
+<p align="center">
+  <img src="../assets/readme/plate-blocks-zh.png" alt="三个窗口。左上是阅读视图里的笔记：一张样方计数表，下面是表单“补录一条样方”，有样方、潮位、贻贝（个/㎡）三栏和“给表格加一行”按钮。右上是热力图，画出 B2 和 C3 八月到十一月的月度平均密度，B2 低潮线从十月的 588 降到十一月的 308。下方是 Mermaid 流程图，从“大潮低潮上礁”到判断“相差超5%?”，再走“换人复测”或“写入现场记录”。" width="100%"><br>
+  <em>表单、热力图和 Mermaid 流程图都直接在普通 Markdown 笔记的阅读视图里显示。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 交互块建立在组件框架之上，提供日常写作最常用的几种块，全部通过 `orbit` 代码块里的简短键值对书写：
 
@@ -292,7 +304,13 @@ Agent 更改本机联网模式前必须经过人确认。完整选项与拒绝�
 
 ## 文献引用（`cite`）
 
-<!-- PLATE: references -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: references -->
+<p align="center">
+  <img src="../assets/readme/plate-references-zh.png" alt="四个窗口。左上是带两张链接卡片的笔记，分别是贻贝监测手册和 B2 测波仪十月记录。右上是“插入文献引用”弹窗，列出四条文献的作者、年份和核实状态。左下是阅读视图里的笔记，一句话里有两处引用，下面是两条参考文献。右下是草稿的“笔记检查”，“需要处理”两项（表格单元格数量不同、块 ID 重复）和“建议改进”两项（指向不存在的笔记）都完整显示。" width="100%"><br>
+  <em>链接卡片和文献引用直接写在笔记里，笔记检查把需要处理的问题和建议改进的地方分开列出。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 在多篇笔记之间手工抄写参考文献，段落一挪动就容易出错或乱序。文献引用为工作空间把每篇作品只收录一次，同时往笔记里写普通 Markdown 脚注，离开 Orbit 也照常可读。
 
@@ -406,7 +424,13 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 
 ## 导出（`export`）
 
-<!-- PLATE: export -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export -->
+<p align="center">
+  <img src="../assets/readme/plate-export-zh.png" alt="两个导出弹窗。上面把秋季报告导出为 PDF，2 页 A4 并排预览，上方是纸张、方向、页数和文件大小。下面把复测摘要导出为 Markdown，右侧列出留在仓库里的内容：四项属性，以及三个指向其他笔记、已改为文字的链接。" width="100%"><br>
+  <em>预览就是导出后的样子；导出 Markdown 时，旁边还会列出哪些内容留在仓库里。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 需要把笔记交给 Obsidian 以外的读者时，导出模块可以把单篇、多选笔记或整个文件夹输出为 PDF、Word 文档或干净的 Markdown，同时保持原笔记不动。它始终启用，即使其他可选模块全部停用仍可照常工作。
 
@@ -423,9 +447,9 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
-    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出之前会列给你看。" width="100%">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出 Markdown 时，会先列给你看。" width="100%">
   </picture><br>
-  <em>交出去的只有该交的内容，留下了什么在导出之前就能看到。</em>
+  <em>只有准备给别人看的内容才会离开仓库。导出 Markdown 时，会先列出哪些内容留下；导出 Word 时，不同之处写在“选项”里。</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 

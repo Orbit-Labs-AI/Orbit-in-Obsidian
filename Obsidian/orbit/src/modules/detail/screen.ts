@@ -84,10 +84,10 @@ export class Screen implements Stage, Seat {
   back(): void { if (this.#form?.layer.open) this.#form.back(); }
   close(): void { this.#form?.layer.close("done"); }
 
-  tell({ key, title, says, tone, lasting, item, undo, blank, created }: Told): void {
+  tell({ key, title, says, tone, lasting, arrives, item, undo, blank, created }: Told): void {
     const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.pair.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
     const name = title ? asWritten(title) : words.untitled;
-    toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
+    toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(arrives && { arrives }), ...(action && { action }) });
   }
 
   /** Where else the item that is shown can stand. */

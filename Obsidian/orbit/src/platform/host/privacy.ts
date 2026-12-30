@@ -4,6 +4,7 @@ import type { Tell } from "./messages.ts";
 
 export interface PrivateFolderProof {
   privateFolderProof(signal: AbortSignal): Promise<"excluded" | "tracked" | "history" | "missing">;
+  ensurePrivateFolderExcluded?(signal: AbortSignal): Promise<"excluded" | "tracked" | "history" | "missing">;
 }
 
 export interface VaultPrivacyOptions {
@@ -36,10 +37,17 @@ export function vaultPrivacy(
         }
       }
     : undefined;
+  let pendingEnsure: Promise<"excluded" | "tracked" | "history" | "missing"> | undefined;
+  const runEnsure = () => {
+    if (!proof) return Promise.resolve("missing" as const);
+    if (!proof.ensurePrivateFolderExcluded) return proof.privateFolderProof(signal);
+    return pendingEnsure ??= proof.ensurePrivateFolderExcluded(signal).finally(() => { pendingEnsure = undefined; });
+  };
   return {
     tell,
     get sharedSync() { return method() === "obsidian-sync"; },
     get git() { return proof && method() === "git" ? () => proof.privateFolderProof(signal) : undefined; },
+    get ensureGit() { return proof && method() === "git" ? runEnsure : undefined; },
     ...(options ? { gitBackup } : {}),
     ...(privateHistory ? { privateHistory } : {}),
   };

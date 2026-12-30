@@ -83,7 +83,7 @@ export function memoryWays(context: Context, placeNow: PlaceNow, actions: (stay:
     return { ...input, sources: selected.map(({ at, title, words }) => ({ at, title, words: sliceSafe(words, 0, memoryLimits.quote) })) };
   }
   const offer = (key: string, text: Words, onPress: () => Promise<void>) => {
-    toast(context.use(screens).here, { key, text, lasting: true, action: { label: ["打开", "Open"], onPress } });
+    toast(context.use(screens).here, { key, text, lasting: true, arrives: true, action: { label: ["打开", "Open"], onPress } });
     return { shown: "offered" } as const;
   };
   return {
